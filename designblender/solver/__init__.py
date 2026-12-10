@@ -64,6 +64,21 @@ class Simulation(Protocol):
     def close(self) -> None: ...
 
 
+def components(count, triangles):
+    """Label each of `count` points with the lowest point it is connected to."""
+    labels = np.arange(count)
+    a, b = np.concatenate([triangles[:, :2], triangles[:, 1:]]).T
+    while True:
+        low = np.minimum(labels[a], labels[b])
+        new = labels.copy()
+        np.minimum.at(new, labels[a], low)
+        np.minimum.at(new, labels[b], low)
+        new = new[new]
+        if (new == labels).all():
+            return labels
+        labels = new
+
+
 def backend():
     """Return the best backend that works here, or raise SolverError."""
     reasons = []

@@ -118,6 +118,12 @@ class SceneSettings(PropertyGroup):
         type=Object,
         poll=lambda self, obj: store.is_root(obj),
     )
+    body: PointerProperty(
+        name="Body",
+        description="The avatar or form the garment is draped on",
+        type=Object,
+        poll=lambda self, obj: obj.type == "MESH" and obj.parent != self.garment,
+    )
     unit: EnumProperty(
         name="Unit",
         description="Unit for lengths on the pattern",

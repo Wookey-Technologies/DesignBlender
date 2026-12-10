@@ -175,7 +175,7 @@ class WeldingTest(unittest.TestCase):
         mesh, pos = _two_piece_mesh(g, gap=0.0, sewn=True, flipped=True)
         with self.assertRaises(sansar.ExportError) as ctx:
             sansar.prepare(g, mesh, pos)
-        self.assertIn("front-to-back", str(ctx.exception).lower())
+        self.assertIn("inside out", str(ctx.exception))
 
     def test_welding_that_flattens_triangle_is_rejected(self):
         # Two pieces sewn with a 2 mm gap (<= 4 mm). Before welding, Front's

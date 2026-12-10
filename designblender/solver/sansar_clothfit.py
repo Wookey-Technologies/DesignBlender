@@ -7,10 +7,10 @@ import sys
 
 import numpy as np
 
-from . import SolverError
+from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 2  # must equal dbs_version() in native/capi.cpp
+_VERSION = 3  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -36,7 +36,7 @@ def _load():
             ("set_cloth", ct.c_int,
              [session, array, array, array, count, array, array, count, ct.POINTER(_Fabric)]),
             ("add_seam", ct.c_int, [session, array, array, count]),
-            ("start", ct.c_int, [session, real, real]),
+            ("start", ct.c_int, [session, real, real, real]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
             ("grab", ct.c_int, [session, array, array, count]),
@@ -75,8 +75,34 @@ def _array(values, kind, *shape):
     return result
 
 
+def _search_radius(data):
+    """How far around each point the solver looks for collisions, in meters.
+
+    Points closer than this limit each other's movement. If it reaches neighbors
+    in the same piece, the cloth crawls instead of falling, so stay below the
+    height of all but the narrowest triangles of every piece.
+    """
+    if len(data.triangles) == 0:
+        raise SolverError("The garment has no cloth to simulate.")
+    a, b, c = (data.rest[data.triangles[:, k]] for k in range(3))
+    u, v = b - a, c - a
+    longest = np.max([np.linalg.norm(e, axis=1) for e in (u, v, c - b)], axis=0)
+    height = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / np.maximum(longest, 1e-12)
+    piece = components(len(data.rest), data.triangles)[data.triangles[:, 0]]
+    low = min(np.percentile(height[piece == k], 5) for k in np.unique(piece))
+    # The cloth, the solver's clearance and the smallest useful gap to the body.
+    smallest = data.fabric.thickness + 0.0005 + 0.0005 + 2e-6
+    if smallest > 0.8 * low:
+        raise SolverError(
+            f"A piece has cloth points about {low * 1000:.1f} mm apart, too close for fabric "
+            f"{data.fabric.thickness * 1000:.1f} mm thick. Use a particle distance of at least "
+            f"{np.ceil(smallest / 0.5 * 1000):.0f} mm, thinner fabric, or a wider piece.")
+    return max(min(0.6 * low, 0.012), smallest)
+
+
 class _Simulation:
     def __init__(self, data, bodies, gravity, floor):
+        radius = _search_radius(data)
         self._library = _load()
         self._count = n = len(data.positions)
         m = len(data.triangles)
@@ -104,7 +130,7 @@ class _Simulation:
             for a, b in data.seams:
                 a, b = _array(a, np.uint32, len(a)), _array(b, np.uint32, len(a))
                 self._call("add_seam", a.ctypes.data, b.ctypes.data, len(a))
-            self._call("start", gravity, -np.inf if floor is None else floor)
+            self._call("start", gravity, -np.inf if floor is None else floor, radius)
         except BaseException:
             self.close()
             raise

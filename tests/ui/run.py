@@ -27,8 +27,11 @@ class UI:
 
     def __init__(self, window, area):
         self.window, self.area = window, area
-        self.region = next(r for r in area.regions if r.type == "WINDOW")
         self.at = (0, 0)
+
+    @property
+    def region(self):  # looked up each time: switching editors replaces it
+        return next(r for r in self.area.regions if r.type == "WINDOW")
 
     def context(self):
         return bpy.context.temp_override(window=self.window, area=self.area, region=self.region)

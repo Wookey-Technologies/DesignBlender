@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Simulate button, its settings and the panel in the 3D view."""
+
+import bpy
+from bpy.app.handlers import persistent
+from bpy.props import BoolProperty, PointerProperty
+from bpy.types import Operator, Panel, PropertyGroup
+
+from .. import solver
+from ..core.meshing import MeshError
+from ..core.placement import PlacementError
+from ..solver.runner import Runner
+from . import body, shape_object, state, store
+
+_GRAVITY = -9.81
+_runner = None  # the running simulation
+_timer = None  # wakes its operator
+_message = ""  # how the last one ended
+
+
+def running():
+    return _runner is not None
+
+
+def _stop():
+    """End the simulation at once. The 3D shape stays as last shown."""
+    global _runner, _timer
+    if _runner is not None:
+        _runner.stop()
+        _runner = None
+    if _timer is not None:
+        bpy.context.window_manager.event_timer_remove(_timer)
+        _timer = None
+
+
+class SimulationSettings(PropertyGroup):
+    gravity: BoolProperty(
+        name="Gravity", default=True,
+        description="Let the cloth hang. Turn it off to close the seams first. "
+                    "Can be changed during a simulation")
+    floor: BoolProperty(
+        name="Floor", default=False,
+        description="Stop the cloth at height 0. Takes effect at the next start")
+    stop_when_settled: BoolProperty(
+        name="Stop When Settled", default=True,
+        description="Stop once the seams are closed and the cloth has come to rest")
+
+
+class DESIGNBLENDER_OT_simulate(Operator):
+    """Sew the garment and drape it on the body. Press again or Esc to stop"""
+
+    bl_idname = "designblender.simulate"
+    bl_label = "Simulate"
+    bl_options = {"UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if running():
+            return True
+        if state.root(context) is None:
+            cls.poll_message_set("Create or choose a garment first")
+            return False
+        if context.mode != "OBJECT":
+            cls.poll_message_set("Switch to Object Mode first")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        global _timer, _message
+        if running():
+            _runner.stop(wait=False)  # the modal operator sees this and finishes
+            return {"CANCELLED"}
+        try:
+            self._start(context)
+        except (solver.SolverError, MeshError, PlacementError, body.BodyError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        _message = ""
+        _timer = context.window_manager.event_timer_add(1 / 30, window=context.window)
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def _start(self, context):
+        global _runner
+        settings = context.scene.designblender_simulation
+        if abs(context.scene.unit_settings.scale_length - 1) > 1e-6:
+            raise solver.SolverError("Set Scene Properties > Units > Unit Scale to 1.0")
+        backend = solver.backend()
+        target = context.scene.designblender.body
+        if target is None and settings.gravity and not settings.floor:
+            raise solver.SolverError("Choose a body, turn on the floor, or turn off gravity")
+        bodies = [] if target is None else [body.read(context, target)]
+
+        root = state.root(context)
+        garment = store.load(root)
+        mesh, positions, left_out = shape_object.starting_shape(root, garment)
+        if not mesh.pieces:
+            raise solver.SolverError("Place at least one piece in 3D first")
+        data, warnings = solver.cloth_input(garment, mesh, positions)
+        if left_out:
+            warnings.append("Left out because they are not placed: "
+                            + ", ".join(p.name for p in left_out))
+        for warning in warnings:
+            self.report({"WARNING"}, warning)
+
+        # Names, not objects: undo and file loading replace every object.
+        self.root, self.saved = root.name, root[store.PROPERTY]
+        self.scene = context.scene.name
+        self.body = target and (target.name, target.matrix_world.copy())
+        self.shape = shape_object.show(root, mesh, positions).name
+        self.count = len(positions)
+        self.gravity = settings.gravity
+        self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
+                         0.0 if settings.floor else None)
+
+    def _changed(self, context):
+        """What changed so that the simulation no longer fits, or None."""
+        if context.scene.name != self.scene:
+            return "scene"
+        target = context.scene.designblender.body
+        if target is not None and target.name not in context.scene.objects:
+            return "body"
+        if self.body != (target and (target.name, target.matrix_world)):
+            return "body"
+        root = state.root(context)
+        if root is None or root.name != self.root or root[store.PROPERTY] != self.saved:
+            return "garment"
+        obj = shape_object.find(root)
+        if obj is None or obj.name != self.shape or len(obj.data.vertices) != self.count:
+            return "garment"
+        return None if obj.mode == "OBJECT" else "mode"
+
+    def modal(self, context, event):
+        if self.runner is not _runner:  # ended by undo or loading a file
+            return {"CANCELLED"}  # unlike FINISHED, adds no undo step
+        undo = event.type == "Z" and (event.ctrl or event.oskey)
+        if event.value == "PRESS" and (event.type == "ESC" or undo):
+            _runner.stop()
+        elif event.type != "TIMER":
+            return {"PASS_THROUGH"}
+
+        changed = self._changed(context)
+        if changed:
+            return self._finish(context, f"Stopped because the {changed} changed")
+        settings = context.scene.designblender_simulation
+        if settings.gravity != self.gravity:
+            self.gravity = settings.gravity
+            _runner.set_gravity(_GRAVITY if self.gravity else 0.0)
+        # Read the state first: positions taken after it are never older.
+        current = _runner.state
+        positions = _runner.take_positions()
+        if positions is not None:
+            shape_object.move(bpy.data.objects[self.shape], positions)
+        state.redraw(context)
+        if current == "failed":
+            self.report({"ERROR"}, _runner.error)
+            return self._finish(context, "Failed: " + _runner.error)
+        if current == "stopped":
+            return self._finish(context, "Stopped")
+        if current == "settled" and settings.stop_when_settled:
+            return self._finish(context, "Settled")
+        return {"PASS_THROUGH"}
+
+    def cancel(self, context):  # Blender closed the window or is quitting
+        _stop()
+
+    def _finish(self, context, message):
+        global _message
+        steps = _runner.steps
+        _stop()
+        _message = f"{message} after {steps} steps" if steps else message
+        state.redraw(context)
+        return {"FINISHED"}
+
+
+class DESIGNBLENDER_PT_simulate(Panel):
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "DesignBlender"
+    bl_label = "Simulation"
+
+    def draw(self, context):
+        layout = self.layout
+        settings, main = context.scene.designblender_simulation, context.scene.designblender
+        column = layout.column()
+        column.enabled = not running()
+        column.prop(main, "garment")
+        column.prop(main, "body")
+        row = layout.row()
+        row.scale_y = 1.5
+        if running():
+            row.operator(DESIGNBLENDER_OT_simulate.bl_idname, text="Stop", icon="PAUSE", depress=True)
+            layout.label(text="Preparing..." if _runner.state == "starting"
+                         else f"Running, step {_runner.steps}")
+        else:
+            row.operator(DESIGNBLENDER_OT_simulate.bl_idname, icon="PLAY")
+            if _message:
+                layout.label(text=_message)
+        layout.prop(settings, "gravity")
+        layout.prop(settings, "floor")
+        layout.prop(settings, "stop_when_settled")
+
+
+@persistent
+def _before_replacing_data(*_):
+    global _message
+    if running():
+        _stop()
+        _message = "Stopped"
+
+
+_HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
+
+
+_CLASSES = (SimulationSettings, DESIGNBLENDER_OT_simulate, DESIGNBLENDER_PT_simulate)
+
+
+def register():
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.designblender_simulation = PointerProperty(type=SimulationSettings)
+    for handlers in _HANDLERS:
+        handlers.append(_before_replacing_data)
+
+
+def unregister():
+    _stop()
+    for handlers in _HANDLERS:
+        handlers.remove(_before_replacing_data)
+    del bpy.types.Scene.designblender_simulation
+    for cls in reversed(_CLASSES):
+        bpy.utils.unregister_class(cls)

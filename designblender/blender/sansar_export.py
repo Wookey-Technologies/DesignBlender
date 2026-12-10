@@ -164,13 +164,10 @@ def _export_render_glb(context, welded):
 
 def _write_atomic(filepath, data):
     folder = os.path.dirname(os.path.abspath(filepath))
+    temporary = os.path.join(folder, f".{os.path.basename(filepath)}.{os.getpid()}.tmp")
     try:
         os.makedirs(folder, exist_ok=True)
-        handle, temporary = tempfile.mkstemp(prefix=".designblender_sansar_", suffix=".glb", dir=folder)
-    except OSError as error:
-        raise ExportError(f"Could not write {filepath}: {error}") from error
-    try:
-        with os.fdopen(handle, "wb") as stream:
+        with open(temporary, "wb") as stream:  # not mkstemp, which hides the file from other users
             stream.write(data)
         os.replace(temporary, filepath)
     except OSError as error:
