@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import curves, document as doc, editing
+from designblender.core import curves, document as doc, editing, mirroring
 from designblender.core.editing import EditError
 from samples import pair_up, two_panels
 
@@ -55,13 +55,16 @@ class EditingTest(unittest.TestCase):
         np.testing.assert_allclose(a, b, rtol=0, atol=tolerance)
 
     def assertMirrored(self, g):
-        pair = g.pairs[0]
-        a, b = g.piece(pair.a), g.piece(pair.b)
-        self.assertEqual(len(a.outline), len(b.outline))
-        edges = {e.id: e for e in doc.piece_edges(b)}
-        for edge in doc.piece_edges(a):
-            self.assertClose(editing.edge_curve(a, edge) * (-1, 1),
-                             editing.edge_curve(b, edges[pair.match[edge.id]]))
+        self.assertTrue(g.pairs)
+        for pair in g.pairs:
+            if not pair.shape:
+                continue
+            a, b = g.piece(pair.a), g.piece(pair.b)
+            self.assertEqual(len(a.outline), len(b.outline))
+            edges = {e.id: e for e in doc.piece_edges(b)}
+            for edge in doc.piece_edges(a):
+                self.assertClose(editing.edge_curve(a, edge) * (-1, 1),
+                                 editing.edge_curve(b, edges[pair.match[edge.id]]))
 
 
 class CreateTest(EditingTest):
@@ -379,6 +382,10 @@ class RandomEditsTest(EditingTest):
                     ("points", lambda: editing.transform_points(g, rng.sample(points, 2), near(0.05))),
                     ("scale", lambda: editing.scale_pieces(g, [g.pieces[0].id], (1.1, 0.9), near(1))),
                     ("rotate", lambda: editing.rotate_pieces(g, [g.pieces[0].id], rng.random(), near(1))),
+                    ("pair", lambda: mirroring.pair_pieces(g, g.pieces[0].id, g.pieces[1].id)),
+                    ("unpair", lambda: mirroring.unpair(g, [g.pieces[0].id])),
+                    ("mirror", lambda: mirroring.mirror_copy(g, [g.pieces[0].id]) if len(g.pieces) < 6 else None),
+                    ("link", lambda: mirroring.set_link(g, g.pairs[0].id, shape=not g.pairs[0].shape) if g.pairs else None),
                 ])
                 before = doc.dumps(g)
                 try:
@@ -389,7 +396,7 @@ class RandomEditsTest(EditingTest):
                 doc.validate(g)
                 if g.pairs:
                     self.assertMirrored(g)
-        self.assertEqual(len(done), 7, done)
+        self.assertEqual(len(done), 11, done)
 
 
 if __name__ == "__main__":
