@@ -4,7 +4,20 @@ An open-source garment design add-on for Blender. Draft 2D patterns, sew them,
 place them on an avatar, drape them with a cloth simulation, and export the
 result to Sansar.
 
-**Status: early development. There is nothing usable to install yet.**
+**Status: early development. Apple Silicon packages are available to build.**
+
+## Building and installing
+
+On an Apple Silicon Mac, with Blender 5.3+, CMake 3.24+ and Apple's C++ tools,
+run `scripts/package.sh`. It builds the solver, checks the library and licenses,
+and proves the zip in a temporary Blender profile before saving
+`dist/designblender-0.1.0-macos-arm64.zip`. Building downloads Eigen once.
+In Blender, choose **Edit > Preferences > Get Extensions > menu > Install from
+Disk**, choose that zip and enable DesignBlender. Installation needs no compiler
+or CMake; the package targets macOS 13.0+ on Apple Silicon.
+The library has an ad hoc signature, without Apple notarization; a quarantined
+library can be blocked by Gatekeeper. See [packaging notes](native/PACKAGING.md)
+for the tested download behavior and the steps still needed for Windows/Linux.
 
 ## Exporting to Sansar
 
