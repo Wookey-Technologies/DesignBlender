@@ -123,6 +123,10 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
     materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric)
+    owners = garment.edge_owners()
+    if any(a.enabled and any(owners[s.edge][0].state != "off" and owners[s.edge][0].id in mesh.pieces
+                             for s in a.spans) for a in garment.attachments):
+        warnings.append("Sansar v1 leaves out held bands. The garment will need support when simulated there.")
 
     return WeldedGarment(
         positions=welded_pos,

@@ -54,6 +54,7 @@ class ClothInput:
     triangle_fabric: np.ndarray  # (m,) index into fabrics
     folds: dict = field(default_factory=dict)  # (vertex, vertex) -> signed angle
     seam_angles: list = field(default_factory=list)  # signed angle for each seam; empty means flat
+    holds: list = field(default_factory=list)  # BodyHold springs, independent of hand dragging
 
 
 class Simulation(Protocol):
@@ -107,6 +108,8 @@ def cloth_input(garment, mesh, positions):
 
     Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
     """
+    from .holds import body_holds
+
     pieces = [garment.piece(p) for p in mesh.pieces]
     if not pieces:
         raise SolverError("There are no pieces to simulate.")
@@ -153,4 +156,5 @@ def cloth_input(garment, mesh, positions):
     return ClothInput(
         np.asarray(positions, float), rest, mesh.triangles, metric, frozen[mesh.vertex_piece],
         [(c.a, c.b) for c in mesh.chains], fabrics, triangle_fabric, folds,
-        [angle(seams[c.seam].fold) for c in mesh.chains]), warnings
+        [angle(seams[c.seam].fold) for c in mesh.chains],
+        body_holds(garment, mesh, np.asarray(positions))), warnings

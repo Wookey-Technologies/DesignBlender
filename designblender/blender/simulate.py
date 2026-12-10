@@ -10,7 +10,7 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, cloth_drag, drape_record, shape_object, state, store
+from . import body, cloth_drag, drape_record, hold_record, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -93,8 +93,6 @@ class DESIGNBLENDER_OT_simulate(Operator):
             raise solver.SolverError("Set Scene Properties > Units > Unit Scale to 1.0")
         backend = solver.backend()
         target = context.scene.designblender.body
-        if target is None and settings.gravity and not settings.floor:
-            raise solver.SolverError("Choose a body, turn on the floor, or turn off gravity")
         bodies = [] if target is None else [body.read(context, target)]
 
         root = state.root(context)
@@ -103,6 +101,19 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if not mesh.pieces:
             raise solver.SolverError("Place at least one piece in 3D first")
         data, warnings = solver.cloth_input(garment, mesh, positions)
+        self.hold_key = None
+        self.data = data
+        if not bodies:
+            owners = garment.edge_owners()
+            marked = any(a.enabled and any(owners[s.edge][0].id in mesh.pieces for s in a.spans)
+                         for a in garment.attachments)
+            if marked:
+                warnings.append("No body is selected. The garment will simulate without holding its marked bands.")
+            elif settings.gravity and not settings.floor:
+                raise solver.SolverError("Choose a body, turn on the floor, or turn off gravity")
+        elif data.holds:
+            self.hold_key = hold_record.key(garment, mesh, bodies[0])
+            hold_record.read(shape_object.find(root), self.hold_key, data)
         if left_out:
             warnings.append("Left out because they are not placed: "
                             + ", ".join(p.name for p in left_out))
@@ -188,7 +199,9 @@ class DESIGNBLENDER_OT_simulate(Operator):
                 and obj is not None and obj.type == "MESH" and obj.mode == "OBJECT"
                 and obj.data.session_uid == self.mesh
                 and len(obj.data.vertices) == self.count):
-            drape_record.write(obj.data, self.simulated_body, shape_object.read(obj).positions, self.settled)
+            positions = shape_object.read(obj).positions
+            drape_record.write(obj.data, self.simulated_body, positions, self.settled)
+            hold_record.write(obj.data, self.hold_key, self.data, positions)
         _message = f"{message} after {steps} steps" if steps else message
         state.redraw(context)
         return {"FINISHED"}

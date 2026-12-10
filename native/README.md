@@ -12,6 +12,7 @@ See [small-detail measurements](SMALL_DETAILS.md) for the measured effects of
 clipped corners, darts and other short edges on falling and settled drape.
 See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.
 See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grabs.
+See [held-band measurements](HELD_BANDS.md) for body support, spacing and restart behavior.
 
 ## Fast cloth motion
 
@@ -86,7 +87,7 @@ and bending. Upstream supplies their physical parameters per mesh. Collision
 friction, half-thickness and body clearance are mesh properties throughout
 topology, detection, recovery, floor contact and the movement certificates.
 
-The adapter passes a fabric table and one fabric index per triangle (C ABI 5).
+The adapter passes a fabric table and one fabric index per triangle (introduced in C ABI 5).
 Every triangle selects its piece's fabric, including the garment default.
 Density, warp and weft stretch, shear, and bending use those local values.
 As before, bending is isotropic: each fabric's warp and weft bending values

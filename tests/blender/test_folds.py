@@ -170,6 +170,15 @@ class FoldInputTest(unittest.TestCase):
 
 @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
 class FoldSimulationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # These coupons have only a few dozen points; thread dispatch dominates.
+        library = sansar_clothfit._load()
+        create = library.dbs_create
+        worker = mock.patch.object(library, "dbs_create", side_effect=lambda _: create(1))
+        worker.start()
+        cls.addClassCleanup(worker.stop)
+
     def test_right_angle_and_direction(self):
         for kind in ("line", "seam"):
             for direction, sign in (("mountain", 1), ("valley", -1)):

@@ -6,6 +6,7 @@
 // used from two threads at once.
 #include "SansarClothFit/CpuExecutor.h"
 #include "SansarClothFit/VbdScene.h"
+#include "body_holds.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,7 @@ struct dbs_session
     std::string message;
     uint32_t clothMesh = cf::invalidId;
     std::vector<uint32_t> held; // cloth vertices, not solver particles
+    DesignBlender::BodyHolds holds;
     double motion = 0;
     bool started = false;
 };
@@ -123,7 +125,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 5; }
+DBS_API uint32_t dbs_version() { return 6; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -272,6 +274,27 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
     });
 }
 
+// Spring coefficients are N/m, already multiplied by flat cloth area.
+DBS_API int dbs_add_hold(dbs_session* s, const uint32_t* vertices, const double* stiffness,
+                         const double* heights, uint32_t count)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "held bands go after the garment and before starting");
+        DesignBlender::HeldBand band;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            require(vertices[i] < s->cloth.positions.size(), "a held band uses a missing cloth point");
+            require(std::isfinite(stiffness[i]) && stiffness[i] > 0 && std::isfinite(heights[i]),
+                    "A held band needs positive stiffness and a finite height.");
+            band.vertices.push_back(vertices[i]);
+            band.stiffness.push_back(stiffness[i]);
+            band.heights.push_back(heights[i]);
+        }
+        band.targets.resize(count);
+        s->holds.bands.push_back(std::move(band));
+    });
+}
+
 // radius is how far around each point to look for collisions, in meters.
 // Moves cloth out of the bodies if needed. This can take several seconds.
 DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radius)
@@ -313,6 +336,16 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
                 scene.pinTargets.set(v, scene.positions.get(v));
             }
         require(scene.recover(), scene.diagnostic.message);
+        if (!s->holds.bands.empty())
+        {
+            // Keep every spring soft, even for an unusually large authored value.
+            double total = 0;
+            for (const auto& band : s->holds.bands)
+                for (auto stiffness : band.stiffness)
+                    total += stiffness;
+            scene.adjustableAnchorStiffness = std::max(scene.adjustableAnchorStiffness, 2 * total);
+            s->holds.prepare(scene);
+        }
         s->started = true;
     });
 }
@@ -323,7 +356,13 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         require(s->started, "the simulation has not started");
         // Measured here because the solver's own figure restarts when seams join.
         const auto before = s->scene.expand(s->clothMesh, s->scene.positions);
-        require(s->scene.step(seconds, 4) && !done(s->scene), s->scene.diagnostic.message);
+        const bool holding = !s->holds.bands.empty();
+        if (holding)
+            s->holds.apply(s->scene, s->clothMesh, s->held, seconds);
+        // Closing seams are much stiffer than the band. Resolve their shared
+        // motion before returning to the ordinary draping work per step.
+        const unsigned iterations = holding && s->scene.constructionPending() ? 16 : 4;
+        require(s->scene.step(seconds, iterations) && !done(s->scene), s->scene.diagnostic.message);
         const auto after = s->scene.expand(s->clothMesh, s->scene.positions);
         s->motion = 0;
         for (size_t i = 0; i < before.size(); ++i)
@@ -381,7 +420,7 @@ DBS_API int dbs_grab(dbs_session* s, const uint32_t* vertices, const double* xyz
             const auto v = s->scene.particle(s->clothMesh, vertices[i]);
             if (isLocked(s->scene, v))
                 continue;
-            s->scene.pinStrength[v] = holdStrength;
+            s->scene.pinStrength[v] = holdStrength * 100000 / s->scene.adjustableAnchorStiffness;
             s->scene.pinTargets.set(v, targets[i]);
             s->held.push_back(vertices[i]);
         }
