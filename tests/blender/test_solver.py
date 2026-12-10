@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: Apache-2.0
+import math
+import time
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from designblender import solver
+from designblender.blender.delaunay import cdt
+from designblender.core import meshing
+from designblender.core.document import new_garment
+from designblender.solver import sansar_clothfit
+from samples import add_rectangle, two_panels
+
+STEP = 1 / 120
+
+
+def ellipsoid(radii, center, around=48, up=32):
+    """A closed body with triangles facing outward."""
+    points = [(0, 0, -1)]
+    for v in range(1, up):
+        t = math.pi * v / up - math.pi / 2
+        points += [(math.cos(t) * math.cos(p), math.cos(t) * math.sin(p), math.sin(t))
+                   for p in (2 * math.pi * u / around for u in range(around))]
+    points.append((0, 0, 1))
+    top, faces = len(points) - 1, []
+    at = lambda v, u: 1 + (v - 1) * around + u % around
+    for u in range(around):
+        faces += [(0, at(1, u + 1), at(1, u)), (top, at(up - 1, u), at(up - 1, u + 1))]
+        for v in range(1, up - 1):
+            faces += [(at(v, u), at(v, u + 1), at(v + 1, u + 1)), (at(v, u), at(v + 1, u + 1), at(v + 1, u))]
+    return solver.Body(np.array(points) * radii + center, np.array(faces))
+
+
+def around_body(mesh, radius, gap, base):
+    """Bend two 0.5 m wide panels into half circles, `gap` apart at the sides."""
+    opening = gap / 2 / radius
+    angle = opening + mesh.rest[:, 0] / 0.5 * (math.pi - 2 * opening)
+    angle = np.where(mesh.vertex_piece == 0, -angle, angle)  # front toward -Y
+    return np.column_stack([-radius * np.cos(angle), radius * np.sin(angle) * 0.85, base + mesh.rest[:, 1]])
+
+
+def largest_stretch(mesh, positions):
+    pairs = np.concatenate([mesh.triangles[:, [0, 1]], mesh.triangles[:, [1, 2]], mesh.triangles[:, [2, 0]]])
+    now = np.linalg.norm(positions[pairs[:, 0]] - positions[pairs[:, 1]], axis=1)
+    rest = np.linalg.norm(mesh.rest[pairs[:, 0]] - mesh.rest[pairs[:, 1]], axis=1)
+    return (now / rest).max()
+
+
+class InputTest(unittest.TestCase):
+    def test_grain_turns_the_metric(self):
+        g = two_panels()
+        g.pieces[0].grain = math.pi / 2  # warp along local -X
+        mesh = meshing.build(g, cdt)
+        data, warnings = solver.cloth_input(g, mesh, np.zeros((len(mesh.rest), 3)))
+        self.assertEqual(warnings, [])
+        corners = mesh.rest[mesh.triangles]
+        front, back = mesh.triangle_piece == 0, mesh.triangle_piece == 1
+        np.testing.assert_allclose(data.metric[back], corners[back], atol=1e-12)
+        np.testing.assert_allclose(data.metric[front][..., 0], corners[front][..., 1], atol=1e-12)
+        np.testing.assert_allclose(data.metric[front][..., 1], -corners[front][..., 0], atol=1e-12)
+
+    def test_mixed_fabrics_are_reported(self):
+        g = two_panels()
+        other = type(g.fabrics[0])(g.new_id("fabric"), "Rib knit")
+        g.fabrics.append(other)
+        g.pieces[0].fabric = other.id
+        g.pieces[0].points = {k: (x * 2, y) for k, (x, y) in g.pieces[0].points.items()}
+        mesh = meshing.build(g, cdt)
+        data, warnings = solver.cloth_input(g, mesh, np.zeros((len(mesh.rest), 3)))
+        self.assertIs(data.fabric, other)
+        self.assertIn("Rib knit", warnings[0])
+
+    def test_missing_library_is_explained(self):
+        with mock.patch.object(sansar_clothfit, "LIBRARY", "/nowhere"):
+            with self.assertRaisesRegex(solver.SolverError, "not included for this system"):
+                solver.backend()
+
+
+@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+class SimulationTest(unittest.TestCase):
+    def sheet(self, size=0.3, state="active"):
+        g = new_garment("Sheet")
+        add_rectangle(g, "Sheet", size, size).state = state
+        mesh = meshing.build(g, cdt)
+        flat = np.column_stack([mesh.rest - size / 2, np.full(len(mesh.rest), 1.0)])
+        return mesh, solver.cloth_input(g, mesh, flat)[0]
+
+    def test_two_panels_are_sewn_around_a_body(self):
+        g = two_panels()
+        g.particle_distance = 0.015
+        mesh = meshing.build(g, cdt)
+        radii, center = np.array([0.17, 0.12, 0.45]), np.array([0, 0, 1.0])
+        start = around_body(mesh, 0.21, 0.06, 0.75)
+        data, _ = solver.cloth_input(g, mesh, start)
+        sim = solver.backend().start(data, [ellipsoid(radii, center)])
+        np.testing.assert_allclose(sim.positions(), start, atol=1e-9)
+        self.assertFalse(sim.sewn())
+
+        began, steps, quiet = time.perf_counter(), 0, 0
+        while steps < 1500 and quiet < 30:
+            before = sim.positions()
+            sim.step(STEP)
+            steps += 1
+            moved = np.linalg.norm(sim.positions() - before, axis=1).max()
+            self.assertAlmostEqual(sim.motion(), moved, places=9)
+            quiet = quiet + 1 if sim.sewn() and moved < 1e-4 else 0
+        self.assertEqual(quiet, 30)
+        print(f"{len(mesh.rest)} vertices, {steps} steps, "
+              f"{(time.perf_counter() - began) / steps * 1000:.1f} ms each ", end="")
+        end = sim.positions()
+        for chain in mesh.chains:
+            np.testing.assert_allclose(end[chain.a], end[chain.b], atol=1e-9)
+        outside = np.linalg.norm((end - center) / radii, axis=1)
+        self.assertGreater(outside.min(), 1.0)
+        stretch = largest_stretch(mesh, end)
+        print(f"stretch {stretch:.3f} ", end="")
+        self.assertLess(stretch, 1.25)
+        self.assertGreater(end[:, 2].min(), 0.4)  # still on the body
+        sim.close()
+
+    def test_free_fall(self):
+        _, data = self.sheet()
+        sim = solver.backend().start(data)
+        for _ in range(24):
+            sim.step(STEP)
+        drop = 1.0 - sim.positions()[:, 2]
+        self.assertGreater(drop.min(), 0.05)
+        self.assertLess(drop.max(), 0.21)  # no faster than gravity allows
+
+    def test_no_gravity_means_no_motion(self):
+        _, data = self.sheet()
+        sim = solver.backend().start(data, gravity=0.0)
+        for _ in range(10):
+            sim.step(STEP)
+        np.testing.assert_allclose(sim.positions(), data.positions, atol=1e-6)
+
+    def test_floor(self):
+        _, data = self.sheet()
+        sim = solver.backend().start(data, floor=0.95)
+        for _ in range(120):
+            sim.step(STEP)
+        self.assertGreater(sim.positions()[:, 2].min(), 0.95 - 1e-6)
+        self.assertLess(sim.positions()[:, 2].max(), 0.97)
+
+    def test_frozen_pieces_stay_put(self):
+        _, data = self.sheet(state="frozen")
+        sim = solver.backend().start(data)
+        for _ in range(20):
+            sim.step(STEP)
+        np.testing.assert_allclose(sim.positions(), data.positions, atol=1e-9)
+        with self.assertRaisesRegex(solver.SolverError, "frozen"):
+            sim.grab(0, (0, 0, 2))
+
+    def test_grab_and_release(self):
+        _, data = self.sheet()
+        sim = solver.backend().start(data)
+        corner = int(np.argmin(data.positions[:, :2].sum(axis=1)))
+        held = data.positions[corner].copy()
+        sim.grab(corner, held)
+        for _ in range(60):
+            sim.step(STEP)
+        z = sim.positions()[:, 2]
+        self.assertLess(abs(z[corner] - held[2]), 0.02)
+        self.assertLess(z.mean(), 0.95)
+        sim.release()
+        for _ in range(30):
+            sim.step(STEP)
+        self.assertLess(sim.positions()[corner, 2], held[2] - 0.05)
+
+    def test_bad_input_raises(self):
+        _, data = self.sheet()
+        data.positions[0, 0] = np.nan
+        with self.assertRaises(ValueError):
+            solver.backend().start(data)
+        _, data = self.sheet()
+        sim = solver.backend().start(data)
+        with self.assertRaises(solver.SolverError):
+            sim.step(-1.0)
+        sim.close()
+        with self.assertRaisesRegex(solver.SolverError, "closed"):
+            sim.step(STEP)

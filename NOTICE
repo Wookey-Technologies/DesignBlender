@@ -2,3 +2,18 @@ DesignBlender
 Copyright 2026 Sansar
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software from other projects:
+
+SansarClothFit (native/SansarClothFit)
+  Copyright 2026 Sansar. Apache License 2.0.
+  Parts are adapted from:
+  - Gaia, https://github.com/AnkaChan/Gaia
+    Copyright 2023 Anka He Chen and Gaia contributors. Apache License 2.0.
+  - Newton, https://github.com/newton-physics/newton
+    Copyright (c) 2025 The Newton Developers. Apache License 2.0.
+  See native/SansarClothFit/NOTICE and port-map.json for details.
+
+Eigen 3.4.0, compiled into the solver library but not stored here
+  Mozilla Public License 2.0, with parts under BSD and similar licenses.
+  Source: https://gitlab.com/libeigen/eigen/-/tree/3.4.0

@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "Numeric.h"
+#include <string>
+namespace SansarClothFit {
+struct Topology;
+// Both sides run in corresponding authored direction. Reverse B explicitly
+// when importing opposite boundary winding; no nearest-position matching.
+struct SeamChain {
+    std::string name;
+    std::vector<uint32_t> a, b;
+    double gap = 0, stiffness = 100000, compliance = 0, bending = .0002;
+    bool distributed = false; // stiffness N/m^2 times dual boundary length m; otherwise N/m
+    // Legacy v1 explicitly authored each sample pair. Retain that piecewise
+    // arclength correspondence even when the two rest edge lengths differ.
+    bool pairedSamples = false;
+    bool closed = false; // periodic boundary; no repeated endpoint particle
+};
+struct Stitch {
+    std::array<uint32_t,4> vertices{invalidId,invalidId,invalidId,invalidId};
+    std::array<double,4> weights{};
+    uint32_t chain = 0;
+    double gap = 0, initialGap = 0, stiffness = 0;
+    Vec3 initialDifference{};
+};
+struct SeamHinge {
+    // Four virtual corners, up to ten physical DoFs (barycentric N:M edges).
+    std::array<uint32_t,10> vertices{};
+    std::array<std::array<double,10>,4> weights{};
+    double stiffness = 0;
+    double designedGap = 0;
+    uint32_t chain = 0;
+};
+struct SeamGap {
+    std::string name;
+    double designed = 0, actualP95 = 0, actualMax = 0, errorP95 = 0, errorMax = 0;
+    uint32_t stitches = 0;
+};
+bool seamHingeGeometry(const SeamHinge&, const Soa3&, std::array<Vec3,4>&);
+double stitchEnergy(const Stitch&, const Soa3&, double restGap, double stiffness);
+void stitchBlock(const Stitch&, uint32_t, const Soa3&, double restGap, double stiffness, Vec3&, Mat3&);
+class SeamModel {
+  public:
+    std::vector<SeamChain> chains;
+    std::vector<Stitch> stitches;
+    std::vector<SeamHinge> bends;
+    Csr participation, bendParticipation;
+    double progress = 0, duration = 1.5, stiffnessScale = 1;
+    void cook(Topology&, const Soa3& rest, const Soa3& arrangement, bool preclosedFit = false);
+    void reweight(const Topology&, const Soa3& rest);
+    void block(uint32_t, const Soa3&, Vec3&, Mat3&) const;
+    double energy(const Soa3&) const;
+    std::vector<SeamGap> gaps(const Soa3&) const;
+    Soa3 normals(const Topology&, const Soa3&) const;
+};
+} // namespace SansarClothFit

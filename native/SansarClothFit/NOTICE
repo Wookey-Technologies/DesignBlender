@@ -1,0 +1,31 @@
+SansarClothFit S1.1 numerical library
+Copyright 2026 Sansar. Licensed under Apache-2.0 (LICENSE).
+
+StVK membrane and OGC feasible-region/contact equations adapted from Gaia:
+https://github.com/AnkaChan/Gaia
+c229692045465a76233f9fba9197fb22bbfb3694
+Copyright 2023 Anka He Chen and Gaia contributors. Apache-2.0.
+Per-file attribution appears in FabricModel.cpp and OgcContact.cpp.
+OGC paper code is Gaia/Newton, linked by the authors at
+https://ankachan.github.io/Projects/OGC/index.html (SIGGRAPH 2025).
+The adapted source files carry the repositories' Apache-2.0 grant;
+no paper text, MeshFrame, Stanford PLY implementation or research IO is copied.
+
+Own Planar-DAT code guided by Newton VBD division-plane/truncation kernels:
+https://github.com/newton-physics/newton
+1a7c55167183dca71b3ad3b33c3d5ab8354b54b3
+Copyright (c) 2025 The Newton Developers.
+Apache-2.0. Newton reference clone is ignored .tmp/newton; no Warp/CUDA runtime.
+
+Library uses unchanged LLCloth/PbdGarment.{h,cpp} v1 codec by source reference.
+No engine, MeshFrame, Embree, CuMatrix, PLY or CUDA library dependency.
+The CPU sparse preconditioner uses existing repository Eigen 3.4.0 headers
+under EIGEN_MPL2_ONLY (MPL-2.0 and permissive per-file licenses).
+Exact unmodified Eigen source:
+https://gitlab.com/libeigen/eigen/-/tree/3147391d946bb4b6c68edd901f2add6ac1f31f8c
+Recipients can obtain the covered source at that URL; retain the COPYING
+texts supplied beside this NOTICE. No proprietary engine source is offered
+under MPL-2.0. The standalone library includes owned LLCloth/PbdGarment
+codec source by reference; publishing that library also needs its source grant.
+Harness reuses existing Eigen, RapidJSON (MIT), and independent
+VbdSpike/Intersection.h; their existing repository licenses apply.
