@@ -63,7 +63,7 @@ class InputTest(unittest.TestCase):
         np.testing.assert_allclose(data.metric[front][..., 0], corners[front][..., 1], atol=1e-12)
         np.testing.assert_allclose(data.metric[front][..., 1], -corners[front][..., 0], atol=1e-12)
 
-    def test_mixed_fabrics_are_reported(self):
+    def test_each_triangle_keeps_its_pieces_fabric(self):
         g = two_panels()
         other = type(g.fabrics[0])(g.new_id("fabric"), "Rib knit")
         g.fabrics.append(other)
@@ -71,8 +71,21 @@ class InputTest(unittest.TestCase):
         g.pieces[0].points = {k: (x * 2, y) for k, (x, y) in g.pieces[0].points.items()}
         mesh = meshing.build(g, cdt)
         data, warnings = solver.cloth_input(g, mesh, np.zeros((len(mesh.rest), 3)))
-        self.assertIs(data.fabric, other)
-        self.assertIn("Rib knit", warnings[0])
+        self.assertEqual(warnings, [])
+        self.assertIs(data.fabrics[data.triangle_fabric[mesh.triangle_piece == 0][0]], other)
+        for i, piece in enumerate(g.pieces):
+            expected = piece.fabric or g.default_fabric
+            self.assertEqual({data.fabrics[k].id for k in data.triangle_fabric[mesh.triangle_piece == i]}, {expected})
+
+    def test_collision_limits_are_reported(self):
+        g = two_panels()
+        other = type(g.fabrics[0])(g.new_id("fabric"), "Denim", thickness=.0012, friction=.5)
+        g.fabrics.append(other)
+        g.pieces[1].fabric = other.id
+        mesh = meshing.build(g, cdt)
+        _, warnings = solver.cloth_input(g, mesh, np.zeros((len(mesh.rest), 3)))
+        self.assertEqual(warnings, ["Collision friction is 0.5 for every piece (the highest assigned value).",
+                                    "Collision thickness is 1.2 mm for every piece (the thickest assigned fabric)."])
 
     def test_missing_library_is_explained(self):
         with mock.patch.object(sansar_clothfit, "LIBRARY", "/nowhere"):
@@ -342,6 +355,10 @@ class SimulationTest(unittest.TestCase):
         g.particle_distance = 0.02
         fixed, free = (add_rectangle(g, n, 0.2, 0.2) for n in ("Fixed", "Free"))
         fixed.state = "frozen"
+        other = type(g.fabrics[0])(g.new_id("fabric"), "Heavy cloth", density=.4,
+                                    stretch_weft=80000, stretch_warp=120000, bend_warp=3e-4, bend_weft=3e-4)
+        g.fabrics.append(other)
+        free.fabric = other.id
         g.seams.append(Seam(g.new_id("seam"), [Span(fixed.outline[1].id)],
                             [Span(free.outline[3].id, 1.0, 0.0)]))
         mesh = meshing.build(g, cdt)

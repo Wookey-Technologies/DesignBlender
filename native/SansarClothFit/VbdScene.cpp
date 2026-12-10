@@ -63,6 +63,11 @@ std::vector<Vec3> VbdScene::expand(uint32_t mesh, const Soa3& values) const {
     return result;
 }
 uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegacySeams) {
+    if(!source.triangleFabrics.empty()) {
+        if(source.triangleFabrics.size()!=source.triangles.size()||source.charts.empty()||!source.calibratedFabric)
+            throw std::runtime_error("triangle fabrics require one grain chart per triangle");
+        for(const auto& fabric:source.triangleFabrics)fabric.validate();
+    }
     // Validate the authored topology before any compaction or scene mutation.
     Topology admittedTopology;Soa3 admittedPositions,admittedRest;
     admittedTopology.add(source,active,admittedPositions,admittedRest);
@@ -202,23 +207,43 @@ uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegac
 void VbdScene::rebuildMaterial() {
     material.resize(topology.faceA.size());
     masses.assign(positions.size(), 0);
+    vertexAreas.assign(positions.size(), 0);
     for (uint32_t f = 0; f < topology.faceA.size(); ++f) {
         auto v = topology.face(f);
         uint32_t m = topology.faceMesh[f];
         if(topology.arbitraryCollider(m))continue; // Kinematic surfaces have no membrane or mass.
         auto rx=(particleMaps[m].weldedPairs||!meshSources[m].cornerRest.empty())?panelRest[f]:std::array<Vec3,3>{rest.get(v[0]),rest.get(v[1]),rest.get(v[2])};
-        material[f] = chartPresent[f]?restTriangle(faceCharts[f],meshFabric[m]):
+        const auto& fabrics=meshSources[m].triangleFabrics;
+        const auto& fabric=fabrics.empty()?meshFabric[m]:fabrics[f-topology.meshes[m].faceBegin];
+        material[f] = chartPresent[f]?restTriangle(faceCharts[f],fabric):
             restTriangle(rx[0],rx[1],rx[2],meshYoung[m]);
         if(experimentalCollapseBarrier)material[f].collapseStiffness=.1*std::sqrt(material[f].c00*material[f].c11);
-        for (auto i : v)
-            masses[i] += meshDensity[m] * material[f].area / 3;
+        for (auto i : v) {
+            masses[i] += (fabrics.empty()?meshDensity[m]:fabric.density) * material[f].area / 3;
+            vertexAreas[i] += material[f].area / 3;
+        }
     }
+    // Keep the uniform path's arithmetic; mixed density cannot recover area from mass.
+    for(uint32_t v=0;v<masses.size();++v)if(meshSources[topology.vertexMesh[v]].triangleFabrics.empty())
+        vertexAreas[v]=masses[v]/meshDensity[topology.vertexMesh[v]];
     for(auto mass:masses)if(!std::isfinite(mass))throw std::runtime_error("nonfinite accumulated mass");
     restAngles.assign(topology.edgeA.size(),0);bendWeights=restAngles;
     std::vector<std::pair<uint32_t,uint32_t>> participation;
     for(uint32_t e=0;e<topology.edgeA.size();++e) {
         if(topology.edgeOpp1[e]==invalidId||!topology.meshes[topology.edgeMesh[e]].active)continue;
         std::array<uint32_t,4> ids{topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};
+        double rigidity=meshBending[topology.edgeMesh[e]];
+        const auto& fabrics=meshSources[topology.edgeMesh[e]].triangleFabrics;
+        if(!fabrics.empty()) {
+            double sides[2]{};unsigned count=0;
+            for(uint32_t k=topology.faces.offsets[ids[0]];k<topology.faces.offsets[ids[0]+1];++k) {
+                auto f=topology.faces.ids[k];auto tri=topology.face(f);
+                if(std::find(tri.begin(),tri.end(),ids[1])!=tri.end()&&count<2)
+                    sides[count++]=fabrics[f-topology.meshes[topology.edgeMesh[e]].faceBegin].bending;
+            }
+            if(count!=2)throw std::runtime_error("missing fabric at bending hinge");
+            rigidity=joinedRigidity(sides[0],sides[1]);
+        }
         std::array<Vec3,4> x{rest.get(ids[0]),rest.get(ids[1]),rest.get(ids[2]),rest.get(ids[3])};
         // Welded particles mix the rest of unrelated panels, which can make
         // this hinge degenerate, so it is only read where that cannot happen.
@@ -226,7 +251,7 @@ void VbdScene::rebuildMaterial() {
         double creaseLength=panels?0:length(x[1]-x[0]);
         if(std::isfinite(authoredFoldAngles[e]))restAngles[e]=authoredFoldAngles[e];
         else if(!panels||!meshSources[topology.edgeMesh[e]].foldAngles.empty())restAngles[e]=dihedral(x);
-        if(!panels)bendWeights[e]=bendingWeight(x,meshBending[topology.edgeMesh[e]]);
+        if(!panels)bendWeights[e]=bendingWeight(x,rigidity);
         if(panels){
             // Intrinsic edge lengths and dual areas belong to the two panels,
             // just like membrane rest. Quotient-coordinate averaging must not
@@ -243,7 +268,7 @@ void VbdScene::rebuildMaterial() {
                         originalEdge[count]=std::minmax(original[a],original[b]);}
                     lengthSquared+=dot(r[j]-r[(j+1)%3],r[j]-r[(j+1)%3]);++count;}}
             if(count!=2||area<=1e-16)throw std::runtime_error("invalid welded hinge panel support");
-            bendWeights[e]=meshBending[topology.edgeMesh[e]]*(lengthSquared/count)/area;
+            bendWeights[e]=rigidity*(lengthSquared/count)/area;
             creaseLength=std::sqrt(lengthSquared/count);
             if(meshSources[topology.edgeMesh[e]].foldAngles.empty())
                 restAngles[e]=originalEdge[0]==originalEdge[1]&&length(panelHinge[0]-secondEdge[0])<1e-7&&length(panelHinge[1]-secondEdge[1])<1e-7?dihedral(panelHinge):0;
@@ -801,7 +826,7 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     for(auto& c:b.contacts){c.supportArea=0;bool plus=false,minus=false;
         for(unsigned k=0;k<4;++k){auto v=c.vertices[k];if(!topology.meshes[topology.vertexMesh[v]].active||c.weights[k]==0)continue;
             plus|=c.weights[k]>0;minus|=c.weights[k]<0;
-            c.supportArea+=masses[v]/meshDensity[topology.vertexMesh[v]]*std::abs(c.weights[k])/contactDegree[v];}
+            c.supportArea+=vertexAreas[v]*std::abs(c.weights[k])/contactDegree[v];}
         if(plus&&minus)c.supportArea*=.5;
         // Recovery is a construction continuation, before the physical fabric
         // objective is restored. Retain its strong contact loading so a growing
@@ -850,7 +875,7 @@ bool VbdScene::beginSettle() {
     settleMetrics.verdict=SettleVerdict::PendingWindow;lastResidual=1e100;noProgressSeconds=0;
     acceptedWork=stepWork=lastFrozenEnergy=0;energyScale=1e-9;
     double mass=0,area=0;
-    for(uint32_t v=0;v<positions.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){mass+=masses[v];area+=masses[v]/meshDensity[topology.vertexMesh[v]];}
+    for(uint32_t v=0;v<positions.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){mass+=masses[v];area+=vertexAreas[v];}
     energyScale+=mass*std::abs(gravity)*std::sqrt(area);
     for(uint32_t v=0;v<velocity.size();++v)velocity.set(v,{});
     validatedSnapshot=snapshot();hasValidatedSnapshot=true;
@@ -1205,7 +1230,7 @@ void VbdScene::physicalBlock(uint32_t v,const ContactBatch& batch,const Soa3& pr
         contactBlock(batch.contacts[batch.participation.ids[j]],v,positions,previous,dt,contactStiffness,f,h);
     if(std::isfinite(floorZ)){const auto vm=topology.vertexMesh[v];const auto& mesh=topology.meshes[vm];
         floorContactBlock(positions.get(v),previous.get(v),floorZ,mesh.halfThickness+.0005,
-            std::sqrt(mesh.friction*.3),masses[v]/meshDensity[vm],dt,contactStiffness,f,h);}
+            std::sqrt(mesh.friction*.3),vertexAreas[v],dt,contactStiffness,f,h);}
     if(pinStrength[v]>0&&pinStrength[v]<.999){Vec3 target=pinTargets.get(v);
         if(pinFrames[v]==PinFrame::BodyAttached)for(const auto& a:attachments)if(a.vertex==v){
                 target=bodyAttachmentTarget(a,topology,trajectory.analytic()?trajectory.target:positions);break;}
@@ -1223,7 +1248,7 @@ void VbdScene::measureSettle(double dt,const std::vector<uint8_t>& limited) {
         if(pinStrength[v]>=.999&&pinFrames[v]!=PinFrame::BodyAttached){settleMetrics.reactionMax=std::max(settleMetrics.reactionMax,length(f));continue;}
         ++settleMetrics.freeVertices;settleMetrics.datLimitedVertices+=limited[v]!=0;
         settleMetrics.forceMaxN=std::max(settleMetrics.forceMaxN,length(f));settleMetrics.forceL2N+=dot(f,f);
-        double area=masses[v]/meshDensity[topology.vertexMesh[v]];
+        double area=vertexAreas[v];
         settleMetrics.forceDensityMax=std::max(settleMetrics.forceDensityMax,length(f)/std::max(area,1e-15));
         std::array<Vec3,7> components{};Mat3 ignored;
         seams.block(v,positions,components[1],ignored);
@@ -1397,12 +1422,15 @@ bool VbdScene::weldConstructedSeams() {
     next.velocity={};next.pinTargets={};next.velocity.resize(next.positions.size());next.pinTargets.resize(next.positions.size());
     next.pinStrength.assign(next.positions.size(),0);next.pinFrames.assign(next.positions.size(),PinFrame::Adjustable);
     next.pinBuyerHard.assign(next.positions.size(),0);
+    std::vector<double> velocityWeights(next.positions.size(),0);
     for(uint32_t v=0;v<positions.size();++v){auto w=remap[v];++count[w];
-        next.velocity.set(w,next.velocity.get(w)+velocity.get(v));
+        // Mixed cloth joins conserve momentum; retain the uniform path's arithmetic.
+        double weight=groupSize[w]>1&&!meshSources[topology.vertexMesh[v]].triangleFabrics.empty()?masses[v]:1;
+        next.velocity.set(w,next.velocity.get(w)+velocity.get(v)*weight);velocityWeights[w]+=weight;
         if(winners[w]==invalidId)next.pinTargets.set(w,next.pinTargets.get(w)+pinTargets.get(v));
     }
     for(uint32_t w=0;w<count.size();++w) {
-        next.velocity.set(w,next.velocity.get(w)/count[w]);
+        next.velocity.set(w,next.velocity.get(w)/velocityWeights[w]);
         const auto winner=winners[w];
         if(winner==invalidId)next.pinTargets.set(w,next.pinTargets.get(w)/count[w]);
         else {
@@ -2164,7 +2192,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                                      contactStiffness, f, h);
                     if(std::isfinite(floorZ)){const auto vm=topology.vertexMesh[v];const auto& mesh=topology.meshes[vm];
                         floorContactBlock(positions.get(v),previous.get(v),floorZ,mesh.halfThickness+.0005,
-                            std::sqrt(mesh.friction*.3),masses[v]/meshDensity[vm],dt,contactStiffness,f,h);}
+                            std::sqrt(mesh.friction*.3),vertexAreas[v],dt,contactStiffness,f,h);}
                     if(blockObserver)components[4]=f-prior;
                     prior=f;
                     for(uint32_t j=hinges.offsets[v];j<hinges.offsets[v+1];++j) {
@@ -2306,7 +2334,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                                 if(std::isfinite(floorZ)) {
                                     const auto lsVm=topology.vertexMesh[v];const auto& lsMesh=topology.meshes[lsVm];
                                     const double lsBand=lsMesh.halfThickness+.0005,lsGap=std::max(xv.z-floorZ,separationEpsilon),lsTau=lsBand*.5;
-                                    const double lsKc=contactStiffness*(masses[v]/meshDensity[lsVm]);
+                                    const double lsKc=contactStiffness*vertexAreas[v];
                                     if(lsGap<lsBand) {
                                         const double lsNorm=lsKc*(lsGap>=lsTau?.5*(lsBand-lsGap)*(lsBand-lsGap):lsTau*lsTau*(.5-std::log(lsGap/lsTau)));
                                         const double lsLoad=lsKc*(lsGap>=lsTau?lsBand-lsGap:lsTau*lsTau/lsGap);

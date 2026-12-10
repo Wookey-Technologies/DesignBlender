@@ -60,9 +60,93 @@ repository, branch `codex/blender-clothing`, commit
   original stiffness. See `FOLDS.md` for the chosen value and measured limits.
 - `VbdScene.cpp` calls the DesignBlender fast-motion check and keeps color
   updates inside their cloth contact ball, as described above.
+- `Topology.h` adds optional `MeshInput::triangleFabrics`. `VbdScene.cpp`
+  cooks each triangle's membrane, mass and hinge rigidity from it. Materials
+  remain attached to source triangles through seam welding and snapshot
+  restoration. `VbdScene.h` adds derived vertex rest areas: contact and settle
+  calculations cannot divide mixed mass by one mesh density. `FabricModel.h`
+  adds the shared harmonic-mean rule for hinges between fabrics. Mixed-cloth
+  welds combine velocity by incident mass to conserve momentum at the join.
 - Left out: the importer for Sansar garment files (`V1Conversion`), which needs
   a file outside the library, `DynamicReplay.h`, and the project files.
 
 Make changes in `capi.cpp` where possible, so the copy stays easy to update.
 When a function or struct in `capi.cpp` changes, raise `dbs_version()` there
 and `_VERSION` in the Python backend.
+
+## Mixed fabrics
+
+Upstream grain coordinates are per triangle (`TriangleChart`); membrane
+coefficients are cooked per triangle (`RestTriangle`), mass is accumulated at
+vertices, bending is per hinge, and an open sewing chain has its own stiffness
+and bending. Upstream supplies their physical parameters per mesh. Collision
+friction, half-thickness and body clearance are mesh properties throughout
+topology, detection, recovery, floor contact and the movement certificates.
+
+The adapter passes a fabric table and one fabric index per triangle (C ABI 5).
+Every triangle selects its piece's fabric, including the garment default.
+Density, warp and weft stretch, shear, and bending use those local values.
+As before, bending is isotropic: each fabric's warp and weft bending values
+are averaged before use. A vertex shared by sewn pieces carries the sum of
+all incident triangle masses, each density times rest area divided by three.
+When an open seam closes, mixed-cloth velocities are combined by those
+masses. A light piece cannot give a heavy piece an equal share of its speed.
+
+We considered three ways to handle collision properties:
+
+| Approach | Consequence |
+| --- | --- |
+| Separate meshes for each fabric | Needs cross-mesh sewing and welding changes; the existing weld operates within one source mesh. |
+| Local collision properties in the vendor | Must change all primitive contact gaps, body recovery, floor terms and movement certificates, plus material ownership after welding. |
+| One conservative collision value | Uses the existing collision and sewing paths without changing their topology or certificates. |
+
+We use the last approach: the **largest thickness and highest friction among
+assigned triangles** apply to the whole garment. Designers receive a warning
+for each differing property. Thin cloth can stand farther from a body and
+slide less readily in a mixed garment. The shared search radius checks this
+actual thickness against every piece's spacing; even a small thick piece
+raises the requirement for the garment. Clearance, Poisson contraction
+(`nuWeftWarp = .2`), gravity, air drag and settle damping also remain shared.
+
+At a boundary between fabrics, physical bending rigidity is the harmonic mean
+`2 Da Db / (Da + Db)`, treating the two half-width supports as springs in
+series. Either zero rigidity makes the join freely bendable. Equal fabrics
+keep exactly their original rigidity. This rule applies both before sewing
+closes and after welding; the existing rest-length and area factors remain.
+Each sewing chain stays in one piece on each side. Its closing stiffness uses
+the larger of the two fabrics' geometric-mean membrane stiffnesses. Authored
+folds retain their signed angle and existing extra crease stiffness.
+
+One-fabric inputs keep the original material and area arithmetic. A saved
+pre-change reference gave exactly equal positions (maximum difference 0 m)
+for a hanging panel after 240 steps and internal/seam folds after 120 steps.
+
+`scripts/build_native.sh` also builds `test_fabrics`; `scripts/test.sh` runs it
+through the core tests. It checks triangle masses, warp/weft/shear energies,
+mixed seam rigidity before and after welding, restored material, and collision
+values, plus momentum when an open mixed seam welds. Blender tests compare
+hanging panels with their separate runs in both grain directions, clamp stiff
+and limp strips, sew a denim waistband to a light skirt on a body, and
+exercise mixed frozen cloth, grabbing and folds.
+The hanging length ratios match separate runs within 0.0001; whole-scene
+settle damping and vertex coloring can change the small sideways drift.
+After 30 simulated seconds, the stiff and limp strips' tips sag 28.4 mm and
+77.0 mm respectively. These are finite-time measurements, not an equilibrium
+calibration of the solver.
+
+Run `tests/measure_fabrics.py` with Blender for a repeatable 10,918-point sewn
+garment benchmark on an ellipsoid. It alternates one default fabric and a
+default/denim pair, with equal collision properties, for three runs of 30
+warm-up and 120 timed steps each. This includes physical sewing; differences
+in material response can change contact work. Only material cooking does
+additional work for assigning fabrics; stepping uses the prepared values.
+On an Apple M4 Max, macOS arm64, Blender 5.3.1, median step times were
+17.610 ms for one fabric and 17.570 ms for two (0.998 times the single-fabric
+cost). Preparation took 0.096–0.100 s. This short sewing benchmark does not
+establish long-run performance on deeply folded garments or other platforms.
+
+An additional collision probe found an inherited limitation: two loose sheets
+starting 50 mm apart can cross during a fast fall in the solver's no-body
+path, which enlarges query balls for free motion. The mixed self-contact
+regression starts inside the search radius and verifies the conservative
+thickness and frozen lower sheet. Fast self-impact handling is unchanged.

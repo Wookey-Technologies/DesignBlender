@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: optional triangle fabrics; see native/README.md.
 #pragma once
 #include "Numeric.h"
 #include "ColliderPolicy.h"
@@ -42,6 +43,7 @@ struct MeshInput {
     int32_t wornLayerSide = 1; // +1 worn UNDER selected cloth; -1 worn OVER it
     std::vector<SeamChain> seams;
     FabricParameters fabric;
+    std::vector<FabricParameters> triangleFabrics; // empty => mesh fabric
     bool calibratedFabric = false;
     std::string fabricName = "legacy isotropic";
     std::vector<TriangleChart> charts; // empty => isotropic metric from v1 rest
