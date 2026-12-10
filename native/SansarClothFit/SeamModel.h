@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: see native/README.md.
 #pragma once
 #include "Numeric.h"
 #include <string>
@@ -10,6 +11,7 @@ struct SeamChain {
     std::string name;
     std::vector<uint32_t> a, b;
     double gap = 0, stiffness = 100000, compliance = 0, bending = .0002;
+    double restAngle = 0; // signed dihedral radians along a, with a's opposite corner before b's
     bool distributed = false; // stiffness N/m^2 times dual boundary length m; otherwise N/m
     // Legacy v1 explicitly authored each sample pair. Retain that piecewise
     // arclength correspondence even when the two rest edge lengths differ.

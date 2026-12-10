@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: see native/README.md.
 // Gaia c229692 VBDTriMeshStVK.cpp StVK membrane equations, Apache-2.0.
 #pragma once
 #include "Numeric.h"
 #include <string>
 namespace SansarClothFit {
+// Added angular stiffness per metre of authored crease (N); see native/FOLDS.md.
+constexpr double creaseStiffness = .075;
 // Plane-stress membrane resultants (N/m), not 3D moduli (Pa).
 // nuWeftWarp is transverse warp contraction under weft loading;
 // reciprocity derives nuWarpWeft = nuWeftWarp * warp / weft.

@@ -12,7 +12,7 @@ simulated. Use `backend()` to get one; never import a backend directly.
 """
 
 import importlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import numpy as np
@@ -36,6 +36,14 @@ class Body:
 
 @dataclass
 class ClothInput:
+    """Cloth and creases, independent of a particular solver.
+
+    Fold angles are radians: 0 is flat, +pi folds mountain onto itself,
+    -pi folds valley onto itself. A mountain ridge points toward the front
+    (triangle normals); its sides bend toward the back. Vertex order does
+    not change the sign. Unlisted edges and seams have no authored fold.
+    """
+
     positions: np.ndarray  # (n, 3) starting shape, meters, Z up
     rest: np.ndarray  # (n, 2) pattern shape, with pieces spread well apart
     triangles: np.ndarray  # (m, 3) facing the front
@@ -43,6 +51,8 @@ class ClothInput:
     locked: np.ndarray  # (n,) True where the cloth must not move
     seams: list  # (a, b) arrays of vertex pairs, each unbroken on both sides
     fabric: Fabric
+    folds: dict = field(default_factory=dict)  # (vertex, vertex) -> signed angle
+    seam_angles: list = field(default_factory=list)  # signed angle for each seam; empty means flat
 
 
 class Simulation(Protocol):
@@ -128,6 +138,20 @@ def cloth_input(garment, mesh, positions):
         left = rest[own, 0].max() + 1.0
 
     frozen = np.array([p.state == "frozen" for p in pieces])
+
+    def angle(fold):
+        return fold.angle if fold.direction == "mountain" else -fold.angle
+
+    folds = {}
+    for piece in pieces:
+        for line in piece.lines:
+            if line.hole or line.fold.angle == 0:
+                continue
+            for edge in line.edges:
+                ids = mesh.edge_vertices[edge.id]
+                folds.update((tuple(sorted((a, b))), angle(line.fold)) for a, b in zip(ids, ids[1:]))
+    seams = {s.id: s for s in garment.seams}
     return ClothInput(
         np.asarray(positions, float), rest, mesh.triangles, metric, frozen[mesh.vertex_piece],
-        [(c.a, c.b) for c in mesh.chains], fabric), warnings
+        [(c.a, c.b) for c in mesh.chains], fabric, folds,
+        [angle(seams[c.seam].fold) for c in mesh.chains]), warnings
