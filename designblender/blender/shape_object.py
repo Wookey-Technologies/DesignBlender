@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The garment in 3D: one mesh object, a child of the garment's root.
+"""The simulated garment in 3D, a child of the garment's root.
 
 Every vertex remembers its piece and pattern position. Use `read` for them;
 the attribute names are private to this module.
 """
+
+import hashlib
 
 import bpy
 import numpy as np
@@ -15,6 +17,16 @@ from .delaunay import cdt
 _MARK = "designblender_pieces"  # on the mesh: IDs in the order _PIECE uses
 _PIECE = "designblender_piece"
 _REST = "designblender_rest"
+_TOPOLOGY = "designblender_meshed_pattern"
+
+
+def topology_stamp(mesh):
+    """The generated pattern mesh, independent of subsequent hand edits."""
+    digest = hashlib.sha256(str(mesh.pieces).encode())
+    for array, dtype in ((mesh.rest, np.float32), (mesh.vertex_piece, np.int32),
+                         (mesh.triangles, np.int32)):
+        digest.update(array.astype(dtype).tobytes())
+    return digest.hexdigest()
 
 
 def find(root):
@@ -85,6 +97,7 @@ def show(root, mesh, positions):
     data.attributes.new(_PIECE, "INT", "POINT").data.foreach_set(
         "value", mesh.vertex_piece.astype(np.int32))
     data[_MARK] = mesh.pieces
+    data[_TOPOLOGY] = topology_stamp(mesh)
     if obj is None:
         obj = bpy.data.objects.new(data.name, data)
         for collection in root.users_collection:
@@ -115,6 +128,8 @@ def _replace_mesh(obj, data):
 
 def move(obj, positions):
     """Set the world position of every vertex."""
+    from . import finished_mesh
+    finished_mesh.simulated(obj.parent)
     world = np.array(obj.matrix_world.inverted())
     local = positions @ world[:3, :3].T + world[:3, 3]
     obj.data.vertices.foreach_set("co", local.ravel().astype(np.float32))
@@ -129,6 +144,8 @@ def piece_ids(root):
 
 def clear(root):
     """Remove the garment's 3D mesh object if it exists."""
+    from . import finished_mesh
+    finished_mesh.simulated(root)
     obj = find(root)
     if obj is None:
         return
@@ -156,6 +173,9 @@ def sync(root, garment, reset=()):
                 _replace_mesh(obj, obj.data.copy())
                 drape_record.clear(obj.data)
             move(obj, positions)
+            stamp = topology_stamp(mesh)
+            if obj.data.get(_TOPOLOGY) != stamp:
+                obj.data[_TOPOLOGY] = stamp
             return obj
     return show(root, mesh, positions)
 
