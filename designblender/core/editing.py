@@ -124,8 +124,11 @@ def _forget_missing_matches(garment, pair):
     pair.match = {a: b for a, b in pair.match.items() if a in parts}
 
 
-def _mirror_geometry(garment, piece):
-    """Copy point and handle positions, mirrored, to a shape-linked partner."""
+def _mirror_geometry(garment, piece, point_ids=None, edge_ids=None, handle=None):
+    """Repeat point and handle edits on a partner or on images in this piece."""
+    if piece.symmetry is not None:
+        _mirror_within(piece, point_ids, edge_ids, handle)
+        return
     link = linked_partner(garment, piece)
     if link is None:
         return
@@ -139,6 +142,46 @@ def _mirror_geometry(garment, piece):
         for name in ("start_handle", "end_handle"):
             handle = getattr(edge, name)
             setattr(other, name, None if handle is None else (-handle[0], handle[1]))
+
+
+def _mirror_within(piece, point_ids=None, edge_ids=None, handle=None):
+    ids = piece.symmetry
+    done = set()
+    points = list(piece.points) if point_ids is None else point_ids
+    for pid in points:
+        if pid in done:
+            continue
+        other = ids[pid]
+        x, y = piece.points[pid]
+        if pid == other:
+            piece.points[pid] = (0.0, y)
+        else:
+            piece.points[other] = (-x, y)
+        done.update((pid, other))
+    edges = {e.id: e for e in piece_edges(piece)}
+    active = list(edges) if edge_ids is None else edge_ids
+    done.clear()
+    for eid in active:
+        if eid in done:
+            continue
+        edge, other = edges[eid], edges[ids[eid]]
+        if edge.id == other.id:
+            if edge.start_handle is not None:
+                if ids[edge.start] == edge.start:
+                    edge.start_handle = (0.0, edge.start_handle[1])
+                    edge.end_handle = (0.0, edge.end_handle[1])
+                elif handle is not None:
+                    own = getattr(edge, handle)
+                    setattr(edge, "end_handle" if handle == "start_handle" else "start_handle", (-own[0], own[1]))
+                else:
+                    a, b = edge.start_handle, edge.end_handle
+                    h = ((a[0] - b[0]) / 2, (a[1] + b[1]) / 2)
+                    edge.start_handle, edge.end_handle = h, (-h[0], h[1])
+        else:
+            for own_name, other_name in (("start_handle", "end_handle"), ("end_handle", "start_handle")):
+                h = getattr(edge, own_name)
+                setattr(other, other_name, None if h is None else (-h[0], h[1]))
+        done.update((eid, other.id))
 
 
 def copy_pieces(garment, piece_ids):
@@ -293,6 +336,8 @@ def _copy_pieces(garment, piece_ids):
         for notch in piece.notches:
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
         piece.placement = None
+        if piece.symmetry is not None:
+            piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
         copies.append(piece)
     garment.pieces.extend(copies)
 
@@ -385,21 +430,31 @@ def transform_points(garment, point_ids, offset=(0.0, 0.0), matrix=((1.0, 0.0), 
     """Turn or scale points about a pivot, then move them. All in table space.
 
     If both pieces of a shape-linked pair are included, the piece that comes
-    first in the garment decides the result.
+    first in the garment decides the result. Within a symmetric piece, the
+    half with the first named point off the axis decides.
     """
-    point_ids = set(point_ids)
+    ordered = list(dict.fromkeys(point_ids))
+    point_ids = set(ordered)
     matrix = np.asarray(matrix, dtype=float)
     missing = point_ids - {p for piece in garment.pieces for p in piece.points}
     if missing:
         raise KeyError(min(missing))
     done = set()
     for piece in garment.pieces:
-        own = point_ids & set(piece.points)
+        own = [i for i in ordered if i in piece.points]
         if not own or piece.id in done:
             continue
         local_offset = np.asarray(offset, dtype=float) @ _rotation(piece.layout.rotation)
-        _transform_locally(piece, own, matrix, to_local(piece, pivot), local_offset)
-        _mirror_geometry(garment, piece)
+        active = set(own)
+        changed_edges = [e.id for e in piece_edges(piece) if e.start in active and e.end in active]
+        if piece.symmetry is not None:
+            x = {i: piece.points[i][0] for i in own if piece.symmetry[i] != i}
+            side = math.copysign(1.0, next(iter(x.values()), 1.0))
+            ends = {e.id: (e.start, e.end) for e in piece_edges(piece)}
+            own.sort(key=lambda i: x.get(i, 0.0) * side < 0)
+            changed_edges.sort(key=lambda e: any(x.get(i, 0.0) * side < 0 for i in ends[e]))
+        _transform_locally(piece, active, matrix, to_local(piece, pivot), local_offset)
+        _mirror_geometry(garment, piece, own, changed_edges)
         link = linked_partner(garment, piece)
         if link:
             done.add(link[1].id)
@@ -412,11 +467,13 @@ def set_curved(garment, edge_id, curved):
     if curved == (edge.start_handle is not None):
         return
     closed = next(closed for edges, closed, _ in _paths(piece) if edges is path)
-    if not curved and closed and len(path) == 2 and path[1 - i].start_handle is None:
+    if (not curved and closed and len(path) == 2
+            and (path[1 - i].start_handle is None
+                 or (piece.symmetry is not None and piece.symmetry[edge_id] == path[1 - i].id))):
         raise EditError("A shape with two edges needs at least one curve")
     curve = edge_curve(piece, edge)
     _set_handles(edge, curves.line_to_cubic(curve) if curved else curve[[0, -1]])
-    _mirror_geometry(garment, piece)
+    _mirror_geometry(garment, piece, [], [edge_id])
 
 
 def set_handles(garment, edge_id, start_handle=None, end_handle=None):
@@ -429,7 +486,7 @@ def set_handles(garment, edge_id, start_handle=None, end_handle=None):
         edge.start_handle = _vec(start_handle)
     if end_handle is not None:
         edge.end_handle = _vec(end_handle)
-    _mirror_geometry(garment, piece)
+    _mirror_geometry(garment, piece, [], [edge_id], "start_handle" if start_handle is not None else "end_handle")
 
 
 def bend_edge(garment, edge_id, fraction, offset):
@@ -446,9 +503,18 @@ def bend_edge(garment, edge_id, fraction, offset):
     local = np.asarray(offset, dtype=float) @ _rotation(piece.layout.rotation)
     weights = np.array([3 * (1 - t) ** 2 * t, 3 * (1 - t) * t**2])
     curve = np.array(curve, dtype=float)
-    curve[1:3] += np.outer(weights / (weights @ weights), local)
+    if (piece.symmetry is not None and piece.symmetry[edge_id] == edge_id
+            and piece.symmetry[path[i].start] == path[i].end):
+        # Sideways motion fades near the axis, where it would need huge handles.
+        difference = weights[0] - weights[1]
+        x = local[0] * difference / max(difference ** 2, .05 ** 2)
+        y = local[1] / sum(weights)
+        curve[1] += (x, y)
+        curve[2] += (-x, y)
+    else:
+        curve[1:3] += np.outer(weights / (weights @ weights), local)
     _set_handles(path[i], curve)
-    _mirror_geometry(garment, piece)
+    _mirror_geometry(garment, piece, [], [edge_id])
 
 
 # --- Adding and removing points -----------------------------------------------
@@ -464,6 +530,26 @@ def split_edge(garment, edge_id, fraction):
     total = curves.length(edge_curve(piece, path[i]))
     if not (MIN_LENGTH < fraction * total and MIN_LENGTH < (1.0 - fraction) * total):
         raise EditError("There is already a point here")
+    if piece.symmetry is not None:
+        from . import symmetry
+        other_id = piece.symmetry[edge_id]
+        if other_id == edge_id:
+            forward = piece.symmetry[path[i].start] == path[i].start
+            if not forward and abs(fraction - .5) * 2 * total <= MIN_LENGTH:
+                fraction = .5
+            cuts = [fraction] if forward or fraction == .5 else sorted([fraction, 1 - fraction], reverse=True)
+            previous, result = 1.0, None
+            for cut in cuts:
+                added = _split_edge(garment, piece, path, i, cut / previous)
+                if abs(cut - fraction) < 1e-10:
+                    result = added
+                previous = cut
+        else:
+            result = _split_edge(garment, piece, path, i, fraction)
+            _, other_path, j = _find_edge(garment, other_id)
+            _split_edge(garment, piece, other_path, j, 1 - fraction)
+        symmetry.rematch(piece, garment)
+        return result
     result = _split_edge(garment, piece, path, i, fraction)
     link = linked_partner(garment, piece)
     if link:
@@ -518,6 +604,18 @@ def delete_point(garment, point_id):
     At the end of an open internal line, the last edge is removed instead.
     """
     piece = _find_point(garment, point_id)
+    if piece.symmetry is not None:
+        from . import shaping, symmetry
+        other = piece.symmetry[point_id]
+        def run(g, check):
+            target = g.piece(piece.id)
+            old = target.symmetry
+            target.symmetry = None
+            for pid in dict.fromkeys((point_id, other)):
+                delete_point(g, pid)
+            target.symmetry = old
+            symmetry.rematch(target, g)
+        return shaping._apply(garment, run)
     uses = [(path, closed) for path, closed, _ in _paths(piece)
             if any(point_id in (e.start, e.end) for e in path)]
     if len(uses) > 1:
@@ -613,6 +711,8 @@ def delete_line(garment, line_id):
     piece = next(p for p in garment.pieces if any(line.id == line_id for line in p.lines))
     link = linked_partner(garment, piece)
     targets = [(piece, line_id)]
+    if piece.symmetry is not None and piece.symmetry[line_id] != line_id:
+        targets.append((piece, piece.symmetry[line_id]))
     if link:
         targets.append((link[1], _partner_ids(link[0], piece)[line_id]))
     for owner, target in targets:
@@ -621,5 +721,8 @@ def delete_line(garment, line_id):
         owner.lines.remove(line)
         used = {p for e in piece_edges(owner) for p in (e.start, e.end)}
         owner.points = {i: p for i, p in owner.points.items() if i in used}
+    if piece.symmetry is not None:
+        from . import symmetry
+        symmetry.rematch(piece, garment)
     if link:
         _forget_missing_matches(garment, link[0])

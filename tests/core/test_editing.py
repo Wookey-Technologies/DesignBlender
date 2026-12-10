@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import curves, document as doc, editing, mirroring
+from designblender.core import curves, document as doc, editing, mirroring, symmetry
 from designblender.core.editing import EditError
 from samples import pair_up, two_panels
 
@@ -369,7 +369,10 @@ class RandomEditsTest(EditingTest):
         done = {}
         for seed in range(30):
             rng = random.Random(seed)
-            g = mirrored_panels() if seed % 2 else two_panels()
+            g = mirrored_panels() if seed % 3 == 1 else two_panels()
+            if seed % 3 == 2:
+                for piece in g.pieces:
+                    symmetry.make_symmetric(g, piece.id)
             for _ in range(60):
                 edges = [e for p in g.pieces for e in p.outline]
                 points = [i for p in g.pieces for i in p.points]
@@ -396,6 +399,10 @@ class RandomEditsTest(EditingTest):
                 doc.validate(g)
                 if g.pairs:
                     self.assertMirrored(g)
+                from test_symmetry import assert_symmetric
+                for piece in g.pieces:
+                    if piece.symmetry is not None:
+                        assert_symmetric(self, g, piece)
         self.assertEqual(len(done), 11, done)
 
 

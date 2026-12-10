@@ -27,7 +27,8 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -163,6 +164,11 @@ class Piece:
     state: PieceState = "active"
     layout: Layout = field(default_factory=Layout)
     placement: Optional[Placement] = None  # None: not placed in 3D yet
+    # None, or the piece is edited symmetrically about its own Y axis (x = 0).
+    # Maps every point, edge, line and notch to its mirror image in the piece,
+    # or to itself on the axis. An edge runs opposite to its image, so a position
+    # f on it is 1 - f there, except an internal edge along the axis.
+    symmetry: Optional[dict[str, str]] = None
 
 
 @dataclass
@@ -361,6 +367,8 @@ def validate(garment: Garment) -> None:
                 say(f"{notch.id} is on {notch.edge}, which is not an edge of {piece.id}")
             if not 0 <= notch.position <= 1:
                 say(f"{notch.id} position must be from 0 to 1")
+        if piece.symmetry is not None:
+            _check_symmetry(piece, say)
         if piece.fabric is not None and piece.fabric not in fabrics:
             say(f"{piece.id} uses missing fabric {piece.fabric}")
         if piece.particle_distance is not None and not piece.particle_distance > 0:
@@ -419,23 +427,72 @@ def validate(garment: Garment) -> None:
             paired.add(piece_id)
         if pair.shape and pair.a in pieces and pair.b in pieces:
             _check_match(pair, pieces[pair.a], pieces[pair.b], say)
+            if pieces[pair.a].symmetry is not None or pieces[pair.b].symmetry is not None:
+                say(f"{pair.id} shape-linked pieces must have symmetry None")
 
     if problems:
         raise DocumentError(problems)
 
 
-def _check_match(pair, a, b, say):
-    def parts(piece):
-        return {
-            "points": set(piece.points),
-            "outline edges": {e.id for e in piece.outline},
-            "internal edges": {e.id for line in piece.lines for e in line.edges},
-            "internal lines": {line.id for line in piece.lines},
-            "notches": {n.id for n in piece.notches},
-        }
+def _part_kinds(piece):
+    return {
+        "points": set(piece.points),
+        "outline edges": {e.id for e in piece.outline},
+        "internal edges": {e.id for line in piece.lines for e in line.edges},
+        "internal lines": {line.id for line in piece.lines},
+        "notches": {n.id for n in piece.notches},
+    }
 
+
+def _check_symmetry(piece, say):
+    ids = piece.symmetry
+    kinds = _part_kinds(piece)
+    if (set(ids) != set().union(*kinds.values())
+            or any({ids.get(i) for i in parts} != parts for parts in kinds.values())
+            or any(ids.get(b) != a for a, b in ids.items())):
+        say(f"{piece.id} symmetry must match every part to its image and be an involution")
+        return
+
+    def mirrored(a, b):
+        return abs(a[0] + b[0]) <= SYMMETRY_TOLERANCE and abs(a[1] - b[1]) <= SYMMETRY_TOLERANCE
+
+    edges = {e.id: e for e in piece_edges(piece)}
+    internal = kinds["internal edges"]
+    for edge in edges.values():
+        other = edges[ids[edge.id]]
+        ends = ids.get(edge.start), ids.get(edge.end)
+        axis = (edge.id in internal and edge.id == other.id
+                and ends == (edge.start, edge.end))
+        if not axis and ends != (other.end, other.start):
+            say(f"{piece.id} symmetry edge ends do not match for {edge.id}")
+            continue
+        images = (other.start_handle, other.end_handle) if axis else (other.end_handle, other.start_handle)
+        for handle, image in zip((edge.start_handle, edge.end_handle), images):
+            if (handle is None) != (image is None) or (handle and not mirrored(handle, image)):
+                say(f"{piece.id} symmetry curves do not mirror each other for {edge.id}")
+    for point, where in piece.points.items():
+        if not mirrored(where, piece.points[ids[point]]):
+            say(f"{piece.id} symmetry points do not mirror each other for {point}")
+    lines = {line.id: line for line in piece.lines}
+    for line in piece.lines:
+        other = lines[ids[line.id]]
+        if ({ids[e.id] for e in line.edges} != {e.id for e in other.edges}
+                or (line.closed, line.hole, line.fold) != (other.closed, other.hole, other.fold)):
+            say(f"{piece.id} symmetry line edges or flags do not match for {line.id}")
+    notches = {n.id: n for n in piece.notches}
+    for notch in piece.notches:
+        other, edge = notches[ids[notch.id]], edges.get(notch.edge)
+        if edge is None or ids[edge.id] != other.edge:
+            say(f"{piece.id} symmetry notch edges do not match for {notch.id}")
+            continue
+        along = edge.id == other.edge and ids.get(edge.start) == edge.start
+        if abs(other.position - (notch.position if along else 1 - notch.position)) > SYMMETRY_TOLERANCE:
+            say(f"{piece.id} symmetry notches do not mirror each other for {notch.id}")
+
+
+def _check_match(pair, a, b, say):
     match = pair.match
-    a_parts, b_parts = parts(a), parts(b)
+    a_parts, b_parts = _part_kinds(a), _part_kinds(b)
     complete = set(match) == set().union(*a_parts.values())
     for kind, ids in a_parts.items():
         targets = [match.get(i) for i in ids]
@@ -521,10 +578,16 @@ def loads(text: str) -> Garment:
     if not isinstance(data, dict) or "schema_version" not in data:
         raise DocumentError("not a DesignBlender garment")
     version = data["schema_version"]
-    if type(version) is not int or version not in (1, SCHEMA_VERSION):
+    if type(version) is not int or version not in (1, 2, SCHEMA_VERSION):
         raise DocumentError(f"schema version {version} is not supported; expected {SCHEMA_VERSION}")
     if version == 1 and isinstance(data.get("garment"), dict):
         data["garment"].setdefault("attachments", [])
+    if version in (1, 2) and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        if isinstance(pieces, list):
+            for piece in pieces:
+                if isinstance(piece, dict):
+                    piece.setdefault("symmetry", None)
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment

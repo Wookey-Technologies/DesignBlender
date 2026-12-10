@@ -5,8 +5,8 @@ import bpy
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from ..core import editing, meshing, mirroring, placement
-from . import fabric_panels, placement_tools, shape_object, state
+from ..core import editing, meshing, mirroring, placement, symmetry
+from . import fabric_panels, pattern_editor, placement_tools, shape_object, state
 from .edit_tools import Command
 
 
@@ -39,6 +39,66 @@ def _pair(garment, source_id, target_id):
     mirroring.pair_pieces(garment, source_id, target_id)
     reset = [target_id] if before != (target.layout.position, target.layout.rotation) else []
     _sync(garment, reset)
+
+
+def _selected_edge(garment):
+    if garment is not None and len(state.selection) == 1:
+        return next(((p, e) for p in garment.pieces for e in p.outline if e.id in state.selection), None)
+    return None
+
+
+def _symmetric(garment, piece_id):
+    piece = garment.piece(piece_id)
+    before = (piece.layout.position, piece.layout.rotation)
+    symmetry.make_symmetric(garment, piece_id)
+    after = (piece.layout.position, piece.layout.rotation)
+    _sync(garment, [piece_id] if before != after else [])
+
+
+class DESIGNBLENDER_OT_unfold(Command, Operator):
+    """Unfold a half pattern at its selected straight outline edge"""
+
+    bl_idname = "designblender.unfold"
+    bl_label = "Unfold at Edge"
+
+    def change(self, garment):
+        selected = _selected_edge(garment)
+        if selected is None:
+            raise editing.EditError("Select one outline edge to unfold")
+        piece, edge = selected
+        symmetry.unfold(garment, piece.id, edge.id)
+        _sync(garment, [piece.id])
+        self._piece_id = piece.id
+
+    def execute(self, context):
+        result = super().execute(context)
+        if result == {"FINISHED"}:
+            state.selection.clear()
+            state.selection.add(self._piece_id)
+            state.redraw(context)
+        return result
+
+
+def _symmetry_get(_self):
+    garment = state.garment(bpy.context)
+    pieces = _selected(garment)
+    return len(pieces) == 1 and pieces[0].symmetry is not None
+
+
+def _symmetry_set(_self, value):
+    context = bpy.context
+    garment = state.garment(context)
+    pieces = _selected(garment)
+    if len(pieces) != 1:
+        return
+    piece = pieces[0]
+    def mutate(doc):
+        if value:
+            _symmetric(doc, piece.id)
+        else:
+            symmetry.clear_symmetry(doc, [piece.id])
+    fabric_panels._edit_field(context, ("symmetry", piece.id), piece.symmetry is not None, value,
+                             lambda doc: [doc.piece(piece.id).symmetry is not None], mutate, reversible=False)
 
 
 class DESIGNBLENDER_OT_mirror_copy(Command, Operator):
@@ -123,6 +183,7 @@ def _link_property(field, name, description):
 
 
 class MirrorSettings(PropertyGroup):
+    symmetry: BoolProperty(name="Edit Symmetrically", get=_symmetry_get, set=_symmetry_set)
     shape: _link_property("shape", "Mirror Shape",
                           "Mirror pattern edits. Turning this on keeps the selected piece's shape")
     placement: _link_property("placement", "Mirror Placement",
@@ -138,15 +199,21 @@ class DESIGNBLENDER_PT_mirror(Panel):
 
     @classmethod
     def poll(cls, context):
-        return fabric_panels.DESIGNBLENDER_PT_piece.poll(context)
+        return (pattern_editor.is_pattern_editor(context)
+                and (bool(_selected(state.garment(context))) or _selected_edge(state.garment(context)) is not None))
 
     def draw(self, context):
         garment = state.garment(context)
         pieces = _selected(garment)
+        if not pieces:
+            self.layout.operator("designblender.unfold")
+            return
         pairs = [mirroring.find_pair(garment, p.id) for p in pieces]
         layout = self.layout
         if all(p is None for p in pairs):
-            layout.operator("designblender.mirror_copy")
+            row = layout.row()
+            row.enabled = all(p.symmetry is None for p in pieces)
+            row.operator("designblender.mirror_copy")
         if len(pieces) == 1 and pairs[0]:
             pair = pairs[0]
             partner = garment.piece(pair.b if pieces[0].id == pair.a else pair.a)
@@ -161,10 +228,12 @@ class DESIGNBLENDER_PT_mirror(Panel):
                 op.source_id = piece.id
         if any(pairs):
             layout.operator("designblender.unpair")
+        if len(pieces) == 1 and not editing.linked_partner(garment, pieces[0]):
+            layout.prop(context.scene.designblender_mirror, "symmetry")
 
 
 _CLASSES = (DESIGNBLENDER_OT_mirror_copy, DESIGNBLENDER_OT_pair_pieces,
-            DESIGNBLENDER_OT_unpair, MirrorSettings, DESIGNBLENDER_PT_mirror)
+            DESIGNBLENDER_OT_unpair, DESIGNBLENDER_OT_unfold, MirrorSettings, DESIGNBLENDER_PT_mirror)
 _keymap_items = []
 
 
