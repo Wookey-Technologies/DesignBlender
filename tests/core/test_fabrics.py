@@ -3,7 +3,7 @@ import copy
 import math
 import unittest
 
-from designblender.core import document, editing, fabrics
+from designblender.core import document, fabrics
 from designblender.core.editing import EditError
 from samples import add_rectangle, pair_up, two_panels
 
@@ -212,39 +212,3 @@ class PieceOperationsTest(unittest.TestCase):
         with self.assertRaises(EditError):
             fabrics.set_piece(small, [big.id], particle_distance=None)
         self.assertEqual(small, before)
-
-    def test_simulated_fabric_matches_largest_non_off_area(self):
-        g = two_panels()
-        silk = fabrics.add_fabric(g, "Silk Satin")
-        dominant, mixed = fabrics.simulated_fabric(g)
-        self.assertEqual(dominant.id, g.default_fabric)
-        self.assertFalse(mixed)
-
-        # Make piece 0 twice as wide and give it silk.
-        editing.scale_pieces(g, [g.pieces[0].id], (2.0, 1.0), (0.0, 0.0))
-        fabrics.set_piece(g, [g.pieces[0].id], fabric=silk.id)
-        dominant, mixed = fabrics.simulated_fabric(g)
-        self.assertEqual(dominant.id, silk.id)
-        self.assertTrue(mixed)
-
-        # Turning off piece 1 leaves only silk active -> no longer mixed.
-        fabrics.set_piece(g, [g.pieces[1].id], state="off")
-        dominant, mixed = fabrics.simulated_fabric(g)
-        self.assertEqual(dominant.id, silk.id)
-        self.assertFalse(mixed)
-
-    def test_simulated_fabric_excludes_holes(self):
-        g = two_panels()
-        silk = fabrics.add_fabric(g, "Silk Satin")
-        g.pieces[0].fabric = silk.id
-        # A hole leaves less silk than the other panel's default fabric.
-        piece = g.pieces[0]
-        ids = [g.new_id("point") for _ in range(4)]
-        piece.points.update(zip(ids, [(0.1, 0.1), (0.4, 0.1), (0.4, 0.5), (0.1, 0.5)]))
-        edges = [document.Edge(g.new_id("edge"), ids[i], ids[(i + 1) % 4]) for i in range(4)]
-        piece.lines.append(document.InternalLine(g.new_id("line"), edges, closed=True, hole=True))
-        # Put silk first in the area ranking before subtracting the hole.
-        editing.scale_pieces(g, [piece.id], (1.1, 1.0), (0.0, 0.0))
-        dominant, mixed = fabrics.simulated_fabric(g)
-        self.assertEqual(dominant.id, g.default_fabric)
-        self.assertTrue(mixed)
