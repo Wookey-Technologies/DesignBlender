@@ -83,7 +83,7 @@ def fabric_items():
     return [(key, label, description) for key, (label, description, _) in FABRICS.items()]
 
 
-def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABRIC):
+def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABRIC, material_sections=False):
     """Weld seams, check topology and limits, and build corner rest and UVs."""
     if facing not in ("-Y", "+Y"):
         raise ExportError(f"Unknown facing {facing!r}; choose '-Y' or '+Y'.")
@@ -122,7 +122,7 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
     _check_topology(pieces, mesh, welded_pos, triangles)
 
     corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
-    materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric)
+    materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric, material_sections)
 
     return WeldedGarment(
         positions=welded_pos,
@@ -474,7 +474,7 @@ def _layout_pattern(pieces, mesh):
 # --- Materials & fabric warnings ----------------------------------------------
 
 
-def _materials(garment, pieces, mesh, chosen_fabric):
+def _materials(garment, pieces, mesh, chosen_fabric, material_sections=False):
     fabric_by_id = {f.id: f for f in garment.fabrics}
     used_fabrics = []
     materials = []
@@ -491,7 +491,7 @@ def _materials(garment, pieces, mesh, chosen_fabric):
         if fid not in used_fabrics:
             used_fabrics.append(fid)
         rgb = tuple(min(1.0, max(0.0, float(c))) for c in fab.color)
-        key = tuple(round(c, 6) for c in rgb)
+        key = fid if material_sections else tuple(round(c, 6) for c in rgb)
         if key not in color_to_index:
             name = fab.name or "Fabric"
             if name in used_names:
