@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Where pieces start in 3D, from their Placement."""
 
+import math
+
 import numpy as np
+
+# Radii and slant distances at or below this are treated as reaching the apex.
+MIN_RADIUS = 1e-6  # m
 
 
 class PlacementError(ValueError):
@@ -22,7 +27,84 @@ def positions(garment, piece, rest):
     placement = piece.placement
     if placement is None:
         raise PlacementError(f"{piece.name} is not placed in 3D yet")
-    if placement.guide is not None:
-        raise PlacementError(f"{piece.name}: placing on guides is not supported yet")
-    flat = np.column_stack([rest, np.zeros(len(rest))])
-    return flat @ rotation_matrix(placement.rotation).T + placement.location
+    rest = np.asarray(rest, dtype=float)
+    if placement.guide is None:
+        flat = np.column_stack([rest, np.zeros(len(rest))])
+        return flat @ rotation_matrix(placement.rotation).T + placement.location
+
+    guide = next((g for g in garment.guides if g.id == placement.guide), None)
+    if guide is None:
+        raise PlacementError(
+            f"{piece.name} is placed on missing guide {placement.guide}; "
+            "choose another guide or clear it"
+        )
+    return _place_on_guide(guide, placement, rest, piece.name)
+
+
+def _place_on_guide(guide, placement, rest, piece_name):
+    """Roll 2D pattern points onto a cylinder or cone guide without stretching."""
+    slope = (guide.end_radius - guide.start_radius) / guide.length
+    radius = guide.start_radius + slope * placement.height
+    if radius <= MIN_RADIUS:
+        raise PlacementError(
+            f"{piece_name} reaches the apex of guide {guide.name}; "
+            "move it along the guide or widen the guide"
+        )
+
+    cos_t, sin_t = math.cos(placement.tilt), math.sin(placement.tilt)
+    u = rest[:, 0] * cos_t - rest[:, 1] * sin_t
+    v = rest[:, 0] * sin_t + rest[:, 1] * cos_t
+
+    # Orthonormal frame at the piece's origin on the guide:
+    # t_x toward increasing around, t_y along the surface toward +Z, normal outward.
+    cos_a, sin_a = math.cos(placement.around), math.sin(placement.around)
+    t_x = np.array([-sin_a, cos_a, 0.0])
+    inv_sec = 1.0 / math.hypot(1.0, slope)  # cos of cone half-angle
+    sin_b = slope * inv_sec                 # signed sin of cone half-angle
+    t_y = np.array([sin_b * cos_a, sin_b * sin_a, inv_sec])
+    normal = np.array([inv_sec * cos_a, inv_sec * sin_a, -sin_b])
+
+    # Flat-development curvature gamma (0 on a cylinder) and normal curvature
+    # kappa along t_x (0 when flat). Both remain finite across the cylinder
+    # and flat limits, so one formula handles every wrap and taper smoothly.
+    gamma = sin_b / radius
+    kappa = placement.wrap * inv_sec / radius
+    omega = math.hypot(kappa, gamma)
+
+    gv = 1.0 + gamma * v
+    if np.any(gv <= abs(gamma) * MIN_RADIUS):
+        raise PlacementError(
+            f"{piece_name} reaches the apex of guide {guide.name}; "
+            "move it along the guide or shorten the piece"
+        )
+
+    q = np.hypot(gamma * u, gv)
+    if abs(gamma) > 1e-12:
+        arc = np.arctan2(abs(gamma) * u, gv) / abs(gamma)
+    else:
+        arc = u / gv
+    angle = omega * arc
+    cx = q * arc * np.sinc(angle / math.pi)
+    half_bend = 0.5 * q * arc * arc * np.sinc(0.5 * angle / math.pi) ** 2
+    cy = (2.0 * v + gamma * (u * u + v * v)) / (q + 1.0) - gamma * half_bend
+    cn = -kappa * half_bend
+
+    local_origin = np.array([radius * cos_a, radius * sin_a, placement.height])
+    guide_rot = rotation_matrix(guide.rotation)
+    world_origin = guide_rot @ local_origin + guide.location
+    place_rot = rotation_matrix(placement.rotation)
+    basis = np.array([t_x, t_y, normal]) @ (place_rot @ guide_rot).T
+    return np.column_stack([cx, cy, cn]) @ basis + world_origin + placement.location
+
+
+def closest_on_guide(guide, point):
+    """Return (around, height) on `guide`'s surface nearest to a world point."""
+    local = rotation_matrix(guide.rotation).T @ (np.asarray(point, dtype=float) - guide.location)
+    around = math.atan2(float(local[1]), float(local[0]))
+    rho = math.hypot(float(local[0]), float(local[1]))
+    z = float(local[2])
+    slope = (guide.end_radius - guide.start_radius) / guide.length
+    height = (z + slope * (rho - guide.start_radius)) / (1.0 + slope * slope)
+    if guide.start_radius + slope * height < 0.0:
+        height = -guide.start_radius / slope
+    return around, height
