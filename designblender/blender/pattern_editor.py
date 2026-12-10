@@ -43,6 +43,7 @@ _GRAIN = (0.75, 0.8, 0.85, 0.5)
 _SELECTED = (1.0, 0.55, 0.1, 1.0)
 _HOVER = (1.0, 0.85, 0.6, 1.0)
 _HANDLE = (0.6, 0.6, 0.6, 1.0)
+_SEAM_OFF = (0.5, 0.5, 0.5, 0.6)
 
 # With more edges than this selected, their lengths would only be clutter.
 _MAX_LENGTHS = 12
@@ -104,8 +105,11 @@ def build(garment, selection, hover, format_length=None):
         _build_piece(drawing, piece, selection, hover)
     owners = garment.edge_owners()
     for seam in garment.seams:
-        if seam.enabled:
-            _build_seam(drawing, seam, owners, 5.0 if seam.id in selection else 3.0)
+        chosen = seam.id in selection
+        hovered = hover is not None and hover.id == seam.id
+        color = seam_color(seam) if seam.enabled else _SEAM_OFF
+        add_seam(drawing, seam.a, seam.b, owners, 5.0 if chosen or hovered else 3.0, color,
+                 format_length if chosen and len(selection) <= _MAX_LENGTHS else None)
     if hover is not None and hover.kind == "edge" and hover.id in owners:
         piece, edge = owners[hover.id]
         drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _HOVER))
@@ -182,27 +186,47 @@ def _build_grain(drawing, piece, middle, reach):
     drawing.lines.append((np.array(barbs), 1.0, _GRAIN))
 
 
-def _build_seam(drawing, seam, owners, width):
-    color = seam_color(seam)
-    for side in (seam.a, seam.b):
-        sizes = []
-        for span in side:
-            piece, edge = owners[span.edge]
-            curve = editing.to_table(piece, editing.edge_curve(piece, edge))
-            t0, t1 = curves.fraction_to_t(curve, [span.start, span.end])
-            part = curves.subcurve(curve, float(t0), float(t1))
-            sizes.append((curves.length(part), part))
-            drawing.lines.append((curves.flatten(part, picking.TOLERANCE), width, color))
-        # A tick a quarter of the way along shows which ends meet.
-        left = sum(size for size, _ in sizes) * 0.25
-        for size, part in sizes:
-            if left <= size and size > 0:
-                t = float(curves.fraction_to_t(part, left / size))
-                where, (x, y) = curves.evaluate(part, t), curves.tangent(part, t)
-                across = np.array([-y, x]) * 0.006
-                drawing.lines.append((np.array([where - across, where + across]), 2.0, color))
+def add_side(drawing, spans, owners, width, color):
+    """Draw one side of a seam. Returns its start, middle and end, and its length.
+
+    A tick a quarter of the way along shows which ends meet.
+    """
+    parts = []
+    for span in spans:
+        piece, edge = owners[span.edge]
+        curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+        t0, t1 = curves.fraction_to_t(curve, [span.start, span.end])
+        part = curves.subcurve(curve, float(t0), float(t1))
+        parts.append((curves.length(part), part))
+        drawing.lines.append((curves.flatten(part, picking.TOLERANCE), width, color))
+    total = sum(size for size, _ in parts)
+
+    def along(fraction):
+        left = total * fraction
+        for size, part in parts:
+            if left <= size:
                 break
             left -= size
+        t = float(curves.fraction_to_t(part, min(left / size, 1.0))) if size > 0 else 0.0
+        return curves.evaluate(part, t), curves.tangent(part, t)
+
+    where, (x, y) = along(0.25)
+    across = np.array([-y, x]) * 0.006
+    drawing.lines.append((np.array([where - across, where + across]), 2.0, color))
+    return (parts[0][1][0], along(0.5)[0], parts[-1][1][-1]), total
+
+
+def add_seam(drawing, a, b, owners, width, color, format_length=None):
+    """Draw a seam. With `format_length`, also show how its two sides compare."""
+    (start_a, middle_a, end_a), length_a = add_side(drawing, a, owners, width, color)
+    (start_b, middle_b, end_b), length_b = add_side(drawing, b, owners, width, color)
+    if format_length is not None:
+        faint = (*color[:3], 0.5)
+        drawing.lines += [(np.array([start_a, start_b]), 1.0, faint), (np.array([end_a, end_b]), 1.0, faint)]
+        sign = "+" if length_b >= length_a else "-"
+        difference = format_length(abs(length_b - length_a))
+        drawing.labels.append((middle_a, format_length(length_a)))
+        drawing.labels.append((middle_b, f"{format_length(length_b)} ({sign}{difference})"))
 
 
 # --- Drawing ------------------------------------------------------------------
