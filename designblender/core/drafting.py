@@ -48,6 +48,47 @@ def snap_to_points(position, points, radius):
     return result, snapped
 
 
+def snap_move(points, offset, targets, guides, radius):
+    """Adjust the offset of moving points so that one of them snaps into place.
+
+    The nearest pair of a moved point and a target in reach decides. Failing
+    that, moved points line up with the X or Y of nearby guides.
+    """
+    offset = np.array(offset, dtype=float)
+    moved = np.asarray(points, dtype=float).reshape(-1, 2) + offset
+    targets = np.asarray(targets, dtype=float).reshape(-1, 2)
+    guides = np.asarray(guides, dtype=float).reshape(-1, 2)
+    if len(moved) and len(targets):
+        gaps = targets[None, :, :] - moved[:, None, :]
+        distances = np.hypot(gaps[..., 0], gaps[..., 1])
+        nearest = np.unravel_index(distances.argmin(), distances.shape)
+        if distances[nearest] <= radius:
+            return offset + gaps[nearest]
+    if len(moved) and len(guides):
+        for axis in (0, 1):
+            gaps = (guides[None, :, axis] - moved[:, None, axis]).ravel()
+            gap = gaps[np.abs(gaps).argmin()]
+            if abs(gap) <= radius:
+                offset[axis] += gap
+    return offset
+
+
+def snap_to_rays(origin, position, directions, radius):
+    """Move a position onto the nearest ray from origin in reach. Returns (position, snapped)."""
+    arm = np.subtract(position, origin)
+    best = None
+    for direction in np.asarray(directions, dtype=float).reshape(-1, 2):
+        size = np.hypot(*direction)
+        if size == 0:
+            continue
+        direction = direction / size
+        along = float(arm @ direction)
+        distance = float(np.hypot(*(arm - along * direction)))
+        if along > 0 and distance <= radius and (best is None or distance < best[0]):
+            best = distance, origin + along * direction
+    return (np.asarray(position, dtype=float), False) if best is None else (best[1], True)
+
+
 def crosses_itself(polygon):
     """Whether a closed outline touches or crosses itself.
 

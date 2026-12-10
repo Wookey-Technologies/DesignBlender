@@ -215,6 +215,53 @@ class CurveSwitchTest(EditingTest):
         doc.validate(g)
 
 
+class BendTest(EditingTest):
+    def test_bent_place_moves_as_asked_and_partner_mirrors(self):
+        g = mirrored_panels()
+        piece = g.pieces[0]
+        edge = piece.outline[0]
+        editing.rotate_pieces(g, [piece.id], 0.7, (0, 0))
+        ends = editing.edge_curve(piece, edge)[[0, -1]]
+        for offset in ((0.0, -0.05), (0.02, 0.03)):  # from straight, then from curved
+            curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+            before = curves.evaluate(curve, curves.fraction_to_t(curve, 0.4))
+            t = curves.fraction_to_t(curve, 0.4)
+            editing.bend_edge(g, edge.id, 0.4, offset)
+            after = curves.evaluate(editing.to_table(piece, editing.edge_curve(piece, edge)), t)
+            self.assertClose(after - before, offset)
+        self.assertClose(editing.edge_curve(piece, edge)[[0, -1]], ends)
+        doc.validate(g)
+        self.assertMirrored(g)
+
+    def test_bending_by_an_end_stays_tame(self):
+        g = two_panels()
+        edge = g.pieces[0].outline[0]
+        editing.bend_edge(g, edge.id, 0.0, (0.0, 0.01))
+        self.assertLess(np.abs(edge.start_handle).max(), 0.25)
+
+
+class PreviewTest(EditingTest):
+    def test_copied_pieces_leave_the_original_alone(self):
+        g = mirrored_panels()
+        editing.add_rectangle(g, "Other", (0, 0), (1, 1))
+        before = doc.dumps(g)
+        preview = editing.copy_pieces(g, [g.pieces[0].id])
+        editing.transform_points(preview, list(preview.pieces[0].points)[:1], offset=(0.1, 0.2))
+        editing.move_pieces(preview, [preview.pieces[0].id], (1, 1))
+        self.assertEqual(doc.dumps(g), before)
+        self.assertIs(preview.pieces[2], g.pieces[2])
+        self.assertMirrored(preview)
+
+    def test_check_edges(self):
+        g = two_panels()
+        piece = g.pieces[0]
+        editing.check_edges(g, [piece.id])
+        piece.points[piece.outline[0].start] = piece.points[piece.outline[0].end]
+        with self.assertRaises(EditError):
+            editing.check_edges(g, [piece.id])
+        editing.check_edges(g, [g.pieces[1].id])
+
+
 class PointTest(EditingTest):
     def curved_garment(self):
         """Seams cover part of a curved edge, in both directions."""
