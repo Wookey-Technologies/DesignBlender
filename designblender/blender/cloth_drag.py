@@ -27,6 +27,16 @@ def ray(region, view, x, y):
             view3d_utils.region_2d_to_vector_3d(region, view, point))
 
 
+def visible_hit(obj, matrix, viewport, depsgraph):
+    """Instances belong to the view through their parent, not their source."""
+    if obj.matrix_world == matrix and obj.visible_in_viewport_get(viewport):
+        return True
+    return any(instance.is_instance and instance.object.original == obj
+               and instance.matrix_world == matrix
+               and instance.parent.original.visible_in_viewport_get(viewport)
+               for instance in depsgraph.object_instances)
+
+
 def patch(mesh, locked, triangle, positions, point):
     """Points within 2 cm in this piece's pattern, and their starting offsets."""
     corners = mesh.triangles[triangle]
@@ -54,8 +64,16 @@ class Drag:
             return False
         area, region, space = view
         origin, direction = ray(region, space, event.mouse_x, event.mouse_y)
-        hit, point, _, face, found, _ = context.scene.ray_cast(
-            context.evaluated_depsgraph_get(), origin, direction)
+        depsgraph = context.evaluated_depsgraph_get()
+        while True:
+            hit, point, _, face, found, matrix = context.scene.ray_cast(depsgraph, origin, direction)
+            if not hit or visible_hit(found, matrix, area.spaces.active, depsgraph):
+                break
+            # Scene rays also hit objects excluded from this view.
+            following = point + direction * 1e-5
+            if following == origin:
+                return False
+            origin = following
         if not hit or found != obj or face < 0 or face >= len(self.mesh.triangles):
             return False
         vertices, offsets = patch(self.mesh, self.locked, face, self.positions, point)

@@ -49,6 +49,80 @@ class PatchTest(unittest.TestCase):
         vertices, _ = cloth_drag.patch(mesh, np.zeros(4, bool), 0, positions, (0.3, 0.3, 1))
         np.testing.assert_array_equal(vertices, [0])
 
+    def test_body_outside_local_view_does_not_block_displayed_cloth(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        mesh = grid(11)
+        root = store.create(bpy.context, new_garment("Sheet"))
+        positions = np.column_stack([mesh.rest, np.ones(len(mesh.rest))])
+        obj = shape_object.show(root, mesh, positions)
+        bpy.ops.mesh.primitive_cube_add(size=0.2, location=(0.5, 0.5, 2))
+        body = bpy.context.object
+        context = bpy.context
+        area = next(a for a in context.screen.areas if a.type == "VIEW_3D")
+        region = next(r for r in area.regions if r.type == "WINDOW")
+        view = area.spaces.active.region_3d
+        drag = cloth_drag.Drag(mock.Mock(), mesh, np.zeros(len(positions), bool), positions)
+        event = SimpleNamespace(mouse_x=0, mouse_y=0)
+        with mock.patch.object(cloth_drag, "view_at", return_value=(area, region, view)), \
+             mock.patch.object(cloth_drag, "ray", return_value=(Vector((0.503, 0.503, 3)), Vector((0, 0, -1)))), \
+             context.temp_override(area=area, region=region):
+            self.assertFalse(drag.press(context, event, obj))
+            body.select_set(False)
+            obj.select_set(True)
+            bpy.ops.view3d.localview(frame_selected=False)
+            try:
+                self.assertFalse(body.visible_in_viewport_get(area.spaces.active))
+                self.assertTrue(drag.press(context, event, obj))
+            finally:
+                drag.release()
+                bpy.ops.view3d.localview(frame_selected=False)
+
+    def test_collection_instances_follow_view_visibility(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        mesh = grid(11)
+        root = store.create(bpy.context, new_garment("Sheet"))
+        positions = np.column_stack([mesh.rest, np.ones(len(mesh.rest))])
+        obj = shape_object.show(root, mesh, positions)
+        bpy.ops.mesh.primitive_cube_add(size=0.2, location=(0.5, 0.5, 2))
+        body = bpy.context.object
+        collection = bpy.data.collections.new("Body")
+        collection.objects.link(body)
+        for parent in list(body.users_collection):
+            if parent != collection:
+                parent.objects.unlink(body)
+        instance = bpy.data.objects.new("Body instance", None)
+        instance.instance_type, instance.instance_collection = "COLLECTION", collection
+        bpy.context.scene.collection.objects.link(instance)
+        context = bpy.context
+        area = next(a for a in context.screen.areas if a.type == "VIEW_3D")
+        region = next(r for r in area.regions if r.type == "WINDOW")
+        view = area.spaces.active.region_3d
+        drag = cloth_drag.Drag(mock.Mock(), mesh, np.zeros(len(positions), bool), positions)
+        with mock.patch.object(cloth_drag, "view_at", return_value=(area, region, view)), \
+             mock.patch.object(cloth_drag, "ray", return_value=(Vector((0.503, 0.503, 3)), Vector((0, 0, -1)))), \
+             context.temp_override(area=area, region=region):
+            self.assertFalse(drag.press(context, SimpleNamespace(mouse_x=0, mouse_y=0), obj))
+            obj.select_set(True)
+            instance.select_set(True)
+            bpy.ops.view3d.localview(frame_selected=False)
+            try:
+                self.assertFalse(drag.press(context, SimpleNamespace(mouse_x=0, mouse_y=0), obj))
+            finally:
+                bpy.ops.view3d.localview(frame_selected=False)
+            # The source is visible elsewhere; its instance in front is excluded.
+            context.scene.collection.children.link(collection)
+            body.location.x += 2
+            instance.location.x -= 2
+            instance.select_set(False)
+            body.select_set(True)
+            bpy.ops.view3d.localview(frame_selected=False)
+            try:
+                self.assertFalse(instance.visible_in_viewport_get(area.spaces.active))
+                self.assertTrue(drag.press(context, SimpleNamespace(mouse_x=0, mouse_y=0), obj))
+            finally:
+                drag.release()
+                bpy.ops.view3d.localview(frame_selected=False)
+
     def test_picking_25000_displayed_triangles_is_fast_and_respects_occlusion(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         mesh = grid()

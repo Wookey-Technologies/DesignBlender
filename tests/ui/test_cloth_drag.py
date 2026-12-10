@@ -217,6 +217,67 @@ def test_cloth_escape_releases_then_stops(ui):
     assert not runner.alive()
 
 
+def test_cloth_navigation_while_held_still_releases(ui):
+    prepare(ui)
+    yield
+    start(ui)
+    runner = simulate._runner
+    yield from until(lambda: runner.state == "settled", "settling")
+    yield from press(ui)
+    with ui.context():
+        view = bpy.context.region_data
+        rotation = view.view_rotation.copy()
+    ui.send("MIDDLEMOUSE", "PRESS")
+    yield
+    ui.at = ui.at[0] + 80, ui.at[1] + 30
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert not runner._held, "releasing during navigation left the cloth held"
+    ui.send("MIDDLEMOUSE", "RELEASE")
+    yield
+    assert rotation.rotation_difference(view.view_rotation).angle > 0.01, "orbit was swallowed"
+    yield from stop(ui)
+
+
+def test_cloth_view_gizmo_receives_clicks(ui):
+    prepare(ui)
+    ui.area.spaces.active.show_region_ui = False
+    yield
+    with ui.context():
+        view = bpy.context.region_data
+        rotation = view.view_rotation.copy()
+    ui.at = ui.region.x + ui.region.width - 18, ui.region.y + ui.region.height - 102
+    over = view3d_utils.region_2d_to_location_3d(
+        ui.region, view, (ui.at[0] - ui.region.x, ui.at[1] - ui.region.y), Vector((0, 0, 1)))
+    view.view_location += Vector((0, 0, 1)) - over
+    yield
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert rotation.rotation_difference(view.view_rotation).angle > 0.01, "test missed the view gizmo"
+    with ui.context():
+        bpy.ops.view3d.view_axis(type="TOP")
+    yield
+    start(ui)
+    runner = simulate._runner
+    yield from until(lambda: runner.state == "settled", "settling")
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    assert not runner._held, "view gizmo click picked the cloth behind it"
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert not runner._held
+    assert rotation.rotation_difference(view.view_rotation).angle > 0.01, "view gizmo click was swallowed"
+    yield from stop(ui)
+
+
 def test_cloth_lets_go_outside_on_focus_loss_undo_and_stop(ui):
     for action in ("outside", "leave", "focus", "undo", "stop", "change"):
         prepare(ui)
@@ -348,4 +409,41 @@ def test_cloth_drag_works_in_another_3d_view(ui):
     with ui.context():
         bpy.ops.screen.area_join(source_xy=(other.x + other.width // 2, other.y + other.height // 2),
                                  target_xy=(ui.area.x + ui.area.width // 2, ui.area.y + ui.area.height // 2))
+    yield
+
+
+def test_cloth_drag_releases_in_another_window(ui):
+    prepare(ui)
+    yield
+    with ui.context():
+        bpy.ops.wm.window_new()
+    yield
+    window = next(w for w in bpy.context.window_manager.windows if w != ui.window)
+    area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
+    other = type(ui)(window, area)
+    try:
+        start(ui)
+        runner = simulate._runner
+        yield from until(lambda: runner.state == "settled", "settling")
+        yield from press(other)
+        other.at = other.at[0] + 20, other.at[1] + 10
+        other.send("MOUSEMOVE", "NOTHING")
+        yield
+        other.send("LEFTMOUSE", "RELEASE")
+        yield
+        assert not runner._held, "releasing in another window left the cloth held"
+        yield from press(other)
+        yield from other.key("ESC")
+        assert not runner._held and simulate.running()
+        other.send("LEFTMOUSE", "RELEASE")
+        yield
+        yield from other.key("ESC")
+        yield from until(lambda: not simulate.running(), "stopping from another window", 60)
+        yield from other.key("ESC")
+        assert not simulate.running(), "Esc started another simulation"
+        settings = bpy.context.scene.designblender_simulation
+        settings.gravity, settings.stop_when_settled = True, True
+    finally:
+        with other.context():
+            bpy.ops.wm.window_close()
     yield

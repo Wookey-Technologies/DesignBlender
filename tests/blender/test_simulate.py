@@ -177,9 +177,10 @@ class RunnerTest(unittest.TestCase):
             self.assertGreater(runner.take_positions()[patch, 2].mean(), 1.04)
             runner.release()
             runner.set_gravity(-9.81)
-            steps = runner.steps
-            wait(lambda: runner.steps > steps + 150)
-            self.assertLess(runner.take_positions()[patch, 2].max(), 0.95)
+            def fallen():
+                positions = runner.take_positions()
+                return positions is not None and positions[patch, 2].max() < 0.95
+            wait(fallen)
         finally:
             runner.stop()
 
