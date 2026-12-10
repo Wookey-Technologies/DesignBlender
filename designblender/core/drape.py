@@ -37,6 +37,9 @@ def transfer(shape, mesh):
         if piece in shape.pieces:
             old = shape.vertex_piece == shape.pieces.index(piece)
             triangles = shape.triangles[old[shape.triangles[:, 0]]]
+            flat = shape.rest[triangles]
+            a, b = flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0]
+            triangles = triangles[np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) > 1e-20]
         if len(triangles) == 0:
             missing.append(piece)
         else:
