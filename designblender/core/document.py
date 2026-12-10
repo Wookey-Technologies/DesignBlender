@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
 Vec2 = tuple[float, float]
@@ -134,11 +134,12 @@ class Placement:
     counterclockwise about the axis. `tilt` turns the piece about its local
     origin, counterclockwise seen from the front.
 
-    Without a guide, the piece lies in the XY plane with its front toward +Z,
-    and the guide fields are ignored.
+    Without a guide, the piece lies in the garment's XY plane with its front
+    toward +Z, and the guide fields are ignored. The Blender adapter reads
+    this frame relative to the garment Empty; guides always use world space.
 
     The result is then rotated by `rotation` about the piece's local origin and
-    moved by `location`, both in world axes.
+    moved by `location`, in world axes for a guide or garment axes otherwise.
     """
 
     guide: Optional[str] = None
@@ -148,6 +149,19 @@ class Placement:
     wrap: float = 1.0
     location: Vec3 = (0.0, 0.0, 0.0)
     rotation: Quat = (1.0, 0.0, 0.0, 0.0)
+
+
+@dataclass
+class Graphic:
+    """An image rectangle seen from the front, independent of the grain."""
+
+    id: str
+    name: str
+    image: Optional[str]
+    position: Vec2
+    rotation: float
+    width: float
+    height: float
 
 
 @dataclass
@@ -169,6 +183,7 @@ class Piece:
     # or to itself on the axis. An edge runs opposite to its image, so a position
     # f on it is 1 - f there, except an internal edge along the axis.
     symmetry: Optional[dict[str, str]] = None
+    graphics: list[Graphic] = field(default_factory=list)
 
 
 @dataclass
@@ -367,6 +382,15 @@ def validate(garment: Garment) -> None:
                 say(f"{notch.id} is on {notch.edge}, which is not an edge of {piece.id}")
             if not 0 <= notch.position <= 1:
                 say(f"{notch.id} position must be from 0 to 1")
+        for graphic in piece.graphics:
+            claim(graphic.id, f"a graphic of {piece.id}")
+            if not graphic.id.startswith("graphic-"):
+                say(f"{graphic.id} must be a graphic ID")
+            if graphic.width <= 0 or graphic.height <= 0:
+                say(f"{graphic.id} width and height must be positive")
+            if graphic.image is not None and (not isinstance(graphic.image, str)
+                    or not re.fullmatch(r"image-[1-9][0-9]*", graphic.image)):
+                say(f"{graphic.id} image must be an image key")
         if piece.symmetry is not None:
             _check_symmetry(piece, say)
         if piece.fabric is not None and piece.fabric not in fabrics:
@@ -578,7 +602,7 @@ def loads(text: str) -> Garment:
     if not isinstance(data, dict) or "schema_version" not in data:
         raise DocumentError("not a DesignBlender garment")
     version = data["schema_version"]
-    if type(version) is not int or version not in (1, 2, SCHEMA_VERSION):
+    if type(version) is not int or version not in (1, 2, 3, SCHEMA_VERSION):
         raise DocumentError(f"schema version {version} is not supported; expected {SCHEMA_VERSION}")
     if version == 1 and isinstance(data.get("garment"), dict):
         data["garment"].setdefault("attachments", [])
@@ -588,6 +612,12 @@ def loads(text: str) -> Garment:
             for piece in pieces:
                 if isinstance(piece, dict):
                     piece.setdefault("symmetry", None)
+    if version in (1, 2, 3) and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        if isinstance(pieces, list):
+            for piece in pieces:
+                if isinstance(piece, dict):
+                    piece.setdefault("graphics", [])
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment

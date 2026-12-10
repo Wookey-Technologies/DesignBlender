@@ -25,7 +25,7 @@ def rotation_matrix(quaternion):
 
 
 def positions(garment, piece, rest):
-    """World positions of (k, 2) points given in the piece's own frame."""
+    """Positions in world space on a guide, or in the garment's frame when free."""
     placement = piece.placement
     if placement is None:
         raise PlacementError(f"{piece.name} is not placed in 3D yet")
@@ -44,11 +44,13 @@ def positions(garment, piece, rest):
 
 
 def move_origin(garment, piece, origin, angle):
-    """Keep a placed piece where it is in 3D when its own frame changes.
+    """Keep placement and artwork on the cloth when its own frame changes.
 
     `origin` and `angle` are the new frame in the old one. This is exact off a
     guide, and for a piece wrapped around a cylinder.
     """
+    from . import graphics
+    graphics.reframe(piece, origin, angle)
     placement = piece.placement
     if placement is None:
         return

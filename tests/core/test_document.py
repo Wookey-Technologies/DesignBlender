@@ -76,7 +76,7 @@ class JsonTest(unittest.TestCase):
         cases = {
             "not valid JSON": "{",
             "not a DesignBlender": "[]",
-            "version 4 is not supported": changed(lambda d: d.update(schema_version=4)),
+            "version 5 is not supported": changed(lambda d: d.update(schema_version=5)),
             "unknown fields: extra": changed(lambda d: piece(d).update(extra=1)),
             "unknown fields: name": changed(lambda d: piece(d).pop("name")),
             "must be one of": changed(lambda d: piece(d).update(state="asleep")),

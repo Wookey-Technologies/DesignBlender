@@ -31,9 +31,9 @@ class AttachmentTest(unittest.TestCase):
         g = doc.loads(text)
         self.assertEqual(g.attachments, [])
         data = json.loads(doc.dumps(g))
-        self.assertEqual(data["schema_version"], 3)
+        self.assertEqual(data["schema_version"], 4)
         self.assertEqual(data["garment"]["attachments"], [])
-        for version in (0, 4, 99, True):
+        for version in (0, 5, 99, True):
             with self.subTest(version=version), self.assertRaisesRegex(doc.DocumentError, "schema version.*not supported"):
                 doc.loads(text.replace('"schema_version":1', f'"schema_version":{json.dumps(version)}'))
 

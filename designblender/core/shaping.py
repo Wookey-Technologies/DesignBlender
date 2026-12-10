@@ -428,6 +428,8 @@ def _new_piece_like(garment, piece, points, outline, lines, notches):
     result.id, result.name = garment.new_id("piece"), f"{piece.name} 2"
     result.points, result.outline, result.lines, result.notches = points, outline, lines, notches
     result.layout, result.placement = copy.deepcopy(piece.layout), copy.deepcopy(piece.placement)
+    from . import graphics
+    graphics.split(garment, piece, result)
     return result
 
 

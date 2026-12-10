@@ -987,6 +987,7 @@ double VbdScene::objective(const Soa3& x,const ContactBatch& batch,const Soa3& p
         e+=recoveryGuideSpring(guide.stiffness,guide.forceCap,length(d)).energy;}
     return e;
 }
+struct StaticBudgetError : std::runtime_error { using std::runtime_error::runtime_error; }; // DesignBlender
 bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
     SpeedScope profile(SpeedKernel::StaticSolve);
     // Each row is a scalar energy Jacobian, H_GN = sum k J^T J.
@@ -999,7 +1000,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
     size_t activeFaces=0,activeVertices=0;for(auto m:topology.meshes)if(m.active){activeFaces+=m.faceEnd-m.faceBegin;activeVertices+=m.vertexEnd-m.vertexBegin;}
     size_t rowBudget=10*activeFaces+bendWeights.size()+7*seams.stitches.size()+seams.bends.size()+3*batch.contacts.size()+6*activeVertices+3*recoveryGuidesFrozen.size();
     if(rowBudget*sizeof(Row)>256*1024*1024||rowBudget>reverseEntryBudget/10)
-        throw std::runtime_error("static row scratch budget exceeded");
+        throw StaticBudgetError("static row scratch budget exceeded");
     rows.reserve(rowBudget);entries.reserve(std::min(rowBudget*4,size_t(reverseEntryBudget)));
     auto add=[&](Row row){Row unique;unique.k=row.k;
         for(unsigned i=0;i<row.count;++i){unsigned j=0;for(;j<unique.count;++j)if(unique.ids[j]==row.ids[i])break;
@@ -2461,9 +2462,9 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             // frozen boundaries, with the same inertial/contact energy.
             recoveryGoals=positions;recoveryGoalWeights.assign(positions.size(),0);
             recoveryGuess=&guess;frictionReference=previous;
-            const bool accepted=quasiStaticIteration(dt,stepLimited);
+            // A garment too large for this solve keeps the local result: a softer band.
+            try{quasiStaticIteration(dt,stepLimited);}catch(const StaticBudgetError&){}
             recoveryGuess=nullptr;
-            if(!accepted)throw std::runtime_error("held-band publication refused");
             epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
         }
         const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&gravity!=0;

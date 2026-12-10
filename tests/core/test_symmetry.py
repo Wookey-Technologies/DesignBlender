@@ -431,4 +431,4 @@ class SymmetryTest(unittest.TestCase):
         self.assertEqual(doc.loads(v1).attachments, [])
         self.assertIsNone(doc.loads(v1).pieces[0].symmetry)
         self.assertIsNone(doc.loads(v2).pieces[0].symmetry)
-        self.assertEqual(doc.SCHEMA_VERSION, 3)
+        self.assertEqual(doc.SCHEMA_VERSION, 4)

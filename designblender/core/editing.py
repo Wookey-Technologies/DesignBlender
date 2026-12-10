@@ -335,6 +335,8 @@ def _copy_pieces(garment, piece_ids):
             line.id = renew(line.id)
         for notch in piece.notches:
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
+        for graphic in piece.graphics:
+            graphic.id = renew(graphic.id)
         piece.placement = None
         if piece.symmetry is not None:
             piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
@@ -377,6 +379,66 @@ def duplicate_pieces(garment, piece_ids, offset):
 # --- Moving whole pieces ------------------------------------------------------
 
 
+def scale_garment(garment, factor, center=(0, 0, 0)):
+    """Resize the pattern, spacing and free placements. Body and fabric stay put."""
+    from .document import DocumentError, validate
+    try:
+        if np.ndim(factor) != 0 or isinstance(factor, (bool, str)):
+            raise ValueError
+        factor = float(factor)
+        center = np.asarray(center, dtype=float)
+        if not math.isfinite(factor) or factor <= 0 or center.shape != (3,) or not np.isfinite(center).all():
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise EditError("Use one positive, finite size factor and a finite 3D center") from None
+
+    # Check the entire result before changing the caller's document.
+    work = copy.deepcopy(garment)
+    work.particle_distance *= factor
+    for piece in work.pieces:
+        piece.points = {i: _vec(np.multiply(p, factor)) for i, p in piece.points.items()}
+        for edge in piece_edges(piece):
+            if edge.start_handle is not None:
+                edge.start_handle = _vec(np.multiply(edge.start_handle, factor))
+                edge.end_handle = _vec(np.multiply(edge.end_handle, factor))
+        piece.layout.position = _vec(np.multiply(piece.layout.position, factor))
+        if piece.particle_distance is not None:
+            piece.particle_distance *= factor
+        for graphic in piece.graphics:
+            graphic.position = _vec(np.multiply(graphic.position, factor))
+            graphic.width *= factor
+            graphic.height *= factor
+        if piece.placement is not None and piece.placement.guide is None:
+            piece.placement.location = tuple(float(v) for v in
+                                             center + (np.array(piece.placement.location) - center) * factor)
+    for attachment in work.attachments:
+        attachment.width *= factor
+    # Remove allowed mirror noise before it can grow past the document tolerance.
+    for piece in work.pieces:
+        if piece.symmetry is not None:
+            _mirror_within(piece)
+    for pair in work.pairs:
+        if pair.shape:
+            _mirror_geometry(work, work.piece(pair.a))
+    try:
+        validate(work)
+    except DocumentError as error:
+        raise EditError(str(error)) from error
+    garment.particle_distance = work.particle_distance
+    for piece, scaled in zip(garment.pieces, work.pieces):
+        piece.points = scaled.points
+        piece.layout.position = scaled.layout.position
+        piece.particle_distance = scaled.particle_distance
+        for edge, other in zip(piece_edges(piece), piece_edges(scaled)):
+            edge.start_handle, edge.end_handle = other.start_handle, other.end_handle
+        for graphic, other in zip(piece.graphics, scaled.graphics):
+            graphic.position, graphic.width, graphic.height = other.position, other.width, other.height
+        if piece.placement is not None:
+            piece.placement.location = scaled.placement.location
+    for attachment, scaled in zip(garment.attachments, work.attachments):
+        attachment.width = scaled.width
+
+
 def move_pieces(garment, piece_ids, offset):
     for piece_id in dict.fromkeys(piece_ids):
         layout = garment.piece(piece_id).layout
@@ -393,7 +455,10 @@ def rotate_pieces(garment, piece_ids, angle, pivot):
 
 
 def scale_pieces(garment, piece_ids, scale, pivot):
-    """Resize pieces along the table's X and Y axes."""
+    """Resize pieces along the table's X and Y axes.
+
+    Artwork sides scale by the stretch along each side's own direction.
+    """
     if min(scale) <= 0:
         raise EditError("Scale must be more than zero")
     matrix = np.diag(np.asarray(scale, dtype=float))
@@ -403,15 +468,24 @@ def scale_pieces(garment, piece_ids, scale, pivot):
         piece.layout.position = _vec(matrix @ np.subtract(piece.layout.position, pivot) + pivot)
         if piece.id in resized:  # already resized as its partner's mirror image
             continue
-        _transform_locally(piece, set(piece.points), matrix, np.zeros(2), np.zeros(2))
-        _mirror_geometry(garment, piece)
+        _transform_locally(garment, piece, list(piece.points), matrix, np.zeros(2), np.zeros(2))
         link = linked_partner(garment, piece)
+        _mirror_geometry(garment, piece)
         resized |= {piece.id} | ({link[1].id} if link else set())
 
 
-def _transform_locally(piece, point_ids, table_matrix, local_pivot, local_offset):
+def _transform_locally(garment, piece, point_ids, table_matrix, local_pivot, local_offset):
     turn = _rotation(piece.layout.rotation)
     matrix = turn.T @ table_matrix @ turn
+    if set(point_ids) == set(piece.points):
+        from . import graphics
+        side = next((piece.points[i][0] for i in point_ids if piece.symmetry[i] != i), 1) if piece.symmetry else None
+        graphics.transform(piece, matrix, local_pivot, local_offset, side=side)
+        link = linked_partner(garment, piece)
+        if link:
+            flip = np.diag([-1.0, 1.0])
+            graphics.transform(link[1], flip @ matrix @ flip, flip @ local_pivot, flip @ local_offset)
+    point_ids = set(point_ids)
     for point_id in point_ids:
         arm = np.subtract(piece.points[point_id], local_pivot)
         piece.points[point_id] = _vec(matrix @ arm + local_pivot + local_offset)
@@ -453,7 +527,7 @@ def transform_points(garment, point_ids, offset=(0.0, 0.0), matrix=((1.0, 0.0), 
             ends = {e.id: (e.start, e.end) for e in piece_edges(piece)}
             own.sort(key=lambda i: x.get(i, 0.0) * side < 0)
             changed_edges.sort(key=lambda e: any(x.get(i, 0.0) * side < 0 for i in ends[e]))
-        _transform_locally(piece, active, matrix, to_local(piece, pivot), local_offset)
+        _transform_locally(garment, piece, own, matrix, to_local(piece, pivot), local_offset)
         _mirror_geometry(garment, piece, own, changed_edges)
         link = linked_partner(garment, piece)
         if link:

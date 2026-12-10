@@ -51,6 +51,7 @@ def mirror_copy(garment, piece_ids, gap=0.05):
                 for p in pieces for e in p.outline)
     copies, ids = editing._copy_pieces(garment, [p.id for p in pieces])
     for source, target in zip(pieces, copies):
+        target.graphics = []
         target.name = _mirror_name(source.name)
         x, y = source.layout.position
         target.layout.position = (float(2 * right + gap - x), y)
@@ -253,6 +254,9 @@ def _pair_pieces(garment, source_id, target_id):
         target.layout.position = _vec(to_table(target, translation))
         angle = math.atan2(rotation[1, 0], rotation[0, 0])
         target.layout.rotation = math.remainder(target.layout.rotation + angle, math.tau)
+        if pair.placement:
+            from . import graphics
+            graphics.reframe(target, translation, angle)
         if not pair.placement:  # a linked placement already mirrors the source's frame
             placement.move_origin(garment, target, translation, angle)
     editing._mirror_geometry(garment, source)

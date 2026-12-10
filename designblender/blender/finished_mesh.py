@@ -10,7 +10,7 @@ from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
 from ..core import drape, fabrics, finish, meshing, placement
-from . import fabric_look, shape_object, simulate, state, store
+from . import fabric_look, graphic_look, shape_object, simulate, state, store
 
 MARK = "designblender_finished"
 _SOURCE = "designblender_finish_source"
@@ -19,6 +19,7 @@ _SHOW = "designblender_show_finished"
 _GROUP = "Fabric Thickness"
 _ASSIGNED = "designblender_finish_material"
 _THICKNESS = "designblender_finish_thickness"  # as last set from the fabrics
+_PIECES = "designblender_finish_pieces"
 _stamps = {}  # current cloth fingerprints, None while it changes; never calculated in a panel draw
 
 
@@ -28,6 +29,23 @@ def find(root):
 
 def _modifier(obj, kind):
     return next((m for m in obj.modifiers if m.type == kind), None) if obj else None
+
+
+def refresh_graphics(root, piece_ids):
+    obj = find(root)
+    if obj is None or _PIECES not in obj.data:
+        return
+    previous = list(obj.data[_PIECES])
+    if previous == piece_ids:
+        return
+    attribute = obj.data.attributes[shape_object._PIECE]
+    values = np.empty(len(attribute.data), np.int32)
+    attribute.data.foreach_get('value', values)
+    mapping = np.array([piece_ids.index(pid) if pid in piece_ids else -1 for pid in previous], np.int32)
+    valid = (values >= 0) & (values < len(mapping))
+    values[valid] = mapping[values[valid]]
+    attribute.data.foreach_set('value', values)
+    obj.data[_PIECES] = piece_ids
 
 
 def show(root, finished):
@@ -121,6 +139,8 @@ def create(root, garment):
     if not len(result.faces):
         raise placement.PlacementError("The current cloth has no faces")
     obj = find(root)
+    if obj is not None:
+        shape_object.check_transform(obj)
     settings = root.designblender_finish
     thickness, density = settings.thickness, settings.density
     data = bpy.data.meshes.new(root.name + " Finished")
@@ -174,7 +194,7 @@ def create(root, garment):
             same |= (vertices.reshape(-1, 3) == result.faces).all(axis=1)
             custom = same & (actual != previous)
             result.face_fabric[custom] = actual[custom]
-    world = np.array(obj.matrix_world.inverted())
+    world = np.array(shape_object.world_matrix(obj).inverted())
     local = result.positions @ world[:3, :3].T + world[:3, 3]
     data.from_pydata(local.tolist(), [], result.faces.tolist())
     data.polygons.foreach_set("use_smooth", np.ones(len(result.faces), bool))
@@ -196,18 +216,35 @@ def create(root, garment):
     data.polygons.foreach_set("material_index", result.face_fabric.astype(np.int32))
     data.attributes.new(_ASSIGNED, "INT", "FACE").data.foreach_set("value", assigned.astype(np.int32))
     data.uv_layers.new(name="Pattern").uv.foreach_set("vector", result.uv.ravel().astype(np.float32))
+    data.attributes.new(shape_object._REST, 'FLOAT2', 'CORNER').data.foreach_set(
+        'vector', result.rest.ravel().astype(np.float32))
+    cloth = shape_object.find(root)
+    piece_ids = list(cloth.data[shape_object._MARK]) if cloth else shape.pieces
+    indices = np.array([piece_ids.index(pid) if pid in piece_ids else -1 for pid in shape.pieces], np.int32)
+    data.attributes.new(shape_object._PIECE, 'INT', 'FACE').data.foreach_set(
+        'value', indices[result.face_piece])
+    data.attributes.new(graphic_look.READY, 'FLOAT', 'FACE').data.foreach_set(
+        'value', np.ones(len(result.faces), np.float32))
+    data[_PIECES] = piece_ids
     if obj.data != data:
         shape_object._replace_mesh(obj, data)
     group = obj.vertex_groups.get(_GROUP)
     solid = _modifier(obj, "SOLIDIFY")
+    if solid is not None:
+        if graphic_look.SHELL not in obj.vertex_groups:
+            obj.vertex_groups.new(name=graphic_look.SHELL)
+        solid.shell_vertex_group = graphic_look.SHELL
     if group is None and solid is not None:
         group = obj.vertex_groups.get(solid.vertex_group)
     if group is None:
         group = obj.vertex_groups.new(name=_GROUP)
     thickest = float(result.thickness.max())
+    # Solidify measures thickness in the object's coordinates.
+    size = float(np.cbrt(abs(np.linalg.det(np.array(shape_object.world_matrix(obj))[:3, :3]))))
+    local_thickness = thickest / size
     if solid is not None and (_THICKNESS not in obj or solid.thickness == np.float32(obj[_THICKNESS])):
-        solid.thickness = thickest  # unless the user set their own
-    obj[_THICKNESS] = thickest
+        solid.thickness = local_thickness  # unless the user set their own
+    obj[_THICKNESS] = local_thickness
     weights = result.thickness / thickest
     for weight in np.unique(weights):
         group.add(np.flatnonzero(weights == weight).tolist(), float(weight), "REPLACE")
