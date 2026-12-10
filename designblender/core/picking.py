@@ -63,17 +63,20 @@ def contains(polygon, point):
     return bool(np.count_nonzero(at > x) % 2)
 
 
-def pick(garment, position, radius, selected=()):
+def pick(garment, position, radius, selected=(), kinds=None):
     """Return the Hit nearest the pointer, or None.
 
     Small things win over large ones: handles, points, notches, edges, then
     the piece whose cloth is under the pointer. Only handles of edges in
-    `selected` can be hit, because only those are shown.
+    `selected` can be hit, because only those are shown. `kinds` limits the
+    search to some kinds of Hit.
     """
     position = np.asarray(position, dtype=float)
     found = {}  # rank -> (distance, Hit)
 
     def offer(rank, kind, item_id, piece, where, fraction=None):
+        if kinds is not None and kind not in kinds:
+            return
         distance = float(np.hypot(*(where - position)))
         if distance <= radius and (rank not in found or distance < found[rank][0]):
             hit = Hit(kind, item_id, piece.id, (float(where[0]), float(where[1])), fraction)
@@ -98,7 +101,7 @@ def pick(garment, position, radius, selected=()):
         for edge_id, curve in edges.items():
             t, where, _ = curves.nearest(curve, position)
             offer(3, "edge", edge_id, piece, where, t)
-        if inside is None and contains(path_polyline(piece, piece.outline), position):
+        if inside is None and (kinds is None or "piece" in kinds) and contains(path_polyline(piece, piece.outline), position):
             inside = piece
     if found:
         hit = found[min(found)][1]

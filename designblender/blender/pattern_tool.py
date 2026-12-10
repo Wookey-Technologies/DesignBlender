@@ -3,7 +3,6 @@
 
 from . import pattern_editor, state
 
-SNAP_PIXELS = 10
 DRAG_PIXELS = 4
 
 _NAVIGATION = {
@@ -29,7 +28,7 @@ class PatternTool:
     typed_extra = ""  # more characters to accept while typing, after a digit
 
     def begin(self, context):
-        """Set up, before the first press()."""
+        """Set up. If a mouse button started the tool, press() follows."""
 
     def press(self, context):
         """The left mouse button went down."""
@@ -74,6 +73,7 @@ class PatternTool:
 
     def invoke(self, context, event):
         self._region = context.region
+        state.hover = None
         self.typed, self.dragged, self._pressed_at = "", False, None
         self._read(context, event)
         context.workspace.status_text_set(self.status)
@@ -81,7 +81,7 @@ class PatternTool:
         return self._guard(context, self._start, event)
 
     def modal(self, context, event):
-        if event.type in _NAVIGATION:
+        if event.type in _NAVIGATION or event.type.startswith("TIMER"):
             return {"PASS_THROUGH"}
         self._read(context, event)
         return self._guard(context, self._handle, event)
@@ -91,7 +91,9 @@ class PatternTool:
         self._clean_up(context)
 
     def _start(self, context, event):
-        self.begin(context)
+        result = self.begin(context)
+        if result or event.type != "LEFTMOUSE" or event.value == "RELEASE":
+            return result
         self._pressed_at = event.mouse_x, event.mouse_y
         return self.press(context)
 
@@ -112,8 +114,7 @@ class PatternTool:
         self.shift, self.ctrl, self.alt = event.shift, event.ctrl, event.alt
         x, y = event.mouse_x - self._region.x, event.mouse_y - self._region.y
         self.pointer = pattern_editor.to_table(self._region, x, y)
-        self._pixel = pattern_editor.pixel_size(self._region) * context.preferences.system.ui_scale
-        self.reach = SNAP_PIXELS * self._pixel
+        self.reach = pattern_editor.snap_distance(context, self._region)
 
     def _handle(self, context, event):
         if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}:

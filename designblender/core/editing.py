@@ -12,6 +12,7 @@ shape-linked partner is the mirror image across its local Y axis.
 """
 
 import copy
+import dataclasses
 import math
 
 import numpy as np
@@ -138,6 +139,29 @@ def _mirror_geometry(garment, piece):
         for name in ("start_handle", "end_handle"):
             handle = getattr(edge, name)
             setattr(other, name, None if handle is None else (-handle[0], handle[1]))
+
+
+def copy_pieces(garment, piece_ids):
+    """A garment to preview geometry edits of some pieces on.
+
+    Only those pieces and their shape-linked partners are copied. Everything
+    else is shared with the original, so do not add or remove anything.
+    """
+    touched = set(piece_ids)
+    for piece_id in piece_ids:
+        link = linked_partner(garment, garment.piece(piece_id))
+        if link:
+            touched.add(link[1].id)
+    pieces = [copy.deepcopy(p) if p.id in touched else p for p in garment.pieces]
+    return dataclasses.replace(garment, pieces=pieces)
+
+
+def check_edges(garment, piece_ids):
+    """Raise EditError if an edge of the pieces has shrunk to nothing."""
+    for piece_id in piece_ids:
+        piece = garment.piece(piece_id)
+        if any(curves.length(edge_curve(piece, edge)) < MIN_LENGTH for edge in piece_edges(piece)):
+            raise EditError("Two corners would be at the same place")
 
 
 # --- Seam spans and notches ---------------------------------------------------
@@ -379,6 +403,25 @@ def set_handles(garment, edge_id, start_handle=None, end_handle=None):
         edge.start_handle = _vec(start_handle)
     if end_handle is not None:
         edge.end_handle = _vec(end_handle)
+    _mirror_geometry(garment, piece)
+
+
+def bend_edge(garment, edge_id, fraction, offset):
+    """Move the cloth at a fraction of an edge by a table-space offset.
+
+    The ends stay where they are. A straight edge becomes curved. Close to an
+    end the curve follows less than asked, or the handles would grow wild.
+    """
+    piece, path, i = _find_edge(garment, edge_id)
+    curve = edge_curve(piece, path[i])
+    t = min(max(float(curves.fraction_to_t(curve, fraction)), 0.15), 0.85)
+    if curves.is_line(curve):
+        curve = curves.line_to_cubic(curve)
+    local = np.asarray(offset, dtype=float) @ _rotation(piece.layout.rotation)
+    weights = np.array([3 * (1 - t) ** 2 * t, 3 * (1 - t) * t**2])
+    curve = np.array(curve, dtype=float)
+    curve[1:3] += np.outer(weights / (weights @ weights), local)
+    _set_handles(path[i], curve)
     _mirror_geometry(garment, piece)
 
 

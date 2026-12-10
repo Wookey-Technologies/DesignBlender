@@ -15,7 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests"), os.path.join(ROOT, "tests", "ui")]
 
 import designblender
-from designblender.blender import pattern_editor, state
+from designblender.blender import pattern_editor, state, store
+from designblender.core import document, editing
 
 _KEYS = {**dict(zip("0123456789", "ZERO ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE".split())),
          ".": "PERIOD", ",": "COMMA", " ": "SPACE", "+": "PLUS", "-": "MINUS"}
@@ -80,6 +81,16 @@ class UI:
             yield
             self.send(kind, "RELEASE")
             yield
+
+    def create(self, *rectangles):
+        """Start with a garment made of rectangles, each given by two corners."""
+        garment = document.new_garment("Garment")
+        for number, (corner, opposite) in enumerate(rectangles, 1):
+            editing.add_rectangle(garment, f"Piece {number}", corner, opposite)
+        bpy.context.scene.designblender.garment = store.create(bpy.context, garment)
+        with self.context():
+            bpy.ops.ed.undo_push(message="create")
+        return self.garment()
 
     def screenshot(self, name):
         """Save a picture if DESIGNBLENDER_SHOTS names a folder."""
