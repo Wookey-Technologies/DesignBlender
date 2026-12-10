@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the user is working on: the current garment, selection and preview.
+
+Only the choice of garment is saved in the .blend file. Selection is kept in
+memory and is not part of undo.
+"""
+
+import bpy
+from bpy.props import PointerProperty
+from bpy.types import Object, PropertyGroup
+
+from ..core.document import piece_edges
+from . import store
+
+selection: set[str] = set()  # IDs of pieces, points, edges, lines, notches and seams
+hover = None  # picking.Hit under the pointer, or None
+
+_preview = None  # garment shown while a tool is dragging
+_loaded = None  # (JSON text, garment) last read from a root object
+_revision = 0
+
+
+def root(context):
+    """The current garment's root object, or None."""
+    obj = context.scene.designblender.garment
+    if store.is_root(obj) and context.scene.objects.get(obj.name) == obj:
+        return obj
+    return None
+
+
+def garment(context):
+    """The garment to show: a tool's preview, or the saved document.
+
+    The result is shared, so treat it as read-only. Use store.load() for a
+    copy to edit. Returns None if there is no garment.
+    """
+    global _loaded, _revision
+    if _preview is not None:
+        return _preview
+    obj = root(context)
+    if obj is None:
+        return None
+    text = obj[store.PROPERTY]
+    if _loaded is None or _loaded[0] != text:
+        _loaded = text, store.load(obj)
+        _revision += 1
+        selection.intersection_update(_ids(_loaded[1]))
+    return _loaded[1]
+
+
+def revision():
+    """A number that changes whenever garment() may return something else."""
+    return _revision
+
+
+def set_preview(value):
+    """Show an unsaved garment, or the saved one again if None.
+
+    Call this again after changing the preview, so that views redraw it.
+    """
+    global _preview, _revision
+    _preview = value
+    _revision += 1
+
+
+def _ids(garment):
+    result = {seam.id for seam in garment.seams}
+    for piece in garment.pieces:
+        result |= {piece.id, *piece.points}
+        result |= {edge.id for edge in piece_edges(piece)}
+        result |= {line.id for line in piece.lines} | {notch.id for notch in piece.notches}
+    return result
+
+
+def redraw(context):
+    """Redraw every view that shows the garment."""
+    for window in context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type in {"NODE_EDITOR", "VIEW_3D"}:
+                area.tag_redraw()
+
+
+class SceneSettings(PropertyGroup):
+    garment: PointerProperty(
+        name="Garment",
+        description="The garment being edited",
+        type=Object,
+        poll=lambda self, obj: store.is_root(obj),
+    )
+
+
+def register():
+    bpy.utils.register_class(SceneSettings)
+    bpy.types.Scene.designblender = PointerProperty(type=SceneSettings)
+
+
+def unregister():
+    global _loaded
+    set_preview(None)
+    _loaded = None
+    selection.clear()
+    del bpy.types.Scene.designblender
+    bpy.utils.unregister_class(SceneSettings)

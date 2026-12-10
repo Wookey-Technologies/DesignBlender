@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Finds what is under the pointer, or inside a box, on the pattern table.
+
+Positions and distances are in table space, in meters. Pieces later in the
+garment are drawn on top, so they are found first.
+"""
+
+from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
+
+from . import curves, editing
+from .document import piece_edges
+
+TOLERANCE = 1e-4  # m, how closely polylines follow curves
+
+
+@dataclass(frozen=True)
+class Hit:
+    """Something under the pointer.
+
+    `kind` is "start_handle", "end_handle", "point", "notch", "edge" or
+    "piece". `id` is the ID of that thing, or of the edge for a handle.
+    `fraction` is the position along the edge, for an edge or a notch.
+    """
+
+    kind: str
+    id: str
+    piece: str
+    position: tuple[float, float]
+    fraction: Optional[float] = None
+
+
+def path_polyline(piece, edges):
+    """Table-space polyline along connected edges, including both ends."""
+    runs = [curves.flatten(editing.edge_curve(piece, e), TOLERANCE) for e in edges]
+    points = np.concatenate([run[:-1] for run in runs] + [runs[-1][-1:]])
+    return editing.to_table(piece, points)
+
+
+def piece_bounds(piece):
+    """Table-space corners of the box around a piece's outline."""
+    boxes = [curves.bounds(editing.to_table(piece, editing.edge_curve(piece, e))) for e in piece.outline]
+    return np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
+
+
+def garment_bounds(garment, piece_ids=None):
+    """Box around the given pieces, or all of them. None if there are none."""
+    boxes = [piece_bounds(p) for p in garment.pieces if piece_ids is None or p.id in piece_ids]
+    if not boxes:
+        return None
+    return np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
+
+
+def contains(polygon, point):
+    """Whether a closed polyline goes around a point an odd number of times."""
+    x, y = point
+    a, b = polygon[:-1], polygon[1:]
+    crosses = (a[:, 1] > y) != (b[:, 1] > y)
+    a, b = a[crosses], b[crosses]
+    at = a[:, 0] + (y - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
+    return bool(np.count_nonzero(at > x) % 2)
+
+
+def pick(garment, position, radius, selected=()):
+    """Return the Hit nearest the pointer, or None.
+
+    Small things win over large ones: handles, points, notches, edges, then
+    the piece whose cloth is under the pointer. Only handles of edges in
+    `selected` can be hit, because only those are shown.
+    """
+    position = np.asarray(position, dtype=float)
+    found = {}  # rank -> (distance, Hit)
+
+    def offer(rank, kind, item_id, piece, where, fraction=None):
+        distance = float(np.hypot(*(where - position)))
+        if distance <= radius and (rank not in found or distance < found[rank][0]):
+            hit = Hit(kind, item_id, piece.id, (float(where[0]), float(where[1])), fraction)
+            found[rank] = distance, hit
+
+    inside = None
+    for piece in reversed(garment.pieces):
+        edges = {e.id: editing.to_table(piece, editing.edge_curve(piece, e)) for e in piece_edges(piece)}
+        hull = np.concatenate(list(edges.values()))
+        if (position < hull.min(axis=0) - radius).any() or (position > hull.max(axis=0) + radius).any():
+            continue
+        for edge_id, curve in edges.items():
+            if edge_id in selected and not curves.is_line(curve):
+                offer(0, "start_handle", edge_id, piece, curve[1])
+                offer(0, "end_handle", edge_id, piece, curve[2])
+        for point_id, point in piece.points.items():
+            offer(1, "point", point_id, piece, editing.to_table(piece, point))
+        for notch in piece.notches:
+            curve = edges[notch.edge]
+            where = curves.evaluate(curve, float(curves.fraction_to_t(curve, notch.position)))
+            offer(2, "notch", notch.id, piece, where, notch.position)
+        for edge_id, curve in edges.items():
+            t, where, _ = curves.nearest(curve, position)
+            offer(3, "edge", edge_id, piece, where, t)
+        if inside is None and contains(path_polyline(piece, piece.outline), position):
+            inside = piece
+    if found:
+        hit = found[min(found)][1]
+        if hit.kind != "edge":
+            return hit
+        # Converted only now: it is the slowest step and needed once.
+        piece, edge = garment.edge_owners()[hit.id]
+        fraction = float(curves.t_to_fraction(editing.edge_curve(piece, edge), hit.fraction))
+        return Hit("edge", hit.id, hit.piece, hit.position, fraction)
+    if inside is not None:
+        return Hit("piece", inside.id, inside.id, (float(position[0]), float(position[1])))
+    return None
+
+
+def pick_box(garment, corner, opposite, kinds=("point", "edge")):
+    """IDs of the points, edges or pieces that lie completely inside a box."""
+    low, high = np.minimum(corner, opposite), np.maximum(corner, opposite)
+
+    def inside(box):
+        return bool((box[0] >= low).all() and (box[1] <= high).all())
+
+    result = set()
+    for piece in garment.pieces:
+        if "piece" in kinds and inside(piece_bounds(piece)):
+            result.add(piece.id)
+        if "point" in kinds:
+            for point_id, point in piece.points.items():
+                point = editing.to_table(piece, point)
+                if inside((point, point)):
+                    result.add(point_id)
+        if "edge" in kinds:
+            for edge in piece_edges(piece):
+                if inside(curves.bounds(editing.to_table(piece, editing.edge_curve(piece, edge)))):
+                    result.add(edge.id)
+    return result
