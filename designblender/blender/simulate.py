@@ -10,12 +10,14 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, shape_object, state, store
+from . import body, cloth_drag, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
+_operator = None
 _timer = None  # wakes its operator
 _message = ""  # how the last one ended
+_keymaps = []
 
 
 def running():
@@ -24,10 +26,13 @@ def running():
 
 def _stop():
     """End the simulation at once. The 3D shape stays as last shown."""
-    global _runner, _timer
+    global _runner, _operator, _timer
+    if _operator is not None:
+        _operator.drag.release()
     if _runner is not None:
         _runner.stop()
         _runner = None
+    _operator = None
     if _timer is not None:
         bpy.context.window_manager.event_timer_remove(_timer)
         _timer = None
@@ -66,7 +71,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         return True
 
     def invoke(self, context, event):
-        global _timer, _message
+        global _operator, _timer, _message
         if running():
             _runner.stop(wait=False)  # the modal operator sees this and finishes
             return {"CANCELLED"}
@@ -76,6 +81,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         _message = ""
+        _operator = self
         _timer = context.window_manager.event_timer_add(1 / 30, window=context.window)
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
@@ -112,6 +118,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         self.gravity = settings.gravity
         self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
                          0.0 if settings.floor else None)
+        self.drag = cloth_drag.Drag(self.runner, mesh, data.locked, positions)
 
     def _changed(self, context):
         """What changed so that the simulation no longer fits, or None."""
@@ -151,6 +158,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         positions = _runner.take_positions()
         if positions is not None:
             shape_object.move(bpy.data.objects[self.shape], positions)
+            self.drag.positions = positions
         state.redraw(context)
         if current == "failed":
             self.report({"ERROR"}, _runner.error)
@@ -170,6 +178,63 @@ class DESIGNBLENDER_OT_simulate(Operator):
         _stop()
         _message = f"{message} after {steps} steps" if steps else message
         state.redraw(context)
+        return {"FINISHED"}
+
+
+class DESIGNBLENDER_OT_grab_cloth(Operator):
+    """Hold the cloth under the pointer while Simulate is running"""
+
+    bl_idname = "designblender.grab_cloth"
+    bl_label = "Hold Cloth"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return (_operator is not None and not _operator.drag.held
+                and _runner.state in {"running", "settled"})
+
+    def invoke(self, context, event):
+        if not _operator._changed(context):
+            if _operator.drag.press(context, event, bpy.data.objects[_operator.shape]):
+                self.runner, self.drag = _runner, _operator.drag
+                context.window_manager.modal_handler_add(self)
+                return {"RUNNING_MODAL"}
+        return {"CANCELLED", "PASS_THROUGH"}
+
+    def modal(self, context, event):
+        if self.runner is not _runner or not self.drag.held:
+            self.drag.release()
+            return {"CANCELLED"}
+        if ((event.type == "ESC" and event.value == "PRESS")
+                or (event.type == "LEFTMOUSE" and event.value == "RELEASE")):
+            self.drag.release()
+            return {"FINISHED"}
+        if (event.type == "WINDOW_DEACTIVATE"
+                or (event.type == "MIDDLEMOUSE" and event.value == "PRESS")):
+            self.drag.release()  # navigation takes over mouse releases
+            return {"FINISHED", "PASS_THROUGH"}
+        if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}:
+            self.drag.move(context, event)
+            return {"RUNNING_MODAL"} if self.drag.held else {"FINISHED"}
+        return {"PASS_THROUGH"}
+
+    def cancel(self, context):
+        self.drag.release()
+
+
+class DESIGNBLENDER_OT_stop_simulation(Operator):
+    """Stop Simulate from any 3D view"""
+
+    bl_idname = "designblender.stop_simulation"
+    bl_label = "Stop Simulation"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return running()
+
+    def execute(self, context):
+        _runner.stop(wait=False)
         return {"FINISHED"}
 
 
@@ -212,7 +277,8 @@ def _before_replacing_data(*_):
 _HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 
 
-_CLASSES = (SimulationSettings, DESIGNBLENDER_OT_simulate, DESIGNBLENDER_PT_simulate)
+_CLASSES = (SimulationSettings, DESIGNBLENDER_OT_simulate, DESIGNBLENDER_OT_grab_cloth,
+            DESIGNBLENDER_OT_stop_simulation, DESIGNBLENDER_PT_simulate)
 
 
 def register():
@@ -221,10 +287,20 @@ def register():
     bpy.types.Scene.designblender_simulation = PointerProperty(type=SimulationSettings)
     for handlers in _HANDLERS:
         handlers.append(_before_replacing_data)
+    keyconfig = bpy.context.window_manager.keyconfigs.addon
+    if keyconfig is not None:
+        keymap = keyconfig.keymaps.new(name="3D View", space_type="VIEW_3D")
+        for operator, event in ((DESIGNBLENDER_OT_grab_cloth, "LEFTMOUSE"),
+                                (DESIGNBLENDER_OT_stop_simulation, "ESC")):
+            item = keymap.keymap_items.new(operator.bl_idname, event, "PRESS", head=True)
+            _keymaps.append((keymap, item))
 
 
 def unregister():
     _stop()
+    for keymap, item in _keymaps:
+        keymap.keymap_items.remove(item)
+    _keymaps.clear()
     for handlers in _HANDLERS:
         handlers.remove(_before_replacing_data)
     del bpy.types.Scene.designblender_simulation
