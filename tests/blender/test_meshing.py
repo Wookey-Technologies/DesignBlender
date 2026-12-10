@@ -10,6 +10,7 @@ from designblender.blender.delaunay import cdt
 from designblender.core import meshing
 from designblender.core.document import Edge, InternalLine, Seam, Span, new_garment
 from samples import add_rectangle, two_panels
+from small_details import pattern
 
 
 def areas(mesh):
@@ -186,6 +187,24 @@ class MeshingTest(unittest.TestCase):
         a, b = (meshing.build(two_panels(), cdt) for _ in range(2))
         np.testing.assert_array_equal(a.rest, b.rest)
         np.testing.assert_array_equal(a.triangles, b.triangles)
+
+    def test_straight_shoulder_has_no_sliver_faces(self):
+        for distance in (0.02, 0.01):
+            with self.subTest(distance=distance):
+                mesh = self.build(pattern("curves", distance))
+                self.assertGreater(smallest_angle(mesh), 20)
+
+    def test_shoulder_seam_keeps_its_samples(self):
+        g = pattern("curves", 0.01)
+        shoulder = g.pieces[0].outline[3]
+        band = add_rectangle(g, "Shoulder band", math.hypot(0.06, 0.03), 0.03)
+        g.seams.append(Seam(g.new_id("seam"), [Span(shoulder.id)], [Span(band.outline[0].id)]))
+        mesh = self.build(g)
+        (chain,) = mesh.chains
+        self.assertEqual(len(chain.a), 8)
+        np.testing.assert_allclose(mesh.rest[chain.a], np.linspace((0.24, 0.37), (0.18, 0.4), 8),
+                                   atol=2e-8)
+        np.testing.assert_allclose(self.lengths(mesh, chain.a), self.lengths(mesh, chain.b), atol=2e-8)
 
     def test_large_garment_speed(self):
         g = two_panels()
