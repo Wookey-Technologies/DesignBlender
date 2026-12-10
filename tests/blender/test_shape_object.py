@@ -11,6 +11,7 @@ from designblender.blender.delaunay import cdt
 from designblender.core import drape, meshing
 from designblender.core.document import Placement
 from samples import add_rectangle, two_panels
+from small_details import pattern
 
 
 def roll(rest):
@@ -43,6 +44,16 @@ class TransferTest(unittest.TestCase):
         mesh = meshing.build(self.g, cdt)
         positions, _ = drape.transfer(self.shape, mesh)
         np.testing.assert_allclose(positions, roll(mesh.rest), atol=FLATNESS)
+
+    def test_curved_bodice_keeps_its_drape_after_remeshing(self):
+        g = pattern("curves", 0.02)
+        old = meshing.build(g, cdt)
+        shape = shape_of(old, roll(old.rest))
+        g.particle_distance = 0.01
+        mesh = meshing.build(g, cdt)
+        positions, missing = drape.transfer(shape, mesh)
+        self.assertEqual(missing, [])
+        np.testing.assert_allclose(positions, roll(mesh.rest), atol=6e-4)
 
     def test_grown_piece_continues_the_shape(self):
         front = self.g.pieces[0]

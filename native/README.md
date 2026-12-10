@@ -8,6 +8,9 @@ C++17 compiler, and downloads Eigen 3.4.0 the first time. The library goes to
 `designblender/solver/bin/`, which is not committed. Without it, the rest of
 the add-on still works and the solver reports that it is unavailable.
 
+See [small-detail measurements](SMALL_DETAILS.md) for the measured effects of
+clipped corners, darts and other short edges on falling and settled drape.
+
 ## Origin of SansarClothFit
 
 Copied from `Code/Common/Libraries/SansarClothFit` in the Sansar client

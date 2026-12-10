@@ -12,6 +12,7 @@ from designblender.core import meshing
 from designblender.core.document import Seam, Span, new_garment
 from designblender.solver import sansar_clothfit
 from samples import add_rectangle, two_panels
+from small_details import pattern
 
 STEP = 1 / 120
 
@@ -145,6 +146,24 @@ class SimulationTest(unittest.TestCase):
         for _ in range(60):
             sim.step(STEP)
         np.testing.assert_allclose(start[:, 2] - sim.positions()[:, 2], 0.947, rtol=0.01)
+
+    def test_curved_bodice_falls_freely(self):
+        speed = fallen = 0.0
+        for _ in range(60):
+            speed = speed * 0.985 + 9.81 * STEP
+            fallen += speed * STEP
+        for distance in (0.02, 0.01):
+            with self.subTest(distance=distance):
+                g = pattern("curves", distance)
+                mesh = meshing.build(g, cdt)
+                start = np.column_stack([mesh.rest, np.ones(len(mesh.rest))])
+                sim = solver.backend().start(solver.cloth_input(g, mesh, start)[0])
+                try:
+                    for _ in range(60):
+                        sim.step(STEP)
+                    np.testing.assert_allclose(1 - sim.positions()[:, 2], fallen, rtol=0.01)
+                finally:
+                    sim.close()
 
     def test_cloth_too_fine_for_its_thickness_is_refused(self):
         _, data = self.sheet(0.05, distance=0.002)
