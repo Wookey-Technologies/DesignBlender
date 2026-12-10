@@ -125,7 +125,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 6; }
+DBS_API uint32_t dbs_version() { return 7; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -276,21 +276,25 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
 
 // Spring coefficients are N/m, already multiplied by flat cloth area.
 DBS_API int dbs_add_hold(dbs_session* s, const uint32_t* vertices, const double* stiffness,
-                         const double* heights, uint32_t count)
+                         const double* reference, const double* across, uint32_t count)
 {
     return guarded(s, [&] {
         require(!s->started && !s->cloth.positions.empty(), "held bands go after the garment and before starting");
         DesignBlender::HeldBand band;
+        band.reference = readPoints(reference, count);
+        band.across = readPoints(across, count);
         for (uint32_t i = 0; i < count; ++i)
         {
             require(vertices[i] < s->cloth.positions.size(), "a held band uses a missing cloth point");
-            require(std::isfinite(stiffness[i]) && stiffness[i] > 0 && std::isfinite(heights[i]),
-                    "A held band needs positive stiffness and a finite height.");
+            require(std::isfinite(stiffness[i]) && stiffness[i] > 0 && cf::finite(band.reference[i]) &&
+                    cf::finite(band.across[i]) && cf::length(band.across[i]) > 1e-12,
+                    "Spread out the held band before simulating, and give it a positive stiffness.");
             band.vertices.push_back(vertices[i]);
             band.stiffness.push_back(stiffness[i]);
-            band.heights.push_back(heights[i]);
+            band.across[i] = cf::unit(band.across[i]);
         }
         band.targets.resize(count);
+        band.anchored.resize(count, 0);
         s->holds.bands.push_back(std::move(band));
     });
 }
@@ -338,6 +342,7 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
         require(scene.recover(), scene.diagnostic.message);
         if (!s->holds.bands.empty())
         {
+            scene.balanceSoftPins = true;
             // Keep every spring soft, even for an unusually large authored value.
             double total = 0;
             for (const auto& band : s->holds.bands)
@@ -359,8 +364,7 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         const bool holding = !s->holds.bands.empty();
         if (holding)
             s->holds.apply(s->scene, s->clothMesh, s->held, seconds);
-        // Closing seams are much stiffer than the band. Resolve their shared
-        // motion before returning to the ordinary draping work per step.
+        // Closing seams need extra local work before the coupled drape solve.
         const unsigned iterations = holding && s->scene.constructionPending() ? 16 : 4;
         require(s->scene.step(seconds, iterations) && !done(s->scene), s->scene.diagnostic.message);
         const auto after = s->scene.expand(s->clothMesh, s->scene.positions);
@@ -375,6 +379,18 @@ DBS_API int dbs_set_gravity(dbs_session* s, double gravity)
     return guarded(s, [&] {
         require(std::isfinite(gravity), "gravity must be a finite number");
         s->scene.gravity = gravity;
+        s->scene.gravityDirection = {0,0,1};
+        s->scene.resetDynamicWarmStart();
+    });
+}
+
+DBS_API int dbs_set_gravity_vector(dbs_session* s, double x, double y, double z)
+{
+    return guarded(s, [&] {
+        const cf::Vec3 acceleration{x,y,z};
+        require(cf::finite(acceleration), "gravity must be finite");
+        s->scene.gravity = cf::length(acceleration);
+        s->scene.gravityDirection = cf::unit(acceleration);
         s->scene.resetDynamicWarmStart();
     });
 }

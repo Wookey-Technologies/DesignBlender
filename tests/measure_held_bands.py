@@ -95,6 +95,10 @@ if __name__ == "__main__":
     for fabric in ("Silk Satin", "Cotton Poplin", "Denim"):
         for distance in (.02, .01):
             for ease in (0, .03, .06):
-                results.append(measure(distance, ease, fabric, body,
-                                       float(os.environ["HOLD_STIFFNESS"]) if "HOLD_STIFFNESS" in os.environ else None))
+                result = measure(distance, ease, fabric, body,
+                                 float(os.environ["HOLD_STIFFNESS"]) if "HOLD_STIFFNESS" in os.environ else None)
+                assert result["sewn"], "reference skirt did not close"
+                assert result["height"][-1]["worst_sag_mm"] < 5, "reference band sagged more than 5 mm"
+                assert result["inside"] == 0 and all(h["inside"] == 0 for h in result["height"]), "cloth entered the body"
+                results.append(result)
                 (ROOT / "build/held-bands.json").write_text(json.dumps(results, indent=2) + "\n")

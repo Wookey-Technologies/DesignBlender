@@ -12,16 +12,101 @@ from designblender import solver
 from designblender.blender import hold_record, shape_object, simulate, store
 from designblender.core import checks
 from designblender.solver import sansar_clothfit
-from held_bands import STEP, advance, skirt
+from held_bands import STEP, advance, cuff, four_legged_body, rotation, skirt, turn
 
 
 @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
 class HeldBandSimulationTest(unittest.TestCase):
+    def test_turning_the_skirt_body_and_gravity_keeps_the_same_band_support(self):
+        results = []
+        for angle in (0, 45, 90, 180):
+            with self.subTest(angle=angle):
+                _, _, data, body = skirt(distance=.03, height=.24, flare=.12)
+                matrix = rotation(angle)
+                body = turn(data, body, matrix)
+                sim = solver.backend().start(data, [body], gravity=matrix @ (0, 0, -9.81))
+                try:
+                    advance(sim, 480)
+                    self.assertTrue(sim.sewn())
+                    points = sim.positions()
+                    self.assertEqual(checks.check_body_penetration(body.positions, body.triangles, points).count, 0)
+                    slip = np.einsum("ij,ij->i", data.holds[0].reference - points[data.holds[0].vertices],
+                                     data.holds[0].across)
+                    self.assertLess(np.abs(slip).max(), .002)
+                    results.append(slip)
+                finally:
+                    sim.close()
+        for points in results[1:]:
+            np.testing.assert_allclose(points, results[0], atol=.0005, rtol=0)
+
+    def test_a_single_wrapped_cuff_holds_on_a_horizontal_arm(self):
+        _, _, data, body = cuff()
+        sim = solver.backend().start(data, [body])
+        try:
+            advance(sim, 360)
+            self.assertTrue(sim.sewn())
+            hold, = data.holds
+            points = sim.positions()
+            self.assertLess(np.abs(points[hold.vertices, 0] - hold.reference[:, 0]).max(), .005)
+            self.assertLess(np.linalg.norm(points[hold.vertices, 1:] - (0, .9), axis=1).max(), .085)
+            self.assertEqual(checks.check_body_penetration(body.positions, body.triangles, points).count, 0)
+        finally:
+            sim.close()
+
+    def test_a_band_holds_around_the_horizontal_neck_of_a_four_legged_body(self):
+        body = four_legged_body()
+        matrix = np.array([[0, 0, -1], [0, 1, 0], [1, 0, 0]])
+        upright = solver.Body(body.positions @ matrix.T + (0, 0, .2), body.triangles)
+        _, _, data, _ = skirt(body=upright, height=.12, flare=.03, ease=.01, offset=.008)
+        data.positions -= (0, 0, .2)
+        data.holds[0].reference -= (0, 0, .2)
+        turn(data, upright, matrix.T)
+        sim = solver.backend().start(data, [body])
+        try:
+            advance(sim, 360)
+            self.assertTrue(sim.sewn())
+            hold, = data.holds
+            points = sim.positions()
+            self.assertLess(np.abs(points[hold.vertices, 0] - hold.reference[:, 0]).max(), .005)
+            self.assertEqual(checks.check_body_penetration(body.positions, body.triangles, points).count, 0)
+        finally:
+            sim.close()
+
+    def test_a_curved_neckline_keeps_its_shape_on_the_body(self):
+        from designblender.core import meshing
+        from designblender.core.document import Attachment, Span, new_garment
+        from designblender.core.editing import add_polygon
+        from designblender.blender.delaunay import cdt
+        from test_solver import ellipsoid
+
+        garment = new_garment("Curved neckline")
+        garment.particle_distance = .02
+        piece = add_polygon(garment, "Front", np.array([[-.15, -.2], [.15, -.2], [.15, .1], [-.15, .1]]))
+        edge = piece.outline[2]
+        edge.start_handle, edge.end_handle = (-.08, -.22), (.08, -.22)
+        garment.attachments.append(Attachment(garment.new_id("attachment"), "neck", [Span(edge.id)]))
+        mesh = meshing.build(garment, cdt)
+        x, z = mesh.rest.T
+        y = -.12 * np.sqrt(1 - (x / .2)**2 - (z / .4)**2) - .008
+        data, _ = solver.cloth_input(garment, mesh, np.column_stack([x, y, z + 1.1]))
+        body = ellipsoid(np.array([.2, .12, .4]), np.array([0, 0, 1.1]), around=24, up=16)
+        hold, = data.holds
+        self.assertGreater(np.ptp(hold.across[:, 0]), .8)
+        sim = solver.backend().start(data, [body])
+        try:
+            advance(sim, 240)
+            points = sim.positions()
+            self.assertLess(np.linalg.norm(points[hold.vertices] - hold.reference, axis=1).max(), .02)
+            self.assertEqual(checks.check_body_penetration(body.positions, body.triangles, points).count, 0)
+        finally:
+            sim.close()
+
     def test_flat_panels_can_slide_around_the_body_before_the_band_anchors(self):
-        _, mesh, data, body = skirt(height=.1, flare=.03)
+        garment, mesh, data, body = skirt(height=.1, flare=.03)
         front = mesh.vertex_piece == 0
         data.positions = np.column_stack([np.where(front, mesh.rest[:, 0], -mesh.rest[:, 0]),
                                           np.where(front, -.18, .18), 1.0 + mesh.rest[:, 1]])
+        data, _ = solver.cloth_input(garment, mesh, data.positions)
         sim = solver.backend().start(data, [body])
         try:
             advance(sim, 480)
@@ -42,7 +127,8 @@ class HeldBandSimulationTest(unittest.TestCase):
                 advance(sim, 480)
                 self.assertTrue(sim.sewn())
                 sag = hold.reference[:, 2] - sim.positions()[hold.vertices, 2]
-                self.assertLess(abs(sag.mean()), .001)
+                slip = np.einsum("ij,ij->i", hold.reference - sim.positions()[hold.vertices], hold.across)
+                self.assertLess(abs(slip.mean()), .001)
                 self.assertLess(sag.max(), .005)
                 before = sim.positions()
                 previous = before[hold.vertices]
@@ -64,20 +150,24 @@ class HeldBandSimulationTest(unittest.TestCase):
                 sim.close()
         self.assertLess(abs(results[0] - results[1]), .0005)
 
-    def test_repeated_runs_keep_the_original_height(self):
+    def test_repeated_runs_keep_the_original_band_plane(self):
         _, _, data, body = skirt()
         hold, = data.holds
         heights = []
+        poses = []
         for run in range(4):
             sim = solver.backend().start(data, [body])
             try:
                 advance(sim, 420 if run == 0 else 120)
                 data.positions = sim.positions()
                 heights.append(data.positions[hold.vertices, 2].mean())
+                poses.append(data.positions[hold.vertices].copy())
             finally:
                 sim.close()
         self.assertLess(np.ptp(heights), .0005)
-        self.assertLess(abs(hold.reference[:, 2].mean() - heights[-1]), .001)
+        self.assertLess(np.linalg.norm(poses[-1] - poses[0], axis=1).max(), .001)
+        slip = np.einsum("ij,ij->i", hold.reference - data.positions[hold.vertices], hold.across)
+        self.assertLess(abs(slip.mean()), .001)
 
     def test_a_band_more_than_ten_centimeters_away_is_pulled_in(self):
         _, _, data, body = skirt(offset=.13, gap=.015)
@@ -86,7 +176,8 @@ class HeldBandSimulationTest(unittest.TestCase):
         try:
             advance(sim, 600)
             self.assertTrue(sim.sewn())
-            self.assertLess(abs((hold.reference[:, 2] - sim.positions()[hold.vertices, 2]).mean()), .002)
+            slip = np.einsum("ij,ij->i", hold.reference - sim.positions()[hold.vertices], hold.across)
+            self.assertLess(abs(slip.mean()), .002)
             self.assertLess(np.mean(np.linalg.norm(sim.positions()[hold.vertices, :2], axis=1)), .15)
         finally:
             sim.close()
@@ -106,14 +197,15 @@ class HeldBandSimulationTest(unittest.TestCase):
         g.attachments[0].enabled = False
         self.assertEqual(solver.cloth_input(g, mesh, data.positions)[0].holds, [])
 
-    def test_a_band_above_the_body_explains_where_to_place_it(self):
-        _, _, data, body = skirt()
-        data.positions[:, 2] += 2
-        data.holds[0].reference[:, 2] += 2
+    def test_a_band_beyond_the_body_is_pulled_to_the_nearest_surface(self):
+        _, _, data, body = skirt(height=.12, flare=.03)
+        data.positions[:, 2] += .5
+        data.holds[0].reference[:, 2] += .5
         sim = solver.backend().start(data, [body])
         try:
-            with self.assertRaisesRegex(solver.SolverError, "Place the held band beside the body"):
-                sim.step(STEP)
+            advance(sim, 360)
+            held = data.holds[0].vertices
+            self.assertLess(sim.positions()[held, 2].mean(), data.positions[held, 2].mean() - .02)
         finally:
             sim.close()
 
@@ -144,7 +236,7 @@ class HeldBandSimulationTest(unittest.TestCase):
             sim.close()
 
 
-class HeldHeightRecordTest(unittest.TestCase):
+class HeldFrameRecordTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()
@@ -156,12 +248,14 @@ class HeldHeightRecordTest(unittest.TestCase):
 
     def test_record_survives_a_finished_drape_and_rejects_edits_or_a_different_body(self):
         signature = hold_record.key(self.g, self.mesh, self.body)
-        heights = self.data.holds[0].reference[:, 2].copy()
-        final = self.data.positions - (0, 0, .002)
+        reference = self.data.holds[0].reference.copy()
+        across = self.data.holds[0].across.copy()
+        final = self.data.positions @ rotation(20).T - (.001, .001, .002)
         hold_record.write(self.obj.data, signature, self.data, final)
         continued, _ = solver.cloth_input(self.g, self.mesh, final)
         hold_record.read(self.obj, signature, continued)
-        np.testing.assert_array_equal(continued.holds[0].reference[:, 2], heights)
+        np.testing.assert_array_equal(continued.holds[0].reference, reference)
+        np.testing.assert_array_equal(continued.holds[0].across, across)
         moved, _ = solver.cloth_input(self.g, self.mesh, final + (0, 0, .1))
         hold_record.read(self.obj, signature, moved)
         np.testing.assert_array_equal(moved.holds[0].reference[:, 2], final[moved.holds[0].vertices, 2] + .1)

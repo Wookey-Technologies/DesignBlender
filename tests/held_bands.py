@@ -104,3 +104,75 @@ def skirt(distance=.02, ease=.03, fabric="Denim", body=None, gap=.02, offset=.01
 def advance(sim, steps):
     for _ in range(steps):
         sim.step(STEP)
+
+
+def rotation(angle):
+    c, s = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+
+def turn(data, body, matrix):
+    data.positions = data.positions @ matrix.T
+    for hold in data.holds:
+        hold.reference = hold.reference @ matrix.T
+        hold.across = hold.across @ matrix.T
+    return solver.Body(body.positions @ matrix.T, body.triangles)
+
+
+def cuff():
+    garment = new_garment("Held cuff")
+    garment.particle_distance = .02
+    radius, height = .07, .12
+    width = 2 * np.pi * (radius + .004)
+    add_polygon(garment, "Cuff", np.array([[0, 0], [width, 0], [width, height], [0, height]]))
+    piece, = garment.pieces
+    garment.seams.append(Seam(garment.new_id("seam"), [Span(piece.outline[1].id)],
+                             [Span(piece.outline[3].id, 1, 0)]))
+    garment.attachments.append(Attachment(garment.new_id("attachment"), "cuff", [Span(piece.outline[2].id)]))
+    mesh = meshing.build(garment, cdt)
+    x, y = mesh.rest.T
+    angle = .025 + (x - x.min()) / width * (2 * np.pi - .05)
+    positions = np.column_stack([.6 + y, (radius + .008) * np.cos(angle), .9 + (radius + .008) * np.sin(angle)])
+    data, _ = solver.cloth_input(garment, mesh, positions)
+    body = cylinder()
+    body.positions = np.column_stack([body.positions[:, 2], body.positions[:, 0] / .14 * radius,
+                                      .9 + body.positions[:, 1] / .12 * radius])
+    return garment, mesh, data, body
+
+
+def four_legged_body():
+    axes = [np.array([-.6, -.4, .4, .6, 1.1, 1.3]), np.array([-.24, -.12, .12, .24]),
+            np.array([0, .55, .7, 1., 1.16])]
+    cells = set()
+    for i in np.ndindex(*(len(a) - 1 for a in axes)):
+        x, y, z = [(a[k] + a[k + 1]) / 2 for a, k in zip(axes, i)]
+        trunk = x < .6 and z > .55
+        legs = abs(x) > .4 and x < .6 and abs(y) > .12 and z < .55
+        neck = .6 < x < 1.1 and abs(y) < .12 and .7 < z < 1.
+        head = x > 1.1 and z > .7
+        if trunk or legs or neck or head:
+            cells.add(i)
+    points, faces, ids = [], [], {}
+    for cell in sorted(cells):
+        for axis in range(3):
+            u, v = (axis + 1) % 3, (axis + 2) % 3
+            for side in (-1, 1):
+                neighbor = list(cell)
+                neighbor[axis] += side
+                if tuple(neighbor) in cells:
+                    continue
+                face = []
+                for du, dv in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    corner = list(cell)
+                    corner[axis] += side > 0
+                    corner[u] += du
+                    corner[v] += dv
+                    point = tuple(a[k] for a, k in zip(axes, corner))
+                    if point not in ids:
+                        ids[point] = len(points)
+                        points.append(point)
+                    face.append(ids[point])
+                if side < 0:
+                    face.reverse()
+                faces.extend([(face[0], face[1], face[2]), (face[0], face[2], face[3])])
+    return solver.Body(np.array(points), np.array(faces))

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Keep the original held heights when continuing a finished drape."""
+"""Keep the starting band frames when continuing a finished drape."""
 
 import hashlib
 
@@ -8,7 +8,7 @@ import numpy as np
 from ..core import document
 from ..export.body_record import mesh_sha256
 
-_PROPERTY = "designblender_held_heights"
+_PROPERTY = "designblender_held_frames"
 
 
 def key(garment, mesh, body):
@@ -20,19 +20,25 @@ def key(garment, mesh, body):
 
 
 def read(obj, signature, data):
-    """Reuse heights only for the same garment, body and visible drape."""
+    """Reuse frames only for the same garment, body and visible drape."""
     record = obj.data.get(_PROPERTY) if obj is not None else None
     if record is None or record["key"] != signature:
         return
     last = np.asarray(record["positions"]).reshape(-1, 3)
     if last.shape != data.positions.shape or not np.allclose(last, data.positions, rtol=0, atol=2e-6):
         return
-    heights = iter(record["heights"])
+    references = np.asarray(record["references"]).reshape(-1, 3)
+    across = np.asarray(record["across"]).reshape(-1, 3)
+    start = 0
     for hold in data.holds:
-        hold.reference[:, 2] = [next(heights) for _ in hold.vertices]
+        end = start + len(hold.vertices)
+        hold.reference[:] = references[start:end]
+        hold.across[:] = across[start:end]
+        start = end
 
 
 def write(mesh, signature, data, positions):
     if data.holds and signature is not None:
         mesh[_PROPERTY] = dict(key=signature, positions=np.asarray(positions).ravel().tolist(),
-                               heights=np.concatenate([h.reference[:, 2] for h in data.holds]).tolist())
+                               references=np.concatenate([h.reference for h in data.holds]).ravel().tolist(),
+                               across=np.concatenate([h.across for h in data.holds]).ravel().tolist())

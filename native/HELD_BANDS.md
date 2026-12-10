@@ -1,158 +1,89 @@
-# Held bands: issue #62
+# Held bands (issue #62)
 
-Measured 2026-12-10 on an Apple M4 Max, macOS arm64, Blender 5.3.1. Units are meters,
-kilograms and seconds. No AC9 source was consulted.
+Enabled spans select points by flat distance in their own pattern piece. Each
+point carries one third of its incident triangles’ flat area. Its spring
+coefficient is that area times stiffness in N/m³. Welded and overlapping
+contributions add; density changes mass independently of support area.
 
-## Holding a band
+## Geometry and continuation
 
-`core/held_points.py:attachment_points` returns enabled attachment IDs and
-sorted, unique indices into the garment mesh. It measures straight-line
-pattern distance to the authored spans, including partial and reversed spans,
-curves and internal lines. A span affects only its own piece. Off and absent
-pieces are skipped; frozen pieces remain in this list for future export.
+Python maps the nearest span’s tangent through its starting mesh triangle into
+3D, then crosses it with the cloth normal to get a transverse direction per
+point. Targets follow the nearest body section in the plane through the
+original point perpendicular to that direction. Clearance stays in the plane;
+a missing section falls back to the nearest surface. Gravity is not consulted.
 
-Each triangle contributes one third of its flat area to each corner. The
-spring coefficient at a point is that area times the attachment's stiffness
-in N/m³. Contributions add when seams weld or attachments overlap. Fabric
-density affects mass, independently of spring area.
+During sewing, springs damp transverse movement and allow sliding along the
+band. Open seams use 16 local sweeps and at least 9.5 mm clearance for their
+joining chord. Closed seams use the ordinary skin gap. Each free point anchors
+to its surface target when within 3 mm and slower than 10 mm/s after closure;
+a moving seam point cannot block quiet neighbors. Anchored springs damp all
+axes. Frozen cloth keeps its locks and hand dragging takes priority.
 
-The existing grab spring supplies the force. A small adapter in
-`native/body_holds.cpp` follows the nearest horizontal slice of the static
-body at each point's original height while sewing. It leaves tangential
-velocity free and damps height motion. Open seams get 16 solver iterations
-and at least 9.5 mm of target clearance, leaving room for the certified joining
-chord. Closed seams return to four iterations and the ordinary cloth/body
-clearance. Once every held point is within 15 mm of its surface target, that
-attachment keeps its surface positions and damps spring motion in all axes.
-The rest of the cloth keeps its ordinary dynamics and damping.
+Full starting positions and transverse directions are saved on the finished
+mesh, keyed by garment, body and visible drape, including undo/redo. Height-only
+records are not reused. There is no document schema change. Native ABI 7 adds
+3D hold frames and vector gravity; the existing scalar gravity along Z remains.
+Without a body, simulation follows the ordinary path with one warning.
+Unmarked garments allocate no band buffers and bypass the added solves.
 
-Frozen points keep their world locks. The hand replaces band springs on its
-grabbed points until release. Original held heights are saved on the finished
-mesh with the body, document and visible-shape identity. Repeating Simulate
-reuses these heights; a changed placement, body or garment starts new targets.
-The mesh properties take part in Blender undo and redo. There is no garment
-schema change. The C interface is version 6.
+## Load balance and default
 
-No body: Simulate runs without holding and reports one warning. A band 13 cm
-away is pulled in by the regression test. A band at a height outside the body
-asks the designer to place it beside the body at its intended height.
+The former 52 mm skirt displacement was not a static spring calibration.
+Pin force is exactly stiffness times area times displacement, without clamping
+or rescaling. Four local Newton sweeps do not transfer the stiff garment’s
+load into the soft band, especially near a joined seam. Closed marked garments
+now receive a coupled Gauss–Newton refinement of the same energy after those
+sweeps, including frozen boundaries and the existing movement certificates.
+A spectral positive block shift makes marked solves and contact projection
+independent of coordinate axes. Fine held meshes pay for the coupled solve.
 
-## Default stiffness
+Construction keeps its certified local path. Its seam springs are 100 times
+the cloth membrane stiffness over 1 mm; closing and body contact add loads and
+local solver error beyond hanging weight. The default is **3,000,000 N/m³**
+(**675 N/m per 15 mm square**): 3.75 times the quoted upper value and one tenth
+of the former default. This is a six-second construction/fit margin.
 
-The default is **30,000,000 N/m³**, shared by all fabrics. Trials use a 45 cm
-flared denim skirt, 3 cm of waist ease, and the reference body below. Values
-are the worst held point's downward displacement after six simulated seconds.
+Controls on zero-ease reference denim at 800,000 N/m³ give 26.4 mm worst height
+loss with gravity, 5.2 mm without gravity, and 3.8 mm without gravity or seams.
+At 3,000,000, loaded 20/10 mm meshes finish around 4.2/4.1 mm. Height loss also
+includes moving inward on a sloping starting panel, rather than just spring
+extension. These are finite-time fits, not an equilibrium material calibration.
 
-| Stiffness (N/m³) | 20 mm points | 10 mm points |
-| ---: | ---: | ---: |
-| 300,000 | 52.494 mm | — |
-| 3,000,000 | 3.195 mm | 6.578 mm |
-| 30,000,000 | 2.259 mm | 3.312 mm |
+The isolated coupon is 45 cm long, density 0.4 kg/m², with exactly 3 cm of
+support area, no body and no seams. Spring-weighted static sag must agree with
+weight / total stiffness within 0.5%, with support speed below 0.01 mm/s:
 
-The weaker candidate misses the 5 mm requirement at fine spacing. The chosen
-value uses area scaling, rather than changing strength with particle distance.
-The regression bounds final band motion below 0.5 mm per step and below 1 mm
-over half a second. The automated Blender view on a cylindrical body shows
-the supported band and a normally draping hem without a localized indentation.
-Three restarts from a five-second drape changed mean held height by 0.060 mm;
-the largest held-point movement was 0.777 mm in 3D.
+| Stiffness (N/m³) | Expected | 20 mm spacing | 10 mm spacing |
+| ---: | ---: | ---: | ---: |
+| 300,000 | 0.1962 mm | 0.1962 mm | 0.1962 mm |
+| 3,000,000 | 0.01962 mm | 0.01962 mm | 0.01962 mm |
 
-## Reference-body measurements
+Pattern sampling changes total support area; use the actual sum of spring
+coefficients when checking balance.
 
-The body is read only from the Sansar repository:
+## Checks and limits
 
-```
-git -C /Users/joecallahan/localDev/sansar show \
-  origin/codex/blender-clothing:Plans/BlenderClothing/fixtures/any-avatar/male_body_collision.obj \
-  > build/male_body_collision.obj
-```
+`tests/native/holds.cpp` checks load balance, exact force, rotated targets,
+damping and block shifts, anchoring, welding, frozen cloth and hand priority.
+Small Blender fixtures cover 0/45/90/180-degree skirts with rotated gravity,
+a single wrapped cuff on a horizontal arm, curved neckline, four-legged body’s
+horizontal neck, distant bodies and continuation. Run `scripts/test.sh` and
+`scripts/test_ui.sh` for the regular and GUI suites.
 
-Run `tests/measure_held_bands.py` in background Blender after building the
-library. The skirt is two flared panels, 45 cm long, with 0, 3 or 6 cm of
-waist ease. It starts around the body with open side seams and its waist at
-1.050 m. The actual torso slice sets the waist length; separate arm slices
-are excluded. Silk Satin is 90 g/m², Cotton Poplin 120 g/m² and Denim 400 g/m²,
-using the repository presets without altered thickness or collision settings.
+`tests/measure_held_bands.py` separately checks all 18 reference skirts at six
+seconds: three fabrics, two spacings, three ease values, final sag below 5 mm
+and no inside points at any sampled pose. It reads `build/male_body_collision.obj`
+from Sansar’s `origin/codex/blender-clothing` branch, path
+`Plans/BlenderClothing/fixtures/any-avatar/male_body_collision.obj`.
+Final validation: all 18 closed, worst final sag 4.202 mm, and all 234 sampled
+poses had zero inside points (minimum clearance 2.143 mm). Unmarked 10,071-point
+fall and body-contact scenes remain bitwise identical to main. Measurement
+output stays in `build/`; the CSV is not tracked.
 
-[The accompanying CSV](held_bands_measurements.csv) records waistline and
-whole-band height every half second, mean and worst sag, signed clearance and
-the number of points inside the body. Whole-band mean height varies with the sampled rows; sag is always
-relative to those same points' original heights. Clearance uses closest
-features and angle-weighted pseudonormals, with an independent core inside-body
-check at the final pose. These are finite-time measurements, not an equilibrium
-calibration or a continuous intersection proof.
+Validation on 2026-12-10 passed 355 core tests, 273 Blender tests, manifest
+validation and 96 GUI tests.
 
-| Fabric | Spacing (mm) | Ease (cm) | Waist at 6 s (m) | Mean sag (mm) | Worst sag (mm) | Peak sag, 0–6 s (mm) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Silk Satin | 20 | 0 | 1.049656 | 0.080 | 2.279 | 7.638 |
-| Silk Satin | 20 | 3 | 1.049719 | 0.064 | 1.984 | 6.639 |
-| Silk Satin | 20 | 6 | 1.049775 | 0.043 | 1.888 | 6.708 |
-| Silk Satin | 10 | 0 | 1.049529 | 0.144 | 3.254 | 9.021 |
-| Silk Satin | 10 | 3 | 1.049621 | 0.133 | 2.850 | 9.976 |
-| Silk Satin | 10 | 6 | 1.049679 | 0.123 | 2.686 | 9.185 |
-| Cotton Poplin | 20 | 0 | 1.049622 | 0.095 | 2.408 | 8.688 |
-| Cotton Poplin | 20 | 3 | 1.049690 | 0.074 | 2.037 | 7.690 |
-| Cotton Poplin | 20 | 6 | 1.049775 | 0.051 | 1.831 | 7.863 |
-| Cotton Poplin | 10 | 0 | 1.049494 | 0.153 | 3.386 | 8.803 |
-| Cotton Poplin | 10 | 3 | 1.049592 | 0.143 | 3.026 | 10.278 |
-| Cotton Poplin | 10 | 6 | 1.049661 | 0.121 | 2.672 | 9.608 |
-| Denim | 20 | 0 | 1.049500 | 0.166 | 2.913 | 9.337 |
-| Denim | 20 | 3 | 1.049610 | 0.119 | 2.259 | 9.215 |
-| Denim | 20 | 6 | 1.049703 | 0.089 | 1.978 | 9.296 |
-| Denim | 10 | 0 | 1.049347 | 0.221 | 3.920 | 12.028 |
-| Denim | 10 | 3 | 1.049494 | 0.190 | 3.312 | 14.277 |
-| Denim | 10 | 6 | 1.049572 | 0.171 | 2.822 | 12.654 |
-
-All 18 skirts closed. All 234 snapshots had zero cloth points inside the body.
-The smallest sampled clearance was 2.143 mm. The largest final held-point sag
-was 3.920 mm. Sewing can briefly move individual band points farther than their
-final sag; the last column includes those transients.
-Across all samples, mean waistband sag stayed below 3.822 mm and mean waistline
-sag below 2.916 mm.
-
-## Step cost
-
-`tests/measure_hold_step.py` compares main (`cee79df`) with this branch on the
-same 10,071-point mesh, with and without a body. It alternates individual
-steps and their order after 120 warm-up steps, then measures three windows of
-90 steps. The main bridge and library are saved in `build/` before rebuilding.
-Every comparison requires bitwise-identical positions.
-
-| Unmarked case | Points | Main ms/step | This branch ms/step | Difference |
-| --- | ---: | ---: | ---: | ---: |
-| fall | 10,071 | 9.726 | 9.835 | +1.12% |
-| body | 10,071 | 16.816 | 16.834 | +0.11% |
-
-Timing windows overlap. Both unmarked cases have bitwise-identical positions.
-A separate 9,642-point held denim skirt on the male body measured
-20.439 ms/step during seconds 4–6. That scene has a different body and
-contact pattern, so this is a supported-garment cost, not a pure spring overhead.
-It closed, had no inside-body points in the snapshots, and finished with
-4.785 mm maximum held-point sag.
-
-
-No attachment allocates no band buffers and performs no body target queries
-per step. Marked garments spend extra work while sewing, then return to the
-ordinary four solver iterations with spring updates only at held points.
-
-## Export and limits
-
-Sansar v1 output omits attachments and keeps all pin weights zero. It warns
-only for enabled attachments on exported pieces. The existing v1 verifier
-accepts the result. This change adds no v2 exporter.
-
-Tests cover exact spring force, area and welded contributions, flat-panel
-sliding, both spacings, heavy drape, repeated runs, dragging, frozen and mixed
-cloth, missing and distant bodies, saved heights, settling, undo and redo.
-The small fold coupons now use one worker: all 13 fold tests take 26.1 s in
-the measured run, with bitwise-equal line and open-seam poses against the
-automatic worker count after 1,200 steps.
-Only a static body and macOS arm64 were exercised. Moving bodies, other
-platforms, other shapes and long-term motion were not established.
-
-## Validation
-
-- `scripts/test.sh`: 309 core tests (17.412 s), manifest validation and 247
-  Blender tests (717.153 s), all passed.
-- `scripts/test_ui.sh`: 93 GUI tests, all passed, including held-band settling,
-  continuing the drape, undo and redo.
+Only static bodies on macOS arm64 are exercised. Moving bodies, other platforms
+and long-term wear are not established. Sansar v1 export still omits attachments,
+keeps zero pin weights and warns for enabled exported bands.

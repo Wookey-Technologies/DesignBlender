@@ -64,6 +64,9 @@ repository, branch `codex/blender-clothing`, commit
 - `VbdScene.cpp` calls the DesignBlender fast-motion check for guesses and
   color corrections, guards a stalled translation correction, and excludes
   frozen and hand-held points from the free cloth settling estimate, as described above.
+- `VbdScene.h/.cpp` add vector gravity and optional coupled load refinement and
+  rotation-invariant blocks for [held bands](HELD_BANDS.md). Unmarked scalar
+  gravity keeps its original arithmetic.
 - `Topology.h` adds optional `MeshInput::triangleFabrics`. `VbdScene.cpp`
   cooks each triangle's membrane, mass and hinge rigidity from it. Materials
   remain attached to source triangles through seam welding and snapshot

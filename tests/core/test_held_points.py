@@ -67,6 +67,7 @@ class HeldPointsTest(unittest.TestCase):
         self.mesh.rest = np.array([[0, 0], [1, 0], [1, 1], [0, 1]])
         self.mesh.vertex_piece = np.zeros(4, int)
         self.mesh.triangles = np.array([[0, 1, 2], [0, 2, 3]])
+        self.mesh.triangle_piece = np.zeros(2, int)
         positions = np.column_stack([self.mesh.rest, np.ones(4)])
         hold, = body_holds(self.g, self.mesh, positions)
         np.testing.assert_allclose(hold.stiffness / DEFAULT_STIFFNESS, [1/3, 1/6, 1/3, 1/6])
@@ -74,3 +75,26 @@ class HeldPointsTest(unittest.TestCase):
         self.assertTrue((hold.reference[:, 2] == 1).all())
         self.hold.stiffness = 100
         self.assertAlmostEqual(body_holds(self.g, self.mesh, positions)[0].stiffness.sum(), 100)
+
+    def test_transverse_directions_follow_the_nearest_curve_and_rotate_with_the_cloth(self):
+        self.hold.width = 2
+        self.hold.spans = [Span(self.a.outline[0].id, .8, .2)]
+        edge = self.a.outline[0]
+        edge.start_handle, edge.end_handle = (0, .8), (0, .8)
+        self.mesh.rest = np.array([[0, 0], [1, 0], [1, 1], [0, 1]])
+        self.mesh.vertex_piece = np.zeros(4, int)
+        self.mesh.triangles = np.array([[0, 1, 2], [0, 2, 3]])
+        self.mesh.triangle_piece = np.zeros(2, int)
+        positions = np.column_stack([self.mesh.rest, np.zeros(4)])
+        hold, = body_holds(self.g, self.mesh, positions)
+        curve = edge_curve(self.a, edge)
+        curve = curves.subcurve(curve, *curves.fraction_to_t(curve, [.2, .8]))
+        for i, direction in enumerate(hold.across):
+            t, _, _ = curves.nearest(curve, self.mesh.rest[i])
+            along = curves.tangent(curve, t)
+            self.assertAlmostEqual(np.dot(direction[:2], along), 0)
+            self.assertAlmostEqual(np.linalg.norm(direction), 1)
+        self.assertGreater(np.ptp(hold.across[:, 0]), 1)
+        matrix = np.array([[.36, -.8, .48], [.8, 0, -.6], [.48, .6, .64]])
+        turned, = body_holds(self.g, self.mesh, positions @ matrix.T)
+        np.testing.assert_allclose(turned.across, hold.across @ matrix.T, atol=1e-12)

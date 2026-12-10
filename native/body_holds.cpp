@@ -10,28 +10,61 @@ void BodyHolds::prepare(const cf::VbdScene& scene)
     bodyTree.build(scene.topology, scene.positions, false, 2);
 }
 
-// The nearest place on the body at the band's original height. The body is static.
-cf::Vec3 BodyHolds::surface(const cf::VbdScene& scene, cf::Vec3 p, double clearance) const
+cf::Vec3 BodyHolds::nearest(const cf::VbdScene& scene, cf::Vec3 p, double clearance) const
 {
     double radius = std::numeric_limits<double>::infinity();
     cf::Vec3 foot, normal;
     bodyTree.nearest(p, radius, [&](uint32_t face) {
         const auto ids = scene.topology.face(face);
+        const auto a = scene.positions.get(ids[0]), b = scene.positions.get(ids[1]), c = scene.positions.get(ids[2]);
+        const auto q = cf::closestTriangle(p, a, b, c).point;
+        const double distance = cf::length(p - q);
+        if (distance < radius)
+        {
+            radius = distance;
+            foot = q;
+            normal = cf::unit(cf::cross(b - a, c - a));
+        }
+    }, 2);
+    const auto offset = p - foot;
+    if (cf::length(offset) > 1e-12 && cf::dot(offset, normal) >= 0)
+        normal = cf::unit(offset);
+    return foot + normal * clearance;
+}
+
+// Follow the body within each point's starting cross-band plane.
+cf::Vec3 BodyHolds::surface(const cf::VbdScene& scene, cf::Vec3 p, cf::Vec3 reference,
+                           cf::Vec3 across, double clearance) const
+{
+    p = p - across * cf::dot(p - reference, across);
+    double radius = std::numeric_limits<double>::infinity();
+    cf::Vec3 foot, normal;
+    bodyTree.nearest(p, radius, [&](uint32_t face) {
+        const auto ids = scene.topology.face(face);
         const std::array<cf::Vec3, 3> tri{scene.positions.get(ids[0]), scene.positions.get(ids[1]), scene.positions.get(ids[2])};
+        std::array<double, 3> height;
+        for (unsigned k = 0; k < 3; ++k)
+        {
+            height[k] = cf::dot(tri[k] - reference, across);
+            if (std::abs(height[k]) < 1e-12)
+                height[k] = 0;
+        }
         std::vector<cf::Vec3> cuts;
         for (unsigned k = 0; k < 3; ++k)
         {
             const auto a = tri[k], b = tri[(k + 1) % 3];
-            if (a.z == p.z)
+            const double da = height[k], db = height[(k + 1) % 3];
+            if (da == 0)
                 cuts.push_back(a);
-            if ((a.z < p.z && b.z > p.z) || (a.z > p.z && b.z < p.z))
-                cuts.push_back(a + (b - a) * ((p.z - a.z) / (b.z - a.z)));
+            if ((da < 0 && db > 0) || (da > 0 && db < 0))
+                cuts.push_back(a + (b - a) * (da / (da - db)));
         }
-        if (cuts.size() < 2)
+        if (cuts.empty())
             return;
-        const auto arm = cuts[1] - cuts[0];
+        const auto arm = cuts.size() > 1 ? cuts[1] - cuts[0] : cf::Vec3{};
         const auto size = cf::dot(arm, arm);
-        const auto q = cuts[0] + arm * (size > 0 ? std::clamp(cf::dot(p - cuts[0], arm) / size, 0., 1.) : 0.);
+        const auto q = cuts.size() == 3 ? cf::closestTriangle(p, tri[0], tri[1], tri[2]).point :
+            cuts[0] + arm * (size > 0 ? std::clamp(cf::dot(p - cuts[0], arm) / size, 0., 1.) : 0.);
         const double distance = cf::length(p - q);
         if (distance < radius)
         {
@@ -40,13 +73,11 @@ cf::Vec3 BodyHolds::surface(const cf::VbdScene& scene, cf::Vec3 p, double cleara
             normal = cf::unit(cf::cross(tri[1] - tri[0], tri[2] - tri[0]));
         }
     }, 2);
-    if (!std::isfinite(radius))
-        throw std::runtime_error("Place the held band beside the body, at the height where it should sit.");
-    const double horizontal = normal.x * normal.x + normal.y * normal.y;
-    if (horizontal > 1e-12)
-        foot += cf::Vec3{normal.x, normal.y, 0} * (clearance / horizontal);
-    foot.z = p.z;
-    return foot;
+    const auto outward = normal - across * cf::dot(normal, across);
+    if (std::isfinite(radius) && cf::dot(outward, outward) > 1e-12)
+        return foot + outward * (clearance / cf::dot(outward, outward));
+    // The starting plane can miss a short body part. Still bring the band in.
+    return nearest(scene, p, clearance);
 }
 
 void BodyHolds::apply(cf::VbdScene& scene, uint32_t mesh, const std::vector<uint32_t>& hand, double seconds)
@@ -58,30 +89,30 @@ void BodyHolds::apply(cf::VbdScene& scene, uint32_t mesh, const std::vector<uint
     std::vector<double> stiffness(n, 0);
     std::vector<cf::Vec3> weighted(n);
     std::vector<uint8_t> anchored(n, 0);
+    std::vector<cf::Mat3> axes(n);
     const auto& cloth = scene.topology.meshes[mesh];
     const double skin = cloth.bodySkinOffset + cloth.halfThickness + .0005;
     // Leave room for the seam's joining chord before bringing the band in.
     const double clearance = scene.constructionPending() ? std::max(skin, .0095) : skin;
     for (auto& band : bands)
     {
-        bool near = !scene.constructionPending();
         for (size_t i = 0; i < band.vertices.size(); ++i)
         {
             const auto v = scene.particle(mesh, band.vertices[i]);
             if (scene.pinFrames[v] == cf::PinFrame::WorldLocked)
                 continue;
-            if (!band.anchored)
+            if (!band.anchored[i])
             {
-                auto p = scene.positions.get(v);
-                p.z = band.heights[i];
-                band.targets[i] = surface(scene, p, clearance);
-                near &= cf::length(scene.positions.get(v) - band.targets[i]) < .015 && !grabbed[v];
+                band.targets[i] = surface(scene, scene.positions.get(v), band.reference[i], band.across[i], clearance);
+                band.anchored[i] = !scene.constructionPending() &&
+                        cf::length(scene.positions.get(v) - band.targets[i]) < .003 &&
+                        cf::length(scene.velocity.get(v)) < .01 && !grabbed[v];
             }
             stiffness[v] += band.stiffness[i];
             weighted[v] += band.targets[i] * band.stiffness[i];
-            anchored[v] |= band.anchored;
+            axes[v].addOuter(band.across[i], band.across[i], band.stiffness[i]);
+            anchored[v] |= band.anchored[i];
         }
-        band.anchored |= near;
     }
     // Welded points carry the areas and forces from both sides of the seam.
     for (uint32_t v = 0; v < n; ++v)
@@ -96,7 +127,9 @@ void BodyHolds::apply(cf::VbdScene& scene, uint32_t mesh, const std::vector<uint
             if (anchored[v])
                 velocity = velocity * damping;
             else
-                velocity.z *= damping;
+            {
+                velocity += (axes[v] * velocity) * ((damping - 1) / stiffness[v]);
+            }
             scene.velocity.set(v, velocity);
         }
 }

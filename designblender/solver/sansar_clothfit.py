@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 6  # must equal dbs_version() in native/capi.cpp
+_VERSION = 7  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -37,10 +37,11 @@ def _load():
              [session, array, array, array, count, array, array, count, array, ct.POINTER(_Fabric), count]),
             ("set_folds", ct.c_int, [session, array, array, count]),
             ("add_seam", ct.c_int, [session, array, array, count, real]),
-            ("add_hold", ct.c_int, [session, array, array, array, count]),
+            ("add_hold", ct.c_int, [session, array, array, array, array, count]),
             ("start", ct.c_int, [session, real, real, real]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
+            ("set_gravity_vector", ct.c_int, [session, real, real, real]),
             ("grab", ct.c_int, [session, array, array, count]),
             ("release", None, [session]),
             ("positions", ct.c_int, [session, array]),
@@ -148,9 +149,14 @@ class _Simulation:
                 for hold in data.holds:
                     ids = _array(hold.vertices, np.uint32, len(hold.vertices))
                     stiffness = _array(hold.stiffness, np.float64, len(ids))
-                    heights = _array(hold.reference[:, 2], np.float64, len(ids))
-                    self._call("add_hold", ids.ctypes.data, stiffness.ctypes.data, heights.ctypes.data, len(ids))
-            self._call("start", gravity, -np.inf if floor is None else floor, radius)
+                    reference = _array(hold.reference, np.float64, len(ids), 3)
+                    across = _array(hold.across, np.float64, len(ids), 3)
+                    self._call("add_hold", ids.ctypes.data, stiffness.ctypes.data, reference.ctypes.data,
+                               across.ctypes.data, len(ids))
+            if np.ndim(gravity):
+                self.set_gravity(gravity)
+                gravity = float(np.linalg.norm(gravity))
+            self._call("start", float(gravity), -np.inf if floor is None else floor, radius)
         except BaseException:
             self.close()
             raise
@@ -177,7 +183,10 @@ class _Simulation:
         return self._library.dbs_motion(self._session) if self._session else 0.0
 
     def set_gravity(self, gravity):
-        self._call("set_gravity", gravity)
+        if np.ndim(gravity) == 0:
+            self._call("set_gravity", gravity)
+        else:
+            self._call("set_gravity_vector", *_array(gravity, np.float64, 3))
 
     def grab(self, vertices, targets):
         ids = _array(vertices, np.uint32, len(vertices))

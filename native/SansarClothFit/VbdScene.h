@@ -307,6 +307,11 @@ class VbdScene {
     double queryRadius = .03, contactStiffness = 100000, gravity = -9.81, velocityRetention = .985;
     double floorZ = -std::numeric_limits<double>::infinity();
     double adjustableAnchorStiffness = 100000;
+    bool balanceSoftPins = false; // body bands need their full connected load each step
+    Vec3 gravityDirection{0,0,1};
+    Vec3 gravityVector(double amount) const {
+        return gravityDirection==Vec3{0,0,1}?Vec3{0,0,amount}:gravityDirection*amount;
+    }
     bool dynamicStrainLimiting = true; // ordinary exact-target dynamics only
     double dynamicStretchLimit = 1.2; // inherited admission strain may shrink, never grow
     bool dynamicFabricRecovery = true; // active spectral energy replaces the P14 Newton growth bound

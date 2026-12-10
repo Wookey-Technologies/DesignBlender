@@ -29,7 +29,9 @@ def test_held_waistband_settles_continues_and_undoes(ui):
         return shape_object.find(state.root(bpy.context))
 
     first = shape_object.read(shape()).positions
-    assert abs(first[held, 2].mean() - data.positions[held, 2].mean()) < .001
+    slip = np.einsum("ij,ij->i", data.positions[held] - first[held], data.holds[0].across)
+    assert abs(slip.mean()) < .001
+    assert (data.positions[held, 2] - first[held, 2]).max() < .005
     assert hold_record._PROPERTY in shape().data
     start(ui)
     yield from until(lambda: not simulate.running(), "continuing a held skirt")

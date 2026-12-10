@@ -44,7 +44,7 @@ class ClothInput:
     not change the sign. Unlisted edges and seams have no authored fold.
     """
 
-    positions: np.ndarray  # (n, 3) starting shape, meters, Z up
+    positions: np.ndarray  # (n, 3) starting shape, meters
     rest: np.ndarray  # (n, 2) pattern shape, with pieces spread well apart
     triangles: np.ndarray  # (m, 3) facing the front
     metric: np.ndarray  # (m, 3, 2) pattern shape per corner, along weft and warp
@@ -64,7 +64,9 @@ class Simulation(Protocol):
     def positions(self) -> np.ndarray: ...  # (n, 3)
     def sewn(self) -> bool: ...  # every seam is closed
     def motion(self) -> float: ...  # furthest move in the last step, meters
-    def set_gravity(self, gravity: float) -> None: ...
+    def set_gravity(self, gravity) -> None:
+        """Acceleration in m/s²: a scalar along Z, or a three-component vector."""
+        ...
     def grab(self, vertices, targets) -> None:
         """Pull vertices toward (k, 3) targets, instead of any held before.
 

@@ -6,9 +6,9 @@ namespace DesignBlender {
 struct HeldBand
 {
     std::vector<uint32_t> vertices;
-    std::vector<double> stiffness, heights;
-    std::vector<SansarClothFit::Vec3> targets;
-    bool anchored = false;
+    std::vector<double> stiffness;
+    std::vector<SansarClothFit::Vec3> reference, across, targets;
+    std::vector<uint8_t> anchored;
 };
 
 class BodyHolds
@@ -20,6 +20,8 @@ class BodyHolds
 
   private:
     SansarClothFit::Bvh bodyTree;
-    SansarClothFit::Vec3 surface(const SansarClothFit::VbdScene&, SansarClothFit::Vec3, double clearance) const;
+    SansarClothFit::Vec3 nearest(const SansarClothFit::VbdScene&, SansarClothFit::Vec3, double clearance) const;
+    SansarClothFit::Vec3 surface(const SansarClothFit::VbdScene&, SansarClothFit::Vec3,
+                                SansarClothFit::Vec3, SansarClothFit::Vec3, double clearance) const;
 };
 }
