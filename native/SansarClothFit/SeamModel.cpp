@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: see native/README.md.
 #include "SeamModel.h"
 #include "SpeedProfile.h"
 #include "Topology.h"
@@ -36,6 +37,21 @@ static void sample(const std::vector<uint32_t>& ids,const std::vector<double>& t
     size_t i=std::min<size_t>(std::upper_bound(t.begin(),t.end(),u)-t.begin(),t.size()-1)-1;
     double b=(u-t[i])/(t[i+1]-t[i]);v[offset]=ids[i];v[offset+1]=ids[i+1];
     w[offset]=sign*(1-b);w[offset+1]=sign*b;
+}
+// The two sides lie in unrelated rest charts, so lengths and areas are measured
+// on each side and then combined. Averaging rest positions across the seam
+// would depend on how the panels happen to be laid out.
+static double seamBendingWeight(const SeamHinge& h,const Soa3& rest,double rigidity) {
+    double lengths=1,area2=0;
+    for(unsigned side=0;side<2;++side){std::array<Vec3,2> end{};
+        for(unsigned c=0;c<2;++c)for(unsigned k=4*c+2*side;k<4*c+2*side+2;++k)
+            end[c]+=rest.get(h.vertices[k])*(2*h.weights[c][k]); // each side holds half of the weight
+        Vec3 edge=end[1]-end[0];
+        lengths*=length(edge);
+        area2+=length(cross(edge,rest.get(h.vertices[8+side])-end[0]));}
+    if(!std::isfinite(area2)||area2<1e-16||!std::isfinite(rigidity)||rigidity<0)
+        throw std::runtime_error("invalid seam bending weight");
+    return rigidity*2*lengths/area2;
 }
 void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement,bool preclosedFit) {
     auto n=topology.vertexMesh.size();rest.validate(n);arrangement.validate(n);
@@ -92,7 +108,7 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
         // Integrate each interval of the union of arclength knots. Each side
         // stays within one real boundary edge; virtual endpoints use matching
         // barycentrics on both sides, including gathers and unequal sampling.
-        for(size_t i=1;i<knots.size();++i){SeamHinge h;h.chain=c;h.stiffness=chain.bending*(knots[i]-knots[i-1]);h.designedGap=chain.gap;
+        for(size_t i=1;i<knots.size();++i){SeamHinge h;h.chain=c;h.designedGap=chain.gap;
             for(unsigned end=0;end<2;++end){Stitch point;
                 sample(sideA,ta,knots[i-1+end],point.vertices,point.weights,0,1);
                 sample(sideB,tb,knots[i-1+end],point.vertices,point.weights,2,-1);
@@ -104,10 +120,6 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
                 return topology.edgeOpp0[boundary.at(std::minmax(ids[k],ids[k+1]))];};
             if(chain.a.size()<2||chain.b.size()<2)continue;
             h.vertices[8]=opposite(sideA,ta);h.vertices[9]=opposite(sideB,tb);h.weights[2][8]=1;h.weights[3][9]=1;
-            // N m times geometric edge/dual-area weight, matching interior bends.
-            std::array<Vec3,4> rx{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<10;++k)rx[c]+=rest.get(h.vertices[k])*h.weights[c][k];
-            if(length(cross(rx[1]-rx[0],rx[2]-rx[0]))+length(cross(rx[3]-rx[0],rx[1]-rx[0]))>1e-16)
-                h.stiffness=bendingWeight(rx,chain.bending);
             auto id=checkedIndex(bends.size());bends.push_back(h);
             std::set<uint32_t> ids(h.vertices.begin(),h.vertices.end());
             for(auto v:ids){bendEntries.emplace_back(v,id);for(auto w:ids)if(v!=w)links.emplace_back(v,w);}
@@ -142,9 +154,7 @@ void SeamModel::reweight(const Topology& t,const Soa3& rest) {
             double k=chain.stiffness*(chain.distributed?dual:1);s.stiffness=1/(1/k+chain.compliance);
         }
     }
-    for(auto& h:bends){std::array<Vec3,4> x{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<10;++k)
-        if(h.weights[c][k]!=0)x[c]+=rest.get(h.vertices[k])*h.weights[c][k];
-        h.stiffness=bendingWeight(x,chains[h.chain].bending);}
+    for(auto& h:bends)h.stiffness=seamBendingWeight(h,rest,chains[h.chain].bending);
 }
 static std::array<Vec3,4> hingePoints(const SeamHinge& h,const Soa3& x){
     std::array<Vec3,4> result{};
@@ -154,7 +164,7 @@ bool seamHingeGeometry(const SeamHinge& b,const Soa3& x,std::array<Vec3,4>& poin
     if(b.stiffness==0)return false;points=hingePoints(b,x);
     if(length(cross(points[1]-points[0],points[2]-points[0]))<1e-14||
        length(cross(points[3]-points[0],points[1]-points[0]))<1e-14)
-        throw std::runtime_error("degenerate virtual sewing hinge");
+        return false; // Sides that cross have no fold angle where they meet. Stitches still pull.
     return true; // Loading is explicit progress, never a geometry-dependent switch.
 }
 void SeamModel::block(uint32_t v,const Soa3& x,Vec3& f,Mat3& h) const {
