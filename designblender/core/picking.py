@@ -57,6 +57,7 @@ def contains(polygon, point):
     """Whether a closed polyline goes around a point an odd number of times."""
     return bool(polylines.contains(polygon, point))
 
+
 def pick(garment, position, radius, selected=(), kinds=None):
     """Return the Hit nearest the pointer, or None.
 

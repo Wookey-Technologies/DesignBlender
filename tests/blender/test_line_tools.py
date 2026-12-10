@@ -8,9 +8,12 @@ import bpy
 import numpy as np
 
 import designblender
+import test_folds
+from designblender import solver
 from designblender.blender import draw_tools, line_tools, pattern_editor, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import curves, document as doc, editing, lines, meshing, picking
+from designblender.solver import sansar_clothfit
 from samples import pair_up, two_panels
 
 
@@ -202,6 +205,28 @@ class LinePanelAndDrawingTest(unittest.TestCase):
         updated = state.garment(bpy.context).pieces[0].lines[0]
         self.assertTrue(updated.hole)
         self.assertAlmostEqual(updated.fold.angle, 0.0)
+
+    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+    def test_fold_set_in_the_panel_bends_the_cloth(self):
+        garment = doc.new_garment("Panel fold")
+        piece = editing.add_rectangle(garment, "Strip", (0, 0), (0.08, 0.06))
+        line_id = lines.add_line(garment, piece.id, [(piece.outline[0].id, 0.5), (piece.outline[2].id, 0.5)])
+        root = store.create(bpy.context, garment)
+        bpy.context.scene.designblender.garment = root
+        state.selection.clear()
+        state.selection.add(line_id)
+        settings = bpy.context.scene.designblender_line
+        for direction, expected in (("mountain", 90), ("valley", -90)):
+            settings.fold_angle = math.pi / 2
+            settings.fold_direction = direction
+            mesh = meshing.build(store.load(root), cdt)
+            start = np.column_stack([mesh.rest, np.zeros(len(mesh.rest))])
+            data, warnings = solver.cloth_input(store.load(root), mesh, start)
+            self.assertEqual(warnings, [])
+            # add_rectangle centers the piece, so the line runs along x = 0.
+            data.locked[:] = mesh.rest[:, 0] <= 1e-8
+            end, _, _ = test_folds.settle(data)
+            self.assertAlmostEqual(test_folds.angle_at_fold(mesh, end, "line", 0.0), expected, delta=1)
 
     def test_notch_hover_drawing_shows_tick_and_distance_to_nearer_end(self):
         g = doc.new_garment("Garment")
