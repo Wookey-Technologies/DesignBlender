@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: Apache-2.0
+import math
+import os
+import tempfile
+import unittest
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Euler, Matrix
+
+import designblender
+from designblender.blender import body, check_tools, sansar_export, shape_object, state, store
+from designblender.blender.delaunay import cdt
+from designblender.core import document, editing, measure, meshing
+from designblender.core.document import Placement, Seam, Span
+from samples import add_rectangle
+
+
+def _make_cylinder_object(name="Body", radius=0.18, depth=1.0, segs=32, cap_ends=True):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(
+        bm, cap_ends=cap_ends, cap_tris=True, segments=segs,
+        radius1=radius, radius2=radius, depth=depth,
+        matrix=Matrix.Translation((0.0, 0.0, depth / 2.0)),
+    )
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    return obj
+
+
+def _make_draped_tube(radius=0.21, front_h=0.50, back_h=0.50, flip_seam=False, push_in=0.0):
+    g = document.new_garment("Tube")
+    g.particle_distance = 0.04
+    width = math.pi * radius
+    front = add_rectangle(g, "Front", width, front_h)
+    back = add_rectangle(g, "Back", width, back_h)
+    # Properly sewn: Front right (edge 1, up) <-> Back left (edge 3, reversed = up).
+    if flip_seam:
+        g.seams.append(Seam(g.new_id("seam"), [Span(front.outline[1].id)], [Span(back.outline[1].id)]))
+        g.seams.append(Seam(g.new_id("seam"), [Span(front.outline[3].id)], [Span(back.outline[3].id)]))
+    else:
+        g.seams.append(Seam(g.new_id("seam"), [Span(front.outline[1].id)], [Span(back.outline[3].id, 1.0, 0.0)]))
+        g.seams.append(Seam(g.new_id("seam"), [Span(front.outline[3].id)], [Span(back.outline[1].id, 1.0, 0.0)]))
+    for p in g.pieces:
+        p.placement = Placement()
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    mesh = meshing.build(g, cdt)
+    pos = np.empty((len(mesh.rest), 3), dtype=float)
+    for pi in (0, 1):
+        own = mesh.vertex_piece == pi
+        u, v = mesh.rest[own, 0] / width, mesh.rest[own, 1]
+        if pi == 0:
+            ang = -math.pi + u * math.pi  # -pi .. 0 (front -Y, CCW outward)
+        else:
+            ang = u * math.pi  # 0 .. +pi (back +Y, CCW outward)
+        r = radius - (push_in if pi == 0 else 0.0)
+        pos[own] = np.column_stack([r * np.cos(ang), r * np.sin(ang), 0.25 + v])
+    obj = shape_object.show(root, mesh, pos)
+    return root, obj, mesh
+
+
+class CheckToolsTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+
+    def test_evaluated_body_includes_shape_keys_armature_and_open_meshes(self):
+        cyl = _make_cylinder_object("Avatar", radius=0.18, depth=1.0, cap_ends=False)
+        # Open mesh accepted when require_closed=False, refused when True.
+        with self.assertRaises(body.BodyError):
+            body.read(bpy.context, cyl)
+        open_body = body.read(bpy.context, cyl, require_closed=False)
+        g0 = measure.body_girth(open_body.positions, open_body.triangles, (0, 0, 0.5), (0, 0, 1), (0.18, 0, 0.5))
+        self.assertAlmostEqual(g0.tape_length, 2 * math.pi * 0.18, delta=0.01)
+
+        # Add a shape key scaling the body out by 20% in XY.
+        cyl.shape_key_add(name="Basis")
+        wide = cyl.shape_key_add(name="Wide")
+        for v in wide.data:
+            v.co.x *= 1.2
+            v.co.y *= 1.2
+        wide.value = 1.0
+        bpy.context.view_layer.update()
+        eval_sk = body.read(bpy.context, cyl, require_closed=False)
+        g1 = measure.body_girth(eval_sk.positions, eval_sk.triangles, (0, 0, 0.5), (0, 0, 1), (0.216, 0, 0.5))
+        self.assertAlmostEqual(g1.tape_length, 1.2 * g0.tape_length, delta=0.01)
+
+        # Add an armature scaling the body by 1.1x via a posed bone.
+        arm_data = bpy.data.armatures.new("Rig")
+        arm_obj = bpy.data.objects.new("Rig", arm_data)
+        bpy.context.collection.objects.link(arm_obj)
+        bpy.context.view_layer.objects.active = arm_obj
+        bpy.ops.object.mode_set(mode="EDIT")
+        bone = arm_data.edit_bones.new("Spine")
+        bone.head = (0, 0, 0)
+        bone.tail = (0, 0, 1)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        vg = cyl.vertex_groups.new(name="Spine")
+        vg.add(list(range(len(cyl.data.vertices))), 1.0, "REPLACE")
+        mod = cyl.modifiers.new("Armature", "ARMATURE")
+        mod.object = arm_obj
+        # Bone local Y runs along head->tail (+Z), so local X and Z scale world XY.
+        arm_obj.pose.bones["Spine"].scale = (1.1, 1.0, 1.1)
+        bpy.context.view_layer.update()
+        eval_arm = body.read(bpy.context, cyl, require_closed=False)
+        g2 = measure.body_girth(eval_arm.positions, eval_arm.triangles, (0, 0, 0.5), (0, 0, 1), (0.24, 0, 0.5))
+        self.assertAlmostEqual(g2.tape_length, 1.1 * g1.tape_length, delta=0.01)
+
+    def test_check_garment_clean_and_failing_and_select_undo(self):
+        cyl = _make_cylinder_object("Body", radius=0.18, depth=1.0, cap_ends=True)
+        bpy.context.scene.designblender.body = cyl
+
+        # Clean tube around cylinder -> zero findings on all 5 checks.
+        _make_draped_tube(radius=0.21, front_h=0.50, back_h=0.50, flip_seam=False, push_in=0.0)
+        self.assertEqual(bpy.ops.designblender.check_garment(), {"FINISHED"})
+        self.assertEqual(len(check_tools._findings), 5)
+        for f in check_tools._findings:
+            self.assertEqual(f.count, 0, f"{f.kind}: {f.message}")
+
+        # Garment with penetration (front pushed 5 cm inward), seam length mismatch, and flipped seams.
+        _, obj, _ = _make_draped_tube(radius=0.21, front_h=0.50, back_h=0.60, flip_seam=True, push_in=0.05)
+        bpy.ops.ed.undo_push(message="Before select")
+        self.assertEqual(bpy.ops.designblender.check_garment(), {"FINISHED"})
+        by_kind = {f.kind: f for f in check_tools._findings}
+        self.assertGreater(by_kind["body_penetration"].count, 0)
+        self.assertGreater(by_kind["open_seam"].count, 0)
+        self.assertGreater(by_kind["seam_length"].count, 0)
+        self.assertGreater(by_kind["flipped_seam"].count, 0)
+
+        # Selecting affected vertices enters Edit Mode with those exact vertices selected.
+        self.assertEqual(
+            bpy.ops.designblender.select_check_finding("EXEC_DEFAULT", True, kind="body_penetration"),
+            {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "EDIT_MESH")
+        obj.update_from_editmode()
+        selected = {v.index for v in obj.data.vertices if v.select}
+        self.assertEqual(selected, set(by_kind["body_penetration"].vertices.tolist()))
+
+        # Undo restores Object Mode cleanly.
+        self.assertEqual(bpy.ops.ed.undo(), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "OBJECT")
+
+    def test_show_stretch_keeps_scene_and_sansar_export_clean(self):
+        cyl = _make_cylinder_object("Body", radius=0.18, depth=1.0, cap_ends=True)
+        bpy.context.scene.designblender.body = cyl
+        root, obj, _ = _make_draped_tube(radius=0.21)
+        objects_before = set(bpy.data.objects.keys())
+        mats_before = list(obj.data.materials)
+        attrs_before = set(obj.data.attributes.keys())
+
+        settings = bpy.context.scene.designblender_checks
+        settings.show_stretch = True
+        settings.stretch_limit = 15.0
+        with tempfile.TemporaryDirectory() as folder:
+            p_on = os.path.join(folder, "on.glb")
+            p_off = os.path.join(folder, "off.glb")
+            sansar_export.export(bpy.context, root, p_on)
+            settings.show_stretch = False
+            sansar_export.export(bpy.context, root, p_off)
+            self.assertEqual(open(p_on, "rb").read(), open(p_off, "rb").read())
+
+        self.assertEqual(set(bpy.data.objects.keys()), objects_before)
+        self.assertEqual(list(obj.data.materials), mats_before)
+        self.assertEqual(set(obj.data.attributes.keys()), attrs_before)
+
+    def test_clear_measure_leaves_no_objects(self):
+        objects_before = set(bpy.data.objects.keys())
+        check_tools._measurement = {"kind": "length", "p0": np.zeros(3), "p1": None,
+                                    "path": None, "anchor": np.zeros(3), "label": "x", "result": None}
+        self.assertEqual(bpy.ops.designblender.clear_measure(), {"FINISHED"})
+        self.assertIsNone(check_tools._measurement)
+        self.assertEqual(set(bpy.data.objects.keys()), objects_before)
+
+
+if __name__ == "__main__":
+    unittest.main()
