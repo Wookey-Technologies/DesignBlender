@@ -124,11 +124,14 @@ def run_all():
         area = max(window.screen.areas, key=lambda a: a.width * a.height)
         area.ui_type = pattern_editor.TREE_TYPE
         area.spaces.active.show_region_toolbar = True
+        area.spaces.active.show_region_ui = False
         bpy.context.scene.designblender.garment = None
         state.selection.clear()
         yield
         ui = UI(window, area)
         with ui.context():
+            # Each test starts with the same view; navigation and 3D tests change it.
+            bpy.ops.view2d.reset()
             bpy.ops.ed.undo_push(message=name)
         try:
             yield from test(ui)
@@ -139,6 +142,7 @@ def run_all():
             traceback.print_exc()
             results.append(False)
             yield from ui.key("ESC")
+        sys.stdout.flush()
     passed = bool(results) and all(results)
     print("UI TESTS PASSED" if passed else "UI TESTS FAILED")
 

@@ -129,6 +129,15 @@ def build(garment, selection, hover, format_length=None):
     if hover is not None and hover.kind == "edge" and hover.id in owners:
         piece, edge = owners[hover.id]
         drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _HOVER))
+    elif hover is not None and hover.kind == "dart_place" and hover.id in owners:
+        piece, edge = owners[hover.id]
+        curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+        drawing.points.append((np.array([hover.position]), 9.0, _HOVER))
+        if format_length is not None:
+            total = curves.length(curve)
+            for low, high in ((0, hover.fraction), (hover.fraction, 1)):
+                t = float(curves.fraction_to_t(curve, (low + high) / 2))
+                drawing.labels.append((curves.evaluate(curve, t), format_length((high - low) * total)))
     elif hover is not None and hover.kind == "notch_place" and hover.id in owners:
         piece, edge = owners[hover.id]
         curve = editing.to_table(piece, editing.edge_curve(piece, edge))
