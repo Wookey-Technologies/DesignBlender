@@ -126,7 +126,7 @@ class SimulationTest(unittest.TestCase):
         for _ in range(60):
             speed = speed * 0.985 + 9.81 * STEP  # the solver's air drag
             fallen += speed * STEP
-        for distance in (0.02, 0.01, 0.005):  # fine cloth must not fall slower
+        for distance in (0.02, 0.01, 0.004):  # fine cloth must not fall slower
             with self.subTest(distance=distance):
                 _, data = self.sheet(0.2, distance=distance)
                 sim = solver.backend().start(data)
@@ -134,6 +134,25 @@ class SimulationTest(unittest.TestCase):
                     sim.step(STEP)
                 np.testing.assert_allclose(1.0 - sim.positions()[:, 2], fallen, rtol=0.01)
                 sim.close()
+
+    def test_small_fine_piece_next_to_a_coarse_one(self):
+        g = new_garment("Two")
+        add_rectangle(g, "Coarse", 0.5, 0.5).particle_distance = 0.02
+        add_rectangle(g, "Fine", 0.03, 0.03).particle_distance = 0.004
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack([mesh.rest[:, 0], mesh.vertex_piece * 0.2, mesh.rest[:, 1]])
+        sim = solver.backend().start(solver.cloth_input(g, mesh, start)[0])
+        for _ in range(60):
+            sim.step(STEP)
+        np.testing.assert_allclose(start[:, 2] - sim.positions()[:, 2], 0.947, rtol=0.01)
+
+    def test_cloth_too_fine_for_its_thickness_is_refused(self):
+        _, data = self.sheet(0.05, distance=0.002)
+        with self.assertRaisesRegex(solver.SolverError, "at least 4 mm"):
+            solver.backend().start(data)
+        data.triangles = data.triangles[:0]
+        with self.assertRaisesRegex(solver.SolverError, "no cloth"):
+            solver.backend().start(data)
 
     def test_fine_cloth_lands_on_a_body(self):
         _, data = self.sheet(0.1, distance=0.004)

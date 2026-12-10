@@ -109,6 +109,43 @@ def test_editing_the_garment_stops_it(ui):
     assert "garment changed" in simulate._message, simulate._message
 
 
+def test_undo_from_the_menu_stops_it_and_keeps_redo(ui):
+    set_up()
+    before = shape().positions
+    bpy.context.scene.designblender.body.location.x = 5
+    bpy.ops.ed.undo_push(message="Move body away")
+    bpy.context.scene.designblender_simulation.floor = True
+    start(ui)
+    yield from until(lambda: simulate._runner.steps > 30, "the first steps")
+    yield
+    runner = simulate._runner
+    with ui.context():
+        bpy.ops.ed.undo()
+    assert not simulate.running() and not runner.alive()
+    for _ in range(5):
+        yield
+    assert np.allclose(shape().positions, before, atol=1e-6), "the solver overwrote the undo"
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert bpy.context.scene.designblender.body.location.x == 5, "stopping added an undo step"
+    bpy.context.scene.designblender_simulation.floor = False
+
+
+def test_moving_or_deleting_the_body_stops_it(ui):
+    for change in ("move", "delete"):
+        set_up()
+        start(ui)
+        yield from until(lambda: simulate._runner.steps > 5, "the first steps")
+        target = bpy.context.scene.designblender.body
+        if change == "move":
+            target.location.x += 0.1
+        else:
+            target.users_collection[0].objects.unlink(target)
+        yield from until(lambda: not simulate.running(), "stopping", 200)
+        assert "body changed" in simulate._message, simulate._message
+
+
 def test_unplaced_garment_is_refused(ui):
     g = two_panels()
     bpy.context.scene.designblender.garment = store.create(bpy.context, g)

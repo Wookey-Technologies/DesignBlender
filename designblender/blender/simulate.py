@@ -14,6 +14,7 @@ from . import body, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
+_timer = None  # wakes its operator
 _message = ""  # how the last one ended
 
 
@@ -23,10 +24,13 @@ def running():
 
 def _stop():
     """End the simulation at once. The 3D shape stays as last shown."""
-    global _runner
+    global _runner, _timer
     if _runner is not None:
         _runner.stop()
         _runner = None
+    if _timer is not None:
+        bpy.context.window_manager.event_timer_remove(_timer)
+        _timer = None
 
 
 class SimulationSettings(PropertyGroup):
@@ -62,7 +66,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         return True
 
     def invoke(self, context, event):
-        global _runner, _message
+        global _timer, _message
         if running():
             _runner.stop(wait=False)  # the modal operator sees this and finishes
             return {"CANCELLED"}
@@ -72,7 +76,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         _message = ""
-        self.timer = context.window_manager.event_timer_add(1 / 30, window=context.window)
+        _timer = context.window_manager.event_timer_add(1 / 30, window=context.window)
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
@@ -101,34 +105,43 @@ class DESIGNBLENDER_OT_simulate(Operator):
 
         # Names, not objects: undo and file loading replace every object.
         self.root, self.saved = root.name, root[store.PROPERTY]
+        self.scene = context.scene.name
+        self.body = target and (target.name, target.matrix_world.copy())
         self.shape = shape_object.show(root, mesh, positions).name
         self.count = len(positions)
         self.gravity = settings.gravity
-        _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
+        self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
                          0.0 if settings.floor else None)
 
-    def _target(self, context):
-        """The garment's mesh object, or None if the garment changed."""
+    def _changed(self, context):
+        """What changed so that the simulation no longer fits, or None."""
+        if context.scene.name != self.scene:
+            return "scene"
+        target = context.scene.designblender.body
+        if target is not None and target.name not in context.scene.objects:
+            return "body"
+        if self.body != (target and (target.name, target.matrix_world)):
+            return "body"
         root = state.root(context)
         if root is None or root.name != self.root or root[store.PROPERTY] != self.saved:
-            return None
+            return "garment"
         obj = shape_object.find(root)
         if obj is None or obj.name != self.shape or len(obj.data.vertices) != self.count:
-            return None
-        return obj if obj.mode == "OBJECT" else None
+            return "garment"
+        return None if obj.mode == "OBJECT" else "mode"
 
     def modal(self, context, event):
-        if not running():  # stopped by file loading or disabling the add-on
-            return self._finish(context, "Stopped")
+        if self.runner is not _runner:  # ended by undo or loading a file
+            return {"CANCELLED"}  # unlike FINISHED, adds no undo step
         undo = event.type == "Z" and (event.ctrl or event.oskey)
         if event.value == "PRESS" and (event.type == "ESC" or undo):
             _runner.stop()
         elif event.type != "TIMER":
             return {"PASS_THROUGH"}
 
-        obj = self._target(context)
-        if obj is None:
-            return self._finish(context, "Stopped because the garment changed")
+        changed = self._changed(context)
+        if changed:
+            return self._finish(context, f"Stopped because the {changed} changed")
         settings = context.scene.designblender_simulation
         if settings.gravity != self.gravity:
             self.gravity = settings.gravity
@@ -137,7 +150,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         current = _runner.state
         positions = _runner.take_positions()
         if positions is not None:
-            shape_object.move(obj, positions)
+            shape_object.move(bpy.data.objects[self.shape], positions)
         state.redraw(context)
         if current == "failed":
             self.report({"ERROR"}, _runner.error)
@@ -148,12 +161,14 @@ class DESIGNBLENDER_OT_simulate(Operator):
             return self._finish(context, "Settled")
         return {"PASS_THROUGH"}
 
+    def cancel(self, context):  # Blender closed the window or is quitting
+        _stop()
+
     def _finish(self, context, message):
         global _message
-        steps = _runner.steps if running() else 0
+        steps = _runner.steps
         _stop()
         _message = f"{message} after {steps} steps" if steps else message
-        context.window_manager.event_timer_remove(self.timer)
         state.redraw(context)
         return {"FINISHED"}
 
@@ -187,8 +202,14 @@ class DESIGNBLENDER_PT_simulate(Panel):
 
 
 @persistent
-def _before_load(*_):
-    _stop()
+def _before_replacing_data(*_):
+    global _message
+    if running():
+        _stop()
+        _message = "Stopped"
+
+
+_HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 
 
 _CLASSES = (SimulationSettings, DESIGNBLENDER_OT_simulate, DESIGNBLENDER_PT_simulate)
@@ -198,12 +219,14 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_simulation = PointerProperty(type=SimulationSettings)
-    bpy.app.handlers.load_pre.append(_before_load)
+    for handlers in _HANDLERS:
+        handlers.append(_before_replacing_data)
 
 
 def unregister():
     _stop()
-    bpy.app.handlers.load_pre.remove(_before_load)
+    for handlers in _HANDLERS:
+        handlers.remove(_before_replacing_data)
     del bpy.types.Scene.designblender_simulation
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

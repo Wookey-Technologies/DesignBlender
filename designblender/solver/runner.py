@@ -5,10 +5,10 @@ import threading
 
 import numpy as np
 
-from . import SolverError
+from . import SolverError, components
 
 STEP = 1 / 120  # seconds of cloth time
-# Cloth is at rest when 95% of it moves less than this, in meters, over this
+# A piece is at rest when 95% of it moves less than this, in meters, over this
 # many steps. A few points keep twitching, so a limit for all would never hold.
 _STILL = 1e-3
 _STILL_STEPS = 60
@@ -28,7 +28,7 @@ class Runner:
         self.steps = 0
         self._lock = threading.Lock()
         self._stopping = threading.Event()
-        self._commands = {}  # name -> arguments; only the latest of each matters
+        self._gravity = None  # a change the thread has not applied yet
         self._latest = None
         self._thread = threading.Thread(
             target=self._run, args=(backend, data, bodies, gravity, floor), daemon=True)
@@ -41,13 +41,10 @@ class Runner:
         return latest
 
     def set_gravity(self, gravity):
-        self._command("set_gravity", gravity)
-
-    def grab(self, vertices, targets):
-        self._command("grab", np.array(vertices), np.array(targets, float))
-
-    def release(self):
-        self._command("release")
+        with self._lock:
+            self._gravity = gravity
+            if self.state == "settled":
+                self.state = "running"
 
     def stop(self, wait=True):
         """Stop after the current step. Starting can take seconds to stop."""
@@ -58,25 +55,20 @@ class Runner:
     def alive(self):
         return self._thread.is_alive()
 
-    def _command(self, name, *arguments):
-        with self._lock:
-            if name in ("grab", "release"):  # these replace each other
-                self._commands.pop("grab", None)
-                self._commands.pop("release", None)
-            self._commands[name] = arguments
-
     def _run(self, backend, data, bodies, gravity, floor):
         simulation = None
         try:
             simulation = backend.start(data, bodies, gravity, floor)
             self.state = "running"
+            labels = np.where(data.locked, -1, components(len(data.locked), data.triangles))
+            moving = [np.flatnonzero(labels == k) for k in np.unique(labels[labels >= 0])]
             before, since = None, 0
             while not self._stopping.is_set():
                 with self._lock:
-                    commands, self._commands = self._commands, {}
-                for name, arguments in commands.items():
-                    getattr(simulation, name)(*arguments)
-                    before, self.state = None, "running"
+                    gravity, self._gravity = self._gravity, None
+                if gravity is not None:
+                    simulation.set_gravity(gravity)
+                    before = None
                 simulation.step(STEP)
                 self.steps += 1
                 positions = simulation.positions()
@@ -87,8 +79,11 @@ class Runner:
                     before, since = positions, 0
                 elif since == _STILL_STEPS:
                     moved = np.linalg.norm(positions - before, axis=1)
-                    resting = simulation.sewn() and np.percentile(moved, 95) < _STILL
-                    self.state = "settled" if resting else "running"
+                    resting = simulation.sewn() and all(
+                        np.percentile(moved[piece], 95) < _STILL for piece in moving)
+                    with self._lock:
+                        resting = resting and self._gravity is None
+                        self.state = "settled" if resting else "running"
                     before, since = positions, 0
             self.state = "stopped"
         except SolverError as error:

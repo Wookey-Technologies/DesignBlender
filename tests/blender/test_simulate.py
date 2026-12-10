@@ -1,21 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
 import time
 import unittest
+from types import SimpleNamespace
 
 import bpy
 import numpy as np
 from mathutils import Matrix
+
+from designblender.core import meshing
+from designblender.core.document import new_garment
+from designblender.blender.delaunay import cdt
+from designblender.solver import sansar_clothfit
+from samples import add_rectangle
 
 from designblender import solver
 from designblender.blender import body
 from designblender.solver.runner import Runner
 
 
+DATA = SimpleNamespace(locked=np.zeros(3, bool), triangles=np.array([[0, 1, 2]]))
+
+
 class FakeSimulation:
-    """Lifts one vertex 1 cm a step for 20 steps, and records calls."""
+    """Lifts a triangle 1 cm a step for 20 steps, and records gravity changes."""
 
     def __init__(self, fail_at=None):
-        self.calls, self.count, self.fail_at, self.closed = [], 0, fail_at, False
+        self.gravity, self.count, self.fail_at, self.closed = [], 0, fail_at, False
 
     def start(self, *arguments):
         return self
@@ -27,15 +37,13 @@ class FakeSimulation:
             raise solver.SolverError("it broke")
 
     def positions(self):
-        return np.array([[0.0, 0.0, 0.01 * min(self.count, 20)]])
+        return np.full((3, 3), 0.01 * min(self.count, 20))
 
     def sewn(self):
         return True
 
-    def __getattr__(self, name):
-        if name not in ("set_gravity", "grab", "release"):
-            raise AttributeError(name)
-        return lambda *arguments: self.calls.append(name)
+    def set_gravity(self, gravity):
+        self.gravity.append(gravity)
 
     def close(self):
         self.closed = True
@@ -52,31 +60,46 @@ def wait(condition):
 class RunnerTest(unittest.TestCase):
     def test_settles_and_stops(self):
         fake = FakeSimulation()
-        runner = Runner(fake, None)
+        runner = Runner(fake, DATA)
         wait(lambda: runner.state == "settled")
         self.assertGreaterEqual(runner.steps, 100)  # a whole window without moving
         first = runner.take_positions()
         self.assertGreater(first[0, 2], 0)
         runner.set_gravity(0.0)
-        wait(lambda: fake.calls)
+        wait(lambda: fake.gravity)
         runner.stop()
         self.assertEqual((runner.state, runner.alive(), fake.closed), ("stopped", False, True))
         self.assertIsNotNone(runner.take_positions())
         self.assertIsNone(runner.take_positions())
 
-    def test_latest_hold_wins(self):
+    def test_frozen_cloth_does_not_hide_a_moving_piece(self):
+        data = SimpleNamespace(locked=np.arange(103) < 100, triangles=np.array([[0, 1, 2], [100, 101, 102]]))
         fake = FakeSimulation()
-        runner = Runner(fake, None)
-        with runner._lock:  # keep the thread from taking commands in between
-            runner._commands = {"grab": ([0], [[0, 0, 0]])}
-        runner.release()
-        wait(lambda: fake.calls)
+        fake.positions = lambda: np.where(np.arange(103)[:, None] < 100, 0.0, -0.01 * fake.count) * np.ones(3)
+        runner = Runner(fake, data)
+        wait(lambda: runner.steps > 200)
+        self.assertEqual(runner.state, "running")
         runner.stop()
-        self.assertEqual(fake.calls[-1], "release")
+
+    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+    def test_gravity_can_be_turned_on_after_settling(self):
+        g = new_garment("Sheet")
+        add_rectangle(g, "Sheet", 0.1, 0.1)
+        mesh = meshing.build(g, cdt)
+        data = solver.cloth_input(g, mesh, np.column_stack([mesh.rest, np.ones(len(mesh.rest))]))[0]
+        runner = Runner(solver.backend(), data, gravity=0.0)
+        wait(lambda: runner.state == "settled")
+        runner.set_gravity(-9.81)
+        self.assertEqual(runner.state, "running")  # at once, not after a step
+        steps = runner.steps
+        wait(lambda: runner.steps > steps + 70)
+        self.assertEqual(runner.state, "running")
+        self.assertLess(runner.take_positions()[:, 2].max(), 0.5)
+        runner.stop()
 
     def test_failure_is_reported(self):
         fake = FakeSimulation(fail_at=5)
-        runner = Runner(fake, None)
+        runner = Runner(fake, DATA)
         wait(lambda: not runner.alive())
         self.assertEqual((runner.state, runner.error, fake.closed), ("failed", "it broke", True))
 
@@ -103,3 +126,21 @@ class BodyTest(unittest.TestCase):
         bpy.ops.mesh.primitive_grid_add()
         with self.assertRaisesRegex(body.BodyError, "Grid is not a closed surface: 40 open edges"):
             body.read(bpy.context, bpy.context.object)
+
+    def test_separate_parts_all_face_outward(self):
+        bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0), size=1)
+        inside_out = bpy.context.object
+        inside_out.data.flip_normals()
+        self.obj.select_set(True)
+        bpy.ops.object.join()
+        result = body.read(bpy.context, inside_out)
+        part = result.positions[result.triangles[:, 0], 0] > 2
+        for chosen in (part, ~part):
+            self.assertGreater(self.volume(solver.Body(result.positions, result.triangles[chosen])), 0.4)
+
+    def test_disabled_body_is_refused(self):
+        self.obj.hide_set(True)
+        body.read(bpy.context, self.obj)  # only hidden: fine
+        self.obj.hide_viewport = True
+        with self.assertRaisesRegex(body.BodyError, "disabled in viewports"):
+            body.read(bpy.context, self.obj)
