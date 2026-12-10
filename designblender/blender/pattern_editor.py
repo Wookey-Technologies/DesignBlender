@@ -15,15 +15,16 @@ import blf
 import bpy
 import gpu
 import numpy as np
+from bpy.app.handlers import persistent
 from bpy.props import BoolProperty
 from bpy.types import NodeTree, Operator, Panel, SpaceNodeEditor
 from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
-from ..core import bands, curves, document, editing, picking
+from ..core import bands, curves, document, editing, fabrics, picking
 from ..core.document import piece_edges
-from . import state, store
+from . import fabric_look, state, store
 
 TREE_TYPE = "DesignBlenderPattern"
 
@@ -42,6 +43,8 @@ _NOTCH = (1.0, 0.85, 0.3, 1.0)
 _GRAIN = (0.75, 0.8, 0.85, 0.5)
 _SELECTED = (1.0, 0.55, 0.1, 1.0)
 _HOVER = (1.0, 0.85, 0.6, 1.0)
+_IMAGE = (1.0, 0.85, 0.6, 0.4)
+_AXIS = (0.7, 0.8, 1.0, 0.55)
 _HANDLE = (0.6, 0.6, 0.6, 1.0)
 _SEAM_OFF = (0.5, 0.5, 0.5, 0.6)
 _BAND = (0.10, 0.48, 0.39, 1.0)
@@ -87,6 +90,7 @@ def snap_distance(context, region=None):
 class Drawing:
     """Plain geometry in table meters, ready to be sent to the GPU."""
 
+    textures: list = field(default_factory=list)  # (piece, triangle corners, image, width, tint)
     fills: list = field(default_factory=list)  # (triangle corners, color)
     lines: list = field(default_factory=list)  # (polyline or (n, 2, 2) segments, width in pixels, color)
     points: list = field(default_factory=list)  # (positions, size in pixels, color)
@@ -114,7 +118,7 @@ def _fabric_fill(color):
     return (*rgb, 0.35)
 
 
-def build(garment, selection, hover, format_length=None):
+def build(garment, selection, hover, format_length=None, looks=None):
     """Work out everything to draw for a garment. Does not use the GPU.
 
     With `format_length`, selected edges and those at selected points are
@@ -129,7 +133,15 @@ def build(garment, selection, hover, format_length=None):
     for piece in garment.pieces:
         color = _FILL_OFF if piece.state == "off" else colors[piece.fabric or garment.default_fabric]
         cloth = _build_piece(drawing, piece, selection, hover, color, piece.id in partners)
+        look = (looks or {}).get(piece.fabric or garment.default_fabric)
+        if look and piece.state != "off":
+            drawing.fills.pop()
+            image, width = look
+            tint = next(f.color for f in garment.fabrics if f.id == (piece.fabric or garment.default_fabric))
+            drawing.textures.append((piece, cloth.reshape(-1, 2), image, width, tint))
         _build_bands(drawing, garment, piece, cloth, selection, hover)
+        if piece.symmetry is not None:
+            _build_symmetry(drawing, piece, cloth, selection, hover)
     owners = garment.edge_owners()
     for seam in garment.seams:
         chosen = seam.id in selection
@@ -175,6 +187,38 @@ def build(garment, selection, hover, format_length=None):
             middle = curves.evaluate(curve, float(curves.fraction_to_t(curve, 0.5)))
             drawing.labels.append((editing.to_table(piece, middle), format_length(curves.length(curve))))
     return drawing
+
+
+def _build_symmetry(drawing, piece, cloth, selection, hover):
+    low, high = np.min(list(piece.points.values()), axis=0), np.max(list(piece.points.values()), axis=0)
+    ys = np.arange(low[1], high[1], 0.012)
+    dashes = np.zeros((len(ys), 2, 2))
+    dashes[:, 0, 1], dashes[:, 1, 1] = ys, np.minimum(ys + 0.007, high[1])
+    dashes = bands.clip_segments(editing.to_table(piece, dashes), cloth)
+    drawing.lines.append((dashes, 1.0, _AXIS))
+    wanted = set(selection)
+    if hover is not None:
+        wanted.add(hover.id)
+    images = {piece.symmetry[i] for i in wanted if i in piece.symmetry} - wanted
+    edges = {e.id: e for e in piece_edges(piece)}
+    for item in images:
+        if item in piece.points:
+            drawing.points.append((np.array([editing.to_table(piece, piece.points[item])]), 8.0, _IMAGE))
+        elif item in edges:
+            drawing.lines.append((picking.path_polyline(piece, [edges[item]]), 3.0, _IMAGE))
+        else:
+            line = next((line for line in piece.lines if line.id == item), None)
+            notch = next((n for n in piece.notches if n.id == item), None)
+            if line is not None:
+                drawing.lines.append((picking.path_polyline(piece, line.edges), 3.0, _IMAGE))
+            elif notch is not None:
+                curve = editing.to_table(piece, editing.edge_curve(piece, edges[notch.edge]))
+                drawing.lines.append((notch_tick(curve, notch.position)[0], 3.0, _IMAGE))
+    if hover is not None and hover.kind.endswith("_handle") and hover.id in piece.symmetry:
+        edge = edges[piece.symmetry[hover.id]]
+        curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+        index = 2 if hover.kind == "start_handle" else 1
+        drawing.points.append((curve[index:index + 1], 8.0, _IMAGE))
 
 
 def _build_piece(drawing, piece, selection, hover, color, partner=False):
@@ -320,6 +364,46 @@ def add_seam(drawing, a, b, owners, width, color, format_length=None, handles=Fa
 # --- Drawing ------------------------------------------------------------------
 
 _cache = None  # (key, batches, labels)
+_texture_batches = {}
+_texture_shader = None
+
+
+def _textured_batch(piece, corners, image, width):
+    global _texture_shader
+    if _texture_shader is None:
+        interface = gpu.types.GPUStageInterfaceInfo("fabric_uv")
+        interface.smooth("VEC2", "uv")
+        info = gpu.types.GPUShaderCreateInfo()
+        info.push_constant("MAT4", "ModelViewProjectionMatrix")
+        info.push_constant("VEC4", "color")
+        info.sampler(0, "FLOAT_2D", "image")
+        info.vertex_in(0, "VEC3", "pos")
+        info.vertex_in(1, "VEC2", "texCoord")
+        info.vertex_out(interface)
+        info.fragment_out(0, "VEC4", "fragColor")
+        info.vertex_source("void main() { uv = texCoord; gl_Position = ModelViewProjectionMatrix * vec4(pos, 1.0); }")
+        info.fragment_source("""
+            void main() {
+                // Gradients of the unwrapped position, so repeats show no seams.
+                vec3 pixel = textureGrad(image, fract(uv), dFdx(uv), dFdy(uv)).rgb;
+                vec3 linearRGB = max(pixel * color.rgb, vec3(0.0));
+                vec3 displayRGB = mix(12.92 * linearRGB,
+                    1.055 * pow(linearRGB, vec3(1.0 / 2.4)) - 0.055,
+                    step(vec3(0.0031308), linearRGB));
+                fragColor = vec4(displayRGB, color.a);  // the material ignores alpha too
+            }
+        """)
+        _texture_shader = gpu.shader.create_from_info(info)
+    key = (image.session_uid, tuple(image.size), width, piece.grain,
+           piece.layout.position, piece.layout.rotation, corners.tobytes())
+    saved = _texture_batches.get(piece.id)
+    if saved is None or saved[0] != key:
+        uv = fabrics.pattern_uv(editing.to_local(piece, corners), piece.grain)
+        uv /= (width, width * image.size[1] / image.size[0])
+        positions = np.column_stack((corners * UNITS, np.zeros(len(corners)))).astype(np.float32)
+        batch = batch_for_shader(_texture_shader, "TRIS", {"pos": positions, "texCoord": uv.astype(np.float32)})
+        _texture_batches[piece.id] = key, batch
+    return _texture_shader, _texture_batches[piece.id][1]
 
 
 def _batches(drawing):
@@ -333,10 +417,13 @@ def _batches(drawing):
         flat[:, :2] = positions[:, :2] * UNITS
         return batch_for_shader(shader, kind, {"pos": flat})
 
-    result = [(fill, batch(fill, "TRIS", p), color, None, None) for p, color in drawing.fills]
+    result = [(fill, batch(fill, "TRIS", p), color, None, None, None) for p, color in drawing.fills]
+    for piece, corners, image, width, tint in drawing.textures:
+        shader, textured = _textured_batch(piece, corners, image, width)
+        result.append((shader, textured, (*tint, 0.35), None, None, image))
     result += [(line, batch(line, "LINES", np.reshape(p, (-1, 2))) if np.ndim(p) == 3 else batch(line, "LINE_STRIP", p),
-                color, width, None) for p, width, color in drawing.lines]
-    result += [(point, batch(point, "POINTS", p), color, None, size) for p, size, color in drawing.points]
+                color, width, None, None) for p, width, color in drawing.lines]
+    result += [(point, batch(point, "POINTS", p), color, None, size, None) for p, size, color in drawing.points]
     return result
 
 
@@ -355,9 +442,18 @@ def _draw_garment(context):
     if garment is None:
         _cache = None
         return
-    key = state.revision(), frozenset(state.selection), state.hover, context.scene.designblender.unit
+    root = state.root(context)
+    looks = {}
+    for fabric in garment.fabrics:
+        mat = fabric_look.material(root, fabric.id)
+        tex = fabric_look.node(mat, fabric_look.TEXTURE)
+        if tex and tex.image and all(tex.image.size) and fabric_look.node(mat, fabric_look.MAPPING):
+            looks[fabric.id] = tex.image, fabric_look.width(mat)
+    look_key = tuple((fid, image.session_uid, tuple(image.size), width) for fid, (image, width) in looks.items())
+    key = (root.session_uid, state.revision(), frozenset(state.selection), state.hover,
+           context.scene.designblender.unit, look_key)
     if _cache is None or _cache[0] != key:
-        drawing = build(garment, state.selection, state.hover, partial(state.format_length, context))
+        drawing = build(garment, state.selection, state.hover, partial(state.format_length, context), looks)
         _cache = key, _batches(drawing), drawing.labels
 
     _draw_batches(context, _cache[1])
@@ -367,9 +463,14 @@ def _draw_batches(context, batches):
     scale = context.preferences.system.ui_scale
     viewport = gpu.state.viewport_get()[2:]
     gpu.state.blend_set("ALPHA")
-    for shader, batch, color, width, size in batches:
+    for shader, batch, color, width, size, image in batches:
         shader.bind()
         shader.uniform_float("color", color)
+        if image is not None:
+            # Blender keeps this texture and updates it when the image changes.
+            shader.uniform_sampler("image", gpu.texture.from_image(image))
+            shader.uniform_float("ModelViewProjectionMatrix",
+                                 gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix())
         if width is not None:
             shader.uniform_float("viewportSize", viewport)
             shader.uniform_float("lineWidth", width * scale)
@@ -483,7 +584,19 @@ _CLASSES = (
 _handlers = []
 
 
+@persistent
+def _forget_textures(*_):
+    global _cache
+    _cache = None
+    _texture_batches.clear()
+
+
+_TEXTURE_HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
+
+
 def register():
+    for handlers in _TEXTURE_HANDLERS:
+        handlers.append(_forget_textures)
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     # Blender looks for tools by tree type, so ours stay out of other node editors.
@@ -493,7 +606,11 @@ def register():
 
 
 def unregister():
-    global _cache
+    global _cache, _texture_shader
+    for handlers in _TEXTURE_HANDLERS:
+        handlers.remove(_forget_textures)
+    _forget_textures()
+    _texture_shader = None
     while _handlers:
         SpaceNodeEditor.draw_handler_remove(_handlers.pop(), "WINDOW")
     _cache = None

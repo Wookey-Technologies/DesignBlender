@@ -32,6 +32,9 @@ def _targets(garment, item_ids, collection):
     for item_id in list(targets):
         piece, item = _find(garment, item_id, collection)
         targets[item_id] = piece, item
+        if piece.symmetry is not None:
+            other_id = piece.symmetry[item_id]
+            targets[other_id] = _find(garment, other_id, collection)
         link = editing.linked_partner(garment, piece)
         if link:
             pair, partner = link
@@ -107,6 +110,20 @@ def _check_paths(piece, poly, closed, specs, splits, spacing=None):
 
 def _check_geometry(garment, piece, local_curves, closed, specs=()):
     targets = [(piece, local_curves, specs)]
+    if piece.symmetry is not None:
+        from . import symmetry
+        shape = symmetry.new_line_shape(local_curves, closed)
+        if shape is None:
+            image = [c[::-1] * (-1, 1) for c in reversed(local_curves)]
+            if polylines.collide(_polyline(local_curves), _polyline(image), MIN_LENGTH):
+                raise EditError("The internal line crosses another internal line")
+            ids = piece.symmetry
+            other_specs = [(kind, ids[ref] if kind == "point" else
+                            (ids[ref[0]], symmetry.image_fraction(piece, ref[0], ref[1])) if kind == "edge" else None,
+                            pos * (-1, 1)) for kind, ref, pos in reversed(specs)]
+            targets.append((piece, image, other_specs))
+        else:
+            targets[0] = piece, shape, specs
     link = editing.linked_partner(garment, piece)
     if link:
         pair, partner = link
@@ -199,33 +216,60 @@ def _attach_edges(garment, specs):
     cuts = sorted([(ref[0], ref[1], i) for i, (kind, ref, _) in enumerate(specs) if kind == "edge"], reverse=True)
     previous = {}
     for edge_id, fraction, i in cuts:
+        piece, _, _ = editing._find_edge(garment, edge_id)
+        if piece.symmetry is not None:
+            pos = specs[i][2]
+            point = next((p for p in {e.start for e in piece.outline}
+                          if np.linalg.norm(np.array(piece.points[p]) - pos) < MIN_LENGTH), None)
+            if point is None:
+                edge = min(piece.outline, key=lambda e: curves.nearest(editing.edge_curve(piece, e), pos)[2])
+                curve = editing.edge_curve(piece, edge)
+                t = curves.nearest(curve, pos)[0]
+                point = editing.split_edge(garment, edge.id, float(curves.t_to_fraction(curve, t)))[0]
+            resolved[i] = point
+            continue
         resolved[i] = editing.split_edge(garment, edge_id, fraction / previous.get(edge_id, 1.0))[0]
         previous[edge_id] = fraction
     return resolved
 
 
+def _make_line(garment, target, shape, closed, attachments):
+    coords = [c[0] for c in shape] + ([] if closed else [shape[-1][-1]])
+    point_ids = [attachments.get(i) or garment.new_id("point") for i in range(len(coords))]
+    target.points.update({pid: editing._vec(pos) for i, (pid, pos) in enumerate(zip(point_ids, coords)) if i not in attachments})
+    edges = []
+    for i, curve in enumerate(shape):
+        edge = Edge(garment.new_id("edge"), point_ids[i], point_ids[(i + 1) % len(point_ids)])
+        editing._set_handles(edge, curve)
+        edges.append(edge)
+    line = InternalLine(garment.new_id("line"), edges, closed=closed)
+    target.lines.append(line)
+    return line, point_ids
+
+
 def _insert_line(garment, piece, local_curves, closed, specs=()):
     attached = _attach_edges(garment, specs)
 
-    def make(target, shape, attachments):
-        coords = [c[0] for c in shape] + ([] if closed else [shape[-1][-1]])
-        point_ids = [attachments.get(i) or garment.new_id("point") for i in range(len(coords))]
-        target.points.update({pid: editing._vec(pos) for i, (pid, pos) in enumerate(zip(point_ids, coords)) if i not in attachments})
-        edges = []
-        for i, curve in enumerate(shape):
-            edge = Edge(garment.new_id("edge"), point_ids[i], point_ids[(i + 1) % len(point_ids)])
-            editing._set_handles(edge, curve)
-            edges.append(edge)
-        line = InternalLine(garment.new_id("line"), edges, closed=closed)
-        target.lines.append(line)
-        return line, point_ids
-
-    line, points = make(piece, local_curves, attached)
+    if piece.symmetry is not None:
+        from . import symmetry
+        shape = symmetry.new_line_shape(local_curves, closed)
+        if shape is not None:
+            local_curves = shape
+    line, points = _make_line(garment, piece, local_curves, closed, attached)
+    if piece.symmetry is not None:
+        if shape is None:
+            ids = piece.symmetry
+            count = len(local_curves) if closed else len(local_curves) + 1
+            mirrored_attachments = {(count - i) % count if closed else count - 1 - i: ids[pid]
+                                    for i, pid in attached.items()}
+            _make_line(garment, piece, [c[::-1] * (-1, 1) for c in reversed(local_curves)], closed, mirrored_attachments)
+        symmetry.rematch(piece, garment)
+        return line.id
     link = editing.linked_partner(garment, piece)
     if link:
         pair, partner = link
         ids = editing._partner_ids(pair, piece)
-        other, other_points = make(partner, [c * (-1, 1) for c in local_curves],
+        other, other_points = _make_line(garment, partner, [c * (-1, 1) for c in local_curves], closed,
                                    {i: ids[pid] for i, pid in attached.items()})
         own = points + [e.id for e in line.edges] + [line.id]
         theirs = other_points + [e.id for e in other.edges] + [other.id]
@@ -322,6 +366,22 @@ def add_notch(garment, edge_id, position):
     if edge_id not in owners:
         raise EditError(f"Unknown edge {edge_id}")
     piece, _ = owners[edge_id]
+    if piece.symmetry is not None:
+        from . import symmetry
+        other_edge = piece.symmetry[edge_id]
+        other_position = symmetry.image_fraction(piece, edge_id, position)
+        _, edge = owners[edge_id]
+        self_image = (other_edge == edge_id and
+                      abs(other_position - position) * curves.length(editing.edge_curve(piece, edge)) <= 0.0001)
+        if self_image:
+            position = (position + other_position) / 2
+        notch = Notch(garment.new_id("notch"), edge_id, position)
+        piece.notches.append(notch)
+        other = notch if self_image else Notch(garment.new_id("notch"), other_edge, other_position)
+        if not self_image:
+            piece.notches.append(other)
+        piece.symmetry[notch.id], piece.symmetry[other.id] = other.id, notch.id
+        return notch.id
     notch = Notch(garment.new_id("notch"), edge_id, position)
     piece.notches.append(notch)
     link = editing.linked_partner(garment, piece)
@@ -337,8 +397,16 @@ def add_notch(garment, edge_id, position):
 def move_notch(garment, notch_id, position):
     """Slide a notch to a new fraction along its edge."""
     position = _check_fraction(position, "Notch position")
-    for _, notch in _targets(garment, [notch_id], "notches"):
-        notch.position = position
+    piece, notch = _find(garment, notch_id, "notches")
+    if piece.symmetry is not None:
+        from . import symmetry
+        other = next(n for n in piece.notches if n.id == piece.symmetry[notch_id])
+        image = symmetry.image_fraction(piece, notch.edge, position)
+        notch.position = (position + image) / 2 if other is notch else position
+        other.position = image if other is not notch else notch.position
+    else:
+        for _, notch in _targets(garment, [notch_id], "notches"):
+            notch.position = position
 
 
 def delete_notches(garment, ids):
@@ -346,6 +414,10 @@ def delete_notches(garment, ids):
     existing = {n.id for p in garment.pieces for n in p.notches}
     for piece, notch in list(_targets(garment, set(ids) & existing, "notches")):
         piece.notches.remove(notch)
+    for piece in garment.pieces:
+        if piece.symmetry is not None:
+            existing = {n.id for n in piece.notches}
+            piece.symmetry = {a: b for a, b in piece.symmetry.items() if not a.startswith("notch-") or a in existing}
     for pair in garment.pairs:
         if pair.shape:
             editing._forget_missing_matches(garment, pair)

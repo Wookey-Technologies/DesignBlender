@@ -127,7 +127,7 @@ class ShapeObjectTest(unittest.TestCase):
         mesh = meshing.build(self.g, cdt)
         self.assertEqual(shape_object.show(self.root, mesh, roll(mesh.rest)), obj)
         self.assertEqual(len(obj.data.vertices), len(mesh.rest))
-        self.assertEqual(obj.data.materials[0].name, "Denim")
+        self.assertEqual([m.name for m in obj.data.materials], ["Default", "Denim"])
         self.assertEqual(len(bpy.data.meshes), before)
 
     def test_edit_mode_reads_hand_edits_and_refuses_changes(self):

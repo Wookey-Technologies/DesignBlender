@@ -5,6 +5,8 @@ import math
 
 import numpy as np
 
+from .body_guides import matrix_to_quat
+
 # Radii and slant distances at or below this are treated as reaching the apex.
 MIN_RADIUS = 1e-6  # m
 
@@ -39,6 +41,34 @@ def positions(garment, piece, rest):
             "choose another guide or clear it"
         )
     return _place_on_guide(guide, placement, rest, piece.name)
+
+
+def move_origin(garment, piece, origin, angle):
+    """Keep a placed piece where it is in 3D when its own frame changes.
+
+    `origin` and `angle` are the new frame in the old one. This is exact off a
+    guide, and for a piece wrapped around a cylinder.
+    """
+    placement = piece.placement
+    if placement is None:
+        return
+    if placement.guide is None:
+        rotation = rotation_matrix(placement.rotation)
+        c, s = math.cos(angle), math.sin(angle)
+        placement.location = tuple(float(v) for v in rotation @ (*origin, 0.0) + placement.location)
+        placement.rotation = matrix_to_quat(rotation @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]))
+        return
+    guide = next((g for g in garment.guides if g.id == placement.guide), None)
+    if guide is None:
+        return
+    c, s = math.cos(placement.tilt), math.sin(placement.tilt)
+    u, v = origin[0] * c - origin[1] * s, origin[0] * s + origin[1] * c
+    slope = (guide.end_radius - guide.start_radius) / guide.length
+    radius = guide.start_radius + slope * placement.height
+    if radius > MIN_RADIUS:
+        placement.around = float(placement.around + u / radius)
+        placement.height = float(placement.height + v / math.hypot(1.0, slope))
+    placement.tilt = math.remainder(placement.tilt + angle, math.tau)
 
 
 def guide_frame(guide, around, height):

@@ -253,3 +253,5 @@ def test_shape_panel_cut_button(ui):
     ui.move((-.06, .025))
     yield
     yield from undo_redo(ui, before)
+    # Leave Shape closed for tests with fixed sidebar positions.
+    yield from click_panel(60, 208)

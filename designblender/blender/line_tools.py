@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 
-from ..core import curves, drafting, editing, lines, picking
+from ..core import curves, drafting, editing, lines, picking, symmetry
 from . import draw_tools, pattern_editor, state, store
 from .edit_tools import Command, PatternWorkSpaceTool, hover_keymap
 from .pattern_tool import PatternTool
@@ -111,6 +111,7 @@ class DESIGNBLENDER_OT_draw_line(draw_tools._DrawTool, Operator):
                 if snapped is not None:
                     return snapped[0], snapped[1], False
             position, _ = drafting.snap_to_points(position, self.targets + self.points, self.reach)
+            position = symmetry.snap_axis(piece, position, self.reach)
         length = self.typed_length(context)
         if self.points and length:
             position = drafting.at_distance(self.points[-1], position, length)
@@ -270,6 +271,10 @@ class DESIGNBLENDER_OT_notch(PatternTool, Operator):
         if typed is not None and self.length > 0.0:
             part = min(max(typed / self.length, 0.0), 1.0)
             return part if fraction <= 0.5 else 1.0 - part
+        piece = state.garment(context).edge_owners()[self.edge_id][0]
+        if (not self.ctrl and piece.symmetry is not None
+                and piece.symmetry[self.edge_id] == self.edge_id and abs(fraction - .5) * self.length <= self.reach):
+            return .5
         return fraction
 
     def move(self, context):

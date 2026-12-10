@@ -4,7 +4,7 @@ import time
 
 import numpy as np
 
-from designblender.core import curves, document as doc, editing, lines, mirroring, shaping
+from designblender.core import curves, document as doc, editing, lines, mirroring, placement, shaping
 from designblender.core.editing import EditError
 from test_editing import EditingTest, add_line, position
 
@@ -139,7 +139,10 @@ class PairPiecesTest(EditingTest):
             self.assertClose(editing.to_table(b, b.points[pid]), editing.to_table(old, old.points[pid]))
         for span, expected in zip([*g.seams[0].a, *g.seams[0].b, *g.attachments[0].spans], places):
             self.assertClose([editing.to_table(b, position(g, span.edge, f)) for f in (span.start, span.end)], expected)
-        self.assertEqual((b.name, b.fabric, b.state, b.placement), (old.name, old.fabric, old.state, old.placement))
+        self.assertEqual((b.name, b.fabric, b.state), (old.name, old.fabric, old.state))
+        # It also stays where it was placed in 3D, although its own frame changed.
+        self.assertClose(placement.positions(g, b, [b.points[i] for i in old.points]),
+                         placement.positions(g, old, list(old.points.values())))
         for line in a.lines:
             self.assertEqual(line.fold, next(l.fold for l in b.lines if l.id == pair.match[line.id]))
         for n in a.notches:

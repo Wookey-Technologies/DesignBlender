@@ -70,6 +70,9 @@ class Transform:
         self.points = _selected_points(garment)
         for piece_id in self.pieces:
             self.points -= set(garment.piece(piece_id).points)
+        # In a symmetric piece the half nearest the pointer leads, so name its points first.
+        places = {i: editing.to_table(p, p.points[i]) for p in garment.pieces for i in p.points if i in self.points}
+        self.ordered = sorted(places, key=lambda i: (np.hypot(*(places[i] - start)), i))
 
         # A shape-linked partner moves too, so it is nothing to snap to.
         moving, targets, guides, self.touched = [], [], [], []
@@ -82,6 +85,8 @@ class Transform:
             link = editing.linked_partner(garment, piece)
             if link and not self.points.isdisjoint(link[1].points):
                 continue
+            if piece.symmetry is not None:
+                own |= {piece.symmetry[i] for i in own}
             beside = {i for e in piece_edges(piece) if own & {e.start, e.end} for i in (e.start, e.end)}
             guides += [places[i] for i in places if i not in own]
             targets += [places[i] for i in places if i not in own and i not in beside]
@@ -117,7 +122,7 @@ class Transform:
         else:
             editing.scale_pieces(garment, self.pieces, scale, self.pivot)
         if self.points:
-            editing.transform_points(garment, self.points, offset, matrix, self.pivot)
+            editing.transform_points(garment, self.ordered, offset, matrix, self.pivot)
         return garment
 
     def _offset(self, context, tool):
@@ -181,7 +186,7 @@ class HandleDrag:
         # edges that meet here.
         self.directions = [(1, 0), (-1, 0), (0, 1), (0, -1)]
         for other in piece_edges(piece):
-            if other.id == edge.id:
+            if other.id == edge.id or (piece.symmetry is not None and other.id == piece.symmetry[edge.id]):
                 continue
             curve = editing.to_table(piece, editing.edge_curve(piece, other))
             if other.start == corner_id:
