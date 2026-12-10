@@ -39,3 +39,38 @@ Core units are meters, kilograms and seconds.
 
 Changes to the garment document schema or the solver interface need the other
 agent's agreement before merging.
+
+## Tests
+
+Run `scripts/test.sh` for the core tests, extension manifest, and Blender tests.
+Blender files run in separate background processes, longest first. The default
+is up to four processes, each with one Blender thread. Small cloth uses one
+solver thread; `test_solver.py` uses four and `test_self_impact.py` uses the
+solver's automatic count for larger garments. The core suite runs alongside
+the Blender files.
+This leaves room for two test runs on the same machine. Each process has its
+own working directory, build folder, temporary files, and Blender settings.
+The runner prints failed processes in full, followed by one count and time.
+Missing tests, incomplete results, and crashed processes fail the run.
+
+Run one file with `scripts/test.sh tests/blender/test_fabrics.py` or
+`scripts/test.sh tests/core/test_document.py`. File runs skip the other tests
+and manifest check; more than one file can be named.
+
+Set `DESIGNBLENDER_TEST_JOBS=2 scripts/test.sh` to change the process count.
+For timing comparisons, use `DESIGNBLENDER_TEST_THREADS=1`, `2`, `4`, or `auto`
+to choose the solver thread count. This changes only the test process.
+`DESIGNBLENDER_TEST_TIMINGS=build/times.json scripts/test.sh` saves timings
+for every test and file. Use different report names for simultaneous runs.
+`tests/blender_times.json` holds measured seconds used to schedule files;
+new files are included automatically and start early until measured.
+
+In the busy baseline on this 14-core Mac, `test_folds.py` took 23.3, 25.5,
+21.5, and 116.3 seconds with 1, 2, 4, and automatic solver threads. The
+larger collision cases benefited from automatic threading. The tests keep
+all simulation steps and checks; the crossing helper batches the same checks
+and reuses unchanged mesh connectivity.
+
+Run `scripts/test_ui.sh` for the interactive tests. It opens a Blender window;
+leave the window available while the tests send mouse and keyboard events.
+Use `DESIGNBLENDER_UI_TEST=name scripts/test_ui.sh` to select a test by name.
