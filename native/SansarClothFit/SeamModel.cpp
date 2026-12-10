@@ -66,7 +66,8 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
     for(uint32_t c=0;c<chains.size();++c){const auto& chain=chains[c];
         if(chain.a.empty()||chain.b.empty()||!std::isfinite(chain.gap)||chain.gap<0||chain.gap>1||
            !std::isfinite(chain.stiffness)||chain.stiffness<=0||chain.stiffness>1e10||
-           !std::isfinite(chain.compliance)||chain.compliance<0||!std::isfinite(chain.bending)||chain.bending<0)
+           !std::isfinite(chain.compliance)||chain.compliance<0||!std::isfinite(chain.bending)||chain.bending<0||
+           !std::isfinite(chain.restAngle)||std::abs(chain.restAngle)>3.14159265358979323846)
             throw std::runtime_error("invalid seam chain/material");
         for(const auto* side:{&chain.a,&chain.b}){
             std::set<uint32_t> seen;
@@ -181,7 +182,7 @@ void SeamModel::block(uint32_t v,const Soa3& x,Vec3& f,Mat3& h) const {
     for(uint32_t j=bendParticipation.offsets[v];j<bendParticipation.offsets[v+1];++j){const auto& b=bends[bendParticipation.ids[j]];
         auto ids=b.vertices;std::array<Vec3,4> points;
         if(!seamHingeGeometry(b,x,points))continue;
-        std::array<Vec3,4> grad;double angle=dihedral(points,&grad);Vec3 g{};
+        std::array<Vec3,4> grad;double angle=std::remainder(dihedral(points,&grad)-chains[b.chain].restAngle,2*3.14159265358979323846);Vec3 g{};
         for(unsigned k=0;k<10;++k)if(ids[k]==v)for(unsigned c=0;c<4;++c)g+=grad[c]*b.weights[c][k];
         double stiffness=b.stiffness*progress*stiffnessScale;f+=g*(-stiffness*angle);h.addOuter(g,g,stiffness);
     }
@@ -191,7 +192,7 @@ double SeamModel::energy(const Soa3& x) const {
         double gap=s.initialGap*(1-progress)+std::max(s.gap,.0002)*progress;
         Vec3 d=difference(s,x)-unit(s.initialDifference)*gap;
         e+=stitchEnergy(s,x,gap,k*progress)+.5*k*(1-progress)*dot(d,d);}
-    for(const auto& b:bends){std::array<Vec3,4> points;if(seamHingeGeometry(b,x,points)){double a=dihedral(points);e+=.5*b.stiffness*progress*stiffnessScale*a*a;}}
+    for(const auto& b:bends){std::array<Vec3,4> points;if(seamHingeGeometry(b,x,points)){double a=std::remainder(dihedral(points)-chains[b.chain].restAngle,2*3.14159265358979323846);e+=.5*b.stiffness*progress*stiffnessScale*a*a;}}
     return e;
 }
 std::vector<SeamGap> SeamModel::gaps(const Soa3& x) const {
