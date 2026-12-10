@@ -30,7 +30,7 @@ def _sync(garment, reset=()):
 
 def _mirror_placement(garment, piece):
     origin, normal = placement_tools.mirror_plane(bpy.context.scene.designblender.body)
-    return placement_tools.mirror_placement(garment, piece, origin, normal)
+    return placement_tools.mirror_placement(garment, piece, origin, normal, state.root(bpy.context))
 
 
 def _pair(garment, source_id, target_id):

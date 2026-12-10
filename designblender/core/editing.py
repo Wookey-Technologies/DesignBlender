@@ -379,6 +379,66 @@ def duplicate_pieces(garment, piece_ids, offset):
 # --- Moving whole pieces ------------------------------------------------------
 
 
+def scale_garment(garment, factor, center=(0, 0, 0)):
+    """Resize the pattern, spacing and free placements. Body and fabric stay put."""
+    from .document import DocumentError, validate
+    try:
+        if np.ndim(factor) != 0 or isinstance(factor, (bool, str)):
+            raise ValueError
+        factor = float(factor)
+        center = np.asarray(center, dtype=float)
+        if not math.isfinite(factor) or factor <= 0 or center.shape != (3,) or not np.isfinite(center).all():
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise EditError("Use one positive, finite size factor and a finite 3D center") from None
+
+    # Check the entire result before changing the caller's document.
+    work = copy.deepcopy(garment)
+    work.particle_distance *= factor
+    for piece in work.pieces:
+        piece.points = {i: _vec(np.multiply(p, factor)) for i, p in piece.points.items()}
+        for edge in piece_edges(piece):
+            if edge.start_handle is not None:
+                edge.start_handle = _vec(np.multiply(edge.start_handle, factor))
+                edge.end_handle = _vec(np.multiply(edge.end_handle, factor))
+        piece.layout.position = _vec(np.multiply(piece.layout.position, factor))
+        if piece.particle_distance is not None:
+            piece.particle_distance *= factor
+        for graphic in piece.graphics:
+            graphic.position = _vec(np.multiply(graphic.position, factor))
+            graphic.width *= factor
+            graphic.height *= factor
+        if piece.placement is not None and piece.placement.guide is None:
+            piece.placement.location = tuple(float(v) for v in
+                                             center + (np.array(piece.placement.location) - center) * factor)
+    for attachment in work.attachments:
+        attachment.width *= factor
+    # Remove allowed mirror noise before it can grow past the document tolerance.
+    for piece in work.pieces:
+        if piece.symmetry is not None:
+            _mirror_within(piece)
+    for pair in work.pairs:
+        if pair.shape:
+            _mirror_geometry(work, work.piece(pair.a))
+    try:
+        validate(work)
+    except DocumentError as error:
+        raise EditError(str(error)) from error
+    garment.particle_distance = work.particle_distance
+    for piece, scaled in zip(garment.pieces, work.pieces):
+        piece.points = scaled.points
+        piece.layout.position = scaled.layout.position
+        piece.particle_distance = scaled.particle_distance
+        for edge, other in zip(piece_edges(piece), piece_edges(scaled)):
+            edge.start_handle, edge.end_handle = other.start_handle, other.end_handle
+        for graphic, other in zip(piece.graphics, scaled.graphics):
+            graphic.position, graphic.width, graphic.height = other.position, other.width, other.height
+        if piece.placement is not None:
+            piece.placement.location = scaled.placement.location
+    for attachment, scaled in zip(garment.attachments, work.attachments):
+        attachment.width = scaled.width
+
+
 def move_pieces(garment, piece_ids, offset):
     for piece_id in dict.fromkeys(piece_ids):
         layout = garment.piece(piece_id).layout

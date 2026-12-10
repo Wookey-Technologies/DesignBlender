@@ -139,6 +139,8 @@ def create(root, garment):
     if not len(result.faces):
         raise placement.PlacementError("The current cloth has no faces")
     obj = find(root)
+    if obj is not None:
+        shape_object.check_transform(obj)
     settings = root.designblender_finish
     thickness, density = settings.thickness, settings.density
     data = bpy.data.meshes.new(root.name + " Finished")
@@ -192,7 +194,7 @@ def create(root, garment):
             same |= (vertices.reshape(-1, 3) == result.faces).all(axis=1)
             custom = same & (actual != previous)
             result.face_fabric[custom] = actual[custom]
-    world = np.array(obj.matrix_world.inverted())
+    world = np.array(shape_object.world_matrix(obj).inverted())
     local = result.positions @ world[:3, :3].T + world[:3, 3]
     data.from_pydata(local.tolist(), [], result.faces.tolist())
     data.polygons.foreach_set("use_smooth", np.ones(len(result.faces), bool))
@@ -237,9 +239,12 @@ def create(root, garment):
     if group is None:
         group = obj.vertex_groups.new(name=_GROUP)
     thickest = float(result.thickness.max())
+    # Solidify measures thickness in the object's coordinates.
+    size = float(np.cbrt(abs(np.linalg.det(np.array(shape_object.world_matrix(obj))[:3, :3]))))
+    local_thickness = thickest / size
     if solid is not None and (_THICKNESS not in obj or solid.thickness == np.float32(obj[_THICKNESS])):
-        solid.thickness = thickest  # unless the user set their own
-    obj[_THICKNESS] = thickest
+        solid.thickness = local_thickness  # unless the user set their own
+    obj[_THICKNESS] = local_thickness
     weights = result.thickness / thickest
     for weight in np.unique(weights):
         group.add(np.flatnonzero(weights == weight).tolist(), float(weight), "REPLACE")

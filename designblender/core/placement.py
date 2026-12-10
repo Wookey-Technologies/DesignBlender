@@ -25,7 +25,7 @@ def rotation_matrix(quaternion):
 
 
 def positions(garment, piece, rest):
-    """World positions of (k, 2) points given in the piece's own frame."""
+    """Positions in world space on a guide, or in the garment's frame when free."""
     placement = piece.placement
     if placement is None:
         raise PlacementError(f"{piece.name} is not placed in 3D yet")
