@@ -149,6 +149,9 @@ class CheckToolsTest(unittest.TestCase):
         obj.update_from_editmode()
         selected = {v.index for v in obj.data.vertices if v.select}
         self.assertEqual(selected, set(by_kind["body_penetration"].vertices.tolist()))
+        # The results are still current there, so another finding can be chosen.
+        self.assertEqual(check_tools._findings_stamp, check_tools._stamp(bpy.context, state.root(bpy.context)))
+        self.assertTrue(bpy.ops.designblender.select_check_finding.poll())
 
         # Undo restores Object Mode cleanly.
         self.assertEqual(bpy.ops.ed.undo(), {"FINISHED"})

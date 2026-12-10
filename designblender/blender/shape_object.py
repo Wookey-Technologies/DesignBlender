@@ -24,9 +24,17 @@ def find(root):
 
 def read(obj):
     """The object's current Shape in world space, including hand edits."""
-    mesh = obj.data
-    if obj.mode == "EDIT":
-        obj.update_from_editmode()
+    if obj.mode != "EDIT":
+        return _read(obj, obj.data)
+    # Custom attributes of a mesh in Edit Mode read as empty, so read a copy.
+    obj.update_from_editmode()
+    try:
+        return _read(obj, obj.to_mesh())
+    finally:
+        obj.to_mesh_clear()
+
+
+def _read(obj, mesh):
     mesh.calc_loop_triangles()
     n, m = len(mesh.vertices), len(mesh.loop_triangles)
     local, rest = np.empty(3 * n, np.float32), np.empty(2 * n, np.float32)
@@ -37,7 +45,7 @@ def read(obj):
     mesh.loop_triangles.foreach_get("vertices", triangles)
     world = np.array(obj.matrix_world)
     return drape.Shape(
-        list(mesh[_MARK]), pieces.astype(int), rest.reshape(n, 2).astype(float),
+        list(obj.data[_MARK]), pieces.astype(int), rest.reshape(n, 2).astype(float),
         triangles.reshape(m, 3).astype(int),
         local.reshape(n, 3) @ world[:3, :3].T + world[:3, 3])
 
@@ -126,9 +134,10 @@ def clear(root):
 
 def sync(root, garment, reset=()):
     """Refresh pattern geometry, preserving existing cloth and hand-edited faces."""
-    reset = set(reset)
+    reset, obj = set(reset), find(root)
+    if obj is not None and obj.mode == "EDIT":
+        raise placement.PlacementError("Leave Edit Mode before changing the garment in 3D")
     mesh, positions, _ = starting_shape(root, garment, reset)
-    obj = find(root)
     if not mesh.pieces:
         clear(root)
         return None
