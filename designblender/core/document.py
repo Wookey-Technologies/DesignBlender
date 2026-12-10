@@ -1,0 +1,479 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The garment document: the single source of truth for one garment.
+
+Conventions
+- Meters, kilograms, seconds, radians.
+- Pattern points are in the piece's own 2D frame. Where a piece sits on the
+  pattern table is `Piece.layout`, so moving it there changes nothing else.
+- IDs are strings such as "edge-12". They are unique within a garment, never
+  reused, and are the only way objects refer to each other.
+- Positions along an edge are fractions of its arc length, from 0 at its start
+  to 1 at its end.
+- Derived data (sampled curves, meshes, simulated shapes) is never stored here.
+
+`validate` checks structure only. Geometric problems, such as an outline that
+crosses itself, are reported by the code that needs the geometry.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import types
+import typing
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from typing import Literal, Optional
+
+SCHEMA_VERSION = 1
+
+Vec2 = tuple[float, float]
+Vec3 = tuple[float, float, float]
+Quat = tuple[float, float, float, float]  # w, x, y, z
+
+PieceState = Literal["active", "frozen", "off"]
+FoldDirection = Literal["mountain", "valley"]  # seen from the front of the cloth
+
+_ID = re.compile(r"[a-z]+-([1-9][0-9]*)")
+
+
+class DocumentError(ValueError):
+    """The document is malformed. `problems` lists every reason found."""
+
+    def __init__(self, problems):
+        self.problems = [problems] if isinstance(problems, str) else list(problems)
+        super().__init__("; ".join(self.problems))
+
+
+@dataclass
+class Edge:
+    """A straight edge, or a cubic Bezier when both handles are set.
+
+    Handles are offsets from their own end point, so they follow it when it
+    moves. The control points are start, start + start_handle,
+    end + end_handle, end.
+    """
+
+    id: str
+    start: str  # point ID
+    end: str  # point ID
+    start_handle: Optional[Vec2] = None
+    end_handle: Optional[Vec2] = None
+
+
+@dataclass
+class Notch:
+    id: str
+    edge: str
+    position: float
+
+
+@dataclass
+class Fold:
+    """A crease. An angle of 0 is flat; pi is folded flat onto itself."""
+
+    angle: float = 0.0
+    direction: FoldDirection = "mountain"
+
+
+@dataclass
+class InternalLine:
+    """A connected run of edges inside a piece.
+
+    An end that uses one of the outline's points is attached to the outline
+    and moves with it.
+    """
+
+    id: str
+    edges: list[Edge]
+    closed: bool = False
+    hole: bool = False  # remove the cloth inside; needs closed
+    fold: Fold = field(default_factory=Fold)
+
+
+@dataclass
+class Layout:
+    """Where a piece sits on the 2D pattern table. Display only."""
+
+    position: Vec2 = (0.0, 0.0)
+    rotation: float = 0.0
+
+
+@dataclass
+class Guide:
+    """A cylinder or cone around a body part, used to place pieces.
+
+    Its axis is local +Z, starting at `location`. Angle 0 is local +X.
+    """
+
+    id: str
+    name: str
+    location: Vec3
+    rotation: Quat
+    length: float
+    start_radius: float
+    end_radius: float
+
+
+@dataclass
+class Placement:
+    """Where a piece starts in 3D, before any simulation.
+
+    With a guide, the piece's local origin goes to `around` and `height` on the
+    guide, turned by `tilt` and bent by `wrap` (0 flat, 1 follows the guide).
+    Without one, the piece lies flat in the XY plane.
+    `location` and `rotation` are then applied in world space.
+    """
+
+    guide: Optional[str] = None
+    around: float = 0.0
+    height: float = 0.0
+    tilt: float = 0.0
+    wrap: float = 1.0
+    location: Vec3 = (0.0, 0.0, 0.0)
+    rotation: Quat = (1.0, 0.0, 0.0, 0.0)
+
+
+@dataclass
+class Piece:
+    id: str
+    name: str
+    points: dict[str, Vec2]  # shared by the outline and internal lines
+    outline: list[Edge]  # closed loop, each edge starting where the last ended
+    lines: list[InternalLine] = field(default_factory=list)
+    notches: list[Notch] = field(default_factory=list)
+    grain: float = 0.0  # warp direction, counterclockwise from local +Y
+    fabric: Optional[str] = None  # None: Garment.default_fabric
+    particle_distance: Optional[float] = None  # None: Garment.particle_distance
+    state: PieceState = "active"
+    layout: Layout = field(default_factory=Layout)
+    placement: Optional[Placement] = None  # None: not placed in 3D yet
+
+
+@dataclass
+class Span:
+    """Part of an edge, walked from `start` to `end`. start > end is reversed."""
+
+    edge: str
+    start: float = 0.0
+    end: float = 1.0
+
+
+@dataclass
+class Seam:
+    """Sews side `a` to side `b`, both walked from matching ends.
+
+    Each side is one or more spans in order, so partial-edge and many-to-many
+    seams need nothing extra. Points match at equal fractions of each side's
+    total length, which spreads any difference evenly as ease.
+    """
+
+    id: str
+    a: list[Span]
+    b: list[Span]
+    enabled: bool = True
+    fold: Fold = field(default_factory=Fold)
+
+
+@dataclass
+class Pair:
+    """Two pieces that are mirror images of each other.
+
+    `match` maps the IDs of `a`'s points, edges, lines and notches to those of
+    `b`. It is required while `shape` is linked.
+    """
+
+    id: str
+    a: str
+    b: str
+    shape: bool = True  # pattern edits are mirrored
+    placement: bool = True  # 3D placement is mirrored
+    match: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class Fabric:
+    """Physical cloth properties. Backends and exporters convert these."""
+
+    id: str
+    name: str
+    density: float = 0.15  # kg/m^2
+    stretch_warp: float = 3000.0  # N/m
+    stretch_weft: float = 3000.0  # N/m
+    shear: float = 25.0  # N/m
+    bend_warp: float = 6e-6  # N m
+    bend_weft: float = 6e-6  # N m
+    friction: float = 0.3
+    thickness: float = 0.0006  # m
+    color: Vec3 = (0.8, 0.8, 0.8)  # linear RGB
+
+
+@dataclass
+class Garment:
+    name: str
+    default_fabric: str
+    fabrics: list[Fabric]
+    pieces: list[Piece] = field(default_factory=list)
+    seams: list[Seam] = field(default_factory=list)
+    pairs: list[Pair] = field(default_factory=list)
+    guides: list[Guide] = field(default_factory=list)
+    particle_distance: float = 0.01  # m
+    next_id: int = 1
+
+    def new_id(self, kind: str) -> str:
+        """Return an unused ID such as "edge-12"."""
+        result = f"{kind}-{self.next_id}"
+        self.next_id += 1
+        return result
+
+    def piece(self, piece_id: str) -> Piece:
+        for piece in self.pieces:
+            if piece.id == piece_id:
+                return piece
+        raise KeyError(piece_id)
+
+    def edge_owners(self) -> dict[str, tuple[Piece, Edge]]:
+        """Map every outline and internal edge ID to its piece and edge."""
+        return {edge.id: (piece, edge) for piece in self.pieces for edge in piece_edges(piece)}
+
+
+def new_garment(name: str) -> Garment:
+    garment = Garment(name=name, default_fabric="", fabrics=[])
+    fabric = Fabric(id=garment.new_id("fabric"), name="Default")
+    garment.fabrics.append(fabric)
+    garment.default_fabric = fabric.id
+    return garment
+
+
+def piece_edges(piece: Piece):
+    """Yield the outline edges, then each internal line's edges."""
+    yield from piece.outline
+    for line in piece.lines:
+        yield from line.edges
+
+
+# --- Validation ---------------------------------------------------------------
+
+
+def validate(garment: Garment) -> None:
+    """Raise DocumentError listing every structural problem."""
+    problems: list[str] = []
+    say = problems.append
+    _check_numbers(garment, "garment", say)
+
+    owner: dict[str, str] = {}  # ID -> what uses it
+
+    def claim(item_id, what):
+        match = _ID.fullmatch(item_id)
+        if not match:
+            say(f"{what} has a malformed ID {item_id!r}")
+        elif int(match[1]) >= garment.next_id:
+            say(f"{item_id} is not below next_id {garment.next_id}")
+        if item_id in owner:
+            say(f"{item_id} is used by both {owner[item_id]} and {what}")
+        owner[item_id] = what
+
+    for fabric in garment.fabrics:
+        claim(fabric.id, "a fabric")
+        for name in ("density", "stretch_warp", "stretch_weft", "shear", "thickness"):
+            if not getattr(fabric, name) > 0:
+                say(f"{fabric.id} {name} must be positive")
+        for name in ("bend_warp", "bend_weft", "friction"):
+            if getattr(fabric, name) < 0:
+                say(f"{fabric.id} {name} must not be negative")
+    for guide in garment.guides:
+        claim(guide.id, "a guide")
+        if not (guide.length > 0 and guide.start_radius > 0 and guide.end_radius > 0):
+            say(f"{guide.id} length and radii must be positive")
+        _check_rotation(guide.rotation, guide.id, say)
+
+    fabrics = {f.id for f in garment.fabrics}
+    guides = {g.id for g in garment.guides}
+    if garment.default_fabric not in fabrics:
+        say(f"default fabric {garment.default_fabric!r} does not exist")
+    if not garment.particle_distance > 0:
+        say("particle_distance must be positive")
+
+    for piece in garment.pieces:
+        claim(piece.id, "a piece")
+        for point_id in piece.points:
+            claim(point_id, f"a point of {piece.id}")
+        for edge in piece_edges(piece):
+            claim(edge.id, f"an edge of {piece.id}")
+            if (edge.start_handle is None) != (edge.end_handle is None):
+                say(f"{edge.id} must have both handles or neither")
+            for point_id in (edge.start, edge.end):
+                if point_id not in piece.points:
+                    say(f"{edge.id} uses {point_id}, which is not a point of {piece.id}")
+        used = {p for e in piece_edges(piece) for p in (e.start, e.end)}
+        for point_id in piece.points:
+            if point_id not in used:
+                say(f"{point_id} of {piece.id} is not used by any edge")
+
+        _check_path(piece.outline, True, f"{piece.id} outline", say)
+        for line in piece.lines:
+            claim(line.id, f"an internal line of {piece.id}")
+            _check_path(line.edges, line.closed, line.id, say)
+            if line.hole and not line.closed:
+                say(f"{line.id} is a hole but is not closed")
+            _check_fold(line.fold, line.id, say)
+
+        edge_ids = {e.id for e in piece_edges(piece)}
+        for notch in piece.notches:
+            claim(notch.id, f"a notch of {piece.id}")
+            if notch.edge not in edge_ids:
+                say(f"{notch.id} is on {notch.edge}, which is not an edge of {piece.id}")
+            if not 0 <= notch.position <= 1:
+                say(f"{notch.id} position must be from 0 to 1")
+        if piece.fabric is not None and piece.fabric not in fabrics:
+            say(f"{piece.id} uses missing fabric {piece.fabric}")
+        if piece.particle_distance is not None and not piece.particle_distance > 0:
+            say(f"{piece.id} particle_distance must be positive")
+        if piece.placement is not None:
+            if piece.placement.guide is not None and piece.placement.guide not in guides:
+                say(f"{piece.id} is placed on missing guide {piece.placement.guide}")
+            if not 0 <= piece.placement.wrap <= 1:
+                say(f"{piece.id} wrap must be from 0 to 1")
+            _check_rotation(piece.placement.rotation, f"{piece.id} placement", say)
+
+    edges = garment.edge_owners()
+    for seam in garment.seams:
+        claim(seam.id, "a seam")
+        _check_fold(seam.fold, seam.id, say)
+        for side, spans in (("a", seam.a), ("b", seam.b)):
+            if not spans:
+                say(f"{seam.id} side {side} is empty")
+            for span in spans:
+                if span.edge not in edges:
+                    say(f"{seam.id} side {side} uses missing edge {span.edge}")
+                if not (0 <= span.start <= 1 and 0 <= span.end <= 1):
+                    say(f"{seam.id} side {side} must stay within 0 to 1 of {span.edge}")
+                if span.start == span.end:
+                    say(f"{seam.id} side {side} has no length on {span.edge}")
+
+    pieces = {p.id: p for p in garment.pieces}
+    paired: set[str] = set()
+    for pair in garment.pairs:
+        claim(pair.id, "a pair")
+        if pair.a == pair.b:
+            say(f"{pair.id} pairs {pair.a} with itself")
+        for piece_id in {pair.a, pair.b}:
+            if piece_id not in pieces:
+                say(f"{pair.id} uses missing piece {piece_id}")
+            if piece_id in paired:
+                say(f"{piece_id} is in more than one pair")
+            paired.add(piece_id)
+        if pair.shape and pair.a in pieces and pair.b in pieces:
+            a, b = _piece_ids(pieces[pair.a]), _piece_ids(pieces[pair.b])
+            if set(pair.match) != a or set(pair.match.values()) != b or len(a) != len(b):
+                say(f"{pair.id} does not match every part of {pair.a} to one of {pair.b}")
+
+    if problems:
+        raise DocumentError(problems)
+
+
+def _piece_ids(piece: Piece) -> set[str]:
+    return (
+        set(piece.points)
+        | {e.id for e in piece_edges(piece)}
+        | {line.id for line in piece.lines}
+        | {n.id for n in piece.notches}
+    )
+
+
+def _check_path(edges, closed, what, say):
+    if len(edges) < (2 if closed else 1):
+        say(f"{what} has too few edges")
+        return
+    for edge, following in zip(edges, edges[1:] + edges[:1] if closed else edges[1:]):
+        if edge.end != following.start:
+            say(f"{what} is not connected between {edge.id} and {following.id}")
+    starts = [e.start for e in edges]
+    visited = starts if closed else starts + [edges[-1].end]
+    if len(set(visited)) != len(visited):
+        say(f"{what} visits a point twice")
+
+
+def _check_fold(fold, what, say):
+    if not 0 <= fold.angle <= math.pi:
+        say(f"{what} fold angle must be from 0 to pi")
+
+
+def _check_rotation(rotation, what, say):
+    if abs(math.hypot(*rotation) - 1) > 1e-4:
+        say(f"{what} rotation must be a unit quaternion")
+
+
+def _check_numbers(value, where, say):
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            say(f"{where} is not a finite number")
+    elif is_dataclass(value):
+        for f in fields(value):
+            _check_numbers(getattr(value, f.name), f"{where}.{f.name}", say)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_numbers(item, f"{where}[{key}]", say)
+    elif isinstance(value, (list, tuple)):
+        for i, item in enumerate(value):
+            _check_numbers(item, f"{where}[{i}]", say)
+
+
+# --- JSON ---------------------------------------------------------------------
+
+
+def dumps(garment: Garment) -> str:
+    """Validate and serialize. Equal garments always give identical text."""
+    validate(garment)
+    # Parsing our own output checks types and turns 0 and -0.0 into 0.0.
+    garment = _parse(Garment, json.loads(json.dumps(asdict(garment))), "garment")
+    data = {"schema_version": SCHEMA_VERSION, "garment": asdict(garment)}
+    return json.dumps(data, sort_keys=True, indent=1, ensure_ascii=False, allow_nan=False)
+
+
+def loads(text: str) -> Garment:
+    """Parse and validate. Raise DocumentError if the text is not a garment."""
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        raise DocumentError(f"not valid JSON: {error}") from error
+    if not isinstance(data, dict) or "schema_version" not in data:
+        raise DocumentError("not a DesignBlender garment")
+    version = data["schema_version"]
+    if version != SCHEMA_VERSION:
+        raise DocumentError(f"schema version {version} is not supported; expected {SCHEMA_VERSION}")
+    garment = _parse(Garment, data.get("garment"), "garment")
+    validate(garment)
+    return garment
+
+
+def _parse(kind, value, where):
+    """Build `kind` from JSON data, rejecting wrong types and unknown fields."""
+    origin, args = typing.get_origin(kind), typing.get_args(kind)
+    if origin in (typing.Union, types.UnionType):  # only Optional is used
+        if value is None:
+            return None
+        return _parse(next(a for a in args if a is not type(None)), value, where)
+    if origin is Literal:
+        if value in args:
+            return value
+        raise DocumentError(f"{where} must be one of {', '.join(args)}")
+    if is_dataclass(kind):
+        if not isinstance(value, dict):
+            raise DocumentError(f"{where} must be an object")
+        hints = typing.get_type_hints(kind)
+        wrong = sorted(set(value) ^ set(hints))
+        if wrong:
+            raise DocumentError(f"{where} has missing or unknown fields: {', '.join(wrong)}")
+        return kind(**{k: _parse(t, value[k], f"{where}.{k}") for k, t in hints.items()})
+    if origin is list and isinstance(value, list):
+        return [_parse(args[0], v, f"{where}[{i}]") for i, v in enumerate(value)]
+    if origin is tuple and isinstance(value, list) and len(value) == len(args):
+        return tuple(_parse(t, v, f"{where}[{i}]") for i, (t, v) in enumerate(zip(args, value)))
+    if origin is dict and isinstance(value, dict):
+        return {k: _parse(args[1], v, f"{where}[{k}]") for k, v in value.items()}
+    if kind is float and type(value) in (int, float):
+        return float(value) + 0.0  # -0.0 becomes 0.0
+    if kind in (str, int, bool) and type(value) is kind:
+        return value
+    raise DocumentError(f"{where} has the wrong type")
