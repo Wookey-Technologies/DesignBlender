@@ -94,6 +94,14 @@ def seam_color(seam):
     return (*colorsys.hsv_to_rgb(number * 0.618034 % 1.0, 0.65, 1.0), 1.0)
 
 
+def notch_tick(curve, fraction):
+    """Tick polyline, point on curve, and label offset for a notch on a table-space curve."""
+    t = float(curves.fraction_to_t(curve, fraction))
+    where, (x, y) = curves.evaluate(curve, t), curves.tangent(curve, t)
+    normal = np.array([-y, x])
+    return np.array([where - normal * 0.005, where + normal * 0.005]), where, normal * 0.012
+
+
 def build(garment, selection, hover, format_length=None):
     """Work out everything to draw for a garment. Does not use the GPU.
 
@@ -113,6 +121,22 @@ def build(garment, selection, hover, format_length=None):
     if hover is not None and hover.kind == "edge" and hover.id in owners:
         piece, edge = owners[hover.id]
         drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _HOVER))
+    elif hover is not None and hover.kind == "notch_place" and hover.id in owners:
+        piece, edge = owners[hover.id]
+        curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+        tick, where, offset = notch_tick(curve, hover.fraction)
+        drawing.lines.append((tick, 3.0, _HOVER))
+        if format_length is not None:
+            distance = min(hover.fraction, 1.0 - hover.fraction) * curves.length(curve)
+            drawing.labels.append((where + offset, format_length(distance)))
+    elif hover is not None and hover.kind == "notch" and format_length is not None:
+        notch = next((n for p in garment.pieces for n in p.notches if n.id == hover.id), None)
+        if notch is not None and notch.edge in owners:
+            piece, edge = owners[notch.edge]
+            curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+            _, where, offset = notch_tick(curve, notch.position)
+            distance = min(notch.position, 1.0 - notch.position) * curves.length(curve)
+            drawing.labels.append((where + offset, format_length(distance)))
     elif hover is not None and hover.kind.endswith("_handle"):
         drawing.points.append((np.array([hover.position]), 9.0, _HOVER))
     if format_length is not None:
@@ -138,8 +162,10 @@ def _build_piece(drawing, piece, selection, hover):
     color = _SELECTED if chosen else _HOVER if hovered else _OUTLINE
     drawing.lines.append((outline, 2.5 if chosen else 1.5, color))
     for line in piece.lines:
-        line_color = _SELECTED if line.id in selection else _LINE
-        drawing.lines.append((picking.path_polyline(piece, line.edges), 1.5, line_color))
+        line_chosen = line.id in selection
+        line_hovered = hover is not None and hover.kind == "line" and hover.id == line.id
+        line_color = _SELECTED if line_chosen else _HOVER if line_hovered else _LINE
+        drawing.lines.append((picking.path_polyline(piece, line.edges), 2.5 if line_chosen or line_hovered else 1.5, line_color))
 
     low, high = picking.piece_bounds(piece)
     middle = (low + high) / 2.0
@@ -157,10 +183,11 @@ def _build_piece(drawing, piece, selection, hover):
             drawing.points.append((curve[1:3], 6.0, _SELECTED))
     for notch in piece.notches:
         curve = editing.to_table(piece, editing.edge_curve(piece, edges[notch.edge]))
-        t = float(curves.fraction_to_t(curve, notch.position))
-        where, (x, y) = curves.evaluate(curve, t), curves.tangent(curve, t)
-        tick = np.array([where - (-y * 0.005, x * 0.005), where + (-y * 0.005, x * 0.005)])
-        drawing.lines.append((tick, 2.0, _SELECTED if notch.id in selection else _NOTCH))
+        tick, _, _ = notch_tick(curve, notch.position)
+        notch_chosen = notch.id in selection
+        notch_hovered = hover is not None and hover.kind == "notch" and hover.id == notch.id
+        notch_color = _SELECTED if notch_chosen else _HOVER if notch_hovered else _NOTCH
+        drawing.lines.append((tick, 3.0 if notch_chosen or notch_hovered else 2.0, notch_color))
 
     ids = list(piece.points)
     places = editing.to_table(piece, [piece.points[i] for i in ids])
