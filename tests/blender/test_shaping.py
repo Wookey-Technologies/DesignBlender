@@ -5,8 +5,10 @@ import unittest
 
 import numpy as np
 
+from designblender import solver
+from designblender.solver import sansar_clothfit
 from designblender.blender.delaunay import cdt
-from designblender.core import document as doc, editing, meshing, shaping
+from designblender.core import document as doc, editing, lines, meshing, shaping
 from samples import add_rectangle, pair_up, two_panels
 from small_details import pattern
 
@@ -138,6 +140,59 @@ class ShapingMeshingTest(unittest.TestCase):
         shaping.add_dart(g, piece.outline[0].id, 0.5, 0.03, 0.10)
         shaping.add_diamond_dart(g, piece.id, (0.08, 0.18), 0.025, 0.09)
         self.check_mesh(g)
+
+    def test_offsets_mesh_at_particle_distance_with_curved_attachment_and_hole(self):
+        for cw in (False, True):
+            g = doc.new_garment("Offset mesh")
+            g.particle_distance = .02
+            p = add_rectangle(g, "Front", .5, .6)
+            editing.set_curved(g, p.outline[2].id, True)
+            editing.set_handles(g, p.outline[2].id, (-.15, .08), (.15, .08))
+            if cw:
+                p.outline = [shaping._reverse_edge(e, e.id) for e in reversed(p.outline)]
+            bottom = next(e for e in p.outline if p.points[e.start][1] == p.points[e.end][1] == 0)
+            top = next(e for e in p.outline if e.start_handle is not None)
+            lid = lines.add_line(g, p.id, [(bottom.id, .5), (top.id, .5)])
+            shaping.offset_line(g, lid, .04)
+            self.check_mesh(g)
+        g = doc.new_garment("Hem and hole")
+        p = add_rectangle(g, "Front", .5, .6)
+        shaping.offset_line(g, p.id, .03)
+        hole = lines.add_rectangle(g, p.id, (.2, .25), (.3, .35))
+        lines.set_hole(g, [hole], True)
+        shaping.offset_line(g, hole, .02)
+        self.check_mesh(g)
+
+    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+    def test_new_dart_sews_and_simulates_into_nonflat_cloth(self):
+        g = doc.new_garment("Sewn dart")
+        g.particle_distance = .015
+        p = add_rectangle(g, "Front", .18, .2)
+        seam = shaping.add_dart(g, p.outline[0].id, .5, .035, .10)
+        mesh = self.check_mesh(g)
+        start = np.column_stack([mesh.rest, np.zeros(len(mesh.rest))])
+        # A tiny initial imperfection lets the unpressed cloth choose a buckling side.
+        start[:, 2] = 1e-5 * np.sin(mesh.rest[:, 0] * 30) * np.sin(mesh.rest[:, 1] * 20)
+        data, warnings = solver.cloth_input(g, mesh, start)
+        self.assertEqual(warnings, [])
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(1800):
+                sim.step(1 / 120)
+            end = sim.positions()
+            self.assertTrue(sim.sewn())
+        finally:
+            sim.close()
+        self.assertTrue(np.isfinite(end).all())
+        chain = next(c for c in mesh.chains if c.seam == seam)
+        gap = np.linalg.norm(end[chain.a] - end[chain.b], axis=1).max()
+        # Distance from the best-fit plane excludes a rigid tilt of flat cloth.
+        centered = end - end.mean(axis=0)
+        normal = np.linalg.svd(centered, full_matrices=False)[2][-1]
+        thickness = np.ptp(centered @ normal)
+        print(f"dart seam gap {gap * 1000:.4f} mm, nonflat span {thickness * 1000:.3f} mm ", end="")
+        self.assertLess(gap, .001)
+        self.assertGreater(thickness, .003)
 
 
 if __name__ == "__main__":

@@ -266,3 +266,77 @@ def bounds(curve):
         turns = np.concatenate([_roots_in_unit_interval(slope[:, k]) for k in (0, 1)])
         points = np.concatenate([points, evaluate(c, turns)])
     return points.min(axis=0), points.max(axis=0)
+
+
+def offset_samples(curve, distance, winding=1, samples=65):
+    """Sample `(ts, points, tangents)` of the true offset of one edge."""
+    if is_line(curve):
+        tang = tangent(curve, 0.0)
+        normal = np.array([winding * tang[1], -winding * tang[0]])
+        return np.array([0.0, 1.0]), curve + distance * normal, np.array([tang, tang])
+    ts = np.linspace(0.0, 1.0, samples)
+    pts = evaluate(curve, ts)
+    ders = derivative(curve, ts)
+    norms = np.hypot(ders[:, 0], ders[:, 1])
+    tang = np.zeros_like(ders)
+    ok = norms > 1e-12
+    tang[ok] = ders[ok] / norms[ok, None]
+    for i in np.where(~ok)[0]:
+        tang[i] = tangent(curve, float(ts[i]))
+    normals = np.column_stack([winding * tang[:, 1], -winding * tang[:, 0]])
+    return ts, pts + distance * normals, tang
+
+
+def fit_cubic(p0, p3, interior, orig_ts=None):
+    """Fit one cubic Bezier with endpoints `p0, p3` to true offset samples `interior`."""
+    chord = p3 - p0
+    chord_len = float(np.hypot(*chord))
+    if chord_len <= 1e-12:
+        raise ValueError("Curve endpoints are too close")
+    unit = chord / chord_len
+    perp = np.abs((interior[:, 0] - p0[0]) * unit[1] - (interior[:, 1] - p0[1]) * unit[0])
+    if float(perp.max()) <= 1e-10:
+        return line_to_cubic([p0, p3])
+
+    d_start = float(np.hypot(*(interior[0] - p0)))
+    d_end = float(np.hypot(*(p3 - interior[-1])))
+    segs = np.hypot(*np.diff(interior, axis=0).T) if len(interior) > 1 else np.empty(0)
+    cum = np.concatenate([[0.0], np.cumsum(segs)]) + d_start
+    total = cum[-1] + d_end
+    if total <= 1e-12:
+        return line_to_cubic([p0, p3])
+
+    u_chord = np.clip(cum / total, 0.0, 1.0)
+    starts = [u_chord]
+    if orig_ts is not None and len(orig_ts) == len(interior) and orig_ts[-1] > orig_ts[0]:
+        u0, u1 = d_start / total, (total - d_end) / total
+        frac = (orig_ts - orig_ts[0]) / (orig_ts[-1] - orig_ts[0])
+        starts.append(np.clip(u0 + frac * (u1 - u0), 0.0, 1.0))
+
+    best_err, best_curve = float("inf"), None
+    for u_init in starts:
+        u = u_init.copy()
+        for _ in range(15):
+            s = 1.0 - u
+            b1 = 3.0 * s * s * u
+            b2 = 3.0 * s * u * u
+            rhs = interior - np.outer(s**3, p0) - np.outer(u**3, p3)
+            q12, _, _, _ = np.linalg.lstsq(np.column_stack([b1, b2]), rhs, rcond=None)
+            candidate = np.array([p0, q12[0], q12[1], p3])
+            for _ in range(2):
+                pts = evaluate(candidate, u)
+                d1 = derivative(candidate, u)
+                diff = pts - interior
+                d2 = 6.0 * (
+                    (1.0 - u)[:, None] * (candidate[2] - 2.0 * candidate[1] + candidate[0])
+                    + u[:, None] * (candidate[3] - 2.0 * candidate[2] + candidate[1])
+                )
+                num = (diff * d1).sum(axis=1)
+                den = (d1 * d1).sum(axis=1) + (diff * d2).sum(axis=1)
+                den = np.where(den > 1e-16, den, (d1 * d1).sum(axis=1))
+                step = np.divide(num, den, out=np.zeros_like(num), where=den > 1e-20)
+                u = np.clip(u - step, 0.0, 1.0)
+            err = float(np.hypot(*(evaluate(candidate, u) - interior).T).max())
+            if err < best_err:
+                best_err, best_curve = err, candidate
+    return best_curve

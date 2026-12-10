@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import curves, document as doc, editing, placement, sewing, shaping
+from designblender.core import curves, document as doc, editing, placement, sewing, shaping, lines
 from designblender.core.editing import EditError
 from samples import add_rectangle, pair_up, two_panels
 from small_details import pattern
@@ -679,6 +679,160 @@ class OffsetOutlineTest(ShapingTest):
         shaping.offset_outline(g, piece.id, -0.025)
         doc.validate(g)
         self.assertLess(piece_area(piece), area_before)
+
+
+class ShapingRegressionTest(ShapingTest):
+    def test_cut_preserves_notch_and_folded_seam_on_internal_edge(self):
+        g = two_panels()
+        piece, back = g.pieces
+        a, _ = editing.split_edge(g, piece.outline[0].id, .4)
+        b, _ = editing.split_edge(g, piece.outline[3].id, .6)
+        line_id = lines.add_line(g, piece.id, [a, b])
+        line = piece.lines[0]
+        notch_id = lines.add_notch(g, line.edges[0].id, .3)
+        seam = doc.Seam(g.new_id("seam"), [doc.Span(line.edges[0].id, .1, .8)],
+                        [doc.Span(back.outline[1].id)], fold=doc.Fold(.8, "valley"))
+        g.seams.append(seam)
+        before = edge_position(g, line.edges[0].id, .3)
+        shaping.cut(g, line_id)
+        self.assertIn(seam, g.seams)
+        self.assertEqual(seam.fold, doc.Fold(.8, "valley"))
+        notch = next(n for p in g.pieces for n in p.notches if n.id == notch_id)
+        self.assertClose(edge_position(g, notch.edge, notch.position), before)
+        self.assertClose(edge_position(g, seam.a[0].edge, seam.a[0].start), (.2, .06))
+        self.assertClose(edge_position(g, seam.a[0].edge, seam.a[0].end), (.2, .48))
+        doc.validate(g)
+
+    def test_closed_cut_clears_line_fold_and_retains_seam_fold(self):
+        g = doc.new_garment("Folded cut")
+        piece = add_rectangle(g, "Front", .5, .6)
+        lid = lines.add_rectangle(g, piece.id, (.1, .1), (.4, .5))
+        lines.set_fold(g, [lid], 1.2, "valley")
+        shaping.cut(g, lid)
+        self.assertEqual(piece.lines[0].fold, doc.Fold())
+        self.assertEqual(g.seams[-1].fold, doc.Fold(1.2, "valley"))
+        doc.validate(g)
+
+    def test_open_cut_moves_line_fold_to_new_seam(self):
+        g = doc.new_garment("Cut crease")
+        p = add_rectangle(g, "Front", .5, .6)
+        lid = lines.add_line(g, p.id, [(p.outline[0].id, .4), (p.outline[2].id, .6)])
+        lines.set_fold(g, [lid], .9, "mountain")
+        shaping.cut(g, lid)
+        self.assertEqual(g.seams[-1].fold, doc.Fold(.9, "mountain"))
+
+    def test_dart_drops_paired_notches_even_when_their_positions_differ(self):
+        for side in (0, 1):
+            g = mirrored_panels()
+            p = g.pieces[side]
+            notch = lines.add_notch(g, p.outline[0].id, .5)
+            pair, other = editing.linked_partner(g, p)
+            other.notches[0].position = .2
+            shaping.add_dart(g, p.outline[0].id, .5, .04, .1)
+            self.assertFalse(p.notches)
+            self.assertFalse(other.notches)
+            self.assertAllPairsMirrored(g)
+            doc.validate(g)
+
+    def test_particle_distance_refusal_is_atomic(self):
+        # A mark inside a bowed edge lies outside its coarse meshing chord.
+        g = doc.new_garment("Coarse boundary")
+        piece = add_rectangle(g, "Front", .5, .6)
+        editing.set_curved(g, piece.outline[1].id, True)
+        editing.set_handles(g, piece.outline[1].id, (.1, .2), (.1, -.2))
+        mark = add_internal_line(g, piece, [(.52, .2), (.52, .4)])
+        piece.particle_distance = 1.0
+        before = doc.dumps(g)
+        with self.assertRaisesRegex(EditError, "particle distance"):
+            shaping.offset_outline(g, piece.id, .001)
+        self.assertEqual(doc.dumps(g), before)
+        piece.particle_distance = .01
+        shaping.offset_outline(g, piece.id, .001)
+        self.assertEqual(piece.lines[0].id, mark.id)
+
+    def test_offset_refuses_lines_crossing_after_attached_point_moves(self):
+        g = doc.new_garment("Crossing marks")
+        piece = add_rectangle(g, "Front", .5, .6)
+        # Moving the bottom-left corner down and left sweeps its mark across another.
+        lines.add_line(g, piece.id, [piece.outline[0].start, (.3, .15)])
+        lines.add_line(g, piece.id, [(.09, .03), (.2, .03)])
+        before = doc.dumps(g)
+        with self.assertRaisesRegex(EditError, "another internal line"):
+            shaping.offset_outline(g, piece.id, .1)
+        self.assertEqual(doc.dumps(g), before)
+
+
+class OffsetLineTest(ShapingTest):
+    def test_open_both_sides_and_linked_partner_from_either_piece(self):
+        for side in (0, 1):
+            for distance in (-.025, .025):
+                g = mirrored_panels()
+                piece = g.pieces[side]
+                sign = 1 if side == 0 else -1
+                line, _ = add_linked_line(g, piece, [(sign * .1, .2), (sign * .4, .2)])
+                result = shaping.offset_line(g, line.id, distance)
+                new = next(l for l in piece.lines if l.id == result)
+                self.assertClose(piece.points[new.edges[0].start], (sign * .1, .2 + sign * distance))
+                self.assertAllPairsMirrored(g)
+                doc.validate(g)
+
+    def test_closed_grow_shrink_and_outline_hem_both_windings(self):
+        for cw in (False, True):
+            g = doc.new_garment("Offsets")
+            p = add_rectangle(g, "Front", .5, .6)
+            if cw:
+                reverse_outline(p)
+            lid = lines.add_rectangle(g, p.id, (.15, .15), (.35, .45))
+            if cw:
+                line = p.lines[0]
+                line.edges = [shaping._reverse_edge(e, e.id) for e in reversed(line.edges)]
+            for d in (.02, -.02):
+                new_id = shaping.offset_line(g, lid, d)
+                new = next(l for l in p.lines if l.id == new_id)
+                self.assertAlmostEqual(abs(shaping._path_signed_area(p, new.edges)), (.2 + 2*d) * (.3 + 2*d))
+            hem = shaping.offset_line(g, p.outline[0].id, .03)
+            new = next(l for l in p.lines if l.id == hem)
+            self.assertAlmostEqual(abs(shaping._path_signed_area(p, new.edges)), .44 * .54)
+            doc.validate(g)
+
+    def test_attached_open_offset_meets_curved_outline_in_local_frame(self):
+        for cw in (False, True):
+            g = doc.new_garment("Attached")
+            p = add_rectangle(g, "Front", .5, .6)
+            editing.set_curved(g, p.outline[2].id, True)
+            editing.set_handles(g, p.outline[2].id, (-.15, .08), (.15, .08))
+            if cw:
+                reverse_outline(p)
+            p.layout = doc.Layout((.8, -.4), .7)
+            bottom = next(e for e in p.outline if abs(p.points[e.start][1]) < 1e-8 and abs(p.points[e.end][1]) < 1e-8)
+            top = next(e for e in p.outline if e.start_handle is not None)
+            a, _ = editing.split_edge(g, bottom.id, .5)
+            b, _ = editing.split_edge(g, top.id, .5)
+            lid = lines.add_line(g, p.id, [a, b])
+            new_id = shaping.offset_line(g, lid, .04)
+            new = next(l for l in p.lines if l.id == new_id)
+            self.assertIn(new.edges[0].start, {e.start for e in p.outline})
+            self.assertIn(new.edges[-1].end, {e.start for e in p.outline})
+            self.assertAlmostEqual(abs(p.points[new.edges[0].start][0] - .25), .04)
+            doc.validate(g)
+
+    def test_curved_line_offset_and_refusals_leave_no_ids_or_splits(self):
+        g = doc.new_garment("Curved offset")
+        p = add_rectangle(g, "Front", .5, .6)
+        lid = lines.add_line(g, p.id, [(.1, .2), (.4, .2)])
+        editing.set_curved(g, p.lines[0].edges[0].id, True)
+        editing.set_handles(g, p.lines[0].edges[0].id, (.1, .05), (-.1, .05))
+        new_id = shaping.offset_line(g, lid, .03)
+        new = next(l for l in p.lines if l.id == new_id)
+        self.assertIsNotNone(new.edges[0].start_handle)
+        source = editing.edge_curve(p, p.lines[0].edges[0])
+        for point in curves.sample(editing.edge_curve(p, new.edges[0]), 20)[2:-2]:
+            self.assertAlmostEqual(curves.nearest(source, point)[2], .03, delta=.001)
+        for source, d in ((lid, 0), (lid, float("nan")), (lid, .8), (p.id, .3), ("line-9999", .02)):
+            before = doc.dumps(g)
+            with self.assertRaises(EditError):
+                shaping.offset_line(g, source, d)
+            self.assertEqual(doc.dumps(g), before)
 
 
 if __name__ == "__main__":
