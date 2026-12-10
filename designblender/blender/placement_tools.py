@@ -7,53 +7,31 @@ import math
 import bpy
 import gpu
 import numpy as np
+from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup, SpaceView3D, WorkSpaceTool
 from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from gpu_extras.batch import batch_for_shader
-from mathutils import Matrix
 
 from ..core import body_guides, meshing, placement
+from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
+from ..core.placement import guide_frame
 from . import body, shape_object, state, store
+from .pattern_tool import MouseTool
 
-_DRAG_PIXELS = 4
 _GUIDE_SEGMENTS = 32
 _GUIDE_COLOR = (0.4, 0.75, 0.9, 0.5)
 _GUIDE_ACTIVE_COLOR = (1.0, 0.65, 0.15, 0.95)
-_NAVIGATION = {
-    "MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELLEFTMOUSE", "WHEELRIGHTMOUSE",
-    "TRACKPADPAN", "TRACKPADZOOM", "MOUSEROTATE", "MOUSESMARTZOOM", "NDOF_MOTION",
-}
 
 _guide_items_cache = []
 _piece_items_cache = []
 _wire_cache = None  # (revision, {guide_id: batch})
 _draw_handler = None
+_field_edit = None
 
 
 # --- Geometry and document helpers --------------------------------------------
-
-
-def _matrix_to_quat(rot):
-    """Convert a 3x3 right-handed rotation matrix to a unit (w, x, y, z) tuple."""
-    q = Matrix(np.asarray(rot, dtype=float).tolist()).to_quaternion().normalized()
-    return (float(q.w), float(q.x), float(q.y), float(q.z))
-
-
-def guide_frame(guide, around, height):
-    """World (origin, tangent_x, tangent_y, outward_normal) on `guide` at (around, height)."""
-    slope = (guide.end_radius - guide.start_radius) / guide.length
-    radius = guide.start_radius + slope * height
-    inv_sec = 1.0 / math.hypot(1.0, slope)
-    sin_b = slope * inv_sec
-    cos_a, sin_a = math.cos(around), math.sin(around)
-    t_x = np.array([-sin_a, cos_a, 0.0])
-    t_y = np.array([sin_b * cos_a, sin_b * sin_a, inv_sec])
-    normal = np.array([inv_sec * cos_a, inv_sec * sin_a, -sin_b])
-    rot = placement.rotation_matrix(guide.rotation)
-    local_origin = np.array([radius * cos_a, radius * sin_a, height])
-    return rot @ local_origin + guide.location, rot @ t_x, rot @ t_y, rot @ normal
 
 
 def distance_out(guide, place):
@@ -84,24 +62,17 @@ def fit_guides(garment, fitted):
     kept = []
     for name, location, rotation, length, start_radius, end_radius in fitted:
         guide = existing.get(name)
-        if guide is not None:
-            guide.location = tuple(float(v) for v in location)
-            guide.rotation = tuple(float(v) for v in rotation)
-            guide.length = float(length)
-            guide.start_radius = float(start_radius)
-            guide.end_radius = float(end_radius)
+        candidate = Guide(
+            guide.id if guide else garment.new_id("guide"), name,
+            tuple(float(v) for v in location), tuple(float(v) for v in rotation),
+            float(length), float(start_radius), float(end_radius))
+        if guide is not None and all(
+                np.allclose(getattr(guide, field), getattr(candidate, field), rtol=1e-7, atol=1e-8)
+                for field in ("location", "rotation", "length", "start_radius", "end_radius")):
+            candidate = guide
+        elif guide is not None:
             updated_ids.add(guide.id)
-            kept.append(guide)
-        else:
-            kept.append(Guide(
-                id=garment.new_id("guide"),
-                name=name,
-                location=tuple(float(v) for v in location),
-                rotation=tuple(float(v) for v in rotation),
-                length=float(length),
-                start_radius=float(start_radius),
-                end_radius=float(end_radius),
-            ))
+        kept.append(candidate)
     for old in garment.guides:
         if old.name not in fitted_names and old.id in used:
             kept.append(old)
@@ -115,7 +86,10 @@ def fit_guides(garment, fitted):
 def guide_placement(guide, side, facing_y):
     """Build a Placement on `guide` at its front or back, outward, upright and centered."""
     target_y = float(facing_y if side == "FRONT" else -facing_y)
-    target_dir = np.array([0.0, target_y, 0.0])
+    return _placement_toward(guide, np.array([0.0, target_y, 0.0]))
+
+
+def _placement_toward(guide, target_dir):
     rot = placement.rotation_matrix(guide.rotation)
     local_dir = rot.T @ target_dir
     if math.hypot(float(local_dir[0]), float(local_dir[1])) > 1e-9:
@@ -145,7 +119,7 @@ def mirror_plane(body_obj):
         return np.zeros(3), np.array([1.0, 0.0, 0.0])
     mat = np.array(body_obj.matrix_world, dtype=float)
     origin = mat[:3, 3]
-    normal = mat[:3, 0]
+    normal = np.array(body_obj.matrix_world.inverted_safe().transposed(), dtype=float)[:3, 0]
     norm = float(np.linalg.norm(normal))
     normal = normal / norm if norm > 1e-9 else np.array([1.0, 0.0, 0.0])
     return origin, normal
@@ -205,7 +179,7 @@ def mirror_placement(garment, piece, plane_origin, plane_normal):
         partner.placement = Placement(
             guide=None,
             location=tuple(float(v) for v in loc_b),
-            rotation=_matrix_to_quat(rot_b),
+            rotation=matrix_to_quat(rot_b),
         )
         return partner.id
 
@@ -226,7 +200,7 @@ def mirror_placement(garment, piece, plane_origin, plane_normal):
         tilt=-place.tilt,
         wrap=place.wrap,
         location=tuple(float(v) for v in loc_b),
-        rotation=_matrix_to_quat(mirror_dir @ rot_p @ mirror_dir),
+        rotation=matrix_to_quat(mirror_dir @ rot_p @ mirror_dir),
     )
     return partner.id
 
@@ -304,24 +278,6 @@ def guide_wireframe(guide, segments=_GUIDE_SEGMENTS):
     return (local @ rot.T + guide.location).astype(np.float32)
 
 
-def _barycentric(point, v0, v1, v2):
-    """Barycentric weights of `point` on triangle (v0, v1, v2)."""
-    e0 = v1 - v0
-    e1 = v2 - v0
-    ep = point - v0
-    d00 = e0.dot(e0)
-    d01 = e0.dot(e1)
-    d11 = e1.dot(e1)
-    d20 = ep.dot(e0)
-    d21 = ep.dot(e1)
-    denom = d00 * d11 - d01 * d01
-    if abs(denom) < 1e-18:
-        return (1.0, 0.0, 0.0)
-    v = (d11 * d20 - d01 * d21) / denom
-    w = (d00 * d21 - d01 * d20) / denom
-    return (1.0 - v - w, v, w)
-
-
 # --- Context and selection helpers --------------------------------------------
 
 
@@ -369,34 +325,33 @@ def _report_error(message):
         pass
 
 
-def _sync_and_save(context, root, garment, reset=(), in_place=False):
+def _sync_and_save(context, root, garment, reset=()):
     """Rebuild affected pieces in 3D, then save the document."""
-    reset_set = set(reset)
-    obj = shape_object.find(root)
-    if in_place and obj is not None and reset_set and reset_set <= shape_object.piece_ids(root):
-        shape = shape_object.read(obj)
-        positions = shape.positions.copy()
-        for pid in reset_set:
-            idx = shape.pieces.index(pid)
-            own = shape.vertex_piece == idx
-            positions[own] = placement.positions(garment, garment.piece(pid), shape.rest[own])
-        store.save(root, garment)
-        shape_object.move(obj, positions)
-        state.garment(context)
-        state.redraw(context)
-        return
-    mesh, positions, _ = shape_object.starting_shape(root, garment, reset=reset)
+    shape_object.sync(root, garment, reset)
     store.save(root, garment)
-    if mesh.pieces:
-        shape_object.show(root, mesh, positions)
-    else:
-        shape_object.clear(root)
     state.garment(context)
     state.redraw(context)
 
 
-def _edit_single_placement(context, mutate, in_place=True):
+def _field_stamp(root):
+    obj = shape_object.find(root)
+    shape = shape_object.read(obj) if obj else None
+    return (root.session_uid, root[store.PROPERTY],
+            (obj.session_uid, obj.data.session_uid, tuple(shape.pieces),
+             len(obj.data.edges), tuple(len(p.vertices) for p in obj.data.polygons),
+             *(a.tobytes() for a in (shape.vertex_piece, shape.rest, shape.triangles, shape.positions)))
+            if obj else None)
+
+
+@persistent
+def _forget_field_edit(*_):
+    global _field_edit
+    _field_edit = None
+
+
+def _edit_single_placement(context, mutate, field, value):
     """Apply `mutate(garment, piece)` to the one targeted piece and refresh 3D."""
+    global _field_edit
     root = state.root(context)
     if root is None:
         return
@@ -408,14 +363,42 @@ def _edit_single_placement(context, mutate, in_place=True):
     if piece.placement is None:
         return
     try:
+        stamp = _field_stamp(root)
+        key = (root.session_uid, piece.id, field)
+        value = value if isinstance(value, str) else float(np.float32(value))
+        if _field_edit is not None and (_field_edit[0] != key or _field_edit[-1] != stamp):
+            _forget_field_edit()
+        if _field_edit is not None and value == _field_edit[1]:
+            _, _, text, shape, _ = _field_edit
+            root[store.PROPERTY] = text
+            obj = shape_object.find(root)
+            if shape is None:
+                shape_object.clear(root)
+            elif obj is not None and np.array_equal(shape_object.read(obj).rest, shape.rest):
+                shape_object.move(obj, shape.positions)
+            else:
+                shape_object.show(root, shape, shape.positions)
+            _forget_field_edit()
+            state.garment(context)
+            state.redraw(context)
+            return
+        current = _get_distance(None) if field == "distance" else getattr(piece.placement, field)
+        current = (current or "NONE") if field == "guide" else float(np.float32(current))
+        if value == current:
+            return
+        if _field_edit is None:
+            obj = shape_object.find(root)
+            _field_edit = (key, current, root[store.PROPERTY], shape_object.read(obj) if obj else None, stamp)
         mutate(garment, piece)
         affected = [piece.id]
         plane_origin, plane_normal = mirror_plane(context.scene.designblender.body)
         partner_id = mirror_placement(garment, piece, plane_origin, plane_normal)
         if partner_id is not None:
             affected.append(partner_id)
-        _sync_and_save(context, root, garment, reset=affected, in_place=in_place)
+        _sync_and_save(context, root, garment, reset=affected)
+        _field_edit = (*_field_edit[:-1], _field_stamp(root))
     except (placement.PlacementError, meshing.MeshError, body.BodyError) as error:
+        _forget_field_edit()
         _report_error(str(error))
 
 
@@ -434,6 +417,15 @@ def _piece_items(self, context):
     else:
         _piece_items_cache[:] = [(p.id, p.name, "", i) for i, p in enumerate(garment.pieces)]
     return _piece_items_cache
+
+
+def _get_piece(self):
+    return next((item[3] for item in _piece_items(self, bpy.context)
+                 if item[0] == self.get("piece_id")), 0)
+
+
+def _set_piece(self, value):
+    self["piece_id"] = next(item[0] for item in _piece_items(self, bpy.context) if item[3] == value)
 
 
 def _guide_items(self, context):
@@ -479,7 +471,7 @@ def _set_guide(self, value):
                 piece.placement = Placement(
                     guide=None,
                     location=tuple(float(v) for v in loc_flat),
-                    rotation=_matrix_to_quat(rot_flat),
+                    rotation=matrix_to_quat(rot_flat),
                 )
             else:
                 piece.placement = Placement(guide=None)
@@ -499,25 +491,12 @@ def _set_guide(self, value):
             target_dir = np.array([0.0, float(_resolve_facing(context)), 0.0])
             dist = 0.0
             wrap = 1.0
-        rot_new = placement.rotation_matrix(new_guide.rotation)
-        local_dir = rot_new.T @ target_dir
-        if math.hypot(float(local_dir[0]), float(local_dir[1])) > 1e-9:
-            around = math.atan2(float(local_dir[1]), float(local_dir[0]))
-        else:
-            around = 0.0
-        height = 0.5 * new_guide.length
-        tilt = math.pi if rot_new[2, 2] < -1e-6 else 0.0
-        piece.placement = Placement(
-            guide=new_guide.id,
-            around=around,
-            height=height,
-            tilt=tilt,
-            wrap=wrap,
-            location=location_at_distance(new_guide, around, height, dist),
-            rotation=(1.0, 0.0, 0.0, 0.0),
-        )
+        piece.placement = _placement_toward(new_guide, target_dir)
+        piece.placement.wrap = wrap
+        piece.placement.location = location_at_distance(
+            new_guide, piece.placement.around, piece.placement.height, dist)
 
-    _edit_single_placement(context, mutate)
+    _edit_single_placement(context, mutate, "guide", chosen)
 
 
 def _get_around(self):
@@ -535,7 +514,7 @@ def _set_around(self, value):
         piece.placement.location = location_at_distance(
             guide, piece.placement.around, piece.placement.height, dist)
 
-    _edit_single_placement(bpy.context, mutate)
+    _edit_single_placement(bpy.context, mutate, "around", value)
 
 
 def _get_height(self):
@@ -553,7 +532,7 @@ def _set_height(self, value):
         piece.placement.location = location_at_distance(
             guide, piece.placement.around, piece.placement.height, dist)
 
-    _edit_single_placement(bpy.context, mutate)
+    _edit_single_placement(bpy.context, mutate, "height", value)
 
 
 def _get_tilt(self):
@@ -565,7 +544,7 @@ def _set_tilt(self, value):
     def mutate(garment, piece):
         piece.placement.tilt = float(value)
 
-    _edit_single_placement(bpy.context, mutate)
+    _edit_single_placement(bpy.context, mutate, "tilt", value)
 
 
 def _get_wrap(self):
@@ -577,7 +556,7 @@ def _set_wrap(self, value):
     def mutate(garment, piece):
         piece.placement.wrap = min(max(float(value), 0.0), 1.0)
 
-    _edit_single_placement(bpy.context, mutate)
+    _edit_single_placement(bpy.context, mutate, "wrap", value)
 
 
 def _get_distance(self):
@@ -596,7 +575,7 @@ def _set_distance(self, value):
         piece.placement.location = location_at_distance(
             guide, piece.placement.around, piece.placement.height, float(value))
 
-    _edit_single_placement(bpy.context, mutate)
+    _edit_single_placement(bpy.context, mutate, "distance", value)
 
 
 class PlacementSettings(PropertyGroup):
@@ -625,6 +604,8 @@ class PlacementSettings(PropertyGroup):
         name="Piece",
         description="Piece to place when nothing is selected in the Pattern Editor",
         items=_piece_items,
+        get=_get_piece,
+        set=_set_piece,
         update=_redraw_update,
     )
     guide: EnumProperty(
@@ -824,11 +805,7 @@ class DESIGNBLENDER_OT_reset_placement(Operator):
             self.report({"ERROR"}, "Selected pieces are not placed in 3D")
             return {"CANCELLED"}
         try:
-            mesh, positions, _ = shape_object.starting_shape(root, garment, reset=reset_ids)
-            if mesh.pieces:
-                shape_object.show(root, mesh, positions)
-            else:
-                shape_object.clear(root)
+            shape_object.sync(root, garment, reset_ids)
             state.redraw(context)
         except (placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
@@ -883,7 +860,7 @@ def _pointer_on_guide(context, event, guide, distance, fallback_height=None):
     return placement.closest_on_guide(guide, point)
 
 
-class DESIGNBLENDER_OT_place_piece_drag(Operator):
+class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
     """Drag a piece to slide it over its guide; hold Shift to turn it"""
 
     bl_idname = "designblender.place_piece_drag"
@@ -903,7 +880,12 @@ class DESIGNBLENDER_OT_place_piece_drag(Operator):
 
     def invoke(self, context, event):
         root = state.root(context)
-        obj = shape_object.find(root)
+        garment = store.load(root)
+        try:
+            obj = shape_object.sync(root, garment)
+        except (placement.PlacementError, meshing.MeshError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         if obj is None:
             return {"CANCELLED"}
 
@@ -913,20 +895,16 @@ class DESIGNBLENDER_OT_place_piece_drag(Operator):
         inv = obj.matrix_world.inverted()
         local_origin = inv @ ray_origin
         local_dir = (inv.to_3x3() @ ray_dir).normalized()
-        hit, location, _, face_index = obj.ray_cast(local_origin, local_dir)
+        hit, _, _, face_index = obj.ray_cast(local_origin, local_dir)
         if not hit:
             return {"CANCELLED"}
 
-        poly = obj.data.polygons[face_index]
-        v0, v1, v2 = (obj.data.vertices[i].co for i in poly.vertices)
-        weights = _barycentric(location, v0, v1, v2)
-        piece_id, _ = shape_object.pattern_point(obj, face_index, weights)
+        piece_id = shape_object.piece_at_face(obj, face_index)
 
         state.selection.clear()
         state.selection.add(piece_id)
         state.redraw(context)
 
-        garment = store.load(root)
         piece = garment.piece(piece_id)
         if piece.placement is None or piece.placement.guide is None:
             self.report({"WARNING"}, f"{piece.name} is not placed on a guide")
@@ -936,8 +914,8 @@ class DESIGNBLENDER_OT_place_piece_drag(Operator):
             self.report({"ERROR"}, f"{piece.name} is placed on missing guide {piece.placement.guide}")
             return {"CANCELLED"}
 
-        self.root_name = root.name
-        self.obj_name = obj.name
+        self.root = root
+        self.obj = obj
         self.piece_id = piece_id
         self.guide = guide
         self.base_garment = garment
@@ -945,7 +923,7 @@ class DESIGNBLENDER_OT_place_piece_drag(Operator):
         self.distance = distance_out(guide, piece.placement)
         self.plane_origin, self.plane_normal = mirror_plane(context.scene.designblender.body)
 
-        self.pressed_at = (event.mouse_x, event.mouse_y)
+        self._pressed_at = (event.mouse_x, event.mouse_y)
         self.dragged = False
         self.turning = event.shift
         self.anchor_around = piece.placement.around
@@ -962,52 +940,43 @@ class DESIGNBLENDER_OT_place_piece_drag(Operator):
         return {"RUNNING_MODAL"}
 
     def _restore(self, context):
-        obj = bpy.data.objects.get(self.obj_name)
-        if obj is not None:
-            shape_object.move(obj, self.orig_shape.positions)
-        state.set_preview(None)
-        context.workspace.status_text_set(None)
-        state.redraw(context)
+        try:
+            shape_object.move(self.obj, self.orig_shape.positions)
+        except ReferenceError:
+            pass
+        self._clean_up(context)
 
     def cancel(self, context):
         self._restore(context)
 
     def modal(self, context, event):
-        if event.type in _NAVIGATION or event.type.startswith("TIMER"):
+        if self.navigating(event):
             return {"PASS_THROUGH"}
         if event.value == "PRESS" and event.type in {"ESC", "RIGHTMOUSE"}:
             self._restore(context)
             return {"CANCELLED"}
         if event.type == "LEFTMOUSE" and event.value == "RELEASE":
-            context.workspace.status_text_set(None)
-            state.set_preview(None)
+            self._clean_up(context)
             if not self.dragged or self.last_garment is None:
                 self._restore(context)
                 return {"CANCELLED"}
-            root = bpy.data.objects.get(self.root_name)
-            if root is None:
-                return {"CANCELLED"}
             try:
                 if self.last_partner is not None and self.last_partner not in self.orig_shape.pieces:
-                    _sync_and_save(context, root, self.last_garment,
+                    _sync_and_save(context, self.root, self.last_garment,
                                    reset=(self.piece_id, self.last_partner))
                 else:
-                    store.save(root, self.last_garment)
-                    obj = bpy.data.objects.get(self.obj_name)
-                    if obj is not None:
-                        shape_object.move(obj, self.last_positions)
+                    store.save(self.root, self.last_garment)
+                    shape_object.move(self.obj, self.last_positions)
                     state.garment(context)
                     state.redraw(context)
-            except (placement.PlacementError, meshing.MeshError) as error:
+            except (placement.PlacementError, meshing.MeshError, ReferenceError) as error:
                 self._restore(context)
                 self.report({"ERROR"}, str(error))
                 return {"CANCELLED"}
             return {"FINISHED"}
 
         if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE", "LEFT_SHIFT", "RIGHT_SHIFT"}:
-            moved = max(abs(event.mouse_x - self.pressed_at[0]), abs(event.mouse_y - self.pressed_at[1]))
-            if moved > _DRAG_PIXELS * context.preferences.system.ui_scale:
-                self.dragged = True
+            self.read_drag(context, event)
             if event.shift != self.turning:
                 self.turning = event.shift
                 if self.last_garment is not None:
@@ -1059,9 +1028,7 @@ class DESIGNBLENDER_OT_place_piece_drag(Operator):
         self.last_positions = positions
         self.last_partner = partner_id
         state.set_preview(garment)
-        obj = bpy.data.objects.get(self.obj_name)
-        if obj is not None:
-            shape_object.move(obj, positions)
+        shape_object.move(self.obj, positions)
         state.redraw(context)
 
 
@@ -1216,6 +1183,7 @@ _CLASSES = (
     DESIGNBLENDER_OT_place_piece_drag,
     DESIGNBLENDER_PT_placement,
 )
+_HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 
 
 def register():
@@ -1225,6 +1193,8 @@ def register():
     bpy.types.Scene.designblender_placement = PointerProperty(type=PlacementSettings)
     bpy.utils.register_tool(PlacePieceTool, separator=True)
     _draw_handler = SpaceView3D.draw_handler_add(_draw_guides, (), "WINDOW", "POST_VIEW")
+    for handlers in _HANDLERS:
+        handlers.append(_forget_field_edit)
 
 
 def unregister():
@@ -1233,6 +1203,9 @@ def unregister():
         SpaceView3D.draw_handler_remove(_draw_handler, "WINDOW")
         _draw_handler = None
     _wire_cache = None
+    _forget_field_edit()
+    for handlers in _HANDLERS:
+        handlers.remove(_forget_field_edit)
     bpy.utils.unregister_tool(PlacePieceTool)
     del bpy.types.Scene.designblender_placement
     for cls in reversed(_CLASSES):

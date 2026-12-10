@@ -21,7 +21,7 @@ class GuideError(ValueError):
 # --- Quaternions and frames ---------------------------------------------------
 
 
-def _matrix_to_quat(rot):
+def matrix_to_quat(rot):
     """Convert a 3x3 right-handed rotation matrix to a unit (w, x, y, z) tuple."""
     r = np.asarray(rot, dtype=float)
     trace = r[0, 0] + r[1, 1] + r[2, 2]
@@ -50,7 +50,7 @@ def _limb_rotation(axis):
     if np.linalg.norm(x_vec) < 1e-6:
         x_vec = np.array([1.0, 0.0, 0.0]) - z_axis[0] * z_axis
     x_axis = x_vec / np.linalg.norm(x_vec)
-    return _matrix_to_quat(np.column_stack([x_axis, np.cross(z_axis, x_axis), z_axis]))
+    return matrix_to_quat(np.column_stack([x_axis, np.cross(z_axis, x_axis), z_axis]))
 
 
 def _plane_basis(normal):

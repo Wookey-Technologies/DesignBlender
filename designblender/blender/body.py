@@ -60,12 +60,13 @@ def facing(positions, triangles):
     tris = np.asarray(triangles, dtype=int)
     if len(verts) == 0 or len(tris) == 0:
         raise BodyError("Body has no geometry to find which way it faces")
-    z_min, z_max = float(verts[:, 2].min()), float(verts[:, 2].max())
+    surface = verts[np.unique(tris)]
+    z_min, z_max = float(surface[:, 2].min()), float(surface[:, 2].max())
     height = z_max - z_min
     if height <= 1e-6:
         raise BodyError("Body is flat; cannot find which way it faces")
 
-    foot_parts = [verts[verts[:, 2] <= z_min + 0.045 * height, 1]]
+    foot_parts = [surface[surface[:, 2] <= z_min + 0.045 * height, 1]]
     for frac in (0.01, 0.02, 0.03, 0.04):
         ys = _slice_y(verts, tris, z_min + frac * height)
         if len(ys):
@@ -79,7 +80,7 @@ def facing(positions, triangles):
         if len(ys):
             ankle_mids.append(0.5 * (float(ys.min()) + float(ys.max())))
     if not ankle_mids:
-        band = verts[(verts[:, 2] >= z_min + 0.06 * height) & (verts[:, 2] <= z_min + 0.14 * height), 1]
+        band = surface[(surface[:, 2] >= z_min + 0.06 * height) & (surface[:, 2] <= z_min + 0.14 * height), 1]
         ankle_y = 0.5 * (float(band.min()) + float(band.max())) if len(band) else 0.5 * (foot_min + foot_max)
     else:
         ankle_y = float(np.median(ankle_mids))

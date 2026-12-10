@@ -41,6 +41,13 @@ def read(obj):
         local.reshape(n, 3) @ world[:3, :3].T + world[:3, 3])
 
 
+def piece_at_face(obj, face):
+    """Piece ID on a polygon, independent of its number of corners."""
+    mesh = obj.data
+    vertex = mesh.polygons[face].vertices[0]
+    return mesh[_MARK][mesh.attributes[_PIECE].data[vertex].value]
+
+
 def pattern_point(obj, triangle, weights):
     """The piece ID and local pattern position of a point on a triangle.
 
@@ -49,9 +56,8 @@ def pattern_point(obj, triangle, weights):
     """
     mesh = obj.data
     vertices = mesh.polygons[triangle].vertices
-    piece = mesh[_MARK][mesh.attributes[_PIECE].data[vertices[0]].value]
     rest = [mesh.attributes[_REST].data[v].vector for v in vertices]
-    return piece, tuple(sum(w * r[k] for w, r in zip(weights, rest)) for k in (0, 1))
+    return piece_at_face(obj, triangle), tuple(sum(w * r[k] for w, r in zip(weights, rest)) for k in (0, 1))
 
 
 def show(root, mesh, positions):
@@ -113,6 +119,23 @@ def clear(root):
         bpy.data.meshes.remove(data)
 
 
+def sync(root, garment, reset=()):
+    """Refresh pattern geometry, preserving existing cloth and hand-edited faces."""
+    mesh, positions, _ = starting_shape(root, garment, reset)
+    obj = find(root)
+    if not mesh.pieces:
+        clear(root)
+        return None
+    if obj is not None:
+        shape = read(obj)
+        if (shape.pieces == mesh.pieces
+                and np.array_equal(shape.vertex_piece, mesh.vertex_piece)
+                and np.array_equal(shape.rest, mesh.rest.astype(np.float32))):
+            move(obj, positions)
+            return obj
+    return show(root, mesh, positions)
+
+
 def starting_shape(root, garment, reset=()):
     """Mesh the garment and find where it starts in 3D.
 
@@ -134,6 +157,11 @@ def starting_shape(root, garment, reset=()):
             [p if p not in reset else None for p in shape.pieces],
             shape.vertex_piece, shape.rest, shape.triangles, shape.positions)
         positions, missing = drape.transfer(kept, mesh)
+        for i, piece in enumerate(mesh.pieces):
+            if piece in known:
+                old, new = shape.vertex_piece == shape.pieces.index(piece), mesh.vertex_piece == i
+                if np.array_equal(shape.rest[old], mesh.rest[new].astype(np.float32)):
+                    positions[new] = shape.positions[old]
     for piece in missing:
         own = mesh.vertex_piece == mesh.pieces.index(piece)
         positions[own] = placement.positions(garment, garment.piece(piece), mesh.rest[own])

@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import bmesh
 import bpy
@@ -9,7 +12,7 @@ from mathutils import Euler, Matrix
 
 import designblender
 from designblender.blender import body, placement_tools, shape_object, state, store
-from designblender.core import document, editing, placement
+from designblender.core import body_guides, document, editing, placement
 from designblender.core.document import Guide, Pair, Placement
 
 
@@ -116,6 +119,188 @@ class PlacementToolsTest(unittest.TestCase):
         state.set_preview(None)
         bpy.context.scene.designblender_placement.facing = "AUTO"
         bpy.context.scene.designblender_placement.show_guides = True
+
+    def placed_scene(self):
+        bpy.context.scene.designblender.body = make_standing_body()
+        root, front, back = make_garment_with_two_rectangles()
+        bpy.ops.designblender.fit_guides()
+        guide = next(g for g in store.load(root).guides if g.name == "Torso")
+        for piece, side in ((front, "FRONT"), (back, "BACK")):
+            state.selection.clear()
+            state.selection.add(piece)
+            bpy.ops.designblender.place_on_guide(guide_id=guide.id, side=side)
+        state.selection.clear()
+        state.selection.add(front)
+        return root, front, back
+
+    def test_numeric_cancel_restores_document_and_deformed_cloth(self):
+        root, _, _ = self.placed_scene()
+        settings = bpy.context.scene.designblender_placement
+        for field in ("around", "height", "tilt", "wrap", "distance", "guide"):
+            with self.subTest(field=field):
+                obj = shape_object.find(root)
+                original = shape_object.read(obj).positions + (0, 0, 0.5)
+                shape_object.move(obj, original)
+                text = root[store.PROPERTY]
+                value = getattr(settings, field)
+                setattr(settings, field, "NONE" if field == "guide" else value - 0.05)
+                self.assertNotEqual(root[store.PROPERTY], text)
+                setattr(settings, field, value)
+                self.assertEqual(root[store.PROPERTY], text)
+                np.testing.assert_array_equal(shape_object.read(obj).positions, original.astype(np.float32))
+
+    def test_unchanged_numeric_value_preserves_cloth(self):
+        root, _, _ = self.placed_scene()
+        obj = shape_object.find(root)
+        shape_object.move(obj, shape_object.read(obj).positions + (0, 0, 0.5))
+        original = shape_object.read(obj).positions
+        text = root[store.PROPERTY]
+        settings = bpy.context.scene.designblender_placement
+        settings.around = settings.around
+        self.assertEqual(root[store.PROPERTY], text)
+        np.testing.assert_array_equal(shape_object.read(obj).positions, original)
+
+    def test_numeric_cancel_memory_does_not_overwrite_other_edits(self):
+        root, _, back = self.placed_scene()
+        settings = bpy.context.scene.designblender_placement
+        for change in ("document", "cloth", "rest", "topology"):
+            with self.subTest(change=change):
+                original = settings.around
+                settings.around += 0.2
+                obj = shape_object.find(root)
+                if change == "document":
+                    g = store.load(root)
+                    g.name = "Edited while using the fields"
+                    store.save(root, g)
+                elif change == "cloth":
+                    shape = shape_object.read(obj)
+                    shape.positions[shape.vertex_piece == shape.pieces.index(back)] += (0, 0, 0.3)
+                    shape_object.move(obj, shape.positions)
+                elif change == "rest":
+                    attribute = obj.data.attributes["designblender_rest"].data
+                    index = next(i for i, p in enumerate(obj.data.attributes["designblender_piece"].data)
+                                 if p.value == 0)
+                    attribute[index].vector.x += 0.001
+                else:
+                    bm = bmesh.new()
+                    bm.from_mesh(obj.data)
+                    edge = next(e for e in bm.edges if len(e.link_faces) == 2)
+                    bmesh.ops.dissolve_edges(bm, edges=[edge], use_verts=False, use_face_split=False)
+                    bm.to_mesh(obj.data)
+                    bm.free()
+                settings.around = original
+                self.assertEqual(store.load(root).name, "Edited while using the fields")
+                if change == "cloth":
+                    actual = shape_object.read(obj)
+                    np.testing.assert_array_equal(
+                        actual.positions[actual.vertex_piece == actual.pieces.index(back)],
+                        shape.positions[shape.vertex_piece == shape.pieces.index(back)].astype(np.float32))
+                self.assertEqual(placement_tools._field_edit[1], float(np.float32(original + 0.2)))
+
+    def test_numeric_cancel_memory_is_cleared_on_file_load(self):
+        self.placed_scene()
+        bpy.context.scene.designblender_placement.around += 0.2
+        self.assertIsNotNone(placement_tools._field_edit)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "placement.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
+            bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        self.assertIsNone(placement_tools._field_edit)
+
+    def test_unchanged_refit_preserves_cloth_including_roundoff(self):
+        root, _, _ = self.placed_scene()
+        obj = shape_object.find(root)
+        shape_object.move(obj, shape_object.read(obj).positions + (0, 0, 0.5))
+        original = shape_object.read(obj).positions
+        text = root[store.PROPERTY]
+        mesh = body.read(bpy.context, bpy.context.scene.designblender.body)
+        fitted = body_guides.fit(mesh.positions, mesh.triangles)
+        rounded = [(n, tuple(np.asarray(loc) + 1e-10), rot, length + 1e-10, r0, r1)
+                   for n, loc, rot, length, r0, r1 in fitted]
+        for values in (fitted, rounded):
+            with self.subTest(roundoff=values is rounded):
+                with patch.object(body_guides, "fit", return_value=values):
+                    self.assertEqual(bpy.ops.designblender.fit_guides(), {"FINISHED"})
+                np.testing.assert_array_equal(shape_object.read(obj).positions, original)
+                self.assertEqual(root[store.PROPERTY], text)
+
+    def test_piece_choice_survives_deleting_another_piece(self):
+        root, first, chosen = make_garment_with_two_rectangles()
+        g = store.load(root)
+        editing.add_rectangle(g, "Third", (0, 0), (0.1, 0.1))
+        store.save(root, g)
+        settings = bpy.context.scene.designblender_placement
+        settings.piece = chosen
+        editing.delete_pieces(g, [first])
+        store.save(root, g)
+        self.assertEqual(settings.piece, chosen)
+        self.assertEqual([p.id for p in placement_tools._target_pieces(bpy.context, g)], [chosen])
+
+    def test_fields_refresh_changed_pattern_and_preserve_other_cloth(self):
+        root, front, back = self.placed_scene()
+        obj = shape_object.find(root)
+        shape_object.move(obj, shape_object.read(obj).positions + (0, 0, 0.5))
+        original = shape_object.read(obj)
+        g = store.load(root)
+        editing.scale_pieces(g, [front], (2, 1), (0, 0))
+        store.save(root, g)
+        bpy.context.scene.designblender_placement.height += 0.1
+        actual = shape_object.read(shape_object.find(root))
+        mesh, expected, _ = shape_object.starting_shape(root, store.load(root), reset=[front])
+        np.testing.assert_allclose(actual.rest, mesh.rest, atol=1e-7)
+        own = actual.vertex_piece == actual.pieces.index(front)
+        np.testing.assert_allclose(actual.positions[own], expected[own], atol=1e-6)
+        np.testing.assert_array_equal(
+            actual.positions[actual.vertex_piece == actual.pieces.index(back)],
+            original.positions[original.vertex_piece == original.pieces.index(back)])
+
+    def test_mirror_plane_with_sheared_body(self):
+        obj = make_standing_body()
+        parent = bpy.data.objects.new("Scaled parent", None)
+        bpy.context.collection.objects.link(parent)
+        obj.parent = parent
+        parent.scale = (2, 1, 1)
+        obj.rotation_euler.z = 0.5
+        obj.location = (0.7, -0.3, 0.2)
+        bpy.context.view_layer.update()
+        origin, normal = placement_tools.mirror_plane(obj)
+        matrix = np.array(obj.matrix_world)
+        local = np.array([(0, 0, 0), (0, 0.3, 0.1), (0, -0.2, 0.7)])
+        on_plane = local @ matrix[:3, :3].T + matrix[:3, 3]
+        np.testing.assert_allclose((on_plane - origin) @ normal, 0, atol=1e-7)
+        root, left, right = make_paired_garment()
+        bpy.context.scene.designblender.body = obj
+        g = store.load(root)
+        g.piece(left).placement = Placement(location=(0.8, 0.2, 1.0))
+        placement_tools.mirror_placement(g, g.piece(left), origin, normal)
+        probe = np.array([(0, 0), (0.1, 0.2), (-0.1, 0.3)])
+        a = placement.positions(g, g.piece(left), probe)
+        b = placement.positions(g, g.piece(right), probe * (-1, 1))
+        expected = a - 2 * ((a - origin) @ normal)[:, None] * normal
+        np.testing.assert_allclose(b, expected, atol=1e-6)
+        bpy.ops.designblender.fit_guides()
+        torso = next(g for g in store.load(root).guides if g.name == "Torso")
+        state.selection.add(left)
+        bpy.ops.designblender.place_on_guide(guide_id=torso.id)
+        bpy.context.scene.designblender_placement.around = 0.5
+        g = store.load(root)
+        a = placement.positions(g, g.piece(left), probe)
+        b = placement.positions(g, g.piece(right), probe * (-1, 1))
+        np.testing.assert_allclose(b, a - 2 * ((a - origin) @ normal)[:, None] * normal, atol=1e-6)
+
+    def test_loose_body_vertex_does_not_reverse_front(self):
+        root, front, _ = self.placed_scene()
+        obj = bpy.context.scene.designblender.body
+        obj.data.vertices.add(1)
+        obj.data.vertices[-1].co = (0, -0.3, 0)
+        bpy.context.view_layer.update()
+        self.assertEqual(bpy.ops.designblender.fit_guides(), {"FINISHED"})
+        guide = next(g for g in store.load(root).guides if g.name == "Torso")
+        self.assertEqual(bpy.ops.designblender.place_on_guide(guide_id=guide.id), {"FINISHED"})
+        g = store.load(root)
+        point = placement.positions(g, g.piece(front), np.array([[0, 0]]))[0]
+        self.assertGreater(point[1], 0)
+        self.assertEqual(bpy.context.scene.designblender_placement.detected_facing, "POS_Y")
 
     def test_starting_shape_reset_keeps_other_pieces(self):
         root, front_id, back_id = make_garment_with_two_rectangles()
@@ -386,7 +571,7 @@ class PlacementToolsTest(unittest.TestCase):
             x_w = ref - np.dot(ref, z_w) * z_w
             x_w /= np.linalg.norm(x_w)
             y_w = np.cross(z_w, x_w)
-            quat = placement_tools._matrix_to_quat(np.column_stack([x_w, y_w, z_w]))
+            quat = body_guides.matrix_to_quat(np.column_stack([x_w, y_w, z_w]))
             loc_w = tuple(float(v) for v in (rot_b @ np.asarray(loc_local, dtype=float) + orig_b))
             guide = Guide(g.new_id("guide"), name, loc_w, quat, length, r0, r1)
             g.guides.append(guide)

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
 
+import bmesh
 import bpy
 import numpy as np
 from bpy_extras.view3d_utils import location_3d_to_region_2d
@@ -159,6 +160,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     yield
     # Live preview updated the 3D mesh before cancelling.
     assert np.abs(_shape().positions - orig_positions).max() > 0.01
+    shape_object.find(state.root(bpy.context)).name = "Renamed during placement"
     yield from ui.key("ESC")
     g_esc = ui.garment()
     assert math.isclose(g_esc.piece(front_id).placement.around, orig_around, abs_tol=1e-6)
@@ -243,3 +245,115 @@ def test_panel_slider_drag_is_one_undo_step(ui):
             assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
             break
     assert found, "Could not locate and drag the Around field in the Placement panel"
+
+    root = state.root(bpy.context)
+    obj = shape_object.find(root)
+    shape_object.move(obj, _shape().positions + (0, 0, 0.5))
+    original = _shape().positions.copy()
+    text = root[store.PROPERTY]
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Deformed cloth")
+    yield
+    ui.at = (x_start, y)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    ui.at = (x_start + 35, y)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.at = (x_start + 70, y)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] != text
+    yield from ui.key("ESC")
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    np.testing.assert_array_equal(_shape().positions, original)
+
+    yield from _drag_pixels(ui, (x_start, y), (x_start + 70, y))
+    committed = state.root(bpy.context)[store.PROPERTY]
+    positions = _shape().positions.copy()
+    assert committed != text
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    assert placement_tools._field_edit is None
+    np.testing.assert_array_equal(_shape().positions, original)
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == committed
+    assert placement_tools._field_edit is None
+    np.testing.assert_array_equal(_shape().positions, positions)
+
+
+def test_placement_deleted_surface_is_removed_before_picking(ui):
+    root, front, _ = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    g = store.load(root)
+    start = _screen_of(ui, placement.positions(g, g.piece(front), np.array([[0, 0]]))[0])
+    editing.delete_pieces(g, [front])
+    store.save(root, g)
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name="designblender.place_piece_tool")
+    yield
+    ui.at = start
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert front not in shape_object.piece_ids(root)
+    assert front not in state.selection
+    assert state._preview is None
+
+
+def test_placement_can_drag_a_hand_edited_quad(ui):
+    root, front, _ = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    bpy.context.scene.designblender_placement.wrap = 0
+    obj = shape_object.find(root)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    # Choose two front-facing triangles near the center of the front piece.
+    edge = min((e for e in bm.edges if len(e.link_faces) == 2
+                and all(v.co.y > 0 for v in e.verts)),
+               key=lambda e: sum(v.co.x ** 2 + (v.co.z - 1.15) ** 2 for v in e.verts))
+    bmesh.ops.dissolve_edges(bm, edges=[edge], use_verts=False, use_face_split=False)
+    bm.to_mesh(obj.data)
+    bm.free()
+    poly = next(p for p in obj.data.polygons if len(p.vertices) == 4)
+    center = sum((obj.data.vertices[v].co for v in poly.vertices), Vector()) / 4
+    start = _screen_of(ui, obj.matrix_world @ center)
+    around = store.load(root).piece(front).placement.around
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name="designblender.place_piece_tool")
+    yield
+    yield from _drag_pixels(ui, start, (start[0] + 50, start[1] + 30))
+    assert abs(store.load(root).piece(front).placement.around - around) > 0.05
+    assert any(len(p.vertices) == 4 for p in obj.data.polygons)
+
+
+def test_placement_drag_refreshes_changed_pattern(ui):
+    root, front, back = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    original = _shape()
+    g = store.load(root)
+    editing.scale_pieces(g, [front], (2, 1), (0, 0))
+    store.save(root, g)
+    start = _screen_of(ui, placement.positions(g, g.piece(front), np.array([[0, 0]]))[0])
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name="designblender.place_piece_tool")
+    yield
+    yield from _drag_pixels(ui, start, (start[0] + 50, start[1] + 30))
+    mesh, expected, _ = shape_object.starting_shape(root, store.load(root), reset=[front])
+    actual = _shape()
+    np.testing.assert_allclose(actual.rest, mesh.rest, atol=1e-7)
+    own = actual.vertex_piece == actual.pieces.index(front)
+    np.testing.assert_allclose(actual.positions[own], expected[own], atol=1e-6)
+    np.testing.assert_array_equal(actual.positions[actual.vertex_piece == actual.pieces.index(back)],
+                                  original.positions[original.vertex_piece == original.pieces.index(back)])
