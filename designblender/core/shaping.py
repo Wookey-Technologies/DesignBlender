@@ -124,9 +124,24 @@ def _check_piece_geometry(garment, piece):
     outline_points = _points(piece.outline)
     for line in piece.lines:
         shape = [edge_curve(piece, e) for e in line.edges]
-        specs = [] if line.closed else [
-            ("point" if pid in outline_points else "free", pid, np.array(piece.points[pid]))
-            for pid in (line.edges[0].start, line.edges[-1].end)]
+        specs, splits = [], {}
+        if not line.closed:
+            shared = _points(e for other in piece.lines if other is not line and not other.hole for e in other.edges)
+            for pid in (line.edges[0].start, line.edges[-1].end):
+                pos = np.array(piece.points[pid])
+                spec = ("point" if pid in outline_points or pid in shared else "free", pid, pos)
+                if pid not in outline_points:
+                    for edge in piece.outline:
+                        curve = edge_curve(piece, edge)
+                        t, _, gap = curves.nearest(curve, pos)
+                        if gap <= 1e-9:
+                            f = float(curves.t_to_fraction(curve, t))
+                            spec = ("edge", (edge.id, f), pos)
+                            splits.setdefault(edge.id, []).append(f)
+                            break
+                specs.append(spec)
+            for cuts in splits.values():
+                cuts.sort()
         if any(e.end in outline_points for e in line.edges[:-1]):
             raise EditError("An internal line touches the outline in its middle")
         others = copy.copy(piece)
@@ -137,7 +152,7 @@ def _check_piece_geometry(garment, piece):
             if polylines.self_intersects(path[:-1] if line.closed else path, line.closed):
                 raise EditError("The sampled line crosses itself; reduce the particle distance")
             try:
-                lines._check_paths(others, path, line.closed, specs, {}, distance)
+                lines._check_paths(others, path, line.closed, specs, splits, distance, _points(line.edges))
                 if line.hole and any(polylines.contains(path, lines._path(piece, other.edges)).any()
                                      for other in others.lines):
                     raise EditError("A hole cannot contain another internal line")
@@ -435,6 +450,9 @@ def _new_piece_like(garment, piece, points, outline, lines, notches):
 
 def _cut_open_one(garment, piece, line, sew, check):
     start_pt, end_pt, chain_1, chain_2 = _split_outline_by_line(piece, line)
+    inner = _points(line.edges) - {start_pt, end_pt}
+    if any(inner & _points(other.edges) for other in piece.lines if other is not line):
+        raise EditError("An internal line crosses or touches the cut")
     if check:
         _check_piece_geometry(garment, piece)
 
@@ -592,6 +610,357 @@ def _pair_cut_pieces(garment, pair, piece, new_piece, partner, p_new, cut_map, p
     editing._forget_missing_matches(garment, pair)
     garment.pairs.append(Pair(garment.new_id("pair"), a_id, b_id, pair.shape, pair.placement, matches))
 
+
+
+JOIN_TOLERANCE = 0.0001  # m
+
+
+def _join_run(garment, spans):
+    from . import sewing
+    if not spans:
+        raise EditError("A join needs two seam sides")
+    owners = garment.edge_owners()
+    if any(s.edge not in owners for s in spans):
+        raise EditError("The join seam uses a missing edge")
+    piece = owners[spans[0].edge][0]
+    if any(owners[s.edge][0] is not piece or s.edge not in {e.id for e in piece.outline} for s in spans):
+        raise EditError("Each join side must use the outline of one piece")
+    if any({s.start, s.end} != {0.0, 1.0} for s in spans):
+        raise EditError("Each join side must use whole outline edges")
+    if sewing.side_path(garment, spans) is None or len({s.edge for s in spans}) != len(spans):
+        raise EditError("Each join side must be one unbroken run of outline edges")
+    if len(spans) == len(piece.outline):
+        raise EditError("Joining a closed outline would close a ring of cloth")
+    edges = [owners[s.edge][1] if s.start == 0 else _reverse_edge(owners[s.edge][1], s.edge) for s in spans]
+    return piece, edges
+
+
+def _join_path(piece, edges):
+    shape = [edge_curve(piece, e) for e in edges]
+    sizes = np.array([curves.length(c) for c in shape])
+    if sizes.min() <= MIN_LENGTH:
+        raise EditError("A joined edge is too short")
+    return shape, np.r_[0.0, np.cumsum(sizes)] / sizes.sum(), float(sizes.sum())
+
+
+def _join_part(shape, stops, low, high):
+    mid = (low + high) / 2
+    i = min(int(np.searchsorted(stops, mid, side="right")) - 1, len(shape) - 1)
+    fractions = np.clip((np.array([low, high]) - stops[i]) / (stops[i + 1] - stops[i]), 0, 1)
+    return curves.subcurve(shape[i], *curves.fraction_to_t(shape[i], fractions))
+
+
+def _join_remaining(piece, edges):
+    removed = {e.id for e in edges}
+    start = next(i for i, e in enumerate(piece.outline)
+                 if e.id not in removed and piece.outline[i - 1].id in removed)
+    return [e for e in piece.outline[start:] + piece.outline[:start] if e.id not in removed]
+
+
+def _join_span_map(spans, stops, target, target_stops, span):
+    index = next(i for i, s in enumerate(spans) if s.edge == span.edge)
+    side = spans[index]
+    def along(f):
+        return stops[index] + (f if side.start == 0 else 1 - f) * (stops[index + 1] - stops[index])
+    start, end = along(span.start), along(span.end)
+    low, high = sorted((start, end))
+    result = []
+    for i, edge in enumerate(target):
+        a, b = max(low, target_stops[i]), min(high, target_stops[i + 1])
+        if b - a > 1e-12:
+            a, b = (np.array([a, b]) - target_stops[i]) / (target_stops[i + 1] - target_stops[i])
+            result.append(Span(edge.id, float(a), float(b)))
+    if start > end:
+        result = [Span(s.edge, s.end, s.start) for s in reversed(result)]
+    return result
+
+
+def _join_corner(garment, piece, pid, redirects):
+    """Remove an outline split only when one curve reproduces both halves."""
+    from .symmetry import _curve_gap
+    before = next(e for e in piece.outline if e.end == pid)
+    after = next(e for e in piece.outline if e.start == pid)
+    if before is after or len(piece.outline) <= 2:
+        return
+    a, b = edge_curve(piece, before), edge_curve(piece, after)
+    length_a, length_b = curves.length(a), curves.length(b)
+    fraction = length_a / (length_a + length_b)
+    candidate = editing._join(a, b, fraction)
+    chord = np.array([a[0], b[-1]])
+    straight = (abs(length_a + length_b - np.linalg.norm(chord[1] - chord[0])) <= 1e-10
+                and np.max(polylines.point_segment_distance(np.concatenate([a, b]), *chord)) <= 1e-10)
+    if straight:
+        candidate = np.array([a[0], b[-1]])
+        t = fraction
+    elif not curves.is_line(a) and not curves.is_line(b):
+        left, right = np.linalg.norm(a[-1] - a[-2]), np.linalg.norm(b[1] - b[0])
+        t = left / (left + right) if left + right > 1e-15 else fraction
+    else:
+        return
+    parts = curves.split(candidate, t)
+    if not straight and max(_curve_gap(a, parts[0]), _curve_gap(b, parts[1])) > 1e-9:
+        return
+    before.end = after.end
+    editing._set_handles(before, candidate)
+    piece.outline.remove(after)
+    both = {before.id, after.id}
+    def moved(edge, f):
+        return f * fraction if edge == before.id else fraction + f * (1 - fraction)
+    editing._rewrite_spans(garment, lambda s: [Span(before.id, moved(s.edge, s.start), moved(s.edge, s.end))]
+                           if s.edge in both else [s])
+    for notch in piece.notches:
+        if notch.edge in both:
+            notch.position, notch.edge = moved(notch.edge, notch.position), before.id
+    redirects[after.id] = before.id
+
+
+def _join_graphics(first, second):
+    """Merge matching copies in order, preserving each piece's layer order."""
+    def same(a, b):
+        return (a.image == b.image and a.width == b.width and a.height == b.height
+                and np.linalg.norm(np.subtract(a.position, b.position)) <= 1e-10
+                and abs(math.remainder(a.rotation - b.rotation, math.tau)) <= 1e-10)
+    # Longest common subsequence keeps independently reordered layers intact.
+    counts = np.zeros((len(first) + 1, len(second) + 1), int)
+    for i in range(len(first) - 1, -1, -1):
+        for j in range(len(second) - 1, -1, -1):
+            counts[i, j] = 1 + counts[i + 1, j + 1] if same(first[i], second[j]) else max(counts[i + 1, j], counts[i, j + 1])
+    result, i, j = [], 0, 0
+    while i < len(first) and j < len(second):
+        if same(first[i], second[j]):
+            result.append(first[i])
+            i += 1
+            j += 1
+        elif (counts[i + 1, j] > counts[i, j + 1]
+              or (counts[i + 1, j] == counts[i, j + 1]
+                  and int(first[i].id.split("-")[-1]) < int(second[j].id.split("-")[-1]))):
+            result.append(first[i])
+            i += 1
+        else:
+            result.append(second[j])
+            j += 1
+    return result + first[i:] + second[j:]
+
+
+def _join_one(garment, seam, keep_line):
+    from . import graphics, mirroring, symmetry
+    if not seam.enabled:
+        raise EditError("Enable the seam before joining pieces")
+    a, run_a = _join_run(garment, seam.a)
+    b, run_b = _join_run(garment, seam.b)
+    if a is b:
+        raise EditError("Both join sides are on the same piece; joining would close a ring of cloth")
+    for piece in (a, b):
+        symmetry.require_asymmetric(piece)
+        _check_piece_geometry(garment, piece)
+    shape_a, stops_a, length_a = _join_path(a, run_a)
+    shape_b, stops_b, length_b = _join_path(b, run_b)
+    difference = abs(length_a - length_b)
+    if difference > JOIN_TOLERANCE + 1e-12:
+        raise EditError(f"Join edge lengths differ by {difference * 1000:.3f} mm (limit 0.1 mm)")
+    u, v = shape_a[-1][-1] - shape_a[0][0], shape_b[-1][-1] - shape_b[0][0]
+    if min(np.linalg.norm(u), np.linalg.norm(v)) <= MIN_LENGTH:
+        raise EditError("The join ends meet; joining would close a ring of cloth")
+    angle = math.atan2(u[1], u[0]) - math.atan2(v[1], v[0])
+    rot = editing._rotation(angle)
+    offset = (shape_a[0][0] + shape_a[-1][-1] - rot @ (shape_b[0][0] + shape_b[-1][-1])) / 2
+    moved = [c @ rot.T + offset for c in shape_b]
+    stops = sorted(set([*stops_a, *stops_b]))
+    gap = 0.0
+    for low, high in zip(stops, stops[1:]):
+        if high - low > 1e-12:
+            first = _join_part(shape_a, stops_a, low, high)
+            second = _join_part(moved, stops_b, low, high)
+            if all(np.max(polylines.point_segment_distance(c, c[0], c[-1])) <= 1e-12 for c in (first, second)):
+                first, second = first[[0, -1]], second[[0, -1]]
+            gap = max(gap, symmetry._curve_gap(first, second))
+    if gap > JOIN_TOLERANCE + 1e-12:
+        raise EditError(f"Join edge shapes differ by {gap * 1000:.3f} mm after turning and moving (limit 0.1 mm)")
+
+    messages = []
+    if (a.fabric or garment.default_fabric) != (b.fabric or garment.default_fabric):
+        messages.append(f"Fabrics differ; kept {a.name}'s fabric")
+    if abs(math.remainder(a.grain - b.grain - angle, math.pi)) > 1e-8:
+        messages.append(f"Grains differ after turning; kept {a.name}'s grain")
+    if (a.particle_distance or garment.particle_distance) != (b.particle_distance or garment.particle_distance):
+        messages.append(f"Particle distances differ; kept {a.name}'s particle distance")
+    old_a, old_b = copy.deepcopy(seam.a), copy.deepcopy(seam.b)
+    removed = {s.edge for s in old_a + old_b}
+    if not keep_line and any(s.edge in removed for other in garment.seams if other.id != seam.id for s in other.a + other.b):
+        raise EditError("Another seam uses the joined edge; turn on Keep join line first")
+
+    b.points = {pid: editing._vec(rot @ pos + offset) for pid, pos in b.points.items()}
+    for edge in piece_edges(b):
+        if edge.start_handle is not None:
+            edge.start_handle, edge.end_handle = editing._vec(rot @ edge.start_handle), editing._vec(rot @ edge.end_handle)
+    graphics.reframe(b, -rot.T @ offset, -angle)
+    rest_a, rest_b = _join_remaining(a, run_a), _join_remaining(b, run_b)
+    ends = [shape_a[0][0], shape_a[-1][-1]]
+    path_a = lines._path(a, rest_a)
+    # Snap only the shared endpoints, never the rest of the moving cloth.
+    ends_b = [run_b[0].start, run_b[-1].end]
+    for pid, pos in zip(ends_b, ends):
+        b.points[pid] = editing._vec(pos)
+    path_b = lines._path(b, rest_b)
+    loop_a = lines._path(a, a.outline)
+    loop_b = lines._path(b, b.outline)
+    tests_a, tests_b = (path_a[:-1] + path_a[1:]) / 2, (path_b[:-1] + path_b[1:]) / 2
+    if (polylines.collide(path_a, path_b, MIN_LENGTH, ends)
+            or (polylines.contains(loop_b, tests_a) & (polylines.distance_to_segments(tests_a, loop_b[:-1], loop_b[1:]) > MIN_LENGTH)).any()
+            or (polylines.contains(loop_a, tests_b) & (polylines.distance_to_segments(tests_b, loop_a[:-1], loop_a[1:]) > MIN_LENGTH)).any()):
+        raise EditError("The pieces would overlap or touch away from the joined edge")
+
+    redirects, created = {}, []
+    a_ends = run_a[0].start, run_a[-1].end
+    canonical = [copy.copy(e) for e in run_a]
+    # Retain every join point used by an internal line on the moving piece.
+    needed = _points(e for line in b.lines for e in line.edges)
+    for i, edge in enumerate(run_b[:-1]):
+        if edge.end not in needed:
+            continue
+        f = stops_b[i + 1]
+        if not keep_line:
+            for j, point in enumerate([run_a[0].start] + [e.end for e in run_a]):
+                if abs(stops_a[j] - f) <= 1e-9:
+                    redirects[edge.end] = point
+                    break
+            continue
+        _, current, _ = _join_path(a, canonical)
+        j = min(int(np.searchsorted(current, f, side="right")) - 1, len(canonical) - 1)
+        local = (f - current[j]) / (current[j + 1] - current[j])
+        target = canonical[j]
+        if local <= 1e-9:
+            pid = target.start
+        elif local >= 1 - 1e-9:
+            pid = target.end
+        else:
+            curve = edge_curve(a, target)
+            left, right = curves.split(curve, float(curves.fraction_to_t(curve, local)))
+            pid, eid = garment.new_id("point"), garment.new_id("edge")
+            a.points[pid] = editing._vec(right[0])
+            added = Edge(eid, pid, target.end)
+            target.end = pid
+            editing._set_handles(target, left)
+            editing._set_handles(added, right)
+            canonical.insert(j + 1, added)
+            created.extend((pid, eid))
+        redirects[edge.end] = pid
+    canonical_stops = _join_path(a, canonical)[1]
+    redirects.update({run_b[0].start: a_ends[0], run_b[-1].end: a_ends[1]})
+    _remap_edges([*rest_b, *(e for line in b.lines for e in line.edges)], redirects)
+    if rest_a[-1].end == rest_b[0].start:
+        outline_b = rest_b
+    else:
+        mirroring._reverse_path(garment, b, rest_b)
+        outline_b = rest_b
+    a.points.update(b.points)
+    a.outline = rest_a + outline_b
+    a.lines += b.lines
+    a.notches += b.notches
+    a.graphics = _join_graphics(a.graphics, b.graphics)
+    garment.seams[:] = [s for s in garment.seams if s.id != seam.id]
+    if keep_line:
+        from .document import InternalLine
+        line = InternalLine(garment.new_id("line"), canonical, fold=copy.deepcopy(seam.fold))
+        a.lines.append(line)
+        created.append(line.id)
+    dropped_notches = sum(n.edge in removed for n in a.notches) if not keep_line else 0
+    dropped_spans = sum(s.edge in removed for item in garment.attachments for s in item.spans) if not keep_line else 0
+    def rewrite(span):
+        if span.edge not in removed:
+            return [span]
+        if not keep_line:
+            return []
+        ours = span.edge in {s.edge for s in old_a}
+        return _join_span_map(old_a if ours else old_b, stops_a if ours else stops_b,
+                              canonical, canonical_stops, span)
+    for notch in a.notches:
+        if keep_line and notch.edge in removed:
+            spans, stops = (old_a, stops_a) if notch.edge in {s.edge for s in old_a} else (old_b, stops_b)
+            i = next(i for i, span in enumerate(spans) if span.edge == notch.edge)
+            f = notch.position if spans[i].start == 0 else 1 - notch.position
+            along = stops[i] + f * (stops[i + 1] - stops[i])
+            j = min(int(np.searchsorted(canonical_stops, along, side="right")) - 1, len(canonical) - 1)
+            notch.edge = canonical[j].id
+            notch.position = float(np.clip((along - canonical_stops[j]) / (canonical_stops[j + 1] - canonical_stops[j]), 0, 1))
+    a.notches[:] = [n for n in a.notches if keep_line or n.edge not in removed]
+    editing._rewrite_spans(garment, rewrite)
+    if dropped_notches or dropped_spans:
+        notches = "notch" if dropped_notches == 1 else "notches"
+        spans = "attachment span" if dropped_spans == 1 else "attachment spans"
+        messages.append(f"Dropped {dropped_notches} {notches} and {dropped_spans} {spans} on the joined edge")
+    for pid in a_ends:
+        _join_corner(garment, a, pid, redirects)
+    a.points = _collect_points(a.points, piece_edges(a))
+    garment.pieces.remove(b)
+    return dict(pieces=[a.id], messages=messages,
+                moves=[(a.id, b.id, rot, offset, shape_a, shape_b)], redirects=redirects, created=created)
+
+
+def join(garment, seam_id, keep_line=False):
+    """Join whole outline runs, keeping seam side a's piece and its settings.
+
+    Returns kept piece IDs, messages and local frame moves for carrying a drape.
+    Shape-linked pairs require the matching join and are joined together.
+    """
+    def run(g, check):
+        seam = next((s for s in g.seams if s.id == seam_id), None)
+        if seam is None:
+            raise EditError(f"Unknown seam {seam_id}")
+        if not seam.enabled:
+            raise EditError("Enable the seam before joining pieces")
+        a, _ = _join_run(g, seam.a)
+        b, _ = _join_run(g, seam.b)
+        if a is b:
+            raise EditError("Both join sides are on the same piece; joining would close a ring of cloth")
+        links = linked_partner(g, a), linked_partner(g, b)
+        if any(links):
+            if not all(links) or links[0][0] is links[1][0]:
+                raise EditError("Both mirrored joins need matching seams; turn off the shape links first")
+            pair_a, pa = links[0]
+            pair_b, pb = links[1]
+            ids_a, ids_b = editing._partner_ids(pair_a, a), editing._partner_ids(pair_b, b)
+            expected_a = [Span(ids_a[s.edge], s.start, s.end) for s in seam.a]
+            expected_b = [Span(ids_b[s.edge], s.start, s.end) for s in seam.b]
+            def same_join(other):
+                for x, y in ((other.a, other.b), (other.b, other.a)):
+                    if x == expected_a and y == expected_b:
+                        return True
+                    if ([Span(s.edge, s.end, s.start) for s in reversed(x)] == expected_a
+                            and [Span(s.edge, s.end, s.start) for s in reversed(y)] == expected_b):
+                        return True
+                return False
+            partner = next((s for s in g.seams if s.id != seam.id and same_join(s)), None)
+            if partner is None:
+                raise EditError("Both mirrored joins need matching seams; turn off the shape links first")
+            partner = copy.copy(partner)
+            partner.a, partner.b = expected_a, expected_b
+            matches = {**ids_a, **ids_b}
+            first = _join_one(g, seam, keep_line)
+            second = _join_one(g, partner, keep_line)
+            def redirected(ids, value):
+                while value in ids:
+                    value = ids[value]
+                return value
+            matches = {redirected(first['redirects'], x): redirected(second['redirects'], y) for x, y in matches.items()}
+            matches.update(zip(first['created'], second['created']))
+            from .document import _part_kinds
+            own_parts = set().union(*_part_kinds(a).values())
+            other_parts = set().union(*_part_kinds(pa).values())
+            matches = {x: y for x, y in matches.items() if x in own_parts and y in other_parts}
+            pair_a.match = matches if pair_a.a == a.id else {y: x for x, y in matches.items()}
+            g.pairs.remove(pair_b)
+            first['pieces'] += second['pieces']
+            first['messages'] += second['messages']
+            first['moves'] += second['moves']
+            return first
+        result = _join_one(g, seam, keep_line)
+        # Unlinked pair records follow deletion, as in Delete Pieces.
+        if any(b.id in (p.a, p.b) for p in g.pairs):
+            result['messages'].append("Removed the deleted piece's unlinked mirror pair")
+        g.pairs[:] = [p for p in g.pairs if b.id not in (p.a, p.b)]
+        return result
+    return _apply(garment, run)
 
 
 def spread(garment, line_id, start, end):

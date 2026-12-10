@@ -89,7 +89,7 @@ def _check_self(local_curves, closed, poly):
         raise EditError("The internal line crosses itself")
 
 
-def _check_paths(piece, poly, closed, specs, splits, spacing=None):
+def _check_paths(piece, poly, closed, specs, splits, spacing=None, junctions=()):
     attached = [spec[2] for spec in specs if spec[0] != "free"]
     ends = [poly[0]] if closed else [spec[2] for spec in specs if spec[0] == "free"]
     points = np.concatenate([poly[1:-1], (poly[:-1] + poly[1:]) / 2, np.asarray(ends).reshape(-1, 2)])
@@ -104,6 +104,7 @@ def _check_paths(piece, poly, closed, specs, splits, spacing=None):
             raise EditError("The internal line cannot enter a hole")
         other_points = {p for e in other.edges for p in (e.start, e.end)}
         shared = [pos for kind, ref, pos in specs if kind == "point" and ref in other_points and not other.hole]
+        shared += [piece.points[pid] for pid in junctions if pid in other_points and not other.hole]
         if polylines.collide(poly, path, MIN_LENGTH, shared):
             raise EditError("The internal line crosses another internal line")
 

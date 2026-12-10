@@ -253,5 +253,23 @@ def test_shape_panel_cut_button(ui):
     ui.move((-.06, .025))
     yield
     yield from undo_redo(ui, before)
+    # Selecting the seam closes the Line panel; the join row is below Cut.
+    state.selection.clear()
+    state.selection.add(ui.garment().seams[0].id)
+    yield
+    yield
+    yield from click_panel(170, 383)
+    assert bpy.context.scene.designblender_shape.keep_join_line
+    ui.screenshot("join_panel")
+    before = saved()
+    yield from click_panel(50, 383)
+    assert len(ui.garment().pieces) == 1
+    assert len(ui.garment().pieces[0].lines) == 1
+    assert state.selection == {ui.garment().pieces[0].id}
+    ui.screenshot("join_panel_result")
+    ui.move((-.06, .025))
+    yield
+    yield from undo_redo(ui, before)
+    bpy.context.scene.designblender_shape.keep_join_line = False
     # Leave Shape closed for tests with fixed sidebar positions.
     yield from click_panel(60, 208)
