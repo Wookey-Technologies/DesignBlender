@@ -603,23 +603,30 @@ def _choose_spread_side(piece, line):
 
 
 def _insert_gap_in_seams(garment, before_edge_id, after_edge_id, gap_edge_id):
-    """Extend any seam side that ran across the corner between two outline edges."""
-    for seam in garment.seams:
-        for side in ("a", "b"):
-            old = getattr(seam, side)
-            if len(old) < 2:
-                continue
-            updated = [old[0]]
-            for span in old[1:]:
-                prev = updated[-1]
-                if (prev.edge == before_edge_id and abs(prev.end - 1.0) <= 1e-9
-                        and span.edge == after_edge_id and abs(span.start - 0.0) <= 1e-9):
-                    updated.append(Span(gap_edge_id, 0.0, 1.0))
-                elif (prev.edge == after_edge_id and abs(prev.end - 0.0) <= 1e-9
-                        and span.edge == before_edge_id and abs(span.start - 1.0) <= 1e-9):
-                    updated.append(Span(gap_edge_id, 1.0, 0.0))
-                updated.append(span)
-            setattr(seam, side, updated)
+    """Extend sewn or held lines across a newly opened outline corner."""
+    targets = [(s, side) for s in garment.seams for side in ("a", "b")]
+    targets += [(a, "spans") for a in garment.attachments]
+    for item, side in targets:
+        old = getattr(item, side)
+        if len(old) < 2:
+            continue
+
+        def bridge(prev, span):
+            if (prev.edge == before_edge_id and abs(prev.end - 1.0) <= 1e-9
+                    and span.edge == after_edge_id and abs(span.start) <= 1e-9):
+                return [Span(gap_edge_id)]
+            if (prev.edge == after_edge_id and abs(prev.end) <= 1e-9
+                    and span.edge == before_edge_id and abs(span.start - 1.0) <= 1e-9):
+                return [Span(gap_edge_id, 1.0, 0.0)]
+            return []
+
+        updated = [old[0]]
+        for prev, span in zip(old, old[1:]):
+            updated.extend(bridge(prev, span))
+            updated.append(span)
+        if side == "spans":
+            updated.extend(bridge(old[-1], old[0]))
+        setattr(item, side, updated)
 
 
 def _spread_one(garment, piece, line, start, end, move_part_1, check):
