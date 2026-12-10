@@ -5,12 +5,223 @@ As in core.editing, a function that cannot do what was asked raises EditError
 before changing anything.
 """
 
+import math
+
 import numpy as np
 
 from . import curves
 from .document import Seam, Span
 from .editing import EditError, edge_curve, to_table
 from .picking import Hit
+
+
+def _find_path(garment, edge_id):
+    """Return (piece, edges, closed, index) for an edge, or raise EditError."""
+    for piece in garment.pieces:
+        paths = [(piece.outline, True)] + [(line.edges, line.closed) for line in piece.lines]
+        for edges, closed in paths:
+            for i, edge in enumerate(edges):
+                if edge.id == edge_id:
+                    return piece, edges, closed, i
+    raise EditError(f"Unknown edge {edge_id}")
+
+
+def _check_fraction(fraction):
+    if not isinstance(fraction, (int, float)) or not math.isfinite(fraction) or not 0.0 <= fraction <= 1.0:
+        raise EditError("Position along an edge must be from 0 to 1")
+    return float(fraction)
+
+
+def _snap_corner(u):
+    nearest = round(u)
+    return float(nearest) if abs(u - nearest) <= 1e-9 else u
+
+
+def path_spans(garment, start, end, forward):
+    """Spans walking an outline or internal line from `start` to `end`.
+
+    `start` and `end` are `(edge_id, fraction)` on the same path. `forward`
+    follows the path's own edge order. On a closed path, equal start and end
+    make a full turn; an open line does not wrap around.
+    """
+    _, edges, closed, i_start = _find_path(garment, start[0])
+    _, end_edges, _, i_end = _find_path(garment, end[0])
+    if edges is not end_edges:
+        raise EditError("Start and end must be on the same outline or internal line")
+    f_start = _check_fraction(start[1])
+    f_end = _check_fraction(end[1])
+
+    n = len(edges)
+    u_start = _snap_corner(i_start + f_start)
+    u_end = _snap_corner(i_end + f_end)
+    if closed:
+        u_start %= n
+        u_end %= n
+        delta = (u_end - u_start) % n if forward else (u_start - u_end) % n
+        if delta <= 1e-9 or n - delta <= 1e-9:
+            delta = float(n)
+    else:
+        delta = (u_end - u_start) if forward else (u_start - u_end)
+        if delta <= 1e-9:
+            raise EditError("End cannot be reached in that direction on an open line")
+
+    spans = []
+    pos, left = u_start, delta
+    if forward:
+        while left > 1e-9:
+            edge_pos = math.floor(pos + 1e-9)
+            start_f = max(0.0, pos - edge_pos)
+            step = min(left, 1.0 - start_f)
+            end_f = 1.0 if abs(start_f + step - 1.0) <= 1e-9 else start_f + step
+            spans.append(Span(edges[edge_pos % n].id, float(start_f), float(end_f)))
+            pos += step
+            left -= step
+    else:
+        while left > 1e-9:
+            edge_pos = math.ceil(pos - 1e-9) - 1
+            start_f = min(1.0, pos - edge_pos)
+            step = min(left, start_f)
+            end_f = 0.0 if start_f - step <= 1e-9 else start_f - step
+            spans.append(Span(edges[edge_pos % n].id, float(start_f), float(end_f)))
+            pos -= step
+            left -= step
+    return spans
+
+
+def walk_path(garment, start, distance, forward):
+    """Place `(edge_id, fraction)` reached after walking `distance` meters from `start`.
+
+    Limited by a full turn on a closed path, or by the end of an open line.
+    """
+    piece, edges, closed, i = _find_path(garment, start[0])
+    fraction = _check_fraction(start[1])
+    if not isinstance(distance, (int, float)) or not math.isfinite(distance) or distance < 0.0:
+        raise EditError("Distance must not be negative")
+    distance = float(distance)
+    if distance == 0.0:
+        return edges[i].id, fraction
+    lengths = [curves.length(edge_curve(piece, e)) for e in edges]
+    total = sum(lengths)
+    if total <= 0.0:
+        raise EditError("The path has no length")
+    here = sum(lengths[:i]) + fraction * lengths[i]
+    if closed:
+        if distance >= total - 1e-12:
+            return edges[i].id, fraction
+        target = (here + distance) % total if forward else (here - distance) % total
+    else:
+        if forward:
+            if here + distance >= total - 1e-12:
+                return edges[-1].id, 1.0
+            target = here + distance
+        else:
+            if here - distance <= 1e-12:
+                return edges[0].id, 0.0
+            target = here - distance
+    acc = 0.0
+    for edge, size in zip(edges, lengths):
+        if target <= acc + size + 1e-12:
+            part = min(max((target - acc) / size, 0.0), 1.0) if size > 0 else 0.0
+            return edge.id, float(part)
+        acc += size
+    return edges[-1].id, 1.0
+
+
+def max_walk_distance(garment, start, forward):
+    """Maximum distance walkable from `start` in `forward` before a full turn or open end."""
+    piece, edges, closed, i = _find_path(garment, start[0])
+    fraction = _check_fraction(start[1])
+    lengths = [curves.length(edge_curve(piece, e)) for e in edges]
+    total = sum(lengths)
+    if closed:
+        return float(total)
+    here = sum(lengths[:i]) + fraction * lengths[i]
+    return float(total - here if forward else here)
+
+
+def path_distance(garment, start, end, forward):
+    """Return `(distance, total, closed)` from `start` to `end` in `forward`.
+
+    `distance` is 0 when start and end are the same place, and None when `end`
+    lies behind `start` on an open line.
+    """
+    piece, edges, closed, i_start = _find_path(garment, start[0])
+    _, end_edges, _, i_end = _find_path(garment, end[0])
+    if edges is not end_edges:
+        raise EditError("Start and end must be on the same outline or internal line")
+    lengths = [curves.length(edge_curve(piece, e)) for e in edges]
+    total = sum(lengths)
+    s_start = sum(lengths[:i_start]) + _check_fraction(start[1]) * lengths[i_start]
+    s_end = sum(lengths[:i_end]) + _check_fraction(end[1]) * lengths[i_end]
+    if closed:
+        dist = (s_end - s_start) % total if forward else (s_start - s_end) % total
+        if dist <= 1e-9 or total - dist <= 1e-9:
+            dist = 0.0
+        return float(dist), float(total), True
+    dist = (s_end - s_start) if forward else (s_start - s_end)
+    if dist < -1e-9:
+        return None, float(total), False
+    return float(max(0.0, dist)), float(total), False
+
+
+def place_position(garment, place):
+    """Table coordinates `(x, y)` of a place `(edge_id, fraction)`."""
+    piece, edges, _, i = _find_path(garment, place[0])
+    fraction = _check_fraction(place[1])
+    curve = to_table(piece, edge_curve(piece, edges[i]))
+    pos = curves.evaluate(curve, float(curves.fraction_to_t(curve, fraction)))
+    return (float(pos[0]), float(pos[1]))
+
+
+def nearest_on_path(garment, edge_id, position):
+    """Closest place on the path containing `edge_id` to a table position.
+
+    Returns `((edge_id, fraction), (x, y), distance)`.
+    """
+    position = np.asarray(position, dtype=float)
+    piece, edges, _, _ = _find_path(garment, edge_id)
+    best = None
+    for edge in edges:
+        curve = to_table(piece, edge_curve(piece, edge))
+        t, where, dist = curves.nearest(curve, position)
+        if best is None or dist < best[0]:
+            best = dist, edge, curve, t, where
+    dist, edge, curve, t, where = best
+    fraction = float(curves.t_to_fraction(curve, t))
+    return (edge.id, fraction), (float(where[0]), float(where[1])), float(dist)
+
+
+def path_points(garment, edge_id):
+    """Places and table coordinates of every point along the path of `edge_id`."""
+    piece, edges, closed, _ = _find_path(garment, edge_id)
+    result = []
+    for edge in edges:
+        pos = to_table(piece, piece.points[edge.start])
+        result.append(((edge.id, 0.0), (float(pos[0]), float(pos[1]))))
+    if not closed:
+        pos = to_table(piece, piece.points[edges[-1].end])
+        result.append(((edges[-1].id, 1.0), (float(pos[0]), float(pos[1]))))
+    return result
+
+
+def side_path(garment, spans):
+    """If `spans` walk continuously along one path, return `(start, end, forward)`, else None."""
+    if not spans:
+        return None
+    first = spans[0]
+    forward = first.end > first.start
+    start = (first.edge, first.start)
+    end = (spans[-1].edge, spans[-1].end)
+    try:
+        expected = path_spans(garment, start, end, forward)
+    except EditError:
+        return None
+    if len(expected) != len(spans):
+        return None
+    if all(a.edge == b.edge and abs(a.start - b.start) <= 1e-6 and abs(a.end - b.end) <= 1e-6
+           for a, b in zip(expected, spans)):
+        return start, end, forward
+    return None
 
 
 def edge_span(edge_id, from_fraction):
@@ -49,11 +260,16 @@ def _overlap(first, second):
     return high - low > 1e-9
 
 
-def add_seam(garment, a, b):
-    """Sew one side to the other. Each is a list of spans, walked from matching ends."""
+def _check_seam(garment, a, b, ignore=None):
     if not a or not b:
         raise EditError("A seam needs two sides")
+    owners = garment.edge_owners()
     spans = [*a, *b]
+    for span in spans:
+        if span.edge not in owners:
+            raise EditError(f"Unknown edge {span.edge}")
+        if not (0.0 <= span.start <= 1.0 and 0.0 <= span.end <= 1.0) or abs(span.end - span.start) <= 1e-9:
+            raise EditError("Each span must cover a positive part of an edge")
     for i, span in enumerate(spans):
         if any(_overlap(span, other) for other in spans[i + 1:]):
             raise EditError("A seam cannot use the same part of an edge twice")
@@ -64,12 +280,32 @@ def add_seam(garment, a, b):
             for x, y in zip(one, other))
 
     for seam in garment.seams:
+        if seam.id == ignore:
+            continue
         for x, y in ((seam.a, seam.b), (seam.b, seam.a)):
             if same(a, x) and same(b, y):
                 raise EditError("These edges are already sewn together")
+
+
+def add_seam(garment, a, b):
+    """Sew one side to the other. Each is a list of spans, walked from matching ends."""
+    _check_seam(garment, a, b)
     seam = Seam(garment.new_id("seam"), list(a), list(b))
     garment.seams.append(seam)
     return seam
+
+
+def set_seam_side(garment, seam_id, side, spans):
+    """Replace side "a" or "b" of an existing seam."""
+    if side not in ("a", "b"):
+        raise EditError(f"Unknown seam side {side!r}")
+    seam = next((s for s in garment.seams if s.id == seam_id), None)
+    if seam is None:
+        raise EditError(f"Unknown seam {seam_id}")
+    a = list(spans) if side == "a" else seam.a
+    b = list(spans) if side == "b" else seam.b
+    _check_seam(garment, a, b, ignore=seam.id)
+    setattr(seam, side, list(spans))
 
 
 def reverse_seam(garment, seam_id):
@@ -82,13 +318,32 @@ def delete_seams(garment, seam_ids):
     garment.seams[:] = [s for s in garment.seams if s.id not in seam_ids]
 
 
-def pick_seam(garment, position, radius):
-    """Hit for the seam nearest to a table position, or None if none is in reach.
+def pick_seam(garment, position, radius, selected=()):
+    """Hit for the seam or selected seam end handle nearest to a table position.
 
-    Where seams share an edge, the newest is found first.
+    Handles of seams in `selected` win over seam bodies. Where seams share an
+    edge, the newest is found first.
     """
     position = np.asarray(position, dtype=float)
     owners = garment.edge_owners()
+    if selected:
+        best_handle = None
+        for seam in reversed(garment.seams):
+            if seam.id not in selected:
+                continue
+            for side_name, spans in (("a", seam.a), ("b", seam.b)):
+                ends = (("start", spans[0], spans[0].start), ("end", spans[-1], spans[-1].end))
+                for which, span, frac in ends:
+                    piece, edge = owners[span.edge]
+                    curve = to_table(piece, edge_curve(piece, edge))
+                    where = curves.evaluate(curve, float(curves.fraction_to_t(curve, frac)))
+                    distance = float(np.hypot(*(where - position)))
+                    if distance <= radius and (best_handle is None or distance < best_handle[0] - 1e-9):
+                        best_handle = distance, Hit(
+                            f"{side_name}_{which}_handle", seam.id, piece.id, (float(where[0]), float(where[1])))
+        if best_handle is not None:
+            return best_handle[1]
+
     best = None
     for seam in reversed(garment.seams):
         for span in seam.a + seam.b:

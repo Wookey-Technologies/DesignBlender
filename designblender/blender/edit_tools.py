@@ -26,7 +26,7 @@ _LEVEL = EnumProperty(items=(
 
 def _pick(garment, pointer, reach, level):
     if level == "SEAM":
-        return sewing.pick_seam(garment, pointer, reach)
+        return sewing.pick_seam(garment, pointer, reach, state.selection)
     kinds = ("piece",) if level == "PIECE" else _SHAPE_KINDS
     return picking.pick(garment, pointer, reach, state.selection, kinds)
 
@@ -347,8 +347,6 @@ class DESIGNBLENDER_OT_edit(_EditTool, Operator):
 
     def move(self, context):
         if not self.dragged or self.action or self.boxed:
-            return
-        if self.level == "SEAM":
             return
         if self.hit is None:
             self.boxed = True
