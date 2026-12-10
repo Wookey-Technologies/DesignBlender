@@ -29,6 +29,8 @@ class Runner:
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._gravity = None  # a change the thread has not applied yet
+        self._grab = None
+        self._held = False
         self._latest = None
         self._thread = threading.Thread(
             target=self._run, args=(backend, data, bodies, gravity, floor), daemon=True)
@@ -45,6 +47,23 @@ class Runner:
             self._gravity = gravity
             if self.state == "settled":
                 self.state = "running"
+
+    def grab(self, vertices, targets):
+        """Hold these points at the latest targets; discard older requests."""
+        with self._lock:
+            if self._stopping.is_set() or self.state in {"failed", "stopped"}:
+                return
+            self._grab = (np.array(vertices, copy=True), np.array(targets, copy=True))
+            self._held = True
+            if self.state == "settled":
+                self.state = "running"
+
+    def release(self):
+        """Let go, including a grab the thread has not applied yet."""
+        with self._lock:
+            if self.state not in {"failed", "stopped"}:
+                self._grab = (None, None)
+            self._held = False
 
     def stop(self, wait=True):
         """Stop after the current step. Starting can take seconds to stop."""
@@ -66,6 +85,14 @@ class Runner:
             while not self._stopping.is_set():
                 with self._lock:
                     gravity, self._gravity = self._gravity, None
+                    grab, self._grab = self._grab, None
+                    if grab is not None:
+                        vertices, targets = grab
+                        if vertices is None:
+                            simulation.release()
+                        else:
+                            simulation.grab(vertices, targets)
+                        before = None
                 if gravity is not None:
                     simulation.set_gravity(gravity)
                     before = None
@@ -82,7 +109,8 @@ class Runner:
                     resting = simulation.sewn() and all(
                         np.percentile(moved[piece], 95) < _STILL for piece in moving)
                     with self._lock:
-                        resting = resting and self._gravity is None
+                        resting = (resting and self._gravity is None
+                                   and self._grab is None and not self._held)
                         self.state = "settled" if resting else "running"
                     before, since = positions, 0
             self.state = "stopped"
@@ -93,5 +121,11 @@ class Runner:
             self.error = f"{type(error).__name__}: {error}"
             self.state = "failed"
         finally:
-            if simulation is not None:
-                simulation.close()
+            with self._lock:
+                self._grab = None
+                self._held = False
+                if simulation is not None:
+                    try:
+                        simulation.release()
+                    finally:
+                        simulation.close()

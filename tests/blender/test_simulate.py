@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import time
+import threading
 import unittest
 from types import SimpleNamespace
 
@@ -26,6 +27,7 @@ class FakeSimulation:
 
     def __init__(self, fail_at=None):
         self.gravity, self.count, self.fail_at, self.closed = [], 0, fail_at, False
+        self.grabs, self.releases, self.threads = [], 0, []
 
     def start(self, *arguments):
         return self
@@ -45,6 +47,14 @@ class FakeSimulation:
     def set_gravity(self, gravity):
         self.gravity.append(gravity)
 
+    def grab(self, vertices, targets):
+        self.grabs.append((vertices, targets))
+        self.threads.append(threading.get_ident())
+
+    def release(self):
+        self.releases += 1
+        self.threads.append(threading.get_ident())
+
     def close(self):
         self.closed = True
 
@@ -58,6 +68,122 @@ def wait(condition):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_latest_grab_is_copied_and_applied_on_the_solver_thread(self):
+        fake, ready = FakeSimulation(), threading.Event()
+        fake.start = lambda *args: (ready.wait(5), fake)[1]
+        runner = Runner(fake, DATA)
+        try:
+            runner.grab([0], [[0, 0, 1]])
+            vertices, targets = [1, 2], [[0, 0, 2], [0, 1, 2]]
+            runner.grab(vertices, targets)
+            vertices[0], targets[0][2] = 0, 99
+            ready.set()
+            wait(lambda: fake.grabs)
+            self.assertEqual(len(fake.grabs), 1)
+            np.testing.assert_array_equal(fake.grabs[0][0], [1, 2])
+            np.testing.assert_array_equal(fake.grabs[0][1], [[0, 0, 2], [0, 1, 2]])
+            runner.release()
+            wait(lambda: fake.releases)
+        finally:
+            ready.set()
+            runner.stop()
+        self.assertEqual(set(fake.threads), {runner._thread.ident})
+        self.assertFalse(runner._held)
+
+    def test_release_replaces_a_pending_grab(self):
+        fake, ready = FakeSimulation(), threading.Event()
+        fake.start = lambda *args: (ready.wait(5), fake)[1]
+        runner = Runner(fake, DATA)
+        try:
+            runner.grab([0], [[0, 0, 1]])
+            runner.release()
+            ready.set()
+            wait(lambda: fake.releases)
+            self.assertEqual(fake.grabs, [])
+        finally:
+            ready.set()
+            runner.stop()
+
+    def test_held_cloth_cannot_settle_and_release_starts_a_full_rest_window(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        try:
+            wait(lambda: runner.state == "settled")
+            runner.grab([0], [[0, 0, 1]])
+            self.assertEqual(runner.state, "running")
+            steps = runner.steps
+            wait(lambda: runner.steps > steps + 150)
+            self.assertEqual(runner.state, "running")
+            runner.release()
+            wait(lambda: fake.releases)
+            self.assertEqual(runner.state, "running")
+            wait(lambda: runner.state == "settled")
+        finally:
+            runner.stop()
+
+    def test_stopping_or_failing_releases_before_closing(self):
+        for failure in (None, 5):
+            with self.subTest(failure=failure):
+                fake = FakeSimulation(fail_at=failure)
+                fake.close = lambda: self.assertGreater(fake.releases, 0)
+                runner = Runner(fake, DATA)
+                runner.grab([0], [[0, 0, 1]])
+                wait(lambda: runner.steps > 1)
+                if failure:
+                    wait(lambda: not runner.alive())
+                runner.stop()
+                runner.grab([0], [[0, 0, 1]])
+                self.assertFalse(runner._held)
+                self.assertEqual(fake.releases, 1)
+
+    def test_release_during_a_rest_check_starts_a_new_rest_window(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        entered, proceed = threading.Event(), threading.Event()
+        try:
+            wait(lambda: runner.state == "settled")
+            runner.grab([0], [[0, 0, 1]])
+            def sewn():
+                entered.set()
+                proceed.wait(5)
+                return True
+            fake.sewn = sewn
+            wait(entered.is_set)
+            runner.release()
+            proceed.set()
+            wait(lambda: fake.releases)
+            self.assertEqual(runner.state, "running")
+        finally:
+            proceed.set()
+            runner.stop()
+
+    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+    def test_real_solver_can_be_dragged_after_settling_then_let_go(self):
+        g = new_garment("Sheet")
+        g.particle_distance = 0.01
+        add_rectangle(g, "Sheet", 0.1, 0.1)
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack([mesh.rest, np.ones(len(mesh.rest))])
+        data = solver.cloth_input(g, mesh, positions)[0]
+        runner = Runner(solver.backend(), data, gravity=0.0)
+        try:
+            wait(lambda: runner.state == "settled")
+            patch = np.flatnonzero(np.linalg.norm(mesh.rest - (0.05, 0.05), axis=1) <= 0.02)
+            runner.grab(patch, positions[patch] + (0, 0, 0.06))
+            self.assertEqual(runner.state, "running")
+            steps = runner.steps
+            wait(lambda: runner.steps > steps + 120)
+            self.assertEqual(runner.state, "running")
+            self.assertGreater(runner.take_positions()[patch, 2].mean(), 1.04)
+            runner.release()
+            runner.set_gravity(-9.81)
+            def fallen():
+                positions = runner.take_positions()
+                return positions is not None and positions[patch, 2].max() < 0.95
+            wait(fallen)
+        finally:
+            runner.stop()
+
     def test_settles_and_stops(self):
         fake = FakeSimulation()
         runner = Runner(fake, DATA)
