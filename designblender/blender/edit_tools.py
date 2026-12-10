@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty
 from bpy.types import Operator, WorkSpaceTool
 
-from ..core import curves, drafting, editing, picking
+from ..core import curves, drafting, editing, picking, sewing
 from ..core.document import piece_edges
 from . import pattern_editor, state, store
 from .pattern_tool import PatternTool
@@ -20,10 +20,13 @@ _SHAPE_KINDS = (*_HANDLES, "point", "notch", "edge")
 _LEVEL = EnumProperty(items=(
     ("PIECE", "Pieces", "Whole pieces"),
     ("SHAPE", "Shape", "Points, edges and curve handles"),
+    ("SEAM", "Seams", "Seams"),
 ))
 
 
 def _pick(garment, pointer, reach, level):
+    if level == "SEAM":
+        return sewing.pick_seam(garment, pointer, reach)
     kinds = ("piece",) if level == "PIECE" else _SHAPE_KINDS
     return picking.pick(garment, pointer, reach, state.selection, kinds)
 
@@ -345,6 +348,8 @@ class DESIGNBLENDER_OT_edit(_EditTool, Operator):
     def move(self, context):
         if not self.dragged or self.action or self.boxed:
             return
+        if self.level == "SEAM":
+            return
         if self.hit is None:
             self.boxed = True
             return
@@ -510,8 +515,8 @@ class DESIGNBLENDER_OT_hover(Operator):
 # --- Commands -----------------------------------------------------------------
 
 
-class _Command:
-    """An operator that changes the garment at once."""
+class Command:
+    """Mix into an Operator that changes the garment at once, in change(garment)."""
 
     bl_options = {"REGISTER", "UNDO"}
 
@@ -534,13 +539,15 @@ class _Command:
         return {"FINISHED"}
 
 
-class DESIGNBLENDER_OT_delete(_Command, Operator):
-    """Delete the selected pieces, points and internal lines"""
+class DESIGNBLENDER_OT_delete(Command, Operator):
+    """Delete the selected pieces, points, internal lines and seams"""
 
     bl_idname = "designblender.delete"
     bl_label = "Delete"
 
     def change(self, garment):
+        seams = {s.id for s in garment.seams} & state.selection
+        sewing.delete_seams(garment, seams)
         pieces = [p.id for p in garment.pieces if p.id in state.selection]
         editing.delete_pieces(garment, pieces)
         # Shape-linked partners lose the same parts, so look again each time.
@@ -553,11 +560,11 @@ class DESIGNBLENDER_OT_delete(_Command, Operator):
             if any(item in p.points for p in garment.pieces):
                 editing.delete_point(garment, item)
                 points += 1
-        if not pieces and not lines and not points:
-            raise editing.EditError("Select pieces, points or internal lines to delete")
+        if not (seams or pieces or lines or points):
+            raise editing.EditError("Select pieces, points, internal lines or seams to delete")
 
 
-class DESIGNBLENDER_OT_toggle_curve(_Command, Operator):
+class DESIGNBLENDER_OT_toggle_curve(Command, Operator):
     """Switch the selected edges between straight and curved"""
 
     bl_idname = "designblender.toggle_curve"
@@ -598,17 +605,18 @@ class DESIGNBLENDER_OT_select_all(Operator):
 # --- Registration -------------------------------------------------------------
 
 
-class _Tool:
+class PatternWorkSpaceTool:
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = pattern_editor.TREE_TYPE
 
 
-def _hover(level):
+def hover_keymap(level):
+    """Keymap entry that highlights what a tool would pick."""
     return (DESIGNBLENDER_OT_hover.bl_idname, {"type": "MOUSEMOVE", "value": "ANY", "any": True},
             {"properties": [("level", level)]})
 
 
-class EditPieceTool(_Tool, WorkSpaceTool):
+class EditPieceTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = "designblender.edit_piece_tool"
     bl_label = "Select Piece"
     bl_description = ("Click to select pieces, drag to move them.\n"
@@ -617,11 +625,11 @@ class EditPieceTool(_Tool, WorkSpaceTool):
     bl_keymap = (
         (DESIGNBLENDER_OT_edit.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True},
          {"properties": [("level", "PIECE")]}),
-        _hover("PIECE"),
+        hover_keymap("PIECE"),
     )
 
 
-class EditShapeTool(_Tool, WorkSpaceTool):
+class EditShapeTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = "designblender.edit_shape_tool"
     bl_label = "Edit Shape"
     bl_description = ("Click to select points and edges, drag to move them.\n"
@@ -634,22 +642,22 @@ class EditShapeTool(_Tool, WorkSpaceTool):
          {"properties": [("level", "SHAPE")]}),
         (DESIGNBLENDER_OT_edit.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "shift": True},
          {"properties": [("level", "SHAPE")]}),
-        _hover("SHAPE"),
+        hover_keymap("SHAPE"),
     )
 
 
-class EditCurveTool(_Tool, WorkSpaceTool):
+class EditCurveTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = "designblender.edit_curve_tool"
     bl_label = "Edit Curve"
     bl_description = "Drag an edge to bend it, or drag a handle of the selected edge"
     bl_icon = "ops.curve.draw"
     bl_keymap = (
         (DESIGNBLENDER_OT_edit_curve.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True}, None),
-        _hover("SHAPE"),
+        hover_keymap("SHAPE"),
     )
 
 
-class AddPointTool(_Tool, WorkSpaceTool):
+class AddPointTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = "designblender.add_point_tool"
     bl_label = "Add Point"
     bl_description = "Press on an edge and slide to where the new point should be"
@@ -657,7 +665,7 @@ class AddPointTool(_Tool, WorkSpaceTool):
     bl_cursor = "CROSSHAIR"
     bl_keymap = (
         (DESIGNBLENDER_OT_add_point.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True}, None),
-        _hover("SHAPE"),
+        hover_keymap("SHAPE"),
     )
 
 
