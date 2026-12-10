@@ -150,6 +150,13 @@ class MeshingTest(unittest.TestCase):
         g.pieces[0].state = "off"
         self.assertEqual(len(meshing.build(g, cdt).rest), 0)
 
+    def test_only_some_pieces(self):
+        g = two_panels()
+        mesh = meshing.build(g, cdt, pieces=[g.pieces[1].id])
+        self.assertEqual(mesh.pieces, [g.pieces[1].id])
+        self.assertEqual(mesh.chains, [])
+        self.assertEqual(len(meshing.build(g, cdt, pieces=[]).rest), 0)
+
     def test_bad_patterns_are_named(self):
         def crossed(g):
             points = g.pieces[0].points

@@ -49,9 +49,13 @@ class GarmentMesh:
     edge_vertices: dict  # edge ID -> vertices from its start to its end
 
 
-def build(garment, cdt):
-    """Mesh every piece that is not off, and pair up the enabled seams."""
-    pieces = [p for p in garment.pieces if p.state != "off"]
+def build(garment, cdt, pieces=None):
+    """Mesh every piece that is not off, and pair up the enabled seams.
+
+    `pieces` limits this to some piece IDs. Seams to other pieces are left out.
+    """
+    pieces = [p for p in garment.pieces
+              if p.state != "off" and (pieces is None or p.id in pieces)]
     outlines = _Edges(garment, pieces)
     seams = [
         s for s in garment.seams

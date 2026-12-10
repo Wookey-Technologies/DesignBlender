@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 1  # must equal dbs_version() in native/capi.cpp
+_VERSION = 2  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -39,7 +39,7 @@ def _load():
             ("start", ct.c_int, [session, real, real]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
-            ("grab", ct.c_int, [session, count, real, real, real]),
+            ("grab", ct.c_int, [session, array, array, count]),
             ("release", None, [session]),
             ("positions", ct.c_int, [session, array]),
             ("sewn", ct.c_int, [session]),
@@ -133,8 +133,10 @@ class _Simulation:
     def set_gravity(self, gravity):
         self._call("set_gravity", gravity)
 
-    def grab(self, vertex, target):
-        self._call("grab", int(vertex), *map(float, target))
+    def grab(self, vertices, targets):
+        ids = _array(vertices, np.uint32, len(vertices))
+        xyz = _array(targets, np.float64, len(vertices), 3)
+        self._call("grab", ids.ctypes.data, xyz.ctypes.data, len(ids))
 
     def release(self):
         if self._session:
