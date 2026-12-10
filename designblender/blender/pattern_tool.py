@@ -92,16 +92,22 @@ class PatternTool(MouseTool):
 
     @classmethod
     def poll(cls, context):
-        return pattern_editor.is_pattern_editor(context)
+        return (pattern_editor.is_pattern_editor(context)
+                and context.region is not None and context.region.type == "WINDOW")
 
     def invoke(self, context, event):
+        if any(r.type != "WINDOW" and r.x <= event.mouse_x < r.x + r.width
+               and r.y <= event.mouse_y < r.y + r.height for r in context.area.regions):
+            return {"PASS_THROUGH"}
         self._region = context.region
         state.hover = None
         self.typed, self.dragged, self._pressed_at = "", False, None
         self._read(context, event)
         context.workspace.status_text_set(self.status)
-        context.window_manager.modal_handler_add(self)
-        return self._guard(context, self._start, event)
+        result = self._guard(context, self._start, event)
+        if result == {"RUNNING_MODAL"}:
+            context.window_manager.modal_handler_add(self)
+        return result
 
     def modal(self, context, event):
         if self.navigating(event):

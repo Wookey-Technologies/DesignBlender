@@ -6,7 +6,9 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import document, fabrics
-from . import shape_object, store
+from . import graphic_look, shape_object, store
+
+image_for_graphic = graphic_look.image_for_graphic
 
 MATERIALS = "designblender_fabric_materials"
 _OWNER = "designblender_material_owner"
@@ -79,6 +81,8 @@ def make_local(root):
     if root.get(_OWNER) == root and not shared:
         return
     copies = {fid: mat.copy() for fid, mat in old.items()}
+    for mat in copies.values():
+        graphic_look.make_local(mat)
     root[MATERIALS] = copies
     root[_OWNER] = root
     from . import finished_mesh
@@ -112,6 +116,7 @@ def ensure(root, fabric):
 
 def duplicate(root, source, target):
     mat = ensure(root, source).copy()
+    graphic_look.make_local(mat)
     mat.name = target.name
     root[MATERIALS][target.id] = mat
     root[_COLORS][target.id] = target.color
@@ -151,12 +156,17 @@ def _color(mat, fabric):
         surface.inputs["Base Color"].default_value = rgba
     if tint and tuple(tint.inputs[1].default_value) != rgba:
         tint.inputs[1].default_value = rgba
+    artwork = node(mat, graphic_look.GROUP)
+    if artwork and artwork.get(graphic_look._MANAGED) and not artwork.inputs[0].is_linked:
+        if tuple(artwork.inputs[0].default_value) != rgba:
+            artwork.inputs[0].default_value = rgba
     if tuple(mat.diffuse_color) != rgba:
         mat.diffuse_color = rgba
 
 
 def refresh(root, garment):
     """Update appearance in place. An unchanged garment writes nothing."""
+    graphic_look.prune(root, garment)
     obj = shape_object.find(root)
     if obj is None and MATERIALS not in root:
         return
@@ -185,6 +195,14 @@ def refresh(root, garment):
                 _color(mat, fabric)
             if fabric.id not in colors or tuple(colors[fabric.id]) != tuple(fabric.color):
                 colors[fabric.id] = fabric.color
+    mesh_pieces = list(obj.data[shape_object._MARK]) if obj is not None else [p.id for p in garment.pieces]
+    material_fabrics = {}
+    for fabric in garment.fabrics:
+        mat = material(root, fabric.id)
+        if mat is not None:
+            material_fabrics.setdefault(mat, set()).add(fabric.id)
+    for mat, fabric_ids in material_fabrics.items():
+        graphic_look.refresh(root, garment, mat, fabric_ids, mesh_pieces)
     if obj is not None and obj.mode == "EDIT":
         # Its attributes read as empty now, and its faces belong to the editor.
         _waiting.add(root.name)

@@ -335,6 +335,8 @@ def _copy_pieces(garment, piece_ids):
             line.id = renew(line.id)
         for notch in piece.notches:
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
+        for graphic in piece.graphics:
+            graphic.id = renew(graphic.id)
         piece.placement = None
         if piece.symmetry is not None:
             piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
@@ -393,7 +395,10 @@ def rotate_pieces(garment, piece_ids, angle, pivot):
 
 
 def scale_pieces(garment, piece_ids, scale, pivot):
-    """Resize pieces along the table's X and Y axes."""
+    """Resize pieces along the table's X and Y axes.
+
+    Artwork sides scale by the stretch along each side's own direction.
+    """
     if min(scale) <= 0:
         raise EditError("Scale must be more than zero")
     matrix = np.diag(np.asarray(scale, dtype=float))
@@ -404,14 +409,22 @@ def scale_pieces(garment, piece_ids, scale, pivot):
         if piece.id in resized:  # already resized as its partner's mirror image
             continue
         _transform_locally(piece, set(piece.points), matrix, np.zeros(2), np.zeros(2))
-        _mirror_geometry(garment, piece)
         link = linked_partner(garment, piece)
+        if link:
+            from . import graphics
+            turn = _rotation(piece.layout.rotation)
+            flip = np.diag([-1.0, 1.0])
+            graphics.transform(link[1], flip @ turn.T @ matrix @ turn @ flip)
+        _mirror_geometry(garment, piece)
         resized |= {piece.id} | ({link[1].id} if link else set())
 
 
 def _transform_locally(piece, point_ids, table_matrix, local_pivot, local_offset):
     turn = _rotation(piece.layout.rotation)
     matrix = turn.T @ table_matrix @ turn
+    if point_ids == set(piece.points):
+        from . import graphics
+        graphics.transform(piece, matrix, local_pivot, local_offset)
     for point_id in point_ids:
         arm = np.subtract(piece.points[point_id], local_pivot)
         piece.points[point_id] = _vec(matrix @ arm + local_pivot + local_offset)
