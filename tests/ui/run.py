@@ -97,6 +97,8 @@ class UI:
         folder = os.environ.get("DESIGNBLENDER_SHOTS")
         if folder:
             with self.context():
+                # The screenshot may otherwise read a buffer from some frames ago.
+                bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=4)
                 bpy.ops.screen.screenshot(filepath=os.path.join(folder, name + ".png"))
 
 
