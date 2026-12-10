@@ -24,7 +24,7 @@ def _selected_lines(garment):
 
 
 def _is_attachment(place):
-    return isinstance(place, str) or (isinstance(place, tuple) and len(place) == 2 and isinstance(place[0], str))
+    return isinstance(place, str) or isinstance(place[0], str)
 
 
 def _pick_outline_snap(piece, pointer, reach):
@@ -42,6 +42,8 @@ def _pick_outline_snap(piece, pointer, reach):
     best_edge = None
     for edge in piece.outline:
         curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+        if (pointer < curve.min(axis=0) - reach).any() or (pointer > curve.max(axis=0) + reach).any():
+            continue
         t, where, dist = curves.nearest(curve, pointer)
         if dist <= reach and (best_edge is None or dist < best_edge[0]):
             best_edge = dist, edge, curve, t, where

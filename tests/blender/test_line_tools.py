@@ -2,14 +2,15 @@
 """Tests internal lines, holes, folds, notches and panel helpers inside Blender."""
 import math
 import unittest
+from unittest.mock import patch
 
 import bpy
 import numpy as np
 
 import designblender
-from designblender.blender import pattern_editor, state, store
+from designblender.blender import draw_tools, line_tools, pattern_editor, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import document as doc, editing, lines, meshing, picking
+from designblender.core import curves, document as doc, editing, lines, meshing, picking
 from samples import pair_up, two_panels
 
 
@@ -72,6 +73,70 @@ class LinesMeshingTest(unittest.TestCase):
         lines.add_line(g, oval.id, [(oval.outline[0].id, 0.5), (0.2, 0.15), (oval.outline[2].id, 0.5)])
         self.check_meshes(g)
 
+    def test_line_close_to_concave_outline_on_moved_rotated_linked_pieces_meshes(self):
+        g = doc.new_garment("Concave")
+        piece = editing.add_polygon(g, "U", [
+            (0, 0), (1, 0), (1, 1), (.6, 1), (.6, .2), (.4, .2), (.4, 1), (0, 1)])
+        local = editing.to_local(piece, [(.9, .9), (.60002, .9), (.60002, .19998),
+                                        (.39998, .19998), (.39998, .9), (.1, .9)])
+        editing.move_pieces(g, [piece.id], (1.7, -.6))
+        editing.rotate_pieces(g, [piece.id], .73, (0, 0))
+        editing.duplicate_pieces(g, [piece.id], (1.5, 0))
+        pair_up(g)
+        editing._mirror_geometry(g, piece)
+        lines.add_line(g, piece.id, editing.to_table(piece, local))
+        self.check_meshes(g)
+
+    def test_line_beside_curve_is_refused_before_it_can_break_meshing(self):
+        g = doc.new_garment("Curved")
+        piece = editing.add_ellipse(g, "Oval", (0, 0), (.4, .3))
+        curve = editing.to_table(piece, editing.edge_curve(piece, piece.outline[0]))
+        center = np.array([.2, .15])
+        end = curves.evaluate(curve, .123)
+        end += (center - end) / np.linalg.norm(center - end) * .00002
+        before = doc.dumps(g)
+        with self.assertRaisesRegex(editing.EditError, "particle distance"):
+            lines.add_line(g, piece.id, [end, center])
+        self.assertEqual(doc.dumps(g), before)
+        self.check_meshes(g)
+        piece.particle_distance = .003
+        lines.add_line(g, piece.id, [end, center])
+        self.check_meshes(g)
+
+    def test_two_arc_loop_must_survive_particle_sampling(self):
+        g = doc.new_garment("Small loop")
+        piece = editing.add_rectangle(g, "Panel", (0, 0), (.4, .4))
+        piece.particle_distance = .02
+        arcs = [np.array([[.195, .2], [.195, .207], [.205, .207], [.205, .2]]),
+                np.array([[.205, .2], [.205, .193], [.195, .193], [.195, .2]])]
+        before = doc.dumps(g)
+        with self.assertRaisesRegex(editing.EditError, "particle distance"):
+            lines.add_curved_line(g, piece.id, arcs)
+        self.assertEqual(doc.dumps(g), before)
+        self.check_meshes(g)
+        piece.particle_distance = .003
+        lines.add_curved_line(g, piece.id, arcs)
+        lines.set_hole(g, [piece.lines[0].id], True)
+        mesh = self.check_meshes(g)
+        self.assertLess(mesh_areas(mesh).sum(), .4 * .4)
+
+    def test_line_checks_the_linked_partners_particle_distance(self):
+        g = two_panels()
+        pair_up(g)
+        editing._mirror_geometry(g, g.pieces[0])
+        source, partner = g.pieces
+        source.particle_distance = .003
+        partner.particle_distance = .02
+        arcs = [np.array([[.195, .2], [.195, .207], [.205, .207], [.205, .2]]),
+                np.array([[.205, .2], [.205, .193], [.195, .193], [.195, .2]])]
+        before = doc.dumps(g)
+        with self.assertRaisesRegex(editing.EditError, "particle distance"):
+            lines.add_curved_line(g, source.id, arcs)
+        self.assertEqual(doc.dumps(g), before)
+        partner.particle_distance = .003
+        lines.add_curved_line(g, source.id, arcs)
+        self.check_meshes(g)
+
     def test_mirrored_pair_operations_all_mesh(self):
         g = two_panels()
         pair_up(g)
@@ -94,6 +159,21 @@ class LinePanelAndDrawingTest(unittest.TestCase):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()
         self.addCleanup(designblender.unregister)
+
+    def test_shape_preview_before_first_click_does_not_raise(self):
+        tool = draw_tools._ShapeTool()
+        tool.start = None
+        tool.snapped = lambda: np.array([.1, .2])
+        self.assertEqual(tool.preview(bpy.context).lines, [])
+
+    def test_outline_snap_skips_distant_curves(self):
+        g = doc.new_garment("Curved")
+        piece = editing.add_ellipse(g, "Oval", (0, 0), (.4, .3))
+        for _ in range(3):
+            for edge in list(piece.outline):
+                editing.split_edge(g, edge.id, .5)
+        with patch.object(curves, "nearest", side_effect=AssertionError("unneeded curve solve")):
+            self.assertIsNone(line_tools._pick_outline_snap(piece, np.array([.2, .15]), .001))
 
     def test_line_properties_do_not_mutate_on_read_and_update_document(self):
         bpy.ops.designblender.new_garment()

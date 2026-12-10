@@ -137,7 +137,8 @@ class _ShapeTool(_DrawTool):
         return drafting.snap_to_points(self.pointer, self.targets, self.reach)[0]
 
     def corners(self, context):
-        size = self.snapped() - self.start
+        start = self.snapped() if self.start is None else self.start
+        size = self.snapped() - start
         signs = np.where(size < 0, -1.0, 1.0)
         if self.shift:
             size = signs * np.abs(size).max()
@@ -146,8 +147,8 @@ class _ShapeTool(_DrawTool):
         if typed[0] and typed[1]:
             size = signs * typed
         if self.alt:
-            return self.start - size, self.start + size
-        return self.start, self.start + size
+            return start - size, start + size
+        return start, start + size
 
     def press(self, context):
         if self.start is None:
@@ -163,6 +164,8 @@ class _ShapeTool(_DrawTool):
 
     def preview(self, context):
         drawing = pattern_editor.Drawing()
+        if self.start is None:
+            return drawing
         a, b = self.corners(context)
         low, high = np.minimum(a, b), np.maximum(a, b)
         if self.shape == "RECTANGLE":

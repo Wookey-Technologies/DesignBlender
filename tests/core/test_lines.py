@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -332,6 +333,85 @@ class LineTest(unittest.TestCase):
         # Default kinds still prefers edge over line.
         hit_edge = picking.pick(g, (0.25, 0.203), 0.01)
         self.assertEqual(hit_edge.kind, "edge")
+
+    def test_attachment_at_roundoff_distance_does_not_leave_a_partial_edit(self):
+        g = doc.new_garment("g")
+        piece = editing.add_rectangle(g, "Panel", (0, 0), (1.3, 1.3))
+        before = doc.dumps(g)
+        fraction = np.nextafter(1 - editing.MIN_LENGTH / 1.3, 0)
+        try:
+            lines.add_line(g, piece.id, [
+                (piece.outline[0].id, .25), (.65, .65), (piece.outline[1].id, fraction)])
+        except EditError:
+            self.assertEqual(doc.dumps(g), before)
+        doc.validate(g)
+
+    def test_piece_picking_does_not_solve_nearest_points_on_curves(self):
+        g = doc.new_garment("g")
+        piece = editing.add_ellipse(g, "Oval", (0, 0), (.5, .6))
+        for i in range(12):
+            x = .12 + i * .02
+            lines.add_ellipse(g, piece.id, (x, .25), (x + .01, .27))
+        with patch.object(curves, "nearest", side_effect=AssertionError("unneeded curve solve")):
+            hit = picking.pick(g, (.25, .3), .01, kinds=("piece",))
+        self.assertEqual(hit.id, piece.id)
+
+    def test_line_behind_another_piece_does_not_intercept_its_clicks(self):
+        g = doc.new_garment("g")
+        bottom = editing.add_rectangle(g, "Bottom", (0, 0), (.5, .6))
+        lines.add_line(g, bottom.id, [(.1, .2), (.4, .2)])
+        top = editing.add_rectangle(g, "Top", (0, 0), (.5, .6))
+        hit = picking.pick(g, (.25, .2), .01, kinds=("line", "piece"))
+        self.assertEqual((hit.kind, hit.id), ("piece", top.id))
+
+    def test_preview_reuses_unchanged_curves_and_refreshes_edited_curves(self):
+        g = doc.new_garment("g")
+        piece = editing.add_ellipse(g, "Oval", (0, 0), (.5, .6))
+        for i in range(12):
+            x = .12 + i * .02
+            lines.add_ellipse(g, piece.id, (x, .25), (x + .01, .27))
+        places = [(.15, .15), (.35, .15)]
+        lines.check_line(g, piece.id, places)
+        with patch.object(curves, "flatten", wraps=curves.flatten) as flatten:
+            lines.check_line(g, piece.id, places)
+            self.assertEqual(flatten.call_count, 0)
+            editing.bend_edge(g, piece.outline[0].id, .5, (.001, .001))
+            lines.check_line(g, piece.id, places)
+            self.assertGreater(flatten.call_count, 0)
+
+    def test_line_picking_only_solves_curves_within_reach(self):
+        g = doc.new_garment("g")
+        piece = editing.add_rectangle(g, "Panel", (0, 0), (.5, .6))
+        for i in range(12):
+            x = .12 + i * .02
+            lines.add_ellipse(g, piece.id, (x, .25), (x + .01, .27))
+        with patch.object(curves, "nearest", wraps=curves.nearest) as nearest:
+            hit = picking.pick(g, (.125, .25), .001, kinds=("line",))
+            self.assertEqual(hit.id, piece.lines[0].id)
+            self.assertLessEqual(nearest.call_count, 4)
+
+    def test_split_attachments_preserve_seams_and_notches_from_either_partner(self):
+        for side in (0, 1):
+            with self.subTest(side=side):
+                g = mirrored_panels()
+                piece = g.pieces[side]
+                edge = piece.outline[1]
+                lines.add_notch(g, edge.id, .2)
+                lines.add_notch(g, edge.id, .8)
+                original_notches = {n.id: curves.evaluate(editing.edge_curve(p, g.edge_owners()[n.edge][1]),
+                    curves.fraction_to_t(editing.edge_curve(p, g.edge_owners()[n.edge][1]), n.position))
+                    for p in g.pieces for n in p.notches}
+                lines.add_line(g, piece.id, [(edge.id, .3),
+                    editing.to_table(piece, (.25 if side == 0 else -.25, .3)), (edge.id, .7)])
+                self.assertMirrored(g)
+                self.assertEqual(len(g.seams), 2)
+                self.assertEqual([len(s.a) for s in g.seams], [3, 1])
+                self.assertEqual([len(s.b) for s in g.seams], [3, 1])
+                for p in g.pieces:
+                    for notch in p.notches:
+                        curve = editing.edge_curve(p, g.edge_owners()[notch.edge][1])
+                        self.assertClose(curves.evaluate(curve, curves.fraction_to_t(curve, notch.position)),
+                                         original_notches[notch.id])
 
 
 if __name__ == "__main__":

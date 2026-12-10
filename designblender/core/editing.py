@@ -447,7 +447,7 @@ def split_edge(garment, edge_id, fraction):
     """
     piece, path, i = _find_edge(garment, edge_id)
     total = curves.length(edge_curve(piece, path[i]))
-    if not MIN_LENGTH < fraction * total < total - MIN_LENGTH:
+    if not (MIN_LENGTH < fraction * total and MIN_LENGTH < (1.0 - fraction) * total):
         raise EditError("There is already a point here")
     result = _split_edge(garment, piece, path, i, fraction)
     link = linked_partner(garment, piece)

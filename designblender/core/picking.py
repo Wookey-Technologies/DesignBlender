@@ -10,7 +10,7 @@ from typing import Optional
 
 import numpy as np
 
-from . import curves, editing
+from . import curves, editing, polylines
 from .document import piece_edges
 
 TOLERANCE = 1e-4  # m, how closely polylines follow curves
@@ -55,13 +55,7 @@ def garment_bounds(garment, piece_ids=None):
 
 def contains(polygon, point):
     """Whether a closed polyline goes around a point an odd number of times."""
-    x, y = point
-    a, b = polygon[:-1], polygon[1:]
-    crosses = (a[:, 1] > y) != (b[:, 1] > y)
-    a, b = a[crosses], b[crosses]
-    at = a[:, 0] + (y - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
-    return bool(np.count_nonzero(at > x) % 2)
-
+    return bool(polylines.contains(polygon, point))
 
 def pick(garment, position, radius, selected=(), kinds=None):
     """Return the Hit nearest the pointer, or None.
@@ -82,30 +76,37 @@ def pick(garment, position, radius, selected=(), kinds=None):
             hit = Hit(kind, item_id, piece.id, (float(where[0]), float(where[1])), fraction)
             found[rank] = distance, hit
 
+    wanted = set(kinds) if kinds is not None else {"start_handle", "end_handle", "point", "notch", "edge", "line", "piece"}
     inside = None
     for piece in reversed(garment.pieces):
         edges = {e.id: editing.to_table(piece, editing.edge_curve(piece, e)) for e in piece_edges(piece)}
         hull = np.concatenate(list(edges.values()))
         if (position < hull.min(axis=0) - radius).any() or (position > hull.max(axis=0) + radius).any():
             continue
-        for edge_id, curve in edges.items():
-            if edge_id in selected and not curves.is_line(curve):
-                offer(0, "start_handle", edge_id, piece, curve[1])
-                offer(0, "end_handle", edge_id, piece, curve[2])
-        for point_id, point in piece.points.items():
-            offer(1, "point", point_id, piece, editing.to_table(piece, point))
-        for notch in piece.notches:
-            curve = edges[notch.edge]
-            where = curves.evaluate(curve, float(curves.fraction_to_t(curve, notch.position)))
-            offer(2, "notch", notch.id, piece, where, notch.position)
-        for edge_id, curve in edges.items():
-            t, where, _ = curves.nearest(curve, position)
-            offer(3, "edge", edge_id, piece, where, t)
-        if kinds is None or "line" in kinds:
-            for line in piece.lines:
-                for edge in line.edges:
-                    _, where, _ = curves.nearest(edges[edge.id], position)
-                    offer(4, "line", line.id, piece, where)
+        if wanted & {"start_handle", "end_handle"}:
+            for edge_id, curve in edges.items():
+                if edge_id in selected and not curves.is_line(curve):
+                    offer(0, "start_handle", edge_id, piece, curve[1])
+                    offer(0, "end_handle", edge_id, piece, curve[2])
+        if "point" in wanted:
+            for point_id, point in piece.points.items():
+                offer(1, "point", point_id, piece, editing.to_table(piece, point))
+        if "notch" in wanted:
+            for notch in piece.notches:
+                curve = edges[notch.edge]
+                where = curves.evaluate(curve, float(curves.fraction_to_t(curve, notch.position)))
+                offer(2, "notch", notch.id, piece, where, notch.position)
+        if wanted & {"edge", "line"}:
+            line_ids = {e.id: line.id for line in piece.lines for e in line.edges}
+            for edge_id, curve in edges.items():
+                if "edge" not in wanted and edge_id not in line_ids:
+                    continue
+                if (position < curve.min(axis=0) - radius).any() or (position > curve.max(axis=0) + radius).any():
+                    continue
+                t, where, _ = curves.nearest(curve, position)
+                offer(3, "edge", edge_id, piece, where, t)
+                if edge_id in line_ids and inside is None:
+                    offer(4, "line", line_ids[edge_id], piece, where)
         if inside is None and (kinds is None or "piece" in kinds) and contains(path_polyline(piece, piece.outline), position):
             inside = piece
     if found:

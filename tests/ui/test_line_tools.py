@@ -248,3 +248,96 @@ def test_notch_hover_place_drag_and_delete(ui):
     yield from ui.key("X")
     assert all(n.id != notch_id for n in ui.garment().pieces[0].notches)
     assert len(ui.garment().pieces[0].notches) == 1
+
+
+def test_click_again_selects_piece_under_line_and_drag_uses_piece(ui):
+    ui.create(BOX)
+    root = state.root(bpy.context)
+    garment = store.load(root)
+    piece = garment.pieces[0]
+    line_id = lines.add_line(garment, piece.id, [(-.19, -.09), (.19, .14)])
+    store.save(root, garment, undo_message="add line")
+    ui.tool("edit_piece")
+    yield
+    yield from ui.click((0, .025))
+    assert state.selection == {line_id}
+    yield from ui.click((0, .025))
+    assert state.selection == {piece.id}, state.selection
+    yield from ui.drag((0, .025), (.05, .075), ctrl=True)
+    close(ui.garment().pieces[0].layout.position, np.array(piece.layout.position) + (.05, .05), 1e-3)
+    yield from ui.key("Z", oskey=True)
+    yield
+    close(ui.garment().pieces[0].layout.position, piece.layout.position)
+
+
+def test_line_cancel_redo_and_linked_notch_preview_cancel(ui):
+    ui.create(BOX)
+    before = state.root(bpy.context)[store.PROPERTY]
+    ui.tool("draw_line")
+    yield
+    yield from ui.click((-.12, -.05))
+    yield from ui.click((.1, .08))
+    yield from ui.key("ESC")
+    assert state.root(bpy.context)[store.PROPERTY] == before
+    assert state.overlay is None and state._preview is None
+    yield from ui.click((-.12, -.05))
+    yield from ui.click((.1, .08))
+    yield from ui.key("RET")
+    saved = state.root(bpy.context)[store.PROPERTY]
+    yield from ui.key("Z", oskey=True)
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == before
+    yield from ui.key("Z", oskey=True, shift=True)
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == saved
+
+    root = state.root(bpy.context)
+    garment = store.load(root)
+    piece = garment.pieces[0]
+    partner = editing.duplicate_pieces(garment, [piece.id], (.05, 0))[0]
+    from samples import pair_up
+    pair_up(garment)
+    editing._mirror_geometry(garment, piece)
+    notch_id = lines.add_notch(garment, partner.outline[0].id, .25)
+    store.save(root, garment, undo_message="paired notch")
+    state.garment(bpy.context)
+    ui.tool("notch")
+    yield
+    curve = editing.to_table(partner, editing.edge_curve(partner, partner.outline[0]))
+    start, end = curve[0] * .75 + curve[-1] * .25, curve[0] * .25 + curve[-1] * .75
+    ui.move(start)
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    ui.move(end)
+    yield
+    assert state._preview is not None
+    assert all(abs(p.notches[0].position - .75) < .02 for p in ui.garment().pieces)
+    before = root[store.PROPERTY]
+    yield from ui.key("ESC")
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert root[store.PROPERTY] == before
+    assert state._preview is None
+    yield from ui.drag(start, end)
+    assert all(abs(p.notches[0].position - .75) < .02 for p in ui.garment().pieces)
+    yield from ui.key("Z", oskey=True)
+    yield
+    assert all(abs(p.notches[0].position - .25) < .02 for p in ui.garment().pieces)
+    yield from ui.key("Z", oskey=True, shift=True)
+    yield
+    assert all(abs(p.notches[0].position - .75) < .02 for p in ui.garment().pieces)
+
+
+def test_internal_shape_invoked_before_first_click(ui):
+    ui.create(BOX)
+    ui.tool("edit_piece")
+    ui.move((-.12, -.06))
+    yield
+    with ui.context():
+        result = bpy.ops.designblender.draw_line_shape("INVOKE_DEFAULT", shape="RECTANGLE")
+    assert result == {"RUNNING_MODAL"}, result
+    yield
+    yield from ui.click((-.12, -.06))
+    yield from ui.click((.08, .08))
+    assert len(ui.garment().pieces[0].lines) == 1

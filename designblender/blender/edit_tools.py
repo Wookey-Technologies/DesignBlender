@@ -345,6 +345,10 @@ class DESIGNBLENDER_OT_edit(_EditTool, Operator):
         self.start = self.pointer
         self.extend = self.shift
         self.hit = _pick(state.garment(context), self.pointer, self.reach, self.level)
+        self.line_under_piece = None
+        if self.hit is not None and self.hit.kind == "line" and self.hit.piece in state.selection and not self.extend:
+            self.line_under_piece = self.hit.id
+            self.hit = picking.Hit("piece", self.hit.piece, self.hit.piece, self.hit.position)
         self.was_selected = self.hit is not None and self.hit.id in state.selection
         if self.hit is not None and not self.was_selected:
             if not self.extend:
@@ -381,7 +385,8 @@ class DESIGNBLENDER_OT_edit(_EditTool, Operator):
                 state.selection.discard(self.hit.id)
             else:
                 state.selection.clear()
-                state.selection.add(self.hit.id)
+                target = self.line_under_piece or (self.hit.piece if self.hit.kind == "line" else self.hit.id)
+                state.selection.add(target)
         # Selection is not part of undo, so this must not add an undo step.
         return self.cancelled(context)
 
