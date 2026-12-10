@@ -56,7 +56,7 @@ class Simulation(Protocol):
     def grab(self, vertices, targets) -> None:
         """Pull vertices toward (k, 3) targets, instead of any held before.
 
-        Hold a patch about 2 cm wide. A single vertex stretches fine cloth
+        Hold a patch about 2 cm in radius. A single vertex stretches fine cloth
         into a spike.
         """
 
