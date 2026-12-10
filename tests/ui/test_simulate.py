@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+import math
+
+import bpy
+import numpy as np
+
+from designblender.blender import shape_object, simulate, state, store
+from designblender.blender.delaunay import cdt
+from designblender.core import meshing
+from samples import two_panels
+
+
+def set_up(distance=0.02):
+    """Two panels in half circles around an egg-shaped body, 6 cm open."""
+    g = two_panels()
+    g.particle_distance = distance
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(0, 0, 1), scale=(0.17, 0.12, 0.45))
+    bpy.context.scene.designblender.body = bpy.context.object
+    mesh = meshing.build(g, cdt)
+    opening = 0.03 / 0.21
+    angle = opening + mesh.rest[:, 0] / 0.5 * (math.pi - 2 * opening)
+    angle = np.where(mesh.vertex_piece == 0, -angle, angle)
+    positions = np.column_stack([-0.21 * np.cos(angle), 0.18 * np.sin(angle), 0.75 + mesh.rest[:, 1]])
+    shape_object.show(root, mesh, positions)
+    bpy.ops.ed.undo_push(message="Set up")
+    return mesh
+
+
+def shape():
+    return shape_object.read(shape_object.find(state.root(bpy.context)))
+
+
+def gap(mesh):
+    p = shape().positions
+    return max(np.linalg.norm(p[c.a] - p[c.b], axis=1).max() for c in mesh.chains)
+
+
+def start(ui):
+    with ui.context():
+        assert bpy.ops.designblender.simulate("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
+
+
+def until(condition, what, ticks=2000):
+    for _ in range(ticks):
+        if condition():
+            return
+        yield
+    raise AssertionError("timed out waiting for " + what)
+
+
+def test_simulate_settles_and_undoes_in_one_step(ui):
+    mesh = set_up()
+    before = shape().positions
+    assert gap(mesh) > 0.04
+    start(ui)
+    yield from until(lambda: simulate._runner and simulate._runner.steps > 30, "the first steps")
+    yield
+    assert np.abs(shape().positions - before).max() > 0.001, "the view did not update"
+    yield from until(lambda: not simulate.running(), "settling")
+    assert simulate._message.startswith("Settled"), simulate._message
+    assert gap(mesh) < 1e-5
+    ui.area.ui_type = "VIEW_3D"
+    ui.area.spaces.active.show_region_ui = True
+    yield
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    sidebar.active_panel_category = "DesignBlender"
+    for obj in bpy.context.scene.objects:
+        obj.hide_set(obj.name == "Cube")
+    with ui.context():
+        bpy.ops.view3d.view_axis(type="FRONT")
+        bpy.ops.view3d.view_selected()  # the body
+    for _ in range(20):  # the view moves smoothly
+        yield
+    ui.screenshot("simulate")
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert np.allclose(shape().positions, before, atol=1e-6)
+
+
+def test_escape_stops_and_gravity_changes_live(ui):
+    set_up()
+    start(ui)
+    runner = simulate._runner
+    yield from until(lambda: runner.steps > 5, "the first steps")
+    bpy.context.scene.designblender_simulation.gravity = False
+    yield
+    yield
+    yield from ui.key("ESC")
+    yield from until(lambda: not simulate.running(), "stopping", 200)
+    assert simulate._message.startswith("Stopped"), simulate._message
+    assert not runner.alive()
+    bpy.context.scene.designblender_simulation.gravity = True
+
+
+def test_editing_the_garment_stops_it(ui):
+    set_up()
+    start(ui)
+    yield from until(lambda: simulate._runner.steps > 5, "the first steps")
+    root = state.root(bpy.context)
+    garment = store.load(root)
+    garment.pieces[0].name = "Changed"
+    store.save(root, garment)
+    yield from until(lambda: not simulate.running(), "stopping", 200)
+    assert "garment changed" in simulate._message, simulate._message
+
+
+def test_unplaced_garment_is_refused(ui):
+    g = two_panels()
+    bpy.context.scene.designblender.garment = store.create(bpy.context, g)
+    bpy.context.scene.designblender_simulation.floor = True
+    with ui.context():
+        try:
+            bpy.ops.designblender.simulate("INVOKE_DEFAULT")
+            raise AssertionError("it started")
+        except RuntimeError as error:
+            assert "Place at least one piece" in str(error), error
+    bpy.context.scene.designblender_simulation.floor = False
+    yield
