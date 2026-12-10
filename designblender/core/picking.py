@@ -21,7 +21,8 @@ class Hit:
     """Something under the pointer.
 
     `kind` is "start_handle", "end_handle", "point", "notch", "edge", "line", "piece"
-    or, from sewing.pick_seam, "seam". `id` is the ID of that thing, or of the edge for a handle.
+    or "attachment", or, from sewing.pick_seam, "seam".
+    `id` is the ID of that thing, or of the edge for a handle.
     `fraction` is the position along the edge, for an edge or a notch.
     """
 
@@ -149,3 +150,25 @@ def pick_box(garment, corner, opposite, kinds=("point", "edge")):
                 if inside((np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0))):
                     result.add(line.id)
     return result
+
+
+def pick_attachment(garment, position):
+    """Pick a held band inside its own cloth, newest first where bands overlap."""
+    position = np.asarray(position, dtype=float)
+    piece = next((p for p in reversed(garment.pieces)
+                  if contains(path_polyline(p, p.outline), position)
+                  and not any(contains(path_polyline(p, l.edges), position) for l in p.lines if l.hole)), None)
+    if piece is None:
+        return None
+    local = editing.to_local(piece, position)
+    edges = {e.id: e for e in piece_edges(piece)}
+    for attachment in reversed(garment.attachments):
+        for span in attachment.spans:
+            if span.edge not in edges:
+                continue
+            curve = editing.edge_curve(piece, edges[span.edge])
+            low, high = sorted(float(t) for t in curves.fraction_to_t(curve, [span.start, span.end]))
+            _, _, distance = curves.nearest(curves.subcurve(curve, low, high), local)
+            if distance <= attachment.width:
+                return Hit("attachment", attachment.id, piece.id, tuple(float(v) for v in position))
+    return None

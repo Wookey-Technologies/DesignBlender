@@ -2,8 +2,8 @@
 """Pattern editing operations on a garment document.
 
 Each function changes the garment in place and leaves it structurally valid:
-seam spans and notches stay on the same stretch of cloth, and a shape-linked
-partner piece receives the mirrored edit. A function that cannot do what was
+seam and attachment spans and notches stay on the same stretch of cloth. A
+shape-linked partner piece receives the mirrored edit. A function that cannot do what was
 asked raises EditError, with a message for the user, before changing anything.
 
 "Table" coordinates are positions on the pattern table, after `Piece.layout`.
@@ -164,30 +164,31 @@ def check_edges(garment, piece_ids):
             raise EditError("Two corners would be at the same place")
 
 
-# --- Seam spans and notches ---------------------------------------------------
+# --- Spans and notches --------------------------------------------------------
 
 
 def _rewrite_spans(garment, rewrite):
-    """Replace every seam span by rewrite(span), a list of spans.
+    """Replace every seam and attachment span by rewrite(span), a list of spans.
 
     Neighboring spans that now continue each other are joined. Seams that lose
-    a whole side are removed.
+    a whole side and attachments that lose all spans are removed.
     """
-    kept = []
-    for seam in garment.seams:
-        for side in ("a", "b"):
-            spans = []
-            for span in (new for old in getattr(seam, side) for new in rewrite(old)):
-                last = spans[-1] if spans else None
-                if (last and last.edge == span.edge and abs(last.end - span.start) < 1e-9
-                        and (last.end > last.start) == (span.end > span.start)):
-                    last.end = span.end
-                else:
-                    spans.append(span)
-            setattr(seam, side, spans)
-        if seam.a and seam.b:
-            kept.append(seam)
-    garment.seams[:] = kept
+    for collection, sides in ((garment.seams, ("a", "b")), (garment.attachments, ("spans",))):
+        kept = []
+        for item in collection:
+            for side in sides:
+                spans = []
+                for span in (new for old in getattr(item, side) for new in rewrite(old)):
+                    last = spans[-1] if spans else None
+                    if (last and last.edge == span.edge and abs(last.end - span.start) < 1e-9
+                            and (last.end > last.start) == (span.end > span.start)):
+                        last.end = span.end
+                    else:
+                        spans.append(span)
+                setattr(item, side, spans)
+            if all(getattr(item, side) for side in sides):
+                kept.append(item)
+        collection[:] = kept
 
 
 def _drop_edges(garment, piece, edge_ids):
@@ -263,7 +264,7 @@ def add_ellipse(garment, name, corner, opposite):
 
 
 def delete_pieces(garment, piece_ids):
-    """Delete pieces with their seams. A many-to-many seam keeps its other spans."""
+    """Delete pieces and their marks. Sewn and held lines keep any other spans."""
     piece_ids = set(piece_ids)
     for piece_id in piece_ids:
         piece = garment.piece(piece_id)
@@ -273,7 +274,7 @@ def delete_pieces(garment, piece_ids):
 
 
 def duplicate_pieces(garment, piece_ids, offset):
-    """Copy pieces on the table, with the seams and pairs among them.
+    """Copy pieces on the table, with complete seams, attachments and pairs.
 
     The copies are not placed in 3D. Returns them in the order given.
     """
@@ -306,6 +307,13 @@ def duplicate_pieces(garment, piece_ids, offset):
             for span in seam.a + seam.b:
                 span.edge = new[span.edge]
             garment.seams.append(seam)
+    for attachment in list(garment.attachments):
+        if all(span.edge in new for span in attachment.spans):
+            attachment = copy.deepcopy(attachment)
+            attachment.id = garment.new_id("attachment")
+            for span in attachment.spans:
+                span.edge = new[span.edge]
+            garment.attachments.append(attachment)
     for pair in list(garment.pairs):
         if pair.a in new and pair.b in new:
             match = {new[a]: new[b] for a, b in pair.match.items() if a in new and b in new}
@@ -594,7 +602,7 @@ def _join(first, second, length_ratio):
 
 
 def delete_line(garment, line_id):
-    """Delete an internal line with its seams and notches."""
+    """Delete an internal line with its seams, attachments and notches."""
     piece = next(p for p in garment.pieces if any(line.id == line_id for line in p.lines))
     link = linked_partner(garment, piece)
     targets = [(piece, line_id)]
