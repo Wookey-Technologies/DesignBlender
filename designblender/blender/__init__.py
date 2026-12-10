@@ -4,9 +4,9 @@
 Each module listed in MODULES provides register() and unregister().
 """
 
-from . import pattern_editor, state
+from . import draw_tools, pattern_editor, state
 
-MODULES = (state, pattern_editor)
+MODULES = (state, pattern_editor, draw_tools)
 
 
 def register():
