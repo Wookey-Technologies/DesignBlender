@@ -6,6 +6,15 @@ result to Sansar.
 
 **Status: early development. There is nothing usable to install yet.**
 
+## Exporting to Sansar
+
+Once a garment has a draped 3D shape with closed seams (within 4 mm), choose
+**File > Export > Sansar Garment (.glb)** or use the **Sansar Export** panel in
+the 3D View sidebar's **DesignBlender** tab. The exporter welds sewn edges,
+packs pattern coordinates into non-overlapping corner rest and UVs, selects a
+Sansar fabric preset, rotates `-Y`-facing garments 180 degrees around Z to face
+Sansar's `+Y` forward axis, and verifies the resulting GLB before writing it.
+
 ## Development
 
 Requires Blender 5.3 or newer. Run every test with:

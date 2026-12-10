@@ -17,3 +17,5 @@ SansarClothFit (native/SansarClothFit)
 Eigen 3.4.0, compiled into the solver library but not stored here
   Mozilla Public License 2.0, with parts under BSD and similar licenses.
   Source: https://gitlab.com/libeigen/eigen/-/tree/3.4.0
+
+Sansar export code derives from the Sansar cloth exporter, relicensed to Apache-2.0 by its owner.
