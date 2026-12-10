@@ -53,7 +53,13 @@ class Simulation(Protocol):
     def sewn(self) -> bool: ...  # every seam is closed
     def motion(self) -> float: ...  # furthest move in the last step, meters
     def set_gravity(self, gravity: float) -> None: ...
-    def grab(self, vertex: int, target) -> None: ...
+    def grab(self, vertices, targets) -> None:
+        """Pull vertices toward (k, 3) targets, instead of any held before.
+
+        Hold a patch about 2 cm wide. A single vertex stretches fine cloth
+        into a spike.
+        """
+
     def release(self) -> None: ...
     def close(self) -> None: ...
 

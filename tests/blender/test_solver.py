@@ -9,7 +9,7 @@ import numpy as np
 from designblender import solver
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
-from designblender.core.document import new_garment
+from designblender.core.document import Seam, Span, new_garment
 from designblender.solver import sansar_clothfit
 from samples import add_rectangle, two_panels
 
@@ -151,14 +151,14 @@ class SimulationTest(unittest.TestCase):
             sim.step(STEP)
         np.testing.assert_allclose(sim.positions(), data.positions, atol=1e-9)
         with self.assertRaisesRegex(solver.SolverError, "frozen"):
-            sim.grab(0, (0, 0, 2))
+            sim.grab([0], [(0, 0, 2)])
 
     def test_grab_and_release(self):
         _, data = self.sheet()
         sim = solver.backend().start(data)
         corner = int(np.argmin(data.positions[:, :2].sum(axis=1)))
         held = data.positions[corner].copy()
-        sim.grab(corner, held)
+        sim.grab([corner], [held])
         for _ in range(60):
             sim.step(STEP)
         z = sim.positions()[:, 2]
@@ -168,6 +168,65 @@ class SimulationTest(unittest.TestCase):
         for _ in range(30):
             sim.step(STEP)
         self.assertLess(sim.positions()[corner, 2], held[2] - 0.05)
+
+    def test_holding_a_patch_does_not_spike_fine_cloth(self):
+        g = new_garment("Sheet")
+        g.particle_distance = 0.006
+        add_rectangle(g, "Sheet", 0.4, 0.4)
+        mesh = meshing.build(g, cdt)
+        flat = np.column_stack([mesh.rest - 0.2, np.ones(len(mesh.rest))])
+        data, _ = solver.cloth_input(g, mesh, flat)
+        patch = np.flatnonzero(np.hypot(flat[:, 0], flat[:, 1]) < 0.02)
+        sim = solver.backend().start(data, gravity=0.0)
+        stretch = 0
+        for i in range(60):
+            lift = 0.1 * min(1, (i + 1) / 30)
+            sim.grab(patch, flat[patch] + (0, 0, lift))
+            sim.step(STEP)
+            stretch = max(stretch, largest_stretch(mesh, sim.positions()))
+        print(f"largest stretch {stretch:.2f} ", end="")
+        self.assertLess(stretch, 1.6)
+        self.assertGreater(sim.positions()[patch, 2].mean(), 1.08)
+
+    def test_grabbing_again_lets_go_of_the_rest(self):
+        _, data = self.sheet()
+        sim = solver.backend().start(data)
+        left, right = int(np.argmin(data.positions[:, 0])), int(np.argmax(data.positions[:, 0]))
+        sim.grab([left, right], data.positions[[left, right]])
+        sim.grab([left], data.positions[[left]])
+        for _ in range(60):
+            sim.step(STEP)
+        z = sim.positions()[:, 2]
+        self.assertGreater(z[left], 0.97)
+        self.assertLess(z[right], 0.9)
+
+    def test_releasing_keeps_frozen_cloth_frozen(self):
+        # Hold the free panel while it is sewn to a frozen one, then let go.
+        g = new_garment("Strip")
+        g.particle_distance = 0.02
+        fixed, free = (add_rectangle(g, n, 0.2, 0.2) for n in ("Fixed", "Free"))
+        fixed.state = "frozen"
+        g.seams.append(Seam(g.new_id("seam"), [Span(fixed.outline[1].id)],
+                            [Span(free.outline[3].id, 1.0, 0.0)]))
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack([mesh.rest[:, 0] + 0.205 * mesh.vertex_piece, mesh.rest[:, 1],
+                                 np.ones(len(mesh.rest))])
+        data, _ = solver.cloth_input(g, mesh, start)
+        sim = solver.backend().start(data, gravity=0.0)
+        edge = mesh.chains[0].b
+        sim.grab(edge, start[edge])
+        for _ in range(600):
+            if sim.sewn():
+                break
+            sim.step(STEP)
+        self.assertTrue(sim.sewn())
+        sim.release()
+        sim.set_gravity(-9.81)
+        for _ in range(60):
+            sim.step(STEP)
+        still = data.locked
+        np.testing.assert_allclose(sim.positions()[still], start[still], atol=1e-9)
+        self.assertLess(sim.positions()[~still, 2].min(), 0.95)
 
     def test_bad_input_raises(self):
         _, data = self.sheet()

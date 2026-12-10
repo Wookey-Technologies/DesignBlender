@@ -29,8 +29,7 @@ struct dbs_session
     std::vector<uint8_t> locked;
     std::string message;
     uint32_t clothMesh = cf::invalidId;
-    uint32_t grabbed = cf::invalidId; // cloth vertex, not solver particle
-    double grabbedStrength = 0;
+    std::vector<uint32_t> held; // cloth vertices, not solver particles
     double motion = 0;
     bool started = false;
 };
@@ -93,7 +92,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 1; }
+DBS_API uint32_t dbs_version() { return 2; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -195,6 +194,11 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor)
         scene.dynamicSettleDamping = true;
         scene.gravity = gravity;
         scene.floorZ = floor;
+        // Seams that start nearly closed are joined at their midpoint, which
+        // would shift frozen cloth. Put it back before the solver prepares.
+        for (uint32_t i = 0; i < s->locked.size(); ++i)
+            if (s->locked[i])
+                scene.positions.set(scene.particle(s->clothMesh, i), s->cloth.positions[i]);
         scene.cook();
         for (uint32_t i = 0; i < s->locked.size(); ++i)
             if (s->locked[i])
@@ -232,31 +236,51 @@ DBS_API int dbs_set_gravity(dbs_session* s, double gravity)
     });
 }
 
+static bool isLocked(const cf::VbdScene& scene, uint32_t particle)
+{
+    return scene.pinFrames[particle] == cf::PinFrame::WorldLocked;
+}
+
+// How hard held cloth is pulled, where 1 is nearly rigid. Full strength tears
+// fine cloth ahead of the solver: lifting a 2 cm patch of 6 mm cloth 10 cm in a
+// quarter second stretched it 6x. At this value it was 1.4x, and the patch
+// still ended within 3 mm of its target.
+static constexpr double holdStrength = .01;
+
 static void release(dbs_session* s)
 {
-    if (s->grabbed != cf::invalidId)
-        s->scene.pinStrength[s->scene.particle(s->clothMesh, s->grabbed)] = s->grabbedStrength;
-    s->grabbed = cf::invalidId;
+    // A held vertex may have been sewn to a frozen one since; that stays put.
+    for (const auto vertex : s->held)
+    {
+        const auto v = s->scene.particle(s->clothMesh, vertex);
+        if (!isLocked(s->scene, v))
+            s->scene.pinStrength[v] = 0;
+    }
+    s->held.clear();
     s->scene.resetDynamicWarmStart();
 }
 
-// Pulls a cloth vertex toward a point until it is released or moved again.
-DBS_API int dbs_grab(dbs_session* s, uint32_t vertex, double x, double y, double z)
+// Pulls cloth vertices toward points, instead of any that were held before.
+DBS_API int dbs_grab(dbs_session* s, const uint32_t* vertices, const double* xyz, uint32_t count)
 {
     return guarded(s, [&] {
-        require(s->started && vertex < s->cloth.positions.size(), "there is no such cloth vertex");
-        require(std::isfinite(x) && std::isfinite(y) && std::isfinite(z), "the grab target must be finite");
-        require(!s->locked[vertex], "frozen cloth cannot be grabbed");
-        const auto v = s->scene.particle(s->clothMesh, vertex);
-        if (vertex != s->grabbed)
+        require(s->started, "the simulation has not started");
+        for (uint32_t i = 0; i < count; ++i)
         {
-            release(s);
-            s->grabbed = vertex;
-            s->grabbedStrength = s->scene.pinStrength[v];
+            require(vertices[i] < s->cloth.positions.size(), "there is no such cloth vertex");
+            require(!s->locked[vertices[i]], "frozen cloth cannot be grabbed");
         }
-        s->scene.pinStrength[v] = 1;
-        s->scene.pinTargets.set(v, {x, y, z});
-        s->scene.resetDynamicWarmStart();
+        release(s);
+        const auto targets = readPoints(xyz, count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto v = s->scene.particle(s->clothMesh, vertices[i]);
+            if (isLocked(s->scene, v))
+                continue;
+            s->scene.pinStrength[v] = holdStrength;
+            s->scene.pinTargets.set(v, targets[i]);
+            s->held.push_back(vertices[i]);
+        }
     });
 }
 
