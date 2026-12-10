@@ -227,7 +227,7 @@ def test_panel_slider_drag_is_one_undo_step(ui):
     # hits labels and Reset harmlessly, never hits Remove or Simulation below.
     found = False
     x_start = sidebar.x + int(sidebar.width * 0.30)
-    for dy in range(sidebar.height - 200, max(sidebar.height - 520, 40), -16):
+    for dy in range(sidebar.height - 140, max(sidebar.height - 520, 40), -16):
         y = sidebar.y + dy
         ui.at = (x_start, y)
         ui.send("MOUSEMOVE", "NOTHING")
