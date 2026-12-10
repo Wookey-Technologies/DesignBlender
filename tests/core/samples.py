@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Small garments shared by tests."""
-from designblender.core.document import Edge, Garment, Pair, Piece, Seam, Span, new_garment
+from designblender.core.document import Edge, Garment, Pair, Piece, Seam, Span, new_garment, piece_edges
 
 
 def add_rectangle(garment: Garment, name: str, width: float, height: float) -> Piece:
@@ -28,7 +28,8 @@ def two_panels() -> Garment:
 def pair_up(garment: Garment) -> Pair:
     a, b = garment.pieces[:2]
     match = dict(zip(a.points, b.points))
-    match.update((x.id, y.id) for x, y in zip(a.outline, b.outline))
+    for ours, theirs in ((piece_edges(a), piece_edges(b)), (a.lines, b.lines), (a.notches, b.notches)):
+        match.update((x.id, y.id) for x, y in zip(ours, theirs))
     pair = Pair(garment.new_id("pair"), a.id, b.id, match=match)
     garment.pairs.append(pair)
     return pair

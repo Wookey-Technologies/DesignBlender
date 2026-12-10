@@ -149,6 +149,53 @@ class ValidateTest(unittest.TestCase):
             doc.validate(g)
 
 
+class PairMatchTest(unittest.TestCase):
+    """Pairs with two notches and two internal lines on each side."""
+
+    def setUp(self):
+        self.g = g = two_panels()
+        for piece in g.pieces:
+            for side in (0, 1):
+                ids = [g.new_id("point") for _ in range(2)]
+                piece.points.update(zip(ids, [(0.1, 0.1 + side / 10), (0.2, 0.1 + side / 10)]))
+                piece.lines.append(doc.InternalLine(
+                    g.new_id("line"), [doc.Edge(g.new_id("edge"), *ids)]))
+                piece.notches.append(doc.Notch(g.new_id("notch"), piece.outline[side].id, 0.5))
+        self.a, self.b = g.pieces
+        self.match = pair_up(g).match
+
+    def assertProblem(self, message):
+        with self.assertRaisesRegex(doc.DocumentError, message):
+            doc.validate(self.g)
+
+    def test_correct_match(self):
+        doc.validate(self.g)
+
+    def test_kinds_must_agree(self):
+        point, edge = next(iter(self.a.points)), self.a.outline[0].id
+        self.match[point], self.match[edge] = self.match[edge], self.match[point]
+        self.assertProblem("of the same kind")
+
+    def test_incomplete_and_duplicate(self):
+        first, second = [e.id for e in self.a.outline[:2]]
+        self.match[first] = self.match[second]
+        self.assertProblem("of the same kind")
+        del self.match[first]
+        self.assertProblem("of the same kind")
+
+    def test_rotated_edges(self):
+        for i, edge in enumerate(self.a.outline):
+            self.match[edge.id] = self.b.outline[(i + 1) % 4].id
+        self.assertProblem("end points do not match")
+
+    def test_swapped_notches_and_lines(self):
+        for parts in (self.a.notches, self.a.lines):
+            x, y = parts[0].id, parts[1].id
+            self.match[x], self.match[y] = self.match[y], self.match[x]
+            self.assertProblem("their edges do not match")
+            self.match[x], self.match[y] = self.match[y], self.match[x]
+
+
 class LookupTest(unittest.TestCase):
     def test_ids_are_never_reused(self):
         g = two_panels()

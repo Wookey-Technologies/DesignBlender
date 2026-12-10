@@ -9,6 +9,8 @@ Conventions
   reused, and are the only way objects refer to each other.
 - Positions along an edge are fractions of its arc length, from 0 at its start
   to 1 at its end.
+- The pattern view shows the front of the cloth. An outline may wind either way
+  (mirrored pieces wind opposite ways); never infer the front from it.
 - Derived data (sampled curves, meshes, simulated shapes) is never stored here.
 
 `validate` checks structure only. Geometric problems, such as an outline that
@@ -93,7 +95,10 @@ class InternalLine:
 
 @dataclass
 class Layout:
-    """Where a piece sits on the 2D pattern table. Display only."""
+    """Where a piece sits on the 2D pattern table. Display only.
+
+    Rotates counterclockwise about the piece's local origin, then moves.
+    """
 
     position: Vec2 = (0.0, 0.0)
     rotation: float = 0.0
@@ -120,9 +125,17 @@ class Placement:
     """Where a piece starts in 3D, before any simulation.
 
     With a guide, the piece's local origin goes to `around` and `height` on the
-    guide, turned by `tilt` and bent by `wrap` (0 flat, 1 follows the guide).
-    Without one, the piece lies flat in the XY plane.
-    `location` and `rotation` are then applied in world space.
+    guide, and the piece is bent by `wrap` (0 flat, 1 follows the guide). The
+    front faces away from the guide. At `tilt` 0, local +Y runs along the
+    guide's axis and local +X toward increasing `around`, which is
+    counterclockwise about the axis. `tilt` turns the piece about its local
+    origin, counterclockwise seen from the front.
+
+    Without a guide, the piece lies in the XY plane with its front toward +Z,
+    and the guide fields are ignored.
+
+    The result is then rotated by `rotation` about the piece's local origin and
+    moved by `location`, both in world axes.
     """
 
     guide: Optional[str] = None
@@ -138,7 +151,7 @@ class Placement:
 class Piece:
     id: str
     name: str
-    points: dict[str, Vec2]  # shared by the outline and internal lines
+    points: dict[str, Vec2]  # shared by outline and internal lines; order means nothing
     outline: list[Edge]  # closed loop, each edge starting where the last ended
     lines: list[InternalLine] = field(default_factory=list)
     notches: list[Notch] = field(default_factory=list)
@@ -180,7 +193,9 @@ class Pair:
     """Two pieces that are mirror images of each other.
 
     `match` maps the IDs of `a`'s points, edges, lines and notches to those of
-    `b`. It is required while `shape` is linked.
+    `b`. It is required while `shape` is linked. Matched edges run between
+    matched points in the same direction, so a position along one means the same
+    place on the other.
     """
 
     id: str
@@ -364,21 +379,48 @@ def validate(garment: Garment) -> None:
                 say(f"{piece_id} is in more than one pair")
             paired.add(piece_id)
         if pair.shape and pair.a in pieces and pair.b in pieces:
-            a, b = _piece_ids(pieces[pair.a]), _piece_ids(pieces[pair.b])
-            if set(pair.match) != a or set(pair.match.values()) != b or len(a) != len(b):
-                say(f"{pair.id} does not match every part of {pair.a} to one of {pair.b}")
+            _check_match(pair, pieces[pair.a], pieces[pair.b], say)
 
     if problems:
         raise DocumentError(problems)
 
 
-def _piece_ids(piece: Piece) -> set[str]:
-    return (
-        set(piece.points)
-        | {e.id for e in piece_edges(piece)}
-        | {line.id for line in piece.lines}
-        | {n.id for n in piece.notches}
-    )
+def _check_match(pair, a, b, say):
+    def parts(piece):
+        return {
+            "points": set(piece.points),
+            "outline edges": {e.id for e in piece.outline},
+            "internal edges": {e.id for line in piece.lines for e in line.edges},
+            "internal lines": {line.id for line in piece.lines},
+            "notches": {n.id for n in piece.notches},
+        }
+
+    match = pair.match
+    a_parts, b_parts = parts(a), parts(b)
+    complete = set(match) == set().union(*a_parts.values())
+    for kind, ids in a_parts.items():
+        targets = [match.get(i) for i in ids]
+        if set(targets) != b_parts[kind] or len(targets) != len(b_parts[kind]):
+            complete = False
+    if not complete:
+        say(f"{pair.id} does not match every part of {a.id} to one of the same kind in {b.id}")
+        return
+
+    b_edges = {e.id: e for e in piece_edges(b)}
+    for edge in piece_edges(a):
+        other = b_edges[match[edge.id]]
+        if (match.get(edge.start), match.get(edge.end)) != (other.start, other.end):
+            say(f"{pair.id} matches {edge.id} to {other.id}, but their end points do not match")
+    b_lines = {line.id: line for line in b.lines}
+    for line in a.lines:
+        other = b_lines[match[line.id]]
+        if {match[e.id] for e in line.edges} != {e.id for e in other.edges}:
+            say(f"{pair.id} matches {line.id} to {other.id}, but their edges do not match")
+    b_notches = {n.id: n for n in b.notches}
+    for notch in a.notches:
+        other = b_notches[match[notch.id]]
+        if match.get(notch.edge) != other.edge:
+            say(f"{pair.id} matches {notch.id} to {other.id}, but their edges do not match")
 
 
 def _check_path(edges, closed, what, say):
