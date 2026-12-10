@@ -347,22 +347,3 @@ def set_piece(
             if link:
                 link[1].grain = mirrored
                 done.add(link[1].id)
-
-
-def simulated_fabric(garment):
-    """Return `(dominant_fabric, mixed)` for the garment's non-off pieces.
-
-    Matches how `solver.cloth_input` chooses one fabric by largest area.
-    """
-    used = {}
-    for piece in garment.pieces:
-        if piece.state == "off":
-            continue
-        fid = piece.fabric or garment.default_fabric
-        area = _loop_area(piece, piece.outline)
-        area -= sum(_loop_area(piece, line.edges) for line in piece.lines if line.hole)
-        used[fid] = used.get(fid, 0.0) + area
-    if not used:
-        return find_fabric(garment, garment.default_fabric), False
-    chosen = max(used, key=used.get)
-    return find_fabric(garment, chosen), len(used) > 1

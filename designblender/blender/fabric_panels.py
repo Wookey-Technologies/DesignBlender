@@ -390,12 +390,6 @@ class DESIGNBLENDER_PT_fabric(Panel):
         settings = context.scene.designblender_fabric
         garment = state.garment(context)
 
-        dominant, mixed = fabrics.simulated_fabric(garment)
-        if mixed:
-            col = layout.box().column(align=True)
-            col.label(text=f"Simulated as {dominant.name}", icon="ERROR")
-            col.label(text="Mixed fabrics are not supported yet")
-
         active = active_fabric(context, garment)
         col = layout.box().column(align=True)
         for fab in garment.fabrics:
@@ -420,6 +414,12 @@ class DESIGNBLENDER_PT_fabric(Panel):
         col = layout.column(align=True)
         for field, *_ in _FABRIC_FLOATS:
             col.prop(settings, f"fabric_{field}")
+        # The solver keeps one friction and one thickness for contact.
+        used = {p.fabric or garment.default_fabric for p in garment.pieces if p.state != "off"}
+        if len({(f.friction, f.thickness) for f in garment.fabrics if f.id in used}) > 1:
+            col = layout.column(align=True)
+            col.label(text="Friction and thickness: pieces", icon="INFO")
+            col.label(text="share the garment's highest", icon="BLANK1")
 
 
 _CLASSES = (
