@@ -16,34 +16,25 @@ See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grab
 ## Fast cloth motion
 
 `fast_cloth.cpp` checks swept vertex/triangle and edge/edge distances when
-cloth leaves the ordinary contact ball. Clear whole-step motion takes one
-check. Possible contact retries the same step with checks for each color;
-existing contacts and limited corrections also use those checks. Each checked
-move uses one common fraction, preserving its path. Shared points and rest
-neighbor exclusions remain excluded.
+cloth leaves the ordinary contact ball. It limits only the offending feature
+vertices, then rechecks every face touching a changed vertex using the actual
+new moves. After eight rounds unresolved contacts stop their two triangles;
+after sixteen rounds the proposed move stops. Shared points and rest neighbor
+exclusions remain excluded.
 
-Queries reuse the face tree at its gather anchor, expanded by all intervening
-travel. Leaves are checked against their actual swept boxes. Only faces
-incident to points outside the ordinary ball need queries. This avoids
-rebuilding the tree or gathering every contact for each free correction.
+The guess, contact color corrections and whole-step move use the same local
+check. There is no discarded trial or recursive retry. Invalid guess triangles
+also reduce only their own corners, followed by another contact check. Queries reuse the face
+tree at its gather anchor, expanded by all intervening travel, and check leaves
+against their actual swept boxes.
 
-Free points retain their larger body-safe bounds, so ordinary hand motion is
-not capped by the small cloth query ball. Contact bounds refresh as their
-margin is spent. Body bounds keep their original center until refreshed.
-Frozen or hand-held points cannot settle free cloth; entirely held cloth
-still receives contact damping.
-
-`cloth_translation.cpp` supplies a mass-weighted translation correction when
-local solves trap a held component, and preserves free translation under
-gravity without a body or floor. Internal forces cancel in that mode. Sewn
-neighbors move together; world locks and body attachments keep their group
-fixed. Swept cloth checks and fresh body/floor bounds certify the correction.
-Recovery and the C interface are unchanged.
-
-This needs hooks between the guess and color solves; the bridge only controls
-whole steps. Turning off lazy detection would cap free fall at the small mesh
-radius, and enlarging that radius brings back the fine-cloth slowdown. Neither
-the triangle-sized search radius nor the timestep, gravity or drag is changed.
+Free points retain their larger body-safe bounds. Contact bounds refresh as
+their margin is spent; body bounds keep their original center. Frozen or held
+points cannot settle free cloth. `cloth_translation.cpp` still repairs a stalled
+hand pull or free internal fold. Free translation requires one isolated
+connected group; held groups must have a stalled center of mass. Fresh contacts,
+local swept limits and the element path check guard these corrections. No timestep,
+gravity, air drag or user speed setting changes.
 
 ## Origin of SansarClothFit
 
@@ -70,8 +61,8 @@ repository, branch `codex/blender-clothing`, commit
   open seam hinges, scaled by rest edge length. Zero-angle edges keep their
   original stiffness. See `FOLDS.md` for the chosen value and measured limits.
 - `VbdScene.cpp` calls the DesignBlender fast-motion check for guesses and
-  color corrections, retains a coupled translation mode, and excludes frozen
-  and hand-held points from the free cloth settling estimate, as described above.
+  color corrections, guards a stalled translation correction, and excludes
+  frozen and hand-held points from the free cloth settling estimate, as described above.
 - `Topology.h` adds optional `MeshInput::triangleFabrics`. `VbdScene.cpp`
   cooks each triangle's membrane, mass and hinge rigidity from it. Materials
   remain attached to source triangles through seam welding and snapshot

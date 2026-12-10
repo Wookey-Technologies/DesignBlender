@@ -15,6 +15,50 @@ from tangles import crossings
 STEP = 1 / 120
 
 
+def bystander(distance, frozen=True, connected=False, contact=True, steps=80):
+    garment = new_garment("Local cloth impact")
+    garment.particle_distance = distance
+    add_rectangle(garment, "Lower", .16, .16)
+    add_rectangle(garment, "Falling sheet", 2.4 if connected else .12, .12)
+    if not connected:
+        add_rectangle(garment, "Distant sheet", .12, .12)
+    garment.pieces[0].state = "frozen" if frozen else "active"
+    mesh = meshing.build(garment, cdt)
+    piece = mesh.vertex_piece
+    start = np.column_stack([mesh.rest - np.where(piece == 0, .08, .06)[:, None],
+                             np.select([piece == 0, piece == 1], [0., .2], 3.)])
+    if connected:
+        angle = math.atan(.5)
+        start[piece == 1, 0] *= math.cos(angle)
+        start[piece == 1, 2] += mesh.rest[piece == 1, 0] * math.sin(angle)
+    else:
+        start[piece == 1, 2] += (start[piece == 1, 0] + .06) * .5
+    start[piece == 2, 0] += 1.
+    far = (piece == 1) & (mesh.rest[:, 0] > 2.38) if connected else piece == 2
+    if not contact:
+        start[piece == 0, 0] -= 2.
+    data, _ = solver.cloth_input(garment, mesh, start)
+    if not frozen:
+        data.locked = (piece == 0) & (np.abs(mesh.rest[:, 0] - .08) > .079)
+    sim = solver.backend().start(data)
+    history = []
+    tangled = 0
+    contacted = False
+    try:
+        for _ in range(steps):
+            sim.step(STEP)
+            end = sim.positions()
+            history.append(end[far].copy())
+            contacted |= end[piece == 1, 2].min() - end[piece == 0, 2].max() < .005
+            if contact and (connected or end[piece == 1, 2].min() <= end[piece == 0, 2].max()):
+                tangled = max(tangled, crossings(end, data.triangles))
+        if contact and connected and not contacted:
+            raise AssertionError("The falling sheet did not reach the lower layer.")
+        return np.asarray(history), tangled
+    finally:
+        sim.close()
+
+
 def layers(distance=0.01, height=0.2, frozen=True, folded=False):
     garment = new_garment("Falling layers")
     spacing = np.broadcast_to(distance, (2,))

@@ -5,12 +5,45 @@ import numpy as np
 
 from designblender import solver
 from designblender.solver import sansar_clothfit
-from self_impact import STEP, hand_drag, impact, layers, meeting_folds, sewing
+from self_impact import STEP, bystander, hand_drag, impact, layers, meeting_folds, sewing
 from tangles import crossings
 
 
 @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
 class SelfImpactTest(unittest.TestCase):
+    def assert_free_fall(self, history):
+        speed = fallen = 0.
+        falls = []
+        for _ in history:
+            speed = speed * .985 + 9.81 * STEP
+            fallen += speed * STEP
+            falls.append(fallen)
+        expected = np.broadcast_to(np.asarray(falls)[:, None] - falls[0], history.shape[:2])
+        np.testing.assert_allclose(history[0, :, 2] - history[:, :, 2], expected, rtol=0, atol=1e-9)
+
+    def test_distant_cloth_keeps_falling_during_an_impact(self):
+        for distance in (.005, .01):
+            for frozen in (True, False):
+                with self.subTest(distance=distance, frozen=frozen):
+                    clear, _ = bystander(distance, frozen, contact=False)
+                    self.assert_free_fall(clear)
+                    hit, tangled = bystander(distance, frozen)
+                    np.testing.assert_allclose(hit, clear, rtol=0, atol=.0001)
+                    self.assertEqual(tangled, 0)
+
+    def test_far_edge_of_a_connected_sheet_keeps_falling(self):
+        for distance in (.005, .01):
+            with self.subTest(distance=distance):
+                clear, _ = bystander(distance, connected=True, contact=False, steps=40)
+                self.assert_free_fall(clear)
+                hit, tangled = bystander(distance, connected=True, steps=40)
+                np.testing.assert_allclose(hit, clear, rtol=0, atol=.0001)
+                self.assertEqual(tangled, 0)
+
+    def test_connected_sheet_keeps_clear_while_bending_after_impact(self):
+        _, tangled = bystander(.005, connected=True)
+        self.assertEqual(tangled, 0)
+
     def test_released_curved_cloth_falls_freely(self):
         from designblender.blender.delaunay import cdt
         from designblender.core import meshing
@@ -60,7 +93,7 @@ class SelfImpactTest(unittest.TestCase):
     def test_swept_checks_let_skirt_seams_close_without_delay(self):
         steps = sewing()["steps"]
         self.assertIsNotNone(steps)
-        self.assertLessEqual(steps, 185)  # Main closes these seams in 181 steps.
+        self.assertEqual(steps, 181)
 
     def test_fall_onto_free_cloth(self):
         for distance in (0.02, 0.005):

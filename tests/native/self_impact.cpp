@@ -1,6 +1,216 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../../native/capi.cpp"
+#include "../../native/fast_cloth.h"
+#include "../../native/cloth_translation.h"
 #include <iostream>
+
+struct MovingCloth
+{
+    cf::Topology topology;
+    cf::Soa3 positions, rest, displacement;
+    cf::Bvh tree;
+    std::vector<double> fractions;
+
+    void triangle(std::vector<cf::Vec3> points, cf::Vec3 move = {})
+    {
+        cf::MeshInput mesh;
+        mesh.positions = points;
+        mesh.triangles = {{0,1,2}};
+        topology.add(mesh, true, positions, rest);
+        for (unsigned k = 0; k < 3; ++k)
+            displacement.push(move);
+    }
+
+    bool limit(bool reverse = false, double radius = 0, const cf::Soa3* reference = nullptr)
+    {
+        topology.cook();
+        tree.build(topology, positions, false);
+        fractions.assign(positions.size(), 1);
+        cf::ContactExecutor executor;
+        if (reverse)
+            executor = [](uint32_t begin, uint32_t end, const auto& check) {
+                while (end > begin) check(--end);
+            };
+        return DesignBlender::limitFastCloth(topology, positions, displacement, fractions,
+                                            radius, reference ? *reference : positions, tree, positions,
+                                            executor, 0, cf::checkedIndex(topology.colors.ids.size()));
+    }
+};
+
+static std::vector<cf::Vec3> flat(double z, double x = 0)
+{
+    return {{x-1,-1,z}, {x+1,-1,z}, {x,1,z}};
+}
+
+static void localImpactAndRecheck()
+{
+    MovingCloth cloth;
+    cloth.triangle(flat(0));
+    cloth.triangle(flat(.1), {0,0,-.2});
+    cloth.triangle(flat(.15), {0,0,-.2});
+    cloth.triangle(flat(.1, 4), {0,0,-.2});
+    require(cloth.limit(), "The falling layer was not limited");
+    for (unsigned v = 3; v < 6; ++v)
+        require(cloth.fractions[v] < .5, "The first contact was not stopped above the lower layer");
+    // These layers originally had equal moves. Stopping one creates a new impact.
+    for (unsigned v = 6; v < 9; ++v)
+    {
+        require(cloth.fractions[v] < 1, "A previously clear pair was not rechecked");
+        const double lower = cloth.positions.get(v-3).z - .2*cloth.fractions[v-3];
+        require(cloth.positions.get(v).z - .2*cloth.fractions[v] > lower,
+                "Rechecking changed relative motion lost the layer order");
+    }
+    for (unsigned v = 9; v < 12; ++v)
+        require(cloth.fractions[v] == 1, "An impact slowed distant cloth");
+    const auto forward = cloth.fractions;
+    require(cloth.limit(true), "Reverse contact traversal missed an impact");
+    require(forward == cloth.fractions, "Contact traversal order changed the local limits");
+}
+
+static void edgeImpact()
+{
+    MovingCloth cloth;
+    cloth.triangle({{-1,0,0}, {1,0,0}, {1,-.01,0}});
+    cloth.triangle({{0,-1,.1}, {0,1,.1}, {.01,1,.1}}, {0,0,-.2});
+    require(cloth.limit(), "Crossing edge interiors were not limited");
+    require(cloth.fractions[3] < .5 && cloth.fractions[4] < .5,
+            "The crossing edge was allowed through cloth");
+}
+
+static void returnedInsideBound()
+{
+    MovingCloth cloth;
+    cloth.triangle(flat(0));
+    cloth.triangle(flat(.1), {0,0,-.2});
+    auto reference = cloth.positions;
+    for (unsigned v = 3; v < 6; ++v)
+        reference.set(v, reference.get(v) + cf::Vec3{0,0,-.2});
+    require(cloth.limit(false, .05, &reference),
+            "Returning inside the query ball skipped an impact outside it");
+}
+
+static void clearMotion()
+{
+    MovingCloth cloth;
+    cloth.triangle(flat(0), {0,0,-.2});
+    cloth.triangle(flat(.1), {0,0,-.2});
+    require(!cloth.limit(), "A common translation was limited");
+    cloth.displacement.set(3, {0,0,-.1});
+    require(!cloth.limit(false, 1), "Motion inside the query balls needed a swept check");
+    cloth.displacement = {};
+    cloth.displacement.resize(cloth.positions.size());
+    require(!cloth.limit(), "Stationary cloth was limited");
+}
+
+static void contactChain(unsigned count)
+{
+    MovingCloth cloth;
+    cloth.triangle({{-.3,-.8,0}, {-.1,-.8,0}, {-.2,-.6,0}});
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const double x = i*.7, z = .1+i*.001;
+        cloth.triangle({{x-.6,-1,z}, {x+.6,-1,z}, {x,1,z}}, {0,0,-.2});
+    }
+    cloth.triangle(flat(.1, 30), {0,0,-.2});
+    require(cloth.limit(), "The contact chain was not limited");
+    for (unsigned i = 1; i <= count; ++i)
+        require(cloth.fractions[3*i] < 1, "A changed pair did not reach the next contact");
+    for (unsigned v = 3*(count+1); v < cloth.positions.size(); ++v)
+        require(cloth.fractions[v] == (count < 16 ? 1 : 0),
+                "The contact fallback did not stay local until the last resort");
+}
+
+static void translationScope()
+{
+    MovingCloth cloth;
+    cloth.triangle(flat(0));
+    cloth.topology.cook();
+    cf::VbdScene scene;
+    auto prepare = [&]() {
+        scene.topology = cloth.topology;
+        scene.positions = cloth.positions;
+        scene.masses.assign(cloth.positions.size(), 1);
+        scene.pinStrength.assign(cloth.positions.size(), 0);
+        scene.pinFrames.assign(cloth.positions.size(), cf::PinFrame::Adjustable);
+        scene.pinTargets = scene.positions;
+    };
+    prepare();
+    auto guess = scene.positions;
+    for (unsigned v = 0; v < guess.size(); ++v)
+        guess.set(v, guess.get(v) + cf::Vec3{0,0,-.001});
+    auto move = DesignBlender::clothTranslation(scene,guess,cloth.positions,{},1./120);
+    require(move.get(0).z < -.0009, "Isolated cloth lost its free translation");
+
+    cloth.triangle(flat(.1, 4));
+    cloth.topology.cook();
+    prepare();
+    guess = scene.positions;
+    for (unsigned v = 0; v < guess.size(); ++v)
+        guess.set(v, guess.get(v) + cf::Vec3{0,0,-.001});
+    move = DesignBlender::clothTranslation(scene,guess,cloth.positions,{},1./120);
+    for (unsigned v = 0; v < move.size(); ++v)
+        require(cf::length(move.get(v)) == 0, "A component correction coupled cloth during an impact");
+
+    scene.pinStrength[0] = .25;
+    scene.pinTargets.set(0,scene.positions.get(0)+cf::Vec3{0,0,-.02});
+    move = DesignBlender::clothTranslation(scene,guess,cloth.positions,{},1./120);
+    require(move.get(0).z < 0 && cf::length(move.get(3)) == 0,
+            "A stalled hand correction moved another piece");
+    for (unsigned v = 0; v < 3; ++v)
+        scene.positions.set(v,scene.positions.get(v)+cf::Vec3{0,0,-.0005});
+    move = DesignBlender::clothTranslation(scene,guess,cloth.positions,{},1./120);
+    require(cf::length(move.get(0)) == 0, "A hand correction changed cloth already moving freely");
+}
+
+static void oneSolvePerStep()
+{
+    dbs_session s(1);
+    std::vector<double> xyz, rest, metric;
+    std::vector<uint32_t> faces;
+    std::vector<uint8_t> locked;
+    for (unsigned layer = 0; layer < 2; ++layer)
+    {
+        const unsigned side = layer ? 25 : 33, base = locked.size();
+        for (unsigned y = 0; y < side; ++y)
+            for (unsigned x = 0; x < side; ++x)
+            {
+                xyz.insert(xyz.end(), {x*.005-.08, y*.005-.08, layer ? .2+x*.0025 : 0});
+                rest.insert(rest.end(), {x*.005+layer, y*.005, 0});
+                locked.push_back(layer == 0);
+                if (x+1 < side && y+1 < side)
+                {
+                    const auto v = base+y*side+x;
+                    faces.insert(faces.end(), {v,v+1,v+side, v+1,v+side+1,v+side});
+                    metric.insert(metric.end(), {0,0,.005,0,0,.005, .005,0,.005,.005,0,.005});
+                }
+            }
+    }
+    const auto count = cf::checkedIndex(locked.size()), triangles = cf::checkedIndex(faces.size()/3);
+    const std::vector<uint32_t> fabrics(triangles, 0);
+    const dbs_fabric fabric = {3000,3000,25,.000006,.1,.3,.0006};
+    require(dbs_set_cloth(&s,xyz.data(),rest.data(),locked.data(),count,faces.data(),metric.data(),
+                          triangles,fabrics.data(),&fabric,1),s.message);
+    require(dbs_start(&s,-9.81,-INFINITY,.006),s.message);
+    const auto targets = s.scene.pinTargets;
+    const auto recoveryWork = s.scene.recoveryWorkUsed();
+    unsigned guesses = 0;
+    s.scene.updateObserver = [&](const cf::Topology&, const cf::Soa3&, const cf::Soa3&, cf::CheckPhase phase) {
+        guesses += phase == cf::CheckPhase::Guess;
+        return cf::SurfaceCheck{};
+    };
+    for (unsigned step = 0; step < 80; ++step)
+    {
+        const auto iterations = s.scene.metrics.dynamicIterations;
+        require(dbs_step(&s,1./120),s.message);
+        require(guesses == step+1, "An impact discarded and repeated a trial solve");
+        require(s.scene.metrics.dynamicIterations-iterations <= 4, "A trial solve counted its iterations twice");
+        require(s.scene.dynamicWarmStartSteps == step+1, "An impact advanced settling state twice");
+        require(s.scene.pinTargets.x == targets.x && s.scene.pinTargets.y == targets.y && s.scene.pinTargets.z == targets.z,
+                "An impact changed the pin targets");
+        require(s.scene.trajectory.exact() && s.scene.recoveryWorkUsed() == recoveryWork,
+                "An exact-body impact advanced recovery");
+    }
+}
 
 static void translatedBodyBound()
 {
@@ -38,6 +248,14 @@ int main()
 {
     try
     {
+        localImpactAndRecheck();
+        edgeImpact();
+        returnedInsideBound();
+        clearMotion();
+        contactChain(10);
+        contactChain(24);
+        translationScope();
+        oneSolvePerStep();
         translatedBodyBound();
         std::cout << "Cloth motion bounds passed\n";
         return 0;

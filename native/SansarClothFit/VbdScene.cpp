@@ -1467,10 +1467,6 @@ bool VbdScene::weldConstructedSeams() {
     return true;
 }
 bool VbdScene::step(double dt, uint32_t iterations, double increment) {
-    return stepChecked(dt,iterations,increment,false);
-}
-bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, bool checkCorrections) {
-    const double callerDt=dt,callerIncrement=increment;
     SpeedScope profile(SpeedKernel::Step);
     if(residualRequested&&trajectory.exact())return stepResidual(dt,iterations);
     RecoveryWorkScope recoveryWork{*this,recoveryWorkUsed_,recoveryBudgetActive_&&!trajectory.exact()};
@@ -1578,7 +1574,6 @@ bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, boo
             if(reuseDetection&&pinStrength[v]>=.999&&pinFrames[v]!=PinFrame::BodyAttached&&
                length(positions.get(v)-pinTargets.get(v))>(pinFrames[v]==PinFrame::WorldLocked?1e-12:.01))
                 pendingPinMotion=true;}
-        checkCorrections|=!freeCloth;
         const bool settleDamp=dynamicSettleDamping&&wasExact&&!quasiStatic&&!constructionPending_&&
             fitSewnSeams&&!pendingPinMotion&&!hasAdjustableHardPin;
         if(dynamicSettleDamping&&(pendingPinMotion||hasAdjustableHardPin))resetDynamicWarmStart();
@@ -1601,7 +1596,7 @@ bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, boo
         for(const auto& mesh:topology.meshes)if(mesh.active)activeVertices+=mesh.vertexEnd-mesh.vertexBegin;
         uint32_t movableVertices=activeVertices+(!trajectory.exact()?uint32_t(trajectory.vertices.size()):0);
         if(dynamicIntent.size()!=positions.size())dynamicIntent.resize(positions.size());
-        bool touching=!dynamicBatch.contacts.empty();
+        bool touching=!dynamicBatch.contacts.empty()||!freeCloth;
         auto refresh=[&](){dynamicBatch=epoch(&dynamicBatch);dynamicBounds.prepare(topology,positions,dynamicBatch,.85,
                 trajectory.exact()||bodyFinished?std::vector<uint32_t>{}:trajectory.vertices,&dynamicIntent,parallelFor);
             if(std::isfinite(floorZ))dynamicBounds.floorZ=floorZ;
@@ -1628,7 +1623,7 @@ bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, boo
                     else for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)expandFree(v);
                 }
             }
-            touching=!dynamicBatch.contacts.empty();
+            touching=!dynamicBatch.contacts.empty()||!freeCloth;
             metrics.currentContacts=checkedIndex(dynamicBatch.contacts.size());metrics.currentCandidates=checkedIndex(dynamicBatch.candidates.size());
             metrics.preparedPlanes=checkedIndex(dynamicBounds.planes.size());
             metrics.uncertified+=dynamicBounds.uncertified;dynamicRadius=queryRadius;epochReady=true;
@@ -1767,17 +1762,23 @@ bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, boo
                 if(parallelFor&&!skinCertified&&mesh.bodySkinOffset>0)parallelFor(mesh.vertexBegin,mesh.vertexEnd,skinGuess);
                 else for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)skinGuess(v);}
             if(lean&&wasExact){ // DesignBlender: lazy free-point bounds exclude distant cloth.
-                const double safe=DesignBlender::fastClothFraction(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
-                if(safe<1){epochReady=false;dynamicEpochValid=false;
+                const bool limited=DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                if(limited){touching=true;epochReady=false;dynamicEpochValid=false;
                     for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
-                        r.fractions[v]*=safe;next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);}}}
-            // Worn guesses retain the same orientation certificate as body
-            // guesses before any color can preserve that certificate.
-            if(lean||recovery||cheapRecovery||cheapDynamic)for(unsigned retry=0;retry<24&&!validElementPath(topology,previous,next,true,parallelFor);++retry) {
+                        next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);}}}
+            // Reduce only corners of an invalid face. Different fractions
+            // also change contact motion, so certify the revised guess again.
+            if(lean||recovery||cheapRecovery||cheapDynamic)for(unsigned retry=0;retry<48&&!validElementPath(topology,previous,next,true,parallelFor);++retry) {
                 ++metrics.guessBacktracks;
-                for(uint32_t v=0;v<positions.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){
-                    r.fractions[v]*=.5;next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);}
+                std::vector<uint8_t> invalid(positions.size());
+                for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                for(auto v:topology.colors.ids)if(invalid[v])r.fractions[v]*=retry<24?.5:0;
+                if(lean&&wasExact&&DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()))){
+                    epochReady=false;dynamicEpochValid=false;}
+                for(auto v:topology.colors.ids)next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);
             }
+            if((lean||recovery||cheapRecovery||cheapDynamic)&&!validElementPath(topology,previous,next,true,parallelFor)){
+                next=positions;epochReady=false;dynamicEpochValid=false;}
             if(lean){observe(next,CheckPhase::Guess);positions=std::move(next);}
             else if (!publish(next, CheckPhase::Guess)) {
                 auto d = diagnostic;
@@ -1801,6 +1802,7 @@ bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, boo
         refreshPressure();
         if(lean&&!(((lazyDynamicDetection&&wasExact)||cheapRecovery)&&epochReady))refresh();
         double startProgress = trajectory.acceptedProgress;
+        bool checkedCorrections=true;
         for (uint32_t iteration = 0; iteration < iterations; ++iteration) {
             if(quasiStatic){if(!quasiStaticIteration(dt,stepLimited))throw std::runtime_error("quasi-static publication refused");continue;}
             ++metrics.dynamicIterations;
@@ -2403,10 +2405,11 @@ bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, boo
                 if(!(lean&&trajectory.exact()&&dynamicBounds.bodySkinCertified)){
                     if(parallelFor)parallelFor(begin,end,skinColor);
                     else for(uint32_t k=begin;k<end;++k)skinColor(k);}
-                if((checkCorrections||touching)&&lean&&wasExact){
-                    const double safe=DesignBlender::fastClothFraction(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,begin,end);
-                    if(safe<1){epochReady=false;dynamicEpochValid=false;
-                        for(uint32_t k=begin;k<end;++k)r.fractions[topology.colors.ids[k]]*=safe;}}
+                const bool checkCorrection=touching&&lean&&wasExact;
+                checkedCorrections&=checkCorrection;
+                if(checkCorrection){
+                    const bool limited=DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,begin,end);
+                    if(limited){touching=true;epochReady=false;dynamicEpochValid=false;}}
                 for (uint32_t k = begin; k < end; ++k) {
                     uint32_t v = topology.colors.ids[k];
                     Vec3 d = dx.get(v) * r.fractions[v];
@@ -2425,7 +2428,7 @@ bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, boo
                     diagnostic = d;
                     return false;
                 }
-                if((checkCorrections||touching)&&lean&&wasExact)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];
+                if(touching&&lean&&wasExact)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];
                     if(dynamicBounds.hasCandidate[v]&&length(positions.get(v)-dynamicBounds.reference.get(v))>.9*dynamicBounds.radius){
                         epochReady=false;dynamicEpochValid=false;}}
                 if(blockObserver)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];auto& trace=blockTraces[v];
@@ -2443,37 +2446,50 @@ bool VbdScene::stepChecked(double dt, uint32_t iterations, double increment, boo
             if(iterationObserver)iterationObserver(iteration,iterationResidual);
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
         }
-        if(!checkCorrections&&lean&&wasExact&&!quasiStatic){ // DesignBlender: accept clear whole-step motion cheaply.
-            Soa3 dx;dx.resize(positions.size());
-            std::vector<double> fractions(positions.size(),1);
-            for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)
-                dx.set(v,positions.get(v)-previous.get(v));
-            const double safe=DesignBlender::fastClothFraction(topology,previous,dx,fractions,.425*queryRadius,previous,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
-            if(safe<1){ // A curved contact path needs a certificate for each correction.
-                positions=previous;dynamicEpochValid=false;dynamicEndpoint={};dynamicBounds={};dynamicIntent={};candidateCache.valid=false;
-                seams.stiffnessScale=1;
-                return stepChecked(callerDt,iterations,callerIncrement,true);
-            }
-        }
         const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&gravity!=0;
         if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation)){
-            double moved=0;
-            for(auto v:topology.colors.ids)moved=std::max(moved,length(positions.get(v)-previous.get(v)));
-            if(moved<.00025||freeTranslation){ // Internal contacts cannot remove free translation.
-                auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
-                bool moving=false;
-                for(auto v:topology.colors.ids)moving|=length(dx.get(v))>1e-12;
-                if(moving){
-                    std::vector<double> fractions(positions.size(),1);
-                    double safe=DesignBlender::fastClothFraction(topology,positions,dx,fractions,0,positions,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
-                    if(colliders||std::isfinite(floorZ)){
-                        auto batch=epoch();PreparedDat guard;guard.prepare(topology,positions,batch,.85,{},nullptr,parallelFor);guard.floorZ=floorZ;
-                        for(auto v:topology.colors.ids)if(length(dx.get(v))>1e-12)
-                            safe=std::min(safe,guard.fraction(v,positions.get(v),dx.get(v)));
-                    }
-                    for(auto v:topology.colors.ids)positions.set(v,positions.get(v)+dx.get(v)*safe);
-                    epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
+            auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
+            bool moving=false;
+            for(auto v:topology.colors.ids)moving|=length(dx.get(v))>1e-12;
+            if(moving){
+                auto batch=epoch();
+                dx=DesignBlender::clothTranslation(*this,guess,previous,batch,dt);
+                std::vector<double> fractions(positions.size(),1);
+                if(colliders||std::isfinite(floorZ)){
+                    PreparedDat guard;guard.prepare(topology,positions,batch,.85,{},nullptr,parallelFor);guard.floorZ=floorZ;
+                    for(auto v:topology.colors.ids)if(length(dx.get(v))>1e-12)
+                        fractions[v]=guard.fraction(v,positions.get(v),dx.get(v));
                 }
+                DesignBlender::limitFastCloth(topology,positions,dx,fractions,0,positions,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                auto next=positions;
+                for(unsigned retry=0;retry<48;++retry){
+                    for(auto v:topology.colors.ids)next.set(v,positions.get(v)+dx.get(v)*fractions[v]);
+                    if(validElementPath(topology,previous,next,true,parallelFor))break;
+                    std::vector<uint8_t> invalid(positions.size());
+                    for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                    for(auto v:topology.colors.ids)if(invalid[v])fractions[v]*=retry<24?.5:0;
+                    DesignBlender::limitFastCloth(topology,positions,dx,fractions,0,positions,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                }
+                if(validElementPath(topology,previous,next,true,parallelFor))positions=std::move(next);
+                epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
+            }
+        }
+        if(!checkedCorrections&&lean&&wasExact&&!quasiStatic){
+            Soa3 dx;dx.resize(positions.size());
+            std::vector<double> fractions(positions.size(),1);
+            for(auto v:topology.colors.ids)dx.set(v,positions.get(v)-previous.get(v));
+            if(DesignBlender::limitFastCloth(topology,previous,dx,fractions,.425*queryRadius,previous,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()))){
+                auto next=positions;
+                for(unsigned retry=0;retry<48;++retry){
+                    for(auto v:topology.colors.ids)next.set(v,previous.get(v)+dx.get(v)*fractions[v]);
+                    if(validElementPath(topology,previous,next,true,parallelFor))break;
+                    std::vector<uint8_t> invalid(positions.size());
+                    for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                    for(auto v:topology.colors.ids)if(invalid[v])fractions[v]*=retry<24?.5:0;
+                    DesignBlender::limitFastCloth(topology,previous,dx,fractions,.425*queryRadius,previous,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                }
+                positions=validElementPath(topology,previous,next,true,parallelFor)?std::move(next):previous;
+                epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
             }
         }
         if(lean){SpeedScope publicationProfile(SpeedKernel::Publish);

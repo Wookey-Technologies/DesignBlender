@@ -28,7 +28,11 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
     for (uint32_t v = 0; v < n; ++v)
         parent[v] = root(v);
 
+    const bool isolated = std::all_of(t.colors.ids.begin(), t.colors.ids.end(),
+                                     [&](uint32_t v) { return parent[v] == parent[t.colors.ids.front()]; });
     std::vector<cf::Vec3> force(n);
+    std::vector<cf::Vec3> travel(n);
+    std::vector<double> mass(n);
     std::vector<cf::Mat3> hessian(n);
     std::vector<uint8_t> fixed(n), pulled(n), held(n);
     for (auto v : t.colors.ids)
@@ -39,6 +43,8 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
                         (scene.pinStrength[v] > 0 && scene.pinFrames[v] == cf::PinFrame::BodyAttached);
         const double inertia = scene.masses[v] / (dt * dt);
         const auto p = scene.positions.get(v);
+        travel[group] += (p - previous.get(v)) * scene.masses[v];
+        mass[group] += scene.masses[v];
         force[group] += (guess.get(v) - p) * inertia;
         double stiffness = inertia;
         if (scene.pinStrength[v] > 0 && scene.pinFrames[v] == cf::PinFrame::Adjustable)
@@ -79,7 +85,9 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
     }
     std::vector<cf::Vec3> move(n);
     for (uint32_t group = 0; group < n; ++group)
-        if (pulled[group] && !fixed[group])
+        if (pulled[group] && !fixed[group] &&
+            ((!held[group] && isolated) ||
+             (held[group] && cf::length(travel[group]) < .00025 * mass[group])))
         {
             move[group] = cf::solvePositive(hessian[group], force[group], true);
             const double length = cf::length(move[group]);

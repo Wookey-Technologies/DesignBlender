@@ -388,7 +388,6 @@ public:
     double energy() const;
 
   private:
-    bool stepChecked(double, uint32_t, double, bool checkCorrections);
     bool repairBodyIntersections(const Soa3&, IntersectionRecoveryBudget&);
     bool pushOutRecoveryAttempt(bool coherentPanels, bool surfaceRelaxation = false);
     std::vector<MeshInput> meshSources;
