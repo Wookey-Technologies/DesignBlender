@@ -5,12 +5,12 @@ Each module listed in MODULES provides register() and unregister().
 """
 
 from . import (
-    draw_tools, edit_tools, pattern_editor, placement_tools, sansar_export, sew_tools, simulate,
-    state,
+    draw_tools, edit_tools, line_tools, pattern_editor, placement_tools, sansar_export, sew_tools,
+    simulate, state,
 )
 
 MODULES = (
-    state, pattern_editor, edit_tools, draw_tools, sew_tools, placement_tools, simulate,
+    state, pattern_editor, edit_tools, draw_tools, line_tools, sew_tools, placement_tools, simulate,
     sansar_export,
 )
 
