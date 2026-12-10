@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Backend for the native SansarClothFit library (see native/)."""
+
+import ctypes as ct
+import os
+import sys
+
+import numpy as np
+
+from . import SolverError
+
+NAME = "Sansar Cloth Fit"
+_VERSION = 1  # must equal dbs_version() in native/capi.cpp
+_SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
+LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
+_library = None
+
+
+class _Fabric(ct.Structure):
+    _fields_ = [(name, ct.c_double) for name in
+                ("weft", "warp", "shear", "bending", "density", "friction", "thickness")]
+
+
+def _load():
+    global _library
+    if _library is None:
+        library = ct.CDLL(LIBRARY)
+        if library.dbs_version() != _VERSION:
+            raise OSError("the solver library is from another version of the add-on")
+        session, real, count, array = ct.c_void_p, ct.c_double, ct.c_uint32, ct.c_void_p
+        for name, result, arguments in (
+            ("create", session, [count]),
+            ("destroy", None, [session]),
+            ("message", ct.c_char_p, [session]),
+            ("add_body", ct.c_int, [session, array, count, array, count]),
+            ("set_cloth", ct.c_int,
+             [session, array, array, array, count, array, array, count, ct.POINTER(_Fabric)]),
+            ("add_seam", ct.c_int, [session, array, array, count]),
+            ("start", ct.c_int, [session, real, real]),
+            ("step", ct.c_int, [session, real]),
+            ("set_gravity", ct.c_int, [session, real]),
+            ("grab", ct.c_int, [session, count, real, real, real]),
+            ("release", None, [session]),
+            ("positions", ct.c_int, [session, array]),
+            ("sewn", ct.c_int, [session]),
+            ("motion", real, [session]),
+        ):
+            function = getattr(library, "dbs_" + name)
+            function.restype, function.argtypes = result, arguments
+        _library = library
+    return _library
+
+
+def unavailable():
+    if not os.path.exists(LIBRARY):
+        return "its library is not included for this system."
+    try:
+        _load()
+    except OSError as error:
+        return f"its library did not load: {error}"
+    return None
+
+
+def start(data, bodies=(), gravity=-9.81, floor=None):
+    return _Simulation(data, bodies, gravity, floor)
+
+
+def _array(values, kind, *shape):
+    """A contiguous copy that C can read, checked against the expected shape."""
+    result = np.array(values, dtype=kind, order="C")
+    if result.shape != shape:
+        raise ValueError(f"expected an array of shape {shape}, got {result.shape}")
+    if kind is np.float64 and not np.isfinite(result).all():
+        raise ValueError("positions must be finite numbers")
+    return result
+
+
+class _Simulation:
+    def __init__(self, data, bodies, gravity, floor):
+        self._library = _load()
+        self._count = n = len(data.positions)
+        m = len(data.triangles)
+        # Passing arrays by address: these names keep them alive during calls.
+        positions = _array(data.positions, np.float64, n, 3)
+        rest = _array(np.column_stack([data.rest, np.zeros(n)]), np.float64, n, 3)
+        locked = _array(data.locked, np.uint8, n)
+        triangles = _array(data.triangles, np.uint32, m, 3)
+        metric = _array(data.metric, np.float64, m, 3, 2)
+        f = data.fabric
+        # The solver bends equally both ways, so use the average of the two.
+        fabric = _Fabric(f.stretch_weft, f.stretch_warp, f.shear, (f.bend_warp + f.bend_weft) / 2,
+                         f.density, f.friction, f.thickness)
+
+        self._session = self._library.dbs_create(0)
+        if not self._session:
+            raise SolverError("The solver could not be created.")
+        try:
+            for body in bodies:
+                b, t = len(body.positions), len(body.triangles)
+                xyz, ids = _array(body.positions, np.float64, b, 3), _array(body.triangles, np.uint32, t, 3)
+                self._call("add_body", xyz.ctypes.data, b, ids.ctypes.data, t)
+            self._call("set_cloth", positions.ctypes.data, rest.ctypes.data, locked.ctypes.data, n,
+                       triangles.ctypes.data, metric.ctypes.data, m, ct.byref(fabric))
+            for a, b in data.seams:
+                a, b = _array(a, np.uint32, len(a)), _array(b, np.uint32, len(a))
+                self._call("add_seam", a.ctypes.data, b.ctypes.data, len(a))
+            self._call("start", gravity, -np.inf if floor is None else floor)
+        except BaseException:
+            self.close()
+            raise
+
+    def _call(self, name, *arguments):
+        if not self._session:
+            raise SolverError("The simulation is closed.")
+        if not getattr(self._library, "dbs_" + name)(self._session, *arguments):
+            message = self._library.dbs_message(self._session).decode("utf-8", "replace")
+            raise SolverError(message or "The solver failed without a reason.")
+
+    def step(self, seconds):
+        self._call("step", seconds)
+
+    def positions(self):
+        result = np.empty((self._count, 3))
+        self._call("positions", result.ctypes.data)
+        return result
+
+    def sewn(self):
+        return bool(self._session and self._library.dbs_sewn(self._session))
+
+    def motion(self):
+        return self._library.dbs_motion(self._session) if self._session else 0.0
+
+    def set_gravity(self, gravity):
+        self._call("set_gravity", gravity)
+
+    def grab(self, vertex, target):
+        self._call("grab", int(vertex), *map(float, target))
+
+    def release(self):
+        if self._session:
+            self._library.dbs_release(self._session)
+
+    def close(self):
+        if self._session:
+            self._library.dbs_destroy(self._session)
+            self._session = None
+
+    def __del__(self):
+        if getattr(self, "_session", None):
+            self.close()

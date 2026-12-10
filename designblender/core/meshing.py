@@ -17,6 +17,7 @@ import numpy as np
 
 from . import curves
 from .document import piece_edges
+from .editing import edge_curve
 
 # Cuts closer together than this are the same cut, in meters.
 MERGE_DISTANCE = 1e-5
@@ -46,14 +47,6 @@ class GarmentMesh:
     triangle_piece: np.ndarray  # (m,)
     chains: list  # SeamChain
     edge_vertices: dict  # edge ID -> vertices from its start to its end
-
-
-def control_points(piece, edge):
-    """The edge's control points, in the form core.curves takes."""
-    a, b = np.array(piece.points[edge.start]), np.array(piece.points[edge.end])
-    if edge.start_handle is None:
-        return np.array([a, b])
-    return np.array([a, a + edge.start_handle, b + edge.end_handle, b])
 
 
 def build(garment, cdt):
@@ -105,7 +98,7 @@ class _Edges:
         self.curve, self.length, self.cuts, self.spacing = {}, {}, {}, {}
         for piece in pieces:
             for edge in piece_edges(piece):
-                curve = control_points(piece, edge)
+                curve = edge_curve(piece, edge)
                 length = curves.length(curve)
                 if length <= MERGE_DISTANCE:
                     raise MeshError(f"{piece.name}: {edge.id} has no length")

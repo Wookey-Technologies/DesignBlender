@@ -4,3 +4,4 @@ __pycache__/
 *.blend[0-9]*
 /build/
 /dist/
+/designblender/solver/bin/

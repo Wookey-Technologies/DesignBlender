@@ -1,2 +1,112 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Solver interface and backends. Must not import bpy."""
+"""Cloth simulation behind an interface that any solver can implement.
+
+Must not import bpy. A backend is a module with:
+
+    NAME            shown to the user
+    unavailable()   why it cannot run here, or None if it can
+    start(data, bodies, gravity, floor) -> Simulation
+
+`start` may take seconds, and raises SolverError if the garment cannot be
+simulated. Use `backend()` to get one; never import a backend directly.
+"""
+
+import importlib
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+
+from ..core.document import Fabric
+
+_BACKENDS = ("sansar_clothfit",)  # best first
+
+
+class SolverError(RuntimeError):
+    """The solver cannot start or continue. The message says why."""
+
+
+@dataclass
+class Body:
+    """A closed surface the cloth collides with, triangles facing outward."""
+
+    positions: np.ndarray  # (n, 3)
+    triangles: np.ndarray  # (m, 3)
+
+
+@dataclass
+class ClothInput:
+    positions: np.ndarray  # (n, 3) starting shape, meters, Z up
+    rest: np.ndarray  # (n, 2) pattern shape, with pieces spread well apart
+    triangles: np.ndarray  # (m, 3) facing the front
+    metric: np.ndarray  # (m, 3, 2) pattern shape per corner, along weft and warp
+    locked: np.ndarray  # (n,) True where the cloth must not move
+    seams: list  # (a, b) arrays of vertex pairs, each unbroken on both sides
+    fabric: Fabric
+
+
+class Simulation(Protocol):
+    """A running simulation. Use it from one thread at a time."""
+
+    def step(self, seconds: float) -> None: ...
+    def positions(self) -> np.ndarray: ...  # (n, 3)
+    def sewn(self) -> bool: ...  # every seam is closed
+    def motion(self) -> float: ...  # furthest move in the last step, meters
+    def set_gravity(self, gravity: float) -> None: ...
+    def grab(self, vertex: int, target) -> None: ...
+    def release(self) -> None: ...
+    def close(self) -> None: ...
+
+
+def backend():
+    """Return the best backend that works here, or raise SolverError."""
+    reasons = []
+    for name in _BACKENDS:
+        module = importlib.import_module(f".{name}", __package__)
+        reason = module.unavailable()
+        if reason is None:
+            return module
+        reasons.append(f"{module.NAME}: {reason}")
+    raise SolverError("No cloth solver is available. " + " ".join(reasons))
+
+
+def cloth_input(garment, mesh, positions):
+    """Combine a meshed garment and its starting shape.
+
+    Returns (ClothInput, warnings). One fabric is used for the whole garment
+    for now: the one covering the most area.
+    """
+    pieces = [garment.piece(p) for p in mesh.pieces]
+    if not pieces:
+        raise SolverError("There are no pieces to simulate.")
+    corners = mesh.rest[mesh.triangles]
+    u, v = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    area = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / 2
+
+    used = {}
+    for i, piece in enumerate(pieces):
+        fabric = piece.fabric or garment.default_fabric
+        used[fabric] = used.get(fabric, 0.0) + area[mesh.triangle_piece == i].sum()
+    chosen = max(used, key=used.get)
+    fabric = next(f for f in garment.fabrics if f.id == chosen)
+    warnings = []
+    if len(used) > 1:
+        warnings.append(f"Every piece is simulated as {fabric.name}; mixed fabrics are not supported yet.")
+
+    # The warp runs along local +Y turned by the grain angle, the weft along +X.
+    grain = np.array([p.grain for p in pieces])[mesh.triangle_piece]
+    cos, sin = np.cos(grain)[:, None], np.sin(grain)[:, None]
+    x, y = corners[..., 0], corners[..., 1]
+    metric = np.stack([x * cos + y * sin, y * cos - x * sin], axis=-1)
+
+    rest = mesh.rest.copy()
+    left = 0.0
+    for i in range(len(pieces)):
+        own = mesh.vertex_piece == i
+        rest[own, 0] += left - rest[own, 0].min()
+        left = rest[own, 0].max() + 1.0
+
+    frozen = np.array([p.state == "frozen" for p in pieces])
+    return ClothInput(
+        np.asarray(positions, float), rest, mesh.triangles, metric, frozen[mesh.vertex_piece],
+        [(c.a, c.b) for c in mesh.chains], fabric), warnings

@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "SeamModel.h"
+#include "SpeedProfile.h"
+#include "Topology.h"
+#include "FabricModel.h"
+#include <map>
+#include <set>
+namespace SansarClothFit {
+static Vec3 difference(const Stitch& s,const Soa3& x) {
+    Vec3 d{};for(unsigned i=0;i<4;++i)if(s.weights[i]!=0)d+=x.get(s.vertices[i])*s.weights[i];return d;
+}
+double stitchEnergy(const Stitch& s,const Soa3& x,double gap,double k) {
+    double e=length(difference(s,x))-gap;return .5*k*e*e;
+}
+void stitchBlock(const Stitch& s,uint32_t v,const Soa3& x,double gap,double k,Vec3& f,Mat3& h) {
+    double w=0;for(unsigned i=0;i<4;++i)if(s.vertices[i]==v)w+=s.weights[i];
+    Vec3 d=difference(s,x);double r=length(d);
+    if(gap==0){f+=d*(-k*w);for(unsigned a=0;a<3;++a)h.a[a][a]+=k*w*w;return;}
+    // Exact radial energy derivatives away from coincident nonzero-gap points.
+    // A coincident nonzero-gap stitch is refused in cooking, rather than
+    // inventing a direction. Zero-gap uses its regular quadratic limit above.
+    if(r<1e-15)return;
+    double tangent=k*(1-gap/r);f+=d*(-w*tangent);
+    for(unsigned a=0;a<3;++a)h.a[a][a]+=w*w*tangent;
+    h.addOuter(d,d,w*w*k*gap/(r*r*r));
+}
+static std::vector<double> parameters(const std::vector<uint32_t>& ids,const Soa3& rest) {
+    std::vector<double> t(ids.size(),0);
+    for(size_t i=1;i<ids.size();++i){double d=length(rest.get(ids[i])-rest.get(ids[i-1]));
+        if(!std::isfinite(d)||d<=1e-12)throw std::runtime_error("zero/invalid seam arclength");t[i]=t[i-1]+d;}
+    if(ids.size()>1)for(auto& p:t)p/=t.back();return t;
+}
+static void sample(const std::vector<uint32_t>& ids,const std::vector<double>& t,double u,
+                   std::array<uint32_t,4>& v,std::array<double,4>& w,unsigned offset,double sign) {
+    if(ids.size()==1){v[offset]=ids[0];w[offset]=sign;return;}
+    size_t i=std::min<size_t>(std::upper_bound(t.begin(),t.end(),u)-t.begin(),t.size()-1)-1;
+    double b=(u-t[i])/(t[i+1]-t[i]);v[offset]=ids[i];v[offset+1]=ids[i+1];
+    w[offset]=sign*(1-b);w[offset+1]=sign*b;
+}
+void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement,bool preclosedFit) {
+    auto n=topology.vertexMesh.size();rest.validate(n);arrangement.validate(n);
+    stitches.clear();bends.clear();progress=0;
+    size_t knotsBudget=0;for(const auto& c:chains)knotsBudget+=c.a.size()+c.b.size()+2;
+    // Worst case includes a ten-participant virtual hinge clique per knot.
+    if(knotsBudget>reverseEntryBudget/110)throw std::runtime_error("seam scratch budget exceeded");
+    std::vector<std::pair<uint32_t,uint32_t>> participationEntries,bendEntries,links;
+    std::map<std::pair<uint32_t,uint32_t>,uint32_t> boundary;
+    for(uint32_t e=0;e<topology.edgeA.size();++e)if(topology.edgeOpp1[e]==invalidId)
+        boundary.emplace(std::minmax(topology.edgeA[e],topology.edgeB[e]),e);
+    for(uint32_t c=0;c<chains.size();++c){const auto& chain=chains[c];
+        if(chain.a.empty()||chain.b.empty()||!std::isfinite(chain.gap)||chain.gap<0||chain.gap>1||
+           !std::isfinite(chain.stiffness)||chain.stiffness<=0||chain.stiffness>1e10||
+           !std::isfinite(chain.compliance)||chain.compliance<0||!std::isfinite(chain.bending)||chain.bending<0)
+            throw std::runtime_error("invalid seam chain/material");
+        for(const auto* side:{&chain.a,&chain.b}){
+            std::set<uint32_t> seen;
+            for(auto v:*side)if(v>=n||!topology.meshes[topology.vertexMesh[v]].active||!seen.insert(v).second)
+                throw std::runtime_error("seam requires distinct active boundary vertices");
+            for(size_t i=1;i<side->size();++i)if(!boundary.count(std::minmax((*side)[i-1],(*side)[i])))
+                throw std::runtime_error("seam chain segment is not a boundary edge");
+            if(chain.closed&&(side->size()<3||!boundary.count(std::minmax(side->back(),side->front()))))
+                throw std::runtime_error("invalid closed seam boundary");
+        }
+        std::set<uint32_t> a(chain.a.begin(),chain.a.end());for(auto v:chain.b)if(a.count(v))
+            throw std::runtime_error("seam sides share physical particles");
+        auto sideA=chain.a,sideB=chain.b;
+        if(chain.closed){sideA.push_back(sideA.front());sideB.push_back(sideB.front());}
+        auto ta=parameters(sideA,rest),tb=parameters(sideB,rest);
+        if(chain.pairedSamples){if(chain.a.size()!=chain.b.size())throw std::runtime_error("paired seam sample count mismatch");tb=ta;}
+        std::vector<double> knots=ta;knots.insert(knots.end(),tb.begin(),tb.end());
+        std::sort(knots.begin(),knots.end());knots.erase(std::unique(knots.begin(),knots.end(),
+            [](double a,double b){return std::abs(a-b)<1e-10;}),knots.end());
+        double boundaryLength=0;for(size_t i=1;i<chain.a.size();++i)boundaryLength+=length(rest.get(chain.a[i])-rest.get(chain.a[i-1]));
+        // Fit constrains each gathered vertex to its sparse-side barycentric
+        // target. Extra sparse knots would overconstrain a gathered edge that
+        // straddles an authored corner, despite its endpoints starting closed.
+        const auto& stitchKnots=preclosedFit?(chain.a.size()>=chain.b.size()?ta:tb):knots;
+        for(size_t ki=0;ki<stitchKnots.size()-(chain.closed?1:0);++ki){auto u=stitchKnots[ki];Stitch s;s.chain=c;s.gap=chain.gap;
+            double dual=.5*((ki?u-stitchKnots[ki-1]:0)+(ki+1<stitchKnots.size()?stitchKnots[ki+1]-u:0));
+            double k=chain.stiffness*(chain.distributed?std::max(dual*boundaryLength,1e-6):1);
+            s.stiffness=1/(1/k+chain.compliance);
+            sample(sideA,ta,u,s.vertices,s.weights,0,1);sample(sideB,tb,u,s.vertices,s.weights,2,-1);
+            s.initialGap=length(difference(s,arrangement));
+            s.initialDifference=difference(s,arrangement);
+            if(chain.gap>0&&s.initialGap<1e-12)throw std::runtime_error("coincident nonzero-gap seam");
+            auto id=checkedIndex(stitches.size());stitches.push_back(s);
+            for(unsigned i=0;i<4;++i)if(s.weights[i]!=0){participationEntries.emplace_back(s.vertices[i],id);
+                for(unsigned j=0;j<4;++j)if(i!=j&&s.weights[j]!=0)links.emplace_back(s.vertices[i],s.vertices[j]);
+                for(unsigned j=0;j<4;++j)if(s.weights[i]*s.weights[j]<0)
+                    topology.stitched.emplace_back(s.vertices[i],s.vertices[j]);}
+        }
+        // Integrate each interval of the union of arclength knots. Each side
+        // stays within one real boundary edge; virtual endpoints use matching
+        // barycentrics on both sides, including gathers and unequal sampling.
+        for(size_t i=1;i<knots.size();++i){SeamHinge h;h.chain=c;h.stiffness=chain.bending*(knots[i]-knots[i-1]);h.designedGap=chain.gap;
+            for(unsigned end=0;end<2;++end){Stitch point;
+                sample(sideA,ta,knots[i-1+end],point.vertices,point.weights,0,1);
+                sample(sideB,tb,knots[i-1+end],point.vertices,point.weights,2,-1);
+                for(unsigned k=0;k<4;++k){h.vertices[4*end+k]=point.weights[k]!=0?point.vertices[k]:point.vertices[k-k%2];
+                    h.weights[end][4*end+k]=.5*std::abs(point.weights[k]);}}
+            double mid=(knots[i-1]+knots[i])*.5;
+            auto opposite=[&](const auto& ids,const auto& t){
+                size_t k=std::min<size_t>(std::upper_bound(t.begin(),t.end(),mid)-t.begin(),t.size()-1)-1;
+                return topology.edgeOpp0[boundary.at(std::minmax(ids[k],ids[k+1]))];};
+            if(chain.a.size()<2||chain.b.size()<2)continue;
+            h.vertices[8]=opposite(sideA,ta);h.vertices[9]=opposite(sideB,tb);h.weights[2][8]=1;h.weights[3][9]=1;
+            // N m times geometric edge/dual-area weight, matching interior bends.
+            std::array<Vec3,4> rx{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<10;++k)rx[c]+=rest.get(h.vertices[k])*h.weights[c][k];
+            if(length(cross(rx[1]-rx[0],rx[2]-rx[0]))+length(cross(rx[3]-rx[0],rx[1]-rx[0]))>1e-16)
+                h.stiffness=bendingWeight(rx,chain.bending);
+            auto id=checkedIndex(bends.size());bends.push_back(h);
+            std::set<uint32_t> ids(h.vertices.begin(),h.vertices.end());
+            for(auto v:ids){bendEntries.emplace_back(v,id);for(auto w:ids)if(v!=w)links.emplace_back(v,w);}
+        }
+    }
+    std::sort(topology.stitched.begin(),topology.stitched.end());
+    topology.stitched.erase(std::unique(topology.stitched.begin(),topology.stitched.end()),topology.stitched.end());
+    participation=makeCsr(checkedIndex(n),std::move(participationEntries));
+    bendParticipation=makeCsr(checkedIndex(n),std::move(bendEntries));
+    topology.seamNeighbors=makeCsr(checkedIndex(n),std::move(links));topology.cook();
+    topology.cookRestContacts();
+    reweight(topology,rest);
+}
+void SeamModel::reweight(const Topology& t,const Soa3& rest) {
+    std::vector<double> boundarySupport(rest.size(),0);
+    for(uint32_t e=0;e<t.edgeA.size();++e)if(t.edgeOpp1[e]==invalidId){double dual=.25*length(rest.get(t.edgeA[e])-rest.get(t.edgeB[e]));
+        boundarySupport[t.edgeA[e]]+=dual;boundarySupport[t.edgeB[e]]+=dual;}
+    auto point=[&](const Stitch& s,unsigned side){Vec3 p{};for(unsigned k=side*2;k<side*2+2;++k)
+        if(s.weights[k]!=0)p+=rest.get(s.vertices[k])*std::abs(s.weights[k]);return p;};
+    std::vector<std::vector<uint32_t>> chainStitches(chains.size());
+    for(uint32_t i=0;i<stitches.size();++i)chainStitches.at(stitches[i].chain).push_back(i);
+    for(uint32_t c=0;c<chains.size();++c){const auto& chain=chains[c];const auto& ids=chainStitches[c];
+        for(size_t j=0;j<ids.size();++j){auto& s=stitches[ids[j]];double dual=0;
+            if(ids.size()>1)for(int neighbor:{-1,1}){int k=int(j)+neighbor;
+                if(chain.closed)k=(k+int(ids.size()))%int(ids.size());
+                if(k>=0&&k<int(ids.size()))for(unsigned side=0;side<2;++side)
+                    dual+=.25*length(point(s,side)-point(stitches[ids[k]],side));}
+            else { // Point/branch stitches integrate their actual boundary support.
+                for(unsigned side=0;side<2;++side){auto v=s.vertices[side*2];
+                    dual+=boundarySupport[v];}}
+            if(chain.distributed&&!(dual>0))throw std::runtime_error("point seam has no physical boundary support");
+            double k=chain.stiffness*(chain.distributed?dual:1);s.stiffness=1/(1/k+chain.compliance);
+        }
+    }
+    for(auto& h:bends){std::array<Vec3,4> x{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<10;++k)
+        if(h.weights[c][k]!=0)x[c]+=rest.get(h.vertices[k])*h.weights[c][k];
+        h.stiffness=bendingWeight(x,chains[h.chain].bending);}
+}
+static std::array<Vec3,4> hingePoints(const SeamHinge& h,const Soa3& x){
+    std::array<Vec3,4> result{};
+    for(unsigned c=0;c<4;++c)for(unsigned k=0;k<10;++k)if(h.weights[c][k]!=0)result[c]+=x.get(h.vertices[k])*h.weights[c][k];return result;
+}
+bool seamHingeGeometry(const SeamHinge& b,const Soa3& x,std::array<Vec3,4>& points){
+    if(b.stiffness==0)return false;points=hingePoints(b,x);
+    if(length(cross(points[1]-points[0],points[2]-points[0]))<1e-14||
+       length(cross(points[3]-points[0],points[1]-points[0]))<1e-14)
+        throw std::runtime_error("degenerate virtual sewing hinge");
+    return true; // Loading is explicit progress, never a geometry-dependent switch.
+}
+void SeamModel::block(uint32_t v,const Soa3& x,Vec3& f,Mat3& h) const {
+    SpeedScope profile(SpeedKernel::Seam);
+    for(uint32_t j=participation.offsets[v];j<participation.offsets[v+1];++j){const auto& s=stitches[participation.ids[j]];
+        // A 0.2 mm numerical sewing reserve keeps distinct open-topology
+        // boundaries separated; quality always measures the authored gap.
+        double k=s.stiffness*(.01+.99*progress)*stiffnessScale;
+        double gap=s.initialGap*(1-progress)+std::max(s.gap,.0002)*progress;
+        stitchBlock(s,v,x,gap,k*progress,f,h);
+        double w=0;for(unsigned i=0;i<4;++i)if(s.vertices[i]==v)w+=s.weights[i];
+        Vec3 d=difference(s,x)-unit(s.initialDifference)*gap;
+        f+=d*(-k*(1-progress)*w);for(unsigned a=0;a<3;++a)h.a[a][a]+=k*(1-progress)*w*w;}
+    for(uint32_t j=bendParticipation.offsets[v];j<bendParticipation.offsets[v+1];++j){const auto& b=bends[bendParticipation.ids[j]];
+        auto ids=b.vertices;std::array<Vec3,4> points;
+        if(!seamHingeGeometry(b,x,points))continue;
+        std::array<Vec3,4> grad;double angle=dihedral(points,&grad);Vec3 g{};
+        for(unsigned k=0;k<10;++k)if(ids[k]==v)for(unsigned c=0;c<4;++c)g+=grad[c]*b.weights[c][k];
+        double stiffness=b.stiffness*progress*stiffnessScale;f+=g*(-stiffness*angle);h.addOuter(g,g,stiffness);
+    }
+}
+double SeamModel::energy(const Soa3& x) const {
+    double e=0;for(const auto& s:stitches){double k=s.stiffness*(.01+.99*progress)*stiffnessScale;
+        double gap=s.initialGap*(1-progress)+std::max(s.gap,.0002)*progress;
+        Vec3 d=difference(s,x)-unit(s.initialDifference)*gap;
+        e+=stitchEnergy(s,x,gap,k*progress)+.5*k*(1-progress)*dot(d,d);}
+    for(const auto& b:bends){std::array<Vec3,4> points;if(seamHingeGeometry(b,x,points)){double a=dihedral(points);e+=.5*b.stiffness*progress*stiffnessScale*a*a;}}
+    return e;
+}
+std::vector<SeamGap> SeamModel::gaps(const Soa3& x) const {
+    std::vector<SeamGap> result;
+    for(uint32_t c=0;c<chains.size();++c){std::vector<double> actual,error;
+        for(const auto& s:stitches)if(s.chain==c){double d=length(difference(s,x));actual.push_back(d);error.push_back(std::abs(d-s.gap));}
+        std::sort(actual.begin(),actual.end());std::sort(error.begin(),error.end());
+        if(!actual.empty()){size_t p=size_t(std::ceil(.95*actual.size()))-1;
+            result.push_back({chains[c].name,chains[c].gap,actual[p],actual.back(),error[p],error.back(),checkedIndex(actual.size())});}}
+    return result;
+}
+Soa3 SeamModel::normals(const Topology& t,const Soa3& x) const {
+    Soa3 raw;raw.resize(x.size());
+    for(uint32_t f=0;f<t.faceA.size();++f){auto v=t.face(f);Vec3 n=cross(x.get(v[1])-x.get(v[0]),x.get(v[2])-x.get(v[0]));
+        for(auto i:v)raw.set(i,raw.get(i)+n);}
+    Soa3 result=raw;
+    std::vector<std::pair<std::pair<uint32_t,uint32_t>,double>> contributions;
+    for(const auto& s:stitches)if(length(difference(s,x))<=s.gap+.002){
+        for(unsigned k=0;k<4;++k)if(s.weights[k]!=0)for(unsigned j=0;j<4;++j)if(s.weights[j]!=0)
+            contributions.push_back({{s.vertices[k],s.vertices[j]},std::abs(s.weights[k]*s.weights[j])});}
+    std::sort(contributions.begin(),contributions.end());
+    for(const auto& c:contributions){auto v=c.first.first;result.set(v,result.get(v)+raw.get(c.first.second)*c.second);}
+    for(uint32_t v=0;v<x.size();++v)result.set(v,unit(result.get(v)));return result;
+}
+} // namespace SansarClothFit
