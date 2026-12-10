@@ -63,7 +63,8 @@ def size_factor(root):
     factor = float(values.mean())
     if factor <= 0 or (values <= 0).any() or not np.allclose(values / factor, 1, rtol=0, atol=1e-5):
         raise placement.PlacementError(
-            "Use the same positive Scale on X, Y and Z, then Apply Size to Pattern")
+            "Make the three Scale values equal and positive, or edit the pattern "
+            "to change its proportions")
     linear = np.array(root.matrix_world)[:3, :3] / factor
     if (not np.allclose(linear.T @ linear, np.eye(3), rtol=0, atol=2e-5)
             or np.linalg.det(linear) <= 0):

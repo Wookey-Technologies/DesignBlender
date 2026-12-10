@@ -220,7 +220,7 @@ def test_panel_slider_drag_is_one_undo_step(ui):
     _, front_id, _ = _make_scene(ui, paired=False)
     yield from _setup_3d_view(ui)
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
-    orig_around = ui.garment().piece(front_id).placement.around
+    orig_place = ui.garment().piece(front_id).placement
     orig_positions = _shape().positions.copy()
 
     # Drag across the left-center of Placement rows (top-down, skipping header/Fit Guides):
@@ -243,17 +243,23 @@ def test_panel_slider_drag_is_one_undo_step(ui):
         ui.send("LEFTMOUSE", "RELEASE")
         yield
         place = ui.garment().piece(front_id).placement
-        if place is not None and abs(place.around - orig_around) > 1e-4:
-            found = True
-            # Undo once must return all the way back to orig_around (one undo step for the whole drag).
+        if place is not None and place.guide is None:  # this row was Place Free or the guide menu
             with ui.context():
                 bpy.ops.ed.undo()
             yield
-            assert math.isclose(ui.garment().piece(front_id).placement.around, orig_around, abs_tol=1e-5), \
-                "Dragging the Around field took more than one undo step"
+            yield
+            continue
+        if place != orig_place:
+            found = True
+            # Undo once must return all the way back (one undo step for the whole drag).
+            with ui.context():
+                bpy.ops.ed.undo()
+            yield
+            assert ui.garment().piece(front_id).placement == orig_place, \
+                "Dragging a placement field took more than one undo step"
             assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
             break
-    assert found, "Could not locate and drag the Around field in the Placement panel"
+    assert found, "Could not locate and drag a field in the Placement panel"
 
     root = state.root(bpy.context)
     obj = shape_object.find(root)

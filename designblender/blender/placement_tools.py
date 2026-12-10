@@ -1260,7 +1260,7 @@ def draw_size(layout, root):
     except placement.PlacementError:
         sizes = np.linalg.norm(linear, axis=0) * 100
         box.label(text="Size: " + " / ".join(f"{v:g}%" for v in sizes))
-        box.label(text="Use an even positive scale")
+        box.label(text="Make the three scale values equal")
         box.label(text="Parents must be unscaled")
     box.operator(DESIGNBLENDER_OT_apply_size.bl_idname)
 
