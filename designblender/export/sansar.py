@@ -1,0 +1,517 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Turns a meshed garment and its 3D shape into welded Sansar export data.
+
+Must not import bpy. Blender's glTF exporter handles the visible render mesh;
+this module welds seam pairs, packs pattern coordinates for corner rest and UVs,
+checks Sansar's format limits, and embeds + verifies the SCLTHP01 payload.
+"""
+
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+from . import sansar_glb, sansar_payload
+
+MAX_SEAM_GAP = 0.004  # meters (4 mm)
+MAX_COORDINATE = 100.0  # meters
+MAX_MATERIALS = 256
+# Matches SansarClothFit Topology::addInPlace: length(cross(p1 - p0, p2 - p0)) < 1e-10.
+MIN_WELDED_CROSS = 1e-10
+_UV_MARGIN = 0.01  # keep packed UVs away from 0 and 1
+
+# Exact solver fabric presets recognized by the Sansar client.
+FABRICS = {
+    "COTTON": (
+        "Cotton",
+        "Solver defaults; woven shirt or dress weight",
+        dict(density=0.2, stretch=15000.0, bend=0.02, damping=1.0, thickness=0.003, friction=0.3),
+    ),
+    "SILK": (
+        "Silk",
+        "Light, fluid drape",
+        dict(density=0.08, stretch=8000.0, bend=0.005, damping=0.8, thickness=0.002, friction=0.15),
+    ),
+    "JERSEY": (
+        "Jersey knit",
+        "Stretchy knit fabric",
+        dict(density=0.18, stretch=3000.0, bend=0.01, damping=1.0, thickness=0.003, friction=0.35),
+    ),
+    "DENIM": (
+        "Denim",
+        "Heavy woven fabric that resists folding",
+        dict(density=0.4, stretch=40000.0, bend=0.1, damping=1.5, thickness=0.004, friction=0.4),
+    ),
+    "LEATHER": (
+        "Leather",
+        "Stiff, heavy material",
+        dict(density=0.6, stretch=80000.0, bend=0.3, damping=2.0, thickness=0.005, friction=0.5),
+    ),
+}
+DEFAULT_FABRIC = "COTTON"
+
+FACINGS = (
+    ("-Y", "-Y", "Garment faces -Y (Blender default); rotate 180 degrees around Z so it faces Sansar +Y"),
+    ("+Y", "+Y", "Garment already faces +Y (Sansar); export as is"),
+)
+DEFAULT_FACING = "-Y"
+
+
+class ExportError(ValueError):
+    """The garment cannot be exported to Sansar. The message is for the user."""
+
+
+@dataclass
+class MaterialSection:
+    name: str
+    color: tuple[float, float, float]
+
+
+@dataclass
+class WeldedGarment:
+    positions: np.ndarray  # (p, 3) Sansar Z-up, +Y facing, meters
+    triangles: np.ndarray  # (m, 3) welded particle indices, CCW from front
+    corner_rest: np.ndarray  # (m, 3, 3) spread-apart pattern (x, y, 0), meters
+    corner_uvs: np.ndarray  # (m, 3, 2) packed into 0..1 at one uniform scale
+    materials: list[MaterialSection]
+    triangle_material: np.ndarray  # (m,) index into materials
+    warnings: list[str]
+
+
+def fabric_items():
+    """Enum items for Blender's Fabric property."""
+    return [(key, label, description) for key, (label, description, _) in FABRICS.items()]
+
+
+def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABRIC):
+    """Weld seams, check topology and limits, and build corner rest and UVs."""
+    if facing not in ("-Y", "+Y"):
+        raise ExportError(f"Unknown facing {facing!r}; choose '-Y' or '+Y'.")
+    if fabric not in FABRICS:
+        raise ExportError(f"Unknown fabric {fabric!r}.")
+    if not mesh.pieces or len(mesh.triangles) == 0:
+        raise ExportError("There are no pieces to export.")
+
+    positions = np.asarray(positions, dtype=float)
+    n_verts = len(mesh.rest)
+    if positions.shape != (n_verts, 3) or not np.isfinite(positions).all():
+        raise ExportError("The garment's 3D shape is incomplete or has invalid coordinates. Simulate again before exporting.")
+    if not np.isfinite(mesh.rest).all():
+        raise ExportError("The pattern has invalid coordinates.")
+
+    used = np.zeros(n_verts, dtype=bool)
+    used[mesh.triangles] = True
+    if not used.all():
+        raise ExportError("The garment mesh has vertices that are not part of any triangle.")
+
+    pieces = [garment.piece(pid) for pid in mesh.pieces]
+    vertex_to_particle, welded_pos = _weld(pieces, mesh, positions)
+
+    if facing == "-Y":
+        # Rotate 180 degrees around world Z (proper rotation, det = +1, preserves winding).
+        welded_pos[:, 0] = -welded_pos[:, 0]
+        welded_pos[:, 1] = -welded_pos[:, 1]
+
+    if np.abs(welded_pos).max() > MAX_COORDINATE:
+        raise ExportError(
+            f"The garment is more than {int(MAX_COORDINATE)} m from the origin. "
+            "Move it closer to the origin before exporting."
+        )
+
+    triangles = vertex_to_particle[mesh.triangles]
+    _check_topology(pieces, mesh, welded_pos, triangles)
+
+    corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
+    materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric)
+
+    return WeldedGarment(
+        positions=welded_pos,
+        triangles=triangles,
+        corner_rest=corner_rest,
+        corner_uvs=corner_uvs,
+        materials=materials,
+        triangle_material=triangle_material,
+        warnings=warnings,
+    )
+
+
+def finish_glb(welded, gltf, binary, fabric=DEFAULT_FABRIC, exporter_version="0.1.0", blender_version=""):
+    """Build the SCLTHP01 payload from Blender's exported GLB, embed it, and verify."""
+    if fabric not in FABRICS:
+        raise ExportError(f"Unknown fabric {fabric!r}.")
+    try:
+        sansar_glb.check_render_content(gltf, len(binary))
+        positions, uvs, indices, ids, section_counts = sansar_glb.read_render_mesh(gltf, binary)
+    except sansar_glb.GlbError as error:
+        raise ExportError(str(error)) from error
+
+    n_particles = len(welded.positions)
+    n_render = len(positions)
+    if any(value is None for value in ids):
+        raise ExportError("glTF export dropped the particle binding attribute.")
+
+    render_particles = []
+    for value in ids:
+        particle = int(round(value))
+        if abs(value - particle) > 1e-3 or not 0 <= particle < n_particles:
+            raise ExportError(f"glTF export produced an invalid particle binding ({value!r}).")
+        render_particles.append(particle)
+
+    # Map each welded triangle by its sorted particle triple so we can recover
+    # corner_rest even when glTF reorders triangles by material section.
+    corner_lookup = {}
+    for t_idx in range(len(welded.triangles)):
+        tri = welded.triangles[t_idx]
+        key = tuple(sorted((int(tri[0]), int(tri[1]), int(tri[2]))))
+        corner_lookup[key] = {
+            int(tri[k]): tuple(map(float, welded.corner_rest[t_idx, k]))
+            for k in range(3)
+        }
+
+    sim_triangles = [render_particles[i] for i in indices]
+    corner_rest = []
+    for i in range(0, len(sim_triangles), 3):
+        a, b, c = sim_triangles[i], sim_triangles[i + 1], sim_triangles[i + 2]
+        face = corner_lookup.get(tuple(sorted((a, b, c))))
+        if face is None:
+            raise ExportError("glTF export changed the garment's triangles.")
+        corner_rest.extend((face[a], face[b], face[c]))
+
+    payload_garment = sansar_payload.Garment()
+    payload_garment.set_fabric(FABRICS[fabric][2])
+    arranged = [tuple(map(float, p)) for p in welded.positions]
+    # Per-particle rest must be finite and within 100 m; using arranged gives
+    # fallback PBD solvers a valid unstretched 3D shape while corner_rest carries
+    # the exact flat pattern metric (payload v2/v4).
+    payload_garment.rest = list(arranged)
+    payload_garment.arranged = arranged
+    payload_garment.pins = [0.0] * n_particles
+    payload_garment.seams = []
+    payload_garment.render_particles = render_particles
+    payload_garment.render_triangles = list(indices)
+    payload_garment.triangles = sim_triangles
+    payload_garment.corner_rest = corner_rest
+    payload_garment.section_index_counts = section_counts if len(section_counts) > 1 else []
+    for u, v in uvs:
+        payload_garment.uvs.extend((u, 1.0 - v))
+
+    try:
+        encoded = sansar_payload.encode(payload_garment)
+    except sansar_payload.GarmentError as error:
+        raise ExportError(str(error)) from error
+
+    version = 4 if payload_garment.section_index_counts else 2
+    info = {
+        "particleCount": n_particles,
+        "renderVertexCount": n_render,
+        "triangleCount": len(sim_triangles) // 3,
+        "seamCount": 0,
+        "restMetricSource": "designblender_pattern",
+        "payloadVersion": version,
+        "particleAttribute": sansar_glb.PARTICLE_ATTRIBUTE,
+        "fabricPreset": fabric.lower(),
+        "restSource": "arranged",
+        "arrangedSource": "designblender_shape",
+        "pinSource": "none",
+        "exporter": {
+            "name": "DesignBlender",
+            "version": exporter_version,
+            "blender": blender_version,
+        },
+    }
+    gltf, binary = sansar_glb.embed_garment(gltf, binary, encoded, info)
+    data = sansar_glb.write_glb(gltf, binary)
+    try:
+        sansar_glb.verify_garment_glb(data)
+    except sansar_glb.GlbError as error:
+        raise ExportError(f"Exported file failed verification: {error}") from error
+    return data
+
+
+# --- Welding & validation -----------------------------------------------------
+
+
+def _weld(pieces, mesh, positions):
+    """Union-find all seam pairs, check 4 mm seam closure, return welded positions."""
+    n = len(mesh.rest)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    for chain in mesh.chains:
+        for a, b in zip(chain.a.tolist(), chain.b.tolist()):
+            union(a, b)
+
+    groups = {}
+    for v in range(n):
+        groups.setdefault(find(v), []).append(v)
+
+    worst_gap = 0.0
+    worst_members = None
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        pts = positions[members]
+        diff = pts[:, None, :] - pts[None, :, :]
+        gap = float(np.linalg.norm(diff, axis=2).max())
+        if gap > MAX_SEAM_GAP and gap > worst_gap:
+            worst_gap = gap
+            worst_members = members
+
+    if worst_members is not None:
+        involved = sorted({int(mesh.vertex_piece[v]) for v in worst_members})
+        names = [pieces[i].name for i in involved]
+        gap_mm = worst_gap * 1000.0
+        if len(names) == 1:
+            where = f"Seam on {names[0]}"
+        elif len(names) == 2:
+            where = f"Seam between {names[0]} and {names[1]}"
+        else:
+            where = f"Seam between {', '.join(names[:-1])} and {names[-1]}"
+        raise ExportError(
+            f"{where} is still open ({gap_mm:.1f} mm gap; maximum is {MAX_SEAM_GAP * 1000:.0f} mm). "
+            "Simulate until all seams close before exporting."
+        )
+
+    roots = sorted(groups)
+    vertex_to_particle = np.empty(n, dtype=int)
+    welded_pos = np.empty((len(roots), 3), dtype=float)
+    for pid, root in enumerate(roots):
+        members = groups[root]
+        vertex_to_particle[members] = pid
+        welded_pos[pid] = positions[members].mean(axis=0)
+    return vertex_to_particle, welded_pos
+
+
+def _check_topology(pieces, mesh, welded_pos, triangles):
+    n_particles = len(welded_pos)
+    n_triangles = len(triangles)
+    if n_particles < 3:
+        raise ExportError(f"Garment has only {n_particles} particles; Sansar requires at least 3.")
+    if n_particles > sansar_payload.MAX_PARTICLES:
+        raise ExportError(
+            f"Garment has {n_particles:,} particles; Sansar supports at most {sansar_payload.MAX_PARTICLES:,}. "
+            "Increase particle distance before exporting."
+        )
+    if n_triangles > sansar_payload.MAX_TRIANGLES:
+        raise ExportError(
+            f"Garment has {n_triangles:,} triangles; Sansar supports at most {sansar_payload.MAX_TRIANGLES:,}. "
+            "Increase particle distance before exporting."
+        )
+
+    collapsed = (
+        (triangles[:, 0] == triangles[:, 1])
+        | (triangles[:, 1] == triangles[:, 2])
+        | (triangles[:, 0] == triangles[:, 2])
+    )
+    if collapsed.any():
+        first = int(np.flatnonzero(collapsed)[0])
+        piece = pieces[int(mesh.triangle_piece[first])].name
+        count = int(collapsed.sum())
+        raise ExportError(
+            f"{piece}: {count} triangle(s) collapsed when seams were welded. "
+            "Check your seams or use a smaller particle distance."
+        )
+
+    # Welding can also flatten a triangle whose three particles stay distinct.
+    pos32 = welded_pos.astype(np.float32).astype(np.float64)
+    a, b, c = pos32[triangles[:, 0]], pos32[triangles[:, 1]], pos32[triangles[:, 2]]
+    cross_len = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    flat = (~np.isfinite(cross_len)) | (cross_len < MIN_WELDED_CROSS)
+    if flat.any():
+        first = int(np.flatnonzero(flat)[0])
+        piece = pieces[int(mesh.triangle_piece[first])].name
+        count = int(flat.sum())
+        raise ExportError(
+            f"{piece}: {count} triangle(s) became degenerate after welding seams. "
+            "Simulate further or adjust the pattern near the seam before exporting."
+        )
+
+    # Duplicate triangles (same 3 particles in any order).
+    sorted_tris = np.sort(triangles, axis=1)
+    order = np.lexsort((sorted_tris[:, 2], sorted_tris[:, 1], sorted_tris[:, 0]))
+    ordered = sorted_tris[order]
+    dup = np.all(ordered[1:] == ordered[:-1], axis=1)
+    if dup.any():
+        first = int(np.flatnonzero(dup)[0])
+        t1, t2 = int(order[first]), int(order[first + 1])
+        who = _piece_pair_name(pieces, mesh.triangle_piece[t1], mesh.triangle_piece[t2])
+        raise ExportError(f"Welding seams produced duplicate overlapping triangles on {who}.")
+
+    # Manifoldness (<= 2 faces per undirected edge) and consistent orientation (no duplicate directed edge).
+    directed = np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]], axis=0)
+    tri_of_edge = np.tile(np.arange(n_triangles), 3)
+    stride = np.int64(n_particles)
+
+    undirected = np.sort(directed, axis=1)
+    u_keys = undirected[:, 0].astype(np.int64) * stride + undirected[:, 1]
+    u_order = np.argsort(u_keys, kind="mergesort")
+    u_sorted = u_keys[u_order]
+    crowded = u_sorted[2:] == u_sorted[:-2]
+    if crowded.any():
+        first = int(np.flatnonzero(crowded)[0])
+        involved = sorted({int(mesh.triangle_piece[tri_of_edge[u_order[first + k]]]) for k in range(3)})
+        who = _piece_list_name(pieces, involved)
+        raise ExportError(
+            f"More than two faces meet along a welded seam on {who}. "
+            "Sansar requires each seam edge to join at most two pieces."
+        )
+
+    d_keys = directed[:, 0].astype(np.int64) * stride + directed[:, 1]
+    d_order = np.argsort(d_keys, kind="mergesort")
+    d_sorted = d_keys[d_order]
+    flipped = d_sorted[1:] == d_sorted[:-1]
+    if flipped.any():
+        first = int(np.flatnonzero(flipped)[0])
+        t1 = int(tri_of_edge[d_order[first]])
+        t2 = int(tri_of_edge[d_order[first + 1]])
+        who = _piece_pair_name(pieces, mesh.triangle_piece[t1], mesh.triangle_piece[t2])
+        raise ExportError(
+            f"Faces on {who} meet front-to-back along a welded seam. "
+            "Reverse the seam so both pieces face outward."
+        )
+
+
+def _piece_pair_name(pieces, idx_a, idx_b):
+    a, b = pieces[int(idx_a)].name, pieces[int(idx_b)].name
+    return a if a == b else f"{a} and {b}"
+
+
+def _piece_list_name(pieces, indices):
+    names = [pieces[i].name for i in indices]
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]}"
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+# --- Pattern layout: corner rest & UVs ----------------------------------------
+
+
+def _layout_pattern(pieces, mesh):
+    """Shelf-pack pieces without rotation or overlap; build corner_rest and corner_uvs."""
+    boxes = []
+    for i in range(len(pieces)):
+        own = mesh.vertex_piece == i
+        if not own.any():
+            continue
+        pts = mesh.rest[own]
+        low = pts.min(axis=0)
+        high = pts.max(axis=0)
+        size = high - low
+        boxes.append((i, low, float(size[0]), float(size[1])))
+
+    total_area = sum(w * h for _, _, w, h in boxes)
+    max_w = max(w for _, _, w, _ in boxes)
+    pad = max(0.01, 0.02 * math.sqrt(max(total_area, 1e-8)))
+    target_w = max(max_w, math.sqrt(max(total_area, 1e-8)) * 1.15)
+
+    # Place tallest pieces first into horizontal rows without rotating or mirroring.
+    boxes.sort(key=lambda item: (-item[3], -item[2], item[0]))
+    offsets = {}
+    x = 0.0
+    y = 0.0
+    row_h = 0.0
+    total_w = 0.0
+    total_h = 0.0
+    for i, low, w, h in boxes:
+        if x > 0.0 and x + w > target_w:
+            x = 0.0
+            y += row_h + pad
+            row_h = 0.0
+        offsets[i] = np.array([x - low[0], y - low[1]], dtype=float)
+        total_w = max(total_w, x + w)
+        total_h = max(total_h, y + h)
+        x += w + pad
+        row_h = max(row_h, h)
+
+    span = max(total_w, total_h)
+    if span <= 0.0:
+        raise ExportError("Pattern pieces have zero area.")
+
+    packed_m = np.empty_like(mesh.rest, dtype=float)
+    for i, offset in offsets.items():
+        own = mesh.vertex_piece == i
+        packed_m[own] = mesh.rest[own] + offset
+
+    # Center corner rest around the origin so large patterns stay within +-100 m.
+    centered_m = packed_m - np.array([total_w / 2.0, total_h / 2.0])
+    if np.abs(centered_m).max() > MAX_COORDINATE:
+        raise ExportError(
+            "Pattern pieces span more than 200 m when laid out. Check the pattern scale before exporting."
+        )
+
+    corner_rest_2d = centered_m[mesh.triangles]
+    corner_rest = np.concatenate([corner_rest_2d, np.zeros((len(mesh.triangles), 3, 1))], axis=2)
+
+    # Check rest triangle degeneracy in float32 using the shared payload validator check.
+    cr32 = corner_rest.astype(np.float32).astype(np.float64)
+    for t_idx, (a, b, c) in enumerate(cr32.tolist()):
+        if sansar_payload.is_degenerate_triangle(a, b, c):
+            piece = pieces[int(mesh.triangle_piece[t_idx])].name
+            raise ExportError(f"{piece}: a pattern triangle is too small or flat to export.")
+
+    # Uniform scale into [_UV_MARGIN, 1 - _UV_MARGIN]; +X -> +U and +Y -> +V keeps front readable.
+    uv_scale = (1.0 - 2.0 * _UV_MARGIN) / span
+    uvs = packed_m * uv_scale + _UV_MARGIN
+    corner_uvs = uvs[mesh.triangles]
+    return corner_rest, corner_uvs
+
+
+# --- Materials & fabric warnings ----------------------------------------------
+
+
+def _materials(garment, pieces, mesh, chosen_fabric):
+    fabric_by_id = {f.id: f for f in garment.fabrics}
+    used_fabrics = []
+    materials = []
+    color_to_index = {}
+    used_names = set()
+    piece_mat = np.full(len(pieces), -1, dtype=int)
+    active_pieces = set(mesh.triangle_piece.tolist())
+
+    for i, piece in enumerate(pieces):
+        if i not in active_pieces:
+            continue
+        fid = piece.fabric or garment.default_fabric
+        fab = fabric_by_id[fid]
+        if fid not in used_fabrics:
+            used_fabrics.append(fid)
+        rgb = tuple(min(1.0, max(0.0, float(c))) for c in fab.color)
+        key = tuple(round(c, 6) for c in rgb)
+        if key not in color_to_index:
+            name = fab.name or "Fabric"
+            if name in used_names:
+                suffix = 2
+                while f"{name} ({suffix})" in used_names:
+                    suffix += 1
+                name = f"{name} ({suffix})"
+            used_names.add(name)
+            color_to_index[key] = len(materials)
+            materials.append(MaterialSection(name=name, color=rgb))
+        piece_mat[i] = color_to_index[key]
+
+    if len(materials) > MAX_MATERIALS:
+        raise ExportError(f"Garment uses {len(materials)} fabric colors; Sansar supports at most {MAX_MATERIALS}.")
+
+    warnings = []
+    if len(used_fabrics) > 1:
+        label = FABRICS[chosen_fabric][0]
+        warnings.append(
+            f"This garment mixes {len(used_fabrics)} fabrics; Sansar uses one fabric preset per garment ({label})."
+        )
+
+    return materials, piece_mat[mesh.triangle_piece], warnings

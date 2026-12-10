@@ -1,0 +1,355 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Export a draped DesignBlender garment to a Sansar .glb file."""
+
+import math
+import os
+from pathlib import Path
+import tempfile
+import tomllib
+
+import bpy
+from bpy.props import EnumProperty, PointerProperty, StringProperty
+from bpy.types import Operator, Panel, PropertyGroup
+from bpy_extras.io_utils import ExportHelper
+import numpy as np
+
+from ..core import document, meshing, placement
+from ..export import sansar, sansar_glb
+from ..export.sansar import ExportError
+from . import shape_object, state, store
+
+
+def _addon_version():
+    manifest = Path(__file__).resolve().parents[1] / "blender_manifest.toml"
+    try:
+        with open(manifest, "rb") as stream:
+            return str(tomllib.load(stream).get("version", "0.1.0"))
+    except OSError:
+        return "0.1.0"
+
+
+def _principled_material(name, color):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None:
+        mat.node_tree.nodes.clear()
+        bsdf = mat.node_tree.nodes.new("ShaderNodeBsdfPrincipled")
+        output = mat.node_tree.nodes.new("ShaderNodeOutputMaterial")
+        mat.node_tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
+    rgba = (*color, 1.0)
+    bsdf.inputs["Base Color"].default_value = rgba
+    bsdf.inputs["Roughness"].default_value = 0.8
+    mat.diffuse_color = rgba
+    return mat
+
+
+def _run_gltf_export(path):
+    gltf_export = bpy.ops.export_scene.gltf
+    if "export_image_add_compressed_images" in gltf_export.get_rna_type().properties:
+        image_options = dict(
+            export_image_add_compressed_images=False,
+            export_compressed_images_fallback=False,
+        )
+    else:
+        image_options = dict(export_image_add_webp=False)
+    try:
+        result = gltf_export(
+            filepath=path,
+            export_format="GLB",
+            use_selection=True,
+            use_visible=False,
+            use_renderable=False,
+            use_active_collection=False,
+            use_active_scene=True,
+            export_apply=False,
+            export_yup=True,
+            export_texcoords=True,
+            export_normals=True,
+            export_tangents=False,
+            export_materials="EXPORT",
+            export_image_format="AUTO",
+            export_keep_originals=False,
+            **image_options,
+            export_vertex_color="MATERIAL",
+            export_all_vertex_colors=False,
+            export_active_vertex_color_when_no_material=False,
+            export_attributes=True,
+            use_mesh_edges=False,
+            use_mesh_vertices=False,
+            export_cameras=False,
+            export_lights=False,
+            export_extras=False,
+            export_animations=False,
+            export_skins=False,
+            export_morph=False,
+            export_gpu_instances=False,
+            export_draco_mesh_compression_enable=False,
+            export_use_gltfpack=False,
+            export_shared_accessors=False,
+            will_save_settings=False,
+        )
+    except Exception as error:
+        raise ExportError(f"Blender's glTF exporter failed: {error}") from error
+    if "FINISHED" not in result:
+        raise ExportError("Blender's glTF exporter did not finish.")
+
+
+def _export_render_glb(context, welded):
+    """Export a temporary welded mesh via Blender's glTF exporter and return (gltf, binary)."""
+    view_layer = context.view_layer
+    selected = [o for o in view_layer.objects if o.select_get()]
+    active = view_layer.objects.active
+
+    temp_mesh = bpy.data.meshes.new("DesignBlenderSansarExport")
+    temp_materials = []
+    temp_obj = None
+    linked = False
+    try:
+        n, m = len(welded.positions), len(welded.triangles)
+        temp_mesh.vertices.add(n)
+        temp_mesh.vertices.foreach_set("co", welded.positions.ravel().astype(np.float32))
+        temp_mesh.loops.add(3 * m)
+        temp_mesh.polygons.add(m)
+        temp_mesh.loops.foreach_set("vertex_index", welded.triangles.ravel().astype(np.int32))
+        temp_mesh.polygons.foreach_set("loop_start", np.arange(0, 3 * m, 3, dtype=np.int32))
+        temp_mesh.polygons.foreach_set("loop_total", np.full(m, 3, dtype=np.int32))
+        temp_mesh.polygons.foreach_set("use_smooth", np.ones(m, dtype=bool))
+        for section in welded.materials:
+            mat = _principled_material(section.name, section.color)
+            temp_materials.append(mat)
+            temp_mesh.materials.append(mat)
+        temp_mesh.polygons.foreach_set("material_index", welded.triangle_material.astype(np.int32))
+        uv_layer = temp_mesh.uv_layers.new(name="UVMap")
+        uv_layer.data.foreach_set("uv", welded.corner_uvs.ravel().astype(np.float32))
+        ids = temp_mesh.attributes.new(sansar_glb.PARTICLE_ATTRIBUTE, "FLOAT", "POINT")
+        ids.data.foreach_set("value", np.arange(n, dtype=np.float32))
+        temp_mesh.update(calc_edges=True)
+        temp_mesh.validate()
+
+        temp_obj = bpy.data.objects.new("DesignBlenderSansarExport", temp_mesh)
+        context.scene.collection.objects.link(temp_obj)
+        linked = True
+
+        for other in selected:
+            other.select_set(False)
+        temp_obj.select_set(True)
+        view_layer.objects.active = temp_obj
+        view_layer.update()
+
+        with tempfile.TemporaryDirectory(prefix="designblender_sansar_") as folder:
+            render_path = os.path.join(folder, "render.glb")
+            _run_gltf_export(render_path)
+            with open(render_path, "rb") as stream:
+                return sansar_glb.read_glb(stream.read())
+    except sansar_glb.GlbError as error:
+        raise ExportError(str(error)) from error
+    finally:
+        if temp_obj is not None:
+            if linked:
+                context.scene.collection.objects.unlink(temp_obj)
+            bpy.data.objects.remove(temp_obj)
+        temp_mesh.materials.clear()
+        bpy.data.meshes.remove(temp_mesh)
+        for mat in temp_materials:
+            bpy.data.materials.remove(mat)
+        for other in selected:
+            if view_layer.objects.get(other.name) == other:
+                other.select_set(True)
+        if active is not None and view_layer.objects.get(active.name) == active:
+            view_layer.objects.active = active
+        else:
+            view_layer.objects.active = None
+
+
+def _write_atomic(filepath, data):
+    folder = os.path.dirname(os.path.abspath(filepath))
+    try:
+        os.makedirs(folder, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(prefix=".designblender_sansar_", suffix=".glb", dir=folder)
+    except OSError as error:
+        raise ExportError(f"Could not write {filepath}: {error}") from error
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.replace(temporary, filepath)
+    except OSError as error:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise ExportError(f"Could not write {filepath}: {error}") from error
+    except BaseException:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise
+
+
+def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.DEFAULT_FABRIC):
+    """Export the garment under `root` to `filepath` as a verified Sansar GLB.
+
+    Returns a list of user-facing warnings. Raises ExportError on any failure.
+    """
+    if context.mode != "OBJECT" or (context.active_object is not None and context.active_object.mode != "OBJECT"):
+        raise ExportError("Switch to Object Mode before exporting.")
+    if root is None or not store.is_root(root):
+        raise ExportError("Select a garment to export.")
+    if not filepath:
+        raise ExportError("Choose a file path to export to.")
+    scale = context.scene.unit_settings.scale_length
+    if abs(scale - 1.0) > 1e-6:
+        raise ExportError(
+            f"Scene Unit Scale is {scale:g}. Set Scene Properties > Units > Unit Scale to 1.0 "
+            "(meters) before exporting."
+        )
+    shape_obj = shape_object.find(root)
+    if shape_obj is None:
+        raise ExportError("This garment has no 3D shape yet. Simulate the garment first before exporting.")
+
+    context.view_layer.update()
+    matrix = shape_obj.matrix_world
+    if not all(math.isfinite(v) for row in matrix for v in row):
+        raise ExportError("The garment's 3D object has an invalid transform.")
+    det = matrix.to_3x3().determinant()
+    if det < -1e-12:
+        raise ExportError(
+            "The garment has a mirrored (negative) scale, which would export inside out. "
+            "Remove the negative scale on the garment or its 3D mesh "
+            "(Object Properties > Transform > Scale) before exporting."
+        )
+    if det <= 1e-12:
+        raise ExportError(
+            "The garment has a zero scale. Set a positive scale on the garment and its 3D mesh before exporting."
+        )
+
+    try:
+        garment = store.load(root)
+        mesh, positions, left_out = shape_object.starting_shape(root, garment)
+    except (document.DocumentError, meshing.MeshError, placement.PlacementError) as error:
+        raise ExportError(str(error)) from error
+
+    welded = sansar.prepare(garment, mesh, positions, facing=facing, fabric=fabric)
+    warnings = list(welded.warnings)
+    if left_out:
+        names = ", ".join(p.name for p in left_out)
+        warnings.append(f"Left out pieces with no 3D shape: {names}.")
+
+    gltf, binary = _export_render_glb(context, welded)
+    data = sansar.finish_glb(
+        welded,
+        gltf,
+        binary,
+        fabric=fabric,
+        exporter_version=_addon_version(),
+        blender_version=bpy.app.version_string,
+    )
+    _write_atomic(filepath, data)
+    return warnings
+
+
+# --- Blender UI ---------------------------------------------------------------
+
+
+class SansarExportSettings(PropertyGroup):
+    facing: EnumProperty(
+        name="Garment Faces",
+        description="Direction the front of the garment faces in Blender",
+        items=sansar.FACINGS,
+        default=sansar.DEFAULT_FACING,
+    )
+    fabric: EnumProperty(
+        name="Fabric",
+        description="Sansar cloth solver fabric preset",
+        items=sansar.fabric_items(),
+        default=sansar.DEFAULT_FABRIC,
+    )
+
+
+class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
+    """Export the current garment as a pre-sewn Sansar garment (.glb)"""
+
+    bl_idname = "designblender.export_sansar"
+    bl_label = "Export Sansar Garment"
+    filename_ext = ".glb"
+    filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
+
+    facing: EnumProperty(
+        name="Garment Faces",
+        description="Direction the front of the garment faces in Blender",
+        items=sansar.FACINGS,
+        default=sansar.DEFAULT_FACING,
+    )
+    fabric: EnumProperty(
+        name="Fabric",
+        description="Sansar cloth solver fabric preset",
+        items=sansar.fabric_items(),
+        default=sansar.DEFAULT_FABRIC,
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return state.root(context) is not None
+
+    def invoke(self, context, event):
+        settings = context.scene.designblender_sansar
+        self.facing = settings.facing
+        self.fabric = settings.fabric
+        garment = state.garment(context)
+        if garment is not None and garment.name:
+            self.filepath = bpy.path.clean_name(garment.name) + self.filename_ext
+        return super().invoke(context, event)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.prop(self, "facing")
+        layout.prop(self, "fabric")
+
+    def execute(self, context):
+        settings = context.scene.designblender_sansar
+        settings.facing = self.facing
+        settings.fabric = self.fabric
+        try:
+            warnings = export(context, state.root(context), self.filepath, self.facing, self.fabric)
+        except ExportError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        for warning in warnings:
+            self.report({"WARNING"}, warning)
+        self.report({"INFO"}, f"Exported Sansar garment to {os.path.abspath(self.filepath)}")
+        return {"FINISHED"}
+
+
+class DESIGNBLENDER_PT_sansar_export(Panel):
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "DesignBlender"
+    bl_label = "Sansar Export"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(context.scene.designblender, "garment", text="")
+        settings = context.scene.designblender_sansar
+        layout.prop(settings, "facing")
+        layout.prop(settings, "fabric")
+        layout.operator(DESIGNBLENDER_OT_export_sansar.bl_idname, text="Sansar Garment (.glb)", icon="EXPORT")
+
+
+def _export_menu(self, _context):
+    self.layout.operator(DESIGNBLENDER_OT_export_sansar.bl_idname, text="Sansar Garment (.glb)")
+
+
+_CLASSES = (SansarExportSettings, DESIGNBLENDER_OT_export_sansar, DESIGNBLENDER_PT_sansar_export)
+
+
+def register():
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.designblender_sansar = PointerProperty(type=SansarExportSettings)
+    bpy.types.TOPBAR_MT_file_export.append(_export_menu)
+
+
+def unregister():
+    bpy.types.TOPBAR_MT_file_export.remove(_export_menu)
+    del bpy.types.Scene.designblender_sansar
+    for cls in reversed(_CLASSES):
+        bpy.utils.unregister_class(cls)
