@@ -6,8 +6,8 @@ from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty, StringProperty
 from bpy.types import Menu, Operator, Panel, PropertyGroup
 
-from ..core import editing, fabrics
-from . import pattern_editor, state, store
+from ..core import document, editing, fabrics
+from . import fabric_look, pattern_editor, state, store
 from .field_edit import FieldEdit, normalized
 
 _STATE_ITEMS = (("active", "Active", "Simulated cloth"),
@@ -48,6 +48,7 @@ def _forget_file_state(*_):
     _forget_field_edit()
     _active_fabrics.clear()
     _piece_fabric_items_cache.clear()
+    _image_items_cache.clear()
 
 
 def _edit_field(context, key, current, value, read, mutate, reversible=True):
@@ -58,7 +59,7 @@ def _edit_field(context, key, current, value, read, mutate, reversible=True):
     key = (context.window.as_pointer(), root.session_uid, *key)
     _field_edit = _field_edit.continuing(key, stamp) if _field_edit and reversible else None
     if _field_edit and _field_edit.restores(value):
-        root[store.PROPERTY] = _field_edit.snapshot
+        store.save(root, document.loads(_field_edit.snapshot))
         _forget_field_edit()
     else:
         garment = store.load(root)
@@ -154,6 +155,88 @@ def _property(scope, field, kind, *, scale=1.0, **options):
     return kind(get=getter, set=setter, **options)
 
 
+def _look_material():
+    context = bpy.context
+    g = state.garment(context)
+    return fabric_look.material(state.root(context), active_fabric(context, g).id) if g else None
+
+
+def _look_property(field, **options):
+    def read(mat):
+        if field == "roughness":
+            node = fabric_look.node(mat, fabric_look.SURFACE)
+            return node.inputs["Roughness"].default_value if node else 0.8
+        return fabric_look.width(mat) * 1000
+
+    def setter(self, value):
+        global _field_edit
+        context = bpy.context
+        root = state.root(context)
+        g = state.garment(context)
+        fabric = active_fabric(context, g)
+        mat = fabric_look.material(root, fabric.id)
+        if normalized(read(mat)) == normalized(value):
+            return
+        mat = fabric_look.ensure(root, fabric)
+        name = fabric_look.SURFACE if field == "roughness" else fabric_look.MAPPING
+        node = fabric_look.node(mat, name)
+        if node is None:
+            return
+        socket = node.inputs["Roughness" if field == "roughness" else "Scale"]
+        current = socket.default_value
+        snapshot = current if field == "roughness" else tuple(current)
+        stamp = root.session_uid, mat.session_uid, normalized(snapshot)
+        key = context.window.as_pointer(), root.session_uid, fabric.id, field
+        _field_edit = _field_edit.continuing(key, stamp) if _field_edit else None
+        if _field_edit and _field_edit.restores(value):
+            socket.default_value = _field_edit.snapshot
+            _forget_field_edit()
+        else:
+            original = _field_edit or FieldEdit(key, normalized(read(mat)), snapshot, stamp)
+            if field == "roughness":
+                socket.default_value = value
+            else:
+                fabric_look.set_width(mat, value / 1000)
+            if _field_edit is None and context.region and context.region.type == "UI":
+                bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT")
+            _field_edit = original.advanced((root.session_uid, mat.session_uid,
+                                            normalized(socket.default_value)))
+        state.redraw(context)
+
+    return FloatProperty(get=lambda self: read(_look_material()), set=setter, **options)
+
+
+_image_items_cache = {}
+
+
+def _image_items(self, context):
+    key = tuple((im.session_uid, im.name) for im in bpy.data.images
+                if im.type not in {"RENDER_RESULT", "COMPOSITING"})
+    if key not in _image_items_cache:
+        _image_items_cache[key] = [("NONE", "None", "No texture", 0)] + [
+            (str(uid), name, "", uid) for uid, name in key]
+    return _image_items_cache[key]
+
+
+def _get_image(self):
+    tex = fabric_look.node(_look_material(), fabric_look.TEXTURE)
+    return tex.image.session_uid if tex and tex.image else 0
+
+
+def _set_image(self, value):
+    context = bpy.context
+    g = state.garment(context)
+    if g is None:
+        return
+    mat = fabric_look.ensure(state.root(context), active_fabric(context, g))
+    if not fabric_look.node(mat, fabric_look.TEXTURE) or not fabric_look.node(mat, fabric_look.TINT):
+        return
+    image = next((im for im in bpy.data.images if im.session_uid == value), None)
+    fabric_look.set_image(mat, image)
+    _forget_field_edit()
+    state.redraw(context)
+
+
 class FabricSettings(PropertyGroup):
     pass
 
@@ -189,6 +272,14 @@ for field, label, scale, minimum, low, high, step, precision in _FABRIC_FLOATS:
     _properties[f"fabric_{field}"] = _property(
         "fabric", field, FloatProperty, name=label, scale=scale, min=minimum,
         soft_min=low, soft_max=high, step=step, precision=precision)
+_properties.update(
+    fabric_roughness=_look_property("roughness", name="Roughness", min=0, max=1,
+                                    step=1, precision=2),
+    fabric_texture_width=_look_property("width", name="Texture Width (mm)", min=0.01,
+                                        soft_min=1, soft_max=1000, step=100, precision=1),
+    fabric_texture=EnumProperty(name="Texture", items=_image_items, get=_get_image, set=_set_image,
+                               description="Multiply the image by Color; white shows the image unchanged"),
+)
 FabricSettings.__annotations__ = _properties
 
 
@@ -220,6 +311,39 @@ class DESIGNBLENDER_OT_fabric_report(Operator):
     def execute(self, context):
         self.report({"WARNING"}, self.message)
         return {"CANCELLED"}
+
+
+class DESIGNBLENDER_OT_open_fabric_texture(Operator):
+    bl_idname = "designblender.open_fabric_texture"
+    bl_label = "Open Fabric Texture"
+    bl_description = "Open an image, tinted by Color; white shows the image unchanged"
+    bl_options = {"REGISTER", "UNDO"}
+
+    filepath: StringProperty(subtype="FILE_PATH")
+    filter_glob: StringProperty(default="*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.exr;*.bmp", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        try:
+            image = bpy.data.images.load(self.filepath, check_existing=True)
+        except RuntimeError as error:
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        _set_image(None, image.session_uid)
+        return {"FINISHED"}
+
+
+class DESIGNBLENDER_OT_clear_fabric_texture(Operator):
+    bl_idname = "designblender.clear_fabric_texture"
+    bl_label = "Clear Fabric Texture"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        _set_image(None, 0)
+        return {"FINISHED"}
 
 
 class DESIGNBLENDER_OT_select_fabric(Operator):
@@ -278,7 +402,10 @@ def _fabric_operator(action, label, tooltip, *, preset=False, select=False, nond
             args.append(active_fabric(context, garment).id)
         if preset:
             args.append(self.preset)
+        source = active_fabric(context, garment) if action == "duplicate_fabric" else None
         result = getattr(fabrics, action)(*args)
+        if source is not None:
+            fabric_look.duplicate(state.root(context), source, result)
         if select:
             _set_active_fabric(context, result.id if result else garment.default_fabric)
 
@@ -411,7 +538,23 @@ class DESIGNBLENDER_PT_fabric(Panel):
         row.operator("designblender.make_default_fabric", text="Make Default", icon="SOLO_ON")
 
         layout.prop(settings, "fabric_name", text="Name")
-        layout.prop(settings, "fabric_color", text="Color")
+        mat = fabric_look.material(state.root(context), active.id)
+        row = layout.row()
+        row.enabled = mat is None or bool(fabric_look.node(mat, fabric_look.SURFACE)
+                                          and fabric_look.node(mat, fabric_look.TINT))
+        row.prop(settings, "fabric_color", text="Color")
+        row = layout.row()
+        row.enabled = mat is None or fabric_look.node(mat, fabric_look.SURFACE) is not None
+        row.prop(settings, "fabric_roughness")
+        row = layout.row(align=True)
+        row.enabled = mat is None or bool(fabric_look.node(mat, fabric_look.TEXTURE)
+                                          and fabric_look.node(mat, fabric_look.TINT))
+        row.prop(settings, "fabric_texture")
+        row.operator("designblender.open_fabric_texture", text="", icon="FILE_FOLDER")
+        row.operator("designblender.clear_fabric_texture", text="", icon="X")
+        row = layout.row()
+        row.enabled = mat is None or fabric_look.node(mat, fabric_look.MAPPING) is not None
+        row.prop(settings, "fabric_texture_width")
 
         col = layout.column(align=True)
         for field, *_ in _FABRIC_FLOATS:
@@ -429,6 +572,8 @@ _CLASSES = (
     DESIGNBLENDER_OT_watch_fabric_field,
     DESIGNBLENDER_OT_fabric_report,
     DESIGNBLENDER_OT_select_fabric,
+    DESIGNBLENDER_OT_open_fabric_texture,
+    DESIGNBLENDER_OT_clear_fabric_texture,
     *_FABRIC_OPERATORS,
     DESIGNBLENDER_OT_reset_piece_particle_distance,
     DESIGNBLENDER_MT_add_fabric_preset,

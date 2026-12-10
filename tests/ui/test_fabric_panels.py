@@ -243,7 +243,11 @@ def test_fabric_operators_undo_and_keep_simulated_shape(ui):
     yield
     assert len(ui.garment().fabrics) == 2
     assert ui.garment().piece(p1_id).fabric == wool_id
+    obj = shape_object.find(state.root(bpy.context))
     np.testing.assert_array_equal(shape_object.read(obj).positions, expected)
+    assert len(obj.material_slots) == 2
+    for face in obj.data.polygons:
+        assert face.material_index == int(shape_object.piece_at_face(obj, face.index) == p1_id)
 
 
 def test_fabric_colors_white_black_and_live_redraw(ui):
