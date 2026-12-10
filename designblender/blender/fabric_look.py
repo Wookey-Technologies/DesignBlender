@@ -196,6 +196,8 @@ def refresh(root, garment):
             if fabric.id not in colors or tuple(colors[fabric.id]) != tuple(fabric.color):
                 colors[fabric.id] = fabric.color
     mesh_pieces = list(obj.data[shape_object._MARK]) if obj is not None else [p.id for p in garment.pieces]
+    from . import finished_mesh
+    finished_mesh.refresh_graphics(root, mesh_pieces)
     material_fabrics = {}
     for fabric in garment.fabrics:
         mat = material(root, fabric.id)
@@ -215,6 +217,9 @@ def refresh(root, garment):
 
 def _mesh(obj, garment, root):
     mesh = obj.data
+    if graphic_look.READY not in mesh.attributes:
+        mesh.attributes.new(graphic_look.READY, 'FLOAT', 'FACE').data.foreach_set(
+            'value', np.ones(len(mesh.polygons), np.float32))
     pieces = {p.id: p for p in garment.pieces}
     mesh_pieces = list(mesh[shape_object._MARK])
     fabric_ids = [pieces[pid].fabric or garment.default_fabric if pid in pieces

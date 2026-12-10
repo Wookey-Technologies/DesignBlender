@@ -117,15 +117,22 @@ def reframe(piece, origin, angle):
         graphic.rotation = math.remainder(graphic.rotation - angle, math.tau)
 
 
-def transform(piece, matrix, pivot=(0.0, 0.0), offset=(0.0, 0.0)):
+def transform(piece, matrix, pivot=(0.0, 0.0), offset=(0.0, 0.0), *, side=None):
     """Transform artwork with cloth. Uneven scale stretches each side by its own direction.
 
     A rectangle cannot represent shear: its width and height use the lengths
     of the transformed side vectors; its turn follows the width direction.
     """
     for graphic in piece.graphics:
-        graphic.position = _vec(matrix @ (np.array(graphic.position) - pivot) + pivot + offset)
-        axes = matrix @ _rotation(graphic.rotation)
+        own_matrix, own_pivot, own_offset = matrix, pivot, offset
+        if side is not None and graphic.position[0] * side < 0:
+            flip = np.diag([-1.0, 1.0])
+            own_matrix, own_pivot, own_offset = flip @ matrix @ flip, flip @ pivot, flip @ offset
+        position = own_matrix @ (np.array(graphic.position) - own_pivot) + own_pivot + own_offset
+        if side is not None and abs(graphic.position[0]) < 1e-12:
+            position[0] = 0
+        graphic.position = _vec(position)
+        axes = own_matrix @ _rotation(graphic.rotation)
         graphic.width *= float(np.linalg.norm(axes[:, 0]))
         graphic.height *= float(np.linalg.norm(axes[:, 1]))
         graphic.rotation = math.atan2(axes[1, 0], axes[0, 0])

@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 import bpy
 import gpu
@@ -183,7 +184,7 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
     assert _current(copy_id)[1].height == height
     settings.keep_proportions = True
     fabric_panels._forget_field_edit()
-    with tempfile.TemporaryDirectory(dir='.') as folder:
+    with tempfile.TemporaryDirectory() as folder:
         path = str(Path(folder, 'replacement.png').resolve())
         image2.save_render(path)
         size = _current(copy_id)[1].width, _current(copy_id)[1].height
@@ -193,7 +194,7 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         replaced = _current(copy_id)[1]
         assert (replaced.width, replaced.height) == size
         linked = graphic_look.image_for_graphic(state.root(bpy.context), replaced)
-        assert linked.source == 'FILE' and linked.packed_file
+        assert linked.source == 'FILE' and not linked.packed_file
     ui.screenshot('graphics_panel')
     ui.at = sidebar.x + 80, sidebar.y + 80
     for _ in range(35):
@@ -201,7 +202,18 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         yield
 
 
+def _display(rgb):
+    rgb = np.asarray(rgb)
+    return np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * np.maximum(rgb, 0) ** (1 / 2.4) - 0.055)
+
+
 def _pattern_colors(ui, garment, root):
+    """Colors on opaque cloth, which is how the material shows it. The editor's cloth is translucent."""
+    with patch.object(pattern_editor, '_CLOTH_ALPHA', 1.0):
+        return _draw_pattern(ui, garment, root)
+
+
+def _draw_pattern(ui, garment, root):
     images = {g.id: graphic_look.image_for_graphic(root, g) for p in garment.pieces for g in p.graphics}
     drawing = pattern_editor.build(garment, set(), None, images=images)
     # Use the production batches and shader; annotations are checked in screenshots.
@@ -237,19 +249,19 @@ def test_graphics_pattern_pixels_material_front_back_reload_and_limits(ui):
     def sample(point):
         x, y = point
         return pixels[int((y + 0.25) * 512), int((x + 0.5) * 512), :3]
-    fill = np.array(pattern_editor._fabric_fill(g.fabrics[0].color))[:3] * 0.35
+    fill = np.array(g.fabrics[0].color)
     mirrored = g.pieces[1]
     graphic = mirrored.graphics[0]
-    for uv, color, alpha in [((0.22, 0.22), (1, 0, 0), 0.95), ((0.22, 0.78), (0, 0, 1), 0.95),
-                             ((0.78, 0.22), (0, 1, 0), 0.475), ((0.82, 0.78), (1, 1, 0), 0)]:
+    for uv, color, alpha in [((0.22, 0.22), (1, 0, 0), 1.0), ((0.22, 0.78), (0, 0, 1), 1.0),
+                             ((0.78, 0.22), (0, 1, 0), 0.5), ((0.82, 0.78), (1, 1, 0), 0)]:
         local = ((np.array(uv) - 0.5) * (graphic.width, graphic.height)) @ editing._rotation(graphic.rotation).T + graphic.position
         if graphics.on_cloth(mirrored, local):
-            np.testing.assert_allclose(sample(editing.to_table(mirrored, local)), np.array(color) * alpha + fill * (1 - alpha), atol=0.025)
+            np.testing.assert_allclose(sample(editing.to_table(mirrored, local)), _display(np.array(color) * alpha + fill * (1 - alpha)), atol=0.025)
     for x in (-0.015, 0.015):
-        np.testing.assert_allclose(sample(editing.to_table(g.pieces[0], (x, -0.09))), (1, 0, 0) * np.array(0.95) + fill * 0.05, atol=0.025)
+        np.testing.assert_allclose(sample(editing.to_table(g.pieces[0], (x, -0.09))), _display(np.array((1, 0, 0))), atol=0.025)
     for local in ((-0.035, -0.04), (0.225, 0)):
         np.testing.assert_allclose(sample(editing.to_table(mirrored, local)), (0, 0, 0), atol=0.001)
-    np.testing.assert_allclose(sample(editing.to_table(mirrored, (-0.13, 0.105))), fill, atol=0.025)
+    np.testing.assert_allclose(sample(editing.to_table(mirrored, (-0.13, 0.105))), _display(fill), atol=0.025)
     # Check the same alpha order with the Pattern Editor's actual GPU batches.
     top = bpy.data.images.new('Pattern top', width=4, height=4, alpha=True)
     top.colorspace_settings.name = 'Non-Color'
@@ -259,14 +271,14 @@ def test_graphics_pattern_pixels_material_front_back_reload_and_limits(ui):
     over.position, over.width, over.height = (0.04, -0.065), 0.04, 0.04
     store.save(root, g)
     pixels = _pattern_colors(ui, g, root)
-    under = np.array((1, 0, 0)) * 0.95 + fill * 0.05
+    under = np.array((1, 0, 0))
     np.testing.assert_allclose(sample(editing.to_table(mirrored, over.position)),
-                               np.array((1, 0, 1)) * 0.475 + under * 0.525, atol=0.025)
+                               _display(np.array((1, 0, 1)) * 0.5 + under * 0.5), atol=0.025)
     graphics.delete_graphic(g, over.id)
     store.save(root, g)
     ui.screenshot('graphics_pattern')
     positions = shape_object.read(obj).positions.copy()
-    with tempfile.TemporaryDirectory(dir='.') as folder:
+    with tempfile.TemporaryDirectory() as folder:
         filepath = str(Path(folder, 'graphics.blend').resolve())
         with ui.context():
             bpy.ops.wm.save_as_mainfile(filepath=filepath)
@@ -366,3 +378,80 @@ def test_graphics_document_change_stops_simulation(ui):
             with ui.context():
                 bpy.ops.designblender.stop_simulation()
             yield from until(lambda: not simulate.running(), 'stop graphics simulation')
+
+
+def test_graphics_soft_alpha_png_exr_matches_both_material_engines(ui):
+    from graphic_samples import camera, emission, render, soft_image
+    from designblender.core import document
+    ui.create(((-0.2, -0.2), (0.2, 0.2)))
+    root = state.root(bpy.context)
+    g = store.load(root)
+    g.fabrics[0].color = (0.2, 0.3, 0.4)
+    piece = g.pieces[0]
+    piece.placement = document.Placement()
+    a = graphics.add_graphic(g, piece.id)
+    a.width = a.height = 0.32
+    with tempfile.TemporaryDirectory() as folder:
+        first = True
+        for format, colorspace in (('PNG', 'Non-Color'), ('PNG', 'sRGB'), ('OPEN_EXR', 'Non-Color'), ('OPEN_EXR', 'Linear Rec.709')):
+            for mode in ('STRAIGHT', 'PREMUL'):
+                image = soft_image(folder, format, mode, colorspace)
+                a.image = graphic_look.link_image(root, g, image)
+                store.save(root, g)
+                obj = shape_object.sync(root, g)
+                if first:
+                    mat = fabric_look.material(root, g.default_fabric)
+                    emission(mat)
+                    camera(bpy.context.scene, 1.0)
+                    first = False
+                for other in bpy.context.scene.objects:
+                    if other.type == 'MESH' and other != obj:
+                        other.hide_render = True
+                pixels = _pattern_colors(ui, g, root)
+                for engine in ('CYCLES', 'BLENDER_EEVEE'):
+                    material = render(bpy.context.scene, folder, engine, 512, 256, samples=16)
+                    expected = _display(material[:, :, :3])
+                    # Include every partly transparent pixel and both edges of the soft disc.
+                    region = np.s_[40:216, 170:342, :3]
+                    difference = np.max(np.abs(pixels[region] - expected[region]))
+                    print('ALPHA PIXEL DIFFERENCE', format, colorspace, mode, engine, float(difference))
+                    np.testing.assert_allclose(pixels[region], expected[region], atol=0.025)
+                yield
+        ui.tool('graphics')
+        state.selection.clear()
+        state.selection.add(a.id)
+        with ui.context():
+            bpy.ops.designblender.frame_pattern(everything=True)
+        yield
+        ui.screenshot('graphics_soft_alpha_pattern')
+
+
+def test_graphics_finished_mesh_front_inside_and_zero(ui):
+    from designblender.blender import finished_mesh
+    root, g, image = fixture(bpy.context, cut=True)
+    shape_object.sync(root, g)
+    root.designblender_finish.density = 1
+    obj, _ = finished_mesh.create(root, g)
+    ui.area.ui_type = 'VIEW_3D'
+    yield
+    space = ui.area.spaces.active
+    space.show_region_toolbar = space.show_region_ui = False
+    space.overlay.show_overlays = False
+    for other in bpy.context.scene.objects:
+        if other not in {obj, root}:
+            other.hide_set(True)
+    ui.region.data.view_perspective = 'ORTHO'
+    ui.region.data.view_location = Vector((0, 0, 0))
+    ui.region.data.view_distance = 1.05
+    space.shading.type = 'MATERIAL'
+    solid = next(m for m in obj.modifiers if m.type == 'SOLIDIFY')
+    for thickness in (0.003, 0.0):
+        solid.thickness = thickness
+        for name, rotation in (('front', (1, 0, 0, 0)), ('inside', (0, 1, 0, 0))):
+            ui.region.data.view_rotation = Quaternion(rotation)
+            for _ in range(45):
+                yield
+            ui.screenshot('graphics_finished_' + name + ('_zero' if thickness == 0 else ''))
+    assert shape_object.find(root) != obj
+    space.shading.type = 'SOLID'
+    space.overlay.show_overlays = True

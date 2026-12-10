@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
+import os
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import bpy
 import numpy as np
@@ -150,7 +152,7 @@ class GraphicsTest(unittest.TestCase):
         self.assertEqual(image.users, 1)
         self.assertNotIn(fabric_look.MATERIALS, root)
         name = root.name
-        with tempfile.TemporaryDirectory(dir='.') as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder, 'graphic-image.blend').resolve())
             bpy.ops.wm.save_as_mainfile(filepath=path)
             bpy.ops.wm.open_mainfile(filepath=path)
@@ -192,7 +194,7 @@ class GraphicsTest(unittest.TestCase):
         emission = tree.nodes.new('ShaderNodeEmission')
         tree.links.new(self.group().outputs[0], emission.inputs['Color'])
         tree.links.new(emission.outputs[0], next(n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL').inputs['Surface'])
-        with tempfile.TemporaryDirectory(dir='.') as folder:
+        with tempfile.TemporaryDirectory() as folder:
             def render():
                 scene.render.image_settings.file_format = 'OPEN_EXR'
                 scene.render.filepath = str(Path(folder, 'colors.exr').resolve())
@@ -248,3 +250,194 @@ class GraphicsTest(unittest.TestCase):
 def editing_table(piece, local):
     from designblender.core import editing
     return editing.to_table(piece, local)
+
+
+class GraphicsRegressionTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+        self.g = document.new_garment('Graphics regression')
+        self.g.particle_distance = 0.1
+        self.g.fabrics[0].color = (0.2, 0.3, 0.4)
+        self.p = editing.add_rectangle(self.g, 'Cloth', (-0.2, -0.2), (0.2, 0.2))
+        self.p.placement = document.Placement()
+        self.root = store.create(bpy.context, self.g)
+        bpy.context.scene.designblender.garment = self.root
+        self.image = bpy.data.images.new('Red print', width=4, height=4, alpha=True)
+        self.image.colorspace_settings.name = 'Non-Color'
+        self.image.pixels.foreach_set(np.tile((1, 0, 0, 1), 16).astype(np.float32))
+        key = graphic_look.link_image(self.root, self.g, self.image)
+        a = graphics.add_graphic(self.g, self.p.id, key)
+        a.width = a.height = 0.8
+        store.save(self.root, self.g)
+        self.cloth = shape_object.sync(self.root, self.g)
+        self.mat = fabric_look.material(self.root, self.g.default_fabric)
+
+    def test_finished_attributes_welded_corners_piece_order_and_old_mesh(self):
+        from designblender.blender import finished_mesh
+        from test_finished_mesh import flat_panels
+        g, root, cloth = flat_panels()
+        g.pieces.reverse()  # Material piece order still follows the simulated mesh.
+        obj, _ = finished_mesh.create(root, g)
+        self.assertIs(shape_object.find(root), cloth)
+        self.assertNotIn(shape_object._MARK, obj.data)
+        self.assertEqual(obj.data.attributes[shape_object._REST].domain, 'CORNER')
+        self.assertEqual(obj.data.attributes[shape_object._PIECE].domain, 'FACE')
+        source = shape_object.read(cloth)
+        own = np.array([v.value for v in obj.data.attributes[shape_object._PIECE].data])
+        rest = np.array([v.vector[:] for v in obj.data.attributes[shape_object._REST].data]).reshape(-1, 3, 2)
+        ids = list(cloth.data[shape_object._MARK])
+        self.assertEqual(list(obj.data[finished_mesh._PIECES]), ids)
+        # The new topology follows the reversed document, but the material follows cloth IDs.
+        expected = [ids.index(pid) for pid in [p.id for p in g.pieces]]
+        self.assertEqual(set(own), set(expected))
+        centers = np.array([np.mean([obj.data.vertices[i].co.x for i in face.vertices]) for face in obj.data.polygons])
+        np.testing.assert_array_equal(own, np.where(centers < 0.2, 0, 1))
+        np.testing.assert_allclose(rest, source.rest[source.triangles])
+        corners = np.array([v.vertex_index for v in obj.data.loops])
+        self.assertTrue(any(len(np.unique(rest.reshape(-1, 2)[corners == i], axis=0)) > 1 for i in range(len(obj.data.vertices))))
+        # Reordering the simulated mesh's IDs must remap a stale finished mesh too.
+        ids = list(cloth.data[shape_object._MARK])
+        finished_mesh.refresh_graphics(root, ids[::-1])
+        np.testing.assert_array_equal([v.value for v in obj.data.attributes[shape_object._PIECE].data], 1 - own)
+        finished_mesh.refresh_graphics(root, ids)
+        np.testing.assert_array_equal([v.value for v in obj.data.attributes[shape_object._PIECE].data], own)
+        self.assertIs(shape_object.find(root), cloth)
+
+    def test_finished_front_inside_rim_both_engines_zero_and_subdivision(self):
+        from designblender.blender import finished_mesh
+        from graphic_samples import aim, camera, emission, render
+        root = self.root
+        obj, _ = finished_mesh.create(root, self.g)
+        sub, solid = obj.modifiers
+        emission(self.mat)
+        scene = bpy.context.scene
+        cam = camera(scene, 0.3)
+        fabric = self.g.fabrics[0].color
+        with tempfile.TemporaryDirectory() as folder:
+            for engine in ('CYCLES', 'BLENDER_EEVEE'):
+                for density in (0, 1):
+                    sub.levels = sub.render_levels = density
+                    for thickness in (0.04, 0.001, -0.004, 0.0):
+                        solid.thickness = thickness
+                        for view, position, target, expected in (
+                            ('front', (0, 0, 2), (0, 0, 0), (1, 0, 0)),
+                            ('inside', (0, 0, -2), (0, 0, 0), fabric),
+                            ('rim', (0, -2, 0), (0, -0.2, 0), fabric),
+                        ):
+                            if view == 'rim' and thickness == 0:
+                                continue
+                            with self.subTest(engine=engine, density=density, thickness=thickness, view=view):
+                                aim(cam, position, target)
+                                cam.data.ortho_scale = abs(thickness) * 4 if view == 'rim' else 0.3
+                                pixels = render(scene, folder, engine, 128, 128)
+                                np.testing.assert_allclose(pixels[64, 64, :3], expected, atol=0.015)
+                                self.assertGreater(pixels[64, 64, 3], 0.99)
+                                print('FINISHED COLOR', engine, density, thickness, view, pixels[64, 64].round(5).tolist())
+                                shots = os.environ.get('DESIGNBLENDER_SHOTS')
+                                if shots and density == 1 and thickness == 0.04:
+                                    scene.render.image_settings.file_format = 'PNG'
+                                    scene.view_settings.view_transform = 'Standard'
+                                    bpy.data.images['Render Result'].save_render(str(Path(shots, f'graphics_render_{engine}_{view}.png')))
+                    # Disabling thickness must leave the front artwork too.
+                    solid.show_render = False
+                    cam.data.ortho_scale = 0.3
+                    aim(cam, (0, 0, 2))
+                    np.testing.assert_allclose(render(scene, folder, engine)[64, 64, :3], (1, 0, 0), atol=0.015)
+                    solid.show_render = True
+                # Older finished objects lack all three attributes and must stay plain.
+                for name in (shape_object._REST, shape_object._PIECE, graphic_look.READY):
+                    attr = obj.data.attributes.get(name)
+                    if attr:
+                        obj.data.attributes.remove(attr)
+                aim(cam, (0, 0, 2))
+                solid.thickness = 0.04
+                np.testing.assert_allclose(render(scene, folder, engine)[64, 64, :3], fabric, atol=0.015)
+                obj, _ = finished_mesh.create(root, self.g)
+                sub, solid = obj.modifiers
+
+    def test_image_limit_counts_distinct_images_and_other_nested_nodes(self):
+        self.p.graphics.clear()
+        images = []
+        for i in range(65):
+            im = bpy.data.images.new(f'Sampler {i}', width=1, height=1)
+            im.colorspace_settings.name = 'Non-Color'
+            im.pixels.foreach_set((0, 0, 1, 1))
+            images.append(im)
+            key = graphic_look.link_image(self.root, self.g, im)
+            graphics.add_graphic(self.g, self.p.id, key)
+        # Repeated artwork uses the same image slot, even with different coordinates.
+        for _ in range(50):
+            graphics.add_graphic(self.g, self.p.id, self.p.graphics[0].image)
+        tree = self.mat.node_tree
+        nested = bpy.data.node_groups.new('Other image nodes', 'ShaderNodeTree')
+        group = tree.nodes.new('ShaderNodeGroup')
+        group.node_tree = nested
+        for image in images[:3]:
+            node = nested.nodes.new('ShaderNodeTexImage')
+            node.image = image
+        for i in range(4):
+            node = nested.nodes.new('ShaderNodeTexEnvironment')
+            node.image = bpy.data.images.new(f'Other sampler {i}', width=1, height=1)
+        store.save(self.root, self.g)
+        nodes = tree.nodes[graphic_look.GROUP].node_tree.nodes
+        showing = [n.image for n in nodes if n.type == 'TEX_IMAGE']
+        self.assertEqual(set(showing), set(images[:36]))
+        self.assertEqual(len(showing), 86)
+        self.assertEqual(self.mat[graphic_look._LIMIT], 36)
+        from designblender.blender import graphic_tools
+        state.selection.clear()
+        state.selection.add(self.p.id)
+        layout = MagicMock()
+        for name in ('row', 'column', 'box'):
+            getattr(layout, name).return_value = layout
+        graphic_tools.DESIGNBLENDER_PT_graphics.draw(SimpleNamespace(layout=layout), bpy.context)
+        layout.label.assert_any_call(text='Only the first 36 images show in 3D', icon='INFO')
+        self.assertEqual(len(graphic_look._images(tree) | set(showing)), 40)
+        drawing = pattern_editor.build(self.g, set(), None, images={a.id: graphic_look.image_for_graphic(self.root, a) for a in self.p.graphics})
+        self.assertEqual(len(drawing.graphics), 115)
+        with patch.object(graphic_look, '_build', side_effect=AssertionError('Rebuilt unchanged limit')):
+            fabric_look.refresh(self.root, self.g)
+        # Removing other textures admits more of the original images on refresh.
+        nested.nodes.clear()
+        fabric_look.refresh(self.root, self.g)
+        self.assertEqual(self.mat[graphic_look._LIMIT], 40)
+        from graphic_samples import camera, emission, render
+        emission(self.mat)
+        camera(bpy.context.scene, 0.3)
+        with tempfile.TemporaryDirectory() as folder:
+            np.testing.assert_allclose(render(bpy.context.scene, folder, 'BLENDER_EEVEE')[64, 64, :3], (0, 0, 1), atol=0.02)
+
+    def test_choosing_existing_generated_missing_and_linked_images_does_not_change_them(self):
+        from designblender.blender import fabric_panels
+        area = bpy.context.screen.areas[0]
+        area.ui_type = pattern_editor.TREE_TYPE
+        region = next(r for r in area.regions if r.type == 'WINDOW')
+        state.selection.clear()
+        state.selection.add(self.p.id)
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder, 'image.png'))
+            self.image.save_render(path)
+            file = bpy.data.images.load(path, check_existing=False)
+            library = str(Path(folder, 'images.blend'))
+            bpy.data.libraries.write(library, {file})
+            with bpy.data.libraries.load(library, link=True) as (source, target):
+                target.images = source.images
+            linked = target.images[0]
+            missing = bpy.data.images.new('Missing file', width=1, height=1)
+            missing.source = 'FILE'
+            missing.filepath = str(Path(folder, 'missing.png'))
+            for image in (self.image, file, linked, missing):
+                before = (image.source, image.filepath, bool(image.packed_file), image.alpha_mode, image.colorspace_settings.name)
+                bpy.context.scene.designblender_graphic.existing_image = str(image.session_uid)
+                with bpy.context.temp_override(area=area, region=region):
+                    result = bpy.ops.designblender.add_graphic(existing=True)
+                    fabric_panels._set_image(None, image.session_uid)
+                    self.assertIs(fabric_look.node(self.mat, fabric_look.TEXTURE).image, image)
+                self.assertIn(result, ({'FINISHED'}, {'CANCELLED'}))
+                if image != missing:
+                    self.assertEqual(result, {'FINISHED'})
+                self.assertEqual((image.source, image.filepath, bool(image.packed_file), image.alpha_mode, image.colorspace_settings.name), before)
+                state.selection.clear()
+                state.selection.add(self.p.id)

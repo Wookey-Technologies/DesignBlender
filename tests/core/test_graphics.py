@@ -33,6 +33,16 @@ class GraphicsTest(unittest.TestCase):
                 del old['garment']['attachments']
             self.assertEqual(document.loads(json.dumps(old)).pieces[0].graphics, [])
 
+    def test_damaged_pieces_in_every_upgrade(self):
+        for version in (1, 2, 3, 4):
+            for value in (None, 7, True, 'pieces', {}):
+                with self.subTest(version=version, value=value):
+                    data = json.loads(document.dumps(self.g))
+                    data['schema_version'] = version
+                    data['garment']['pieces'] = value
+                    with self.assertRaisesRegex(document.DocumentError, 'garment.pieces has the wrong type'):
+                        document.loads(json.dumps(data))
+
     def test_validation_and_failed_edits_leave_values(self):
         for field, value in [('width', 0), ('height', -1), ('rotation', math.inf), ('position', (math.nan, 0)), ('image', '/tmp/image.png')]:
             before = copy.deepcopy(self.a)
@@ -105,6 +115,50 @@ class GraphicsTest(unittest.TestCase):
         graphics.transfer(self.g, self.a.id, other.id)
         self.assertEqual(self.p.graphics, [])
         np.testing.assert_allclose(editing.to_table(other, graphics.corners(self.a)), expected, atol=1e-12)
+
+    def test_all_points_and_piece_scale_apply_same_linked_transform_once(self):
+        partner = mirroring.mirror_copy(self.g, [self.p.id])[0]
+        b = graphics.add_graphic(self.g, partner.id)
+        self.a.position, b.position = (0.05, -0.02), (-0.07, 0.03)
+        self.p.layout.rotation = 0.4
+        partner.layout.rotation = -0.4
+        before = copy.deepcopy(self.g)
+        offset, pivot, matrix = np.array((0.03, 0.02)), np.array((0.01, -0.02)), np.array(((1.5, 0.2), (0.1, 0.8)))
+        editing.transform_points(self.g, [*self.p.points, *partner.points], offset, matrix, pivot)
+        local = editing._rotation(self.p.layout.rotation)
+        m = local.T @ matrix @ local
+        anchor = editing.to_local(before.piece(self.p.id), pivot)
+        delta = offset @ local
+        np.testing.assert_allclose(self.a.position, m @ (before.pieces[0].graphics[0].position - anchor) + anchor + delta)
+        flip = np.diag((-1, 1))
+        np.testing.assert_allclose(b.position, flip @ m @ flip @ (before.pieces[1].graphics[0].position - flip @ anchor) + flip @ anchor + flip @ delta)
+        document.validate(self.g)
+        # Whole-point scaling and piece scaling share the same artwork path.
+        for piece in before.pieces:
+            piece.layout.position = (0, 0)
+        by_piece, by_points = copy.deepcopy(before), copy.deepcopy(before)
+        editing.scale_pieces(by_piece, [self.p.id, partner.id], (1.3, 0.7), (0, 0))
+        editing.transform_points(by_points, [*self.p.points, *partner.points], matrix=np.diag((1.3, 0.7)))
+        self.assertEqual([p.graphics for p in by_piece.pieces], [p.graphics for p in by_points.pieces])
+
+    def test_symmetric_artwork_follows_its_half_and_axis(self):
+        symmetry.make_symmetric(self.g, self.p.id)
+        p = self.g.piece(self.p.id)
+        p.graphics.clear()
+        for x in (-0.08, 0, 0.08):
+            a = graphics.add_graphic(self.g, p.id)
+            a.position = (x, 0.02)
+        side = next(x for x, y in p.points.values() if x)
+        old = copy.deepcopy(p.graphics)
+        editing.transform_points(self.g, list(p.points), offset=(0.03, 0.04))
+        for a, b in zip(p.graphics, old):
+            dx = 0 if b.position[0] == 0 else (0.03 if b.position[0] * side > 0 else -0.03)
+            np.testing.assert_allclose(a.position, np.array(b.position) + (dx, 0.04))
+        before_scale = [a.position for a in p.graphics]
+        editing.scale_pieces(self.g, [p.id], (1.5, 0.8), (0, 0))
+        for a, position in zip(p.graphics, before_scale):
+            np.testing.assert_allclose(a.position, np.array(position) * (1.5, 0.8))
+        document.validate(self.g)
 
     def test_cut_open_retains_whole_image_and_only_overlapping_graphics(self):
         graphics.set_graphic(self.g, self.a.id, width=0.3, rotation=0.4)

@@ -128,7 +128,6 @@ class DESIGNBLENDER_OT_add_graphic(Operator):
         if image is None or not all(image.size):
             self.report({'WARNING'}, 'Choose an image')
             return {'CANCELLED'}
-        image.pack()
         key = graphic_look.link_image(root, g, image)
         piece = selected_piece(g)
         if self.replace:
@@ -302,6 +301,10 @@ class DESIGNBLENDER_PT_graphics(Panel):
             layout.label(text='Select a piece or graphic')
             return
         settings = context.scene.designblender_graphic
+        mat = fabric_look.material(state.root(context), piece.fabric or g.default_fabric)
+        if mat and mat.get(graphic_look._LIMIT, -1) >= 0:
+            count = mat[graphic_look._LIMIT]
+            layout.label(text=f'Only the first {count} images show in 3D', icon='INFO')
         layout.operator('designblender.add_graphic', icon='FILE_FOLDER')
         row = layout.row(align=True)
         row.prop(settings, 'existing_image', text='')

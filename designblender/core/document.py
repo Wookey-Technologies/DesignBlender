@@ -612,9 +612,11 @@ def loads(text: str) -> Garment:
                 if isinstance(piece, dict):
                     piece.setdefault("symmetry", None)
     if version in (1, 2, 3) and isinstance(data.get("garment"), dict):
-        for piece in data["garment"].get("pieces", []):
-            if isinstance(piece, dict):
-                piece.setdefault("graphics", [])
+        pieces = data["garment"].get("pieces")
+        if isinstance(pieces, list):
+            for piece in pieces:
+                if isinstance(piece, dict):
+                    piece.setdefault("graphics", [])
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment

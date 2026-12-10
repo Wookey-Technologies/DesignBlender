@@ -92,18 +92,24 @@ class PatternTool(MouseTool):
 
     @classmethod
     def poll(cls, context):
-        return (pattern_editor.is_pattern_editor(context)
-                and context.region is not None and context.region.type == "WINDOW")
+        return pattern_editor.is_pattern_editor(context)
 
     def invoke(self, context, event):
-        if any(r.type != "WINDOW" and r.x <= event.mouse_x < r.x + r.width
-               and r.y <= event.mouse_y < r.y + r.height for r in context.area.regions):
+        over_ui = any(r.type != "WINDOW" and r.x <= event.mouse_x < r.x + r.width
+                      and r.y <= event.mouse_y < r.y + r.height for r in context.area.regions)
+        # Only a canvas keymap's mouse press should fall through to an overlapping panel.
+        if (context.region and context.region.type == "WINDOW" and over_ui
+                and event.type == "LEFTMOUSE" and event.value == "PRESS"):
             return {"PASS_THROUGH"}
-        self._region = context.region
+        self._region = next(r for r in context.area.regions if r.type == "WINDOW")
+        self._waiting_for_canvas = over_ui
         state.hover = None
         self.typed, self.dragged, self._pressed_at = "", False, None
         self._read(context, event)
         context.workspace.status_text_set(self.status)
+        if self._waiting_for_canvas:
+            context.window_manager.modal_handler_add(self)
+            return {"RUNNING_MODAL"}
         result = self._guard(context, self._start, event)
         if result == {"RUNNING_MODAL"}:
             context.window_manager.modal_handler_add(self)
@@ -113,6 +119,22 @@ class PatternTool(MouseTool):
         if self.navigating(event):
             return {"PASS_THROUGH"}
         self._read(context, event)
+        if self._waiting_for_canvas:
+            if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+                self._clean_up(context)
+                return {"CANCELLED"}
+            over_ui = any(r.type != "WINDOW" and r.x <= event.mouse_x < r.x + r.width
+                          and r.y <= event.mouse_y < r.y + r.height for r in context.area.regions)
+            r = self._region
+            inside = r.x <= event.mouse_x < r.x + r.width and r.y <= event.mouse_y < r.y + r.height
+            if over_ui or not inside or event.type not in {"MOUSEMOVE", "LEFTMOUSE"}:
+                return {"RUNNING_MODAL"}
+            result = self._guard(context, self._start, event)
+            if result == {"CANCELLED"}:
+                context.workspace.status_text_set(self.status)
+                return {"RUNNING_MODAL"}
+            self._waiting_for_canvas = False
+            return result
         return self._guard(context, self._handle, event)
 
     def _start(self, context, event):

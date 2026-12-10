@@ -113,11 +113,14 @@ def notch_tick(curve, fraction):
     return np.array([where - normal * 0.005, where + normal * 0.005]), where, normal * 0.012
 
 
+# Translucency keeps white cloth below the pale annotations and black cloth above the grid.
+_CLOTH_ALPHA = 0.35
+
+
 def _fabric_fill(color):
-    # Node editor POST_VIEW shaders take display RGB. Translucency keeps
-    # white cloth below the pale annotations and black cloth above the grid.
+    # Node editor POST_VIEW shaders take display RGB.
     rgb = tuple(12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in color)
-    return (*rgb, 0.35)
+    return (*rgb, _CLOTH_ALPHA)
 
 
 def build(garment, selection, hover, format_length=None, looks=None, images=None):
@@ -391,6 +394,8 @@ _texture_batches = {}
 _texture_shader = None
 _graphic_shader = None
 _graphic_batches = {}
+_artwork_buffer = None
+_display_shader = None
 
 
 def _textured_batch(piece, corners, image, width):
@@ -401,6 +406,7 @@ def _textured_batch(piece, corners, image, width):
         info = gpu.types.GPUShaderCreateInfo()
         info.push_constant("MAT4", "ModelViewProjectionMatrix")
         info.push_constant("VEC4", "color")
+        info.push_constant("BOOL", "linearOutput")
         info.sampler(0, "FLOAT_2D", "image")
         info.vertex_in(0, "VEC3", "pos")
         info.vertex_in(1, "VEC2", "texCoord")
@@ -415,7 +421,7 @@ def _textured_batch(piece, corners, image, width):
                 vec3 displayRGB = mix(12.92 * linearRGB,
                     1.055 * pow(linearRGB, vec3(1.0 / 2.4)) - 0.055,
                     step(vec3(0.0031308), linearRGB));
-                fragColor = vec4(displayRGB, color.a);  // the material ignores alpha too
+                fragColor = vec4((linearOutput ? linearRGB : displayRGB) * color.a, color.a);
             }
         """)
         _texture_shader = gpu.shader.create_from_info(info)
@@ -439,6 +445,7 @@ def _graphic_batch(piece, corners, graphic, image):
         info = gpu.types.GPUShaderCreateInfo()
         info.push_constant("MAT4", "ModelViewProjectionMatrix")
         info.push_constant("VEC4", "color")
+        info.push_constant("BOOL", "premultiplied")
         info.sampler(0, "FLOAT_2D", "image")
         info.vertex_in(0, "VEC3", "pos")
         info.vertex_in(1, "VEC2", "texCoord")
@@ -446,14 +453,21 @@ def _graphic_batch(piece, corners, graphic, image):
         info.fragment_out(0, "VEC4", "fragColor")
         info.vertex_source("void main() { uv = texCoord; gl_Position = ModelViewProjectionMatrix * vec4(pos, 1.0); }")
         info.fragment_source("""
+            vec4 associated(ivec2 point, ivec2 size) {
+                vec4 pixel = texelFetch(image, clamp(point, ivec2(0), size - 1), 0);
+                if (!premultiplied) pixel.rgb *= pixel.a;
+                return pixel;
+            }
             void main() {
                 if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) discard;
-                vec4 pixel = texture(image, uv);
-                vec3 rgb = max(pixel.rgb, vec3(0.0));
-                vec3 displayRGB = mix(12.92 * rgb,
-                    1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055,
-                    step(vec3(0.0031308), rgb));
-                fragColor = vec4(displayRGB, pixel.a * color.a);
+                // Associate each texel before filtering so transparent RGB cannot make a fringe.
+                ivec2 size = textureSize(image, 0);
+                vec2 point = uv * vec2(size) - 0.5;
+                ivec2 cell = ivec2(floor(point));
+                vec2 weight = fract(point);
+                vec4 low = mix(associated(cell, size), associated(cell + ivec2(1, 0), size), weight.x);
+                vec4 high = mix(associated(cell + ivec2(0, 1), size), associated(cell + ivec2(1, 1), size), weight.x);
+                fragColor = mix(low, high, weight.y) * color.a;
             }
         """)
         _graphic_shader = gpu.shader.create_from_info(info)
@@ -484,10 +498,10 @@ def _batches(drawing):
         result += [(fill, batch(fill, "TRIS", p), color, None, None, None) for p, color in fills]
         for piece, corners, image, width, tint in textures:
             shader, textured = _textured_batch(piece, corners, image, width)
-            result.append((shader, textured, (*tint, 0.35), None, None, image))
+            result.append((shader, textured, (*tint, _CLOTH_ALPHA), None, None, image))
         for piece, corners, graphic, image in artwork:
             shader, textured = _graphic_batch(piece, corners, graphic, image)
-            result.append((shader, textured, (1, 1, 1, 0.95), None, None, image))
+            result.append((shader, textured, (1, 1, 1, 1), None, None, image))
     result += [(line, batch(line, "LINES", np.reshape(p, (-1, 2))) if np.ndim(p) == 3 else batch(line, "LINE_STRIP", p),
                 color, width, None, None) for p, width, color in drawing.lines]
     result += [(point, batch(point, "POINTS", p), color, None, size, None) for p, size, color in drawing.points]
@@ -529,13 +543,66 @@ def _draw_garment(context):
 
 
 def _draw_batches(context, batches):
+    global _artwork_buffer, _display_shader
+    if not any(shader == _graphic_shader for shader, *_ in batches):
+        return _draw_raw(context, batches)
+    # Blend artwork in linear light before converting the complete cloth to display RGB.
+    viewport = gpu.state.viewport_get()
+    width, height = viewport[2:]
+    if _artwork_buffer is None or (_artwork_buffer[1].width, _artwork_buffer[1].height) != (width, height):
+        texture = gpu.types.GPUTexture((width, height), format='RGBA16F')
+        _artwork_buffer = gpu.types.GPUFrameBuffer(color_slots=texture), texture
+    surfaces = [b for b in batches if b[3] is None and b[4] is None]
+    annotations = [b for b in batches if b[3] is not None or b[4] is not None]
+    with _artwork_buffer[0].bind():
+        gpu.state.viewport_set(0, 0, width, height)
+        gpu.state.active_framebuffer_get().clear(color=(0, 0, 0, 0))
+        _draw_raw(context, surfaces, linear=True)
+    gpu.state.viewport_set(*viewport)
+    if _display_shader is None:
+        info = gpu.types.GPUShaderCreateInfo()
+        info.sampler(0, 'FLOAT_2D', 'image')
+        info.vertex_in(0, 'VEC2', 'pos')
+        interface = gpu.types.GPUStageInterfaceInfo('cloth_display')
+        interface.smooth('VEC2', 'uv')
+        info.vertex_out(interface)
+        info.fragment_out(0, 'VEC4', 'fragColor')
+        info.vertex_source('void main() { uv = pos * 0.5 + 0.5; gl_Position = vec4(pos, 0.0, 1.0); }')
+        info.fragment_source('''
+            void main() {
+                vec4 pixel = texture(image, uv);
+                vec3 rgb = max(pixel.rgb / max(pixel.a, 1e-8), vec3(0.0));
+                vec3 displayRGB = mix(12.92 * rgb,
+                    1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055,
+                    step(vec3(0.0031308), rgb));
+                fragColor = vec4(displayRGB * pixel.a, pixel.a);
+            }
+        ''')
+        _display_shader = gpu.shader.create_from_info(info)
+    _display_shader.bind()
+    _display_shader.uniform_sampler('image', _artwork_buffer[1])
+    batch = batch_for_shader(_display_shader, 'TRI_FAN', {'pos': [(-1, -1), (1, -1), (1, 1), (-1, 1)]})
+    gpu.state.blend_set('ALPHA_PREMULT')
+    batch.draw(_display_shader)
+    _draw_raw(context, annotations)
+
+
+def _draw_raw(context, batches, linear=False):
     scale = context.preferences.system.ui_scale
     viewport = gpu.state.viewport_get()[2:]
-    gpu.state.blend_set("ALPHA")
+    gpu.state.blend_set('ALPHA_PREMULT' if linear else 'ALPHA')
     for shader, batch, color, width, size, image in batches:
         shader.bind()
+        if linear and image is None:
+            rgb = np.array(color[:3])
+            rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+            color = (*rgb * color[3], color[3])
         shader.uniform_float("color", color)
         if image is not None:
+            if shader == _texture_shader:
+                shader.uniform_bool('linearOutput', linear)
+            if shader == _graphic_shader:
+                shader.uniform_bool('premultiplied', image.alpha_mode == 'PREMUL')
             # Blender keeps this texture and updates it when the image changes.
             shader.uniform_sampler("image", gpu.texture.from_image(image))
             shader.uniform_float("ModelViewProjectionMatrix",
@@ -676,7 +743,9 @@ def register():
 
 
 def unregister():
-    global _cache, _texture_shader, _graphic_shader
+    global _cache, _texture_shader, _graphic_shader, _artwork_buffer, _display_shader
+    _artwork_buffer = None
+    _display_shader = None
     for handlers in _TEXTURE_HANDLERS:
         handlers.remove(_forget_textures)
     _forget_textures()

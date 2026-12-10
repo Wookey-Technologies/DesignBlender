@@ -12,6 +12,46 @@ IMAGES = "designblender_graphic_images"
 GROUP = "Garment Graphics"
 _SIGNATURE = "designblender_graphics_signature"
 _MANAGED = "designblender_graphics_managed"
+READY = "designblender_graphics_ready"
+SHELL = "Graphic Shell"
+MAX_IMAGES = 40  # leave room for EEVEE's lighting and other internal textures
+_LIMIT = "designblender_graphics_limit"
+
+
+def _images(tree, seen=None):
+    seen = set() if seen is None else seen
+    if tree in seen:
+        return set()
+    seen.add(tree)
+    images = set()
+    for node in tree.nodes:
+        if node.get(_MANAGED):
+            continue
+        image = getattr(node, 'image', None)
+        if image:
+            images.add(image)
+        if node.type == 'GROUP' and node.node_tree:
+            images.update(_images(node.node_tree, seen))
+    return images
+
+
+def _within_limit(root, material, entries):
+    used = _images(material.node_tree)
+    allowed, omitted, shown = [], False, set()
+    for entry in entries:
+        image = image_for_graphic(root, entry[1])
+        if image and image not in shown:
+            if omitted or (image not in used and len(used) >= MAX_IMAGES):
+                omitted = True
+                continue
+        if image:
+            used.add(image)
+            shown.add(image)
+        allowed.append(entry)
+    limit = len(shown) if omitted else -1
+    if material.get(_LIMIT, -1) != limit:
+        material[_LIMIT] = limit
+    return allowed
 
 
 def image_for_graphic(root, graphic):
@@ -54,6 +94,7 @@ def refresh(root, garment, material, fabric_ids, mesh_pieces):
     group = tree.nodes.get(GROUP)
     entries = [(mesh_pieces.index(p.id), g) for p in garment.pieces if p.id in mesh_pieces
                and (p.fabric or garment.default_fabric) in fabric_ids for g in p.graphics]
+    entries = _within_limit(root, material, entries)
     surface = tree.nodes.get(fabric_look.SURFACE)
     if not entries:
         if group and group.get(_MANAGED):
@@ -74,8 +115,9 @@ def refresh(root, garment, material, fabric_ids, mesh_pieces):
         return
     if group is None and material.get(_MANAGED):
         return  # the user removed it
-    signature = json.dumps([(index, g.id, tuple(float(v) for v in g.position), float(g.rotation), float(g.width), float(g.height),
-                             g.image, image_for_graphic(root, g) is not None)
+    signature = '4:' + json.dumps([(index, g.id, tuple(float(v) for v in g.position), float(g.rotation), float(g.width), float(g.height),
+                             g.image, (image_for_graphic(root, g).alpha_mode, image_for_graphic(root, g).colorspace_settings.name)
+                             if image_for_graphic(root, g) else None)
                             for index, g in entries])
     if group and group.get(_MANAGED) and group.node_tree.get(_SIGNATURE) == signature:
         current = [n.image for n in group.node_tree.nodes if n.type == 'TEX_IMAGE']
@@ -136,7 +178,13 @@ def _build(root, entries):
     rest, piece = node('ShaderNodeAttribute'), node('ShaderNodeAttribute')
     rest.attribute_name, piece.attribute_name = shape_object._REST, shape_object._PIECE
     geometry = node('ShaderNodeNewGeometry')
-    front = math_node('SUBTRACT', 1.0, geometry.outputs['Backfacing'])
+    shell, ready = node('ShaderNodeAttribute'), node('ShaderNodeAttribute')
+    shell.attribute_name, ready.attribute_name = SHELL, READY
+    # Shell weights are one inside, zero outside, and between them on the rim.
+    # Comparing orientation also handles coincident faces at zero thickness.
+    front = math_node('COMPARE', geometry.outputs['Backfacing'], shell.outputs['Fac'])
+    front.node.inputs[2].default_value = 1e-7
+    front = math_node('MULTIPLY', front, ready.outputs['Fac'])
     color = incoming.outputs[0]
     for index, graphic in entries:
         delta = node('ShaderNodeVectorMath')
@@ -175,7 +223,15 @@ def _build(root, entries):
         links.new(alpha, mix.inputs[0])
         links.new(color, mix.inputs[1])
         if tex:
-            links.new(tex.outputs['Color'], mix.inputs[2])
+            rgb = tex.outputs['Color']
+            # Color textures unassociate RGB themselves; data textures keep it as stored.
+            if image.alpha_mode == 'PREMUL' and image.colorspace_settings.is_data:
+                straight = node('ShaderNodeVectorMath')
+                straight.operation = 'SCALE'
+                links.new(rgb, straight.inputs[0])
+                links.new(math_node('DIVIDE', 1.0, math_node('MAXIMUM', opacity, 1e-8)), straight.inputs['Scale'])
+                rgb = straight.outputs[0]
+            links.new(rgb, mix.inputs[2])
         else:
             mix.inputs[2].default_value = (0.7, 0.7, 0.7, 1)
         color = mix.outputs[0]
