@@ -35,6 +35,7 @@ _SNAP_PIXELS = 10
 
 _FILL_OFF = (0.4, 0.4, 0.4, 0.25)
 _OUTLINE = (0.85, 0.88, 0.92, 1.0)
+_PARTNER = (0.6, 0.75, 0.95, 1.0)
 _LINE = (0.55, 0.75, 0.85, 1.0)
 _POINT = (1.0, 1.0, 1.0, 1.0)
 _NOTCH = (1.0, 0.85, 0.3, 1.0)
@@ -121,9 +122,13 @@ def build(garment, selection, hover, format_length=None):
     """
     drawing = Drawing()
     colors = {fabric.id: _fabric_fill(fabric.color) for fabric in garment.fabrics}
+    partners = set()
+    for pair in garment.pairs:
+        if (pair.a in selection) != (pair.b in selection):
+            partners.add(pair.b if pair.a in selection else pair.a)
     for piece in garment.pieces:
         color = _FILL_OFF if piece.state == "off" else colors[piece.fabric or garment.default_fabric]
-        cloth = _build_piece(drawing, piece, selection, hover, color)
+        cloth = _build_piece(drawing, piece, selection, hover, color, piece.id in partners)
         _build_bands(drawing, garment, piece, cloth, selection, hover)
     owners = garment.edge_owners()
     for seam in garment.seams:
@@ -172,7 +177,7 @@ def build(garment, selection, hover, format_length=None):
     return drawing
 
 
-def _build_piece(drawing, piece, selection, hover, color):
+def _build_piece(drawing, piece, selection, hover, color, partner=False):
     outline = picking.path_polyline(piece, piece.outline)
     holes = [picking.path_polyline(piece, line.edges) for line in piece.lines if line.hole]
     loops = [[(x, y, 0.0) for x, y in loop[:-1]] for loop in [outline, *holes]]
@@ -182,7 +187,7 @@ def _build_piece(drawing, piece, selection, hover, color):
 
     chosen = piece.id in selection
     hovered = hover is not None and hover.kind == "piece" and hover.id == piece.id
-    color = _SELECTED if chosen else _HOVER if hovered else _OUTLINE
+    color = _SELECTED if chosen else _HOVER if hovered else _PARTNER if partner else _OUTLINE
     drawing.lines.append((outline, 2.5 if chosen else 1.5, color))
     for line in piece.lines:
         line_chosen = line.id in selection

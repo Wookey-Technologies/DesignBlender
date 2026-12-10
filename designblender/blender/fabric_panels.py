@@ -343,6 +343,7 @@ class DESIGNBLENDER_PT_piece(Panel):
     bl_region_type = "UI"
     bl_category = "Pattern"
     bl_label = "Piece"
+    bl_order = 10
 
     @classmethod
     def poll(cls, context):
@@ -380,6 +381,7 @@ class DESIGNBLENDER_PT_fabric(Panel):
     bl_region_type = "UI"
     bl_category = "Pattern"
     bl_label = "Fabric"
+    bl_order = 12
 
     @classmethod
     def poll(cls, context):
