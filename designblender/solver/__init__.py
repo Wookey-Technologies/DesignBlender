@@ -50,7 +50,8 @@ class ClothInput:
     metric: np.ndarray  # (m, 3, 2) pattern shape per corner, along weft and warp
     locked: np.ndarray  # (n,) True where the cloth must not move
     seams: list  # (a, b) arrays of vertex pairs, each unbroken on both sides
-    fabric: Fabric
+    fabrics: list[Fabric]
+    triangle_fabric: np.ndarray  # (m,) index into fabrics
     folds: dict = field(default_factory=dict)  # (vertex, vertex) -> signed angle
     seam_angles: list = field(default_factory=list)  # signed angle for each seam; empty means flat
 
@@ -104,25 +105,23 @@ def backend():
 def cloth_input(garment, mesh, positions):
     """Combine a meshed garment and its starting shape.
 
-    Returns (ClothInput, warnings). One fabric is used for the whole garment
-    for now: the one covering the most area.
+    Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
     """
     pieces = [garment.piece(p) for p in mesh.pieces]
     if not pieces:
         raise SolverError("There are no pieces to simulate.")
     corners = mesh.rest[mesh.triangles]
-    u, v = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
-    area = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / 2
-
-    used = {}
-    for i, piece in enumerate(pieces):
-        fabric = piece.fabric or garment.default_fabric
-        used[fabric] = used.get(fabric, 0.0) + area[mesh.triangle_piece == i].sum()
-    chosen = max(used, key=used.get)
-    fabric = next(f for f in garment.fabrics if f.id == chosen)
+    assigned = [p.fabric or garment.default_fabric for p in pieces]
+    used = list(dict.fromkeys(assigned))
+    fabrics = [next(f for f in garment.fabrics if f.id == key) for key in used]
+    triangle_fabric = np.array([used.index(key) for key in assigned])[mesh.triangle_piece]
     warnings = []
-    if len(used) > 1:
-        warnings.append(f"Every piece is simulated as {fabric.name}; mixed fabrics are not supported yet.")
+    if len({f.friction for f in fabrics}) > 1:
+        warnings.append(f"Collision friction is {max(f.friction for f in fabrics):g} for every piece "
+                        "(the highest assigned value).")
+    if len({f.thickness for f in fabrics}) > 1:
+        warnings.append(f"Collision thickness is {max(f.thickness for f in fabrics) * 1000:g} mm "
+                        "for every piece (the thickest assigned fabric).")
 
     # The warp runs along local +Y turned by the grain angle, the weft along +X.
     grain = np.array([p.grain for p in pieces])[mesh.triangle_piece]
@@ -153,5 +152,5 @@ def cloth_input(garment, mesh, positions):
     seams = {s.id: s for s in garment.seams}
     return ClothInput(
         np.asarray(positions, float), rest, mesh.triangles, metric, frozen[mesh.vertex_piece],
-        [(c.a, c.b) for c in mesh.chains], fabric, folds,
+        [(c.a, c.b) for c in mesh.chains], fabrics, triangle_fabric, folds,
         [angle(seams[c.seam].fold) for c in mesh.chains]), warnings

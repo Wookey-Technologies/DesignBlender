@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 4  # must equal dbs_version() in native/capi.cpp
+_VERSION = 5  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -34,7 +34,7 @@ def _load():
             ("message", ct.c_char_p, [session]),
             ("add_body", ct.c_int, [session, array, count, array, count]),
             ("set_cloth", ct.c_int,
-             [session, array, array, array, count, array, array, count, ct.POINTER(_Fabric)]),
+             [session, array, array, array, count, array, array, count, array, ct.POINTER(_Fabric), count]),
             ("set_folds", ct.c_int, [session, array, array, count]),
             ("add_seam", ct.c_int, [session, array, array, count, real]),
             ("start", ct.c_int, [session, real, real, real]),
@@ -92,17 +92,23 @@ def _search_radius(data):
     piece = components(len(data.rest), data.triangles)[data.triangles[:, 0]]
     low = min(np.percentile(height[piece == k], 5) for k in np.unique(piece))
     # The cloth, the solver's clearance and the smallest useful gap to the body.
-    smallest = data.fabric.thickness + 0.0005 + 0.0005 + 2e-6
+    thickness = max(data.fabrics[i].thickness for i in np.unique(data.triangle_fabric))
+    smallest = thickness + 0.0005 + 0.0005 + 2e-6
     if smallest > 0.8 * low:
         raise SolverError(
             f"A piece has cloth points about {low * 1000:.1f} mm apart, too close for fabric "
-            f"{data.fabric.thickness * 1000:.1f} mm thick. Use a particle distance of at least "
+            f"{thickness * 1000:.1f} mm thick. Use a particle distance of at least "
             f"{np.ceil(smallest / 0.5 * 1000):.0f} mm, thinner fabric, or a wider piece.")
     return max(min(0.6 * low, 0.012), smallest)
 
 
 class _Simulation:
     def __init__(self, data, bodies, gravity, floor):
+        if len(data.triangles) == 0:
+            raise SolverError("The garment has no cloth to simulate.")
+        fabric_ids = _array(data.triangle_fabric, np.uint32, len(data.triangles))
+        if not data.fabrics or np.any(fabric_ids >= len(data.fabrics)):
+            raise SolverError("A piece has no fabric assigned.")
         radius = _search_radius(data)
         self._library = _load()
         self._count = n = len(data.positions)
@@ -113,10 +119,10 @@ class _Simulation:
         locked = _array(data.locked, np.uint8, n)
         triangles = _array(data.triangles, np.uint32, m, 3)
         metric = _array(data.metric, np.float64, m, 3, 2)
-        f = data.fabric
         # The solver bends equally both ways, so use the average of the two.
-        fabric = _Fabric(f.stretch_weft, f.stretch_warp, f.shear, (f.bend_warp + f.bend_weft) / 2,
-                         f.density, f.friction, f.thickness)
+        fabrics = (_Fabric * len(data.fabrics))(*[
+            _Fabric(f.stretch_weft, f.stretch_warp, f.shear, (f.bend_warp + f.bend_weft) / 2,
+                    f.density, f.friction, f.thickness) for f in data.fabrics])
 
         self._session = self._library.dbs_create(0)
         if not self._session:
@@ -127,7 +133,8 @@ class _Simulation:
                 xyz, ids = _array(body.positions, np.float64, b, 3), _array(body.triangles, np.uint32, t, 3)
                 self._call("add_body", xyz.ctypes.data, b, ids.ctypes.data, t)
             self._call("set_cloth", positions.ctypes.data, rest.ctypes.data, locked.ctypes.data, n,
-                       triangles.ctypes.data, metric.ctypes.data, m, ct.byref(fabric))
+                       triangles.ctypes.data, metric.ctypes.data, m, fabric_ids.ctypes.data,
+                       fabrics, len(fabrics))
             if data.folds:
                 edges = _array(list(data.folds), np.uint32, len(data.folds), 2)
                 angles = _array(list(data.folds.values()), np.float64, len(data.folds))
