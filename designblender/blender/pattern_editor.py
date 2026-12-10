@@ -410,6 +410,8 @@ class DESIGNBLENDER_PT_garment(Panel):
         if garment is not None:
             layout.label(text=f"{len(garment.pieces)} pieces, {len(garment.seams)} seams")
             layout.operator(DESIGNBLENDER_OT_frame_pattern.bl_idname, icon="VIEWZOOM")
+            if hasattr(context.scene, "designblender_fabric"):
+                layout.prop(context.scene.designblender_fabric, "garment_particle_distance")
         layout.prop(context.scene.designblender, "unit")
 
 
