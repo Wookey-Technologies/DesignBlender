@@ -20,7 +20,7 @@ TOLERANCE = 1e-4  # m, how closely polylines follow curves
 class Hit:
     """Something under the pointer.
 
-    `kind` is "start_handle", "end_handle", "point", "notch", "edge", "piece"
+    `kind` is "start_handle", "end_handle", "point", "notch", "edge", "line", "piece"
     or, from sewing.pick_seam, "seam". `id` is the ID of that thing, or of the edge for a handle.
     `fraction` is the position along the edge, for an edge or a notch.
     """
@@ -101,6 +101,11 @@ def pick(garment, position, radius, selected=(), kinds=None):
         for edge_id, curve in edges.items():
             t, where, _ = curves.nearest(curve, position)
             offer(3, "edge", edge_id, piece, where, t)
+        if kinds is None or "line" in kinds:
+            for line in piece.lines:
+                for edge in line.edges:
+                    _, where, _ = curves.nearest(edges[edge.id], position)
+                    offer(4, "line", line.id, piece, where)
         if inside is None and (kinds is None or "piece" in kinds) and contains(path_polyline(piece, piece.outline), position):
             inside = piece
     if found:
@@ -136,4 +141,9 @@ def pick_box(garment, corner, opposite, kinds=("point", "edge")):
             for edge in piece_edges(piece):
                 if inside(curves.bounds(editing.to_table(piece, editing.edge_curve(piece, edge)))):
                     result.add(edge.id)
+        if "line" in kinds:
+            for line in piece.lines:
+                boxes = [curves.bounds(editing.to_table(piece, editing.edge_curve(piece, e))) for e in line.edges]
+                if inside((np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0))):
+                    result.add(line.id)
     return result

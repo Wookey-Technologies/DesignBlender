@@ -12,8 +12,8 @@ from ..core import document, drafting, editing
 from . import pattern_editor, state, store
 from .pattern_tool import PatternTool
 
-_PREVIEW = (1.0, 0.7, 0.3, 1.0)
-_BAD = (1.0, 0.25, 0.2, 1.0)
+PREVIEW = _PREVIEW = (1.0, 0.7, 0.3, 1.0)
+BAD = _BAD = (1.0, 0.25, 0.2, 1.0)
 
 
 def _unused_name(garment):
@@ -115,16 +115,12 @@ class DESIGNBLENDER_OT_draw_piece(_DrawTool, Operator):
         return drawing
 
 
-class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
-    """Draw a rectangular or elliptical piece by dragging or clicking two corners"""
-
-    bl_idname = "designblender.draw_shape"
-    bl_label = "Draw Shape"
-    bl_options = {"UNDO"}
+class _ShapeTool(_DrawTool):
+    """Shared by rectangle and ellipse tools for pieces and internal lines."""
 
     shape: EnumProperty(items=(
-        ("RECTANGLE", "Rectangle", "Rectangular piece"),
-        ("ELLIPSE", "Ellipse", "Elliptical piece"),
+        ("RECTANGLE", "Rectangle", "Rectangular shape"),
+        ("ELLIPSE", "Ellipse", "Elliptical shape"),
     ))
 
     status = ("Drag or click: opposite corner    Type: width x height    Shift: equal sides    "
@@ -162,13 +158,8 @@ class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
     def release(self, context):
         return self.confirm(context) if self.dragged else None
 
-    def confirm(self, context):
-        add = editing.add_rectangle if self.shape == "RECTANGLE" else editing.add_ellipse
-        try:
-            return self.add_piece(context, add, *self.corners(context))
-        except editing.EditError as error:
-            self.report({"WARNING"}, str(error))
-            return None
+    def preview_color(self, context):
+        return _PREVIEW
 
     def preview(self, context):
         drawing = pattern_editor.Drawing()
@@ -179,10 +170,26 @@ class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
         else:
             angles = np.linspace(0.0, math.tau, 65)
             outline = (low + high) / 2 + np.column_stack([np.cos(angles), np.sin(angles)]) * (high - low) / 2
-        drawing.lines.append((outline, 2.0, _PREVIEW))
+        drawing.lines.append((outline, 2.0, self.preview_color(context)))
         width, height = (state.format_length(context, v) for v in high - low)
         drawing.labels.append(((low + high) / 2.0, self.typed or f"{width} x {height}"))
         return drawing
+
+
+class DESIGNBLENDER_OT_draw_shape(_ShapeTool, Operator):
+    """Draw a rectangular or elliptical piece by dragging or clicking two corners"""
+
+    bl_idname = "designblender.draw_shape"
+    bl_label = "Draw Shape"
+    bl_options = {"UNDO"}
+
+    def confirm(self, context):
+        add = editing.add_rectangle if self.shape == "RECTANGLE" else editing.add_ellipse
+        try:
+            return self.add_piece(context, add, *self.corners(context))
+        except editing.EditError as error:
+            self.report({"WARNING"}, str(error))
+            return None
 
 
 class _PieceTool:

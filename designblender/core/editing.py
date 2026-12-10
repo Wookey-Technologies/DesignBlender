@@ -231,14 +231,15 @@ def add_polygon(garment, name, corners):
     return _add_piece(garment, name, [np.array(pair) for pair in zip(corners, following)])
 
 
-def add_rectangle(garment, name, corner, opposite):
-    """Add a rectangle between two opposite table-space corners."""
+def rectangle_curves(corner, opposite):
+    """Closed loop of straight curves for a rectangle between two opposite corners."""
     (x0, x1), (y0, y1) = (sorted(pair) for pair in zip(corner, opposite))
-    return add_polygon(garment, name, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+    corners = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], dtype=float)
+    return [np.array(pair) for pair in zip(corners, np.roll(corners, -1, axis=0))]
 
 
-def add_ellipse(garment, name, corner, opposite):
-    """Add an ellipse that fills the box between two table-space corners."""
+def ellipse_curves(corner, opposite):
+    """Closed loop of cubic Bezier curves filling the box between two opposite corners."""
     corner, opposite = np.asarray(corner, dtype=float), np.asarray(opposite, dtype=float)
     center, radii = (corner + opposite) / 2.0, np.abs(opposite - corner) / 2.0
     k = 4.0 / 3.0 * (math.sqrt(2.0) - 1.0)  # cubic approximation of a quarter circle
@@ -248,7 +249,17 @@ def add_ellipse(garment, name, corner, opposite):
     for _ in range(4):
         arcs.append(quarter * radii + center)
         quarter = quarter @ turn
-    return _add_piece(garment, name, arcs)
+    return arcs
+
+
+def add_rectangle(garment, name, corner, opposite):
+    """Add a rectangle between two opposite table-space corners."""
+    return _add_piece(garment, name, rectangle_curves(corner, opposite))
+
+
+def add_ellipse(garment, name, corner, opposite):
+    """Add an ellipse that fills the box between two table-space corners."""
+    return _add_piece(garment, name, ellipse_curves(corner, opposite))
 
 
 def delete_pieces(garment, piece_ids):
