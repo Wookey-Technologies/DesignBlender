@@ -6,7 +6,7 @@ import numpy as np
 
 import designblender
 from designblender.blender import pattern_editor, state, store
-from designblender.core import editing, picking
+from designblender.core import editing, fabrics, picking
 from designblender.core.document import Edge, InternalLine
 from samples import two_panels
 
@@ -77,3 +77,15 @@ class PatternEditorTest(unittest.TestCase):
         piece.lines.append(InternalLine(garment.new_id("line"), edges, closed=True, hole=True))
         drawing = pattern_editor.build(garment, set(), None)
         self.assertAlmostEqual(area(drawing.fills[0][0]), 0.3 - 0.005, places=6)
+
+    def test_fabric_fill_converts_linear_rgb_and_resolves_default_and_off(self):
+        garment = two_panels()
+        garment.fabrics[0].color = (0.0, 0.0031308, 1.0)
+        other = fabrics.add_fabric(garment, "Denim")
+        other.color = (0.21404114, 0.21404114, 0.21404114)
+        garment.pieces[1].fabric = other.id
+        colors = [color for _, color in pattern_editor.build(garment, set(), None).fills]
+        np.testing.assert_allclose(colors[0], (0, 0.04045, 1, 0.35), atol=1e-5)
+        np.testing.assert_allclose(colors[1], (0.5, 0.5, 0.5, 0.35), atol=1e-5)
+        garment.pieces[1].state = "off"
+        self.assertEqual(pattern_editor.build(garment, set(), None).fills[1][1], pattern_editor._FILL_OFF)
