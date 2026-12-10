@@ -16,6 +16,8 @@ from . import sansar_glb, sansar_payload
 MAX_SEAM_GAP = 0.004  # meters (4 mm)
 MAX_COORDINATE = 100.0  # meters
 MAX_MATERIALS = 256
+# Matches SansarClothFit Topology::addInPlace: length(cross(p1 - p0, p2 - p0)) < 1e-10.
+MIN_WELDED_CROSS = 1e-10
 _UV_MARGIN = 0.01  # keep packed UVs away from 0 and 1
 
 # Exact solver fabric presets recognized by the Sansar client.
@@ -122,21 +124,6 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
     corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
     materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric)
 
-    # Reject garments whose payload cannot possibly fit in 32 MB even without UV splits.
-    n_particles = len(welded_pos)
-    n_triangles = len(triangles)
-    min_payload = (
-        sansar_payload.HEADER_BYTES
-        + n_particles * (sansar_payload.PARTICLE_BYTES + sansar_payload.RENDER_VERTEX_BYTES)
-        + n_triangles * (sansar_payload.TRIANGLE_BYTES + 36)
-        + (4 * (1 + len(materials)) if len(materials) > 1 else 0)
-    )
-    if min_payload > sansar_payload.MAX_PAYLOAD_BYTES:
-        raise ExportError(
-            f"The garment payload exceeds Sansar's {sansar_payload.MAX_PAYLOAD_BYTES // (1024 * 1024)} MB limit. "
-            "Increase particle distance before exporting."
-        )
-
     return WeldedGarment(
         positions=welded_pos,
         triangles=triangles,
@@ -160,11 +147,6 @@ def finish_glb(welded, gltf, binary, fabric=DEFAULT_FABRIC, exporter_version="0.
 
     n_particles = len(welded.positions)
     n_render = len(positions)
-    if n_render > sansar_payload.MAX_RENDER_VERTICES:
-        raise ExportError(
-            f"Garment has {n_render:,} render vertices; Sansar supports at most "
-            f"{sansar_payload.MAX_RENDER_VERTICES:,}. Increase particle distance before exporting."
-        )
     if any(value is None for value in ids):
         raise ExportError("glTF export dropped the particle binding attribute.")
 
@@ -343,6 +325,20 @@ def _check_topology(pieces, mesh, welded_pos, triangles):
             "Check your seams or use a smaller particle distance."
         )
 
+    # Welding can also flatten a triangle whose three particles stay distinct.
+    pos32 = welded_pos.astype(np.float32).astype(np.float64)
+    a, b, c = pos32[triangles[:, 0]], pos32[triangles[:, 1]], pos32[triangles[:, 2]]
+    cross_len = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    flat = (~np.isfinite(cross_len)) | (cross_len < MIN_WELDED_CROSS)
+    if flat.any():
+        first = int(np.flatnonzero(flat)[0])
+        piece = pieces[int(mesh.triangle_piece[first])].name
+        count = int(flat.sum())
+        raise ExportError(
+            f"{piece}: {count} triangle(s) became degenerate after welding seams. "
+            "Simulate further or adjust the pattern near the seam before exporting."
+        )
+
     # Duplicate triangles (same 3 particles in any order).
     sorted_tris = np.sort(triangles, axis=1)
     order = np.lexsort((sorted_tris[:, 2], sorted_tris[:, 1], sorted_tris[:, 0]))
@@ -461,16 +457,12 @@ def _layout_pattern(pieces, mesh):
     corner_rest_2d = centered_m[mesh.triangles]
     corner_rest = np.concatenate([corner_rest_2d, np.zeros((len(mesh.triangles), 3, 1))], axis=2)
 
-    # Check rest triangle area in float32 to match the payload validator.
+    # Check rest triangle degeneracy in float32 using the shared payload validator check.
     cr32 = corner_rest.astype(np.float32).astype(np.float64)
-    u = cr32[:, 1] - cr32[:, 0]
-    v = cr32[:, 2] - cr32[:, 0]
-    cross = np.cross(u, v)
-    area2 = (cross * cross).sum(axis=1)
-    if (area2 < 1e-15).any():
-        first = int(np.flatnonzero(area2 < 1e-15)[0])
-        piece = pieces[int(mesh.triangle_piece[first])].name
-        raise ExportError(f"{piece}: a pattern triangle is too small or flat to export.")
+    for t_idx, (a, b, c) in enumerate(cr32.tolist()):
+        if sansar_payload.is_degenerate_triangle(a, b, c):
+            piece = pieces[int(mesh.triangle_piece[t_idx])].name
+            raise ExportError(f"{piece}: a pattern triangle is too small or flat to export.")
 
     # Uniform scale into [_UV_MARGIN, 1 - _UV_MARGIN]; +X -> +U and +Y -> +V keeps front readable.
     uv_scale = (1.0 - 2.0 * _UV_MARGIN) / span

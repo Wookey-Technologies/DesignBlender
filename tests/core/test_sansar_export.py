@@ -177,6 +177,84 @@ class WeldingTest(unittest.TestCase):
             sansar.prepare(g, mesh, pos)
         self.assertIn("front-to-back", str(ctx.exception).lower())
 
+    def test_welding_that_flattens_triangle_is_rejected(self):
+        # Two pieces sewn with a 2 mm gap (<= 4 mm). Before welding, Front's
+        # triangle (0, 1, 2) has positive area, but welding vertex 1 to Back's
+        # vertex 3 moves it to their mean on the line between 0 and 2.
+        g = new_garment("Flattened")
+        add_rectangle(g, "Front", 0.2, 0.2)
+        add_rectangle(g, "Back", 0.2, 0.2)
+        rest = np.array([
+            [0.0, 0.0], [0.05, 0.1], [0.0, 0.2],  # Front: non-degenerate in pattern
+            [0.0, 0.1], [0.2, 0.0], [0.2, 0.2],   # Back
+        ], dtype=float)
+        mesh = GarmentMesh(
+            [p.id for p in g.pieces],
+            rest,
+            np.array([0, 0, 0, 1, 1, 1]),
+            np.array([[0, 1, 2], [3, 4, 5]]),
+            np.array([0, 1]),
+            [SeamChain("seam-1", np.array([1]), np.array([3]))],
+            {},
+        )
+        # Vertex 1 at y=+1 mm and vertex 3 at y=-1 mm (2 mm seam gap):
+        # their welded mean is (0, 0, 0.1), collinear with (0, 0, 0) and (0, 0, 0.2).
+        positions = np.array([
+            [0.0, 0.0, 0.0],
+            [0.0, 0.001, 0.1],
+            [0.0, 0.0, 0.2],
+            [0.0, -0.001, 0.1],
+            [0.2, 0.0, 0.0],
+            [0.2, 0.0, 0.2],
+        ], dtype=float)
+        with self.assertRaises(sansar.ExportError) as ctx:
+            sansar.prepare(g, mesh, positions, facing="+Y")
+        msg = str(ctx.exception)
+        self.assertIn("Front", msg)
+        self.assertIn("degenerate", msg.lower())
+
+    def test_sliver_triangle_rejected_by_relative_check(self):
+        # Sliver with base 1.0 m and height 5e-7 m:
+        # area^2 = (5e-7)^2 = 2.5e-13 >= 1e-15 (passes absolute check),
+        # but < 1e-12 * longest_edge^4 = 1e-12 (fails native relative check).
+        sliver = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 5e-7, 0.0)]
+        good = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 0.5, 0.0)]
+
+        # 1) Rejected in payload.rest when corner_rest is empty.
+        pg = sansar_payload.Garment()
+        pg.rest = list(sliver)
+        pg.arranged = list(good)
+        pg.pins = [0.0, 0.0, 0.0]
+        pg.triangles = [0, 1, 2]
+        pg.render_triangles = [0, 1, 2]
+        pg.render_particles = [0, 1, 2]
+        pg.uvs = [0.0, 0.0, 1.0, 0.0, 0.5, 1.0]
+        with self.assertRaisesRegex(sansar_payload.GarmentError, "degenerate"):
+            sansar_payload.validate(pg)
+
+        # 2) Accepted when corner_rest is valid even if particle rest is a sliver
+        #    (matches native PbdGarment::validate).
+        pg.corner_rest = list(good)
+        sansar_payload.validate(pg)
+
+        # 3) Rejected when corner_rest itself is a sliver even if particle rest is valid.
+        pg.rest = list(good)
+        pg.corner_rest = list(sliver)
+        with self.assertRaisesRegex(sansar_payload.GarmentError, "degenerate"):
+            sansar_payload.validate(pg)
+
+        # 4) Rejected in sansar.prepare when pattern rest contains a sliver.
+        g = new_garment("Sliver")
+        piece = add_rectangle(g, "Sleeve", 1.0, 0.5)
+        rest_2d = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, 5e-7]], dtype=float)
+        mesh = GarmentMesh(
+            [piece.id], rest_2d, np.zeros(3, int), np.array([[0, 1, 2]]), np.zeros(1, int), [], {},
+        )
+        pos = np.array(good, dtype=float)
+        with self.assertRaises(sansar.ExportError) as ctx:
+            sansar.prepare(g, mesh, pos, facing="+Y")
+        self.assertIn("Sleeve", str(ctx.exception))
+
 
 class PatternLayoutTest(unittest.TestCase):
     def test_corner_rest_preserves_metric_and_spreads_pieces_apart(self):

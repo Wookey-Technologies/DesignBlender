@@ -58,6 +58,22 @@ def _area2(a, b, c):
     return cx * cx + cy * cy + cz * cz
 
 
+def _dist2(a, b):
+    x, y, z = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    return x * x + y * y + z * z
+
+
+def is_degenerate_triangle(a, b, c):
+    """True for zero-area triangles and slivers (area^2 < 1e-12 * longest_edge^4).
+
+    Matches LLCloth::PbdGarment::validate with a 10x margin on the absolute
+    1e-16 threshold for float32 rounding.
+    """
+    area2 = _area2(a, b, c)
+    edge2 = max(_dist2(a, b), _dist2(b, c), _dist2(c, a))
+    return area2 < 1e-15 or area2 < 1e-12 * edge2 * edge2
+
+
 class Garment:
     """In-memory garment, with the same fields as LLCloth::PbdGarment.
 
@@ -178,8 +194,8 @@ def validate(garment):
             raise GarmentError("Triangle %d has invalid particle indices" % (i // 3))
         # Native code compares in float32; require a 10x margin so the exporter
         # never accepts a triangle the importer could reject.
-        corners = g.corner_rest[i:i + 3] if g.corner_rest else [g.rest[a], g.rest[b], g.rest[c]]
-        if _area2(*corners) < 1e-15:
+        corners = g.corner_rest[i:i + 3] if g.corner_rest else (g.rest[a], g.rest[b], g.rest[c])
+        if is_degenerate_triangle(*corners):
             raise GarmentError("Triangle %d is degenerate in the rest shape (particles %d, %d, %d)" % (i // 3, a, b, c))
         used[a] = used[b] = used[c] = True
         for j in range(3):

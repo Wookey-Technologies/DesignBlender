@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Export a draped DesignBlender garment to a Sansar .glb file."""
 
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -60,7 +61,7 @@ def _run_gltf_export(path):
             use_visible=False,
             use_renderable=False,
             use_active_collection=False,
-            use_active_scene=False,
+            use_active_scene=True,
             export_apply=False,
             export_yup=True,
             export_texcoords=True,
@@ -99,8 +100,6 @@ def _export_render_glb(context, welded):
     view_layer = context.view_layer
     selected = [o for o in view_layer.objects if o.select_get()]
     active = view_layer.objects.active
-    prev_mode = active.mode if active is not None else None
-    switched_mode = False
 
     temp_mesh = bpy.data.meshes.new("DesignBlenderSansarExport")
     temp_materials = []
@@ -132,9 +131,6 @@ def _export_render_glb(context, welded):
         context.scene.collection.objects.link(temp_obj)
         linked = True
 
-        if prev_mode is not None and prev_mode != "OBJECT":
-            bpy.ops.object.mode_set(mode="OBJECT")
-            switched_mode = True
         for other in selected:
             other.select_set(False)
         temp_obj.select_set(True)
@@ -162,8 +158,6 @@ def _export_render_glb(context, welded):
                 other.select_set(True)
         if active is not None and view_layer.objects.get(active.name) == active:
             view_layer.objects.active = active
-            if switched_mode:
-                bpy.ops.object.mode_set(mode=prev_mode)
         else:
             view_layer.objects.active = None
 
@@ -194,6 +188,8 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
 
     Returns a list of user-facing warnings. Raises ExportError on any failure.
     """
+    if context.mode != "OBJECT" or (context.active_object is not None and context.active_object.mode != "OBJECT"):
+        raise ExportError("Switch to Object Mode before exporting.")
     if root is None or not store.is_root(root):
         raise ExportError("Select a garment to export.")
     if not filepath:
@@ -204,10 +200,26 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
             f"Scene Unit Scale is {scale:g}. Set Scene Properties > Units > Unit Scale to 1.0 "
             "(meters) before exporting."
         )
-    if shape_object.find(root) is None:
+    shape_obj = shape_object.find(root)
+    if shape_obj is None:
         raise ExportError("This garment has no 3D shape yet. Simulate the garment first before exporting.")
 
     context.view_layer.update()
+    matrix = shape_obj.matrix_world
+    if not all(math.isfinite(v) for row in matrix for v in row):
+        raise ExportError("The garment's 3D object has an invalid transform.")
+    det = matrix.to_3x3().determinant()
+    if det < -1e-12:
+        raise ExportError(
+            "The garment has a mirrored (negative) scale, which would export inside out. "
+            "Remove the negative scale on the garment or its 3D mesh "
+            "(Object Properties > Transform > Scale) before exporting."
+        )
+    if det <= 1e-12:
+        raise ExportError(
+            "The garment has a zero scale. Set a positive scale on the garment and its 3D mesh before exporting."
+        )
+
     try:
         garment = store.load(root)
         mesh, positions, left_out = shape_object.starting_shape(root, garment)
