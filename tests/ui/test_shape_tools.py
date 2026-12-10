@@ -243,10 +243,10 @@ def test_shape_panel_cut_button(ui):
         yield
         ui.send("LEFTMOUSE", "RELEASE")
         yield
-    yield from click_panel(60, 312)
+    yield from click_panel(60, 339)
     ui.screenshot("shape_panel")
     before = saved()
-    yield from click_panel(100, 468)
+    yield from click_panel(100, 494)
     assert len(ui.garment().pieces) == 2
     assert len(ui.garment().seams) == 1
     ui.screenshot("shape_panel_cut_result")
