@@ -41,6 +41,20 @@ def positions(garment, piece, rest):
     return _place_on_guide(guide, placement, rest, piece.name)
 
 
+def guide_frame(guide, around, height):
+    """World origin, around tangent, upward tangent and normal on a guide."""
+    slope = (guide.end_radius - guide.start_radius) / guide.length
+    radius = guide.start_radius + slope * height
+    inv_sec = 1.0 / math.hypot(1.0, slope)
+    sin_b = slope * inv_sec
+    cos_a, sin_a = math.cos(around), math.sin(around)
+    rot = rotation_matrix(guide.rotation)
+    return (rot @ np.array([radius * cos_a, radius * sin_a, height]) + guide.location,
+            rot @ np.array([-sin_a, cos_a, 0.0]),
+            rot @ np.array([sin_b * cos_a, sin_b * sin_a, inv_sec]),
+            rot @ np.array([inv_sec * cos_a, inv_sec * sin_a, -sin_b]))
+
+
 def _place_on_guide(guide, placement, rest, piece_name):
     """Roll 2D pattern points onto a cylinder or cone guide without stretching."""
     slope = (guide.end_radius - guide.start_radius) / guide.length
@@ -55,14 +69,8 @@ def _place_on_guide(guide, placement, rest, piece_name):
     u = rest[:, 0] * cos_t - rest[:, 1] * sin_t
     v = rest[:, 0] * sin_t + rest[:, 1] * cos_t
 
-    # Orthonormal frame at the piece's origin on the guide:
-    # t_x toward increasing around, t_y along the surface toward +Z, normal outward.
-    cos_a, sin_a = math.cos(placement.around), math.sin(placement.around)
-    t_x = np.array([-sin_a, cos_a, 0.0])
     inv_sec = 1.0 / math.hypot(1.0, slope)  # cos of cone half-angle
     sin_b = slope * inv_sec                 # signed sin of cone half-angle
-    t_y = np.array([sin_b * cos_a, sin_b * sin_a, inv_sec])
-    normal = np.array([inv_sec * cos_a, inv_sec * sin_a, -sin_b])
 
     # Flat-development curvature gamma (0 on a cylinder) and normal curvature
     # kappa along t_x (0 when flat). Both remain finite across the cylinder
@@ -89,11 +97,8 @@ def _place_on_guide(guide, placement, rest, piece_name):
     cy = (2.0 * v + gamma * (u * u + v * v)) / (q + 1.0) - gamma * half_bend
     cn = -kappa * half_bend
 
-    local_origin = np.array([radius * cos_a, radius * sin_a, placement.height])
-    guide_rot = rotation_matrix(guide.rotation)
-    world_origin = guide_rot @ local_origin + guide.location
-    place_rot = rotation_matrix(placement.rotation)
-    basis = np.array([t_x, t_y, normal]) @ (place_rot @ guide_rot).T
+    world_origin, *frame = guide_frame(guide, placement.around, placement.height)
+    basis = np.array(frame) @ rotation_matrix(placement.rotation).T
     return np.column_stack([cx, cy, cn]) @ basis + world_origin + placement.location
 
 
