@@ -118,6 +118,7 @@ DBS_API int dbs_add_body(dbs_session* s, const double* xyz, uint32_t vertices, c
         cf::MeshInput body;
         body.name = "body";
         body.solid = true;
+        body.halfThickness = 0; // the surface given is the skin itself
         body.positions = readPoints(xyz, vertices);
         body.triangles = readTriangles(ids, triangles, vertices);
         s->scene.addMesh(body, false);
@@ -175,12 +176,38 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
     });
 }
 
+static constexpr double contactClearance = .0005; // fixed inside the solver
+static constexpr double smallestBodyGap = .001;
+
+// How far around each point to look for collisions, in meters. Points closer
+// than this limit each other's movement, so a radius that reaches neighbors in
+// the same sheet makes the cloth crawl instead of fall. Stay below the height
+// of all but the narrowest triangles.
+static double searchRadius(const cf::MeshInput& cloth)
+{
+    std::vector<double> heights;
+    heights.reserve(cloth.triangles.size());
+    for (const auto& triangle : cloth.triangles)
+    {
+        const auto a = cloth.rest[triangle[0]], b = cloth.rest[triangle[1]], c = cloth.rest[triangle[2]];
+        const double longest = std::max({cf::length(b - a), cf::length(c - b), cf::length(a - c)});
+        heights.push_back(longest > 0 ? cf::length(cf::cross(b - a, c - a)) / longest : 0);
+    }
+    const auto low = heights.begin() + heights.size() / 20;
+    std::nth_element(heights.begin(), low, heights.end());
+    return std::max(std::min(.6 * *low, .012), 2 * cloth.halfThickness + contactClearance + smallestBodyGap + 2e-6);
+}
+
 // Moves cloth out of the bodies if needed. This can take several seconds.
 DBS_API int dbs_start(dbs_session* s, double gravity, double floor)
 {
     return guarded(s, [&] {
         require(!s->started && !s->cloth.positions.empty(), "there is no garment to simulate");
         auto& scene = s->scene;
+        const double radius = searchRadius(s->cloth);
+        // The gap to the body has to fit inside the search radius.
+        s->cloth.bodySkinOffset = std::min({s->cloth.bodySkinOffset, .55 * radius,
+                                            radius - 2 * s->cloth.halfThickness - contactClearance - 1e-6});
         s->clothMesh = scene.addMesh(s->cloth, true);
         scene.parallelFor = [s](uint32_t first, uint32_t last, const std::function<void(uint32_t)>& kernel) {
             s->executor.run(first, last, kernel);
@@ -190,7 +217,9 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor)
         scene.validator = [](const cf::Topology&, const cf::Soa3&, const cf::Soa3&, cf::CheckPhase) {
             return cf::SurfaceCheck{};
         };
-        scene.queryRadius = .012;
+        scene.queryRadius = radius;
+        // Without this, hanging cloth jitters and slides down. Checked against a
+        // reference with 15 times the work: top edge 2 cm off with it, 6 cm without.
         scene.dynamicSettleDamping = true;
         scene.gravity = gravity;
         scene.floorZ = floor;

@@ -11,12 +11,12 @@ from samples import two_panels
 
 
 def set_up(distance=0.02):
-    """Two panels in half circles around an egg-shaped body, 6 cm open."""
+    """Two panels around an egg-shaped body it can rest on, with 6 cm open sides."""
     g = two_panels()
     g.particle_distance = distance
     root = store.create(bpy.context, g)
     bpy.context.scene.designblender.garment = root
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(0, 0, 1), scale=(0.17, 0.12, 0.45))
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(0, 0, 0.75), scale=(0.19, 0.16, 0.6))
     bpy.context.scene.designblender.body = bpy.context.object
     mesh = meshing.build(g, cdt)
     opening = 0.03 / 0.21
@@ -61,6 +61,8 @@ def test_simulate_settles_and_undoes_in_one_step(ui):
     yield from until(lambda: not simulate.running(), "settling")
     assert simulate._message.startswith("Settled"), simulate._message
     assert gap(mesh) < 1e-5
+    height = shape().positions[:, 2]
+    assert 0.65 < height.min() and height.max() < 1.3, "it is not resting on the body"
     ui.area.ui_type = "VIEW_3D"
     ui.area.spaces.active.show_region_ui = True
     yield

@@ -8,8 +8,10 @@ import numpy as np
 from . import SolverError
 
 STEP = 1 / 120  # seconds of cloth time
-_STILL = 1e-4  # meters; cloth that moves less than this in a step is at rest
-_STILL_STEPS = 30
+# Cloth is at rest when 95% of it moves less than this, in meters, over this
+# many steps. A few points keep twitching, so a limit for all would never hold.
+_STILL = 1e-3
+_STILL_STEPS = 60
 
 
 class Runner:
@@ -68,21 +70,26 @@ class Runner:
         try:
             simulation = backend.start(data, bodies, gravity, floor)
             self.state = "running"
-            still = 0
+            before, since = None, 0
             while not self._stopping.is_set():
                 with self._lock:
                     commands, self._commands = self._commands, {}
                 for name, arguments in commands.items():
                     getattr(simulation, name)(*arguments)
-                    still = 0
+                    before, self.state = None, "running"
                 simulation.step(STEP)
                 self.steps += 1
                 positions = simulation.positions()
                 with self._lock:
                     self._latest = positions
-                resting = simulation.sewn() and simulation.motion() < _STILL
-                still = still + 1 if resting else 0
-                self.state = "settled" if still >= _STILL_STEPS else "running"
+                since += 1
+                if before is None:
+                    before, since = positions, 0
+                elif since == _STILL_STEPS:
+                    moved = np.linalg.norm(positions - before, axis=1)
+                    resting = simulation.sewn() and np.percentile(moved, 95) < _STILL
+                    self.state = "settled" if resting else "running"
+                    before, since = positions, 0
             self.state = "stopped"
         except SolverError as error:
             self.error = str(error)

@@ -80,8 +80,9 @@ class InputTest(unittest.TestCase):
 
 @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
 class SimulationTest(unittest.TestCase):
-    def sheet(self, size=0.3, state="active"):
+    def sheet(self, size=0.3, state="active", distance=0.01):
         g = new_garment("Sheet")
+        g.particle_distance = distance
         add_rectangle(g, "Sheet", size, size).state = state
         mesh = meshing.build(g, cdt)
         flat = np.column_stack([mesh.rest - size / 2, np.full(len(mesh.rest), 1.0)])
@@ -91,22 +92,21 @@ class SimulationTest(unittest.TestCase):
         g = two_panels()
         g.particle_distance = 0.015
         mesh = meshing.build(g, cdt)
-        radii, center = np.array([0.17, 0.12, 0.45]), np.array([0, 0, 1.0])
+        # Widest, 1.1 m around, below the 1 m tube, so the tube comes to rest on it.
+        radii, center = np.array([0.19, 0.16, 0.6]), np.array([0, 0, 0.75])
         start = around_body(mesh, 0.21, 0.06, 0.75)
         data, _ = solver.cloth_input(g, mesh, start)
         sim = solver.backend().start(data, [ellipsoid(radii, center)])
         np.testing.assert_allclose(sim.positions(), start, atol=1e-9)
         self.assertFalse(sim.sewn())
 
-        began, steps, quiet = time.perf_counter(), 0, 0
-        while steps < 1500 and quiet < 30:
+        began, steps = time.perf_counter(), 900
+        for _ in range(steps):
             before = sim.positions()
             sim.step(STEP)
-            steps += 1
             moved = np.linalg.norm(sim.positions() - before, axis=1).max()
             self.assertAlmostEqual(sim.motion(), moved, places=9)
-            quiet = quiet + 1 if sim.sewn() and moved < 1e-4 else 0
-        self.assertEqual(quiet, 30)
+        self.assertTrue(sim.sewn())
         print(f"{len(mesh.rest)} vertices, {steps} steps, "
               f"{(time.perf_counter() - began) / steps * 1000:.1f} ms each ", end="")
         end = sim.positions()
@@ -117,17 +117,32 @@ class SimulationTest(unittest.TestCase):
         stretch = largest_stretch(mesh, end)
         print(f"stretch {stretch:.3f} ", end="")
         self.assertLess(stretch, 1.25)
-        self.assertGreater(end[:, 2].min(), 0.4)  # still on the body
+        self.assertGreater(end[:, 2].min(), 0.65)  # resting on the wide part
+        self.assertLess(end[:, 2].max(), 1.3)  # sank from 1.35
         sim.close()
 
     def test_free_fall(self):
-        _, data = self.sheet()
-        sim = solver.backend().start(data)
-        for _ in range(24):
+        speed = fallen = 0.0
+        for _ in range(60):
+            speed = speed * 0.985 + 9.81 * STEP  # the solver's air drag
+            fallen += speed * STEP
+        for distance in (0.02, 0.01, 0.005):  # fine cloth must not fall slower
+            with self.subTest(distance=distance):
+                _, data = self.sheet(0.2, distance=distance)
+                sim = solver.backend().start(data)
+                for _ in range(60):
+                    sim.step(STEP)
+                np.testing.assert_allclose(1.0 - sim.positions()[:, 2], fallen, rtol=0.01)
+                sim.close()
+
+    def test_fine_cloth_lands_on_a_body(self):
+        _, data = self.sheet(0.1, distance=0.004)
+        sim = solver.backend().start(data, [ellipsoid(np.full(3, 0.1), np.array([0, 0, 0.85]))])
+        for _ in range(60):
             sim.step(STEP)
-        drop = 1.0 - sim.positions()[:, 2]
-        self.assertGreater(drop.min(), 0.05)
-        self.assertLess(drop.max(), 0.21)  # no faster than gravity allows
+        away = np.linalg.norm(sim.positions() - (0, 0, 0.85), axis=1)
+        self.assertGreater(away.min(), 0.1)
+        self.assertLess(away.min(), 0.104)
 
     def test_no_gravity_means_no_motion(self):
         _, data = self.sheet()
