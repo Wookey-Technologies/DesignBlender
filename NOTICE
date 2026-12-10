@@ -12,10 +12,24 @@ SansarClothFit (native/SansarClothFit)
     Copyright 2023 Anka He Chen and Gaia contributors. Apache License 2.0.
   - Newton, https://github.com/newton-physics/newton
     Copyright (c) 2025 The Newton Developers. Apache License 2.0.
-  See native/SansarClothFit/NOTICE and port-map.json for details.
+  See native/SansarClothFit/NOTICE and port-map.json in the source tree.
+  The package keeps its LICENSE and NOTICE in licenses/SansarClothFit.
 
 Eigen 3.4.0, compiled into the solver library but not stored here
-  Mozilla Public License 2.0, with parts under BSD and similar licenses.
-  Source: https://gitlab.com/libeigen/eigen/-/tree/3.4.0
+  Built with EIGEN_MPL2_ONLY: Mozilla Public License 2.0 and permissive licenses.
+  Unmodified source, available under MPL-2.0 and its per-file licenses:
+  https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
+  SHA256: 8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72
+  The package includes license texts and header notices in licenses/Eigen.
+  Those notices include COLAMD's University of Florida attribution,
+  permission, disclaimer and original-source availability notice.
+  This product includes software developed by the University of Chicago,
+  as Operator of Argonne National Laboratory.
+
+The package retains SansarClothFit's original NOTICE. Its references to the
+Sansar codec, RapidJSON and the test harness describe the upstream project;
+those components are not compiled or bundled here. Gaia and Newton adaptations
+are covered by that NOTICE and the bundled Apache-2.0 license. macOS's libc++
+and libSystem are linked from the operating system, not bundled.
 
 Sansar export code derives from the Sansar cloth exporter, relicensed to Apache-2.0 by its owner.

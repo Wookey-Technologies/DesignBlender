@@ -8,6 +8,10 @@ maintainer = "Sansar"
 type = "add-on"
 
 blender_version_min = "5.3.0"
+platforms = ["macos-arm64"]
 
 license = ["SPDX:Apache-2.0"]
 copyright = ["2026 Sansar"]
+
+[permissions]
+files = "Export garments to Sansar GLB files"
