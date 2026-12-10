@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, PointerProperty
 from bpy.types import Menu, Operator, Panel, PropertyGroup, WorkSpaceTool
 
-from ..core import curves, drafting, editing, picking, shaping
+from ..core import curves, drafting, editing, picking, shaping, symmetry
 from . import draw_tools, line_tools, pattern_editor, state, store
 from .edit_tools import Command, PatternWorkSpaceTool
 from .pattern_tool import PatternTool
@@ -113,6 +113,11 @@ class DESIGNBLENDER_OT_dart(_ShapeEdit, Operator):
             piece, edge = self.base.edge_owners()[self.hit.id]
             self.piece_id = piece.id
             self.start = np.array(self.hit.position)
+            if piece.symmetry is not None and piece.symmetry[edge.id] == edge.id and not self.ctrl:
+                if abs(self.hit.fraction - .5) * curves.length(editing.edge_curve(piece, edge)) <= self.reach:
+                    middle = curves.evaluate(editing.edge_curve(piece, edge), .5)
+                    self.start = editing.to_table(piece, middle)
+                    self.hit = picking.Hit(self.hit.kind, self.hit.id, self.hit.piece, tuple(self.start), .5)
             self.curve = editing.to_table(piece, editing.edge_curve(piece, edge))
             t = float(curves.fraction_to_t(self.curve, self.hit.fraction))
             self.tangent = curves.tangent(self.curve, t)
@@ -123,6 +128,8 @@ class DESIGNBLENDER_OT_dart(_ShapeEdit, Operator):
             if not hit:
                 return self.cancelled(context)
             self.piece_id = hit.id
+            if not self.ctrl:
+                self.start = symmetry.snap_axis(self.base.piece(hit.id), self.start, self.reach)
         return None
 
     def change(self, garment, context):

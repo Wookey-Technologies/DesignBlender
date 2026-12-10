@@ -42,6 +42,8 @@ _NOTCH = (1.0, 0.85, 0.3, 1.0)
 _GRAIN = (0.75, 0.8, 0.85, 0.5)
 _SELECTED = (1.0, 0.55, 0.1, 1.0)
 _HOVER = (1.0, 0.85, 0.6, 1.0)
+_IMAGE = (1.0, 0.85, 0.6, 0.4)
+_AXIS = (0.7, 0.8, 1.0, 0.55)
 _HANDLE = (0.6, 0.6, 0.6, 1.0)
 _SEAM_OFF = (0.5, 0.5, 0.5, 0.6)
 _BAND = (0.10, 0.48, 0.39, 1.0)
@@ -130,6 +132,8 @@ def build(garment, selection, hover, format_length=None):
         color = _FILL_OFF if piece.state == "off" else colors[piece.fabric or garment.default_fabric]
         cloth = _build_piece(drawing, piece, selection, hover, color, piece.id in partners)
         _build_bands(drawing, garment, piece, cloth, selection, hover)
+        if piece.symmetry is not None:
+            _build_symmetry(drawing, piece, cloth, selection, hover)
     owners = garment.edge_owners()
     for seam in garment.seams:
         chosen = seam.id in selection
@@ -175,6 +179,38 @@ def build(garment, selection, hover, format_length=None):
             middle = curves.evaluate(curve, float(curves.fraction_to_t(curve, 0.5)))
             drawing.labels.append((editing.to_table(piece, middle), format_length(curves.length(curve))))
     return drawing
+
+
+def _build_symmetry(drawing, piece, cloth, selection, hover):
+    low, high = np.min(list(piece.points.values()), axis=0), np.max(list(piece.points.values()), axis=0)
+    ys = np.arange(low[1], high[1], 0.012)
+    dashes = np.zeros((len(ys), 2, 2))
+    dashes[:, 0, 1], dashes[:, 1, 1] = ys, np.minimum(ys + 0.007, high[1])
+    dashes = bands.clip_segments(editing.to_table(piece, dashes), cloth)
+    drawing.lines.append((dashes, 1.0, _AXIS))
+    wanted = set(selection)
+    if hover is not None:
+        wanted.add(hover.id)
+    images = {piece.symmetry[i] for i in wanted if i in piece.symmetry} - wanted
+    edges = {e.id: e for e in piece_edges(piece)}
+    for item in images:
+        if item in piece.points:
+            drawing.points.append((np.array([editing.to_table(piece, piece.points[item])]), 8.0, _IMAGE))
+        elif item in edges:
+            drawing.lines.append((picking.path_polyline(piece, [edges[item]]), 3.0, _IMAGE))
+        else:
+            line = next((line for line in piece.lines if line.id == item), None)
+            notch = next((n for n in piece.notches if n.id == item), None)
+            if line is not None:
+                drawing.lines.append((picking.path_polyline(piece, line.edges), 3.0, _IMAGE))
+            elif notch is not None:
+                curve = editing.to_table(piece, editing.edge_curve(piece, edges[notch.edge]))
+                drawing.lines.append((notch_tick(curve, notch.position)[0], 3.0, _IMAGE))
+    if hover is not None and hover.kind.endswith("_handle") and hover.id in piece.symmetry:
+        edge = edges[piece.symmetry[hover.id]]
+        curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+        index = 2 if hover.kind == "start_handle" else 1
+        drawing.points.append((curve[index:index + 1], 8.0, _IMAGE))
 
 
 def _build_piece(drawing, piece, selection, hover, color, partner=False):

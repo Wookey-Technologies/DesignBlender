@@ -7,7 +7,7 @@ import re
 
 import numpy as np
 
-from . import curves, editing, shaping
+from . import curves, editing, placement, shaping
 from .document import Pair, Span, piece_edges, validate
 from .editing import EditError, _vec, edge_curve, to_table
 
@@ -36,7 +36,10 @@ def _mirror_name(name):
 
 def mirror_copy(garment, piece_ids, gap=0.05):
     """Copy pieces across a table line to their right and link each mirror."""
+    from .symmetry import require_asymmetric
     pieces = [garment.piece(i) for i in dict.fromkeys(piece_ids)]
+    for piece in pieces:
+        require_asymmetric(piece)
     for piece in pieces:
         if find_pair(garment, piece.id):
             raise EditError(f"{piece.name} is already in a mirror pair")
@@ -88,14 +91,22 @@ def _fit(a, b):
     return error, rotation, translation
 
 
-def _path_match(source, target, ours, theirs, ids):
+def _path_ids(ours, theirs, ids, reverse=False):
     result = dict(ids)
     for a, b in zip(ours, theirs):
-        for own, other in ((a.id, b.id), (a.start, b.start), (a.end, b.end)):
+        start, end = (b.end, b.start) if reverse else (b.start, b.end)
+        for own, other in ((a.id, b.id), (a.start, start), (a.end, end)):
             if own in result and result[own] != other:
                 return None
             result[own] = other
     if len(set(result.values())) != len(result):
+        return None
+    return result
+
+
+def _path_match(source, target, ours, theirs, ids):
+    result = _path_ids(ours, theirs, ids)
+    if result is None:
         return None
     for a, b in zip(ours, theirs):
         if sum(n.edge == a.id for n in source.notches) != sum(n.edge == b.id for n in target.notches):
@@ -156,12 +167,16 @@ def _reverse_path(garment, piece, edges):
     for notch in piece.notches:
         if notch.edge in reversed_ids:
             notch.position = 1 - notch.position
-    editing._rewrite_spans(garment, lambda s:
-                           [Span(s.edge, 1 - s.start, 1 - s.end)] if s.edge in reversed_ids else [s])
+    if garment is not None:
+        editing._rewrite_spans(garment, lambda s:
+                               [Span(s.edge, 1 - s.start, 1 - s.end)] if s.edge in reversed_ids else [s])
 
 
 def _pair_pieces(garment, source_id, target_id):
+    from .symmetry import require_asymmetric
     source, target = garment.piece(source_id), garment.piece(target_id)
+    for piece in (source, target):
+        require_asymmetric(piece)
     if source_id == target_id:
         raise EditError("Select two different pieces to pair")
     pair = find_pair(garment, source_id)
@@ -236,7 +251,10 @@ def _pair_pieces(garment, source_id, target_id):
     if not (np.allclose(rotation, np.eye(2), atol=1e-10, rtol=0)
             and np.allclose(translation, 0, atol=1e-10, rtol=0)):
         target.layout.position = _vec(to_table(target, translation))
-        target.layout.rotation = math.remainder(target.layout.rotation + math.atan2(rotation[1, 0], rotation[0, 0]), math.tau)
+        angle = math.atan2(rotation[1, 0], rotation[0, 0])
+        target.layout.rotation = math.remainder(target.layout.rotation + angle, math.tau)
+        if not pair.placement:  # a linked placement already mirrors the source's frame
+            placement.move_origin(garment, target, translation, angle)
     editing._mirror_geometry(garment, source)
     return pair
 

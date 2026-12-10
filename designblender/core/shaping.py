@@ -245,6 +245,29 @@ def add_dart(garment, edge_id, position, width, depth):
 
     def run(g, check):
         piece, index = _find_outline_edge(g, edge_id)
+        if piece.symmetry is not None:
+            from . import symmetry
+            edge = piece.outline[index]
+            image_edge = piece.symmetry[edge_id]
+            midpoint = curves.evaluate(edge_curve(piece, edge), float(curves.fraction_to_t(edge_curve(piece, edge), position)))
+            self_image = image_edge == edge_id and abs(midpoint[0]) * 2 <= 0.0001
+            if image_edge == edge_id and not self_image:
+                total = curves.length(edge_curve(piece, edge))
+                if abs(1 - 2 * position) * total <= width + MIN_LENGTH:
+                    raise EditError("The internal line crosses another internal line")
+            seam, created = _add_dart_one(g, piece, index, 0.5 if self_image else position, width, depth, check)
+            if not self_image:
+                legs = [e for e in piece.outline if e.id in created[3:5]]
+                path = lines._path(piece, legs)
+                if polylines.collide(path, path[::-1] * (-1, 1), MIN_LENGTH):
+                    raise EditError("The internal line crosses another internal line")
+                image = midpoint * (-1, 1)
+                target = min(piece.outline, key=lambda e: curves.nearest(edge_curve(piece, e), image)[2])
+                curve = edge_curve(piece, target)
+                t = curves.nearest(curve, image)[0]
+                _add_dart_one(g, piece, piece.outline.index(target), float(curves.t_to_fraction(curve, t)), width, depth, check)
+            symmetry.rematch(piece, g)
+            return seam
         def change(target, ids, mirror):
             target_edge = ids[edge_id] if mirror else edge_id
             index = next(i for i, e in enumerate(target.outline) if e.id == target_edge)
@@ -365,6 +388,7 @@ def add_diamond_dart(garment, piece_id, center, width, height, angle=0.0):
         corners = to_local(piece, table_corners)
 
         shape = [np.array([a, b]) for a, b in zip(corners, np.roll(corners, -1, axis=0))]
+        lines._check_geometry(g, piece, shape, True)
         line_id = lines._insert_line(g, piece, shape, True)
         for target, line in lines._targets(g, [line_id], "lines"):
             line.hole = True
@@ -381,6 +405,8 @@ def cut(garment, line_id, sew=True):
     """Cut a piece along an internal line into two pieces."""
     def run(g, check):
         piece, line = _find_line(g, line_id)
+        from .symmetry import require_asymmetric
+        require_asymmetric(piece)
         link = linked_partner(g, piece)
         operation = _cut_closed_one if line.closed else _cut_open_one
         new_piece, cut_map, moved_ids = operation(g, piece, line, sew, check)
@@ -575,6 +601,8 @@ def spread(garment, line_id, start, end):
 
     def run(g, check):
         piece, line = _find_line(g, line_id)
+        from .symmetry import require_asymmetric
+        require_asymmetric(piece)
         move_part_1 = _choose_spread_side(piece, line)
         def change(target, ids, mirror):
             target_line = next(l for l in target.lines if l.id == (ids[line_id] if mirror else line_id))
