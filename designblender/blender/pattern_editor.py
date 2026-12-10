@@ -33,7 +33,6 @@ UNITS = 2000.0
 
 _SNAP_PIXELS = 10
 
-_FILL = (0.45, 0.52, 0.62, 0.45)
 _FILL_OFF = (0.4, 0.4, 0.4, 0.25)
 _OUTLINE = (0.85, 0.88, 0.92, 1.0)
 _LINE = (0.55, 0.75, 0.85, 1.0)
@@ -102,6 +101,13 @@ def notch_tick(curve, fraction):
     return np.array([where - normal * 0.005, where + normal * 0.005]), where, normal * 0.012
 
 
+def _fabric_fill(color):
+    # Node editor POST_VIEW shaders take display RGB. Translucency keeps
+    # white cloth below the pale annotations and black cloth above the grid.
+    rgb = tuple(12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in color)
+    return (*rgb, 0.35)
+
+
 def build(garment, selection, hover, format_length=None):
     """Work out everything to draw for a garment. Does not use the GPU.
 
@@ -109,8 +115,10 @@ def build(garment, selection, hover, format_length=None):
     labelled with their length.
     """
     drawing = Drawing()
+    colors = {fabric.id: _fabric_fill(fabric.color) for fabric in garment.fabrics}
     for piece in garment.pieces:
-        _build_piece(drawing, piece, selection, hover)
+        color = _FILL_OFF if piece.state == "off" else colors[piece.fabric or garment.default_fabric]
+        _build_piece(drawing, piece, selection, hover, color)
     owners = garment.edge_owners()
     for seam in garment.seams:
         chosen = seam.id in selection
@@ -149,13 +157,13 @@ def build(garment, selection, hover, format_length=None):
     return drawing
 
 
-def _build_piece(drawing, piece, selection, hover):
+def _build_piece(drawing, piece, selection, hover, color):
     outline = picking.path_polyline(piece, piece.outline)
     holes = [picking.path_polyline(piece, line.edges) for line in piece.lines if line.hole]
     loops = [[(x, y, 0.0) for x, y in loop[:-1]] for loop in [outline, *holes]]
     corners = np.array([p for loop in loops for p in loop])
     triangles = corners[np.array(tessellate_polygon(loops), dtype=int).reshape(-1)]
-    drawing.fills.append((triangles, _FILL_OFF if piece.state == "off" else _FILL))
+    drawing.fills.append((triangles, color))
 
     chosen = piece.id in selection
     hovered = hover is not None and hover.kind == "piece" and hover.id == piece.id
@@ -410,8 +418,7 @@ class DESIGNBLENDER_PT_garment(Panel):
         if garment is not None:
             layout.label(text=f"{len(garment.pieces)} pieces, {len(garment.seams)} seams")
             layout.operator(DESIGNBLENDER_OT_frame_pattern.bl_idname, icon="VIEWZOOM")
-            if hasattr(context.scene, "designblender_fabric"):
-                layout.prop(context.scene.designblender_fabric, "garment_particle_distance")
+            layout.prop(context.scene.designblender_fabric, "garment_particle_distance")
         layout.prop(context.scene.designblender, "unit")
 
 

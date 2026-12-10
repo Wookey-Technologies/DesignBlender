@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
+import tempfile
+from pathlib import Path
 import time
 import unittest
 
@@ -175,7 +177,7 @@ class FabricPanelsTest(unittest.TestCase):
         settings.piece_name = "Left Panel"
         settings.piece_fabric = linen_id
         settings.piece_grain = math.radians(20.0)
-        settings.piece_particle_distance = 0.015
+        settings.piece_particle_distance = 15.0
         settings.piece_state = "frozen"
 
         g = store.load(root)
@@ -214,13 +216,78 @@ class FabricPanelsTest(unittest.TestCase):
     def test_garment_particle_distance_and_limits(self):
         root, _, _ = self.make_garment()
         settings = bpy.context.scene.designblender_fabric
-        settings.garment_particle_distance = 0.02
+        settings.garment_particle_distance = 20.0
         self.assertAlmostEqual(store.load(root).particle_distance, 0.02, places=6)
 
         # Too small for 0.5 x 0.6 m pieces -> refused, document unchanged.
         before = root[store.PROPERTY]
-        settings.garment_particle_distance = 0.001
+        settings.garment_particle_distance = 1.0
         self.assertEqual(root[store.PROPERTY], before)
+
+    def test_repeated_enum_edits_apply_to_every_selected_piece(self):
+        root, a, b = self.make_garment()
+        g = store.load(root)
+        g.piece(b).state = "frozen"
+        denim = fabrics.add_fabric(g, "Denim")
+        g.piece(b).fabric = denim.id
+        store.save(root, g)
+        state.selection.update({a, b})
+        settings = bpy.context.scene.designblender_fabric
+        settings.piece_state = "off"
+        settings.piece_state = "active"
+        self.assertEqual([p.state for p in store.load(root).pieces], ["active", "active"])
+        settings.piece_fabric = denim.id
+        settings.piece_fabric = "DEFAULT"
+        self.assertEqual([p.fabric for p in store.load(root).pieces], [None, None])
+
+    def test_active_fabric_is_remembered_for_each_garment(self):
+        first, _, _ = self.make_garment()
+        bpy.ops.designblender.add_fabric(preset="Denim")
+        chosen = fabric_panels.active_fabric(bpy.context, store.load(first)).id
+        second, _, _ = self.make_garment()
+        bpy.ops.designblender.add_fabric(preset="Linen")
+        bpy.context.scene.designblender.garment = first
+        self.assertEqual(fabric_panels.active_fabric(bpy.context, store.load(first)).id, chosen)
+        bpy.context.scene.designblender.garment = second
+        self.assertEqual(fabric_panels.active_fabric(bpy.context, store.load(second)).name, "Linen")
+
+    def test_deleted_active_fabric_falls_back_without_resurrecting_edits(self):
+        root, _, _ = self.make_garment()
+        bpy.ops.designblender.add_fabric(preset="Denim")
+        settings = bpy.context.scene.designblender_fabric
+        settings.fabric_density = 0.5
+        g = store.load(root)
+        fabrics.delete_fabric(g, fabric_panels.active_fabric(bpy.context, g).id)
+        store.save(root, g)
+        self.assertEqual(settings.fabric_name, "Default")
+        settings.fabric_density = 0.4
+        self.assertEqual(len(store.load(root).fabrics), 1)
+        self.assertAlmostEqual(store.load(root).fabrics[0].density, 0.4, places=6)
+
+    def test_file_load_clears_field_and_fabric_view_state(self):
+        self.make_garment()
+        bpy.ops.designblender.add_fabric(preset="Denim")
+        bpy.context.scene.designblender_fabric.fabric_density = 0.5
+        self.assertIsNotNone(fabric_panels._field_edit)
+        with tempfile.TemporaryDirectory(dir=".") as folder:
+            path = str(Path(folder, "fabric.blend").resolve())
+            bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
+            bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        self.assertIsNone(fabric_panels._field_edit)
+        self.assertFalse(fabric_panels._active_fabrics)
+        self.assertEqual(bpy.context.scene.designblender_fabric.fabric_name, "Default")
+
+    def test_invalid_field_values_leave_saved_document_intact(self):
+        root, a, b = self.make_garment()
+        state.selection.update({a, b})
+        settings = bpy.context.scene.designblender_fabric
+        for field, value in (("piece_name", "  "), ("fabric_name", ""),
+                             ("piece_grain", math.nan), ("fabric_density", math.inf),
+                             ("piece_particle_distance", 1.0)):
+            with self.subTest(field=field):
+                text = root[store.PROPERTY]
+                setattr(settings, field, value)
+                self.assertEqual(root[store.PROPERTY], text)
 
     def test_field_cancel_restores_exact_document(self):
         root, a_id, b_id = self.make_garment()
@@ -233,7 +300,7 @@ class FabricPanelsTest(unittest.TestCase):
         # Cancel on piece_particle_distance restores None (not 0.01).
         text = root[store.PROPERTY]
         orig_pd = settings.piece_particle_distance
-        settings.piece_particle_distance = 0.02
+        settings.piece_particle_distance = 20.0
         self.assertIsNotNone(store.load(root).piece(a_id).particle_distance)
         settings.piece_particle_distance = orig_pd
         self.assertEqual(root[store.PROPERTY], text)
@@ -254,7 +321,7 @@ class FabricPanelsTest(unittest.TestCase):
             ("fabric_thickness", 1.5),
             ("fabric_density", 0.33),
             ("fabric_color", (0.1, 0.2, 0.3)),
-            ("garment_particle_distance", 0.025),
+            ("garment_particle_distance", 25.0),
         ):
             with self.subTest(prop=prop):
                 text = root[store.PROPERTY]
@@ -304,8 +371,8 @@ class FabricPanelsTest(unittest.TestCase):
         state.selection.add(a_id)
         text = root[store.PROPERTY]
 
-        # Check Piece panel formats default particle distance in garment's unit.
-        for unit, expected in (("MM", "10 mm"), ("CM", "1.0 cm"), ("IN", "0.39 in")):
+        # Particle distance always uses mm, independently of the pattern unit.
+        for unit, expected in (("MM", "10 mm"), ("CM", "10 mm"), ("IN", "10 mm")):
             bpy.context.scene.designblender.unit = unit
             fake = _FakeLayout()
             panel = type("_P", (), {"layout": fake})()

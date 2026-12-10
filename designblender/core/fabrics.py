@@ -8,8 +8,8 @@ Each editing function checks document and mesher limits before changing
 anything, and raises EditError on bad input while leaving the garment intact.
 """
 
-import copy
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -22,7 +22,6 @@ PIECE_STATES = ("active", "frozen", "off")
 _UNSET = object()
 
 _POSITIVE_FABRIC_FIELDS = ("density", "stretch_warp", "stretch_weft", "shear", "thickness")
-_NONNEGATIVE_FABRIC_FIELDS = ("bend_warp", "bend_weft", "friction")
 
 # Typical starting values in SI units (kg/m^2, N/m, N m, dimensionless, m) and
 # linear RGB. Not measurements of one specific cloth.
@@ -139,8 +138,8 @@ def _unused_name(garment, base):
     return f"{base} {number}"
 
 
-def _piece_area(piece):
-    runs = [curves.flatten(editing.edge_curve(piece, edge), 1e-3) for edge in piece.outline]
+def _loop_area(piece, edges):
+    runs = [curves.flatten(editing.edge_curve(piece, edge), 1e-3) for edge in edges]
     loop = np.concatenate([run[:-1] for run in runs])
     x, y = loop.T
     return 0.5 * abs(float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)))
@@ -152,7 +151,7 @@ def _check_spacing(spacing, pieces):
     if spacing <= meshing.MERGE_DISTANCE:
         raise EditError("Particle distance is too small to mesh")
     for piece in pieces:
-        if _piece_area(piece) / spacing**2 > meshing.MAX_PIECE_VERTICES:
+        if _loop_area(piece, piece.outline) / spacing**2 > meshing.MAX_PIECE_VERTICES:
             raise EditError(f"{piece.name}: the particle distance is too small for its size")
 
 
@@ -176,9 +175,7 @@ def add_fabric(garment, preset="Cotton Poplin"):
 def duplicate_fabric(garment, fabric_id):
     """Copy an existing fabric under an unused name."""
     source = find_fabric(garment, fabric_id)
-    fabric = copy.deepcopy(source)
-    fabric.id = garment.new_id("fabric")
-    fabric.name = _unused_name(garment, source.name)
+    fabric = replace(source, id=garment.new_id("fabric"), name=_unused_name(garment, source.name))
     garment.fabrics.append(fabric)
     return fabric
 
@@ -189,7 +186,6 @@ def apply_preset(garment, fabric_id, preset):
     values = _preset_values(preset)
     for field, value in values.items():
         setattr(fabric, field, value)
-    return fabric
 
 
 def delete_fabric(garment, fabric_id):
@@ -242,32 +238,24 @@ def set_fabric(
         "bend_weft": bend_weft,
         "friction": friction,
     }
-    for field in _POSITIVE_FABRIC_FIELDS:
-        val = values[field]
+    for field, val in values.items():
         if val is _UNSET:
             continue
         val = float(val)
-        if not math.isfinite(val) or val <= 0:
-            raise EditError(f"{field.replace('_', ' ').capitalize()} must be more than zero")
-        updates[field] = val + 0.0
-    for field in _NONNEGATIVE_FABRIC_FIELDS:
-        val = values[field]
-        if val is _UNSET:
-            continue
-        val = float(val)
-        if not math.isfinite(val) or val < 0:
-            raise EditError(f"{field.replace('_', ' ').capitalize()} must not be negative")
-        updates[field] = val + 0.0
+        positive = field in _POSITIVE_FABRIC_FIELDS
+        if not math.isfinite(val) or (val <= 0 if positive else val < 0):
+            limit = "must be more than zero" if positive else "must not be negative"
+            raise EditError(f"{field.replace('_', ' ').capitalize()} {limit}")
+        updates[field] = val
 
     if color is not _UNSET:
-        rgb = tuple(float(c) + 0.0 for c in color)
+        rgb = tuple(float(c) for c in color)
         if len(rgb) != 3 or not all(math.isfinite(c) and 0.0 <= c <= 1.0 for c in rgb):
             raise EditError("Color components must be between 0 and 1")
         updates["color"] = rgb
 
     for field, val in updates.items():
         setattr(fabric, field, val)
-    return fabric
 
 
 # --- Garment and piece operations ---------------------------------------------
@@ -275,7 +263,7 @@ def set_fabric(
 
 def set_garment_particle_distance(garment, particle_distance):
     """Set the garment's default particle distance after checking every piece using it."""
-    spacing = float(particle_distance) + 0.0
+    spacing = float(particle_distance)
     affected = [p for p in garment.pieces if p.particle_distance is None]
     _check_spacing(spacing, affected)
     garment.particle_distance = spacing
@@ -331,7 +319,7 @@ def set_piece(
         if particle_distance is None:
             _check_spacing(garment.particle_distance, linked)
         else:
-            particle_distance = float(particle_distance) + 0.0
+            particle_distance = float(particle_distance)
             _check_spacing(particle_distance, linked)
 
     for piece in targets:
@@ -348,8 +336,8 @@ def set_piece(
             piece.particle_distance = particle_distance
     if grain is not _UNSET:
         done = set()
-        angle = math.remainder(grain, math.tau) + 0.0
-        mirrored = math.remainder(-angle, math.tau) + 0.0
+        angle = math.remainder(grain, math.tau)
+        mirrored = -angle
         for piece in targets:
             if piece.id in done:
                 continue
@@ -371,7 +359,9 @@ def simulated_fabric(garment):
         if piece.state == "off":
             continue
         fid = piece.fabric or garment.default_fabric
-        used[fid] = used.get(fid, 0.0) + _piece_area(piece)
+        area = _loop_area(piece, piece.outline)
+        area -= sum(_loop_area(piece, line.edges) for line in piece.lines if line.hole)
+        used[fid] = used.get(fid, 0.0) + area
     if not used:
         return find_fabric(garment, garment.default_fabric), False
     chosen = max(used, key=used.get)

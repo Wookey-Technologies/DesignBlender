@@ -4,8 +4,9 @@ import math
 import bpy
 import numpy as np
 
-from designblender.blender import fabric_panels, shape_object, state, store
-from designblender.core.document import Placement
+from designblender.blender import fabric_panels, pattern_editor, shape_object, state, store
+from designblender.core import fabrics
+from designblender.core.document import Edge, InternalLine, Placement, Seam, Span
 
 LEFT = ((-0.25, -0.15), (-0.05, 0.15))
 RIGHT = ((0.05, -0.15), (0.25, 0.15))
@@ -91,7 +92,7 @@ def test_piece_and_fabric_panels_ui_and_screenshots(ui):
 
     # Select both pieces and set custom particle distance so multi-select UI is visible.
     state.selection.add(p2_id)
-    bpy.context.scene.designblender_fabric.piece_particle_distance = 0.008
+    bpy.context.scene.designblender_fabric.piece_particle_distance = 8.0
     bpy.context.scene.designblender.unit = "MM"
     with ui.context():
         bpy.ops.ed.undo_push(message="Multi select")
@@ -228,6 +229,7 @@ def test_fabric_operators_undo_and_keep_simulated_shape(ui):
     yield
     np.testing.assert_array_equal(shape_object.read(obj).positions, expected)
 
+
     with ui.context():
         assert bpy.ops.designblender.delete_fabric("EXEC_DEFAULT", True) == {"FINISHED"}
     yield
@@ -242,3 +244,122 @@ def test_fabric_operators_undo_and_keep_simulated_shape(ui):
     assert len(ui.garment().fabrics) == 2
     assert ui.garment().piece(p1_id).fabric == wool_id
     np.testing.assert_array_equal(shape_object.read(obj).positions, expected)
+
+
+def test_fabric_colors_white_black_and_live_redraw(ui):
+    """Verify the node editor's framebuffer space and a live fabric color edit."""
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+
+    ui.create(LEFT, RIGHT)
+    root = state.root(bpy.context)
+    g = store.load(root)
+    white = fabrics.add_fabric(g, "Cotton Poplin")
+    white.name, white.color = "Near white", (0.95, 0.97, 0.99)
+    g.fabrics[0].name, g.fabrics[0].color = "Near black", (0.001, 0.002, 0.003)
+    a, b = g.pieces
+    a.name, a.fabric, a.grain = "Near white", white.id, 0.35
+    b.name, b.grain = "Near black (default)", -0.35
+    for piece in g.pieces:
+        ids = [g.new_id("point") for _ in range(2)]
+        piece.points.update(zip(ids, [(-0.08, 0.09), (0.08, 0.09)]))
+        piece.lines.append(InternalLine(g.new_id("line"), [Edge(g.new_id("edge"), *ids)]))
+    g.seams.append(Seam(g.new_id("seam"), [Span(a.outline[1].id)], [Span(b.outline[3].id)]))
+    store.save(root, g)
+    state.selection.add(a.id)
+    state.hover = None
+    state.redraw(bpy.context)
+    yield from _open_sidebar(ui)
+    # Keep both complete pieces visible; the panel screenshots above cover units.
+    ui.area.spaces.active.show_region_ui = False
+    yield
+    with ui.context():
+        bpy.ops.designblender.frame_pattern(everything=True)
+        bpy.ops.view2d.zoom_out()
+        bpy.ops.view2d.zoom_out()
+    yield
+    yield
+    ui.screenshot("fabric_white_black")
+
+    # An opaque UNIFORM_COLOR swatch at 0.25 reads back as 0.25 in this
+    # editor, not linear->sRGB(0.25). This establishes the shader input space.
+    samples = []
+    def sample():
+        if bpy.context.area != ui.area:
+            return
+        shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        batch = batch_for_shader(shader, "TRIS", {"pos": [(8, 8), (24, 8), (8, 24)]})
+        shader.bind()
+        shader.uniform_float("color", (0.25, 0.25, 0.25, 1))
+        batch.draw(shader)
+        fb = gpu.state.active_framebuffer_get()
+        swatch = tuple(fb.read_color(10, 10, 1, 1, 4, 0, "FLOAT")[0][0])
+        x, y = pattern_editor.to_region(ui.region, (0.15, 0.08))
+        cloth = tuple(fb.read_color(round(x), round(y), 1, 1, 4, 0, "FLOAT")[0][0])
+        samples.append((swatch, cloth))
+    handler = bpy.types.SpaceNodeEditor.draw_handler_add(sample, (), "WINDOW", "POST_PIXEL")
+    try:
+        state.redraw(bpy.context)
+        yield
+        yield
+        assert samples, "No framebuffer sample"
+        np.testing.assert_allclose(samples[-1][0][:3], (0.25,) * 3, atol=0.01)
+        before = samples[-1][1]
+        with ui.context():
+            bpy.ops.designblender.select_fabric(fabric_id=g.default_fabric)
+            bpy.context.scene.designblender_fabric.fabric_color = (0.4, 0.01, 0.02)
+        yield
+        yield
+        after = samples[-1][1]
+        assert after[0] > before[0] + 0.1, (before, after)
+    finally:
+        bpy.types.SpaceNodeEditor.draw_handler_remove(handler, "WINDOW")
+
+
+def test_fabric_choices_and_field_edits_in_two_windows(ui):
+    ui.create(LEFT, RIGHT)
+    with ui.context():
+        bpy.ops.designblender.add_fabric(preset="Denim")
+        denim = fabric_panels.active_fabric(bpy.context, ui.garment()).id
+        bpy.ops.wm.window_new()
+    other = next(w for w in bpy.context.window_manager.windows if w != ui.window)
+    try:
+        with bpy.context.temp_override(window=other):
+            assert fabric_panels.active_fabric(bpy.context, state.garment(bpy.context)).name == "Default"
+            bpy.ops.designblender.add_fabric(preset="Silk Satin")
+            silk = fabric_panels.active_fabric(bpy.context, state.garment(bpy.context)).id
+        with ui.context():
+            assert fabric_panels.active_fabric(bpy.context, ui.garment()).id == denim
+            bpy.context.scene.designblender_fabric.fabric_density = 0.5
+        with bpy.context.temp_override(window=other):
+            assert fabric_panels.active_fabric(bpy.context, state.garment(bpy.context)).id == silk
+            bpy.context.scene.designblender_fabric.fabric_density = 0.15
+        g = ui.garment()
+        assert math.isclose(fabrics.find_fabric(g, denim).density, 0.5, abs_tol=1e-6)
+        assert math.isclose(fabrics.find_fabric(g, silk).density, 0.15, abs_tol=1e-6)
+        with ui.context():
+            bpy.ops.designblender.delete_fabric()
+        with bpy.context.temp_override(window=other):
+            assert fabric_panels.active_fabric(bpy.context, state.garment(bpy.context)).id == silk
+    finally:
+        with bpy.context.temp_override(window=other):
+            bpy.ops.wm.window_close()
+    yield
+
+
+def test_fabric_committed_drag_does_not_cancel_a_later_edit(ui):
+    g = ui.create(LEFT, RIGHT)
+    pid = g.pieces[0].id
+    state.selection.add(pid)
+    sidebar = yield from _open_sidebar(ui)
+    top = sidebar.y + sidebar.height
+    pos = yield from _find_slider(ui, sidebar, lambda: ui.garment().piece(pid).particle_distance,
+                                  top - 260, sidebar.y + 40)
+    assert pos is not None, "Could not locate piece particle distance"
+    yield from _drag_slider(ui, *pos)
+    assert ui.garment().piece(pid).particle_distance is not None
+    # This is a new edit after mouse release, not Esc on the preceding drag.
+    # Choosing the old numeric value must leave an explicit override.
+    bpy.context.scene.designblender_fabric.piece_particle_distance = 10.0
+    assert ui.garment().piece(pid).particle_distance is not None
+    assert math.isclose(ui.garment().piece(pid).particle_distance, 0.01, abs_tol=1e-8)
