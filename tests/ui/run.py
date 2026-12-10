@@ -174,4 +174,4 @@ def step(tests=run_all()):
 bpy.context.preferences.view.show_splash = False
 bpy.context.preferences.view.smooth_view = 0
 designblender.register()
-bpy.app.timers.register(step, first_interval=1.0)
+bpy.app.timers.register(step, first_interval=1.0, persistent=True)

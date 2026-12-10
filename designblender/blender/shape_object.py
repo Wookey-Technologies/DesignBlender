@@ -92,11 +92,17 @@ def show(root, mesh, positions):
         obj.parent = root
         bpy.context.view_layer.update()
     else:
+        from . import fabric_look
+        if fabric_look.SLOTS in obj.data:
+            data[fabric_look.SLOTS] = list(obj.data[fabric_look.SLOTS])
         for material in obj.data.materials:
             data.materials.append(material)
         _replace_mesh(obj, data)
     move(obj, positions)
     data.validate()
+    from . import fabric_look, store
+    fabric_look.make_local(root)
+    fabric_look.refresh(root, store.load(root))
     return obj
 
 

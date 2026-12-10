@@ -13,7 +13,7 @@ from bpy.types import Operator, Panel, PropertyGroup, SpaceView3D, WorkSpaceTool
 from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from gpu_extras.batch import batch_for_shader
 
-from ..core import body_guides, meshing, placement
+from ..core import body_guides, document, meshing, placement
 from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
 from ..core.placement import guide_frame
@@ -370,7 +370,7 @@ def _edit_single_placement(context, mutate, field, value):
         _field_edit = _field_edit.continuing(key, stamp) if _field_edit else None
         if _field_edit is not None and _field_edit.restores(value):
             text, shape, record = _field_edit.snapshot
-            root[store.PROPERTY] = text
+            store.save(root, document.loads(text))
             obj = shape_object.find(root)
             if shape is None:
                 shape_object.clear(root)

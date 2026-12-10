@@ -37,7 +37,13 @@ def save(root, garment, undo_message=None):
     `undo_message` adds a named undo step. Leave it out in operators that use
     the UNDO option, because Blender adds their step when they finish.
     """
-    root[PROPERTY] = document.dumps(garment)
+    from . import fabric_look
+
+    text = document.dumps(garment)
+    if root[PROPERTY] != text:
+        fabric_look.make_local(root)
+        root[PROPERTY] = text
+    fabric_look.refresh(root, garment)
     if undo_message is not None:
         bpy.ops.ed.undo_push(message=undo_message)
 
