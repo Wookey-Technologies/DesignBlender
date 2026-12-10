@@ -151,11 +151,34 @@ def _extend(pixels, mask):
     return mask
 
 
+def _fill_gaps(atlas, covered):
+    """Spread nearby colors into the gaps, which distant views blend into piece edges."""
+    size = len(atlas) // 2
+    color = np.zeros((size, size, 3), np.float32)
+    weight = np.zeros((size, size), np.float32)
+    for dy in (0, 1):
+        for dx in (0, 1):
+            mask = covered[dy::2, dx::2]
+            color[mask] += atlas[dy::2, dx::2][mask]
+            weight += mask
+    found = weight > 0
+    if not found.any():
+        return
+    color[found] /= weight[found][:, None]
+    if not found.all():
+        _fill_gaps(color, found)
+    for dy in (0, 1):
+        for dx in (0, 1):
+            empty = ~covered[dy::2, dx::2]
+            atlas[dy::2, dx::2][empty] = color[empty]
+
+
 def bake(pieces, rest, triangle_piece, corner_uvs, looks, size):
     """Return an opaque sRGB uint8 atlas without allocating garment-sized float buffers."""
     if size not in SIZES:
         raise ValueError("Choose a texture size of 1024, 2048 or 4096.")
     atlas = np.zeros((size, size, 3), np.uint8)
+    covered = np.zeros((size, size), bool)
     for index, (piece, look) in enumerate(zip(pieces, looks)):
         own = triangle_piece == index
         uv = corner_uvs[own] * size
@@ -176,6 +199,8 @@ def bake(pieces, rest, triangle_piece, corner_uvs, looks, size):
             pixels[ys + row, xs] = np.rint(to_srgb(rgb) * 255).astype(np.uint8)
         filled = _extend(pixels, mask)
         atlas[low[1]:high[1], low[0]:high[0]][filled] = pixels[filled]
+        covered[low[1]:high[1], low[0]:high[0]] |= filled
+    _fill_gaps(atlas, covered)
     return atlas
 
 

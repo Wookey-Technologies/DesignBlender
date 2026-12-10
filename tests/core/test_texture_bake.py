@@ -62,7 +62,7 @@ class TextureBakeTest(unittest.TestCase):
         look.graphics = [(graphic, self.image((1, 0, 0, 1), True))]
         np.testing.assert_allclose(bake.colors(look, SimpleNamespace(grain=angle), point, 0.001)[0], (1, 0, 0))
 
-    def test_cutout_stays_empty_and_margin_copies_cloth_color(self):
+    def test_holes_and_gaps_continue_the_nearest_fabric(self):
         def rectangle(x0, y0, x1, y1):
             return [[[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]]]
 
@@ -70,9 +70,23 @@ class TextureBakeTest(unittest.TestCase):
                       + rectangle(0.1, 0.2, 0.2, 0.3) + rectangle(0.3, 0.2, 0.4, 0.3))
         look = bake.Look((0.5, 0, 0))
         atlas = bake.bake([SimpleNamespace(grain=0)], uv, np.zeros(len(uv), int), uv, [look], 1024)
-        np.testing.assert_array_equal(atlas[250, 250], (0, 0, 0))
-        self.assertGreater(atlas[206, 250, 0], 0)  # color extends into the hole at its edge
-        self.assertEqual(atlas[215, 250, 0], 0)
+        cloth = atlas[150, 150]
+        self.assertGreater(cloth[0], 0)
+        np.testing.assert_array_equal(atlas, np.broadcast_to(cloth, atlas.shape))
+
+    def test_gaps_do_not_darken_edges_in_distant_views(self):
+        def square(x):
+            return [[[x, 0.1], [x + 0.2, 0.1], [x + 0.2, 0.9]], [[x, 0.1], [x + 0.2, 0.9], [x, 0.9]]]
+
+        uv = np.array(square(0.1) + square(0.6))
+        pieces = [SimpleNamespace(grain=0)] * 2
+        red, blue = bake.Look((1, 0, 0)), bake.Look((0, 0, 1))
+        atlas = bake.bake(pieces, uv, np.array([0, 0, 1, 1]), uv, [red, blue], 1024).astype(float)
+        # Wherever the viewer averages 16 pixels, only the two fabrics may mix.
+        small = atlas.reshape(64, 16, 64, 16, 3).mean(axis=(1, 3))
+        self.assertGreater(small.sum(axis=2).min(), 253)
+        np.testing.assert_array_equal(atlas[500, 90], (255, 0, 0))
+        np.testing.assert_array_equal(atlas[500, 950], (0, 0, 255))
 
     def test_triangle_centers_holes_edge_extension_and_png_orientation(self):
         uv = np.array([[[0.1, 0.1], [0.4, 0.1], [0.1, 0.4]]])
@@ -81,8 +95,7 @@ class TextureBakeTest(unittest.TestCase):
         expected = np.rint(bake.to_srgb(np.array([0.25, 0.5, 0.75])) * 255)
         np.testing.assert_array_equal(atlas[150, 150], expected)
         np.testing.assert_array_equal(atlas[100, 150], expected)  # margin, below the edge
-        np.testing.assert_array_equal(atlas[90, 150], (0, 0, 0))
-        np.testing.assert_array_equal(atlas[350, 350], (0, 0, 0))  # outside the triangle
+        np.testing.assert_array_equal(atlas[350, 350], expected)  # gaps continue the fabric
         self.assertAlmostEqual(bake.pixels_per_cm(uv * 2, uv, 1024), 5.12)
         encoded = bake.png(atlas)
         self.assertEqual(struct.unpack_from('>2I', encoded, 16), (1024, 1024))
