@@ -18,6 +18,7 @@ from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
 from ..core.placement import guide_frame
 from . import body, shape_object, state, store
+from .field_edit import FieldEdit, normalized
 from .pattern_tool import MouseTool
 
 _GUIDE_SEGMENTS = 32
@@ -365,11 +366,10 @@ def _edit_single_placement(context, mutate, field, value):
     try:
         stamp = _field_stamp(root)
         key = (root.session_uid, piece.id, field)
-        value = value if isinstance(value, str) else float(np.float32(value))
-        if _field_edit is not None and (_field_edit[0] != key or _field_edit[-1] != stamp):
-            _forget_field_edit()
-        if _field_edit is not None and value == _field_edit[1]:
-            _, _, text, shape, _ = _field_edit
+        value = normalized(value)
+        _field_edit = _field_edit.continuing(key, stamp) if _field_edit else None
+        if _field_edit is not None and _field_edit.restores(value):
+            text, shape = _field_edit.snapshot
             root[store.PROPERTY] = text
             obj = shape_object.find(root)
             if shape is None:
@@ -383,12 +383,13 @@ def _edit_single_placement(context, mutate, field, value):
             state.redraw(context)
             return
         current = _get_distance(None) if field == "distance" else getattr(piece.placement, field)
-        current = (current or "NONE") if field == "guide" else float(np.float32(current))
+        current = (current or "NONE") if field == "guide" else normalized(current)
         if value == current:
             return
         if _field_edit is None:
             obj = shape_object.find(root)
-            _field_edit = (key, current, root[store.PROPERTY], shape_object.read(obj) if obj else None, stamp)
+            _field_edit = FieldEdit(key, current,
+                                    (root[store.PROPERTY], shape_object.read(obj) if obj else None), stamp)
         mutate(garment, piece)
         affected = [piece.id]
         plane_origin, plane_normal = mirror_plane(context.scene.designblender.body)
@@ -396,7 +397,7 @@ def _edit_single_placement(context, mutate, field, value):
         if partner_id is not None:
             affected.append(partner_id)
         _sync_and_save(context, root, garment, reset=affected)
-        _field_edit = (*_field_edit[:-1], _field_stamp(root))
+        _field_edit = _field_edit.advanced(_field_stamp(root))
     except (placement.PlacementError, meshing.MeshError, body.BodyError) as error:
         _forget_field_edit()
         _report_error(str(error))

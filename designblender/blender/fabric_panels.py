@@ -1,0 +1,456 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Piece and Fabric panels in the Pattern Editor sidebar."""
+
+import bpy
+from bpy.app.handlers import persistent
+from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty, StringProperty
+from bpy.types import Menu, Operator, Panel, PropertyGroup
+
+from ..core import editing, fabrics
+from . import pattern_editor, state, store
+from .field_edit import FieldEdit, normalized
+
+_STATE_ITEMS = (("active", "Active", "Simulated cloth"),
+                ("frozen", "Frozen", "Held fixed during simulation"),
+                ("off", "Off", "Excluded from meshing and simulation"))
+_active_fabrics = {}  # (window pointer, root.session_uid) -> fabric ID; view state only
+_piece_fabric_items_cache = {}  # Keep dynamic enum strings alive for Blender.
+_field_edit = None
+
+
+def _selected_pieces(garment):
+    return [p for p in garment.pieces if p.id in state.selection] if garment else []
+
+
+def _view_key(context):
+    return context.window.as_pointer(), state.root(context).session_uid
+
+
+def active_fabric(context, garment):
+    """The fabric chosen in this window and garment, or the default if deleted."""
+    chosen = _active_fabrics.get(_view_key(context))
+    return next((f for f in garment.fabrics if f.id == chosen),
+                fabrics.find_fabric(garment, garment.default_fabric))
+
+
+def _set_active_fabric(context, fabric_id):
+    _active_fabrics[_view_key(context)] = fabric_id
+
+
+@persistent
+def _forget_field_edit(*_):
+    global _field_edit
+    _field_edit = None
+
+
+@persistent
+def _forget_file_state(*_):
+    _forget_field_edit()
+    _active_fabrics.clear()
+    _piece_fabric_items_cache.clear()
+
+
+def _edit_field(context, key, current, value, read, mutate, reversible=True):
+    """Save edits without rounding untouched fields; Esc restores the exact JSON."""
+    global _field_edit
+    root = state.root(context)
+    stamp = (root.session_uid, root[store.PROPERTY])
+    key = (context.window.as_pointer(), root.session_uid, *key)
+    _field_edit = _field_edit.continuing(key, stamp) if _field_edit and reversible else None
+    if _field_edit and _field_edit.restores(value):
+        root[store.PROPERTY] = _field_edit.snapshot
+        _forget_field_edit()
+    else:
+        garment = store.load(root)
+        if all(normalized(v) == normalized(value) for v in read(garment)):
+            return
+        original = _field_edit or FieldEdit(key, normalized(current), root[store.PROPERTY], stamp)
+        try:
+            mutate(garment)
+        except editing.EditError as error:
+            bpy.ops.designblender._fabric_report("EXEC_DEFAULT", message=str(error))
+            return
+        store.save(root, garment)
+        if reversible and _field_edit is None and context.region and context.region.type == "UI":
+            bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT")
+        _field_edit = original.advanced((root.session_uid, root[store.PROPERTY])) if reversible else None
+    state.garment(context)
+    state.redraw(context)
+
+
+def _piece_fabric_items(self, context):
+    garment = state.garment(context) if context else None
+    if garment is None:
+        return [("DEFAULT", "Default", "", 0)]
+    default = fabrics.find_fabric(garment, garment.default_fabric)
+    key = default.name, tuple((f.id, f.name) for f in garment.fabrics)
+    if key not in _piece_fabric_items_cache:
+        _piece_fabric_items_cache[key] = [
+            ("DEFAULT", f"Default ({default.name})", "Use the garment's default fabric", 0),
+            *((fid, name, "", i) for i, (fid, name) in enumerate(key[1], 1)),
+        ]
+    return _piece_fabric_items_cache[key]
+
+
+def _property(scope, field, kind, *, scale=1.0, **options):
+    """One callback pair for garment, selected pieces or the chosen fabric."""
+    enum = options.get("items")
+
+    def targets(g):
+        if scope == "garment":
+            return [g]
+        if scope == "fabric":
+            return [active_fabric(bpy.context, g)]
+        pieces = _selected_pieces(g)
+        return [] if field == "name" and len(pieces) != 1 else pieces
+
+    def display(obj, g):
+        value = getattr(obj, field)
+        if field == "particle_distance":
+            value = g.particle_distance if value is None else value
+        if enum:
+            return value or "DEFAULT"
+        return value * scale if kind == FloatProperty else value
+
+    def items():
+        return enum(None, bpy.context) if callable(enum) else enum
+
+    def getter(self):
+        g = state.garment(bpy.context)
+        objects = targets(g) if g else []
+        value = display(objects[0], g) if objects else options.get("default", 0)
+        if enum:
+            return next((i for i, item in enumerate(items()) if item[0] == value), 0)
+        return value
+
+    def setter(self, value):
+        context = bpy.context
+        g = state.garment(context)
+        objects = targets(g) if g else []
+        if not objects:
+            return
+        if enum:
+            value = items()[value][0]
+        elif kind == FloatVectorProperty:
+            value = tuple(value)
+        stored = value
+        if enum and value == "DEFAULT":
+            stored = None
+        elif kind == FloatProperty:
+            stored = float(value) / scale
+        ids = tuple(obj.id for obj in objects) if scope != "garment" else ()
+
+        def mutate(doc):
+            if scope == "garment":
+                fabrics.set_garment_particle_distance(doc, stored)
+            elif scope == "fabric":
+                fabrics.set_fabric(doc, ids[0], **{field: stored})
+            else:
+                fabrics.set_piece(doc, ids, **{field: stored})
+        _edit_field(context, (scope, ids, field), display(objects[0], g), value,
+                    lambda doc: [display(obj, doc) for obj in targets(doc)], mutate,
+                    reversible=kind in (FloatProperty, FloatVectorProperty))
+
+    return kind(get=getter, set=setter, **options)
+
+
+class FabricSettings(PropertyGroup):
+    pass
+
+
+# Field metadata is shared by registration and the Fabric panel's drawing order.
+_FABRIC_FLOATS = (  # field, label, scale, minimum, soft minimum/maximum, step, precision
+    ("density", "Density (kg/m²)", 1, 1e-4, 0.02, 1.5, 1, 3),
+    ("stretch_warp", "Warp Stretch (N/m)", 1, 1e-2, 100, 10000, 5000, 0),
+    ("stretch_weft", "Weft Stretch (N/m)", 1, 1e-2, 100, 10000, 5000, 0),
+    ("shear", "Shear (N/m)", 1, 1e-3, 1, 2500, 100, 1),
+    ("bend_warp", "Warp Bend (µN·m)", 1e6, 0, 0, 200, 50, 1),
+    ("bend_weft", "Weft Bend (µN·m)", 1e6, 0, 0, 200, 50, 1),
+    ("friction", "Friction", 1, 0, 0, 1, 1, 2),
+    ("thickness", "Thickness (mm)", 1e3, 1e-3, 0.1, 3, 5, 2),
+)
+_properties = {}
+for scope in ("garment", "piece"):
+    _properties[f"{scope}_particle_distance"] = _property(
+        scope, "particle_distance", FloatProperty, name="Particle Distance (mm)",
+        description="Mesh spacing in millimeters", scale=1e3, default=10.0,
+        min=0.1, soft_min=2, soft_max=50, step=10, precision=2)
+for scope in ("piece", "fabric"):
+    _properties[f"{scope}_name"] = _property(scope, "name", StringProperty, name="Name", default="")
+_properties.update(
+    piece_fabric=_property("piece", "fabric", EnumProperty, name="Fabric", items=_piece_fabric_items),
+    piece_grain=_property("piece", "grain", FloatProperty, name="Grain", subtype="ANGLE",
+                          unit="ROTATION", step=100, precision=1),
+    piece_state=_property("piece", "state", EnumProperty, name="State", items=_STATE_ITEMS),
+    fabric_color=_property("fabric", "color", FloatVectorProperty, name="Color", subtype="COLOR",
+                           size=3, min=0, max=1, default=(0.8, 0.8, 0.8)),
+)
+for field, label, scale, minimum, low, high, step, precision in _FABRIC_FLOATS:
+    _properties[f"fabric_{field}"] = _property(
+        "fabric", field, FloatProperty, name=label, scale=scale, min=minimum,
+        soft_min=low, soft_max=high, step=step, precision=precision)
+FabricSettings.__annotations__ = _properties
+
+
+class DESIGNBLENDER_OT_watch_fabric_field(Operator):
+    """End the snapshot after the UI has processed a field's final setter."""
+    bl_idname = "designblender._watch_fabric_field"
+    bl_label = "Watch Fabric Field"
+    bl_options = {"INTERNAL"}
+
+    def invoke(self, context, event):
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type in {"LEFTMOUSE", "RIGHTMOUSE", "RET", "NUMPAD_ENTER", "ESC", "TAB"}:
+            # Defer until Blender has committed the value or restored it on Esc.
+            bpy.app.timers.register(_forget_field_edit)
+            return {"FINISHED", "PASS_THROUGH"}
+        return {"PASS_THROUGH"}
+
+
+class DESIGNBLENDER_OT_fabric_report(Operator):
+    bl_idname = "designblender._fabric_report"
+    bl_label = "Fabric Report"
+    bl_options = {"INTERNAL"}
+
+    message: StringProperty()
+
+    def execute(self, context):
+        self.report({"WARNING"}, self.message)
+        return {"CANCELLED"}
+
+
+class DESIGNBLENDER_OT_select_fabric(Operator):
+    bl_idname = "designblender.select_fabric"
+    bl_label = "Select Fabric"
+    bl_description = "Show and edit this fabric"
+    bl_options = {"INTERNAL"}
+
+    fabric_id: StringProperty()
+
+    @classmethod
+    def poll(cls, context):
+        return state.garment(context) is not None
+
+    def execute(self, context):
+        _set_active_fabric(context, self.fabric_id)
+        _forget_field_edit()
+        state.redraw(context)
+        return {"CANCELLED"}
+
+
+class _GarmentCommand:
+    nondefault = False
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        garment = state.garment(context)
+        if garment is None:
+            return False
+        if cls.nondefault and active_fabric(context, garment).id == garment.default_fabric:
+            cls.poll_message_set("Choose a fabric other than the default")
+            return False
+        return True
+
+    def execute(self, context):
+        root = state.root(context)
+        garment = store.load(root)
+        try:
+            self.change(context, garment)
+        except editing.EditError as error:
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        _forget_field_edit()
+        store.save(root, garment)
+        state.garment(context)
+        state.redraw(context)
+        return {"FINISHED"}
+
+
+def _fabric_operator(action, label, tooltip, *, preset=False, select=False, nondefault=False):
+    """Adapt a core fabric operation to Blender's save/undo command."""
+    def change(self, context, garment):
+        args = [garment]
+        if action != "add_fabric":
+            args.append(active_fabric(context, garment).id)
+        if preset:
+            args.append(self.preset)
+        result = getattr(fabrics, action)(*args)
+        if select:
+            _set_active_fabric(context, result.id if result else garment.default_fabric)
+
+    operator = {"apply_preset": "apply_fabric_preset", "set_default_fabric": "make_default_fabric"}.get(action, action)
+    return type(f"DESIGNBLENDER_OT_{operator}", (_GarmentCommand, Operator), {
+        "__module__": __name__, "bl_idname": f"designblender.{operator}", "bl_label": label,
+        "bl_description": tooltip, "change": change, "nondefault": nondefault,
+        "__annotations__": {"preset": StringProperty(default="Cotton Poplin")} if preset else {},
+    })
+
+
+_FABRIC_OPERATORS = (
+    _fabric_operator("add_fabric", "Add Fabric", "Add a new fabric from a preset", preset=True, select=True),
+    _fabric_operator("duplicate_fabric", "Duplicate Fabric", "Copy the chosen fabric", select=True),
+    _fabric_operator("apply_preset", "Apply Fabric Preset",
+                     "Replace the chosen fabric's values and color with a preset's", preset=True),
+    _fabric_operator("delete_fabric", "Delete Fabric",
+                     "Delete the chosen fabric. Pieces using it return to the default fabric",
+                     select=True, nondefault=True),
+    _fabric_operator("set_default_fabric", "Make Default Fabric",
+                     "Use the chosen fabric for every piece without its own", nondefault=True),
+)
+
+
+class DESIGNBLENDER_OT_reset_piece_particle_distance(_GarmentCommand, Operator):
+    bl_idname = "designblender.reset_piece_particle_distance"
+    bl_label = "Use Garment Default"
+    bl_description = "Return the selected pieces to the garment's particle distance"
+
+    @classmethod
+    def poll(cls, context):
+        pieces = _selected_pieces(state.garment(context))
+        return any(p.particle_distance is not None for p in pieces)
+
+    def change(self, context, garment):
+        ids = [p.id for p in _selected_pieces(garment)]
+        if not ids:
+            raise editing.EditError("Select a piece first")
+        fabrics.set_piece(garment, ids, particle_distance=None)
+
+
+class _PresetMenu:
+    def draw(self, context):
+        for name in fabrics.PRESETS:
+            self.layout.operator(self.command, text=name).preset = name
+
+
+class DESIGNBLENDER_MT_add_fabric_preset(_PresetMenu, Menu):
+    bl_idname = "DESIGNBLENDER_MT_add_fabric_preset"
+    bl_label = "Add Fabric from Preset"
+    command = "designblender.add_fabric"
+
+
+class DESIGNBLENDER_MT_apply_fabric_preset(_PresetMenu, Menu):
+    bl_idname = "DESIGNBLENDER_MT_apply_fabric_preset"
+    bl_label = "Apply Preset"
+    command = "designblender.apply_fabric_preset"
+
+
+class DESIGNBLENDER_PT_piece(Panel):
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "Pattern"
+    bl_label = "Piece"
+
+    @classmethod
+    def poll(cls, context):
+        garment = state.garment(context) if pattern_editor.is_pattern_editor(context) else None
+        return garment is not None and bool(_selected_pieces(garment))
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.designblender_fabric
+        garment = state.garment(context)
+        pieces = _selected_pieces(garment)
+
+        if len(pieces) == 1:
+            layout.prop(settings, "piece_name", text="Name")
+        else:
+            layout.label(text=f"{len(pieces)} pieces selected")
+
+        layout.prop(settings, "piece_fabric", text="Fabric")
+        layout.prop(settings, "piece_grain", text="Grain")
+
+        row = layout.row(align=True)
+        row.prop(settings, "piece_particle_distance", text="Particle Distance (mm)")
+        sub = row.row(align=True)
+        sub.enabled = any(p.particle_distance is not None for p in pieces)
+        sub.operator(DESIGNBLENDER_OT_reset_piece_particle_distance.bl_idname, text="", icon="LOOP_BACK")
+        default_text = f"{garment.particle_distance * 1000:g} mm"
+        inherited = all(p.particle_distance is None for p in pieces)
+        layout.label(text=f"Using default ({default_text})" if inherited else f"Default: {default_text}")
+
+        layout.row(align=True).prop(settings, "piece_state", expand=True)
+
+
+class DESIGNBLENDER_PT_fabric(Panel):
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "Pattern"
+    bl_label = "Fabric"
+
+    @classmethod
+    def poll(cls, context):
+        return pattern_editor.is_pattern_editor(context) and state.garment(context) is not None
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.designblender_fabric
+        garment = state.garment(context)
+
+        dominant, mixed = fabrics.simulated_fabric(garment)
+        if mixed:
+            col = layout.box().column(align=True)
+            col.label(text=f"Simulated as {dominant.name}", icon="ERROR")
+            col.label(text="Mixed fabrics are not supported yet")
+
+        active = active_fabric(context, garment)
+        col = layout.box().column(align=True)
+        for fab in garment.fabrics:
+            is_default = fab.id == garment.default_fabric
+            label = f"{fab.name} (Default)" if is_default and fab.name.lower() != "default" else fab.name
+            col.operator("designblender.select_fabric", text=label,
+                         icon="SOLO_ON" if is_default else "BLANK1",
+                         depress=fab.id == active.id).fabric_id = fab.id
+
+        row = layout.row(align=True)
+        row.menu(DESIGNBLENDER_MT_add_fabric_preset.bl_idname, text="Add Preset", icon="ADD")
+        row.operator("designblender.duplicate_fabric", text="", icon="DUPLICATE")
+        row.operator("designblender.delete_fabric", text="", icon="TRASH")
+
+        row = layout.row(align=True)
+        row.menu(DESIGNBLENDER_MT_apply_fabric_preset.bl_idname, text="Apply Preset", icon="PRESET")
+        row.operator("designblender.make_default_fabric", text="Make Default", icon="SOLO_ON")
+
+        layout.prop(settings, "fabric_name", text="Name")
+        layout.prop(settings, "fabric_color", text="Color")
+
+        col = layout.column(align=True)
+        for field, *_ in _FABRIC_FLOATS:
+            col.prop(settings, f"fabric_{field}")
+
+
+_CLASSES = (
+    FabricSettings,
+    DESIGNBLENDER_OT_watch_fabric_field,
+    DESIGNBLENDER_OT_fabric_report,
+    DESIGNBLENDER_OT_select_fabric,
+    *_FABRIC_OPERATORS,
+    DESIGNBLENDER_OT_reset_piece_particle_distance,
+    DESIGNBLENDER_MT_add_fabric_preset,
+    DESIGNBLENDER_MT_apply_fabric_preset,
+    DESIGNBLENDER_PT_piece,
+    DESIGNBLENDER_PT_fabric,
+)
+_HANDLERS = (bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
+
+
+def register():
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.designblender_fabric = PointerProperty(type=FabricSettings)
+    bpy.app.handlers.load_pre.append(_forget_file_state)
+    for handlers in _HANDLERS:
+        handlers.append(_forget_field_edit)
+
+
+def unregister():
+    _forget_file_state()
+    bpy.app.handlers.load_pre.remove(_forget_file_state)
+    for handlers in _HANDLERS:
+        handlers.remove(_forget_field_edit)
+    del bpy.types.Scene.designblender_fabric
+    for cls in reversed(_CLASSES):
+        bpy.utils.unregister_class(cls)
