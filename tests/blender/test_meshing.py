@@ -194,6 +194,17 @@ class MeshingTest(unittest.TestCase):
                 mesh = self.build(pattern("curves", distance))
                 self.assertGreater(smallest_angle(mesh), 20)
 
+    def test_straight_armhole_has_no_sliver_faces(self):  # issue #45
+        corners = [(-0.26, 0), (0.26, 0), (0.26, 0.38), (0.13, 0.6), (-0.13, 0.6), (-0.26, 0.38)]
+        g = new_garment("Tank top")
+        piece = add_rectangle(g, "Front", 0.52, 0.6)
+        piece.points = {f"p{i}": c for i, c in enumerate(corners)}
+        piece.outline = [Edge(f"e{i}", f"p{i}", f"p{(i + 1) % 6}") for i in range(6)]
+        for distance in (0.03, 0.02, 0.01):
+            with self.subTest(distance=distance):
+                g.particle_distance = distance
+                self.assertGreater(smallest_angle(self.build(g)), 20)
+
     def test_shoulder_seam_keeps_its_samples(self):
         g = pattern("curves", 0.01)
         shoulder = g.pieces[0].outline[3]
