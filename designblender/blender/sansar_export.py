@@ -14,9 +14,9 @@ from bpy_extras.io_utils import ExportHelper
 import numpy as np
 
 from ..core import document, meshing, placement
-from ..export import sansar, sansar_glb
+from ..export import sansar, sansar_glb, texture_bake
 from ..export.sansar import ExportError
-from . import drape_record, shape_object, state, store
+from . import drape_record, sansar_textures, shape_object, state, store
 
 
 def read_body_record(root):
@@ -189,7 +189,8 @@ def _write_atomic(filepath, data):
         raise
 
 
-def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.DEFAULT_FABRIC):
+def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.DEFAULT_FABRIC,
+           texture_size=2048, report=None):
     """Export the garment under `root` to `filepath` as a verified Sansar GLB.
 
     Returns a list of user-facing warnings. Raises ExportError on any failure.
@@ -232,13 +233,26 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
     except (document.DocumentError, meshing.MeshError, placement.PlacementError) as error:
         raise ExportError(str(error)) from error
 
-    welded = sansar.prepare(garment, mesh, positions, facing=facing, fabric=fabric)
-    warnings = list(welded.warnings)
+    looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces)
+    welded = sansar.prepare(garment, mesh, positions, facing=facing, fabric=fabric, material_sections=textured)
+    warnings = list(welded.warnings) + warnings
     if left_out:
         names = ", ".join(p.name for p in left_out)
         warnings.append(f"Left out pieces with no 3D shape: {names}.")
 
+    atlas = None
+    if textured:
+        pieces = [garment.piece(pid) for pid in mesh.pieces]
+        rest = mesh.rest[mesh.triangles]
+        try:
+            atlas = texture_bake.bake(pieces, rest, mesh.triangle_piece, welded.corner_uvs, looks, int(texture_size))
+        except ValueError as error:
+            raise ExportError(str(error)) from error
     gltf, binary = _export_render_glb(context, welded)
+    if atlas is not None:
+        roughness = [looks[int(mesh.triangle_piece[np.flatnonzero(welded.triangle_material == i)[0]])].roughness
+                     for i in range(len(welded.materials))]
+        gltf, binary = texture_bake.embed(gltf, binary, atlas, roughness)
     data = sansar.finish_glb(
         welded,
         gltf,
@@ -248,6 +262,9 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
         blender_version=bpy.app.version_string,
     )
     _write_atomic(filepath, data)
+    if atlas is not None and report is not None:
+        detail = texture_bake.pixels_per_cm(rest, welded.corner_uvs, int(texture_size))
+        report(f"Texture: {texture_size} × {texture_size} pixels, {detail:.1f} pixels per centimeter.")
     return warnings
 
 
@@ -260,6 +277,12 @@ class SansarExportSettings(PropertyGroup):
         description="Direction the front of the garment faces in Blender",
         items=sansar.FACINGS,
         default=sansar.DEFAULT_FACING,
+    )
+    texture_size: EnumProperty(
+        name="Texture Size",
+        description="Detail for fabric images and graphics",
+        items=sansar_textures.SIZE_ITEMS,
+        default="2048",
     )
     fabric: EnumProperty(
         name="Fabric",
@@ -283,6 +306,12 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         items=sansar.FACINGS,
         default=sansar.DEFAULT_FACING,
     )
+    texture_size: EnumProperty(
+        name="Texture Size",
+        description="Detail for fabric images and graphics",
+        items=sansar_textures.SIZE_ITEMS,
+        default="2048",
+    )
     fabric: EnumProperty(
         name="Fabric",
         description="Sansar cloth solver fabric preset",
@@ -298,6 +327,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         settings = context.scene.designblender_sansar
         self.facing = settings.facing
         self.fabric = settings.fabric
+        self.texture_size = settings.texture_size
         garment = state.garment(context)
         if garment is not None and garment.name:
             self.filepath = bpy.path.clean_name(garment.name) + self.filename_ext
@@ -309,13 +339,17 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         layout.use_property_decorate = False
         layout.prop(self, "facing")
         layout.prop(self, "fabric")
+        if sansar_textures.matters(state.root(context), state.garment(context)):
+            layout.prop(self, "texture_size")
 
     def execute(self, context):
         settings = context.scene.designblender_sansar
         settings.facing = self.facing
         settings.fabric = self.fabric
+        settings.texture_size = self.texture_size
         try:
-            warnings = export(context, state.root(context), self.filepath, self.facing, self.fabric)
+            warnings = export(context, state.root(context), self.filepath, self.facing, self.fabric,
+                              int(self.texture_size), lambda message: self.report({"INFO"}, message))
         except ExportError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -337,6 +371,8 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
         settings = context.scene.designblender_sansar
         layout.prop(settings, "facing")
         layout.prop(settings, "fabric")
+        if sansar_textures.matters(state.root(context), state.garment(context)):
+            layout.prop(settings, "texture_size")
         layout.operator(DESIGNBLENDER_OT_export_sansar.bl_idname, text="Sansar Garment (.glb)", icon="EXPORT")
 
 

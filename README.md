@@ -28,6 +28,13 @@ packs pattern coordinates into non-overlapping corner rest and UVs, selects a
 Sansar fabric preset, rotates `-Y`-facing garments 180 degrees around Z to face
 Sansar's `+Y` forward axis, and verifies the resulting GLB before writing it.
 
+Fabric prints, tint and placed graphics are baked into one opaque image shared
+by the garment's fabric sections. Each section keeps its fabric roughness.
+Choose **Texture Size** (1024, 2048 by default, or 4096) when the garment has
+images; export reports pixels per centimeter. Missing images and custom
+materials fall back to the fabric color with a message. In v1 the texture
+shows on both faces, so graphics also appear inside the garment.
+
 ## Development
 
 Requires Blender 5.3 or newer. Run every test with:
