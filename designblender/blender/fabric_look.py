@@ -81,8 +81,10 @@ def make_local(root):
     copies = {fid: mat.copy() for fid, mat in old.items()}
     root[MATERIALS] = copies
     root[_OWNER] = root
-    obj = shape_object.find(root)
-    if obj is not None:
+    from . import finished_mesh
+    for obj in (shape_object.find(root), finished_mesh.find(root)):
+        if obj is None:
+            continue
         if obj.data.users > 1:
             obj.data = obj.data.copy()
         for index, fid in enumerate(obj.data.get(SLOTS, ())):
