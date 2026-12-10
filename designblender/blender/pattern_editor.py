@@ -202,10 +202,16 @@ def _batches(drawing):
 
 
 def _draw():
-    global _cache
     context = bpy.context
     if not is_pattern_editor(context):
         return
+    _draw_garment(context)
+    if state.overlay is not None:
+        _draw_batches(context, _batches(state.overlay))
+
+
+def _draw_garment(context):
+    global _cache
     garment = state.garment(context)
     if garment is None:
         _cache = None
@@ -215,10 +221,14 @@ def _draw():
         drawing = build(garment, state.selection, state.hover)
         _cache = key, _batches(drawing), drawing.labels
 
+    _draw_batches(context, _cache[1])
+
+
+def _draw_batches(context, batches):
     scale = context.preferences.system.ui_scale
     viewport = gpu.state.viewport_get()[2:]
     gpu.state.blend_set("ALPHA")
-    for shader, batch, color, width, size in _cache[1]:
+    for shader, batch, color, width, size in batches:
         shader.bind()
         shader.uniform_float("color", color)
         if width is not None:
@@ -232,11 +242,14 @@ def _draw():
 
 def _draw_labels():
     context = bpy.context
-    if not is_pattern_editor(context) or _cache is None:
+    if not is_pattern_editor(context):
         return
+    labels = list(_cache[2]) if _cache is not None else []
+    if state.overlay is not None:
+        labels += state.overlay.labels
     blf.size(0, 12 * context.preferences.system.ui_scale)
     blf.color(0, 1.0, 1.0, 1.0, 0.9)
-    for where, text in _cache[2]:
+    for where, text in labels:
         x, y = to_region(context.region, where)
         blf.position(0, x - blf.dimensions(0, text)[0] / 2.0, y, 0)
         blf.draw(0, text)
@@ -312,6 +325,7 @@ class DESIGNBLENDER_PT_garment(Panel):
         if garment is not None:
             layout.label(text=f"{len(garment.pieces)} pieces, {len(garment.seams)} seams")
             layout.operator(DESIGNBLENDER_OT_frame_pattern.bl_idname, icon="VIEWZOOM")
+        layout.prop(context.scene.designblender, "unit")
 
 
 _CLASSES = (

@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Test the interactive tools with simulated input. Opens a Blender window.
+#
+# DESIGNBLENDER_UI_TEST=name  run only tests whose name contains this
+# DESIGNBLENDER_SHOTS=folder  save the pictures that tests take
+set -u
+cd "$(dirname "$0")/.."
+BLENDER="${BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}"
+LOG="$(mktemp)"
+trap 'rm -f "$LOG"' EXIT
+"$BLENDER" --factory-startup --enable-event-simulate --no-window-focus -p 50 50 1400 900 \
+  --python tests/ui/run.py 2>&1 | tee "$LOG"
+grep -q "^UI TESTS PASSED" "$LOG"

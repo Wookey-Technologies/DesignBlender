@@ -6,7 +6,7 @@ memory and is not part of undo.
 """
 
 import bpy
-from bpy.props import PointerProperty
+from bpy.props import EnumProperty, PointerProperty
 from bpy.types import Object, PropertyGroup
 
 from ..core.document import piece_edges
@@ -14,6 +14,7 @@ from . import store
 
 selection: set[str] = set()  # IDs of pieces, points, edges, lines, notches and seams
 hover = None  # picking.Hit under the pointer, or None
+overlay = None  # pattern_editor.Drawing that a running tool shows on top
 
 _preview = None  # garment shown while a tool is dragging
 _loaded = None  # (JSON text, garment) last read from a root object
@@ -63,6 +64,29 @@ def set_preview(value):
     _revision += 1
 
 
+def set_overlay(drawing):
+    global overlay
+    overlay = drawing
+
+
+def format_length(context, meters):
+    """A length in the chosen unit, such as "12.5 cm"."""
+    name, size, digits = _UNITS[context.scene.designblender.unit]
+    return f"{meters / size:.{digits}f} {name}"
+
+
+def parse_length(context, text):
+    """Meters from typed text, or None. A bare number is in the chosen unit."""
+    if not text.strip():
+        return None
+    name, _, _ = _UNITS[context.scene.designblender.unit]
+    system = "IMPERIAL" if name == "in" else "METRIC"
+    try:
+        return bpy.utils.units.to_value(system, "LENGTH", text, str_ref_unit=name)
+    except ValueError:
+        return None
+
+
 def _ids(garment):
     result = {seam.id for seam in garment.seams}
     for piece in garment.pieces:
@@ -70,6 +94,13 @@ def _ids(garment):
         result |= {edge.id for edge in piece_edges(piece)}
         result |= {line.id for line in piece.lines} | {notch.id for notch in piece.notches}
     return result
+
+
+_UNITS = {  # name, meters, decimals
+    "MM": ("mm", 0.001, 0),
+    "CM": ("cm", 0.01, 1),
+    "IN": ("in", 0.0254, 2),
+}
 
 
 def redraw(context):
@@ -87,6 +118,12 @@ class SceneSettings(PropertyGroup):
         type=Object,
         poll=lambda self, obj: store.is_root(obj),
     )
+    unit: EnumProperty(
+        name="Unit",
+        description="Unit for lengths on the pattern",
+        items=(("MM", "Millimeters", ""), ("CM", "Centimeters", ""), ("IN", "Inches", "")),
+        default="CM",
+    )
 
 
 def register():
@@ -97,6 +134,7 @@ def register():
 def unregister():
     global _loaded
     set_preview(None)
+    set_overlay(None)
     _loaded = None
     selection.clear()
     del bpy.types.Scene.designblender

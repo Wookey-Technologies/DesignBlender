@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Runs tests/ui in a real Blender window. Started by scripts/test_ui.sh.
+
+A UI test is a generator function named test_*, taking a UI. It sends mouse
+and key events and yields whenever Blender should process them.
+"""
+import importlib
+import os
+import sys
+import traceback
+
+import bpy
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path[:0] = [ROOT, os.path.join(ROOT, "tests"), os.path.join(ROOT, "tests", "ui")]
+
+import designblender
+from designblender.blender import pattern_editor, state
+
+_KEYS = {**dict(zip("0123456789", "ZERO ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE".split())),
+         ".": "PERIOD", ",": "COMMA", " ": "SPACE", "+": "PLUS", "-": "MINUS"}
+
+
+class UI:
+    """Drives the Pattern Editor. Positions are table meters."""
+
+    def __init__(self, window, area):
+        self.window, self.area = window, area
+        self.region = next(r for r in area.regions if r.type == "WINDOW")
+        self.at = (0, 0)
+
+    def context(self):
+        return bpy.context.temp_override(window=self.window, area=self.area, region=self.region)
+
+    def garment(self):
+        return state.garment(bpy.context)
+
+    def tool(self, name):
+        with self.context():
+            bpy.ops.wm.tool_set_by_id(name=f"designblender.{name}_tool")
+
+    def send(self, kind, value, **options):
+        self.window.event_simulate(kind, value, x=self.at[0], y=self.at[1], **options)
+
+    def move(self, position, **modifiers):
+        x, y = pattern_editor.to_region(self.region, position)
+        self.at = round(self.region.x + x), round(self.region.y + y)
+        self.send("MOUSEMOVE", "NOTHING", **modifiers)
+
+    def click(self, position, **modifiers):
+        self.move(position, **modifiers)
+        yield
+        self.send("LEFTMOUSE", "PRESS", **modifiers)
+        yield
+        self.send("LEFTMOUSE", "RELEASE", **modifiers)
+        yield
+
+    def drag(self, start, end, **modifiers):
+        self.move(start, **modifiers)
+        yield
+        self.send("LEFTMOUSE", "PRESS", **modifiers)
+        yield
+        middle = [(a + b) / 2 for a, b in zip(start, end)]
+        for position in (middle, end):
+            self.move(position, **modifiers)
+            yield
+        self.send("LEFTMOUSE", "RELEASE", **modifiers)
+        yield
+
+    def key(self, kind, **modifiers):
+        self.send(kind, "PRESS", **modifiers)
+        yield
+        self.send(kind, "RELEASE", **modifiers)
+        yield
+
+    def type(self, text):
+        for character in text:
+            kind = _KEYS.get(character, character.upper())
+            self.window.event_simulate(kind, "PRESS", unicode=character, x=self.at[0], y=self.at[1])
+            yield
+            self.send(kind, "RELEASE")
+            yield
+
+    def screenshot(self, name):
+        """Save a picture if DESIGNBLENDER_SHOTS names a folder."""
+        folder = os.environ.get("DESIGNBLENDER_SHOTS")
+        if folder:
+            with self.context():
+                bpy.ops.screen.screenshot(filepath=os.path.join(folder, name + ".png"))
+
+
+def find_tests():
+    folder = os.path.join(ROOT, "tests", "ui")
+    wanted = os.environ.get("DESIGNBLENDER_UI_TEST", "")
+    for file in sorted(os.listdir(folder)):
+        if file.startswith("test_") and file.endswith(".py"):
+            module = importlib.import_module(file[:-3])
+            for name, value in vars(module).items():
+                if name.startswith("test_") and callable(value) and wanted in name:
+                    yield name, value
+
+
+def run_all():
+    """Run every test as one long generator."""
+    results = []
+    for name, test in find_tests():
+        window = bpy.context.window_manager.windows[0]
+        area = max(window.screen.areas, key=lambda a: a.width * a.height)
+        area.ui_type = pattern_editor.TREE_TYPE
+        area.spaces.active.show_region_toolbar = True
+        bpy.context.scene.designblender.garment = None
+        state.selection.clear()
+        yield
+        ui = UI(window, area)
+        with ui.context():
+            bpy.ops.ed.undo_push(message=name)
+        try:
+            yield from test(ui)
+            print(f"{name} ... ok")
+            results.append(True)
+        except Exception:
+            print(f"{name} ... FAILED")
+            traceback.print_exc()
+            results.append(False)
+            yield from ui.key("ESC")
+    passed = bool(results) and all(results)
+    print("UI TESTS PASSED" if passed else "UI TESTS FAILED")
+
+
+def step(tests=run_all()):
+    try:
+        next(tests)
+        return 0.03
+    except StopIteration:
+        pass
+    except Exception:
+        traceback.print_exc()
+    sys.stdout.flush()
+    designblender.unregister()
+    bpy.ops.wm.quit_blender()
+    return None
+
+
+bpy.context.preferences.view.show_splash = False
+bpy.context.preferences.view.smooth_view = 0
+designblender.register()
+bpy.app.timers.register(step, first_interval=1.0)
