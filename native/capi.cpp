@@ -251,7 +251,7 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
         chain.stiffness = 100 * std::max(std::sqrt(fa.weft * fa.warp), std::sqrt(fb.weft * fb.warp)) / .001;
         chain.bending = cf::joinedRigidity(fa.bending, fb.bending);
         checkAngle(angle);
-        if (angle != 0 && count > 1)
+        if (angle != 0)
         {
             s->cloth.foldAngles.resize(edges.size(), 0);
             for (uint32_t i = 1; i < count; ++i)

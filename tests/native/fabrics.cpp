@@ -16,11 +16,11 @@ static void check(bool condition, const dbs_session& s)
         throw std::runtime_error(s.message);
 }
 
-static void seamBending()
+static void seamedPanels(dbs_session& s, double gap = 0)
 {
-    dbs_session s(1);
-    const double xyz[] = {0,0,1, .1,0,1, 0,.1,1, .1,.1,1,
-                         .1,0,1, .2,0,1, .1,.1,1, .2,.1,1};
+    double xyz[] = {0,0,1, .1,0,1, 0,.1,1, .1,.1,1,
+                    .1,0,1, .2,0,1, .1,.1,1, .2,.1,1};
+    for (unsigned v = 4; v < 8; ++v) xyz[3*v] += gap;
     const double rest[] = {0,0,0, .1,0,0, 0,.1,0, .1,.1,0,
                           1.1,0,0, 1.2,0,0, 1.1,.1,0, 1.2,.1,0};
     const uint8_t locked[] = {0,0,0,0,0,0,0,0};
@@ -32,6 +32,12 @@ static void seamBending()
     check(dbs_set_cloth(&s,xyz,rest,locked,8,triangles,metric,4,ids,fabrics,2),s);
     const uint32_t a[] = {1,3}, b[] = {4,6};
     check(dbs_add_seam(&s,a,b,2,0),s);
+}
+
+static void seamBending()
+{
+    dbs_session s(1);
+    seamedPanels(s);
     const double rigidity = 2*.000006*.0003/(.000006+.0003);
     near(s.cloth.seams[0].bending,rigidity);
     check(dbs_start(&s,0,-INFINITY,.012),s);
@@ -50,6 +56,39 @@ static void seamBending()
     auto saved = s.scene.snapshot();
     s.scene.restore(saved);
     near(s.scene.energy(),.5*rigidity*angle*angle);
+}
+
+static void seamMomentum()
+{
+    dbs_session s(1);
+    seamedPanels(s,.025);
+    check(dbs_start(&s,0,-INFINITY,.012),s);
+    require(!dbs_sewn(&s),"seam must start open");
+    bool welded = false;
+    double momentum = 0;
+    s.scene.constructionWeldAllowed = [&] {
+        momentum = 0;
+        // Isolate the join from the preceding sewing forces.
+        for (unsigned v = 0; v < 8; ++v)
+        {
+            const auto particle = s.scene.particle(s.clothMesh,v);
+            s.scene.velocity.set(particle,{v<4?1.:0.,0,0});
+            momentum += s.scene.masses[particle]*s.scene.velocity.get(particle).x;
+        }
+        return true;
+    };
+    s.scene.constructionWeldObserver = [&] {
+        welded = true;
+        double after = 0;
+        for (unsigned v = 0; v < s.scene.masses.size(); ++v)
+            after += s.scene.masses[v]*s.scene.velocity.get(v).x;
+        near(after,momentum);
+        near(s.scene.velocity.get(s.scene.particle(s.clothMesh,1)).x,1./3);
+        near(s.scene.velocity.get(s.scene.particle(s.clothMesh,3)).x,1./9);
+    };
+    for (unsigned step = 0; step < 600 && !welded; ++step)
+        check(dbs_step(&s,1./120),s);
+    require(welded,"open seam did not weld");
 }
 
 int main()
@@ -116,6 +155,7 @@ int main()
         near(cf::joinedRigidity(.000006,.0003),2*.000006*.0003/(.000006+.0003));
         near(cf::joinedRigidity(0,.0003),0);
         seamBending();
+        seamMomentum();
 
         // The native boundary also refuses a missing fabric and bad thickness.
         dbs_session bad(1);

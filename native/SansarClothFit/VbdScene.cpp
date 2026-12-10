@@ -1421,12 +1421,15 @@ bool VbdScene::weldConstructedSeams() {
     next.velocity={};next.pinTargets={};next.velocity.resize(next.positions.size());next.pinTargets.resize(next.positions.size());
     next.pinStrength.assign(next.positions.size(),0);next.pinFrames.assign(next.positions.size(),PinFrame::Adjustable);
     next.pinBuyerHard.assign(next.positions.size(),0);
+    std::vector<double> velocityWeights(next.positions.size(),0);
     for(uint32_t v=0;v<positions.size();++v){auto w=remap[v];++count[w];
-        next.velocity.set(w,next.velocity.get(w)+velocity.get(v));
+        // Mixed cloth joins conserve momentum; retain the uniform path's arithmetic.
+        double weight=groupSize[w]>1&&!meshSources[topology.vertexMesh[v]].triangleFabrics.empty()?masses[v]:1;
+        next.velocity.set(w,next.velocity.get(w)+velocity.get(v)*weight);velocityWeights[w]+=weight;
         if(winners[w]==invalidId)next.pinTargets.set(w,next.pinTargets.get(w)+pinTargets.get(v));
     }
     for(uint32_t w=0;w<count.size();++w) {
-        next.velocity.set(w,next.velocity.get(w)/count[w]);
+        next.velocity.set(w,next.velocity.get(w)/velocityWeights[w]);
         const auto winner=winners[w];
         if(winner==invalidId)next.pinTargets.set(w,next.pinTargets.get(w)/count[w]);
         else {

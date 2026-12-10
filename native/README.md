@@ -41,7 +41,8 @@ repository, branch `codex/blender-clothing`, commit
   remain attached to source triangles through seam welding and snapshot
   restoration. `VbdScene.h` adds derived vertex rest areas: contact and settle
   calculations cannot divide mixed mass by one mesh density. `FabricModel.h`
-  adds the shared harmonic-mean rule for hinges between fabrics.
+  adds the shared harmonic-mean rule for hinges between fabrics. Mixed-cloth
+  welds combine velocity by incident mass to conserve momentum at the join.
 - Left out: the importer for Sansar garment files (`V1Conversion`), which needs
   a file outside the library, `DynamicReplay.h`, and the project files.
 
@@ -64,6 +65,8 @@ Density, warp and weft stretch, shear, and bending use those local values.
 As before, bending is isotropic: each fabric's warp and weft bending values
 are averaged before use. A vertex shared by sewn pieces carries the sum of
 all incident triangle masses, each density times rest area divided by three.
+When an open seam closes, mixed-cloth velocities are combined by those
+masses. A light piece cannot give a heavy piece an equal share of its speed.
 
 We considered three ways to handle collision properties:
 
@@ -97,9 +100,10 @@ for a hanging panel after 240 steps and internal/seam folds after 120 steps.
 `scripts/build_native.sh` also builds `test_fabrics`; `scripts/test.sh` runs it
 through the core tests. It checks triangle masses, warp/weft/shear energies,
 mixed seam rigidity before and after welding, restored material, and collision
-values. Blender tests compare hanging panels with their separate runs in both
-grain directions, clamp stiff and limp strips, sew a denim waistband to a
-light skirt on a body, and exercise mixed frozen cloth, grabbing and folds.
+values, plus momentum when an open mixed seam welds. Blender tests compare
+hanging panels with their separate runs in both grain directions, clamp stiff
+and limp strips, sew a denim waistband to a light skirt on a body, and
+exercise mixed frozen cloth, grabbing and folds.
 The hanging length ratios match separate runs within 0.0001; whole-scene
 settle damping and vertex coloring can change the small sideways drift.
 After 30 simulated seconds, the stiff and limp strips' tips sag 28.4 mm and
@@ -113,8 +117,8 @@ warm-up and 120 timed steps each. This includes physical sewing; differences
 in material response can change contact work. Only material cooking does
 additional work for assigning fabrics; stepping uses the prepared values.
 On an Apple M4 Max, macOS arm64, Blender 5.3.1, median step times were
-17.647 ms for one fabric and 17.559 ms for two (0.995 times the single-fabric
-cost). Preparation took 0.096–0.099 s. This short sewing benchmark does not
+17.610 ms for one fabric and 17.570 ms for two (0.998 times the single-fabric
+cost). Preparation took 0.096–0.100 s. This short sewing benchmark does not
 establish long-run performance on deeply folded garments or other platforms.
 
 An additional collision probe found an inherited limitation: two loose sheets
