@@ -54,18 +54,18 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
     yield
     ui.screenshot("attachment_sidebar_bottom")
     top = sidebar.y + sidebar.height
-    yield from click_pixel(ui, sidebar.x + 22, top - 565)
+    yield from click_pixel(ui, sidebar.x + 22, top - 627)
     ui.screenshot("attachment_sidebar_open")
     x = sidebar.x + sidebar.width * .55
     # Choose Hips in the region menu, then create with the actual sidebar button.
-    yield from click_pixel(ui, x, top - 595)
+    yield from click_pixel(ui, x, top - 657)
     yield from ui.key("HOME")
     for _ in range(4):
         yield from ui.key("DOWN_ARROW")
     yield from ui.key("RET")
     assert bpy.context.scene.designblender_attachment.new_region == "hips"
     before = saved()
-    yield from click_pixel(ui, x, top - 620)
+    yield from click_pixel(ui, x, top - 682)
     assert len(ui.garment().attachments) == 1
     held = ui.garment().attachments[0]
     assert held.region == "hips"
