@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty
 from bpy.types import Operator, WorkSpaceTool
 
-from ..core import attachments, curves, drafting, editing, lines, picking, sewing
+from ..core import attachments, curves, drafting, editing, graphics, lines, picking, sewing
 from ..core.document import piece_edges
 from . import pattern_editor, state, store
 from .pattern_tool import PatternTool
@@ -271,6 +271,8 @@ class _EditTool(PatternTool):
 
     def save(self, context):
         garment = self.action.apply(context, self)
+        if hasattr(self.action, "finish_changes"):
+            self.action.finish_changes(garment, self)
         try:
             editing.check_edges(garment, self.action.touched)
         except editing.EditError as error:
@@ -306,6 +308,14 @@ class DESIGNBLENDER_OT_transform(_EditTool, Operator):
     def begin(self, context):
         garment = store.load(state.root(context))
         self.selected = set(state.selection)
+        from .graphic_tools import selected_graphic, GraphicDrag
+        graphic = selected_graphic(garment)
+        if graphic:
+            graphic_id = graphics.duplicate_graphic(garment, graphic[1].id).id if self.duplicate else graphic[1].id
+            state.selection.clear()
+            state.selection.add(graphic_id)
+            self.action = GraphicDrag(garment, graphic_id, self.pointer, self.mode)
+            return None
         if self.duplicate:
             chosen = [p.id for p in garment.pieces if p.id in state.selection]
             if not chosen:
@@ -569,6 +579,9 @@ class DESIGNBLENDER_OT_delete(Command, Operator):
     bl_label = "Delete"
 
     def change(self, garment):
+        artwork = [g.id for p in garment.pieces for g in p.graphics if g.id in state.selection]
+        for graphic_id in artwork:
+            graphics.delete_graphic(garment, graphic_id)
         seams = {s.id for s in garment.seams} & state.selection
         sewing.delete_seams(garment, seams)
         held = {a.id for a in garment.attachments} & state.selection
@@ -587,7 +600,7 @@ class DESIGNBLENDER_OT_delete(Command, Operator):
             if any(item in p.points for p in garment.pieces):
                 editing.delete_point(garment, item)
                 points += 1
-        if not (seams or held or pieces or removed_lines or notches or points):
+        if not (artwork or seams or held or pieces or removed_lines or notches or points):
             raise editing.EditError("Select pieces, points, internal lines, notches, seams or attachments to delete")
 
 

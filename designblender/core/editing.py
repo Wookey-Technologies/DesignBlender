@@ -335,6 +335,8 @@ def _copy_pieces(garment, piece_ids):
             line.id = renew(line.id)
         for notch in piece.notches:
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
+        for graphic in piece.graphics:
+            graphic.id = renew(graphic.id)
         piece.placement = None
         if piece.symmetry is not None:
             piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
@@ -393,7 +395,10 @@ def rotate_pieces(garment, piece_ids, angle, pivot):
 
 
 def scale_pieces(garment, piece_ids, scale, pivot):
-    """Resize pieces along the table's X and Y axes."""
+    """Resize pieces along the table's X and Y axes.
+
+    Artwork sides scale by the stretch along each side's own direction.
+    """
     if min(scale) <= 0:
         raise EditError("Scale must be more than zero")
     matrix = np.diag(np.asarray(scale, dtype=float))
@@ -403,15 +408,24 @@ def scale_pieces(garment, piece_ids, scale, pivot):
         piece.layout.position = _vec(matrix @ np.subtract(piece.layout.position, pivot) + pivot)
         if piece.id in resized:  # already resized as its partner's mirror image
             continue
-        _transform_locally(piece, set(piece.points), matrix, np.zeros(2), np.zeros(2))
-        _mirror_geometry(garment, piece)
+        _transform_locally(garment, piece, list(piece.points), matrix, np.zeros(2), np.zeros(2))
         link = linked_partner(garment, piece)
+        _mirror_geometry(garment, piece)
         resized |= {piece.id} | ({link[1].id} if link else set())
 
 
-def _transform_locally(piece, point_ids, table_matrix, local_pivot, local_offset):
+def _transform_locally(garment, piece, point_ids, table_matrix, local_pivot, local_offset):
     turn = _rotation(piece.layout.rotation)
     matrix = turn.T @ table_matrix @ turn
+    if set(point_ids) == set(piece.points):
+        from . import graphics
+        side = next((piece.points[i][0] for i in point_ids if piece.symmetry[i] != i), 1) if piece.symmetry else None
+        graphics.transform(piece, matrix, local_pivot, local_offset, side=side)
+        link = linked_partner(garment, piece)
+        if link:
+            flip = np.diag([-1.0, 1.0])
+            graphics.transform(link[1], flip @ matrix @ flip, flip @ local_pivot, flip @ local_offset)
+    point_ids = set(point_ids)
     for point_id in point_ids:
         arm = np.subtract(piece.points[point_id], local_pivot)
         piece.points[point_id] = _vec(matrix @ arm + local_pivot + local_offset)
@@ -453,7 +467,7 @@ def transform_points(garment, point_ids, offset=(0.0, 0.0), matrix=((1.0, 0.0), 
             ends = {e.id: (e.start, e.end) for e in piece_edges(piece)}
             own.sort(key=lambda i: x.get(i, 0.0) * side < 0)
             changed_edges.sort(key=lambda e: any(x.get(i, 0.0) * side < 0 for i in ends[e]))
-        _transform_locally(piece, active, matrix, to_local(piece, pivot), local_offset)
+        _transform_locally(garment, piece, own, matrix, to_local(piece, pivot), local_offset)
         _mirror_geometry(garment, piece, own, changed_edges)
         link = linked_partner(garment, piece)
         if link:
