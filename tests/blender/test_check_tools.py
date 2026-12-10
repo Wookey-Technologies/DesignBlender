@@ -65,6 +65,13 @@ def _make_draped_tube(radius=0.21, front_h=0.50, back_h=0.50, flip_seam=False, p
     return root, obj, mesh
 
 
+def editing_copy(root):
+    """The stored garment with one piece renamed."""
+    garment = store.load(root)
+    garment.pieces[0].name = "Renamed"
+    return garment
+
+
 class CheckToolsTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -146,6 +153,28 @@ class CheckToolsTest(unittest.TestCase):
         # Undo restores Object Mode cleanly.
         self.assertEqual(bpy.ops.ed.undo(), {"FINISHED"})
         self.assertEqual(bpy.context.mode, "OBJECT")
+
+    def test_missing_body_is_not_a_pass_and_changes_outdate_results(self):
+        context = bpy.context
+        root, obj, _ = _make_draped_tube()
+        self.assertEqual(bpy.ops.designblender.check_garment(), {"FINISHED"})
+        inside = check_tools._findings[0]
+        self.assertTrue(inside.skipped)
+        self.assertEqual(check_tools._finding_summary(context, inside), "Inside body: not checked (no body chosen)")
+
+        cylinder = _make_cylinder_object()
+        context.scene.designblender.body = cylinder
+        changes = [lambda: cylinder.matrix_world.translation.__setitem__(0, 0.1),
+                   lambda: shape_object.move(obj, shape_object.read(obj).positions + (0, 0, 0.01)),
+                   lambda: store.save(root, editing_copy(root))]
+        for change in changes:
+            self.assertEqual(bpy.ops.designblender.check_garment(), {"FINISHED"})
+            self.assertFalse(check_tools._findings[0].skipped)
+            self.assertEqual(check_tools._findings_stamp, check_tools._stamp(context, root))
+            change()
+            context.view_layer.update()
+            self.assertNotEqual(check_tools._findings_stamp, check_tools._stamp(context, root))
+            self.assertFalse(bpy.ops.designblender.select_check_finding.poll())
 
     def test_show_stretch_keeps_scene_and_sansar_export_clean(self):
         cyl = _make_cylinder_object("Body", radius=0.18, depth=1.0, cap_ends=True)

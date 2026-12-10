@@ -26,7 +26,7 @@ _CHORD_COLOR = (1.0, 1.0, 1.0, 0.55)
 
 _measurement = None   # active Measure tool display data; leaves no scene objects
 _findings = None      # list[checks.Finding] from last Check Garment
-_findings_root = None
+_findings_stamp = None  # what the garment and body were when checked
 _draw_handlers = []
 _keymaps = []
 
@@ -38,8 +38,16 @@ def _redraw(self=None, context=None):
 
 def clear_state(*_):
     """Drop in-memory measurements and check results."""
-    global _measurement, _findings, _findings_root
-    _measurement = _findings = _findings_root = None
+    global _measurement, _findings, _findings_stamp
+    _measurement = _findings = _findings_stamp = None
+
+
+def _stamp(context, root):
+    """Changes when the pattern, the cloth's shape or the choice and place of the body does."""
+    obj, target = shape_object.find(root), context.scene.designblender.body
+    return (root.session_uid, root[store.PROPERTY],
+            shape_object.read(obj).positions.tobytes() if obj is not None else None,
+            (target.session_uid, tuple(map(tuple, target.matrix_world))) if target is not None else None)
 
 
 class CheckSettings(PropertyGroup):
@@ -92,6 +100,8 @@ def _compute_girth(context, body_mesh, shape, seed, normal, view_out):
 
 
 def _finding_summary(context, f):
+    if f.skipped:
+        return f"{f.label}: not checked ({f.message.lower()})"
     if f.count == 0:
         return f"{f.label}: OK"
     fmt = lambda v: state.format_length(context, v)
@@ -244,7 +254,7 @@ class DESIGNBLENDER_OT_check_garment(Operator):
         return True
 
     def execute(self, context):
-        global _findings, _findings_root
+        global _findings, _findings_stamp
         root = state.root(context)
         garment = store.load(root)
         try:
@@ -258,7 +268,7 @@ class DESIGNBLENDER_OT_check_garment(Operator):
             return {"CANCELLED"}
         _findings = checks.run_all(garment, mesh, positions,
                                    b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
-        _findings_root = root.name
+        _findings_stamp = _stamp(context, root)
         state.redraw(context)
         return {"FINISHED"}
 
@@ -275,8 +285,8 @@ class DESIGNBLENDER_OT_select_check_finding(Operator):
     @classmethod
     def poll(cls, context):
         root = state.root(context)
-        return (root is not None and _findings is not None and _findings_root == root.name
-                and shape_object.find(root) is not None)
+        return (root is not None and _findings is not None and shape_object.find(root) is not None
+                and _findings_stamp == _stamp(context, root))
 
     def execute(self, context):
         finding = next((f for f in (_findings or ()) if f.kind == self.kind), None)
@@ -314,12 +324,14 @@ class DESIGNBLENDER_PT_checks(Panel):
         layout, settings = self.layout, context.scene.designblender_checks
         layout.operator(DESIGNBLENDER_OT_check_garment.bl_idname, icon="CHECKMARK")
         root = state.root(context)
-        if root is not None and _findings is not None and _findings_root == root.name:
+        if root is not None and _findings is not None and _findings_stamp[0] == root.session_uid:
             box = layout.box()
+            if _findings_stamp != _stamp(context, root):
+                box.label(text="Changed since the last check", icon="FILE_REFRESH")
             for finding in _findings:
                 row = box.row(align=True)
                 row.label(text=_finding_summary(context, finding),
-                          icon="CHECKMARK" if finding.count == 0 else "ERROR")
+                          icon="QUESTION" if finding.skipped else "ERROR" if finding.count else "CHECKMARK")
                 if finding.count > 0 and len(finding.vertices):
                     row.operator(DESIGNBLENDER_OT_select_check_finding.bl_idname,
                                  text="", icon="RESTRICT_SELECT_OFF").kind = finding.kind

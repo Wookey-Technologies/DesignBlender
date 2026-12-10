@@ -17,7 +17,7 @@ MAX_LENGTH_RATIO = 0.05   # 5% flat length difference across a seam
 
 @dataclass
 class Finding:
-    """Result of one garment check."""
+    """Result of one garment check. `skipped` means it could not run, not that it passed."""
     kind: str
     label: str
     message: str
@@ -25,6 +25,7 @@ class Finding:
     vertices: np.ndarray
     triangles: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
     detail: dict = field(default_factory=dict)
+    skipped: bool = False
 
 
 def _grid_entries(t_min, t_max, h, max_span=4):
@@ -385,7 +386,8 @@ def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
     """Run all five garment checks and return their Findings in display order."""
     pen = (check_body_penetration(body_vertices, body_triangles, positions)
            if body_vertices is not None and body_triangles is not None
-           else Finding("body_penetration", "Inside body", "No body selected", 0, np.empty(0, int), detail={"deepest": 0.0}))
+           else Finding("body_penetration", "Inside body", "No body chosen", 0, np.empty(0, int),
+                        detail={"deepest": 0.0}, skipped=True))
     return [
         pen,
         check_cloth_crossings(positions, mesh.triangles, mesh.chains),
