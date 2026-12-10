@@ -273,11 +273,8 @@ def delete_pieces(garment, piece_ids):
     garment.pieces[:] = [p for p in garment.pieces if p.id not in piece_ids]
 
 
-def duplicate_pieces(garment, piece_ids, offset):
-    """Copy pieces on the table, with complete seams, attachments and pairs.
-
-    The copies are not placed in 3D. Returns them in the order given.
-    """
+def _copy_pieces(garment, piece_ids):
+    """Copy pieces and complete seams, attachments and pairs, renewing IDs."""
     new = {}  # old ID -> new ID
 
     def renew(old_id):
@@ -295,7 +292,6 @@ def duplicate_pieces(garment, piece_ids, offset):
             line.id = renew(line.id)
         for notch in piece.notches:
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
-        piece.layout.position = _vec(np.add(piece.layout.position, offset))
         piece.placement = None
         copies.append(piece)
     garment.pieces.extend(copies)
@@ -319,6 +315,17 @@ def duplicate_pieces(garment, piece_ids, offset):
             match = {new[a]: new[b] for a, b in pair.match.items() if a in new and b in new}
             garment.pairs.append(Pair(
                 garment.new_id("pair"), new[pair.a], new[pair.b], pair.shape, pair.placement, match))
+    return copies, new
+
+
+def duplicate_pieces(garment, piece_ids, offset):
+    """Copy pieces on the table, with complete seams, attachments and pairs.
+
+    The copies are not placed in 3D. Returns them in the order given.
+    """
+    copies, _ = _copy_pieces(garment, piece_ids)
+    for piece in copies:
+        piece.layout.position = _vec(np.add(piece.layout.position, offset))
     return copies
 
 

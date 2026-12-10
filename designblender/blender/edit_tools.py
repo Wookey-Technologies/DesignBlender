@@ -642,7 +642,7 @@ class EditPieceTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = "designblender.edit_piece_tool"
     bl_label = "Select Piece"
     bl_description = ("Click to select pieces, drag to move them.\n"
-                      "G: move, R: rotate, S: scale, Shift D: duplicate, X: delete")
+                      "G: move, R: rotate, S: scale, Shift D: duplicate, Alt D: mirror copy, X: delete")
     bl_icon = "ops.generic.select_box"
     bl_keymap = (
         (DESIGNBLENDER_OT_edit.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True},
