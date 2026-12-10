@@ -250,6 +250,10 @@ def test_mirror_pair_panel_and_toggles_undo_redo(ui):
     # Turning placement on mirrors the selected source and resets the
     # partner's 3D shape. Undo restores its previous placement and drape.
     before = saved()
+    # Capture the hand-edited mesh as this toggle's undo baseline.
+    with ui.context():
+        bpy.context.view_layer.update()
+        bpy.ops.ed.undo_push(message="Mirror placement baseline")
     old_shape = shape_object.read(shape_object.find(state.root(bpy.context)))
     yield from panel_click(ui, sidebar, 100, 497)
     assert ui.garment().pairs[0].shape and ui.garment().pairs[0].placement

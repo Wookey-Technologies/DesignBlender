@@ -442,8 +442,8 @@ public:
             targetRevision = 0;
         }
     } targetPinContact;
-    // Joined, non-reentrant step scratch; logical scene state/snapshots do not
-    // depend on these buffers. Refill previous/guess before every outer step.
+    // Joined step scratch; a discarded trial may replace it during contact retry.
+    // Refill previous/guess before every outer step.
     Soa3 stepPrevious, stepGuess, stepColorDisplacement;
     std::vector<double> stepColorFractions;
     std::vector<uint8_t> stepColorBoundCause;

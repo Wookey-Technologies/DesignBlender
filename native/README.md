@@ -11,6 +11,30 @@ the add-on still works and the solver reports that it is unavailable.
 See [small-detail measurements](SMALL_DETAILS.md) for the measured effects of
 clipped corners, darts and other short edges on falling and settled drape.
 See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.
+See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grabs.
+
+## Fast cloth motion
+
+`fast_cloth.cpp` checks swept vertex/triangle and edge/edge distances when
+cloth leaves the ordinary contact ball. It limits only the offending feature
+vertices, then rechecks every face touching a changed vertex using the actual
+new moves. After eight rounds unresolved contacts stop their two triangles;
+after sixteen rounds the proposed move stops. Shared points and rest neighbor
+exclusions remain excluded.
+
+The guess, contact color corrections and whole-step move use the same local
+check. There is no discarded trial or recursive retry. Invalid guess triangles
+also reduce only their own corners, followed by another contact check. Queries reuse the face
+tree at its gather anchor, expanded by all intervening travel, and check leaves
+against their actual swept boxes.
+
+Free points retain their larger body-safe bounds. Contact bounds refresh as
+their margin is spent; body bounds keep their original center. Frozen or held
+points cannot settle free cloth. `cloth_translation.cpp` still repairs a stalled
+hand pull or free internal fold. Free translation requires one isolated
+connected group; held groups must have a stalled center of mass. Fresh contacts,
+local swept limits and the element path check guard these corrections. No timestep,
+gravity, air drag or user speed setting changes.
 
 ## Origin of SansarClothFit
 
@@ -36,6 +60,9 @@ repository, branch `sansar-source`, commit
   crease. `VbdScene.cpp` and `SeamModel.cpp` add it to internal, welded, and
   open seam hinges, scaled by rest edge length. Zero-angle edges keep their
   original stiffness. See `FOLDS.md` for the chosen value and measured limits.
+- `VbdScene.cpp` calls the DesignBlender fast-motion check for guesses and
+  color corrections, guards a stalled translation correction, and excludes
+  frozen and hand-held points from the free cloth settling estimate, as described above.
 - `Topology.h` adds optional `MeshInput::triangleFabrics`. `VbdScene.cpp`
   cooks each triangle's membrane, mass and hinge rigidity from it. Materials
   remain attached to source triangles through seam welding and snapshot
@@ -121,8 +148,8 @@ On an Apple M4 Max, macOS arm64, Blender 5.3.1, median step times were
 cost). Preparation took 0.096–0.100 s. This short sewing benchmark does not
 establish long-run performance on deeply folded garments or other platforms.
 
-An additional collision probe found an inherited limitation: two loose sheets
-starting 50 mm apart can cross during a fast fall in the solver's no-body
-path, which enlarges query balls for free motion. The mixed self-contact
-regression starts inside the search radius and verifies the conservative
-thickness and frozen lower sheet. Fast self-impact handling is unchanged.
+The mixed self-contact regression verifies the conservative thickness and
+frozen lower sheet. The self-impact tests also drop mixed layers from 400 mm,
+with 5 and 20 mm particle distances in both orders, frozen and released lower
+layers, and with and without a body. See `SELF_IMPACT.md` for the fast-motion
+checks and their measured limits.
