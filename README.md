@@ -14,6 +14,13 @@ Requires Blender 5.3 or newer. Run every test with:
 scripts/test.sh
 ```
 
+The interactive tools have their own tests, which open a Blender window and
+send it simulated mouse and key events:
+
+```sh
+scripts/test_ui.sh
+```
+
 Set `BLENDER` to the Blender executable if it is not in the default macOS
 location. See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, workflow and
 clean-room rule.
