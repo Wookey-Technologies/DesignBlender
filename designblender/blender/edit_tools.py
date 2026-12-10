@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty
 from bpy.types import Operator, WorkSpaceTool
 
-from ..core import curves, drafting, editing, lines, picking, sewing
+from ..core import attachments, curves, drafting, editing, lines, picking, sewing
 from ..core.document import piece_edges
 from . import pattern_editor, state, store
 from .pattern_tool import PatternTool
@@ -22,10 +22,13 @@ _LEVEL = EnumProperty(items=(
     ("SHAPE", "Shape", "Points, edges and curve handles"),
     ("SEAM", "Seams", "Seams"),
     ("NOTCH", "Notches", "Edges and notches"),
+    ("ATTACHMENT", "Attachments", "Held bands inside the cloth"),
 ))
 
 
 def _pick(garment, pointer, reach, level):
+    if level == "ATTACHMENT":
+        return picking.pick_attachment(garment, pointer)
     if level == "SEAM":
         return sewing.pick_seam(garment, pointer, reach, state.selection)
     if level == "NOTCH":
@@ -34,7 +37,8 @@ def _pick(garment, pointer, reach, level):
             return picking.Hit("notch_place", hit.id, hit.piece, hit.position, hit.fraction)
         return hit
     kinds = ("line", "piece") if level == "PIECE" else _SHAPE_KINDS
-    return picking.pick(garment, pointer, reach, state.selection, kinds)
+    hit = picking.pick(garment, pointer, reach, state.selection, kinds)
+    return hit or (picking.pick_attachment(garment, pointer) if level == "SHAPE" else None)
 
 
 def _selected_points(garment):
@@ -364,7 +368,7 @@ class DESIGNBLENDER_OT_edit(_EditTool, Operator):
         garment = store.load(state.root(context))
         if self.hit.kind in _HANDLES:
             self.action = HandleDrag(garment, self.hit, self.start)
-        elif self.hit.kind != "notch":
+        elif self.hit.kind not in {"notch", "attachment"}:
             self.action = Transform(garment, "MOVE", self.start)
 
     def release(self, context):
@@ -562,6 +566,8 @@ class DESIGNBLENDER_OT_delete(Command, Operator):
     def change(self, garment):
         seams = {s.id for s in garment.seams} & state.selection
         sewing.delete_seams(garment, seams)
+        held = {a.id for a in garment.attachments} & state.selection
+        attachments.delete_attachments(garment, held)
         pieces = [p.id for p in garment.pieces if p.id in state.selection]
         editing.delete_pieces(garment, pieces)
         # Shape-linked partners lose the same parts, so look again each time.
@@ -576,8 +582,8 @@ class DESIGNBLENDER_OT_delete(Command, Operator):
             if any(item in p.points for p in garment.pieces):
                 editing.delete_point(garment, item)
                 points += 1
-        if not (seams or pieces or removed_lines or notches or points):
-            raise editing.EditError("Select pieces, points, internal lines, notches or seams to delete")
+        if not (seams or held or pieces or removed_lines or notches or points):
+            raise editing.EditError("Select pieces, points, internal lines, notches, seams or attachments to delete")
 
 
 class DESIGNBLENDER_OT_toggle_curve(Command, Operator):

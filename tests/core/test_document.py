@@ -32,6 +32,8 @@ def full_garment():
     back.state = "frozen"
     g.seams[0].b = [doc.Span(back.outline[1].id, 1.0, 0.5), doc.Span(back.outline[0].id, 0.5, 0.0)]
     g.seams[0].fold.angle = math.pi
+    g.attachments.append(doc.Attachment(g.new_id("attachment"), "waist",
+                                        [doc.Span(front.outline[2].id, 0.1, 0.9)], stiffness=1234.5))
     return g
 
 
@@ -74,7 +76,7 @@ class JsonTest(unittest.TestCase):
         cases = {
             "not valid JSON": "{",
             "not a DesignBlender": "[]",
-            "version 2 is not supported": changed(lambda d: d.update(schema_version=2)),
+            "version 3 is not supported": changed(lambda d: d.update(schema_version=3)),
             "unknown fields: extra": changed(lambda d: piece(d).update(extra=1)),
             "unknown fields: name": changed(lambda d: piece(d).pop("name")),
             "must be one of": changed(lambda d: piece(d).update(state="asleep")),
