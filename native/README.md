@@ -11,6 +11,28 @@ the add-on still works and the solver reports that it is unavailable.
 See [small-detail measurements](SMALL_DETAILS.md) for the measured effects of
 clipped corners, darts and other short edges on falling and settled drape.
 See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.
+See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grabs.
+
+## Fast cloth motion
+
+`fast_cloth.cpp` checks swept vertex/triangle and edge/edge distances when an
+inertial move leaves the ordinary contact ball. It reuses the face tree's
+partition with swept boxes and conservative advancement. Shared points and
+the solver's rest-neighbor exclusions stay excluded. A common fraction bounds
+the whole guess, so independently clipping corners cannot change its path.
+Whole-cloth translations preserve self distances and skip the extra search.
+
+The small marked hooks in `VbdScene.cpp` check the guess, then restore the
+ordinary contact ball for the color solves. Contact detection is refreshed
+after distant travel, or after a free point spends half its ball so grabs can
+keep accelerating. A contact-free translation can move the reference without
+another detection; with a body, the remaining body bound must still contain
+the new ball. Recovery and the C interface are unchanged.
+
+This needs hooks between the guess and color solves; the bridge only controls
+whole steps. Turning off lazy detection would cap free fall at the small mesh
+radius, and enlarging that radius brings back the fine-cloth slowdown. Neither
+the triangle-sized search radius nor the timestep, gravity or drag is changed.
 
 ## Origin of SansarClothFit
 
@@ -36,6 +58,8 @@ repository, branch `codex/blender-clothing`, commit
   crease. `VbdScene.cpp` and `SeamModel.cpp` add it to internal, welded, and
   open seam hinges, scaled by rest edge length. Zero-angle edges keep their
   original stiffness. See `FOLDS.md` for the chosen value and measured limits.
+- `VbdScene.cpp` calls the DesignBlender fast-motion check and keeps color
+  updates inside their cloth contact ball, as described above.
 - Left out: the importer for Sansar garment files (`V1Conversion`), which needs
   a file outside the library, `DynamicReplay.h`, and the project files.
 

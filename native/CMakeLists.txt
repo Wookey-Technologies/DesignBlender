@@ -16,7 +16,7 @@ file(GENERATE OUTPUT eigen-source.txt CONTENT "${eigen_SOURCE_DIR}\n")
 find_package(Threads REQUIRED)
 
 file(GLOB SOLVER_SOURCES CONFIGURE_DEPENDS SansarClothFit/*.cpp)
-add_library(designblender_solver SHARED capi.cpp ${SOLVER_SOURCES})
+add_library(designblender_solver SHARED capi.cpp fast_cloth.cpp ${SOLVER_SOURCES})
 target_compile_features(designblender_solver PRIVATE cxx_std_17)
 target_compile_definitions(designblender_solver PRIVATE EIGEN_MPL2_ONLY)
 target_include_directories(designblender_solver SYSTEM PRIVATE ${eigen_SOURCE_DIR})

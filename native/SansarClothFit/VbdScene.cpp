@@ -8,6 +8,7 @@
 #include "SpeedProfile.h"
 #include "AnalyticCapsules.h"
 #include "PlacementSize.h"
+#include "../fast_cloth.h" // DesignBlender: guard travel beyond the cloth query ball.
 #include <map>
 #define EIGEN_MPL2_ONLY
 #include <Eigen/SparseCholesky>
@@ -1562,10 +1563,11 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         for(const auto& mesh:topology.meshes)if(mesh.active)activeVertices+=mesh.vertexEnd-mesh.vertexBegin;
         uint32_t movableVertices=activeVertices+(!trajectory.exact()?uint32_t(trajectory.vertices.size()):0);
         if(dynamicIntent.size()!=positions.size())dynamicIntent.resize(positions.size());
+        bool freeGuess=true; // DesignBlender: colors keep the ordinary cloth query ball.
         auto refresh=[&](){dynamicBatch=epoch(&dynamicBatch);dynamicBounds.prepare(topology,positions,dynamicBatch,.85,
                 trajectory.exact()||bodyFinished?std::vector<uint32_t>{}:trajectory.vertices,&dynamicIntent,parallelFor);
             if(std::isfinite(floorZ))dynamicBounds.floorZ=floorZ;
-            if(wasExact&&!quasiStatic&&!constructionPending_&&lazyDynamicDetection&&!pendingPinMotion){
+            if(freeGuess&&wasExact&&!quasiStatic&&!constructionPending_&&lazyDynamicDetection&&!pendingPinMotion){
                 dynamicBounds.vertexRadius.assign(positions.size(),dynamicBounds.radius);
                 auto expandFree=[&](uint32_t v){
                     if(dynamicBounds.frozen[v]||dynamicBounds.offsets[v]!=dynamicBounds.offsets[v+1]||dynamicBounds.hasCandidate[v]||pinStrength[v]>=.999)return;
@@ -1649,6 +1651,10 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         if(!quasiStatic) {
             SpeedScope guessProfile(SpeedKernel::StepGuess);
             ContactBatch b;
+            if(lean&&wasExact&&epochReady)for(const auto& mesh:topology.meshes)if(mesh.active)
+                for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)
+                    if(!dynamicBounds.hasCandidate[v]&&length(guess.get(v)-dynamicBounds.reference.get(v))>dynamicBounds.radius)
+                        epochReady=false; // DesignBlender: restore free-point bounds for a fast guess.
             if(!lean)b=epoch();
             else if(((reuseDetection||(lazyDynamicDetection&&wasExact&&!constructionPending_&&colliders==0))&&!epochReady)||!unchangedEndpoint||dynamicRadius!=queryRadius)
                 refresh(); // Bootstrap/changed scene: no prior certificate for the guess.
@@ -1725,6 +1731,10 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             for(const auto& mesh:topology.meshes)if(mesh.active){
                 if(parallelFor&&!skinCertified&&mesh.bodySkinOffset>0)parallelFor(mesh.vertexBegin,mesh.vertexEnd,skinGuess);
                 else for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)skinGuess(v);}
+            if(lean&&wasExact){ // DesignBlender: lazy free-point bounds exclude distant cloth.
+                const double safe=DesignBlender::fastClothFraction(topology,positions,dx,r.fractions,dynamicBounds,faceBvh,parallelFor);
+                if(safe<1)for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+                    r.fractions[v]*=safe;next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);}}
             // Worn guesses retain the same orientation certificate as body
             // guesses before any color can preserve that certificate.
             if(lean||recovery||cheapRecovery||cheapDynamic)for(unsigned retry=0;retry<24&&!validElementPath(topology,previous,next,true,parallelFor);++retry) {
@@ -1742,6 +1752,18 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         }
         // Lazy startup/changed geometry reuses its just-built certificate for
         // both guess and colors; steady steps detect after the clipped guess.
+        if(lean&&wasExact){ // DesignBlender: refresh after travel outside the original ball.
+            freeGuess=false;
+            bool translated=dynamicBatch.candidates.empty()&&dynamicBounds.planes.empty();
+            Vec3 common{};bool first=true;
+            if(translated)for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+                const Vec3 move=positions.get(v)-previous.get(v);
+                if(first){common=move;first=false;}else translated&=length(move-common)<=1e-12;
+                if(colliders)translated&=dynamicBounds.boundRadius(v)-length(positions.get(v)-dynamicBounds.reference.get(v))>=dynamicBounds.radius;}
+            if(translated)dynamicBounds.reference=positions; // All cloth distances are unchanged.
+            for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)
+                if(length(positions.get(v)-dynamicBounds.reference.get(v))>(dynamicBounds.hasCandidate[v]?1.:.5)*dynamicBounds.radius+1e-10){epochReady=false;dynamicEpochValid=false;}
+            dynamicBounds.vertexRadius.clear();}
         refreshPressure();
         if(lean&&!(((lazyDynamicDetection&&wasExact)||cheapRecovery)&&epochReady))refresh();
         double startProgress = trajectory.acceptedProgress;
