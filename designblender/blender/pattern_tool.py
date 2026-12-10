@@ -11,7 +11,38 @@ _NAVIGATION = {
 }
 
 
-class PatternTool:
+class MouseTool:
+    """Navigation, drag threshold and cleanup shared by modal mouse tools."""
+
+    @staticmethod
+    def navigating(event):
+        return event.type in _NAVIGATION or event.type.startswith("TIMER")
+
+    def read_drag(self, context, event):
+        if self._pressed_at is not None:
+            moved = max(abs(event.mouse_x - self._pressed_at[0]), abs(event.mouse_y - self._pressed_at[1]))
+            self.dragged |= moved > DRAG_PIXELS * context.preferences.system.ui_scale
+
+    def finish(self, context):
+        self._clean_up(context)
+        return {"FINISHED"}
+
+    def cancelled(self, context):
+        self._clean_up(context)
+        return {"CANCELLED"}
+
+    def cancel(self, context):
+        """Blender is closing the tool, for example when loading a file."""
+        self._clean_up(context)
+
+    def _clean_up(self, context):
+        state.set_overlay(None)
+        state.set_preview(None)
+        context.workspace.status_text_set(None)
+        state.redraw(context)
+
+
+class PatternTool(MouseTool):
     """Mix into an Operator and define the steps the tool needs.
 
     The steps return None to keep going, or the result of finish() or
@@ -57,14 +88,6 @@ class PatternTool:
         """The typed text in meters, or None if it is empty or not a length."""
         return state.parse_length(context, self.typed)
 
-    def finish(self, context):
-        self._clean_up(context)
-        return {"FINISHED"}
-
-    def cancelled(self, context):
-        self._clean_up(context)
-        return {"CANCELLED"}
-
     # --- Operator methods ---
 
     @classmethod
@@ -81,14 +104,10 @@ class PatternTool:
         return self._guard(context, self._start, event)
 
     def modal(self, context, event):
-        if event.type in _NAVIGATION or event.type.startswith("TIMER"):
+        if self.navigating(event):
             return {"PASS_THROUGH"}
         self._read(context, event)
         return self._guard(context, self._handle, event)
-
-    def cancel(self, context):
-        """Blender is closing the tool, for example when loading a file."""
-        self._clean_up(context)
 
     def _start(self, context, event):
         result = self.begin(context)
@@ -118,9 +137,7 @@ class PatternTool:
 
     def _handle(self, context, event):
         if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}:
-            if self._pressed_at is not None:
-                moved = max(abs(event.mouse_x - self._pressed_at[0]), abs(event.mouse_y - self._pressed_at[1]))
-                self.dragged |= moved > DRAG_PIXELS * context.preferences.system.ui_scale
+            self.read_drag(context, event)
             return self.move(context)
         if event.type == "LEFTMOUSE":
             if event.value in {"PRESS", "DOUBLE_CLICK"}:
@@ -148,8 +165,3 @@ class PatternTool:
             self.typed += event.unicode
             return None
         return self.key(context, event)
-
-    def _clean_up(self, context):
-        state.set_overlay(None)
-        context.workspace.status_text_set(None)
-        state.redraw(context)
