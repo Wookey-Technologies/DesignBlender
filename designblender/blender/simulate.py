@@ -10,7 +10,7 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, shape_object, state, store
+from . import body, cloth_drag, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -112,6 +112,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         self.gravity = settings.gravity
         self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
                          0.0 if settings.floor else None)
+        self.drag = cloth_drag.Drag(self.runner, mesh, data.locked, positions)
 
     def _changed(self, context):
         """What changed so that the simulation no longer fits, or None."""
@@ -132,8 +133,27 @@ class DESIGNBLENDER_OT_simulate(Operator):
 
     def modal(self, context, event):
         if self.runner is not _runner:  # ended by undo or loading a file
+            self.drag.release()
             return {"CANCELLED"}  # unlike FINISHED, adds no undo step
         undo = event.type == "Z" and (event.ctrl or event.oskey)
+        if self.drag.held:
+            if event.type == "ESC" and event.value == "PRESS":
+                self.drag.release()
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                self.drag.release()
+                return {"RUNNING_MODAL"}
+            if event.type == "WINDOW_DEACTIVATE":
+                self.drag.release()
+            elif event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}:
+                self.drag.move(context, event)
+                return {"RUNNING_MODAL"}
+        elif (event.type == "LEFTMOUSE" and event.value == "PRESS"
+              and not (event.alt or event.ctrl or event.oskey or event.shift)
+              and _runner.state in {"running", "settled"}
+              and not self._changed(context)):
+            if self.drag.press(context, event, bpy.data.objects[self.shape]):
+                return {"RUNNING_MODAL"}
         if event.value == "PRESS" and (event.type == "ESC" or undo):
             _runner.stop()
         elif event.type != "TIMER":
@@ -151,6 +171,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         positions = _runner.take_positions()
         if positions is not None:
             shape_object.move(bpy.data.objects[self.shape], positions)
+            self.drag.positions = positions
         state.redraw(context)
         if current == "failed":
             self.report({"ERROR"}, _runner.error)
@@ -162,11 +183,13 @@ class DESIGNBLENDER_OT_simulate(Operator):
         return {"PASS_THROUGH"}
 
     def cancel(self, context):  # Blender closed the window or is quitting
+        self.drag.release()
         _stop()
 
     def _finish(self, context, message):
         global _message
         steps = _runner.steps
+        self.drag.release()
         _stop()
         _message = f"{message} after {steps} steps" if steps else message
         state.redraw(context)
