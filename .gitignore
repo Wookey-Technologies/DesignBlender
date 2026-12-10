@@ -5,3 +5,7 @@ __pycache__/
 /build/
 /dist/
 /designblender/solver/bin/
+
+# Local agent instructions and logs
+.claude/
+.codex-reviews/
