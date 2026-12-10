@@ -31,9 +31,15 @@ def load(root):
     return document.loads(root[PROPERTY])
 
 
-def save(root, garment):
-    """Replace the document. An invalid one raises and changes nothing."""
+def save(root, garment, undo_message=None):
+    """Replace the document. An invalid one raises and changes nothing.
+
+    `undo_message` adds a named undo step. Leave it out in operators that use
+    the UNDO option, because Blender adds their step when they finish.
+    """
     root[PROPERTY] = document.dumps(garment)
+    if undo_message is not None:
+        bpy.ops.ed.undo_push(message=undo_message)
 
 
 def roots(scene):

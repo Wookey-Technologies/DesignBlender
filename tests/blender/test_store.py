@@ -19,10 +19,10 @@ class StoreTest(unittest.TestCase):
         (root,) = store.roots(bpy.context.scene)
         return root
 
-    def set_grain(self, value):
+    def set_grain(self, value, undo_message=None):
         garment = store.load(self.root())
         garment.pieces[0].grain = value
-        store.save(self.root(), garment)
+        store.save(self.root(), garment, undo_message)
 
     def grain(self):
         return store.load(self.root()).pieces[0].grain
@@ -32,8 +32,7 @@ class StoreTest(unittest.TestCase):
         store.create(bpy.context, two_panels())
         bpy.ops.ed.undo_push(message="Create")
         for value in (1.0, 2.0):
-            self.set_grain(value)
-            bpy.ops.ed.undo_push(message="Edit")
+            self.set_grain(value, undo_message="Turn grain")
 
         self.assertEqual(bpy.ops.ed.undo(), {"FINISHED"})
         self.assertEqual(self.grain(), 1.0)
