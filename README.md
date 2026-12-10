@@ -14,6 +14,9 @@ Requires Blender 5.3 or newer. Run every test with:
 scripts/test.sh
 ```
 
+Simulation also needs the native solver, built with `scripts/build_native.sh`.
+Its tests are skipped without it. See [native/README.md](native/README.md).
+
 The interactive tools have their own tests, which open a Blender window and
 send it simulated mouse and key events:
 

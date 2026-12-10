@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+// Gaia c229692 VBDTriMeshStVK.cpp StVK membrane equations, Apache-2.0.
+#pragma once
+#include "Numeric.h"
+#include <string>
+namespace SansarClothFit {
+// Plane-stress membrane resultants (N/m), not 3D moduli (Pa).
+// nuWeftWarp is transverse warp contraction under weft loading;
+// reciprocity derives nuWarpWeft = nuWeftWarp * warp / weft.
+struct FabricParameters {
+    double weft = 30000, warp = 50000, shear = 120, nuWeftWarp = .2;
+    double bending = 2e-5; // physical flexural rigidity per unit width, N m
+    double density = .2, friction = .3; // kg/m^2, dimensionless
+    double bodySkinOffset = .0025; // m; particle/body clearance floor and OGC body-contact target inset
+    void validate() const;
+};
+FabricParameters fabricPreset(const std::string&);
+struct TriangleChart {
+    std::array<Vec3,3> metric{}; // meters; x=weft, y=warp, z=0
+    Vec3 weft{1,0,0}, warp{0,1,0}; // stored world frame for rest-metric resize
+    bool operator==(const TriangleChart& c) const { return metric==c.metric && weft==c.weft && warp==c.warp; }
+};
+struct RestTriangle {
+    double area = 0;
+    std::array<double, 3> g0{}, g1{};
+    double mu = 0, lambda = 0;
+    double c00 = 0, c01 = 0, c11 = 0, shear = 0;
+    double collapseStiffness = 0; // experimental guard; zero retains StVK
+};
+RestTriangle restTriangle(Vec3, Vec3, Vec3, double young, double poisson = .3);
+RestTriangle restTriangle(const TriangleChart&, const FabricParameters&);
+// C2 area-collapse barrier, inactive above J=0.25. Derivatives are with
+// respect to dimensionless current/rest area J; gradient is dJ/dx.
+struct MembraneAreaBarrier {
+    double ratio=0, energy=0, first=0, second=0;
+    std::array<Vec3,3> gradient{};
+};
+MembraneAreaBarrier membraneAreaBarrier(const RestTriangle&, const std::array<Vec3,3>&);
+double membraneEnergy(const RestTriangle&, const std::array<Vec3, 3>&);
+double maximumStretch(const RestTriangle&, const std::array<Vec3,3>&);
+// Active over-extension energy, with a positive Gauss-Newton block.
+void stretchRecoveryBlock(const RestTriangle&, const std::array<Vec3,3>&, unsigned corner,
+                          double limit, Vec3& force, Mat3& hessian);
+// Spectral-norm sublevel along a single-corner chord; convex, no projection.
+double stretchPathFraction(const RestTriangle&, const std::array<Vec3,3>&, unsigned corner,
+                          Vec3 displacement, double limit);
+void membraneBlock(const RestTriangle&, const std::array<Vec3, 3>&, unsigned corner, Vec3& force,
+                   Mat3& hessian);
+// Aggregate guide budget: 1% of the weakest local rest-membrane stiffness,
+// with force limited to its response over 2% of a local material length.
+struct RecoveryGuideBudget { double stiffness = 0, force = 0; };
+RecoveryGuideBudget recoveryGuideBudget(const RestTriangle&, unsigned corner, double loading,
+                                      double progress);
+double spendRecoveryGuideBudget(std::vector<RecoveryGuideBudget>&, std::array<uint32_t,4> ids,
+                               std::array<double,4> weights, double distance, double requested);
+struct RecoveryGuideSpring { double energy = 0, stiffness = 0; };
+RecoveryGuideSpring recoveryGuideSpring(double stiffness, double forceCap, double distance);
+double dihedral(const std::array<Vec3,4>&, std::array<Vec3,4>* gradient = nullptr, unsigned gradientCorner = 4);
+void bendingBlock(const std::array<Vec3,4>&, double restAngle, double stiffness,
+                  unsigned corner, Vec3& force, Mat3& hessian, bool exactHessian = false);
+double bendingEnergy(const std::array<Vec3,4>&, double restAngle, double stiffness);
+double bendingWeight(const std::array<Vec3,4>& rest, double rigidity);
+} // namespace SansarClothFit

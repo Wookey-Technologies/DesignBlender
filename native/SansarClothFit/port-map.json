@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "gaia_sha": "c229692045465a76233f9fba9197fb22bbfb3694",
+  "newton_sha": "1a7c55167183dca71b3ad3b33c3d5ab8354b54b3",
+  "license": "Apache-2.0",
+  "reference_files": [
+    {
+      "path": "Code/External/Gaia/Modules/VBDCloth/VBDTriMeshStVK.cpp",
+      "sha256": "5a7e7197b86812798754073fc8c911cc0900777c814b90fa31cba6f150368d3f",
+      "upstream_url": "https://github.com/AnkaChan/Gaia/blob/c229692045465a76233f9fba9197fb22bbfb3694/Simulator/Modules/VBDCloth/VBDTriMeshStVK.cpp",
+      "upstream_sha256_lf": "7215fd6870a0e88c8678465410f3ba45f6bfdd46a63fdf2b7a39eb01330edf4b",
+      "source_license": "Apache-2.0"
+    },
+    {
+      "path": "Code/External/Gaia/Modules/VBDCloth/VBDClothPhysics.cpp",
+      "sha256": "14dc1402f39f8b82b66a75cb9ddf3b05f6ce6ce0bf35b8051af3b1a847fdc8ae",
+      "upstream_url": "https://github.com/AnkaChan/Gaia/blob/c229692045465a76233f9fba9197fb22bbfb3694/Simulator/Modules/VBDCloth/VBDClothPhysics.cpp",
+      "upstream_sha256_lf": "18468e8fc51b8a1cd8796dd6e50de6506d2993e8f2bb6af9b1175b4b51b6dad0",
+      "source_license": "Apache-2.0"
+    },
+    {
+      "path": "Code/External/Gaia/Modules/CollisionDetector/ClothContactDetector.cpp",
+      "sha256": "2a4c625a5743f2ee2c4d2fa0658f2a4bd00d59d1e8502c5de9828110158c5ec7",
+      "upstream_url": "https://github.com/AnkaChan/Gaia/blob/c229692045465a76233f9fba9197fb22bbfb3694/Simulator/Modules/CollisionDetector/ClothContactDetector.cpp",
+      "upstream_sha256_lf": "b97649f39d87827b5aaba037b90011e56dab46d635f8e78a1d8882617ceb3600",
+      "source_license": "Apache-2.0",
+      "snapshot_changes": "Research reverse-contact overflow counting, documented in External/Gaia/README.sansar.md; numerical equations unchanged."
+    },
+    {
+      "path": "Code/External/Gaia/Modules/CollisionDetector/TriMeshCollisionGeometry.cpp",
+      "sha256": "1e4483a10481b4094fcea3c8a8a39fed965444c7bb17c8e1a2d9d67018437cd8",
+      "upstream_url": "https://github.com/AnkaChan/Gaia/blob/c229692045465a76233f9fba9197fb22bbfb3694/Simulator/Modules/CollisionDetector/TriMeshCollisionGeometry.cpp",
+      "upstream_sha256_lf": "2098764e39f31b0d89ddd717f8d97c8eeb9bbb90a683183cf76d1a2e626db543",
+      "source_license": "Apache-2.0"
+    },
+    {
+      "path": ".tmp/newton/newton/_src/solvers/vbd/particle_vbd_kernels.py",
+      "sha256": "7ef9e5bf696775e7fea9ef2be978923195513cc24caec77a52eaf2bb6f1d754e",
+      "upstream_url": "https://github.com/newton-physics/newton/blob/1a7c55167183dca71b3ad3b33c3d5ab8354b54b3/newton/_src/solvers/vbd/particle_vbd_kernels.py",
+      "upstream_sha256_lf": "79a5075c62d53b2888858c3380bdae4a1b4f5c9a284a09206c88e37918c1241e",
+      "source_license": "Apache-2.0"
+    },
+    {
+      "path": ".tmp/newton/newton/_src/solvers/vbd/rigid_vbd_kernels.py",
+      "sha256": "8423db7a550ebcd30b3a22105938ddb7b0be636855cf3951be76a423d08f15fc",
+      "upstream_url": "https://github.com/newton-physics/newton/blob/1a7c55167183dca71b3ad3b33c3d5ab8354b54b3/newton/_src/solvers/vbd/rigid_vbd_kernels.py",
+      "upstream_sha256_lf": "8f0dc0fd50477025f461a9398f4a51f7dd8a499ae806230be82bc7e00fd1a412",
+      "source_license": "Apache-2.0"
+    }
+  ],
+  "ports": [
+    {
+      "local": "FabricModel.cpp",
+      "reference": "VBDTriMeshStVK.cpp",
+      "adaptation": "StVK energy, force and analytic local Hessian; compact derivative code; no quadratic bending"
+    },
+    {
+      "local": "OgcContact.cpp",
+      "reference": "ClothContactDetector.cpp; TriMeshCollisionGeometry.cpp; VBDClothPhysics.cpp",
+      "adaptation": "VF vertex/edge/face feasible regions, EE wireframe feasible OR, two-stage activation, matching barycentric reverse blocks, lagged friction; own keyed CSR"
+    },
+    {
+      "local": "PlanarDat.cpp",
+      "reference": "particle_vbd_kernels.py; rigid_vbd_kernels.py",
+      "adaptation": "direction-aware division planes, strict support test, motion fraction and isotropic query fallback; binary64 relative reserve; uncertified pairs freeze"
+    },
+    {
+      "local": "Topology.cpp; Bvh.cpp; BodyTrajectory.cpp; OverlapRecovery.cpp; VbdScene.cpp; CpuExecutor.cpp",
+      "reference": null,
+      "adaptation": "owned topology/storage/scheduling/recovery/scene"
+    }
+  ],
+  "hash_note": "sha256 records the original Windows CRLF research snapshot; upstream_sha256_lf hashes the immutable upstream file after LF normalization. Upstream URLs do not require retaining the Gaia framework or ignored Newton clone."
+}

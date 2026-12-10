@@ -19,6 +19,7 @@ are kept and it is listed in `NOTICE`.
 | `designblender/solver/` | Solver interface and backends | No |
 | `designblender/export/` | Export formats | No |
 | `designblender/blender/` | Operators, tools, panels, drawing | Yes |
+| `native/` | C++ solver and its C interface | No |
 | `tests/core/` | Tests run with Blender's bundled Python | No |
 | `tests/blender/` | Tests run inside headless Blender | Yes |
 
