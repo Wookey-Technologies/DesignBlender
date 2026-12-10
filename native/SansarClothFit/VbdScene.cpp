@@ -222,6 +222,7 @@ void VbdScene::rebuildMaterial() {
         // Welded particles mix the rest of unrelated panels, which can make
         // this hinge degenerate, so it is only read where that cannot happen.
         const bool panels=particleMaps[topology.edgeMesh[e]].weldedPairs||!meshSources[topology.edgeMesh[e]].cornerRest.empty();
+        double creaseLength=panels?0:length(x[1]-x[0]);
         if(std::isfinite(authoredFoldAngles[e]))restAngles[e]=authoredFoldAngles[e];
         else if(!panels||!meshSources[topology.edgeMesh[e]].foldAngles.empty())restAngles[e]=dihedral(x);
         if(!panels)bendWeights[e]=bendingWeight(x,meshBending[topology.edgeMesh[e]]);
@@ -242,9 +243,12 @@ void VbdScene::rebuildMaterial() {
                     lengthSquared+=dot(r[j]-r[(j+1)%3],r[j]-r[(j+1)%3]);++count;}}
             if(count!=2||area<=1e-16)throw std::runtime_error("invalid welded hinge panel support");
             bendWeights[e]=meshBending[topology.edgeMesh[e]]*(lengthSquared/count)/area;
+            creaseLength=std::sqrt(lengthSquared/count);
             if(meshSources[topology.edgeMesh[e]].foldAngles.empty())
                 restAngles[e]=originalEdge[0]==originalEdge[1]&&length(panelHinge[0]-secondEdge[0])<1e-7&&length(panelHinge[1]-secondEdge[1])<1e-7?dihedral(panelHinge):0;
         }
+        if(std::isfinite(authoredFoldAngles[e])&&authoredFoldAngles[e]!=0)
+            bendWeights[e]+=creaseStiffness*creaseLength;
         for(auto v:ids)participation.emplace_back(v,e);
     }
     hinges=makeCsr(uint32_t(positions.size()),std::move(participation));

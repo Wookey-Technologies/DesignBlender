@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
 
 #ifdef _WIN32
@@ -85,6 +86,36 @@ static std::vector<cf::Vec3> readPoints(const double* xyz, uint32_t count)
     return result;
 }
 
+using EdgeKey = std::pair<uint32_t, uint32_t>;
+struct ClothEdge
+{
+    uint32_t index, face;
+    int direction;
+};
+
+// Cooked edges are sorted by their vertex pair. Their first triangle sets
+// the dihedral sign; the garment's front is set by triangle winding.
+static std::map<EdgeKey, ClothEdge> clothEdges(const cf::MeshInput& cloth)
+{
+    std::map<EdgeKey, ClothEdge> edges;
+    for (uint32_t f = 0; f < cloth.triangles.size(); ++f)
+        for (unsigned k = 0; k < 3; ++k)
+        {
+            const auto a = cloth.triangles[f][k], b = cloth.triangles[f][(k + 1) % 3];
+            edges.emplace(std::minmax(a, b), ClothEdge{0, f, a < b ? 1 : -1});
+        }
+    uint32_t index = 0;
+    for (auto& edge : edges)
+        edge.second.index = index++;
+    return edges;
+}
+
+static void checkAngle(double angle)
+{
+    require(std::isfinite(angle) && std::abs(angle) <= 3.14159265358979323846,
+            "A fold angle must be between -180 and 180 degrees.");
+}
+
 static bool done(const cf::VbdScene& scene)
 {
     return scene.diagnostic.status != cf::FitStatus::Ready && scene.diagnostic.status != cf::FitStatus::Running &&
@@ -92,7 +123,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 3; }
+DBS_API uint32_t dbs_version() { return 4; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -158,8 +189,26 @@ DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest,
     });
 }
 
+// Signed radians, positive mountain seen from the front, independent of edge order.
+DBS_API int dbs_set_folds(dbs_session* s, const uint32_t* ids, const double* angles, uint32_t count)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "folds go after the garment and before starting");
+        const auto edges = clothEdges(s->cloth);
+        s->cloth.foldAngles.resize(edges.size(), 0);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            checkAngle(angles[i]);
+            const auto edge = edges.find(std::minmax(ids[2 * i], ids[2 * i + 1]));
+            require(edge != edges.end(), "A fold line does not follow the cloth mesh.");
+            s->cloth.foldAngles[edge->second.index] = angles[i] * edge->second.direction;
+        }
+    });
+}
+
 // Vertex a[i] is sewn to b[i]. Neighbors in each list share a boundary edge.
-DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, uint32_t count)
+// angle uses the same sign and units as dbs_set_folds.
+DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, uint32_t count, double angle)
 {
     return guarded(s, [&] {
         require(!s->started && !s->cloth.positions.empty(), "seams go after the garment and before starting");
@@ -172,6 +221,25 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
         // 100 times stiffer than the cloth over a 1 mm wide strip.
         chain.stiffness = 100 * std::sqrt(s->cloth.fabric.weft * s->cloth.fabric.warp) / .001;
         chain.bending = s->cloth.fabric.bending;
+        checkAngle(angle);
+        if (angle != 0 && count > 1)
+        {
+            const auto edges = clothEdges(s->cloth);
+            s->cloth.foldAngles.resize(edges.size(), 0);
+            for (uint32_t i = 1; i < count; ++i)
+            {
+                const auto ea = edges.find(std::minmax(a[i - 1], a[i]));
+                const auto eb = edges.find(std::minmax(b[i - 1], b[i]));
+                require(ea != edges.end() && eb != edges.end(), "A seam does not follow the cloth edge.");
+                if (i == 1)
+                    chain.restAngle = angle * ea->second.direction * (a[0] < a[1] ? 1 : -1);
+                // Once sewn, both boundaries become one hinge. Preserve its
+                // target through welding, including reversed seam spans.
+                const int first = ea->second.face < eb->second.face ? 1 : -1;
+                s->cloth.foldAngles[ea->second.index] = angle * ea->second.direction * first;
+                s->cloth.foldAngles[eb->second.index] = -angle * eb->second.direction * first;
+            }
+        }
         s->cloth.seams.push_back(std::move(chain));
     });
 }

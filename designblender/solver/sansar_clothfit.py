@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 3  # must equal dbs_version() in native/capi.cpp
+_VERSION = 4  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -35,7 +35,8 @@ def _load():
             ("add_body", ct.c_int, [session, array, count, array, count]),
             ("set_cloth", ct.c_int,
              [session, array, array, array, count, array, array, count, ct.POINTER(_Fabric)]),
-            ("add_seam", ct.c_int, [session, array, array, count]),
+            ("set_folds", ct.c_int, [session, array, array, count]),
+            ("add_seam", ct.c_int, [session, array, array, count, real]),
             ("start", ct.c_int, [session, real, real, real]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
@@ -71,7 +72,7 @@ def _array(values, kind, *shape):
     if result.shape != shape:
         raise ValueError(f"expected an array of shape {shape}, got {result.shape}")
     if kind is np.float64 and not np.isfinite(result).all():
-        raise ValueError("positions must be finite numbers")
+        raise ValueError("cloth values must be finite numbers")
     return result
 
 
@@ -127,9 +128,14 @@ class _Simulation:
                 self._call("add_body", xyz.ctypes.data, b, ids.ctypes.data, t)
             self._call("set_cloth", positions.ctypes.data, rest.ctypes.data, locked.ctypes.data, n,
                        triangles.ctypes.data, metric.ctypes.data, m, ct.byref(fabric))
-            for a, b in data.seams:
+            if data.folds:
+                edges = _array(list(data.folds), np.uint32, len(data.folds), 2)
+                angles = _array(list(data.folds.values()), np.float64, len(data.folds))
+                self._call("set_folds", edges.ctypes.data, angles.ctypes.data, len(edges))
+            angles = _array(data.seam_angles or [0.0] * len(data.seams), np.float64, len(data.seams))
+            for (a, b), angle in zip(data.seams, angles):
                 a, b = _array(a, np.uint32, len(a)), _array(b, np.uint32, len(a))
-                self._call("add_seam", a.ctypes.data, b.ctypes.data, len(a))
+                self._call("add_seam", a.ctypes.data, b.ctypes.data, len(a), angle)
             self._call("start", gravity, -np.inf if floor is None else floor, radius)
         except BaseException:
             self.close()
