@@ -32,6 +32,10 @@ repository, branch `codex/blender-clothing`, commit
   writes the angle onto both boundary edges in `MeshInput::foldAngles`, so the
   existing weld keeps the fold after the seam closes. It converts mountain and
   valley signs using triangle winding, independently of edge or seam direction.
+- `FabricModel.h` defines one added stiffness per metre of nonzero authored
+  crease. `VbdScene.cpp` and `SeamModel.cpp` add it to internal, welded, and
+  open seam hinges, scaled by rest edge length. Zero-angle edges keep their
+  original stiffness. See `FOLDS.md` for the chosen value and measured limits.
 - Left out: the importer for Sansar garment files (`V1Conversion`), which needs
   a file outside the library, `DynamicReplay.h`, and the project files.
 

@@ -41,7 +41,7 @@ static void sample(const std::vector<uint32_t>& ids,const std::vector<double>& t
 // The two sides lie in unrelated rest charts, so lengths and areas are measured
 // on each side and then combined. Averaging rest positions across the seam
 // would depend on how the panels happen to be laid out.
-static double seamBendingWeight(const SeamHinge& h,const Soa3& rest,double rigidity) {
+static double seamBendingWeight(const SeamHinge& h,const Soa3& rest,double rigidity,double angle) {
     double lengths=1,area2=0;
     for(unsigned side=0;side<2;++side){std::array<Vec3,2> end{};
         for(unsigned c=0;c<2;++c)for(unsigned k=4*c+2*side;k<4*c+2*side+2;++k)
@@ -51,7 +51,9 @@ static double seamBendingWeight(const SeamHinge& h,const Soa3& rest,double rigid
         area2+=length(cross(edge,rest.get(h.vertices[8+side])-end[0]));}
     if(!std::isfinite(area2)||area2<1e-16||!std::isfinite(rigidity)||rigidity<0)
         throw std::runtime_error("invalid seam bending weight");
-    return rigidity*2*lengths/area2;
+    double stiffness=rigidity*2*lengths/area2;
+    if(angle!=0)stiffness+=creaseStiffness*std::sqrt(lengths);
+    return stiffness;
 }
 void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement,bool preclosedFit) {
     auto n=topology.vertexMesh.size();rest.validate(n);arrangement.validate(n);
@@ -155,7 +157,7 @@ void SeamModel::reweight(const Topology& t,const Soa3& rest) {
             double k=chain.stiffness*(chain.distributed?dual:1);s.stiffness=1/(1/k+chain.compliance);
         }
     }
-    for(auto& h:bends)h.stiffness=seamBendingWeight(h,rest,chains[h.chain].bending);
+    for(auto& h:bends)h.stiffness=seamBendingWeight(h,rest,chains[h.chain].bending,chains[h.chain].restAngle);
 }
 static std::array<Vec3,4> hingePoints(const SeamHinge& h,const Soa3& x){
     std::array<Vec3,4> result{};
