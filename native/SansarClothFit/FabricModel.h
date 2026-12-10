@@ -17,6 +17,10 @@ struct FabricParameters {
     double bodySkinOffset = .0025; // m; particle/body clearance floor and OGC body-contact target inset
     void validate() const;
 };
+// Two half-width supports bend in series; equal fabrics retain their rigidity.
+inline double joinedRigidity(double a,double b) {
+    return a==b?a:(a==0||b==0?0:2*a*b/(a+b));
+}
 FabricParameters fabricPreset(const std::string&);
 struct TriangleChart {
     std::array<Vec3,3> metric{}; // meters; x=weft, y=warp, z=0
