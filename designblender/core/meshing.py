@@ -100,11 +100,13 @@ class _Edges:
 
     def __init__(self, garment, pieces):
         self.curve, self.length, self.cuts, self.spacing = {}, {}, {}, {}
+        self.unit = garment.particle_distance / 0.01
+        self.merge_distance = MERGE_DISTANCE * self.unit
         for piece in pieces:
             for edge in piece_edges(piece):
                 curve = edge_curve(piece, edge)
                 length = curves.length(curve)
-                if length <= MERGE_DISTANCE:
+                if length <= self.merge_distance:
                     raise MeshError(f"{piece.name}: {edge.id} has no length")
                 self.curve[edge.id] = curve
                 self.length[edge.id] = length
@@ -115,7 +117,7 @@ class _Edges:
         """Index of the cut at a position, or None."""
         cuts = self.cuts[edge]
         i = min(range(len(cuts)), key=lambda k: abs(cuts[k] - position))
-        return i if abs(cuts[i] - position) * self.length[edge] <= MERGE_DISTANCE else None
+        return i if abs(cuts[i] - position) * self.length[edge] <= self.merge_distance else None
 
     def cut(self, edge, position):
         """Add a cut unless there is one already. Return whether it was new."""
@@ -136,7 +138,7 @@ class _Side:
         self.spans = spans
         lengths = [abs(s.end - s.start) * edges.length[s.edge] for s in spans]
         self.length = sum(lengths)
-        if min(lengths) <= MERGE_DISTANCE:
+        if min(lengths) <= edges.merge_distance:
             raise MeshError(f"{spans[0].edge}: a sewn section has no length")
         ends = np.cumsum(lengths) / self.length
         self.ends = [*ends[:-1].tolist(), 1.0]
@@ -148,7 +150,7 @@ class _Side:
     def cuts(self, edges):
         """Every cut on this side, as positions along the side."""
         for span, low, high in zip(self.spans, self.starts, self.ends):
-            slack = MERGE_DISTANCE / edges.length[span.edge]
+            slack = edges.merge_distance / edges.length[span.edge]
             for cut in edges.cuts[span.edge]:
                 part = (cut - span.start) / (span.end - span.start)
                 if -slack <= part <= 1 + slack:
@@ -186,7 +188,7 @@ def _cut_where_lines_touch(pieces, edges):
         for edge in piece_edges(piece):
             for point in ends - {edge.start, edge.end}:
                 t, _, distance = curves.nearest(edges.curve[edge.id], piece.points[point])
-                if distance <= MERGE_DISTANCE:
+                if distance <= edges.merge_distance:
                     edges.cut(edge.id, float(curves.t_to_fraction(edges.curve[edge.id], t)))
 
 
@@ -225,7 +227,7 @@ def _segment_counts(sides, edges):
     for edge, i in parent:
         cuts = edges.cuts[edge]
         length = (cuts[i + 1] - cuts[i]) * edges.length[edge]
-        wanted = max(1, round(length / edges.spacing[edge]))
+        wanted = max(1, round(round(length / edges.spacing[edge], 9)))
         key = root((edge, i))
         most[key] = max(most.get(key, 1), wanted)
     return {key: most[root(key)] for key in parent}
@@ -278,12 +280,14 @@ def _mesh_piece(piece, edges, counts, cdt):
         ids = range(len(points), len(points) + len(inner))
         points.extend(map(tuple, inner))
         samples[edge.id] = [index[edge.start], *ids, index[edge.end]]
-    points = np.array(points, dtype=float)
+    # Work at the default particle distance, including the CDT's fixed epsilon.
+    # Rounding removes arithmetic noise from applying and undoing a size.
+    points = np.round(np.array(points, dtype=float) / edges.unit, 12)
     segments = np.array([pair for s in samples.values() for pair in zip(s, s[1:])])
 
     loops = [points[_loop(piece.outline, samples)]]
     loops += [points[_loop(line.edges, samples)] for line in piece.lines if line.hole]
-    spacing = edges.spacing[piece.outline[0].id]
+    spacing = round(edges.spacing[piece.outline[0].id] / edges.unit, 12)
     area = abs(_signed_area(loops[0]))
     if area / spacing**2 > MAX_PIECE_VERTICES:
         raise MeshError(f"{piece.name}: the particle distance is too small for its size")
@@ -314,7 +318,7 @@ def _mesh_piece(piece, edges, counts, cdt):
     for edge, ids in on_edges.items():
         if (ids < 0).any():
             raise MeshError(f"{piece.name}: internal line edge {edge} leaves the cloth")
-    return out[used], compact[faces], on_edges
+    return out[used] * edges.unit, compact[faces], on_edges
 
 
 def _loop(path, samples):
@@ -355,7 +359,7 @@ def _interior_points(loops, points, segments, spacing):
         a, d = points[i], points[j] - points[i]
         near = keep & (np.abs(grid - (a + d / 2)).max(axis=1) < np.hypot(*d) / 2 + spacing)
         offset = grid[near] - a
-        along = np.clip(offset @ d / max(d @ d, 1e-30), 0, 1)
+        along = np.clip(offset @ d / (d @ d), 0, 1) if d @ d > 0 else np.zeros(len(offset))
         gap = offset - along[:, None] * d
         keep[near] = np.hypot(gap[:, 0], gap[:, 1]) > 0.6 * spacing
     return grid[keep]

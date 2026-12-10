@@ -705,6 +705,8 @@ class DESIGNBLENDER_PT_garment(Panel):
         layout.operator(DESIGNBLENDER_OT_new_garment.bl_idname, icon="ADD")
         garment = state.garment(context)
         if garment is not None:
+            from .placement_tools import draw_size
+            draw_size(layout, state.root(context))
             layout.label(text=f"{len(garment.pieces)} pieces, {len(garment.seams)} seams")
             layout.operator(DESIGNBLENDER_OT_frame_pattern.bl_idname, icon="VIEWZOOM")
             layout.prop(context.scene.designblender_fabric, "garment_particle_distance")
