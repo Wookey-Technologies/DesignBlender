@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: triangle fabrics and rest-area support; see native/README.md.
 #pragma once
 #include "BodyContactField.h"
 #include "BodyTrajectory.h"
@@ -450,6 +451,7 @@ public:
     void prepareTargetTree();
     std::vector<RestTriangle> material;
     std::vector<double> meshYoung, meshDensity, meshBending, restAngles, bendWeights;
+    std::vector<double> vertexAreas;
     std::vector<FabricParameters> meshFabric;
     std::vector<TriangleChart> faceCharts;
     std::vector<uint8_t> chartPresent;

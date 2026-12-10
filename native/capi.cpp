@@ -123,7 +123,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 4; }
+DBS_API uint32_t dbs_version() { return 5; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -158,9 +158,10 @@ DBS_API int dbs_add_body(dbs_session* s, const double* xyz, uint32_t vertices, c
 
 // rest holds pattern positions with pieces spread apart. metric holds each
 // triangle corner's (weft, warp) coordinates, six values per triangle.
+// Each triangle selects one entry from fabrics using fabricIds.
 DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest, const uint8_t* locked,
                           uint32_t vertices, const uint32_t* ids, const double* metric, uint32_t triangles,
-                          const dbs_fabric* fabric)
+                          const uint32_t* fabricIds, const dbs_fabric* fabrics, uint32_t fabricCount)
 {
     return guarded(s, [&] {
         require(!s->started && s->cloth.positions.empty(), "the garment is already set");
@@ -175,15 +176,35 @@ DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest,
                 cloth.charts[i].metric[k] = {metric[6 * i + 2 * k], metric[6 * i + 2 * k + 1], 0};
         cloth.calibratedFabric = true;
         cloth.fabricName = "designblender";
-        cloth.fabric.weft = fabric->weft;
-        cloth.fabric.warp = fabric->warp;
-        cloth.fabric.shear = fabric->shear;
-        cloth.fabric.bending = fabric->bending;
-        cloth.fabric.density = fabric->density;
-        cloth.fabric.friction = cloth.friction = fabric->friction;
-        cloth.fabric.validate();
+        require(triangles && fabricCount, "A piece has no fabric assigned.");
+        bool uniform = true;
+        for (uint32_t i = 0; i < triangles; ++i)
+        {
+            require(fabricIds[i] < fabricCount, "A piece has no fabric assigned.");
+            const auto& f = fabrics[fabricIds[i]];
+            cf::FabricParameters material;
+            material.weft = f.weft;
+            material.warp = f.warp;
+            material.shear = f.shear;
+            material.bending = f.bending;
+            material.density = f.density;
+            material.friction = f.friction;
+            material.validate();
+            require(std::isfinite(f.thickness) && f.thickness > 0, "Fabric thickness must be positive.");
+            cloth.triangleFabrics.push_back(material);
+            uniform &= fabricIds[i] == fabricIds[0];
+            if (i == 0)
+            {
+                cloth.fabric = material;
+                cloth.friction = f.friction;
+                cloth.halfThickness = f.thickness / 2;
+            }
+            cloth.friction = std::max(cloth.friction, f.friction);
+            cloth.halfThickness = std::max(cloth.halfThickness, f.thickness / 2);
+        }
+        if (uniform)
+            cloth.triangleFabrics.clear();
         cloth.bodySkinOffset = cloth.fabric.bodySkinOffset;
-        cloth.halfThickness = fabric->thickness / 2;
         s->locked.assign(locked, locked + vertices);
         s->cloth = std::move(cloth);
     });
@@ -218,13 +239,20 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
         chain.b.assign(b, b + count);
         chain.pairedSamples = true;
         chain.distributed = true;
+        require(count > 1, "A seam needs at least two cloth points.");
+        const auto edges = clothEdges(s->cloth);
+        const auto ea = edges.find(std::minmax(a[0], a[1]));
+        const auto eb = edges.find(std::minmax(b[0], b[1]));
+        require(ea != edges.end() && eb != edges.end(), "A seam does not follow the cloth edge.");
+        const auto& materials = s->cloth.triangleFabrics;
+        const auto& fa = materials.empty() ? s->cloth.fabric : materials[ea->second.face];
+        const auto& fb = materials.empty() ? s->cloth.fabric : materials[eb->second.face];
         // 100 times stiffer than the cloth over a 1 mm wide strip.
-        chain.stiffness = 100 * std::sqrt(s->cloth.fabric.weft * s->cloth.fabric.warp) / .001;
-        chain.bending = s->cloth.fabric.bending;
+        chain.stiffness = 100 * std::max(std::sqrt(fa.weft * fa.warp), std::sqrt(fb.weft * fb.warp)) / .001;
+        chain.bending = cf::joinedRigidity(fa.bending, fb.bending);
         checkAngle(angle);
-        if (angle != 0 && count > 1)
+        if (angle != 0)
         {
-            const auto edges = clothEdges(s->cloth);
             s->cloth.foldAngles.resize(edges.size(), 0);
             for (uint32_t i = 1; i < count; ++i)
             {
