@@ -134,11 +134,12 @@ class Placement:
     counterclockwise about the axis. `tilt` turns the piece about its local
     origin, counterclockwise seen from the front.
 
-    Without a guide, the piece lies in the XY plane with its front toward +Z,
-    and the guide fields are ignored.
+    Without a guide, the piece lies in the garment's XY plane with its front
+    toward +Z, and the guide fields are ignored. The Blender adapter reads
+    this frame relative to the garment Empty; guides always use world space.
 
     The result is then rotated by `rotation` about the piece's local origin and
-    moved by `location`, both in world axes.
+    moved by `location`, in world axes for a guide or garment axes otherwise.
     """
 
     guide: Optional[str] = None

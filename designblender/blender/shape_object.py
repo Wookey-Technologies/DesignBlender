@@ -10,7 +10,7 @@ import hashlib
 import bpy
 import numpy as np
 
-from ..core import drape, meshing, placement
+from ..core import drape, editing, meshing, placement
 from . import drape_record
 from .delaunay import cdt
 
@@ -18,6 +18,110 @@ _MARK = "designblender_pieces"  # on the mesh: IDs in the order _PIECE uses
 _PIECE = "designblender_piece"
 _REST = "designblender_rest"
 _TOPOLOGY = "designblender_meshed_pattern"
+
+
+def world_matrix(obj):
+    """Where an object is now. Blender leaves matrix_world of a hidden object out of date."""
+    if obj.parent is None or obj.parent_type != "OBJECT" or obj.constraints:
+        return obj.matrix_world.copy()
+    return obj.parent.matrix_world @ obj.matrix_parent_inverse @ obj.matrix_basis
+
+
+def check_transform(obj):
+    """Refuse singular transforms before trying to write world coordinates."""
+    matrix = np.array(world_matrix(obj))
+    if (not np.isfinite(matrix).all()
+            or np.linalg.slogdet(matrix[:3, :3])[0] == 0):
+        raise placement.PlacementError(
+            "The garment has a zero or invalid scale. Set positive Scale values "
+            "on the garment, its 3D mesh and its parents first")
+
+
+def placed_positions(root, garment, piece, rest):
+    """Free placements follow the garment; guides stay with the body."""
+    positions = placement.positions(garment, piece, rest)
+    if piece.placement.guide is None:
+        world = np.array(root.matrix_world)
+        positions = positions @ world[:3, :3].T + world[:3, 3]
+    return positions
+
+
+def size_factor(root):
+    """One positive object size, under parents that only move and turn."""
+    check_transform(root)
+    parent = root.parent
+    while parent is not None:
+        linear = np.array(parent.matrix_world)[:3, :3]
+        if (not np.allclose(parent.scale, 1, rtol=0, atol=1e-5)
+                or not np.allclose(linear.T @ linear, np.eye(3), rtol=0, atol=2e-5)
+                or np.linalg.det(linear) <= 0):
+            raise placement.PlacementError(
+                "The garment has a scaled or sheared parent. Move it to an unscaled "
+                "parent while keeping its world transform before applying size")
+        parent = parent.parent
+    values = np.array(root.scale)
+    factor = float(values.mean())
+    if factor <= 0 or (values <= 0).any() or not np.allclose(values / factor, 1, rtol=0, atol=1e-5):
+        raise placement.PlacementError(
+            "Make the three Scale values equal and positive, or edit the pattern "
+            "to change its proportions")
+    linear = np.array(root.matrix_world)[:3, :3] / factor
+    if (not np.allclose(linear.T @ linear, np.eye(3), rtol=0, atol=2e-5)
+            or np.linalg.det(linear) <= 0):
+        raise placement.PlacementError(
+            "Clear shear, Delta Scale and scaled parent inverse transforms "
+            "before applying the garment size")
+    return factor
+
+
+def apply_size(root):
+    """Bake the Empty's size into the pattern without changing visible geometry."""
+    from . import store, finished_mesh
+    bpy.context.view_layer.update()
+    factor = size_factor(root)
+    children = list(root.children)
+    if root.mode != "OBJECT" or any(child.mode != "OBJECT" for child in children):
+        raise placement.PlacementError("Leave Edit Mode before applying the garment size")
+    garment = store.load(root)
+    obj = find(root)
+    if obj is not None:
+        check_transform(obj)
+        old_mesh = meshing.build(garment, cdt, piece_ids(root))
+    editing.scale_garment(garment, factor)
+    if obj is not None:
+        mesh = meshing.build(garment, cdt, piece_ids(root))
+        shape = read(obj)
+        rest = shape.rest * factor
+        # Generated vertices use the new mesh's exact float32 rest coordinates.
+        lookup = {(old_mesh.pieces[int(p)], *r): i for i, (p, r) in
+                  enumerate(zip(old_mesh.vertex_piece, old_mesh.rest.astype(np.float32)))}
+        for i, (p, r) in enumerate(zip(shape.vertex_piece, shape.rest)):
+            j = lookup.get((shape.pieces[int(p)], *r))
+            if j is not None:
+                rest[i] = mesh.rest[j]
+        data = obj.data.copy()
+        data.attributes[_REST].data.foreach_set("vector", rest.ravel().astype(np.float32))
+        if data.get(_TOPOLOGY) == topology_stamp(old_mesh):
+            data[_TOPOLOGY] = topology_stamp(mesh)
+        _replace_mesh(obj, data)
+    old_world = root.matrix_world.copy()
+    inverses = [child.matrix_parent_inverse.copy() for child in children]
+    root.scale = (1, 1, 1)
+    bpy.context.view_layer.update()
+    compensation = root.matrix_world.inverted() @ old_world
+    for child, inverse in zip(children, inverses):
+        child.matrix_parent_inverse = compensation @ inverse
+    result = finished_mesh.find(root)
+    if result is not None:
+        data = result.data.copy()
+        if _REST in data.attributes:
+            attribute = data.attributes[_REST].data
+            rest = np.empty(len(attribute) * 2, np.float32)
+            attribute.foreach_get("vector", rest)
+            attribute.foreach_set("vector", rest * factor)
+        _replace_mesh(result, data)
+    store.save(root, garment)
+    bpy.context.view_layer.update()
 
 
 def topology_stamp(mesh):
@@ -55,7 +159,7 @@ def _read(obj, mesh):
     mesh.attributes[_REST].data.foreach_get("vector", rest)
     mesh.attributes[_PIECE].data.foreach_get("value", pieces)
     mesh.loop_triangles.foreach_get("vertices", triangles)
-    world = np.array(obj.matrix_world)
+    world = np.array(world_matrix(obj))
     return drape.Shape(
         list(obj.data[_MARK]), pieces.astype(int), rest.reshape(n, 2).astype(float),
         triangles.reshape(m, 3).astype(int),
@@ -83,7 +187,10 @@ def pattern_point(obj, triangle, weights):
 
 def show(root, mesh, positions):
     """Create or replace the garment's mesh object. Keeps its materials."""
+    check_transform(root)
     obj = find(root)
+    if obj is not None:
+        check_transform(obj)
     data = bpy.data.meshes.new(root.name + " 3D")
     n, m = len(mesh.rest), len(mesh.triangles)
     data.vertices.add(n)
@@ -128,9 +235,17 @@ def _replace_mesh(obj, data):
 
 def move(obj, positions):
     """Set the world position of every vertex."""
-    from . import finished_mesh
+    from . import finished_mesh, simulate, placement_tools
+    try:
+        check_transform(obj)
+    except placement.PlacementError as error:
+        if not simulate.running():
+            raise
+        simulate._runner.stop(wait=False)
+        placement_tools._report_error(str(error))
+        return
     finished_mesh.simulated(obj.parent)
-    world = np.array(obj.matrix_world.inverted())
+    world = np.array(world_matrix(obj).inverted())
     local = positions @ world[:3, :3].T + world[:3, 3]
     obj.data.vertices.foreach_set("co", local.ravel().astype(np.float32))
     obj.data.update()
@@ -188,8 +303,12 @@ def starting_shape(root, garment, reset=()):
     left out if they have none). Returns (GarmentMesh, positions, pieces left
     out because they are not placed).
     """
+    bpy.context.view_layer.update()
+    check_transform(root)
     reset = set(reset)
     obj = find(root)
+    if obj is not None:
+        check_transform(obj)
     shape = read(obj) if obj is not None else None
     known = (set(shape.pieces) if shape else set()) - reset
     ready = [p.id for p in garment.pieces if p.placement is not None or p.id in known]
@@ -208,5 +327,5 @@ def starting_shape(root, garment, reset=()):
                     positions[new] = shape.positions[old]
     for piece in missing:
         own = mesh.vertex_piece == mesh.pieces.index(piece)
-        positions[own] = placement.positions(garment, garment.piece(piece), mesh.rest[own])
+        positions[own] = placed_positions(root, garment, garment.piece(piece), mesh.rest[own])
     return mesh, positions, left_out
