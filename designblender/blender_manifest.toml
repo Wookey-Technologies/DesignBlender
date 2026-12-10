@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+
+id = "designblender"
+version = "0.1.0"
+name = "DesignBlender"
+tagline = "Draft, sew, drape and export garments"
+maintainer = "Sansar"
+type = "add-on"
+
+blender_version_min = "5.3.0"
+
+license = ["SPDX:Apache-2.0"]
+copyright = ["2026 Sansar"]
