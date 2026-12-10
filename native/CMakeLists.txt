@@ -12,6 +12,7 @@ FetchContent_Declare(eigen
   URL_HASH SHA256=8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72
   SOURCE_SUBDIR none) # headers only; skip Eigen's own build
 FetchContent_MakeAvailable(eigen)
+file(GENERATE OUTPUT eigen-source.txt CONTENT "${eigen_SOURCE_DIR}\n")
 find_package(Threads REQUIRED)
 
 file(GLOB SOLVER_SOURCES CONFIGURE_DEPENDS SansarClothFit/*.cpp)
