@@ -16,7 +16,16 @@ import numpy as np
 from ..core import document, meshing, placement
 from ..export import sansar, sansar_glb
 from ..export.sansar import ExportError
-from . import shape_object, state, store
+from . import drape_record, shape_object, state, store
+
+
+def read_body_record(root):
+    """Return (stored drape record, warnings) for the future v2 exporter."""
+    obj = shape_object.find(root)
+    record = drape_record.read(obj.data) if obj is not None else None
+    warnings = [] if record is not None else [
+        "The garment has no recorded body. Simulate it on a body before exporting."]
+    return record, warnings
 
 
 def _addon_version():

@@ -119,6 +119,7 @@ def find_tests():
 def run_all():
     """Run every test as one long generator."""
     results = []
+    view_center = None
     for name, test in find_tests():
         window = bpy.context.window_manager.windows[0]
         area = max(window.screen.areas, key=lambda a: a.width * a.height)
@@ -132,7 +133,16 @@ def run_all():
         with ui.context():
             # Each test starts with the same view; navigation and 3D tests change it.
             bpy.ops.view2d.reset()
+            # Reset retains a pan after switching editors. Restore the first
+            # canvas's center so later events stay in the same view.
+            if view_center is None:
+                view_center = pattern_editor.to_table(ui.region, ui.region.width / 2, ui.region.height / 2)
+            else:
+                x, y = pattern_editor.to_region(ui.region, view_center)
+                bpy.ops.view2d.pan(deltax=round(x - ui.region.width / 2),
+                                   deltay=round(y - ui.region.height / 2))
             bpy.ops.ed.undo_push(message=name)
+        yield
         try:
             yield from test(ui)
             print(f"{name} ... ok")

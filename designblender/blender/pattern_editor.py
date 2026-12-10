@@ -21,7 +21,7 @@ from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
-from ..core import curves, document, editing, picking
+from ..core import bands, curves, document, editing, picking
 from ..core.document import piece_edges
 from . import state, store
 
@@ -35,6 +35,7 @@ _SNAP_PIXELS = 10
 
 _FILL_OFF = (0.4, 0.4, 0.4, 0.25)
 _OUTLINE = (0.85, 0.88, 0.92, 1.0)
+_PARTNER = (0.6, 0.75, 0.95, 1.0)
 _LINE = (0.55, 0.75, 0.85, 1.0)
 _POINT = (1.0, 1.0, 1.0, 1.0)
 _NOTCH = (1.0, 0.85, 0.3, 1.0)
@@ -43,6 +44,11 @@ _SELECTED = (1.0, 0.55, 0.1, 1.0)
 _HOVER = (1.0, 0.85, 0.6, 1.0)
 _HANDLE = (0.6, 0.6, 0.6, 1.0)
 _SEAM_OFF = (0.5, 0.5, 0.5, 0.6)
+_BAND = (0.10, 0.48, 0.39, 1.0)
+_BAND_OFF = (0.27, 0.33, 0.31, 1.0)
+_RAIL = (0.25, 0.9, 0.75, 0.8)
+_RAIL_OFF = (0.4, 0.5, 0.45, 0.5)
+_RAIL_SELECTED = (1.0, 0.65, 0.2, 1.0)
 
 # With more edges than this selected, their lengths would only be clutter.
 _MAX_LENGTHS = 12
@@ -82,7 +88,7 @@ class Drawing:
     """Plain geometry in table meters, ready to be sent to the GPU."""
 
     fills: list = field(default_factory=list)  # (triangle corners, color)
-    lines: list = field(default_factory=list)  # (polyline, width in pixels, color)
+    lines: list = field(default_factory=list)  # (polyline or (n, 2, 2) segments, width in pixels, color)
     points: list = field(default_factory=list)  # (positions, size in pixels, color)
     labels: list = field(default_factory=list)  # (position, text)
 
@@ -116,9 +122,14 @@ def build(garment, selection, hover, format_length=None):
     """
     drawing = Drawing()
     colors = {fabric.id: _fabric_fill(fabric.color) for fabric in garment.fabrics}
+    partners = set()
+    for pair in garment.pairs:
+        if (pair.a in selection) != (pair.b in selection):
+            partners.add(pair.b if pair.a in selection else pair.a)
     for piece in garment.pieces:
         color = _FILL_OFF if piece.state == "off" else colors[piece.fabric or garment.default_fabric]
-        _build_piece(drawing, piece, selection, hover, color)
+        cloth = _build_piece(drawing, piece, selection, hover, color, piece.id in partners)
+        _build_bands(drawing, garment, piece, cloth, selection, hover)
     owners = garment.edge_owners()
     for seam in garment.seams:
         chosen = seam.id in selection
@@ -166,7 +177,7 @@ def build(garment, selection, hover, format_length=None):
     return drawing
 
 
-def _build_piece(drawing, piece, selection, hover, color):
+def _build_piece(drawing, piece, selection, hover, color, partner=False):
     outline = picking.path_polyline(piece, piece.outline)
     holes = [picking.path_polyline(piece, line.edges) for line in piece.lines if line.hole]
     loops = [[(x, y, 0.0) for x, y in loop[:-1]] for loop in [outline, *holes]]
@@ -176,7 +187,7 @@ def _build_piece(drawing, piece, selection, hover, color):
 
     chosen = piece.id in selection
     hovered = hover is not None and hover.kind == "piece" and hover.id == piece.id
-    color = _SELECTED if chosen else _HOVER if hovered else _OUTLINE
+    color = _SELECTED if chosen else _HOVER if hovered else _PARTNER if partner else _OUTLINE
     drawing.lines.append((outline, 2.5 if chosen else 1.5, color))
     for line in piece.lines:
         line_chosen = line.id in selection
@@ -216,6 +227,37 @@ def _build_piece(drawing, piece, selection, hover, color):
     ):
         if any(wanted):
             drawing.points.append((places[wanted], size, color))
+    return triangles[:, :2].reshape(-1, 3, 2)
+
+
+def _build_bands(drawing, garment, piece, cloth, selection, hover):
+    """Show where this piece's cloth is held on the body."""
+    edges = {edge.id: edge for edge in piece_edges(piece)}
+    for attachment in garment.attachments:
+        paths = []
+        for span in attachment.spans:
+            if span.edge in edges:
+                curve = editing.to_table(piece, editing.edge_curve(piece, edges[span.edge]))
+                ends = sorted(float(t) for t in curves.fraction_to_t(curve, [span.start, span.end]))
+                part = curves.subcurve(curve, *ends)
+                paths.append((curves.length(part), curves.flatten(part, picking.TOLERANCE)))
+        if not paths:
+            continue
+        chosen = attachment.id in selection or (hover is not None and hover.id == attachment.id)
+        rail_color = _RAIL_SELECTED if chosen else _RAIL if attachment.enabled else _RAIL_OFF
+        label = None
+        for _, path in sorted(paths, key=lambda item: -item[0]):
+            fill = bands.band(path, attachment.width, cloth).reshape(-1, 2)
+            if len(fill):
+                drawing.fills.append((fill, _BAND if attachment.enabled else _BAND_OFF))
+            # Halfway into the band, the dashes stay clear of edges and seams.
+            dashes, middles = bands.rails(path, attachment.width / 2.0, cloth)
+            if len(dashes):
+                drawing.lines.append((dashes, 2.0 if chosen else 1.0, rail_color))
+            if label is None:
+                label = next((m for m in middles if bands.is_on(m, cloth)), None)
+        if label is not None:
+            drawing.labels.append((label, attachment.region.title()))
 
 
 def _build_grain(drawing, piece, middle, reach):
@@ -292,7 +334,8 @@ def _batches(drawing):
         return batch_for_shader(shader, kind, {"pos": flat})
 
     result = [(fill, batch(fill, "TRIS", p), color, None, None) for p, color in drawing.fills]
-    result += [(line, batch(line, "LINE_STRIP", p), color, width, None) for p, width, color in drawing.lines]
+    result += [(line, batch(line, "LINES", np.reshape(p, (-1, 2))) if np.ndim(p) == 3 else batch(line, "LINE_STRIP", p),
+                color, width, None) for p, width, color in drawing.lines]
     result += [(point, batch(point, "POINTS", p), color, None, size) for p, size, color in drawing.points]
     return result
 

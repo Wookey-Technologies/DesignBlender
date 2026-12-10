@@ -17,7 +17,7 @@ from ..core import body_guides, meshing, placement
 from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
 from ..core.placement import guide_frame
-from . import body, shape_object, state, store
+from . import body, drape_record, shape_object, state, store
 from .field_edit import FieldEdit, normalized
 from .pattern_tool import MouseTool
 
@@ -369,7 +369,7 @@ def _edit_single_placement(context, mutate, field, value):
         value = normalized(value)
         _field_edit = _field_edit.continuing(key, stamp) if _field_edit else None
         if _field_edit is not None and _field_edit.restores(value):
-            text, shape = _field_edit.snapshot
+            text, shape, record = _field_edit.snapshot
             root[store.PROPERTY] = text
             obj = shape_object.find(root)
             if shape is None:
@@ -378,6 +378,9 @@ def _edit_single_placement(context, mutate, field, value):
                 shape_object.move(obj, shape.positions)
             else:
                 shape_object.show(root, shape, shape.positions)
+            obj = shape_object.find(root)
+            if obj is not None:
+                drape_record.restore(obj.data, record)
             _forget_field_edit()
             state.garment(context)
             state.redraw(context)
@@ -389,7 +392,8 @@ def _edit_single_placement(context, mutate, field, value):
         if _field_edit is None:
             obj = shape_object.find(root)
             _field_edit = FieldEdit(key, current,
-                                    (root[store.PROPERTY], shape_object.read(obj) if obj else None), stamp)
+                                    (root[store.PROPERTY], shape_object.read(obj) if obj else None,
+                                     drape_record.read(obj.data) if obj else None), stamp)
         mutate(garment, piece)
         affected = [piece.id]
         plane_origin, plane_normal = mirror_plane(context.scene.designblender.body)
@@ -968,6 +972,7 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
                 else:
                     store.save(self.root, self.last_garment)
                     shape_object.move(self.obj, self.last_positions)
+                    drape_record.clear(self.obj.data)
                     state.garment(context)
                     state.redraw(context)
             except (placement.PlacementError, meshing.MeshError, ReferenceError) as error:

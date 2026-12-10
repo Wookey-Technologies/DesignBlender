@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -35,6 +35,8 @@ Quat = tuple[float, float, float, float]  # w, x, y, z
 
 PieceState = Literal["active", "frozen", "off"]
 FoldDirection = Literal["mountain", "valley"]  # seen from the front of the cloth
+AttachmentRegion = Literal["neck", "shoulders", "chest", "waist", "hips", "wrists", "ankles", "other"]
+ATTACHMENT_REGIONS = typing.get_args(AttachmentRegion)
 
 _ID = re.compile(r"[a-z]+-([1-9][0-9]*)")
 
@@ -189,6 +191,24 @@ class Seam:
 
 
 @dataclass
+class Attachment:
+    """A line held on the body.
+
+    Width is meters into the cloth on either side of the line, measured in
+    the flat pattern within the piece owning each span, never across a seam.
+    Stiffness is N/m^3: force per meter of displacement per square meter of
+    cloth. None lets the solver choose.
+    """
+
+    id: str
+    region: AttachmentRegion
+    spans: list[Span]
+    width: float = 0.03
+    stiffness: Optional[float] = None
+    enabled: bool = True
+
+
+@dataclass
 class Pair:
     """Two pieces that are mirror images of each other.
 
@@ -234,6 +254,7 @@ class Garment:
     guides: list[Guide] = field(default_factory=list)
     particle_distance: float = 0.01  # m
     next_id: int = 1
+    attachments: list[Attachment] = field(default_factory=list)
 
     def new_id(self, kind: str) -> str:
         """Return an unused ID such as "edge-12"."""
@@ -366,6 +387,24 @@ def validate(garment: Garment) -> None:
                 if span.start == span.end:
                     say(f"{seam.id} side {side} has no length on {span.edge}")
 
+    for attachment in garment.attachments:
+        claim(attachment.id, "an attachment")
+        if attachment.region not in ATTACHMENT_REGIONS:
+            say(f"{attachment.id} region must be one of {', '.join(ATTACHMENT_REGIONS)}")
+        if not attachment.width > 0:
+            say(f"{attachment.id} width must be positive")
+        if attachment.stiffness is not None and not attachment.stiffness > 0:
+            say(f"{attachment.id} stiffness must be positive")
+        if not attachment.spans:
+            say(f"{attachment.id} spans are empty")
+        for span in attachment.spans:
+            if span.edge not in edges:
+                say(f"{attachment.id} uses missing edge {span.edge}")
+            if not (0 <= span.start <= 1 and 0 <= span.end <= 1):
+                say(f"{attachment.id} must stay within 0 to 1 of {span.edge}")
+            if span.start == span.end:
+                say(f"{attachment.id} has no length on {span.edge}")
+
     pieces = {p.id: p for p in garment.pieces}
     paired: set[str] = set()
     for pair in garment.pairs:
@@ -482,8 +521,10 @@ def loads(text: str) -> Garment:
     if not isinstance(data, dict) or "schema_version" not in data:
         raise DocumentError("not a DesignBlender garment")
     version = data["schema_version"]
-    if version != SCHEMA_VERSION:
+    if type(version) is not int or version not in (1, SCHEMA_VERSION):
         raise DocumentError(f"schema version {version} is not supported; expected {SCHEMA_VERSION}")
+    if version == 1 and isinstance(data.get("garment"), dict):
+        data["garment"].setdefault("attachments", [])
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment
