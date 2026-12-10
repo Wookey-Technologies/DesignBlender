@@ -11,7 +11,7 @@ import numpy as np
 from mathutils import Euler, Matrix
 
 import designblender
-from designblender.blender import body, placement_tools, shape_object, state, store
+from designblender.blender import body, drape_record, placement_tools, shape_object, state, store
 from designblender.core import body_guides, document, editing, placement
 from designblender.core.document import Guide, Pair, Placement
 
@@ -141,13 +141,18 @@ class PlacementToolsTest(unittest.TestCase):
                 obj = shape_object.find(root)
                 original = shape_object.read(obj).positions + (0, 0, 0.5)
                 shape_object.move(obj, original)
+                snapshot = body.read(bpy.context, bpy.context.scene.designblender.body)
+                drape_record.write(obj.data, snapshot, original, True)
+                record = drape_record.read(obj.data)
                 text = root[store.PROPERTY]
                 value = getattr(settings, field)
                 setattr(settings, field, "NONE" if field == "guide" else value - 0.05)
                 self.assertNotEqual(root[store.PROPERTY], text)
+                self.assertIsNone(drape_record.read(shape_object.find(root).data))
                 setattr(settings, field, value)
                 self.assertEqual(root[store.PROPERTY], text)
                 np.testing.assert_array_equal(shape_object.read(obj).positions, original.astype(np.float32))
+                self.assertEqual(drape_record.read(obj.data), record)
 
     def test_unchanged_numeric_value_preserves_cloth(self):
         root, _, _ = self.placed_scene()

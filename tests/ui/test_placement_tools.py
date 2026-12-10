@@ -7,7 +7,7 @@ import numpy as np
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 from mathutils import Euler, Vector
 
-from designblender.blender import placement_tools, shape_object, state, store
+from designblender.blender import body, drape_record, placement_tools, shape_object, state, store
 from designblender.core import document, editing, placement
 from designblender.core.document import Pair
 from blender.test_placement_tools import make_standing_body
@@ -126,6 +126,12 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     orig_height = g0.piece(front_id).placement.height
     orig_tilt = g0.piece(front_id).placement.tilt
     orig_positions = _shape().positions.copy()
+    obj = shape_object.find(state.root(bpy.context))
+    snapshot = body.read(bpy.context, bpy.context.scene.designblender.body)
+    drape_record.write(obj.data, snapshot, orig_positions, True)
+    record = drape_record.read(obj.data)
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Stored drape")
     front_center = placement.positions(g0, g0.piece(front_id), np.array([[0.0, 0.0]]))[0]
     start_px = _screen_of(ui, front_center)
 
@@ -137,6 +143,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     assert abs(g1.piece(front_id).placement.height - orig_height) > 0.03
     assert math.isclose(g1.piece(front_id).placement.tilt, orig_tilt, abs_tol=1e-6)
     shape1 = _shape()
+    assert drape_record.read(shape_object.find(state.root(bpy.context)).data) is None
     back_mask = shape1.vertex_piece == shape1.pieces.index(back_id)
     assert np.allclose(shape1.positions[back_mask], orig_positions[back_mask], atol=1e-5)
 
@@ -148,6 +155,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     assert math.isclose(g_undo.piece(front_id).placement.around, orig_around, abs_tol=1e-6)
     assert math.isclose(g_undo.piece(front_id).placement.height, orig_height, abs_tol=1e-6)
     assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
+    assert drape_record.read(shape_object.find(state.root(bpy.context)).data) == record
 
     # 3. ESC mid-drag restores both document and 3D shape.
     ui.at = start_px
@@ -166,6 +174,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     assert math.isclose(g_esc.piece(front_id).placement.around, orig_around, abs_tol=1e-6)
     assert math.isclose(g_esc.piece(front_id).placement.height, orig_height, abs_tol=1e-6)
     assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
+    assert drape_record.read(shape_object.find(state.root(bpy.context)).data) == record
 
     # 4. Shift-drag turns (tilts) the piece; one undo step restores it.
     yield from _drag_pixels(ui, start_px, (start_px[0] + 50, start_px[1]), shift=True)

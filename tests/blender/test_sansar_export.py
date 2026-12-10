@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 
 import designblender
-from designblender.blender import sansar_export, shape_object, state, store
+from designblender.blender import body, drape_record, sansar_export, shape_object, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
 from designblender.core.document import Fabric, Placement, Seam, Span, new_garment
@@ -142,6 +142,21 @@ class SansarExportBlenderTest(unittest.TestCase):
         shape_object.show(root, mesh, pos)
         bpy.context.scene.designblender.garment = root
         return root, garment, mesh, pos
+
+    def test_v1_bytes_are_identical_with_or_without_a_drape_record(self):
+        root, _, _, positions = self._create_draped_tube()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tube.glb")
+            warnings = sansar_export.export(bpy.context, root, path)
+            with open(path, "rb") as stream:
+                before = stream.read()
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.1)
+            snapshot = body.read(bpy.context, bpy.context.object)
+            drape_record.write(shape_object.find(root).data, snapshot, positions, True)
+            self.assertIsNotNone(sansar_export.read_body_record(root)[0])
+            self.assertEqual(sansar_export.export(bpy.context, root, path), warnings)
+            with open(path, "rb") as stream:
+                self.assertEqual(stream.read(), before)
 
     def test_full_export_single_color_welded_v2_and_orientations(self):
         root, garment, mesh, _ = self._create_draped_tube()
