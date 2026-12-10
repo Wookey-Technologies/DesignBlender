@@ -1,0 +1,556 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Pattern editing operations on a garment document.
+
+Each function changes the garment in place and leaves it structurally valid:
+seam spans and notches stay on the same stretch of cloth, and a shape-linked
+partner piece receives the mirrored edit. A function that cannot do what was
+asked raises EditError, with a message for the user, before changing anything.
+
+"Table" coordinates are positions on the pattern table, after `Piece.layout`.
+"Local" coordinates are the piece's own frame, where points are stored. A
+shape-linked partner is the mirror image across its local Y axis.
+"""
+
+import copy
+import math
+
+import numpy as np
+
+from . import curves
+from .document import Edge, Layout, Pair, Piece, Span, piece_edges
+
+# Points closer together than this are treated as the same place.
+MIN_LENGTH = 1e-5  # m
+
+
+class EditError(ValueError):
+    """The edit is not possible. The message is written for the user."""
+
+
+# --- Geometry access ----------------------------------------------------------
+
+
+def _vec(value):
+    return (float(value[0]), float(value[1]))
+
+
+def edge_curve(piece, edge):
+    """Local control points of an edge, as core.curves expects them."""
+    start, end = np.array(piece.points[edge.start]), np.array(piece.points[edge.end])
+    if edge.start_handle is None:
+        return np.array([start, end])
+    return np.array([start, start + edge.start_handle, end + edge.end_handle, end])
+
+
+def _set_handles(edge, curve):
+    """Take an edge's handles from a curve between the edge's end points."""
+    if curves.is_line(curve):
+        edge.start_handle = edge.end_handle = None
+    else:
+        edge.start_handle = _vec(curve[1] - curve[0])
+        edge.end_handle = _vec(curve[2] - curve[3])
+
+
+def _rotation(angle):
+    c, s = math.cos(angle), math.sin(angle)
+    return np.array([[c, -s], [s, c]])
+
+
+def to_table(piece, points):
+    """Convert local points to table coordinates."""
+    return np.asarray(points, dtype=float) @ _rotation(piece.layout.rotation).T + piece.layout.position
+
+
+def to_local(piece, points):
+    """Convert table points to the piece's local coordinates."""
+    return (np.asarray(points, dtype=float) - piece.layout.position) @ _rotation(piece.layout.rotation)
+
+
+# --- Lookup -------------------------------------------------------------------
+
+
+def _paths(piece):
+    """Yield (edges, closed, line) for the outline, where line is None, and each line."""
+    yield piece.outline, True, None
+    for line in piece.lines:
+        yield line.edges, line.closed, line
+
+
+def _find_edge(garment, edge_id):
+    """Return (piece, path containing the edge, index in the path)."""
+    for piece in garment.pieces:
+        for edges, _, _ in _paths(piece):
+            for i, edge in enumerate(edges):
+                if edge.id == edge_id:
+                    return piece, edges, i
+    raise KeyError(edge_id)
+
+
+def _find_point(garment, point_id):
+    for piece in garment.pieces:
+        if point_id in piece.points:
+            return piece
+    raise KeyError(point_id)
+
+
+def linked_partner(garment, piece):
+    """Return (pair, partner piece) if the piece's shape is linked, else None."""
+    for pair in garment.pairs:
+        if pair.shape and piece.id in (pair.a, pair.b):
+            return pair, garment.piece(pair.b if piece.id == pair.a else pair.a)
+    return None
+
+
+def _partner_ids(pair, piece):
+    """Map the piece's IDs to its partner's."""
+    if piece.id == pair.a:
+        return dict(pair.match)
+    return {b: a for a, b in pair.match.items()}
+
+
+def _match(pair, piece, own_id, partner_id):
+    if piece.id == pair.a:
+        pair.match[own_id] = partner_id
+    else:
+        pair.match[partner_id] = own_id
+
+
+def _forget_missing_matches(garment, pair):
+    """Drop matches for parts that an edit removed from both pieces."""
+    piece = garment.piece(pair.a)
+    parts = set(piece.points) | {e.id for e in piece_edges(piece)}
+    parts |= {line.id for line in piece.lines} | {n.id for n in piece.notches}
+    pair.match = {a: b for a, b in pair.match.items() if a in parts}
+
+
+def _mirror_geometry(garment, piece):
+    """Copy point and handle positions, mirrored, to a shape-linked partner."""
+    link = linked_partner(garment, piece)
+    if link is None:
+        return
+    pair, partner = link
+    ids = _partner_ids(pair, piece)
+    for point_id, (x, y) in piece.points.items():
+        partner.points[ids[point_id]] = (-x, y)
+    partner_edges = {e.id: e for e in piece_edges(partner)}
+    for edge in piece_edges(piece):
+        other = partner_edges[ids[edge.id]]
+        for name in ("start_handle", "end_handle"):
+            handle = getattr(edge, name)
+            setattr(other, name, None if handle is None else (-handle[0], handle[1]))
+
+
+# --- Seam spans and notches ---------------------------------------------------
+
+
+def _rewrite_spans(garment, rewrite):
+    """Replace every seam span by rewrite(span), a list of spans.
+
+    Neighboring spans that now continue each other are joined. Seams that lose
+    a whole side are removed.
+    """
+    kept = []
+    for seam in garment.seams:
+        for side in ("a", "b"):
+            spans = []
+            for span in (new for old in getattr(seam, side) for new in rewrite(old)):
+                last = spans[-1] if spans else None
+                if (last and last.edge == span.edge and abs(last.end - span.start) < 1e-9
+                        and (last.end > last.start) == (span.end > span.start)):
+                    last.end = span.end
+                else:
+                    spans.append(span)
+            setattr(seam, side, spans)
+        if seam.a and seam.b:
+            kept.append(seam)
+    garment.seams[:] = kept
+
+
+def _drop_edges(garment, piece, edge_ids):
+    """Remove spans and notches that use edges about to disappear."""
+    _rewrite_spans(garment, lambda span: [] if span.edge in edge_ids else [span])
+    piece.notches[:] = [n for n in piece.notches if n.edge not in edge_ids]
+
+
+# --- Creating and deleting pieces ---------------------------------------------
+
+
+def _add_piece(garment, name, outline_curves):
+    """Add a piece from a closed loop of table-space curves."""
+    boxes = [curves.bounds(c) for c in outline_curves]
+    low = np.min([b[0] for b in boxes], axis=0)
+    high = np.max([b[1] for b in boxes], axis=0)
+    if (high - low).min() < MIN_LENGTH:
+        raise EditError("The piece has no area")
+    # The local origin is the middle of the piece, which placement bends around.
+    center = (low + high) / 2.0
+    ids = [garment.new_id("point") for _ in outline_curves]
+    points = {i: _vec(c[0] - center) for i, c in zip(ids, outline_curves)}
+    outline = []
+    for i, curve in enumerate(outline_curves):
+        edge = Edge(garment.new_id("edge"), ids[i], ids[(i + 1) % len(ids)])
+        _set_handles(edge, curve)
+        outline.append(edge)
+    piece = Piece(garment.new_id("piece"), name, points, outline, layout=Layout(_vec(center)))
+    garment.pieces.append(piece)
+    return piece
+
+
+def add_polygon(garment, name, corners):
+    """Add a straight-edged piece from table-space corners."""
+    corners = np.asarray(corners, dtype=float)
+    if len(corners) < 3:
+        raise EditError("A piece needs at least 3 corners")
+    following = np.roll(corners, -1, axis=0)
+    if np.hypot(*(following - corners).T).min() < MIN_LENGTH:
+        raise EditError("Two corners are at the same place")
+    return _add_piece(garment, name, [np.array(pair) for pair in zip(corners, following)])
+
+
+def add_rectangle(garment, name, corner, opposite):
+    """Add a rectangle between two opposite table-space corners."""
+    (x0, x1), (y0, y1) = (sorted(pair) for pair in zip(corner, opposite))
+    return add_polygon(garment, name, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+
+def add_ellipse(garment, name, corner, opposite):
+    """Add an ellipse that fills the box between two table-space corners."""
+    corner, opposite = np.asarray(corner, dtype=float), np.asarray(opposite, dtype=float)
+    center, radii = (corner + opposite) / 2.0, np.abs(opposite - corner) / 2.0
+    k = 4.0 / 3.0 * (math.sqrt(2.0) - 1.0)  # cubic approximation of a quarter circle
+    quarter = np.array([(1.0, 0.0), (1.0, k), (k, 1.0), (0.0, 1.0)])
+    turn = np.array([[0.0, 1.0], [-1.0, 0.0]])  # row vectors, counterclockwise
+    arcs = []
+    for _ in range(4):
+        arcs.append(quarter * radii + center)
+        quarter = quarter @ turn
+    return _add_piece(garment, name, arcs)
+
+
+def delete_pieces(garment, piece_ids):
+    """Delete pieces with their seams. A many-to-many seam keeps its other spans."""
+    piece_ids = set(piece_ids)
+    for piece_id in piece_ids:
+        piece = garment.piece(piece_id)
+        _drop_edges(garment, piece, {e.id for e in piece_edges(piece)})
+    garment.pairs[:] = [p for p in garment.pairs if not {p.a, p.b} & piece_ids]
+    garment.pieces[:] = [p for p in garment.pieces if p.id not in piece_ids]
+
+
+def duplicate_pieces(garment, piece_ids, offset):
+    """Copy pieces on the table, with the seams and pairs among them.
+
+    The copies are not placed in 3D. Returns them in the order given.
+    """
+    new = {}  # old ID -> new ID
+
+    def renew(old_id):
+        new[old_id] = garment.new_id(old_id.split("-")[0])
+        return new[old_id]
+
+    copies = []
+    for piece_id in piece_ids:
+        piece = copy.deepcopy(garment.piece(piece_id))
+        piece.id = renew(piece.id)
+        piece.points = {renew(i): p for i, p in piece.points.items()}
+        for edge in piece_edges(piece):
+            edge.id, edge.start, edge.end = renew(edge.id), new[edge.start], new[edge.end]
+        for line in piece.lines:
+            line.id = renew(line.id)
+        for notch in piece.notches:
+            notch.id, notch.edge = renew(notch.id), new[notch.edge]
+        piece.layout.position = _vec(np.add(piece.layout.position, offset))
+        piece.placement = None
+        copies.append(piece)
+    garment.pieces.extend(copies)
+
+    for seam in list(garment.seams):
+        if all(span.edge in new for span in seam.a + seam.b):
+            seam = copy.deepcopy(seam)
+            seam.id = garment.new_id("seam")
+            for span in seam.a + seam.b:
+                span.edge = new[span.edge]
+            garment.seams.append(seam)
+    for pair in list(garment.pairs):
+        if pair.a in new and pair.b in new:
+            match = {new[a]: new[b] for a, b in pair.match.items() if a in new and b in new}
+            garment.pairs.append(Pair(
+                garment.new_id("pair"), new[pair.a], new[pair.b], pair.shape, pair.placement, match))
+    return copies
+
+
+# --- Moving whole pieces ------------------------------------------------------
+
+
+def move_pieces(garment, piece_ids, offset):
+    for piece_id in dict.fromkeys(piece_ids):
+        layout = garment.piece(piece_id).layout
+        layout.position = _vec(np.add(layout.position, offset))
+
+
+def rotate_pieces(garment, piece_ids, angle, pivot):
+    """Turn pieces on the table, counterclockwise. The cloth does not change."""
+    for piece_id in dict.fromkeys(piece_ids):
+        layout = garment.piece(piece_id).layout
+        arm = np.subtract(layout.position, pivot)
+        layout.position = _vec(_rotation(angle) @ arm + pivot)
+        layout.rotation = math.remainder(layout.rotation + angle, math.tau)
+
+
+def scale_pieces(garment, piece_ids, scale, pivot):
+    """Resize pieces along the table's X and Y axes."""
+    if min(scale) <= 0:
+        raise EditError("Scale must be more than zero")
+    matrix = np.diag(np.asarray(scale, dtype=float))
+    resized = set()
+    for piece_id in dict.fromkeys(piece_ids):
+        piece = garment.piece(piece_id)
+        piece.layout.position = _vec(matrix @ np.subtract(piece.layout.position, pivot) + pivot)
+        if piece.id in resized:  # already resized as its partner's mirror image
+            continue
+        _transform_locally(piece, set(piece.points), matrix, np.zeros(2), np.zeros(2))
+        _mirror_geometry(garment, piece)
+        link = linked_partner(garment, piece)
+        resized |= {piece.id} | ({link[1].id} if link else set())
+
+
+def _transform_locally(piece, point_ids, table_matrix, local_pivot, local_offset):
+    turn = _rotation(piece.layout.rotation)
+    matrix = turn.T @ table_matrix @ turn
+    for point_id in point_ids:
+        arm = np.subtract(piece.points[point_id], local_pivot)
+        piece.points[point_id] = _vec(matrix @ arm + local_pivot + local_offset)
+    for edge in piece_edges(piece):
+        # An edge between a moved and a still point keeps its handles, so
+        # the curve leaves both ends in the same direction as before.
+        if edge.start_handle is not None and edge.start in point_ids and edge.end in point_ids:
+            edge.start_handle = _vec(matrix @ edge.start_handle)
+            edge.end_handle = _vec(matrix @ edge.end_handle)
+
+
+# --- Moving points and shaping edges ------------------------------------------
+
+
+def transform_points(garment, point_ids, offset=(0.0, 0.0), matrix=((1.0, 0.0), (0.0, 1.0)), pivot=(0.0, 0.0)):
+    """Turn or scale points about a pivot, then move them. All in table space.
+
+    If both pieces of a shape-linked pair are included, the piece that comes
+    first in the garment decides the result.
+    """
+    point_ids = set(point_ids)
+    matrix = np.asarray(matrix, dtype=float)
+    missing = point_ids - {p for piece in garment.pieces for p in piece.points}
+    if missing:
+        raise KeyError(min(missing))
+    done = set()
+    for piece in garment.pieces:
+        own = point_ids & set(piece.points)
+        if not own or piece.id in done:
+            continue
+        local_offset = np.asarray(offset, dtype=float) @ _rotation(piece.layout.rotation)
+        _transform_locally(piece, own, matrix, to_local(piece, pivot), local_offset)
+        _mirror_geometry(garment, piece)
+        link = linked_partner(garment, piece)
+        if link:
+            done.add(link[1].id)
+
+
+def set_curved(garment, edge_id, curved):
+    """Switch an edge between straight and curved. A new curve starts straight."""
+    piece, path, i = _find_edge(garment, edge_id)
+    edge = path[i]
+    if curved == (edge.start_handle is not None):
+        return
+    closed = next(closed for edges, closed, _ in _paths(piece) if edges is path)
+    if not curved and closed and len(path) == 2 and path[1 - i].start_handle is None:
+        raise EditError("A shape with two edges needs at least one curve")
+    curve = edge_curve(piece, edge)
+    _set_handles(edge, curves.line_to_cubic(curve) if curved else curve[[0, -1]])
+    _mirror_geometry(garment, piece)
+
+
+def set_handles(garment, edge_id, start_handle=None, end_handle=None):
+    """Move one or both handles of a curved edge. Values are local offsets."""
+    piece, path, i = _find_edge(garment, edge_id)
+    edge = path[i]
+    if edge.start_handle is None:
+        raise EditError("Make the edge curved first")
+    if start_handle is not None:
+        edge.start_handle = _vec(start_handle)
+    if end_handle is not None:
+        edge.end_handle = _vec(end_handle)
+    _mirror_geometry(garment, piece)
+
+
+# --- Adding and removing points -----------------------------------------------
+
+
+def split_edge(garment, edge_id, fraction):
+    """Add a point on an edge without changing its shape.
+
+    `fraction` is a fraction of the edge's length. The edge keeps its ID for
+    the part before the point. Returns the new point ID and new edge ID.
+    """
+    piece, path, i = _find_edge(garment, edge_id)
+    total = curves.length(edge_curve(piece, path[i]))
+    if not MIN_LENGTH < fraction * total < total - MIN_LENGTH:
+        raise EditError("There is already a point here")
+    result = _split_edge(garment, piece, path, i, fraction)
+    link = linked_partner(garment, piece)
+    if link:
+        pair, partner = link
+        _, other_path, j = _find_edge(garment, _partner_ids(pair, piece)[edge_id])
+        for own, other in zip(result, _split_edge(garment, partner, other_path, j, fraction)):
+            _match(pair, piece, own, other)
+        _mirror_geometry(garment, piece)
+    return result
+
+
+def _split_edge(garment, piece, path, i, fraction):
+    edge = path[i]
+    curve = edge_curve(piece, edge)
+    first, second = curves.split(curve, float(curves.fraction_to_t(curve, fraction)))
+    point_id = garment.new_id("point")
+    piece.points[point_id] = _vec(second[0])
+    added = Edge(garment.new_id("edge"), point_id, edge.end)
+    edge.end = point_id
+    _set_handles(edge, first)
+    _set_handles(added, second)
+    path.insert(i + 1, added)
+
+    def halves(span):
+        if span.edge != edge.id:
+            return [span]
+        low, high = sorted((span.start, span.end))
+        parts = []
+        if low < fraction - 1e-9:
+            parts.append(Span(edge.id, low / fraction, min(1.0, high / fraction)))
+        if high > fraction + 1e-9:
+            rest = 1.0 - fraction
+            parts.append(Span(added.id, max(0.0, (low - fraction) / rest), min(1.0, (high - fraction) / rest)))
+        if span.start > span.end:
+            parts = [Span(p.edge, p.end, p.start) for p in reversed(parts)]
+        return parts
+
+    _rewrite_spans(garment, halves)
+    for notch in piece.notches:
+        if notch.edge == edge.id:
+            if notch.position <= fraction:
+                notch.position = notch.position / fraction
+            else:
+                notch.edge = added.id
+                notch.position = min(1.0, (notch.position - fraction) / (1.0 - fraction))
+    return point_id, added.id
+
+
+def delete_point(garment, point_id):
+    """Remove a point. Its two edges become one, which keeps the first one's ID.
+
+    At the end of an open internal line, the last edge is removed instead.
+    """
+    piece = _find_point(garment, point_id)
+    uses = [(path, closed) for path, closed, _ in _paths(piece)
+            if any(point_id in (e.start, e.end) for e in path)]
+    if len(uses) > 1:
+        raise EditError("An internal line is attached to this point")
+    path, closed = uses[0]
+    if closed:
+        curved = any(e.start_handle is not None for e in path)
+        if len(path) - 1 < (2 if curved else 3):
+            raise EditError("This shape has too few points to remove one")
+    elif len(path) == 1:
+        raise EditError("This is the line's last edge. Delete the line instead")
+
+    link = linked_partner(garment, piece)
+    _delete_point(garment, piece, point_id)
+    if link:
+        pair, partner = link
+        _delete_point(garment, partner, _partner_ids(pair, piece)[point_id])
+        _forget_missing_matches(garment, pair)
+        _mirror_geometry(garment, piece)
+
+
+def _delete_point(garment, piece, point_id):
+    path = next(path for path, _, _ in _paths(piece)
+                if any(point_id in (e.start, e.end) for e in path))
+    before = next((e for e in path if e.end == point_id), None)
+    after = next((e for e in path if e.start == point_id), None)
+    if before is None or after is None:
+        edge = before or after
+        _drop_edges(garment, piece, {edge.id})
+        path.remove(edge)
+        del piece.points[point_id]
+        return
+
+    first, second = edge_curve(piece, before), edge_curve(piece, after)
+    lengths = curves.length(first), curves.length(second)
+    ratio = lengths[0] / sum(lengths) if sum(lengths) else 0.5
+    ratio = min(max(ratio, 1e-6), 1.0 - 1e-6)
+    _set_handles(before, _join(first, second, ratio))
+    before.end = after.end
+    path.remove(after)
+    del piece.points[point_id]
+
+    def moved(edge_id, position):
+        return position * ratio if edge_id == before.id else ratio + position * (1.0 - ratio)
+
+    both = (before.id, after.id)
+    _rewrite_spans(garment, lambda span: [span] if span.edge not in both else [
+        Span(before.id, moved(span.edge, span.start), moved(span.edge, span.end))])
+    for notch in piece.notches:
+        if notch.edge in both:
+            notch.position = moved(notch.edge, notch.position)
+            notch.edge = before.id
+
+
+def _join(first, second, length_ratio):
+    """One curve close to two that meet, with the same directions at its ends.
+
+    Joining the two halves of a split curve gives back the original.
+    """
+    if curves.is_line(first) and curves.is_line(second):
+        return np.array([first[0], second[-1]])
+    u = np.linspace(0.0, 1.0, 17)
+    target = np.concatenate([curves.evaluate(first, u), curves.evaluate(second, u[1:])])
+    start, end = first[0], second[-1]
+    directions = curves.tangent(first, 0.0), -curves.tangent(second, 1.0)
+
+    # Where on the new curve the old point falls. The handles at the old point
+    # tell exactly, if both curves came from splitting one.
+    ratios = [length_ratio]
+    if not curves.is_line(first) and not curves.is_line(second):
+        left, right = np.hypot(*(first[3] - first[2])), np.hypot(*(second[1] - second[0]))
+        if left > 0 and right > 0:
+            ratios.append(left / (left + right))
+    best = None
+    for ratio in ratios:
+        t = np.concatenate([u * ratio, ratio + u[1:] * (1.0 - ratio)])
+        s = 1.0 - t
+        weights = 3 * s * s * t, 3 * s * t * t
+        fixed = np.outer(s**3 + weights[0], start) + np.outer(t**3 + weights[1], end)
+        columns = np.column_stack([np.outer(w, d).ravel() for w, d in zip(weights, directions)])
+        reach = np.linalg.lstsq(columns, (target - fixed).ravel(), rcond=None)[0]
+        if min(reach) <= 0:  # the fit would leave an end backward
+            reach = np.full(2, np.hypot(*(end - start)) / 3.0)
+        curve = np.array([start, start + reach[0] * directions[0], end + reach[1] * directions[1], end])
+        error = np.abs(curves.evaluate(curve, t) - target).max()
+        if best is None or error < best[0]:
+            best = error, curve
+    return best[1]
+
+
+def delete_line(garment, line_id):
+    """Delete an internal line with its seams and notches."""
+    piece = next(p for p in garment.pieces if any(line.id == line_id for line in p.lines))
+    link = linked_partner(garment, piece)
+    targets = [(piece, line_id)]
+    if link:
+        targets.append((link[1], _partner_ids(link[0], piece)[line_id]))
+    for owner, target in targets:
+        line = next(line for line in owner.lines if line.id == target)
+        _drop_edges(garment, owner, {e.id for e in line.edges})
+        owner.lines.remove(line)
+        used = {p for e in piece_edges(owner) for p in (e.start, e.end)}
+        owner.points = {i: p for i, p in owner.points.items() if i in used}
+    if link:
+        _forget_missing_matches(garment, link[0])
