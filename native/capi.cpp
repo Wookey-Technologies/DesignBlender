@@ -92,7 +92,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 2; }
+DBS_API uint32_t dbs_version() { return 3; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -118,6 +118,7 @@ DBS_API int dbs_add_body(dbs_session* s, const double* xyz, uint32_t vertices, c
         cf::MeshInput body;
         body.name = "body";
         body.solid = true;
+        body.halfThickness = 0; // the surface given is the skin itself
         body.positions = readPoints(xyz, vertices);
         body.triangles = readTriangles(ids, triangles, vertices);
         s->scene.addMesh(body, false);
@@ -175,12 +176,17 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
     });
 }
 
+// radius is how far around each point to look for collisions, in meters.
 // Moves cloth out of the bodies if needed. This can take several seconds.
-DBS_API int dbs_start(dbs_session* s, double gravity, double floor)
+DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radius)
 {
     return guarded(s, [&] {
         require(!s->started && !s->cloth.positions.empty(), "there is no garment to simulate");
         auto& scene = s->scene;
+        // The gap to the body has to fit inside the radius, together with the
+        // cloth and the solver's own .5 mm clearance.
+        s->cloth.bodySkinOffset = std::min({s->cloth.bodySkinOffset, .55 * radius,
+                                            radius - 2 * s->cloth.halfThickness - .0005 - 1e-6});
         s->clothMesh = scene.addMesh(s->cloth, true);
         scene.parallelFor = [s](uint32_t first, uint32_t last, const std::function<void(uint32_t)>& kernel) {
             s->executor.run(first, last, kernel);
@@ -190,7 +196,9 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor)
         scene.validator = [](const cf::Topology&, const cf::Soa3&, const cf::Soa3&, cf::CheckPhase) {
             return cf::SurfaceCheck{};
         };
-        scene.queryRadius = .012;
+        scene.queryRadius = radius;
+        // Without this, hanging cloth jitters and slides down. Checked against a
+        // reference with 15 times the work: top edge 2 cm off with it, 6 cm without.
         scene.dynamicSettleDamping = true;
         scene.gravity = gravity;
         scene.floorZ = floor;

@@ -379,8 +379,8 @@ def _check_topology(pieces, mesh, welded_pos, triangles):
         t2 = int(tri_of_edge[d_order[first + 1]])
         who = _piece_pair_name(pieces, mesh.triangle_piece[t1], mesh.triangle_piece[t2])
         raise ExportError(
-            f"Faces on {who} meet front-to-back along a welded seam. "
-            "Reverse the seam so both pieces face outward."
+            f"One piece is inside out where {who} are sewn together. "
+            "Mirror one of them, or sew its opposite edge instead."
         )
 
 
