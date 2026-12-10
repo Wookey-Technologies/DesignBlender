@@ -20,14 +20,14 @@ TOLERANCE = 1e-4  # m, how closely polylines follow curves
 class Hit:
     """Something under the pointer.
 
-    `kind` is "start_handle", "end_handle", "point", "notch", "edge" or
-    "piece". `id` is the ID of that thing, or of the edge for a handle.
+    `kind` is "start_handle", "end_handle", "point", "notch", "edge", "piece"
+    or, from sewing.pick_seam, "seam". `id` is the ID of that thing, or of the edge for a handle.
     `fraction` is the position along the edge, for an edge or a notch.
     """
 
     kind: str
     id: str
-    piece: str
+    piece: str  # ID, or empty for a seam
     position: tuple[float, float]
     fraction: Optional[float] = None
 
