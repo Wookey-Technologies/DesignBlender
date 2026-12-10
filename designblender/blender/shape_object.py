@@ -41,6 +41,13 @@ def read(obj):
         local.reshape(n, 3) @ world[:3, :3].T + world[:3, 3])
 
 
+def piece_at_face(obj, face):
+    """Piece ID on a polygon, independent of its number of corners."""
+    mesh = obj.data
+    vertex = mesh.polygons[face].vertices[0]
+    return mesh[_MARK][mesh.attributes[_PIECE].data[vertex].value]
+
+
 def pattern_point(obj, triangle, weights):
     """The piece ID and local pattern position of a point on a triangle.
 
@@ -49,9 +56,8 @@ def pattern_point(obj, triangle, weights):
     """
     mesh = obj.data
     vertices = mesh.polygons[triangle].vertices
-    piece = mesh[_MARK][mesh.attributes[_PIECE].data[vertices[0]].value]
     rest = [mesh.attributes[_REST].data[v].vector for v in vertices]
-    return piece, tuple(sum(w * r[k] for w, r in zip(weights, rest)) for k in (0, 1))
+    return piece_at_face(obj, triangle), tuple(sum(w * r[k] for w, r in zip(weights, rest)) for k in (0, 1))
 
 
 def show(root, mesh, positions):
@@ -96,22 +102,66 @@ def move(obj, positions):
     obj.data.update()
 
 
-def starting_shape(root, garment):
+def piece_ids(root):
+    """Piece IDs currently in the 3D mesh, or an empty set."""
+    obj = find(root)
+    return set(obj.data[_MARK]) if obj is not None else set()
+
+
+def clear(root):
+    """Remove the garment's 3D mesh object if it exists."""
+    obj = find(root)
+    if obj is None:
+        return
+    data = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if data.users == 0:
+        bpy.data.meshes.remove(data)
+
+
+def sync(root, garment, reset=()):
+    """Refresh pattern geometry, preserving existing cloth and hand-edited faces."""
+    mesh, positions, _ = starting_shape(root, garment, reset)
+    obj = find(root)
+    if not mesh.pieces:
+        clear(root)
+        return None
+    if obj is not None:
+        shape = read(obj)
+        if (shape.pieces == mesh.pieces
+                and np.array_equal(shape.vertex_piece, mesh.vertex_piece)
+                and np.array_equal(shape.rest, mesh.rest.astype(np.float32))):
+            move(obj, positions)
+            return obj
+    return show(root, mesh, positions)
+
+
+def starting_shape(root, garment, reset=()):
     """Mesh the garment and find where it starts in 3D.
 
-    Pieces that already have a 3D shape keep it, adapted to pattern edits.
-    Others start from their placement. Returns (GarmentMesh, positions,
-    pieces left out because they are not placed).
+    Pieces that already have a 3D shape keep it, adapted to pattern edits,
+    except those in `reset`, which start from their placement again (or are
+    left out if they have none). Returns (GarmentMesh, positions, pieces left
+    out because they are not placed).
     """
+    reset = set(reset)
     obj = find(root)
     shape = read(obj) if obj is not None else None
-    known = set(shape.pieces) if shape else set()
+    known = (set(shape.pieces) if shape else set()) - reset
     ready = [p.id for p in garment.pieces if p.placement is not None or p.id in known]
     left_out = [p for p in garment.pieces if p.state != "off" and p.id not in ready]
     mesh = meshing.build(garment, cdt, ready)
-    positions, missing = np.full((len(mesh.rest), 3), np.nan), mesh.pieces
-    if shape is not None:
-        positions, missing = drape.transfer(shape, mesh)
+    positions, missing = np.full((len(mesh.rest), 3), np.nan), list(mesh.pieces)
+    if shape is not None and known:
+        kept = drape.Shape(
+            [p if p not in reset else None for p in shape.pieces],
+            shape.vertex_piece, shape.rest, shape.triangles, shape.positions)
+        positions, missing = drape.transfer(kept, mesh)
+        for i, piece in enumerate(mesh.pieces):
+            if piece in known:
+                old, new = shape.vertex_piece == shape.pieces.index(piece), mesh.vertex_piece == i
+                if np.array_equal(shape.rest[old], mesh.rest[new].astype(np.float32)):
+                    positions[new] = shape.positions[old]
     for piece in missing:
         own = mesh.vertex_piece == mesh.pieces.index(piece)
         positions[own] = placement.positions(garment, garment.piece(piece), mesh.rest[own])
