@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: see native/README.md.
 // Own scheduling/state/execution. Attributed kernels in FabricModel/OgcContact.
 #include "VbdScene.h"
 #include "BodyContactField.h"
@@ -90,9 +91,12 @@ uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegac
     for(uint32_t i=0;i<parent.size();++i){auto r=root(i);if(compact[r]==invalidId){compact[r]=checkedIndex(m.positions.size());
             m.positions.push_back({});m.rest.push_back({});m.pins.push_back(0);counts.push_back(0);}
         auto v=compact[r];mapping.originalToParticle.push_back(v);++counts[v];
-        m.positions[v]+=source.positions[i];m.rest[v]+=source.rest.empty()?source.positions[i]:source.rest[i];
+        m.positions[v]+=source.positions[i];
+        // Panels have unrelated rest charts. An average of them is no real place
+        // and can collapse a whole seam, so a weld keeps its first panel's rest.
+        if(counts[v]==1)m.rest[v]=source.rest.empty()?source.positions[i]:source.rest[i];
         m.pins[v]=std::max(m.pins[v],source.pins.empty()?0:source.pins[i]);}
-    for(uint32_t v=0;v<counts.size();++v){m.positions[v]=m.positions[v]/counts[v];m.rest[v]=m.rest[v]/counts[v];}
+    for(uint32_t v=0;v<counts.size();++v)m.positions[v]=m.positions[v]/counts[v];
     for(auto& tri:m.triangles)for(auto& v:tri)v=mapping.originalToParticle[v];
     m.seams.clear();
     for(auto chain:source.seams){if(fitSewnSeams&&!construct&&!source.solid&&weldable(chain))continue;
@@ -215,9 +219,13 @@ void VbdScene::rebuildMaterial() {
         if(topology.edgeOpp1[e]==invalidId||!topology.meshes[topology.edgeMesh[e]].active)continue;
         std::array<uint32_t,4> ids{topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};
         std::array<Vec3,4> x{rest.get(ids[0]),rest.get(ids[1]),rest.get(ids[2]),rest.get(ids[3])};
-        restAngles[e]=std::isfinite(authoredFoldAngles[e])?authoredFoldAngles[e]:dihedral(x);
-        bendWeights[e]=bendingWeight(x,meshBending[topology.edgeMesh[e]]);
-        if(particleMaps[topology.edgeMesh[e]].weldedPairs||!meshSources[topology.edgeMesh[e]].cornerRest.empty()){
+        // Welded particles mix the rest of unrelated panels, which can make
+        // this hinge degenerate, so it is only read where that cannot happen.
+        const bool panels=particleMaps[topology.edgeMesh[e]].weldedPairs||!meshSources[topology.edgeMesh[e]].cornerRest.empty();
+        if(std::isfinite(authoredFoldAngles[e]))restAngles[e]=authoredFoldAngles[e];
+        else if(!panels||!meshSources[topology.edgeMesh[e]].foldAngles.empty())restAngles[e]=dihedral(x);
+        if(!panels)bendWeights[e]=bendingWeight(x,meshBending[topology.edgeMesh[e]]);
+        if(panels){
             // Intrinsic edge lengths and dual areas belong to the two panels,
             // just like membrane rest. Quotient-coordinate averaging must not
             // change bending rigidity by shrinking either rest triangle.
