@@ -118,6 +118,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         self.mesh = bpy.data.objects[self.shape].data.session_uid
         self.count = len(positions)
         self.gravity = settings.gravity
+        self.settled = False
         self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
                          0.0 if settings.floor else None)
         self.drag = cloth_drag.Drag(self.runner, mesh, data.locked, positions)
@@ -158,6 +159,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
             _runner.set_gravity(_GRAVITY if self.gravity else 0.0)
         # Read the state first: positions taken after it are never older.
         current = _runner.state
+        if current != "stopped":  # stopping keeps the shape as it was
+            self.settled = current == "settled"
         positions = _runner.take_positions()
         if positions is not None:
             shape_object.move(bpy.data.objects[self.shape], positions)
@@ -169,13 +172,13 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if current == "stopped":
             return self._finish(context, "Stopped")
         if current == "settled" and settings.stop_when_settled:
-            return self._finish(context, "Settled", settled=True)
+            return self._finish(context, "Settled")
         return {"PASS_THROUGH"}
 
     def cancel(self, context):  # Blender closed the window or is quitting
         _stop()
 
-    def _finish(self, context, message, settled=False):
+    def _finish(self, context, message):
         global _message
         steps = _runner.steps
         _stop()
@@ -185,7 +188,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
                 and obj is not None and obj.type == "MESH" and obj.mode == "OBJECT"
                 and obj.data.session_uid == self.mesh
                 and len(obj.data.vertices) == self.count):
-            drape_record.write(obj.data, self.simulated_body, shape_object.read(obj).positions, settled)
+            drape_record.write(obj.data, self.simulated_body, shape_object.read(obj).positions, self.settled)
         _message = f"{message} after {steps} steps" if steps else message
         state.redraw(context)
         return {"FINISHED"}

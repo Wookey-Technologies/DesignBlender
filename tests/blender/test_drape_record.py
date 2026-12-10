@@ -126,6 +126,18 @@ class DrapeRecordTest(unittest.TestCase):
                 self.assertAlmostEqual(record["clearance"], 0.25)
                 np.testing.assert_allclose(shape_object.read(self.obj).positions, self.positions)
 
+    def test_stopping_after_the_cloth_came_to_rest_still_counts_as_settled(self):
+        bpy.context.scene.designblender_simulation.stop_when_settled = False
+        for before, expected in (("settled", True), ("running", False)):
+            with self.subTest(before=before):
+                operator, runner = self.start()
+                for status in ("settled", before):
+                    runner.state = status
+                    self.assertEqual(self.tick(operator), {"PASS_THROUGH"})
+                runner.state = "stopped"
+                self.assertEqual(self.tick(operator), {"FINISHED"})
+                self.assertIs(drape_record.read(self.obj.data)["settled"], expected)
+
     def test_uses_evaluated_body_snapshot_even_if_it_moves_or_changes(self):
         self.target.modifiers.new("Subdivide", "SUBSURF").levels = 1
         self.target.matrix_world = Matrix.Translation((0, 0, -3))
