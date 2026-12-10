@@ -1,0 +1,295 @@
+# SPDX-License-Identifier: Apache-2.0
+import copy
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import bpy
+import numpy as np
+
+import designblender
+from designblender.blender import fabric_look, graphic_look, sansar_export, sansar_textures, shape_object, store
+from designblender.blender.delaunay import cdt
+from designblender.core import graphics, meshing
+from designblender.core.document import Fabric, new_garment
+from designblender.export import sansar, sansar_glb, texture_bake
+from samples import add_rectangle
+
+
+class SansarTexturesTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+        self.g = new_garment('Printed garment')
+        self.g.particle_distance = 0.12
+        self.p = add_rectangle(self.g, 'Front', 0.5, 0.6)
+        self.p.grain = 0.43
+        self.g.fabrics[0].color = (0.2, 0.4, 0.7)
+        self.mesh = meshing.build(self.g, cdt)
+        self.root = store.create(bpy.context, self.g)
+        self.obj = shape_object.show(self.root, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        self.obj = shape_object.find(self.root)
+        bpy.context.scene.designblender.garment = self.root
+        self.mat = fabric_look.material(self.root, self.g.default_fabric)
+
+    def image(self, color, space='Non-Color', floating=False, size=16):
+        image = bpy.data.images.new('Image', width=size, height=size, alpha=True, float_buffer=floating)
+        image.colorspace_settings.name = space
+        image.pixels.foreach_set(np.tile(color, size * size).astype(np.float32))
+        image.update()
+        return image
+
+    def look(self):
+        return sansar_textures.read(self.root, self.g, self.mesh.pieces)[0][0]
+
+    def counts(self):
+        return tuple(len(data) for data in (bpy.data.images, bpy.data.materials, bpy.data.meshes, bpy.data.objects))
+
+    def test_shared_texture_opaque_white_sections_with_independent_roughness_and_cleanup(self):
+        second = Fabric(self.g.new_id('fabric'), 'Same color', color=self.g.fabrics[0].color)
+        self.g.fabrics.append(second)
+        back = add_rectangle(self.g, 'Back', 0.4, 0.5)
+        back.fabric = second.id
+        self.mesh = meshing.build(self.g, cdt)
+        store.save(self.root, self.g)
+        shape_object.show(self.root, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        fabric_look.set_image(self.mat, self.image((0.8, 0.2, 0.4, 0.1)))
+        fabric_look.node(self.mat, fabric_look.SURFACE).inputs['Roughness'].default_value = 0.23
+        mat2 = fabric_look.material(self.root, second.id)
+        fabric_look.node(mat2, fabric_look.SURFACE).inputs['Roughness'].default_value = 0.67
+        before = self.counts()
+        report = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'sample.glb')
+            sansar_export.export(bpy.context, self.root, path, texture_size=1024, report=report.append)
+            data = Path(path).read_bytes()
+            gltf, _ = sansar_glb.verify_garment_glb(data)
+            _, binary = sansar_glb.read_glb(data)
+            self.assertEqual(len(gltf['images']), 1)
+            self.assertEqual(len(gltf['textures']), 1)
+            self.assertEqual(len(gltf['meshes'][0]['primitives']), 2)
+            self.assertEqual(gltf['extensionsUsed'], ['SANSAR_cloth'])
+            self.assertNotIn('uri', gltf['images'][0])
+            self.assertEqual(gltf['images'][0]['mimeType'], 'image/png')
+            encoded = sansar_glb.buffer_view_bytes(gltf, binary, gltf['images'][0]['bufferView'])
+            self.assertEqual(struct.unpack_from('>2I', encoded, 16), (1024, 1024))
+            for mat, roughness in zip(gltf['materials'], (0.23, 0.67)):
+                pbr = mat['pbrMetallicRoughness']
+                self.assertEqual(pbr['baseColorFactor'], [1, 1, 1, 1])
+                self.assertEqual(pbr['baseColorTexture'], dict(index=0, texCoord=0))
+                self.assertAlmostEqual(pbr['roughnessFactor'], roughness)
+                self.assertEqual(mat['alphaMode'], 'OPAQUE')
+            # Apply the native importer's texture constraints to this real export.
+            for change, message in [
+                (lambda g: g['images'][0].update(uri='print.png'), 'embedded'),
+                (lambda g: g['images'][0].update(mimeType='image/webp'), 'PNG or JPEG'),
+                (lambda g: g['images'].extend([g['images'][0]] * 8), '8 embedded images'),
+                (lambda g: g['samplers'][0].update(wrapS=33071), 'repeat'),
+                (lambda g: g['materials'][0]['pbrMetallicRoughness']['baseColorTexture'].update(texCoord=1), 'second UV'),
+                (lambda g: g['materials'][0].update(alphaMode='BLEND'), 'alpha blending'),
+                (lambda g: g['extensionsUsed'].append('KHR_texture_transform'), 'extension'),
+            ]:
+                bad = copy.deepcopy(gltf)
+                change(bad)
+                with self.assertRaisesRegex(sansar_glb.GlbError, message):
+                    sansar_glb.verify_garment_glb(sansar_glb.write_glb(bad, binary))
+            offset = gltf['bufferViews'][gltf['images'][0]['bufferView']]['byteOffset']
+            for dimensions, count, message in [((8193, 1), 1, '8192'), ((8192, 8192), 2, '64 million')]:
+                bad, raw = copy.deepcopy(gltf), bytearray(binary)
+                struct.pack_into('>2I', raw, offset + 16, *dimensions)
+                bad['images'] *= count
+                with self.assertRaisesRegex(sansar_glb.GlbError, message):
+                    sansar_glb.verify_garment_glb(sansar_glb.write_glb(bad, raw))
+            self.assertEqual(os.listdir(folder), ['sample.glb'])
+            self.assertEqual(len(report), 1)
+            self.assertEqual(gltf['samplers'][0]['wrapS'], sansar_glb.REPEAT)
+            self.assertEqual(gltf['samplers'][0]['wrapT'], sansar_glb.REPEAT)
+            self.assertIn('pixels per centimeter', report[0])
+        self.assertEqual(self.counts(), before)
+        with patch.object(sansar_export, '_run_gltf_export', side_effect=sansar.ExportError('failed')):
+            with tempfile.TemporaryDirectory() as folder:
+                with self.assertRaisesRegex(sansar.ExportError, 'failed'):
+                    sansar_export.export(bpy.context, self.root, os.path.join(folder, 'fail.glb'), texture_size=1024)
+                self.assertEqual(os.listdir(folder), [])
+        self.assertEqual(self.counts(), before)
+
+    def test_missing_file_removed_texture_node_and_own_material_fall_back_with_messages(self):
+        image = self.image((1, 0, 0, 1))
+        image.source = 'FILE'
+        image.filepath = '/missing/designblender-print.png'
+        fabric_look.set_image(self.mat, image)
+        looks, warnings, textured = sansar_textures.read(self.root, self.g, self.mesh.pieces)
+        self.assertFalse(textured)
+        self.assertTrue(warnings)
+        self.assertEqual(looks[0].color, self.g.fabrics[0].color)
+        image = self.image((1, 0, 0, 1))
+        fabric_look.set_image(self.mat, image)
+        bpy.data.images.remove(image)
+        self.assertIn('missing', sansar_textures.read(self.root, self.g, self.mesh.pieces)[1][0])
+        self.mat.node_tree.nodes.remove(fabric_look.node(self.mat, fabric_look.TEXTURE))
+        self.assertFalse(sansar_textures.read(self.root, self.g, self.mesh.pieces)[2])
+        own = bpy.data.materials.new('My material')
+        self.obj.data.materials[0] = own
+        _, warnings, textured = sansar_textures.read(self.root, self.g, self.mesh.pieces)
+        self.assertFalse(textured)
+        self.assertIn('custom material', warnings[0])
+        graphic = graphics.add_graphic(self.g, self.p.id, 'image-99')
+        self.obj.data.materials[0] = self.mat
+        # A missing graphic is skipped, even when its center lies on the cloth.
+        mat = fabric_look._new(self.g.fabrics[0])
+        self.obj.data.materials[0] = mat
+        _, warnings, textured = sansar_textures.read(self.root, self.g, self.mesh.pieces)
+        self.assertFalse(textured)
+        self.assertTrue(any('graphic image is missing' in w for w in warnings))
+
+    def test_plain_bytes_match_the_original_export_path_and_texture_settings_do_not_matter(self):
+        welded = sansar.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        gltf, binary = sansar_export._export_render_glb(bpy.context, welded)
+        expected = sansar.finish_glb(welded, gltf, binary, exporter_version=sansar_export._addon_version(),
+                                    blender_version=bpy.app.version_string)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'plain.glb')
+            for size in (1024, 2048, 4096):
+                self.assertEqual(sansar_export.export(bpy.context, self.root, path, texture_size=size), [])
+                self.assertEqual(Path(path).read_bytes(), expected)
+
+    def test_texture_settings_are_conditional_and_persist_from_the_operator(self):
+        self.assertFalse(sansar_textures.matters(self.root, self.g))
+        layout = Mock()
+        sansar_export.DESIGNBLENDER_PT_sansar_export.draw(type('Panel', (), dict(layout=layout))(), bpy.context)
+        self.assertFalse(any(call.args[1] == 'texture_size' for call in layout.prop.call_args_list))
+        fabric_look.set_image(self.mat, self.image((1, 1, 1, 1)))
+        self.assertTrue(sansar_textures.matters(self.root, self.g))
+        self.p.state = 'off'
+        self.assertFalse(sansar_textures.matters(self.root, self.g))
+        self.p.state = 'active'
+        own = bpy.data.materials.new('Own material')
+        self.obj.data.materials[0] = own
+        self.assertFalse(sansar_textures.matters(self.root, self.g))
+        self.obj.data.materials[0] = self.mat
+        layout.reset_mock()
+        sansar_export.DESIGNBLENDER_PT_sansar_export.draw(type('Panel', (), dict(layout=layout))(), bpy.context)
+        self.assertTrue(any(call.args[1] == 'texture_size' for call in layout.prop.call_args_list))
+        self.assertEqual(bpy.context.scene.designblender_sansar.texture_size, '2048')
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(bpy.ops.designblender.export_sansar(filepath=os.path.join(folder, 'op.glb'), texture_size='1024'), {'FINISHED'})
+            self.assertEqual(bpy.context.scene.designblender_sansar.texture_size, '1024')
+        with self.assertRaisesRegex(sansar.ExportError, '1024'):
+            sansar_export.export(bpy.context, self.root, 'unused.glb', texture_size=512)
+
+    def emission_bake(self, mat, uv, size=64):
+        scene = bpy.context.scene
+        scene.render.engine = 'CYCLES'
+        scene.cycles.samples = 1
+        scene.cycles.use_denoising = False
+        layer = self.obj.data.uv_layers.get('Bake') or self.obj.data.uv_layers.new(name='Bake')
+        # The source mesh triangles and export triangles have the same corner order.
+        layer.data.foreach_set('uv', uv.ravel().astype(np.float32))
+        self.obj.data.uv_layers.active = layer
+        layer.active_render = True
+        self.obj.select_set(True)
+        bpy.context.view_layer.objects.active = self.obj
+        tree = mat.node_tree
+        surface = fabric_look.node(mat, fabric_look.SURFACE)
+        emission = tree.nodes.new('ShaderNodeEmission')
+        source = surface.inputs['Base Color'].links[0].from_socket
+        tree.links.new(source, emission.inputs['Color'])
+        output = next(n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL')
+        tree.links.new(emission.outputs[0], output.inputs['Surface'])
+        image = bpy.data.images.new('Reference', width=size, height=size, float_buffer=True)
+        image.colorspace_settings.name = 'Linear Rec.709'
+        target = tree.nodes.new('ShaderNodeTexImage')
+        target.image = image
+        tree.nodes.active = target
+        bpy.ops.object.bake(type='EMIT', margin=0, use_clear=True)
+        return np.array(image.pixels[:]).reshape(size, size, 4)
+
+    def test_slanted_tinted_print_and_overlapping_rotated_alpha_graphics_match_blender(self):
+        image = self.image((0, 0, 0, 1), floating=True, size=16)
+        pixels = np.ones((16, 16, 4), np.float32)
+        pixels[..., 0] = np.linspace(0.1, 0.9, 16)[None, :]
+        pixels[..., 1] = np.linspace(0.2, 0.7, 16)[:, None]
+        pixels[..., 2] = 0.4
+        pixels[..., 3] = 0.1  # fabric alpha is ignored
+        image.pixels.foreach_set(pixels.ravel())
+        fabric_look.set_image(self.mat, image)
+        fabric_look.set_width(self.mat, 0.4)
+        mapping = fabric_look.node(self.mat, fabric_look.MAPPING)
+        mapping.inputs['Location'].default_value = (0.1, -0.2, 0)
+        mapping.inputs['Rotation'].default_value = (0, 0, 0.31)
+        for color, center, rotation in [((0.8, 0.1, 0.3, 0.4), (0.25, 0.3), 0.3),
+                                        ((0.1, 0.9, 0.2, 0.6), (0.29, 0.32), -0.4),
+                                        ((0.8, 0.2, 0.9, 0.8), (-0.06, 0.2), 0.2)]:
+            image = self.image(color, floating=True)
+            key = graphic_look.link_image(self.root, self.g, image)
+            graphic = graphics.add_graphic(self.g, self.p.id, key)
+            graphic.position, graphic.rotation = center, rotation
+            graphic.width, graphic.height = 0.32, 0.35
+        store.save(self.root, self.g)
+        welded = sansar.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        looks, warnings, _ = sansar_textures.read(self.root, self.g, self.mesh.pieces)
+        self.assertEqual(warnings, [])
+        atlas = texture_bake.bake([self.p], self.mesh.rest[self.mesh.triangles], self.mesh.triangle_piece,
+                                  welded.corner_uvs, looks, 1024)
+        reference = self.emission_bake(self.mat, welded.corner_uvs)
+        # Compare centers well inside the panel and artwork, away from footprint-dependent edges.
+        for x, y in [(28, 28), (30, 32), (10, 20), (40, 50), (5, 15)]:
+            actual = texture_bake.to_linear(atlas[y * 16 + 8, x * 16 + 8] / 255)
+            np.testing.assert_allclose(actual, reference[y, x, :3], atol=0.018, err_msg=f'pixel {x}, {y}')
+
+    def test_image_encodings_and_alpha_modes_match_blender(self):
+        # Exercise actual shader color conversion, rather than assuming how Image.pixels behaves.
+        welded = sansar.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        with tempfile.TemporaryDirectory() as folder:
+            for floating, space, alpha in [(False, 'sRGB', 'STRAIGHT'), (True, 'sRGB', 'STRAIGHT'),
+                                            (False, 'Linear Rec.709', 'STRAIGHT'), (True, 'Linear Rec.709', 'STRAIGHT'),
+                                            (False, 'Non-Color', 'STRAIGHT'), (True, 'Non-Color', 'STRAIGHT')]:
+                with self.subTest(floating=floating, space=space, alpha=alpha):
+                    image = self.image((0.32, 0.16, 0.08, 1), space, floating)
+                    image.alpha_mode = alpha
+                    fabric_look.set_image(self.mat, image)
+                    look = self.look()
+                    expected = texture_bake.colors(look, self.p, np.array([[0.25, 0.3]]), 0.001)[0]
+                    actual = self.emission_bake(self.mat, welded.corner_uvs, 16)[5, 5, :3]
+                    np.testing.assert_allclose(expected, actual, atol=0.003)
+            for floating, space, alpha in [(False, 'sRGB', 'STRAIGHT'), (True, 'sRGB', 'STRAIGHT'),
+                                            (False, 'sRGB', 'PREMUL'), (False, 'Non-Color', 'PREMUL'),
+                                            (False, 'Linear Rec.709', 'PREMUL'), (True, 'Linear Rec.709', 'PREMUL'),
+                                            (False, 'Non-Color', 'STRAIGHT'), (True, 'Non-Color', 'PREMUL'),
+                                            (True, 'Non-Color', 'CHANNEL_PACKED'), (True, 'Non-Color', 'NONE')]:
+                with self.subTest(artwork=True, floating=floating, space=space, alpha=alpha):
+                    fabric_look.set_image(self.mat, None)
+                    image = self.image((0.32, 0.16, 0.08, 0.5), space, floating)
+                    image.alpha_mode = alpha
+                    key = graphic_look.link_image(self.root, self.g, image)
+                    self.p.graphics.clear()
+                    graphic = graphics.add_graphic(self.g, self.p.id, key)
+                    graphic.position, graphic.width, graphic.height = (0.25, 0.3), 2, 2
+                    store.save(self.root, self.g)
+                    expected = texture_bake.colors(self.look(), self.p, np.array([[0.25, 0.3]]), 0.001)[0]
+                    actual = self.emission_bake(self.mat, welded.corner_uvs, 16)[5, 5, :3]
+                    np.testing.assert_allclose(expected, actual, atol=0.003)
+            self.p.graphics.clear()
+            store.save(self.root, self.g)
+            image = self.image((0.32, 0.16, 0.08, 1), 'Linear Rec.709', True)
+            image.filepath_raw = os.path.join(folder, 'float.exr')
+            image.file_format = 'OPEN_EXR'
+            image.save()
+            loaded = bpy.data.images.load(image.filepath_raw)
+            self.assertTrue(loaded.is_float)
+            fabric_look.set_image(self.mat, loaded)
+            np.testing.assert_allclose(self.look().image.levels[0][0, 0, :3], (0.32, 0.16, 0.08), atol=0.001)
+            # A packed file remains readable after its source file disappears.
+            image = self.image((0.32, 0.16, 0.08, 1), 'sRGB')
+            image.filepath_raw = os.path.join(folder, 'packed.png')
+            image.file_format = 'PNG'
+            image.save()
+            loaded = bpy.data.images.load(image.filepath_raw)
+            loaded.pack()
+            os.remove(image.filepath_raw)
+            fabric_look.set_image(self.mat, loaded)
+            np.testing.assert_allclose(self.look().image.levels[0][0, 0, :3], texture_bake.to_linear(np.array(image.pixels[:4])[:3]), atol=0.003)
