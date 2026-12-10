@@ -3,9 +3,9 @@
 #include "SansarClothFit/PlanarDat.h"
 
 namespace DesignBlender {
-// Extra path check when cloth leaves the ordinary contact query ball.
+// Check the moving color range, or every color for an inertial guess.
 double fastClothFraction(const SansarClothFit::Topology&, const SansarClothFit::Soa3&,
                          const SansarClothFit::Soa3&, const std::vector<double>&,
-                         const SansarClothFit::PreparedDat&, const SansarClothFit::Bvh&,
-                         const SansarClothFit::ContactExecutor&);
+                         double radius, const SansarClothFit::Soa3& reference, const SansarClothFit::Bvh&, const SansarClothFit::Soa3&,
+                         const SansarClothFit::ContactExecutor&, uint32_t begin, uint32_t end);
 }

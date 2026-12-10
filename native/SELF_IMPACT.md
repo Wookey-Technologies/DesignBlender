@@ -1,6 +1,8 @@
 # Fast cloth meeting cloth: issue #57
 
-Measured on macOS arm64, Blender 5.3.1, at 1/120 s with the default fabric.
+Measured on macOS arm64, Blender 5.3.1, at 1/120 s with the default fabric
+unless noted. The review below compares ABI 5 libraries after merging main
+at `07ac14d`.
 The original library was rebuilt from `ff177c5` in this worktree and saved
 before changing the solver. No AC9 source was consulted.
 
@@ -85,28 +87,29 @@ to inactive colliders, or infinity without one. Other cloth could therefore
 be skipped. Later color updates could also approach cloth that had already
 left the original query ball.
 
-The extra swept check protects the fast guess, then fresh, ordinary contact
-bounds protect the corrections. Conservative advancement can shorten a
-guess when cloth meets cloth; the next contact solve responds to that layer.
-It can temporarily shorten other parts of the garment's inertial guess too.
+The extra swept check protects the fast guess and whole-step motion. Possible
+contact retries the step with checked color corrections. Free points keep
+their larger body-safe movement balls. Fresh contact bounds protect nearby
+cloth, and conservative advancement protects travel outside the ordinary
+query ball. It can shorten other parts of the guess or current color when
+cloth meets cloth.
 No speed setting or fixed speed cutoff was added. Fast grabs can lag behind
 the hand at contact. Tests require that cloth actually moves toward the
 layer, and that a longer 2 m/s grab exceeds 1.5 m/s before being stopped.
 
-All **140 layer/drop/whole-panel-grab cases**, **24 hand-patch cases** and
+In the first implementation, all **140 layer/drop/whole-panel-grab cases**, **24 hand-patch cases** and
 **84 refined-gap cases** stayed clear after the fix. All four meeting-fold
 cases stayed clear too. The original library failed 22 assertions in the
 seven targeted regression tests (excluding the already passing meeting
 folds). The full suite also checks avatar drapes and the original folds.
 
-There is a remaining hand-drag limit: in this 5 mm coupon, the 2 cm patch
-peaks near **0.39 m/s** for targets of 0.5–10 m/s. A hand moving 4 mm per
-1/120 s step reaches that limit. Targets of 5 and 10 m/s stall 13 and
-27 mm above the lower sheet after two seconds. This is a contact-ball
-restriction on corrections, not a universal safe speed for all garments.
-Fast falls and whole-panel grabs have the additional swept check; no
-tunneling threshold was found in their tested range. Larger patches,
-longer drops and other fabrics can have different drag limits.
+That implementation limited the 5 mm coupon's 2 cm hand patch to about
+**0.39 m/s** for targets of 0.5–10 m/s. Continuously moving targets of 5 and
+10 m/s left it 13 and 27 mm above the lower sheet after two seconds.
+Clearing the enlarged bounds before the color solves caused this restriction.
+The review fix retains those bounds, checks each color's actual swept motion,
+and refreshes contact bounds as their margin is spent. The 5 mm patch now
+reaches the lower layer at all four tested target speeds, without crossing it.
 
 Unobstructed fall at 20, 10 and 4 mm matches the existing air-drag recurrence
 to 1e-9 m after 60 steps: **0.946937145155 m**. The original free-fall tests,
@@ -143,6 +146,99 @@ point garment: free fall and a pinned hanging panel on an ellipsoid, each
 with 120 warm-up steps and three timed blocks of 30 steps. Timing excludes
 meshing, preparation, Python position reads and intersection counting.
 
-Other platforms, fabrics, real scanned bodies, already intersecting starting
-cloth, timesteps other than 1/120 s and targets faster than 10 m/s were not
-mapped. These finite tests do not establish a universal maximum safe speed.
+The original sweep did not map other platforms or fabrics, real scanned
+bodies, already intersecting starting cloth, timesteps other than 1/120 s or
+targets faster than 10 m/s. These finite tests do not establish a universal
+maximum safe speed.
+
+## Review after the mixed-fabric merge
+
+`tests/measure_self_review.py` pulls a 2 cm patch of 5 mm cloth down 120 mm,
+starting 400 mm above a frozen layer, with gravity off. Once the hand stops,
+it sends no further grab requests. Each run lasts 600 steps (five simulated
+seconds). The same fixture runs with and without the distant ellipsoid.
+This isolates dragging from contact; the impact regressions separately pull
+the patch into the lower layer. Values below are for the no-body run.
+
+| Target (m/s) | Main peak (m/s) | Merged branch peak (m/s) | Reviewed peak (m/s) | Reviewed final target error (mm) |
+|---:|---:|---:|---:|---:|
+| 0.5 | 0.553 | 0.390 | 0.553 | 0.35 |
+| 1 | 1.017 | 0.390 | 1.017 | 0.69 |
+| 5 | 2.189 | 0.348 | 2.190 | 0.57 |
+| 10 | 11.075* | 0.283 | 2.207 | 0.42 |
+
+*Main returns to the exact starting positions during this run and leaves
+the stationary target 120 mm away. Its peak includes that backward jump.
+The reviewed solver reaches the target without that jump.
+
+With a body, reviewed peaks agree to the shown precision and all final
+target errors are below 0.82 mm. At ordinary 0.5 and 1 m/s targets, maximum
+patch error when the hand stops is 68.1 and 76.3 mm, versus main's 67.9 and
+76.4 mm: the existing soft grab still lags on these short strokes. The merged
+branch's errors were 90.9 and 103.6 mm. A permanent stall at a reachable
+stationary target was not reproduced on the merged branch: after five
+seconds it was within 2.75 mm, despite moving too slowly.
+
+The mixed-layer regression uses densities 0.08/0.4 kg/m², thicknesses
+0.2/0.8 mm, and lower/upper spacings of 5/20 and 20/5 mm. All eight
+400 mm drops reach contact without crossings or exchanging layer order:
+frozen/released lower cloth, with/without a body. Before the review fix,
+the coarse upper layer stopped making useful progress, remaining 333–341 mm
+above the lower layer after 240 steps. Main reproduces this too. Frozen or
+hand-held fine points dominated the global settling percentile. Excluding
+them from that estimate lets the free layer fall. Entirely held panels still
+need contact damping; body-attached pins retain their existing behavior.
+
+The 3,108-point skirt closes its seams in **181 steps** on main, the merged
+branch and the reviewed solver. A regression allows at most 185 steps.
+Release/regrab, release under gravity, restart from the original positions,
+and restart with a changed body are checked against actual cloth positions.
+The UI suite also exercises stop, undo, and body changes. A native test checks
+that translating a reference never enlarges its body-safe ball: references
+can be recentered only without a body. It caught an error while developing
+the color correction fix; the final solver keeps finite body bounds anchored.
+
+A released curved sheet also reproduced a stall depending on the release
+pose. A deterministic regression lifts a 2 cm patch of a 100 mm sheet for
+123 steps, releases it, then enables gravity. Local point constraints could
+leave it near its original height. The coupled translation correction now
+keeps internal contacts from suppressing its fall; after 60 steps the held
+patch is below 200 mm, starting near 1 m. The analytic flat free-fall check
+still agrees within 1e-9 m. Strong whole-panel pulls and 10 m/s hand patches
+also reach the lower layer, rather than freezing above it.
+
+The review repeats the focused impact tests, adds the drag, mixed-layer and
+state regressions, and runs both complete test scripts. It does not repeat
+the original full height/onset sweep or map other fabrics and platforms.
+
+### Reviewed step cost
+
+Four sequential runs in main/reviewed/reviewed/main order use the same
+10,071-point fixture, 120 warm-up steps and three 30-step timed blocks.
+No other test suite ran during this comparison. Values are the range of the
+two run medians; the increase is the largest adjacent paired comparison.
+
+| Case | Main (ms/step) | Reviewed (ms/step) | Largest paired increase |
+|---|---:|---:|---:|
+| Free fall | 8.799–8.915 | 9.163–9.306 | 4.38% |
+| Hanging on body | 16.060–16.208 | 16.226–16.272 | 1.03% |
+| Active hand drag | 17.039–17.112 | 18.042–18.123 | 5.91% |
+
+All three are below the 15% limit. The active drag uses a 465 mm square panel
+at 5 mm spacing, gravity off, and a 2 cm patch moving upward at 0.5 m/s. It
+warms up for 30 resting steps and 30 moving steps, then times 60 moving steps.
+Only `step()` is timed. Large garments undergoing repeated fast impacts, body
+contact while dragging, and other hand speeds were not timed by this comparison.
+
+Run `tests/measure_self_review.py` in background Blender for the drag table,
+skirt closure and step cost, using `SELF_IMPACT_LIBRARY` and
+`SELF_IMPACT_LABEL` as above. For timing alone, run `benchmark()` from
+`tests/measure_self_impact.py` and `dragging_cost()` from
+`tests/measure_self_review.py` with each library in main/reviewed/reviewed/main
+order; the library must be selected before importing solver test fixtures.
+
+Final validation: `scripts/test.sh` passed 240 core tests (13.512 s), manifest
+validation, and 179 Blender tests (317.051 s). `scripts/test_ui.sh` passed all
+73 interactive tests. The UI log also contains two Checks-panel redraw
+exceptions while temporary mesh attributes are incomplete; that panel is
+unchanged by this issue and was left outside the native solver review.

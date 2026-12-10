@@ -16,14 +16,15 @@ file(GENERATE OUTPUT eigen-source.txt CONTENT "${eigen_SOURCE_DIR}\n")
 find_package(Threads REQUIRED)
 
 file(GLOB SOLVER_SOURCES CONFIGURE_DEPENDS SansarClothFit/*.cpp)
-add_library(clothfit OBJECT fast_cloth.cpp ${SOLVER_SOURCES})
+add_library(clothfit OBJECT fast_cloth.cpp cloth_translation.cpp ${SOLVER_SOURCES})
 set_target_properties(clothfit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(designblender_solver SHARED capi.cpp $<TARGET_OBJECTS:clothfit>)
 set_target_properties(designblender_solver PROPERTIES PREFIX "")
 add_executable(test_fabrics ../tests/native/fabrics.cpp $<TARGET_OBJECTS:clothfit>)
+add_executable(test_self_impact ../tests/native/self_impact.cpp $<TARGET_OBJECTS:clothfit>)
 
 # The solver's results depend on strict floating point.
-foreach(target clothfit designblender_solver test_fabrics)
+foreach(target clothfit designblender_solver test_fabrics test_self_impact)
   target_compile_features(${target} PRIVATE cxx_std_17)
   target_compile_definitions(${target} PRIVATE EIGEN_MPL2_ONLY)
   target_include_directories(${target} SYSTEM PRIVATE ${eigen_SOURCE_DIR})

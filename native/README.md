@@ -15,19 +15,30 @@ See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grab
 
 ## Fast cloth motion
 
-`fast_cloth.cpp` checks swept vertex/triangle and edge/edge distances when an
-inertial move leaves the ordinary contact ball. It reuses the face tree's
-partition with swept boxes and conservative advancement. Shared points and
-the solver's rest-neighbor exclusions stay excluded. A common fraction bounds
-the whole guess, so independently clipping corners cannot change its path.
-Whole-cloth translations preserve self distances and skip the extra search.
+`fast_cloth.cpp` checks swept vertex/triangle and edge/edge distances when
+cloth leaves the ordinary contact ball. Clear whole-step motion takes one
+check. Possible contact retries the same step with checks for each color;
+existing contacts and limited corrections also use those checks. Each checked
+move uses one common fraction, preserving its path. Shared points and rest
+neighbor exclusions remain excluded.
 
-The small marked hooks in `VbdScene.cpp` check the guess, then restore the
-ordinary contact ball for the color solves. Contact detection is refreshed
-after distant travel, or after a free point spends half its ball so grabs can
-keep accelerating. A contact-free translation can move the reference without
-another detection; with a body, the remaining body bound must still contain
-the new ball. Recovery and the C interface are unchanged.
+Queries reuse the face tree at its gather anchor, expanded by all intervening
+travel. Leaves are checked against their actual swept boxes. Only faces
+incident to points outside the ordinary ball need queries. This avoids
+rebuilding the tree or gathering every contact for each free correction.
+
+Free points retain their larger body-safe bounds, so ordinary hand motion is
+not capped by the small cloth query ball. Contact bounds refresh as their
+margin is spent. Body bounds keep their original center until refreshed.
+Frozen or hand-held points cannot settle free cloth; entirely held cloth
+still receives contact damping.
+
+`cloth_translation.cpp` supplies a mass-weighted translation correction when
+local solves trap a held component, and preserves free translation under
+gravity without a body or floor. Internal forces cancel in that mode. Sewn
+neighbors move together; world locks and body attachments keep their group
+fixed. Swept cloth checks and fresh body/floor bounds certify the correction.
+Recovery and the C interface are unchanged.
 
 This needs hooks between the guess and color solves; the bridge only controls
 whole steps. Turning off lazy detection would cap free fall at the small mesh
@@ -58,8 +69,9 @@ repository, branch `codex/blender-clothing`, commit
   crease. `VbdScene.cpp` and `SeamModel.cpp` add it to internal, welded, and
   open seam hinges, scaled by rest edge length. Zero-angle edges keep their
   original stiffness. See `FOLDS.md` for the chosen value and measured limits.
-- `VbdScene.cpp` calls the DesignBlender fast-motion check and keeps color
-  updates inside their cloth contact ball, as described above.
+- `VbdScene.cpp` calls the DesignBlender fast-motion check for guesses and
+  color corrections, retains a coupled translation mode, and excludes frozen
+  and hand-held points from the free cloth settling estimate, as described above.
 - `Topology.h` adds optional `MeshInput::triangleFabrics`. `VbdScene.cpp`
   cooks each triangle's membrane, mass and hinge rigidity from it. Materials
   remain attached to source triangles through seam welding and snapshot
@@ -145,8 +157,8 @@ On an Apple M4 Max, macOS arm64, Blender 5.3.1, median step times were
 cost). Preparation took 0.096–0.100 s. This short sewing benchmark does not
 establish long-run performance on deeply folded garments or other platforms.
 
-An additional collision probe found an inherited limitation: two loose sheets
-starting 50 mm apart can cross during a fast fall in the solver's no-body
-path, which enlarges query balls for free motion. The mixed self-contact
-regression starts inside the search radius and verifies the conservative
-thickness and frozen lower sheet. Fast self-impact handling is unchanged.
+The mixed self-contact regression verifies the conservative thickness and
+frozen lower sheet. The self-impact tests also drop mixed layers from 400 mm,
+with 5 and 20 mm particle distances in both orders, frozen and released lower
+layers, and with and without a body. See `SELF_IMPACT.md` for the fast-motion
+checks and their measured limits.
