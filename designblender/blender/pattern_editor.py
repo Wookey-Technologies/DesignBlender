@@ -1,0 +1,339 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Pattern Editor: a 2D view of the garment's pieces.
+
+It is an editor type of its own in Blender's editor menu. Blender only lets
+add-ons create one by defining a node tree type, so this is a node editor
+whose tree stays empty, with the pattern drawn on its canvas.
+"""
+
+import colorsys
+import math
+from dataclasses import dataclass, field
+
+import blf
+import bpy
+import gpu
+import numpy as np
+from bpy.types import NodeTree, Operator, Panel, SpaceNodeEditor
+from gpu_extras.batch import batch_for_shader
+from mathutils.geometry import tessellate_polygon
+
+from ..core import curves, document, editing, picking
+from ..core.document import piece_edges
+from . import state, store
+
+TREE_TYPE = "DesignBlenderPattern"
+
+# Canvas units per meter. Blender limits the zoom to about 0.05 to 2.3 pixels
+# per canvas unit, so this shows from a hem stitch to a whole garment.
+UNITS = 2000.0
+
+_FILL = (0.45, 0.52, 0.62, 0.45)
+_FILL_OFF = (0.4, 0.4, 0.4, 0.25)
+_OUTLINE = (0.85, 0.88, 0.92, 1.0)
+_LINE = (0.55, 0.75, 0.85, 1.0)
+_POINT = (1.0, 1.0, 1.0, 1.0)
+_NOTCH = (1.0, 0.85, 0.3, 1.0)
+_GRAIN = (0.75, 0.8, 0.85, 0.5)
+_SELECTED = (1.0, 0.55, 0.1, 1.0)
+_HOVER = (1.0, 0.85, 0.6, 1.0)
+_HANDLE = (0.6, 0.6, 0.6, 1.0)
+
+
+def is_pattern_editor(context):
+    space = context.space_data
+    return space is not None and space.type == "NODE_EDITOR" and space.tree_type == TREE_TYPE
+
+
+def to_table(region, x, y):
+    """Convert region pixels to table meters."""
+    return np.array(region.view2d.region_to_view(x, y)) / UNITS
+
+
+def to_region(region, point):
+    """Convert table meters to region pixels."""
+    x, y = region.view2d.view_to_region(point[0] * UNITS, point[1] * UNITS, clip=False)
+    return float(x), float(y)
+
+
+def pixel_size(region):
+    """Size of one pixel in table meters."""
+    return float(to_table(region, 1, 0)[0] - to_table(region, 0, 0)[0])
+
+
+# --- Building what to draw ----------------------------------------------------
+
+
+@dataclass
+class Drawing:
+    """Plain geometry in table meters, ready to be sent to the GPU."""
+
+    fills: list = field(default_factory=list)  # (triangle corners, color)
+    lines: list = field(default_factory=list)  # (polyline, width in pixels, color)
+    points: list = field(default_factory=list)  # (positions, size in pixels, color)
+    labels: list = field(default_factory=list)  # (position, text)
+
+
+def seam_color(seam):
+    """A color that stays with the seam and differs from its neighbors'."""
+    number = int(seam.id.split("-")[1])
+    return (*colorsys.hsv_to_rgb(number * 0.618034 % 1.0, 0.65, 1.0), 1.0)
+
+
+def build(garment, selection, hover):
+    """Work out everything to draw for a garment. Does not use the GPU."""
+    drawing = Drawing()
+    for piece in garment.pieces:
+        _build_piece(drawing, piece, selection, hover)
+    owners = garment.edge_owners()
+    for seam in garment.seams:
+        if seam.enabled:
+            _build_seam(drawing, seam, owners, 5.0 if seam.id in selection else 3.0)
+    if hover is not None and hover.kind == "edge" and hover.id in owners:
+        piece, edge = owners[hover.id]
+        drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _HOVER))
+    return drawing
+
+
+def _build_piece(drawing, piece, selection, hover):
+    outline = picking.path_polyline(piece, piece.outline)
+    holes = [picking.path_polyline(piece, line.edges) for line in piece.lines if line.hole]
+    loops = [[(x, y, 0.0) for x, y in loop[:-1]] for loop in [outline, *holes]]
+    corners = np.array([p for loop in loops for p in loop])
+    triangles = corners[np.array(tessellate_polygon(loops), dtype=int).reshape(-1)]
+    drawing.fills.append((triangles, _FILL_OFF if piece.state == "off" else _FILL))
+
+    chosen = piece.id in selection
+    hovered = hover is not None and hover.kind == "piece" and hover.id == piece.id
+    color = _SELECTED if chosen else _HOVER if hovered else _OUTLINE
+    drawing.lines.append((outline, 2.5 if chosen else 1.5, color))
+    for line in piece.lines:
+        line_color = _SELECTED if line.id in selection else _LINE
+        drawing.lines.append((picking.path_polyline(piece, line.edges), 1.5, line_color))
+
+    low, high = picking.piece_bounds(piece)
+    middle = (low + high) / 2.0
+    _build_grain(drawing, piece, middle, (high - low).min() * 0.15)
+    drawing.labels.append((middle, piece.name))
+
+    edges = {edge.id: edge for edge in piece_edges(piece)}
+    for edge in edges.values():
+        if edge.id not in selection:
+            continue
+        drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _SELECTED))
+        curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+        if not curves.is_line(curve):
+            drawing.lines += [(curve[:2], 1.0, _HANDLE), (curve[2:], 1.0, _HANDLE)]
+            drawing.points.append((curve[1:3], 6.0, _SELECTED))
+    for notch in piece.notches:
+        curve = editing.to_table(piece, editing.edge_curve(piece, edges[notch.edge]))
+        t = float(curves.fraction_to_t(curve, notch.position))
+        where, (x, y) = curves.evaluate(curve, t), curves.tangent(curve, t)
+        tick = np.array([where - (-y * 0.005, x * 0.005), where + (-y * 0.005, x * 0.005)])
+        drawing.lines.append((tick, 2.0, _SELECTED if notch.id in selection else _NOTCH))
+
+    ids = list(piece.points)
+    places = editing.to_table(piece, [piece.points[i] for i in ids])
+    hover_id = hover.id if hover is not None and hover.kind == "point" else None
+    for size, color, wanted in (
+        (5.0, _POINT, [i not in selection and i != hover_id for i in ids]),
+        (8.0, _HOVER, [i == hover_id and i not in selection for i in ids]),
+        (8.0, _SELECTED, [i in selection for i in ids]),
+    ):
+        if any(wanted):
+            drawing.points.append((places[wanted], size, color))
+
+
+def _build_grain(drawing, piece, middle, reach):
+    angle = piece.layout.rotation + piece.grain + math.pi / 2.0
+    along = np.array([math.cos(angle), math.sin(angle)])
+    across = np.array([-along[1], along[0]])
+    # Below the middle, so the arrow does not cover the name.
+    center = middle - (0.0, reach * 1.6)
+    tip = center + along * reach
+    drawing.lines.append((np.array([center - along * reach, tip]), 1.0, _GRAIN))
+    barbs = [tip - (along * 2 + across) * reach * 0.12, tip, tip - (along * 2 - across) * reach * 0.12]
+    drawing.lines.append((np.array(barbs), 1.0, _GRAIN))
+
+
+def _build_seam(drawing, seam, owners, width):
+    color = seam_color(seam)
+    for side in (seam.a, seam.b):
+        sizes = []
+        for span in side:
+            piece, edge = owners[span.edge]
+            curve = editing.to_table(piece, editing.edge_curve(piece, edge))
+            t0, t1 = curves.fraction_to_t(curve, [span.start, span.end])
+            part = curves.subcurve(curve, float(t0), float(t1))
+            sizes.append((curves.length(part), part))
+            drawing.lines.append((curves.flatten(part, picking.TOLERANCE), width, color))
+        # A tick a quarter of the way along shows which ends meet.
+        left = sum(size for size, _ in sizes) * 0.25
+        for size, part in sizes:
+            if left <= size and size > 0:
+                t = float(curves.fraction_to_t(part, left / size))
+                where, (x, y) = curves.evaluate(part, t), curves.tangent(part, t)
+                across = np.array([-y, x]) * 0.006
+                drawing.lines.append((np.array([where - across, where + across]), 2.0, color))
+                break
+            left -= size
+
+
+# --- Drawing ------------------------------------------------------------------
+
+_cache = None  # (key, batches, labels)
+
+
+def _batches(drawing):
+    line = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+    fill = gpu.shader.from_builtin("UNIFORM_COLOR")
+    point = gpu.shader.from_builtin("POINT_UNIFORM_COLOR")
+
+    def batch(shader, kind, positions):
+        positions = np.asarray(positions, dtype=float)
+        flat = np.zeros((len(positions), 3), dtype=np.float32)
+        flat[:, :2] = positions[:, :2] * UNITS
+        return batch_for_shader(shader, kind, {"pos": flat})
+
+    result = [(fill, batch(fill, "TRIS", p), color, None, None) for p, color in drawing.fills]
+    result += [(line, batch(line, "LINE_STRIP", p), color, width, None) for p, width, color in drawing.lines]
+    result += [(point, batch(point, "POINTS", p), color, None, size) for p, size, color in drawing.points]
+    return result
+
+
+def _draw():
+    global _cache
+    context = bpy.context
+    if not is_pattern_editor(context):
+        return
+    garment = state.garment(context)
+    if garment is None:
+        _cache = None
+        return
+    key = state.revision(), frozenset(state.selection), state.hover
+    if _cache is None or _cache[0] != key:
+        drawing = build(garment, state.selection, state.hover)
+        _cache = key, _batches(drawing), drawing.labels
+
+    scale = context.preferences.system.ui_scale
+    viewport = gpu.state.viewport_get()[2:]
+    gpu.state.blend_set("ALPHA")
+    for shader, batch, color, width, size in _cache[1]:
+        shader.bind()
+        shader.uniform_float("color", color)
+        if width is not None:
+            shader.uniform_float("viewportSize", viewport)
+            shader.uniform_float("lineWidth", width * scale)
+        if size is not None:
+            gpu.state.point_size_set(size * scale)
+        batch.draw(shader)
+    gpu.state.blend_set("NONE")
+
+
+def _draw_labels():
+    context = bpy.context
+    if not is_pattern_editor(context) or _cache is None:
+        return
+    blf.size(0, 12 * context.preferences.system.ui_scale)
+    blf.color(0, 1.0, 1.0, 1.0, 0.9)
+    for where, text in _cache[2]:
+        x, y = to_region(context.region, where)
+        blf.position(0, x - blf.dimensions(0, text)[0] / 2.0, y, 0)
+        blf.draw(0, text)
+
+
+# --- Blender types ------------------------------------------------------------
+
+
+class PatternTree(NodeTree):
+    """Draft and sew garment pieces in 2D"""
+
+    bl_idname = TREE_TYPE
+    bl_label = "Pattern Editor"
+    bl_icon = "MOD_CLOTH"
+
+
+class DESIGNBLENDER_OT_new_garment(Operator):
+    """Add an empty garment and start editing it"""
+
+    bl_idname = "designblender.new_garment"
+    bl_label = "New Garment"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        context.scene.designblender.garment = store.create(context, document.new_garment("Garment"))
+        state.selection.clear()
+        state.redraw(context)
+        return {"FINISHED"}
+
+
+class DESIGNBLENDER_OT_frame_pattern(Operator):
+    """Fit the selected pieces, or all of them, in the view"""
+
+    bl_idname = "designblender.frame_pattern"
+    bl_label = "Frame Pattern"
+
+    @classmethod
+    def poll(cls, context):
+        return is_pattern_editor(context) and context.region.type == "WINDOW" and state.garment(context)
+
+    def execute(self, context):
+        garment = state.garment(context)
+        box = picking.garment_bounds(garment, state.selection & {p.id for p in garment.pieces} or None)
+        if box is None:
+            return {"CANCELLED"}
+        region = context.region
+        margin = 40 * context.preferences.system.ui_scale
+        (x0, y0), (x1, y1) = to_region(region, box[0]), to_region(region, box[1])
+        grow_x, grow_y = (margin * (x1 - x0) / region.width, margin * (y1 - y0) / region.height)
+        # Zooming to a rectangle given in the current view's pixels.
+        bpy.ops.view2d.zoom_border(
+            xmin=int(x0 - grow_x), xmax=int(x1 + grow_x), ymin=int(y0 - grow_y), ymax=int(y1 + grow_y),
+            wait_for_input=False, zoom_out=False)
+        context.area.tag_redraw()
+        return {"FINISHED"}
+
+
+class DESIGNBLENDER_PT_garment(Panel):
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "Pattern"
+    bl_label = "Garment"
+
+    @classmethod
+    def poll(cls, context):
+        return is_pattern_editor(context)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(context.scene.designblender, "garment", text="")
+        layout.operator(DESIGNBLENDER_OT_new_garment.bl_idname, icon="ADD")
+        garment = state.garment(context)
+        if garment is not None:
+            layout.label(text=f"{len(garment.pieces)} pieces, {len(garment.seams)} seams")
+            layout.operator(DESIGNBLENDER_OT_frame_pattern.bl_idname, icon="VIEWZOOM")
+
+
+_CLASSES = (
+    PatternTree,
+    DESIGNBLENDER_OT_new_garment,
+    DESIGNBLENDER_OT_frame_pattern,
+    DESIGNBLENDER_PT_garment,
+)
+_handlers = []
+
+
+def register():
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
+    _handlers.append(SpaceNodeEditor.draw_handler_add(_draw, (), "WINDOW", "POST_VIEW"))
+    _handlers.append(SpaceNodeEditor.draw_handler_add(_draw_labels, (), "WINDOW", "POST_PIXEL"))
+
+
+def unregister():
+    global _cache
+    while _handlers:
+        SpaceNodeEditor.draw_handler_remove(_handlers.pop(), "WINDOW")
+    _cache = None
+    for cls in reversed(_CLASSES):
+        bpy.utils.unregister_class(cls)
