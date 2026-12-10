@@ -44,11 +44,13 @@ def positions(garment, piece, rest):
 
 
 def move_origin(garment, piece, origin, angle):
-    """Keep a placed piece where it is in 3D when its own frame changes.
+    """Keep placement and artwork on the cloth when its own frame changes.
 
     `origin` and `angle` are the new frame in the old one. This is exact off a
     guide, and for a piece wrapped around a cylinder.
     """
+    from . import graphics
+    graphics.reframe(piece, origin, angle)
     placement = piece.placement
     if placement is None:
         return

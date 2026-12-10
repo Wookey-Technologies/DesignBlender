@@ -56,9 +56,14 @@ class FinishTest(unittest.TestCase):
                                    (g.fabrics[0].thickness + denim.thickness) / 2)
         for i, tri in enumerate(shape.triangles):
             p = g.pieces[shape.vertex_piece[tri[0]]]
+            np.testing.assert_array_equal(result.rest[i], shape.rest[tri])
+            self.assertEqual(result.face_piece[i], shape.vertex_piece[tri[0]])
             np.testing.assert_allclose(result.uv[i], fabrics.pattern_uv(shape.rest[tri], p.grain))
             self.assertEqual(result.fabrics[result.face_fabric[i]], p.fabric or g.default_fabric)
         np.testing.assert_array_equal(shape.positions, before)
+        # A welded seam has different flat coordinates on its two sides.
+        corners = result.rest[result.faces == result.vertex_map[chain.a[1]]]
+        self.assertEqual(len(np.unique(corners, axis=0)), 2)
 
     def test_tube(self):
         g, shape = panels()

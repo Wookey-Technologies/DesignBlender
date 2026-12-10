@@ -1,0 +1,457 @@
+# SPDX-License-Identifier: Apache-2.0
+import math
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+
+import bpy
+import gpu
+import numpy as np
+from mathutils import Matrix, Quaternion, Vector
+
+from designblender.blender import fabric_look, fabric_panels, graphic_look, graphic_tools, pattern_editor, shape_object, state, store
+from designblender.core import editing, graphics
+from graphic_samples import arrow_image, fixture
+from test_fabric_panels import _drag_slider, _find_slider, _open_sidebar
+
+
+def _current(graphic_id):
+    return graphics.find(store.load(state.root(bpy.context)), graphic_id)
+
+
+def test_graphics_drag_handles_cancel_duplicate_handoff_and_undo(ui):
+    ui.create(((-0.3, -0.15), (-0.04, 0.15)), ((0.04, -0.15), (0.3, 0.15)))
+    root, g = state.root(bpy.context), ui.garment()
+    work = store.load(root)
+    a = graphics.add_graphic(work, work.pieces[0].id)
+    a.width, a.height = 0.12, 0.08
+    graphic_id = a.id
+    store.save(root, work)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Artwork ready')
+    ui.tool('graphics')
+    yield
+    center = editing.to_table(work.pieces[0], a.position)
+    yield from ui.click(center)
+    assert graphic_id in state.selection
+    text = root[store.PROPERTY]
+    yield from ui.drag(center, center + (0.02, 0.015))
+    np.testing.assert_allclose(_current(graphic_id)[1].position, (0.02, 0.015), atol=0.002)
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    # Corner resize holds its opposite corner and proportions.
+    p, a = _current(graphic_id)
+    corners = editing.to_table(p, graphics.corners(a))
+    fixed = corners[0].copy()
+    yield from ui.drag(corners[2], corners[2] + (0.025, 0.02))
+    p, resized = _current(graphic_id)
+    np.testing.assert_allclose(editing.to_table(p, graphics.corners(resized))[0], fixed, atol=0.002)
+    assert abs(resized.width / resized.height - 1.5) < 1e-6
+    # Ctrl resizes about center; Shift allows independent side lengths.
+    center = editing.to_table(p, resized.position)
+    corner = editing.to_table(p, graphics.corners(resized))[2]
+    yield from ui.drag(corner, corner + (0.018, 0.003), ctrl=True, shift=True)
+    p, resized = _current(graphic_id)
+    np.testing.assert_allclose(editing.to_table(p, resized.position), center, atol=0.002)
+    assert abs(resized.width / resized.height - 1.5) > 0.05
+    # Rotate with the elevated handle and Ctrl's 15 degree steps.
+    corners = editing.to_table(p, graphics.corners(resized))
+    top = (corners[2] + corners[3]) / 2
+    arm = top - center
+    handle = top + arm / np.linalg.norm(arm) * 0.025
+    end = center + editing._rotation(math.radians(32)) @ (handle - center)
+    yield from ui.drag(handle, end, ctrl=True)
+    assert abs(_current(graphic_id)[1].rotation - math.radians(30)) < 1e-6
+    text = state.root(bpy.context)[store.PROPERTY]
+    p, a = _current(graphic_id)
+    center = editing.to_table(p, a.position)
+    ui.move(center)
+    yield
+    ui.send('LEFTMOUSE', 'PRESS')
+    yield
+    ui.move(center + (0.03, 0.025))
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    yield from ui.key('ESC')
+    ui.send('LEFTMOUSE', 'RELEASE')
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    # Shift D moves an unsaved copy, and Esc leaves no copy or consumed ID.
+    yield from ui.key('D', shift=True)
+    ui.move(center + (0.02, 0))
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    yield from ui.key('ESC')
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    assert graphic_id in state.selection
+    yield from ui.key('D', shift=True)
+    yield from ui.click(center + (0.02, 0))
+    copied = next(iter(state.selection))
+    assert copied != graphic_id
+    assert len(store.load(state.root(bpy.context)).pieces[0].graphics) == 2
+    yield from ui.key('DEL')
+    assert len(store.load(state.root(bpy.context)).pieces[0].graphics) == 1
+    state.selection.add(graphic_id)
+    p, a = _current(graphic_id)
+    center = editing.to_table(p, a.position)
+    yield from ui.drag(center, (0.17, 0))
+    p, a = _current(graphic_id)
+    assert p.id == ui.garment().pieces[1].id
+    np.testing.assert_allclose(editing.to_table(p, a.position), (0.17, 0), atol=0.002)
+    ui.screenshot('graphics_selected_handles')
+    # Misses cancel during invoke; they must leave no stale modal handler.
+    for _ in range(8):
+        yield from ui.click((0, 0.13))
+    assert not state.selection
+
+
+def test_graphics_panel_fields_images_order_undo_esc(ui):
+    ui.tool('graphics')
+    yield
+    ui.create(((-0.2, -0.15), (0.2, 0.15)))
+    p = ui.garment().pieces[0]
+    image = arrow_image()
+    state.selection.add(p.id)
+    bpy.context.scene.designblender_graphic.existing_image = str(image.session_uid)
+    with ui.context():
+        assert bpy.ops.designblender.add_graphic('EXEC_DEFAULT', True, existing=True) == {'FINISHED'}
+    yield
+    graphic_id = next(iter(state.selection))
+    assert _current(graphic_id)[1].image
+    sidebar = yield from _open_sidebar(ui)
+    ui.at = sidebar.x + sidebar.width // 2, sidebar.y + sidebar.height // 2
+    for _ in range(30):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    read_x = lambda: bpy.context.scene.designblender_graphic.x
+    open_x = None
+    # With Attachment open the last header is at the bottom; otherwise it fits above.
+    for header_y in (14, 84):
+        if open_x is not None:
+            break
+        ui.at = sidebar.x + 35, sidebar.y + header_y
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        ui.send('LEFTMOUSE', 'PRESS')
+        yield
+        ui.send('LEFTMOUSE', 'RELEASE')
+        yield
+        for _ in range(20):
+            ui.send('WHEELDOWNMOUSE', 'PRESS')
+            yield
+        open_x = yield from _find_slider(ui, sidebar, read_x, sidebar.y + 147, sidebar.y + 137, dx=40)
+    ui.screenshot('graphics_panel')
+    assert state.selection == {graphic_id}, 'Sidebar click changed graphic selection'
+    assert open_x is not None, 'Could not open Graphics panel'
+    settings = bpy.context.scene.designblender_graphic
+    for field in ('x', 'y', 'width', 'height', 'rotation'):
+        read = lambda: getattr(bpy.context.scene.designblender_graphic, field)
+        original = read()
+        text = state.root(bpy.context)[store.PROPERTY]
+        pos = yield from _find_slider(ui, sidebar, read, sidebar.y + 158, sidebar.y + 25, dx=40)
+        assert pos is not None, f'Could not locate graphic {field}'
+        assert state.root(bpy.context)[store.PROPERTY] == text
+        yield from _drag_slider(ui, *pos, dx=40)
+        assert read() != original
+        with ui.context():
+            bpy.ops.ed.undo()
+        yield
+        assert state.root(bpy.context)[store.PROPERTY] == text, f'{field} undo took more than one step'
+        yield from _drag_slider(ui, *pos, dx=40, cancel=True)
+        assert state.root(bpy.context)[store.PROPERTY] == text
+    with ui.context():
+        bpy.ops.designblender.graphic_command(action='DUPLICATE', graphic_id=graphic_id)
+    yield
+    copy_id = next(iter(state.selection))
+    assert _current(copy_id)[1].image == _current(graphic_id)[1].image
+    with ui.context():
+        bpy.ops.designblender.graphic_command(action='DOWN', graphic_id=copy_id)
+    assert _current(copy_id)[0].graphics[0].id == copy_id
+    image2 = arrow_image('Replacement')
+    bpy.context.scene.designblender_graphic.image = str(image2.session_uid)
+    assert graphic_look.image_for_graphic(state.root(bpy.context), _current(copy_id)[1]) == image2
+    settings = bpy.context.scene.designblender_graphic
+    settings.name = 'Chest print'
+    assert _current(copy_id)[1].name == 'Chest print'
+    settings.keep_proportions = False
+    height = _current(copy_id)[1].height
+    settings.width = settings.width + 10
+    assert _current(copy_id)[1].height == height
+    settings.keep_proportions = True
+    fabric_panels._forget_field_edit()
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder, 'replacement.png').resolve())
+        image2.save_render(path)
+        size = _current(copy_id)[1].width, _current(copy_id)[1].height
+        with ui.context():
+            assert bpy.ops.designblender.add_graphic('EXEC_DEFAULT', True, filepath=path, replace=True) == {'FINISHED'}
+        yield
+        replaced = _current(copy_id)[1]
+        assert (replaced.width, replaced.height) == size
+        linked = graphic_look.image_for_graphic(state.root(bpy.context), replaced)
+        assert linked.source == 'FILE' and not linked.packed_file
+    ui.screenshot('graphics_panel')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(35):
+        ui.send('WHEELUPMOUSE', 'PRESS')
+        yield
+
+
+def _display(rgb):
+    rgb = np.asarray(rgb)
+    return np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * np.maximum(rgb, 0) ** (1 / 2.4) - 0.055)
+
+
+def _pattern_colors(ui, garment, root):
+    """Colors on opaque cloth, which is how the material shows it. The editor's cloth is translucent."""
+    with patch.object(pattern_editor, '_CLOTH_ALPHA', 1.0):
+        return _draw_pattern(ui, garment, root)
+
+
+def _draw_pattern(ui, garment, root):
+    images = {g.id: graphic_look.image_for_graphic(root, g) for p in garment.pieces for g in p.graphics}
+    drawing = pattern_editor.build(garment, set(), None, images=images)
+    # Use the production batches and shader; annotations are checked in screenshots.
+    drawing.lines.clear()
+    drawing.points.clear()
+    offscreen = gpu.types.GPUOffScreen(512, 256, format='RGBA32F')
+    try:
+        with offscreen.bind():
+            gpu.state.active_framebuffer_get().clear(color=(0, 0, 0, 0))
+            with gpu.matrix.push_pop():
+                gpu.matrix.load_matrix(Matrix.Identity(4))
+                projection = Matrix.Diagonal((2 / pattern_editor.UNITS, 4 / pattern_editor.UNITS, 1, 1))
+                gpu.matrix.load_projection_matrix(projection)
+                with ui.context():
+                    pattern_editor._draw_batches(bpy.context, pattern_editor._batches(drawing))
+            pixels = np.array(gpu.state.active_framebuffer_get().read_color(0, 0, 512, 256, 4, 0, 'FLOAT')).reshape(256, 512, 4)
+    finally:
+        offscreen.free()
+    return pixels
+
+
+def test_graphics_pattern_pixels_material_front_back_reload_and_limits(ui):
+    root, g, image = fixture(bpy.context, cut=True)
+    obj = shape_object.sync(root, g)
+    state.selection.add(g.pieces[1].graphics[0].id)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Graphic drape')
+        bpy.ops.designblender.frame_pattern(everything=True)
+        bpy.ops.view2d.zoom_out()
+    yield
+    yield
+    pixels = _pattern_colors(ui, g, root)
+    def sample(point):
+        x, y = point
+        return pixels[int((y + 0.25) * 512), int((x + 0.5) * 512), :3]
+    fill = np.array(g.fabrics[0].color)
+    mirrored = g.pieces[1]
+    graphic = mirrored.graphics[0]
+    for uv, color, alpha in [((0.22, 0.22), (1, 0, 0), 1.0), ((0.22, 0.78), (0, 0, 1), 1.0),
+                             ((0.78, 0.22), (0, 1, 0), 0.5), ((0.82, 0.78), (1, 1, 0), 0)]:
+        local = ((np.array(uv) - 0.5) * (graphic.width, graphic.height)) @ editing._rotation(graphic.rotation).T + graphic.position
+        if graphics.on_cloth(mirrored, local):
+            np.testing.assert_allclose(sample(editing.to_table(mirrored, local)), _display(np.array(color) * alpha + fill * (1 - alpha)), atol=0.025)
+    for x in (-0.015, 0.015):
+        np.testing.assert_allclose(sample(editing.to_table(g.pieces[0], (x, -0.09))), _display(np.array((1, 0, 0))), atol=0.025)
+    for local in ((-0.035, -0.04), (0.225, 0)):
+        np.testing.assert_allclose(sample(editing.to_table(mirrored, local)), (0, 0, 0), atol=0.001)
+    np.testing.assert_allclose(sample(editing.to_table(mirrored, (-0.13, 0.105))), _display(fill), atol=0.025)
+    # Check the same alpha order with the Pattern Editor's actual GPU batches.
+    top = bpy.data.images.new('Pattern top', width=4, height=4, alpha=True)
+    top.colorspace_settings.name = 'Non-Color'
+    top.pixels.foreach_set(np.tile((1, 0, 1, 0.5), 16).astype(np.float32))
+    key = graphic_look.link_image(root, g, top)
+    over = graphics.add_graphic(g, mirrored.id, key)
+    over.position, over.width, over.height = (0.04, -0.065), 0.04, 0.04
+    store.save(root, g)
+    pixels = _pattern_colors(ui, g, root)
+    under = np.array((1, 0, 0))
+    np.testing.assert_allclose(sample(editing.to_table(mirrored, over.position)),
+                               _display(np.array((1, 0, 1)) * 0.5 + under * 0.5), atol=0.025)
+    graphics.delete_graphic(g, over.id)
+    store.save(root, g)
+    ui.screenshot('graphics_pattern')
+    positions = shape_object.read(obj).positions.copy()
+    with tempfile.TemporaryDirectory() as folder:
+        filepath = str(Path(folder, 'graphics.blend').resolve())
+        with ui.context():
+            bpy.ops.wm.save_as_mainfile(filepath=filepath)
+            bpy.ops.wm.open_mainfile(filepath=filepath)
+        yield
+        ui.window = bpy.context.window_manager.windows[0]
+        ui.area = max(ui.window.screen.areas, key=lambda a: a.width * a.height)
+        root = state.root(bpy.context)
+        g = store.load(root)
+        obj = shape_object.find(root)
+        assert graphic_look.image_for_graphic(root, g.pieces[1].graphics[0]).packed_file
+        np.testing.assert_array_equal(shape_object.read(obj).positions, positions)
+        ui.area.ui_type = 'VIEW_3D'
+        yield
+        space = ui.area.spaces.active
+        space.show_region_toolbar = space.show_region_ui = False
+        space.overlay.show_overlays = False
+        for other in bpy.context.scene.objects:
+            if other != obj and other != root:
+                other.hide_set(True)
+        ui.region.data.view_rotation = Quaternion((1, 0, 0, 0))
+        ui.region.data.view_perspective = 'ORTHO'
+        ui.region.data.view_location = Vector((0, 0, 0))
+        ui.region.data.view_distance = 1.05
+        space.shading.type = 'MATERIAL'
+        for _ in range(80):
+            yield
+        ui.screenshot('graphics_material_front')
+        ui.region.data.view_rotation = Quaternion((0, 1, 0, 0))
+        for _ in range(50):
+            yield
+        ui.screenshot('graphics_material_back')
+        # Forty distinct images test sampler pressure in this machine's Material Preview.
+        for piece in g.pieces:
+            piece.graphics.clear()
+        piece = g.pieces[1]
+        for i in range(40):
+            image = bpy.data.images.new(f'Limit {i}', width=8, height=8, alpha=True)
+            image.pixels.foreach_set(np.tile((i / 40, 0.3, 1 - i / 40, 1), 64).astype(np.float32))
+            key = graphic_look.link_image(root, g, image)
+            a = graphics.add_graphic(g, piece.id, key, f'Limit {i}')
+            a.width = a.height = 0.04
+            a.position = (-0.16 + i % 8 * 0.044, -0.1 + i // 8 * 0.044)
+        store.save(root, g)
+        ui.region.data.view_rotation = Quaternion((1, 0, 0, 0))
+        for _ in range(100):
+            yield
+        ui.screenshot('graphics_material_40_images')
+        print('GRAPHICS LIMIT: 40 distinct images in one fabric; backend:', gpu.platform.backend_type_get())
+        print('GRAPHICS GPU:', gpu.platform.renderer_get())
+        for name in dir(gpu.capabilities):
+            if name.startswith('max_') and ('textures' in name or 'samplers' in name):
+                print('GRAPHICS GPU LIMIT:', name, getattr(gpu.capabilities, name)())
+        # Cross Metal's reported 64-texture ceiling as well as the requested 40.
+        limit = gpu.capabilities.max_textures_frag_get()
+        if limit <= 64:
+            for i in range(40, limit + 1):
+                image = bpy.data.images.new(f'Beyond limit {i}', width=8, height=8, alpha=True)
+                image.pixels.foreach_set(np.tile((1, 0.4, 0, 1), 64).astype(np.float32))
+                key = graphic_look.link_image(root, g, image)
+                a = graphics.add_graphic(g, piece.id, key)
+                a.width = a.height = 0.04
+                a.position = (-0.16 + i % 8 * 0.044, -0.1 + i // 8 * 0.044)
+            store.save(root, g)
+            for _ in range(100):
+                yield
+            ui.screenshot('graphics_material_beyond_limit')
+            print('GRAPHICS BEYOND LIMIT:', limit + 1, 'distinct images, fragment texture limit', limit)
+        # Leave a small shader for subsequent UI tests.
+        for piece in g.pieces:
+            piece.graphics.clear()
+        store.save(root, g)
+        space.shading.type = 'SOLID'
+        space.overlay.show_overlays = True
+
+
+def test_graphics_document_change_stops_simulation(ui):
+    from designblender.blender import simulate
+    from test_simulate import set_up, until
+    set_up()
+    root = state.root(bpy.context)
+    obj = shape_object.find(root)
+    mesh = obj.data
+    with ui.context():
+        assert bpy.ops.designblender.simulate('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+    try:
+        yield from until(lambda: simulate._runner and simulate._runner.steps > 3, 'graphics simulation')
+        mesh = obj.data
+        work = store.load(root)
+        graphics.add_graphic(work, work.pieces[0].id)
+        store.save(root, work)
+        assert obj.data == mesh
+        yield from until(lambda: not simulate.running(), 'stop after graphic document edit')
+        assert obj.data == mesh
+    finally:
+        if simulate.running():
+            with ui.context():
+                bpy.ops.designblender.stop_simulation()
+            yield from until(lambda: not simulate.running(), 'stop graphics simulation')
+
+
+def test_graphics_soft_alpha_png_exr_matches_both_material_engines(ui):
+    from graphic_samples import camera, emission, render, soft_image
+    from designblender.core import document
+    ui.create(((-0.2, -0.2), (0.2, 0.2)))
+    root = state.root(bpy.context)
+    g = store.load(root)
+    g.fabrics[0].color = (0.2, 0.3, 0.4)
+    piece = g.pieces[0]
+    piece.placement = document.Placement()
+    a = graphics.add_graphic(g, piece.id)
+    a.width = a.height = 0.32
+    with tempfile.TemporaryDirectory() as folder:
+        first = True
+        for format, colorspace in (('PNG', 'Non-Color'), ('PNG', 'sRGB'), ('OPEN_EXR', 'Non-Color'), ('OPEN_EXR', 'Linear Rec.709')):
+            for mode in ('STRAIGHT', 'PREMUL'):
+                image = soft_image(folder, format, mode, colorspace)
+                a.image = graphic_look.link_image(root, g, image)
+                store.save(root, g)
+                obj = shape_object.sync(root, g)
+                if first:
+                    mat = fabric_look.material(root, g.default_fabric)
+                    emission(mat)
+                    camera(bpy.context.scene, 1.0)
+                    first = False
+                for other in bpy.context.scene.objects:
+                    if other.type == 'MESH' and other != obj:
+                        other.hide_render = True
+                pixels = _pattern_colors(ui, g, root)
+                for engine in ('CYCLES', 'BLENDER_EEVEE'):
+                    material = render(bpy.context.scene, folder, engine, 512, 256, samples=16)
+                    expected = _display(material[:, :, :3])
+                    # Include every partly transparent pixel and both edges of the soft disc.
+                    region = np.s_[40:216, 170:342, :3]
+                    difference = np.max(np.abs(pixels[region] - expected[region]))
+                    print('ALPHA PIXEL DIFFERENCE', format, colorspace, mode, engine, float(difference))
+                    np.testing.assert_allclose(pixels[region], expected[region], atol=0.025)
+                yield
+        ui.tool('graphics')
+        state.selection.clear()
+        state.selection.add(a.id)
+        with ui.context():
+            bpy.ops.designblender.frame_pattern(everything=True)
+        yield
+        ui.screenshot('graphics_soft_alpha_pattern')
+
+
+def test_graphics_finished_mesh_front_inside_and_zero(ui):
+    from designblender.blender import finished_mesh
+    root, g, image = fixture(bpy.context, cut=True)
+    shape_object.sync(root, g)
+    root.designblender_finish.density = 1
+    obj, _ = finished_mesh.create(root, g)
+    ui.area.ui_type = 'VIEW_3D'
+    yield
+    space = ui.area.spaces.active
+    space.show_region_toolbar = space.show_region_ui = False
+    space.overlay.show_overlays = False
+    for other in bpy.context.scene.objects:
+        if other not in {obj, root}:
+            other.hide_set(True)
+    ui.region.data.view_perspective = 'ORTHO'
+    ui.region.data.view_location = Vector((0, 0, 0))
+    ui.region.data.view_distance = 1.05
+    space.shading.type = 'MATERIAL'
+    solid = next(m for m in obj.modifiers if m.type == 'SOLIDIFY')
+    for thickness in (0.003, 0.0):
+        solid.thickness = thickness
+        for name, rotation in (('front', (1, 0, 0, 0)), ('inside', (0, 1, 0, 0))):
+            ui.region.data.view_rotation = Quaternion(rotation)
+            for _ in range(45):
+                yield
+            ui.screenshot('graphics_finished_' + name + ('_zero' if thickness == 0 else ''))
+    assert shape_object.find(root) != obj
+    space.shading.type = 'SOLID'
+    space.overlay.show_overlays = True

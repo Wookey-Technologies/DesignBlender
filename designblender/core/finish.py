@@ -21,6 +21,8 @@ class FinishedMesh:
     vertex_map: np.ndarray  # source vertex -> finished vertex, or -1 if unused
     open_seams: int
     seams: np.ndarray  # (n, 2) vertices of each welded edge
+    rest: np.ndarray  # (faces, 3, 2), before the fabric grain rotation
+    face_piece: np.ndarray  # indexes into the source shape's pieces
 
 
 def build(garment, shape, chains):
@@ -94,7 +96,8 @@ def build(garment, shape, chains):
     np.add.at(averaged, mapping[source], thickness[source])
     averaged /= counts
     return FinishedMesh(positions, inverse.reshape(-1, 3), uv[tris], used_fabrics,
-                        face_fabric, averaged, mapping, len(opened), mapping[segments[:, [0, 2]]])
+                        face_fabric, averaged, mapping, len(opened), mapping[segments[:, [0, 2]]],
+                        shape.rest[tris].copy(), own[tris[:, 0]].copy())
 
 
 def _groups(n, segments):

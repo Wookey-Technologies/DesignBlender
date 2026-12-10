@@ -46,7 +46,7 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
     assert state.selection == {g.pieces[0].outline[0].id}
     sidebar = yield from _open_sidebar(ui)
     ui.screenshot("attachment_sidebar_initial")
-    # The last panel remains below every existing panel.
+    # Attachment stays below the existing fabric controls.
     ui.at = (sidebar.x + 80, sidebar.y + 80)
     for _ in range(25):
         ui.send("WHEELDOWNMOUSE", "PRESS")
@@ -61,6 +61,7 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
         yield
     yield
     ui.screenshot("attachment_sidebar_open")
+    top += 32  # The Graphics header shifts controls when scrolled to the bottom.
     x = sidebar.x + sidebar.width * .55
     # Choose Hips in the region menu, then create with the actual sidebar button.
     yield from click_pixel(ui, x, top - 692)
@@ -130,7 +131,8 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
     assert ui.garment().attachments == []
     yield from undo_redo(ui, before)
     # Leave the additional panel closed for tests with fixed sidebar positions.
-    yield from click_pixel(ui, sidebar.x + 22, top - 645)
+    yield from click_pixel(ui, sidebar.x + 22, top - 662)
+    ui.screenshot("attachment_sidebar_closed")
 
 
 def test_attachment_mouse_picking_preserves_edges_pieces_and_seams(ui):
