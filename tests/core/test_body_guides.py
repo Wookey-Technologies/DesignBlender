@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
+import time
 import unittest
 
 import numpy as np
@@ -182,6 +183,193 @@ def _axis_of(guide):
 
 def _local_x_of(guide):
     return placement.rotation_matrix(guide[2])[:, 0]
+
+
+# Marching tetrahedra tables for building single closed connected body meshes.
+_TETS = [[0, 1, 3, 7], [0, 3, 2, 7], [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7], [0, 5, 1, 7]]
+_TET_EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
+_TET_TRIS = {
+    1: [[0, 1, 2]], 2: [[0, 4, 3]], 3: [[1, 2, 4], [1, 4, 3]], 4: [[1, 3, 5]],
+    5: [[0, 3, 5], [0, 5, 2]], 6: [[0, 4, 5], [0, 5, 1]], 7: [[2, 4, 5]],
+    8: [[2, 5, 4]], 9: [[0, 5, 4], [0, 1, 5]], 10: [[0, 5, 3], [0, 2, 5]],
+    11: [[1, 5, 3]], 12: [[1, 4, 2], [1, 3, 4]], 13: [[0, 3, 4]], 14: [[0, 2, 1]],
+}
+
+
+def _body_primitives(kind="normal", angle=45.0, bend=0.0, leg_space=None,
+                     shoulder_x=None, chest_widen=1.0):
+    """Return signed-distance primitives, part names, bounding box, and height."""
+    H = 1.1 if kind == "child" else 1.8
+    hipz, trz, chestz, shz = 0.49, 0.51, 0.78, 0.79
+    neck0, neck1, headz, headr = 0.81, 0.89, 0.938, (0.050, 0.058, 0.062)
+    armlen, hiprx, chestrx, torsoys = 0.30, 0.092, 0.0966, 0.65
+    shx = 0.14 if angle >= 70.0 else 0.115
+    thigh, ankle, legx = 0.043, 0.022, 0.050
+    armr, wristr, neckr = 0.032, 0.017, 0.033
+
+    if kind == "wide_hips":
+        hiprx, chestrx = 0.147, 0.085
+        shx = 0.145 if angle >= 70.0 else 0.125
+        thigh, legx = 0.054, 0.063
+    elif kind == "large_chest":
+        chestrx = 0.112
+        shx = 0.15 if angle >= 70.0 else 0.125
+    elif kind == "long_neck":
+        chestz, shz, neck0, neck1, headz = 0.735, 0.75, 0.77, 0.90, 0.945
+        headr = (0.046, 0.052, 0.055)
+    elif kind == "child":
+        hipz, trz, chestz, shz, neck0, neck1, headz = 0.38, 0.40, 0.69, 0.71, 0.74, 0.80, 0.895
+        headr = (0.085, 0.090, 0.105)
+        hiprx, chestrx = 0.10, 0.108
+        shx = 0.155 if angle >= 70.0 else 0.135
+        thigh, ankle, legx, armr, wristr, neckr, armlen = 0.049, 0.026, 0.058, 0.035, 0.022, 0.034, 0.25
+
+    if leg_space is not None:
+        legx = leg_space
+    if shoulder_x is not None:
+        shx = shoulder_x
+
+    zs = np.array([trz - 0.07, trz - 0.04, trz, trz + 0.08, chestz - 0.05, chestz, chestz + 0.035, chestz + 0.065])
+    rxs = np.array([0.35, 0.80, 1.0, 0.89, 1.0, 1.01, 0.80, 0.30]) * np.array([hiprx] * 4 + [chestrx] * 4)
+    rings = []
+    for i in range(len(zs) - 1):
+        for t in np.linspace(0.0, 1.0, 3, endpoint=False):
+            z = (1.0 - t) * zs[i] + t * zs[i + 1]
+            rx = (1.0 - t) * rxs[i] + t * rxs[i + 1]
+            rings.append((z, rx, rx * torsoys, 0.0))
+    rings.append((zs[-1], rxs[-1], rxs[-1] * torsoys, 0.0))
+    rings = np.array([
+        (z, rx * (1.0 + (chest_widen - 1.0) * np.clip((z - 0.64) / 0.10, 0.0, 1.0)), ry, cy)
+        for z, rx, ry, cy in rings
+    ])
+
+    prims = [
+        ("Torso", ("loft", rings)),
+        ("Shoulders", ("cap", np.array([-shx, 0.0, shz]), np.array([shx, 0.0, shz]), 0.036, 0.036, 1.0)),
+        ("Neck", ("cap", np.array([0.0, 0.0, neck0]), np.array([0.0, 0.0, neck1]), neckr, neckr * 0.91, 1.0)),
+        ("Head", ("ell", np.array([0.0, 0.008, headz]), np.array(headr))),
+    ]
+    if kind == "large_chest":
+        for s in (-1.0, 1.0):
+            prims.append(("Torso", ("ell", np.array([s * 0.048, 0.067, chestz - 0.025]),
+                                    np.array([0.058, 0.088, 0.058]))))
+
+    rad, bend_rad = math.radians(angle), math.radians(bend)
+    for s, side in ((-1.0, "Right"), (1.0, "Left")):
+        hip = np.array([s * legx, 0.0, hipz])
+        ank = np.array([s * legx, -0.008, 0.055])
+        prims.append((f"{side} Leg", ("cap", hip, ank, thigh, ankle, 1.0)))
+        prims.append(("Foot", ("ell", np.array([s * legx, 0.030, 0.024]), np.array([0.028, 0.062, 0.024]))))
+        p0 = np.array([s * shx, 0.0, shz])
+        u = np.array([s * math.cos(rad), 0.0, -math.sin(rad)])
+        elbow = p0 + 0.5 * armlen * u
+        v = math.cos(bend_rad) * u + np.array([0.0, math.sin(bend_rad), 0.0])
+        wrist = elbow + 0.5 * armlen * v
+        if bend:
+            prims.append((f"{side} Arm", ("cap", p0, elbow, armr, armr * 0.80, 1.0)))
+            prims.append((f"{side} Arm", ("cap", elbow, wrist, armr * 0.80, wristr, 1.0)))
+        else:
+            prims.append((f"{side} Arm", ("cap", p0, wrist, armr, wristr, 1.0)))
+        prims.append(("Hand", ("ell", wrist + 0.042 * v, np.array([0.028, 0.026, 0.028]))))
+
+    max_x = max(shx + (armlen + 0.075) * abs(math.cos(rad)), float(rings[:, 1].max()) + 0.05)
+    lo = np.array([-max_x, -0.18, 0.0])
+    hi = np.array([max_x, 0.22 + (armlen * 0.5 * abs(math.sin(bend_rad))), headz + headr[2]])
+    return prims, lo, hi, H
+
+
+def _eval_primitives(prims, pts):
+    """Evaluate signed distance for each primitive on an (N, 3) array of points."""
+    out = []
+    for _, desc in prims:
+        kind = desc[0]
+        if kind == "ell":
+            _, center, radii = desc
+            out.append((np.linalg.norm((pts - center) / radii, axis=1) - 1.0) * float(radii.min()))
+        elif kind == "cap":
+            _, a, b, r0, r1, ys = desc
+            u = b - a
+            length = float(np.linalg.norm(u))
+            u = u / length
+            ref = np.array([1.0, 0.0, 0.0]) if abs(u[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+            x_ax = ref - np.dot(ref, u) * u
+            x_ax /= np.linalg.norm(x_ax)
+            y_ax = np.cross(u, x_ax)
+            q = pts - a
+            z = q @ u
+            zz = np.clip(z, 0.0, length)
+            r = r0 + (r1 - r0) * (zz / length)
+            out.append(np.sqrt((q @ x_ax) ** 2 + ((q @ y_ax) / ys) ** 2 + (z - zz) ** 2) - r)
+        else:
+            rings = desc[1]
+            z = pts[:, 2]
+            rx = np.interp(z, rings[:, 0], rings[:, 1])
+            ry = np.interp(z, rings[:, 0], rings[:, 2])
+            cy = np.interp(z, rings[:, 0], rings[:, 3])
+            radial = (np.sqrt((pts[:, 0] / rx) ** 2 + ((pts[:, 1] - cy) / ry) ** 2) - 1.0) * np.minimum(rx, ry)
+            out.append(np.maximum(radial, np.maximum(rings[0, 0] - z, z - rings[-1, 0])))
+    return np.asarray(out)
+
+
+def _fused_body(res=72, **spec):
+    """Build a single closed, connected body mesh via marching tetrahedra."""
+    prims, lo, hi, H = _body_primitives(**spec)
+    step = 1.0 / res
+    axes = [np.arange(a - 2.0 * step, b + 3.0 * step, step) for a, b in zip(lo, hi)]
+    nx, ny, nz = (len(ax) for ax in axes)
+    gx, gy, gz = np.meshgrid(*axes, indexing="ij")
+    grid = np.column_stack([gx.ravel(), gy.ravel(), gz.ravel()])
+
+    sdf = np.empty(len(grid))
+    for start in range(0, len(grid), 50000):
+        sdf[start:start + 50000] = _eval_primitives(prims, grid[start:start + 50000]).min(axis=0)
+
+    idx = np.arange(len(grid)).reshape(nx, ny, nz)
+    cubes = np.stack([
+        idx[:-1, :-1, :-1], idx[1:, :-1, :-1], idx[:-1, 1:, :-1], idx[1:, 1:, :-1],
+        idx[:-1, :-1, 1:], idx[1:, :-1, 1:], idx[:-1, 1:, 1:], idx[1:, 1:, 1:],
+    ], axis=-1).reshape(-1, 8)
+    vals = sdf[cubes]
+    cubes = cubes[(vals.min(axis=1) < 0.0) & (vals.max(axis=1) >= 0.0)]
+
+    tri_edges = []
+    weights = np.array([1, 2, 4, 8])
+    for tet in _TETS:
+        ti = cubes[:, tet]
+        cases = ((sdf[ti] < 0.0) * weights).sum(axis=1)
+        for case, tris in _TET_TRIS.items():
+            loc = ti[cases == case]
+            if len(loc):
+                for tri in tris:
+                    tri_edges.append(np.sort(loc[:, _TET_EDGES[tri]].reshape(-1, 2), axis=1).reshape(-1, 3, 2))
+
+    all_edges = np.concatenate(tri_edges).reshape(-1, 2)
+    unique, inverse = np.unique(all_edges, axis=0, return_inverse=True)
+    a, b = unique.T
+    alpha = sdf[a] / (sdf[a] - sdf[b])
+    verts_unit = grid[a] + alpha[:, None] * (grid[b] - grid[a])
+    tris = inverse.reshape(-1, 3)
+
+    names = [name for name, _ in prims]
+    labels = np.argmin(_eval_primitives(prims, verts_unit), axis=0)
+    parts = {name: verts_unit[[names[i] == name for i in labels]] * H for name in set(names)}
+    return verts_unit * H, tris, parts, H
+
+
+def _surface_clearance(guide, pts):
+    """Minimum radial clearance (m) and count of vertices outside `guide` within its span."""
+    origin = np.array(guide[1])
+    axis = _axis_of(guide)
+    length = guide[3]
+    rel = pts - origin
+    s = rel @ axis
+    in_span = (s >= 0.0) & (s <= length)
+    if not np.any(in_span):
+        return None, 0
+    s_in = s[in_span]
+    rad = np.linalg.norm(rel[in_span] - np.outer(s_in, axis), axis=1)
+    clear = (1.0 - s_in / length) * guide[4] + (s_in / length) * guide[5] - rad
+    return float(clear.min()), int(np.count_nonzero(clear < -1e-7))
 
 
 class BodyGuidesTest(unittest.TestCase):
@@ -431,6 +619,131 @@ class BodyGuidesTest(unittest.TestCase):
         ])
         with self.assertRaises(body_guides.GuideError):
             body_guides.fit(armless_v, armless_t)
+
+    def _assert_closed_connected(self, verts, tris):
+        edges = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
+        _, counts = np.unique(edges, axis=0, return_counts=True)
+        self.assertTrue(np.all(counts == 2), "Mesh is not closed manifold")
+        adj = [[] for _ in range(len(verts))]
+        for a, b in edges:
+            adj[a].append(b)
+            adj[b].append(a)
+        seen, stack = {0}, [0]
+        while stack:
+            for nxt in adj[stack.pop()]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        self.assertEqual(len(seen), len(verts), "Mesh is not a single connected component")
+
+    def test_hanging_arm_does_not_jump_to_leg(self):
+        verts, tris, parts, H = _fused_body(angle=90.0, shoulder_x=0.125)
+        self._assert_closed_connected(verts, tris)
+        by_name = _guides_by_name(body_guides.fit(verts, tris))
+        for name in ("Left Arm", "Right Arm"):
+            g = by_name[name]
+            end = np.array(g[1]) + g[3] * _axis_of(g)
+            self.assertLess(g[3], 0.65)
+            self.assertGreater(end[2], 0.78)
+            self.assertLess(g[4], 0.12)
+            self.assertLess(_axis_of(g)[2], -0.95)
+            min_clear, outside = _surface_clearance(g, parts[name])
+            self.assertEqual(outside, 0)
+            self.assertGreater(min_clear, 0.015 * H)
+
+    def test_t_pose_arms_do_not_absorb_torso(self):
+        cases = [
+            (dict(angle=0.0), 0.125),
+            (dict(kind="large_chest", angle=0.0), 0.125),
+            (dict(kind="long_neck", angle=0.0), 0.125),
+            (dict(angle=0.0, bend=20.0), 0.145),
+        ]
+        for spec, max_r in cases:
+            verts, tris, parts, H = _fused_body(**spec)
+            self._assert_closed_connected(verts, tris)
+            by_name = _guides_by_name(body_guides.fit(verts, tris))
+            for name, side in (("Left Arm", 1.0), ("Right Arm", -1.0)):
+                g = by_name[name]
+                self.assertLess(g[4], max_r, f"{spec} {name} start radius inflated: {g[4]}")
+                self.assertGreater(side * g[1][0], 0.15, f"{spec} {name} starts inside chest: {g[1]}")
+                min_clear, outside = _surface_clearance(g, parts[name])
+                self.assertEqual(outside, 0, f"{spec} {name} had vertices outside guide")
+                self.assertGreater(min_clear, 0.015 * H)
+
+    def test_touching_thighs_preserve_crotch_boundary(self):
+        for leg_space in (0.034, 0.030):
+            verts, tris, parts, H = _fused_body(leg_space=leg_space)
+            self._assert_closed_connected(verts, tris)
+            by_name = _guides_by_name(body_guides.fit(verts, tris))
+            torso = by_name["Torso"]
+            self.assertGreater(torso[1][2], 0.75)
+            for name in ("Left Leg", "Right Leg"):
+                g = by_name[name]
+                self.assertGreater(g[1][2], 0.75, f"leg_space={leg_space} crotch dropped to {g[1][2]}")
+                self.assertGreater(g[3], 0.65)
+                min_clear, outside = _surface_clearance(g, parts[name])
+                self.assertEqual(outside, 0)
+                self.assertGreater(min_clear, 0.015 * H)
+
+    def test_broad_chest_clears_torso_guide(self):
+        verts, tris, parts, H = _fused_body(angle=0.0, shoulder_x=0.18, chest_widen=1.65)
+        self._assert_closed_connected(verts, tris)
+        torso = _guides_by_name(body_guides.fit(verts, tris))["Torso"]
+        min_clear, outside = _surface_clearance(torso, parts["Torso"])
+        self.assertEqual(outside, 0)
+        self.assertGreater(min_clear, 0.015 * H)
+        self.assertLess(max(torso[4], torso[5]), 0.42)
+
+    def test_wide_hips_with_hanging_arms_succeeds(self):
+        verts, tris, parts, H = _fused_body(kind="wide_hips", angle=90.0)
+        self._assert_closed_connected(verts, tris)
+        guides = body_guides.fit(verts, tris)
+        self.assertEqual([g[0] for g in guides], list(body_guides.GUIDE_NAMES))
+        garment = document.new_garment("WideHips")
+        for item in guides:
+            garment.guides.append(document.Guide(garment.new_id("guide"), *item))
+        document.validate(garment)
+        min_clear, outside = _surface_clearance(_guides_by_name(guides)["Torso"], parts["Torso"])
+        self.assertEqual(outside, 0)
+        self.assertGreater(min_clear, 0.015 * H)
+
+    def test_malformed_inputs_raise_guide_error(self):
+        verts, tris = _synthetic_body(height=1.8, arm_angle_deg=45.0)
+        bad_inputs = [
+            ([[0.0, 0.0, 0.0], [0.0, 0.0]], tris),
+            ([["x", 0.0, 0.0]] * 12, tris),
+            (None, tris),
+            (verts.astype(complex) + 1j, tris),
+            (verts, [[0, 1, 2], [0, 1]]),
+            (verts, np.full((12, 3), np.nan)),
+            (verts, np.full((12, 3), np.inf)),
+            (verts, [["x", 0, 0]] * 12),
+            (verts, [[10**100, 0, 0]] * 12),
+            (verts, tris.astype(float) + 0.1),
+        ]
+        for bad_v, bad_t in bad_inputs:
+            with self.assertRaises(body_guides.GuideError):
+                body_guides.fit(bad_v, bad_t)
+
+    def test_unwelded_dense_mesh_matches_welded_and_stays_fast(self):
+        verts, tris, _, _ = _fused_body(res=72, angle=45.0)
+        self._assert_closed_connected(verts, tris)
+        v_flat = verts[tris.ravel()]
+        t_flat = np.arange(len(v_flat)).reshape(-1, 3)
+
+        welded = _guides_by_name(body_guides.fit(verts, tris))
+        t0 = time.perf_counter()
+        unwelded = _guides_by_name(body_guides.fit(v_flat, t_flat))
+        elapsed = time.perf_counter() - t0
+
+        self.assertLess(elapsed, 2.0)
+        for name in body_guides.GUIDE_NAMES:
+            gw, gu = welded[name], unwelded[name]
+            np.testing.assert_allclose(gu[1], gw[1], atol=1e-4)
+            np.testing.assert_allclose(_axis_of(gu), _axis_of(gw), atol=1e-4)
+            self.assertAlmostEqual(gu[3], gw[3], delta=1e-4)
+            self.assertAlmostEqual(gu[4], gw[4], delta=1e-4)
+            self.assertAlmostEqual(gu[5], gw[5], delta=1e-4)
 
 
 if __name__ == "__main__":
