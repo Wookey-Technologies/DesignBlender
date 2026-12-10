@@ -6,7 +6,7 @@
 #include <string>
 namespace SansarClothFit {
 // Added angular stiffness per metre of authored crease (N); see native/FOLDS.md.
-constexpr double creaseStiffness = .01;
+constexpr double creaseStiffness = .075;
 // Plane-stress membrane resultants (N/m), not 3D moduli (Pa).
 // nuWeftWarp is transverse warp contraction under weft loading;
 // reciprocity derives nuWarpWeft = nuWeftWarp * warp / weft.
