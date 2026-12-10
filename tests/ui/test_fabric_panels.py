@@ -76,7 +76,7 @@ def test_piece_and_fabric_panels_ui_and_screenshots(ui):
         assert not fabric_panels.DESIGNBLENDER_PT_piece.poll(bpy.context)
         assert fabric_panels.DESIGNBLENDER_PT_fabric.poll(bpy.context)
 
-    # Select Piece 1, add Denim and Silk Satin, assign Denim to Piece 1 so mixed warning appears.
+    # Select Piece 1, add Denim and Silk Satin, assign Denim to Piece 1.
     state.selection.add(p1_id)
     with ui.context():
         assert fabric_panels.DESIGNBLENDER_PT_piece.poll(bpy.context)

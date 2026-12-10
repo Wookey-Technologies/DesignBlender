@@ -366,7 +366,7 @@ class FabricPanelsTest(unittest.TestCase):
         _, next_positions, _ = shape_object.starting_shape(root, store.load(root))
         np.testing.assert_allclose(next_positions, expected, atol=1e-6)
 
-    def test_draw_never_changes_document_and_shows_units_and_warning(self):
+    def test_draw_never_changes_document_and_shows_units(self):
         root, a_id, _ = self.make_garment()
         state.selection.add(a_id)
         text = root[store.PROPERTY]
@@ -380,10 +380,11 @@ class FabricPanelsTest(unittest.TestCase):
             self.assertTrue(any(expected in label for label in fake.labels), (unit, fake.labels))
         self.assertEqual(root[store.PROPERTY], text)
 
-        # Fabric panel shows no mixed warning with one fabric, and shows it with two.
+        # Pieces whose fabrics differ in friction or thickness get a note; the document never changes.
         fake = _FakeLayout()
         fabric_panels.DESIGNBLENDER_PT_fabric.draw(type("_P", (), {"layout": fake})(), bpy.context)
-        self.assertFalse(any("Mixed fabrics" in label for label in fake.labels))
+        self.assertFalse(any("Friction and thickness" in label for label in fake.labels))
+        self.assertEqual(root[store.PROPERTY], text)
 
         bpy.ops.designblender.add_fabric(preset="Denim")
         denim_id = fabric_panels.active_fabric(bpy.context, store.load(root)).id
@@ -391,7 +392,7 @@ class FabricPanelsTest(unittest.TestCase):
         text = root[store.PROPERTY]
         fake = _FakeLayout()
         fabric_panels.DESIGNBLENDER_PT_fabric.draw(type("_P", (), {"layout": fake})(), bpy.context)
-        self.assertTrue(any("Mixed fabrics" in label for label in fake.labels), fake.labels)
+        self.assertTrue(any("Friction and thickness" in label for label in fake.labels), fake.labels)
         self.assertEqual(root[store.PROPERTY], text)
 
         # Garment panel draw never changes the document.
