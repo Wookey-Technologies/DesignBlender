@@ -35,7 +35,7 @@ struct dbs_session
     bool started = false;
 };
 
-// Fields match ClothSettings in designblender/solver/sansar_clothfit.py.
+// Fields match _Fabric in designblender/solver/sansar_clothfit.py.
 struct dbs_fabric
 {
     double weft, warp, shear, bending, density, friction, thickness;

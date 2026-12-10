@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the user is working on: the current garment, selection and preview.
+
+Only the choice of garment is saved in the .blend file. Selection is kept in
+memory and is not part of undo.
+"""
+
+import bpy
+from bpy.props import EnumProperty, PointerProperty
+from bpy.types import Object, PropertyGroup
+
+from ..core.document import piece_edges
+from . import store
+
+selection: set[str] = set()  # IDs of pieces, points, edges, lines, notches and seams
+hover = None  # picking.Hit under the pointer, or None
+overlay = None  # pattern_editor.Drawing that a running tool shows on top
+
+_preview = None  # garment shown while a tool is dragging
+_loaded = None  # (JSON text, garment) last read from a root object
+_revision = 0
+
+
+def root(context):
+    """The current garment's root object, or None."""
+    obj = context.scene.designblender.garment
+    if store.is_root(obj) and context.scene.objects.get(obj.name) == obj:
+        return obj
+    return None
+
+
+def garment(context):
+    """The garment to show: a tool's preview, or the saved document.
+
+    The result is shared, so treat it as read-only. Use store.load() for a
+    copy to edit. Returns None if there is no garment.
+    """
+    global _loaded, _revision
+    if _preview is not None:
+        return _preview
+    obj = root(context)
+    if obj is None:
+        return None
+    text = obj[store.PROPERTY]
+    if _loaded is None or _loaded[0] != text:
+        _loaded = text, store.load(obj)
+        _revision += 1
+        selection.intersection_update(_ids(_loaded[1]))
+    return _loaded[1]
+
+
+def revision():
+    """A number that changes whenever garment() may return something else."""
+    return _revision
+
+
+def set_preview(value):
+    """Show an unsaved garment, or the saved one again if None.
+
+    Call this again after changing the preview, so that views redraw it.
+    """
+    global _preview, _revision
+    _preview = value
+    _revision += 1
+
+
+def set_overlay(drawing):
+    global overlay
+    overlay = drawing
+
+
+def format_length(context, meters):
+    """A length in the chosen unit, such as "12.5 cm"."""
+    name, size, digits = _UNITS[context.scene.designblender.unit]
+    return f"{meters / size:.{digits}f} {name}"
+
+
+def parse_length(context, text):
+    """Meters from typed text, or None. A bare number is in the chosen unit."""
+    if not text.strip():
+        return None
+    name, _, _ = _UNITS[context.scene.designblender.unit]
+    system = "IMPERIAL" if name == "in" else "METRIC"
+    try:
+        return bpy.utils.units.to_value(system, "LENGTH", text, str_ref_unit=name)
+    except ValueError:
+        return None
+
+
+def _ids(garment):
+    result = {seam.id for seam in garment.seams}
+    for piece in garment.pieces:
+        result |= {piece.id, *piece.points}
+        result |= {edge.id for edge in piece_edges(piece)}
+        result |= {line.id for line in piece.lines} | {notch.id for notch in piece.notches}
+    return result
+
+
+_UNITS = {  # name, meters, decimals
+    "MM": ("mm", 0.001, 0),
+    "CM": ("cm", 0.01, 1),
+    "IN": ("in", 0.0254, 2),
+}
+
+
+def redraw(context):
+    """Redraw every view that shows the garment."""
+    for window in context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type in {"NODE_EDITOR", "VIEW_3D"}:
+                area.tag_redraw()
+
+
+class SceneSettings(PropertyGroup):
+    garment: PointerProperty(
+        name="Garment",
+        description="The garment being edited",
+        type=Object,
+        poll=lambda self, obj: store.is_root(obj),
+    )
+    unit: EnumProperty(
+        name="Unit",
+        description="Unit for lengths on the pattern",
+        items=(("MM", "Millimeters", ""), ("CM", "Centimeters", ""), ("IN", "Inches", "")),
+        default="CM",
+    )
+
+
+def register():
+    bpy.utils.register_class(SceneSettings)
+    bpy.types.Scene.designblender = PointerProperty(type=SceneSettings)
+
+
+def unregister():
+    global _loaded
+    set_preview(None)
+    set_overlay(None)
+    _loaded = None
+    selection.clear()
+    del bpy.types.Scene.designblender
+    bpy.utils.unregister_class(SceneSettings)
