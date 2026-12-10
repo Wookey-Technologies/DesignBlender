@@ -8,6 +8,8 @@
 #include "SpeedProfile.h"
 #include "AnalyticCapsules.h"
 #include "PlacementSize.h"
+#include "../fast_cloth.h" // DesignBlender: guard travel beyond the cloth query ball.
+#include "../cloth_translation.h"
 #include <map>
 #define EIGEN_MPL2_ONLY
 #include <Eigen/SparseCholesky>
@@ -1561,9 +1563,13 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             epochPinTargets.x==pinTargets.x&&epochPinTargets.y==pinTargets.y&&epochPinTargets.z==pinTargets.z;
         bool pendingPinMotion=false;
         bool hasAdjustableHardPin=false;
+        bool freeCloth=false;
+        bool pendingSoftPull=false;
         // A held tool target beyond the 1 cm interaction budget keeps fresh
         // forces/bounds. Locked pins retain their exact endpoint contract.
         for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+            freeCloth|=pinStrength[v]==0||pinFrames[v]==PinFrame::BodyAttached;
+            pendingSoftPull|=pinStrength[v]>0&&pinFrames[v]==PinFrame::Adjustable&&length(pinTargets.get(v)-positions.get(v))>.01;
             if(pinStrength[v]>=.999&&pinFrames[v]==PinFrame::Adjustable)hasAdjustableHardPin=true;
             if(reuseDetection&&pinStrength[v]>=.999&&pinFrames[v]!=PinFrame::BodyAttached&&
                length(positions.get(v)-pinTargets.get(v))>(pinFrames[v]==PinFrame::WorldLocked?1e-12:.01))
@@ -1590,6 +1596,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         for(const auto& mesh:topology.meshes)if(mesh.active)activeVertices+=mesh.vertexEnd-mesh.vertexBegin;
         uint32_t movableVertices=activeVertices+(!trajectory.exact()?uint32_t(trajectory.vertices.size()):0);
         if(dynamicIntent.size()!=positions.size())dynamicIntent.resize(positions.size());
+        bool touching=!dynamicBatch.contacts.empty()||!freeCloth;
         auto refresh=[&](){dynamicBatch=epoch(&dynamicBatch);dynamicBounds.prepare(topology,positions,dynamicBatch,.85,
                 trajectory.exact()||bodyFinished?std::vector<uint32_t>{}:trajectory.vertices,&dynamicIntent,parallelFor);
             if(std::isfinite(floorZ))dynamicBounds.floorZ=floorZ;
@@ -1616,6 +1623,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     else for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)expandFree(v);
                 }
             }
+            touching=!dynamicBatch.contacts.empty()||!freeCloth;
             metrics.currentContacts=checkedIndex(dynamicBatch.contacts.size());metrics.currentCandidates=checkedIndex(dynamicBatch.candidates.size());
             metrics.preparedPlanes=checkedIndex(dynamicBounds.planes.size());
             metrics.uncertified+=dynamicBounds.uncertified;dynamicRadius=queryRadius;epochReady=true;
@@ -1753,13 +1761,24 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             for(const auto& mesh:topology.meshes)if(mesh.active){
                 if(parallelFor&&!skinCertified&&mesh.bodySkinOffset>0)parallelFor(mesh.vertexBegin,mesh.vertexEnd,skinGuess);
                 else for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)skinGuess(v);}
-            // Worn guesses retain the same orientation certificate as body
-            // guesses before any color can preserve that certificate.
-            if(lean||recovery||cheapRecovery||cheapDynamic)for(unsigned retry=0;retry<24&&!validElementPath(topology,previous,next,true,parallelFor);++retry) {
+            if(lean&&wasExact){ // DesignBlender: lazy free-point bounds exclude distant cloth.
+                const bool limited=DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                if(limited){touching=true;epochReady=false;dynamicEpochValid=false;
+                    for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+                        next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);}}}
+            // Reduce only corners of an invalid face. Different fractions
+            // also change contact motion, so certify the revised guess again.
+            if(lean||recovery||cheapRecovery||cheapDynamic)for(unsigned retry=0;retry<48&&!validElementPath(topology,previous,next,true,parallelFor);++retry) {
                 ++metrics.guessBacktracks;
-                for(uint32_t v=0;v<positions.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){
-                    r.fractions[v]*=.5;next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);}
+                std::vector<uint8_t> invalid(positions.size());
+                for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                for(auto v:topology.colors.ids)if(invalid[v])r.fractions[v]*=retry<24?.5:0;
+                if(lean&&wasExact&&DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()))){
+                    epochReady=false;dynamicEpochValid=false;}
+                for(auto v:topology.colors.ids)next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);
             }
+            if((lean||recovery||cheapRecovery||cheapDynamic)&&!validElementPath(topology,previous,next,true,parallelFor)){
+                next=positions;epochReady=false;dynamicEpochValid=false;}
             if(lean){observe(next,CheckPhase::Guess);positions=std::move(next);}
             else if (!publish(next, CheckPhase::Guess)) {
                 auto d = diagnostic;
@@ -1770,9 +1789,20 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         }
         // Lazy startup/changed geometry reuses its just-built certificate for
         // both guess and colors; steady steps detect after the clipped guess.
+        if(lean&&wasExact){ // DesignBlender: refresh after travel outside the original ball.
+            bool translated=colliders==0&&dynamicBatch.candidates.empty()&&dynamicBounds.planes.empty();
+            Vec3 common{};bool first=true;
+            if(translated)for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+                const Vec3 move=positions.get(v)-previous.get(v);
+                if(first){common=move;first=false;}else translated&=length(move-common)<=1e-12;}
+            if(translated)dynamicBounds.reference=positions; // All cloth distances are unchanged.
+            for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)
+                if(dynamicBounds.hasCandidate[v]&&length(positions.get(v)-dynamicBounds.reference.get(v))>.9*dynamicBounds.radius){epochReady=false;dynamicEpochValid=false;}
+        }
         refreshPressure();
         if(lean&&!(((lazyDynamicDetection&&wasExact)||cheapRecovery)&&epochReady))refresh();
         double startProgress = trajectory.acceptedProgress;
+        bool checkedCorrections=true;
         for (uint32_t iteration = 0; iteration < iterations; ++iteration) {
             if(quasiStatic){if(!quasiStaticIteration(dt,stepLimited))throw std::runtime_error("quasi-static publication refused");continue;}
             ++metrics.dynamicIterations;
@@ -2365,6 +2395,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 }else r=truncate(topology, positions, dx, b, boundMode,.85,false,parallelFor,&datWorkspace);
                 metrics.limited += r.limited;
                 metrics.uncertified += r.uncertified;
+                touching|=r.limited>0;
                 Soa3 next;
                 if(!lean||updateObserver)next=copy(positions);
                 // Each check reads only this particle and immutable solid body
@@ -2374,6 +2405,11 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 if(!(lean&&trajectory.exact()&&dynamicBounds.bodySkinCertified)){
                     if(parallelFor)parallelFor(begin,end,skinColor);
                     else for(uint32_t k=begin;k<end;++k)skinColor(k);}
+                const bool checkCorrection=touching&&lean&&wasExact;
+                checkedCorrections&=checkCorrection;
+                if(checkCorrection){
+                    const bool limited=DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,begin,end);
+                    if(limited){touching=true;epochReady=false;dynamicEpochValid=false;}}
                 for (uint32_t k = begin; k < end; ++k) {
                     uint32_t v = topology.colors.ids[k];
                     Vec3 d = dx.get(v) * r.fractions[v];
@@ -2392,6 +2428,9 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     diagnostic = d;
                     return false;
                 }
+                if(touching&&lean&&wasExact)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];
+                    if(dynamicBounds.hasCandidate[v]&&length(positions.get(v)-dynamicBounds.reference.get(v))>.9*dynamicBounds.radius){
+                        epochReady=false;dynamicEpochValid=false;}}
                 if(blockObserver)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];auto& trace=blockTraces[v];
                     if(trace.vertex==invalidId)continue;trace.datFraction=r.fractions[v];trace.accepted=dx.get(v)*r.fractions[v];
                     for(auto& move:trace.moves)move=move*r.fractions[v];
@@ -2406,6 +2445,52 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             // establish convergence. Keep at least two certified iterations.
             if(iterationObserver)iterationObserver(iteration,iterationResidual);
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
+        }
+        const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&gravity!=0;
+        if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation)){
+            auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
+            bool moving=false;
+            for(auto v:topology.colors.ids)moving|=length(dx.get(v))>1e-12;
+            if(moving){
+                auto batch=epoch();
+                dx=DesignBlender::clothTranslation(*this,guess,previous,batch,dt);
+                std::vector<double> fractions(positions.size(),1);
+                if(colliders||std::isfinite(floorZ)){
+                    PreparedDat guard;guard.prepare(topology,positions,batch,.85,{},nullptr,parallelFor);guard.floorZ=floorZ;
+                    for(auto v:topology.colors.ids)if(length(dx.get(v))>1e-12)
+                        fractions[v]=guard.fraction(v,positions.get(v),dx.get(v));
+                }
+                DesignBlender::limitFastCloth(topology,positions,dx,fractions,0,positions,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                auto next=positions;
+                for(unsigned retry=0;retry<48;++retry){
+                    for(auto v:topology.colors.ids)next.set(v,positions.get(v)+dx.get(v)*fractions[v]);
+                    if(validElementPath(topology,previous,next,true,parallelFor))break;
+                    std::vector<uint8_t> invalid(positions.size());
+                    for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                    for(auto v:topology.colors.ids)if(invalid[v])fractions[v]*=retry<24?.5:0;
+                    DesignBlender::limitFastCloth(topology,positions,dx,fractions,0,positions,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                }
+                if(validElementPath(topology,previous,next,true,parallelFor))positions=std::move(next);
+                epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
+            }
+        }
+        if(!checkedCorrections&&lean&&wasExact&&!quasiStatic){
+            Soa3 dx;dx.resize(positions.size());
+            std::vector<double> fractions(positions.size(),1);
+            for(auto v:topology.colors.ids)dx.set(v,positions.get(v)-previous.get(v));
+            if(DesignBlender::limitFastCloth(topology,previous,dx,fractions,.425*queryRadius,previous,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()))){
+                auto next=positions;
+                for(unsigned retry=0;retry<48;++retry){
+                    for(auto v:topology.colors.ids)next.set(v,previous.get(v)+dx.get(v)*fractions[v]);
+                    if(validElementPath(topology,previous,next,true,parallelFor))break;
+                    std::vector<uint8_t> invalid(positions.size());
+                    for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                    for(auto v:topology.colors.ids)if(invalid[v])fractions[v]*=retry<24?.5:0;
+                    DesignBlender::limitFastCloth(topology,previous,dx,fractions,.425*queryRadius,previous,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                }
+                positions=validElementPath(topology,previous,next,true,parallelFor)?std::move(next):previous;
+                epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
+            }
         }
         if(lean){SpeedScope publicationProfile(SpeedKernel::Publish);
             validateElements(topology,positions,cheapDynamic||trajectory.analytic(),parallelFor);
@@ -2430,7 +2515,10 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v) {
                     const Vec3 disp=positions.get(v)-previous.get(v);
                     dynamicEmaDisplacement[v]=dynamicEmaDisplacement[v]*.90+disp*.10;
-                    emaMags.push_back(length(dynamicEmaDisplacement[v]));
+                    // Held points cannot settle free cloth; an entirely held panel still damps at contact.
+                    if(!(pinStrength[v]>=.999&&pinFrames[v]==PinFrame::WorldLocked)&&
+                       (!freeCloth||pinStrength[v]==0||pinFrames[v]==PinFrame::BodyAttached))
+                        emaMags.push_back(length(dynamicEmaDisplacement[v]));
                 }
             if(!emaMags.empty()) {
                 const size_t idx=size_t((emaMags.size()-1)*.90);
