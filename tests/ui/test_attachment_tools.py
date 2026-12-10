@@ -54,18 +54,23 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
     yield
     ui.screenshot("attachment_sidebar_bottom")
     top = sidebar.y + sidebar.height
-    yield from click_pixel(ui, sidebar.x + 22, top - 627)
+    yield from click_pixel(ui, sidebar.x + 22, top - 707)
+    ui.at = (sidebar.x + 80, sidebar.y + 80)
+    for _ in range(25):
+        ui.send("WHEELDOWNMOUSE", "PRESS")
+        yield
+    yield
     ui.screenshot("attachment_sidebar_open")
     x = sidebar.x + sidebar.width * .55
     # Choose Hips in the region menu, then create with the actual sidebar button.
-    yield from click_pixel(ui, x, top - 657)
+    yield from click_pixel(ui, x, top - 692)
     yield from ui.key("HOME")
     for _ in range(4):
         yield from ui.key("DOWN_ARROW")
     yield from ui.key("RET")
     assert bpy.context.scene.designblender_attachment.new_region == "hips"
     before = saved()
-    yield from click_pixel(ui, x, top - 682)
+    yield from click_pixel(ui, x, top - 717)
     assert len(ui.garment().attachments) == 1
     held = ui.garment().attachments[0]
     assert held.region == "hips"
@@ -74,6 +79,11 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
     yield
     yield from ui.click((0, -.13))
     assert state.selection == {held.id}
+    ui.at = (sidebar.x + 80, sidebar.y + 80)
+    for _ in range(25):
+        ui.send("WHEELDOWNMOUSE", "PRESS")
+        yield
+    yield
 
     def field_drag(name, read, upper, lower):
         before = saved()
@@ -93,29 +103,34 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
         bpy.ops.view2d.zoom_out()
     yield
     yield from field_drag("width", lambda: ui.garment().attachments[0].width,
-                          top - 612, top - 635)
+                          top - 660, top - 680)
     # Change the selected attachment's region through its separate menu.
-    yield from click_pixel(ui, x, top - 595)
+    yield from click_pixel(ui, x, top - 642)
     yield from ui.key("HOME")
     yield from ui.key("RET")
     assert ui.garment().attachments[0].region == "neck"
     before = saved()
-    yield from click_pixel(ui, sidebar.x + 25, top - 645)
+    yield from click_pixel(ui, sidebar.x + 25, top - 692)
     assert ui.garment().attachments[0].stiffness is not None
     yield from undo_redo(ui, before)
+    ui.at = (sidebar.x + 80, sidebar.y + 80)
+    for _ in range(25):
+        ui.send("WHEELDOWNMOUSE", "PRESS")
+        yield
+    yield
     yield from field_drag("stiffness", lambda: ui.garment().attachments[0].stiffness,
-                          top - 665, top - 685)
+                          top - 685, top - 705)
     before = saved()
-    yield from click_pixel(ui, sidebar.x + 25, top - 695)
+    yield from click_pixel(ui, sidebar.x + 25, top - 717)
     assert not ui.garment().attachments[0].enabled
     yield from undo_redo(ui, before)
     ui.screenshot("attachment_fields_disabled")
     before = saved()
-    yield from click_pixel(ui, x, top - 720)
+    yield from click_pixel(ui, x, top - 742)
     assert ui.garment().attachments == []
     yield from undo_redo(ui, before)
     # Leave the additional panel closed for tests with fixed sidebar positions.
-    yield from click_pixel(ui, sidebar.x + 22, top - 565)
+    yield from click_pixel(ui, sidebar.x + 22, top - 645)
 
 
 def test_attachment_mouse_picking_preserves_edges_pieces_and_seams(ui):

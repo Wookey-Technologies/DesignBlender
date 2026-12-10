@@ -347,3 +347,9 @@ def set_piece(
             if link:
                 link[1].grain = mirrored
                 done.add(link[1].id)
+
+
+def pattern_uv(points, grain):
+    """Pattern meters along weft (U) and warp (V), seen from the front."""
+    c, s = math.cos(grain), math.sin(grain)
+    return np.asarray(points) @ np.array([[c, -s], [s, c]])
