@@ -31,6 +31,22 @@ class DraftingTest(unittest.TestCase):
         self.assertClose(position, (0.5, 0.2))
         self.assertFalse(drafting.snap_to_points((0, 0), [], 1)[1])
 
+    def test_snap_move(self):
+        square = [(0, 0), (1, 0)]
+        self.assertClose(drafting.snap_move(square, (0.52, 0.28), [(1.5, 0.3)], [], 0.05), (0.5, 0.3))
+        # Nothing in reach to land on: line up with each axis separately.
+        self.assertClose(drafting.snap_move(square, (0.52, 0.28), [(9, 9)], [(1.5, 5), (7, 0.3)], 0.05), (0.5, 0.3))
+        self.assertClose(drafting.snap_move(square, (0.5, 0.2), [(9, 9)], [(9, 9)], 0.05), (0.5, 0.2))
+        self.assertClose(drafting.snap_move(square, (0.5, 0.2), [], [], 0.05), (0.5, 0.2))
+
+    def test_snap_to_rays(self):
+        rays = [(1, 0), (0, 2), (1, 1), (0, 0)]
+        self.assertClose(drafting.snap_to_rays((1, 1), (3, 1.04), rays, 0.05)[0], (3, 1))
+        self.assertClose(drafting.snap_to_rays((1, 1), (2, 2.02), rays, 0.05)[0], (2.01, 2.01))
+        position, snapped = drafting.snap_to_rays((1, 1), (-1, 1), rays, 0.05)
+        self.assertFalse(snapped, "behind the ray")
+        self.assertClose(position, (-1, 1))
+
     def test_crosses_itself(self):
         fine = {
             "square": [(0, 0), (1, 0), (1, 1), (0, 1)],

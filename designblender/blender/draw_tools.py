@@ -108,8 +108,8 @@ class DESIGNBLENDER_OT_draw_piece(_DrawTool, Operator):
         bad = closing and drafting.crosses_itself(self.corners)
         drawing.lines.append((points, 2.0, _BAD if bad else _PREVIEW))
         drawing.points.append((points, 7.0, _PREVIEW))
-        if self.corners:
-            length = float(np.hypot(*(corner - self.corners[-1])))
+        length = float(np.hypot(*(corner - self.corners[-1]))) if self.corners else 0.0
+        if length > editing.MIN_LENGTH:
             text = self.typed or state.format_length(context, length)
             drawing.labels.append(((corner + self.corners[-1]) / 2.0, text))
         return drawing
@@ -187,7 +187,7 @@ class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
 
 class _PieceTool:
     bl_space_type = "NODE_EDITOR"
-    bl_context_mode = None
+    bl_context_mode = pattern_editor.TREE_TYPE
     bl_cursor = "CROSSHAIR"
 
 

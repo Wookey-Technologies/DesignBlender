@@ -9,12 +9,15 @@ whose tree stays empty, with the pattern drawn on its canvas.
 import colorsys
 import math
 from dataclasses import dataclass, field
+from functools import partial
 
 import blf
 import bpy
 import gpu
 import numpy as np
+from bpy.props import BoolProperty
 from bpy.types import NodeTree, Operator, Panel, SpaceNodeEditor
+from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
@@ -28,6 +31,8 @@ TREE_TYPE = "DesignBlenderPattern"
 # per canvas unit, so this shows from a hem stitch to a whole garment.
 UNITS = 2000.0
 
+_SNAP_PIXELS = 10
+
 _FILL = (0.45, 0.52, 0.62, 0.45)
 _FILL_OFF = (0.4, 0.4, 0.4, 0.25)
 _OUTLINE = (0.85, 0.88, 0.92, 1.0)
@@ -38,6 +43,9 @@ _GRAIN = (0.75, 0.8, 0.85, 0.5)
 _SELECTED = (1.0, 0.55, 0.1, 1.0)
 _HOVER = (1.0, 0.85, 0.6, 1.0)
 _HANDLE = (0.6, 0.6, 0.6, 1.0)
+
+# With more edges than this selected, their lengths would only be clutter.
+_MAX_LENGTHS = 12
 
 
 def is_pattern_editor(context):
@@ -61,6 +69,11 @@ def pixel_size(region):
     return float(to_table(region, 1, 0)[0] - to_table(region, 0, 0)[0])
 
 
+def snap_distance(context, region=None):
+    """How near the pointer must be to pick or snap to something, in table meters."""
+    return _SNAP_PIXELS * context.preferences.system.ui_scale * pixel_size(region or context.region)
+
+
 # --- Building what to draw ----------------------------------------------------
 
 
@@ -80,8 +93,12 @@ def seam_color(seam):
     return (*colorsys.hsv_to_rgb(number * 0.618034 % 1.0, 0.65, 1.0), 1.0)
 
 
-def build(garment, selection, hover):
-    """Work out everything to draw for a garment. Does not use the GPU."""
+def build(garment, selection, hover, format_length=None):
+    """Work out everything to draw for a garment. Does not use the GPU.
+
+    With `format_length`, selected edges and those at selected points are
+    labelled with their length.
+    """
     drawing = Drawing()
     for piece in garment.pieces:
         _build_piece(drawing, piece, selection, hover)
@@ -92,6 +109,15 @@ def build(garment, selection, hover):
     if hover is not None and hover.kind == "edge" and hover.id in owners:
         piece, edge = owners[hover.id]
         drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _HOVER))
+    elif hover is not None and hover.kind.endswith("_handle"):
+        drawing.points.append((np.array([hover.position]), 9.0, _HOVER))
+    if format_length is not None:
+        measured = [(piece, edge) for piece, edge in owners.values()
+                    if not selection.isdisjoint((edge.id, edge.start, edge.end))]
+        for piece, edge in measured if len(measured) <= _MAX_LENGTHS else ():
+            curve = editing.edge_curve(piece, edge)
+            middle = curves.evaluate(curve, float(curves.fraction_to_t(curve, 0.5)))
+            drawing.labels.append((editing.to_table(piece, middle), format_length(curves.length(curve))))
     return drawing
 
 
@@ -216,9 +242,9 @@ def _draw_garment(context):
     if garment is None:
         _cache = None
         return
-    key = state.revision(), frozenset(state.selection), state.hover
+    key = state.revision(), frozenset(state.selection), state.hover, context.scene.designblender.unit
     if _cache is None or _cache[0] != key:
-        drawing = build(garment, state.selection, state.hover)
+        drawing = build(garment, state.selection, state.hover, partial(state.format_length, context))
         _cache = key, _batches(drawing), drawing.labels
 
     _draw_batches(context, _cache[1])
@@ -249,10 +275,13 @@ def _draw_labels():
         labels += state.overlay.labels
     blf.size(0, 12 * context.preferences.system.ui_scale)
     blf.color(0, 1.0, 1.0, 1.0, 0.9)
+    blf.enable(0, blf.SHADOW)
+    blf.shadow(0, 3, 0.0, 0.0, 0.0, 0.8)
     for where, text in labels:
         x, y = to_region(context.region, where)
         blf.position(0, x - blf.dimensions(0, text)[0] / 2.0, y, 0)
         blf.draw(0, text)
+    blf.disable(0, blf.SHADOW)
 
 
 # --- Blender types ------------------------------------------------------------
@@ -286,13 +315,16 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
     bl_idname = "designblender.frame_pattern"
     bl_label = "Frame Pattern"
 
+    everything: BoolProperty(name="Everything", description="Ignore the selection", options={"SKIP_SAVE"})
+
     @classmethod
     def poll(cls, context):
         return is_pattern_editor(context) and context.region.type == "WINDOW" and state.garment(context)
 
     def execute(self, context):
         garment = state.garment(context)
-        box = picking.garment_bounds(garment, state.selection & {p.id for p in garment.pieces} or None)
+        chosen = None if self.everything else state.selection & {p.id for p in garment.pieces}
+        box = picking.garment_bounds(garment, chosen or None)
         if box is None:
             return {"CANCELLED"}
         region = context.region
@@ -340,6 +372,8 @@ _handlers = []
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    # Blender looks for tools by tree type, so ours stay out of other node editors.
+    NODE_PT_tools_active._tools.setdefault(TREE_TYPE, [])
     _handlers.append(SpaceNodeEditor.draw_handler_add(_draw, (), "WINDOW", "POST_VIEW"))
     _handlers.append(SpaceNodeEditor.draw_handler_add(_draw_labels, (), "WINDOW", "POST_PIXEL"))
 
@@ -349,5 +383,6 @@ def unregister():
     while _handlers:
         SpaceNodeEditor.draw_handler_remove(_handlers.pop(), "WINDOW")
     _cache = None
+    NODE_PT_tools_active._tools.pop(TREE_TYPE, None)
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
