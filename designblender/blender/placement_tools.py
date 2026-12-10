@@ -8,10 +8,11 @@ import bpy
 import gpu
 import numpy as np
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup, SpaceView3D, WorkSpaceTool
 from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from gpu_extras.batch import batch_for_shader
+from mathutils import Euler, Quaternion, Vector, geometry
 
 from ..core import body_guides, document, meshing, placement
 from ..core.body_guides import matrix_to_quat
@@ -153,7 +154,7 @@ def _mirror_guide(garment, guide, plane_origin, mirror_dir):
     return best
 
 
-def mirror_placement(garment, piece, plane_origin, plane_normal):
+def mirror_placement(garment, piece, plane_origin, plane_normal, root=None):
     """Mirror `piece`'s placement onto its Pair.placement partner, if it has one.
 
     Returns the partner's piece ID if updated, else None.
@@ -175,8 +176,15 @@ def mirror_placement(garment, piece, plane_origin, plane_normal):
     rot_p = placement.rotation_matrix(place.rotation)
 
     if place.guide is None:
-        loc_b = mirror_dir @ (np.asarray(place.location, dtype=float) - origin) + origin
-        rot_b = mirror_dir @ rot_p @ np.diag([-1.0, 1.0, 1.0])
+        world = np.eye(4) if root is None else np.array(root.matrix_world)
+        linear, offset = world[:3, :3], world[:3, 3]
+        if root is not None:
+            shape_object.check_transform(root)
+        loc_w = linear @ place.location + offset
+        loc_b = np.linalg.solve(linear, mirror_dir @ (loc_w - origin) + origin - offset)
+        rot_b = np.linalg.solve(linear, mirror_dir @ linear @ rot_p) @ np.diag([-1.0, 1.0, 1.0])
+        if not np.allclose(rot_b.T @ rot_b, np.eye(3), rtol=0, atol=2e-5):
+            raise placement.PlacementError("Clear shear and use even scales on the garment and its parents before mirroring")
         partner.placement = Placement(
             guide=None,
             location=tuple(float(v) for v in loc_b),
@@ -397,7 +405,7 @@ def _edit_single_placement(context, mutate, field, value):
         mutate(garment, piece)
         affected = [piece.id]
         plane_origin, plane_normal = mirror_plane(context.scene.designblender.body)
-        partner_id = mirror_placement(garment, piece, plane_origin, plane_normal)
+        partner_id = mirror_placement(garment, piece, plane_origin, plane_normal, root)
         if partner_id is not None:
             affected.append(partner_id)
         _sync_and_save(context, root, garment, reset=affected)
@@ -408,6 +416,26 @@ def _edit_single_placement(context, mutate, field, value):
 
 
 # --- Property callbacks -------------------------------------------------------
+
+
+def _get_location(self):
+    _, piece = _single_piece(bpy.context)
+    return piece.placement.location if piece and piece.placement else (0, 0, 0)
+
+
+def _set_location(self, value):
+    value = tuple(value)
+    _edit_single_placement(bpy.context, lambda g, p: setattr(p.placement, "location", value), "location", value)
+
+
+def _get_rotation(self):
+    _, piece = _single_piece(bpy.context)
+    return Quaternion(piece.placement.rotation).to_euler() if piece and piece.placement else (0, 0, 0)
+
+
+def _set_rotation(self, value):
+    value = tuple(Euler(value).to_quaternion())
+    _edit_single_placement(bpy.context, lambda g, p: setattr(p.placement, "rotation", value), "rotation", value)
 
 
 def _redraw_update(self, context):
@@ -473,6 +501,12 @@ def _set_guide(self, value):
                 rot_p = placement.rotation_matrix(place.rotation)
                 rot_flat = rot_p @ np.column_stack([ex, ey, normal_w])
                 loc_flat = world_origin + np.asarray(place.location, dtype=float)
+                root = state.root(context)
+                shape_object.size_factor(root)
+                world = np.array(root.matrix_world)
+                rot_flat = np.linalg.solve(world[:3, :3], rot_flat)
+                rot_flat /= np.linalg.norm(rot_flat, axis=0)
+                loc_flat = np.linalg.solve(world[:3, :3], loc_flat - world[:3, 3])
                 piece.placement = Placement(
                     guide=None,
                     location=tuple(float(v) for v in loc_flat),
@@ -584,6 +618,10 @@ def _set_distance(self, value):
 
 
 class PlacementSettings(PropertyGroup):
+    location: FloatVectorProperty(name="Position in Garment", subtype="TRANSLATION", unit="LENGTH",
+                                  get=_get_location, set=_set_location)
+    rotation: FloatVectorProperty(name="Rotation in Garment", subtype="EULER", unit="ROTATION",
+                                  get=_get_rotation, set=_set_rotation)
     facing: EnumProperty(
         name="Facing",
         description="Which way the body faces",
@@ -777,7 +815,7 @@ class DESIGNBLENDER_OT_place_on_guide(Operator):
                 piece.placement = guide_placement(guide, self.side, facing_sign)
                 affected.append(piece.id)
                 done.add(piece.id)
-                partner_id = mirror_placement(garment, piece, plane_origin, plane_normal)
+                partner_id = mirror_placement(garment, piece, plane_origin, plane_normal, root)
                 if partner_id is not None:
                     affected.append(partner_id)
                     done.add(partner_id)
@@ -812,6 +850,43 @@ class DESIGNBLENDER_OT_reset_placement(Operator):
         try:
             shape_object.sync(root, garment, reset_ids)
             state.redraw(context)
+        except (placement.PlacementError, meshing.MeshError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class DESIGNBLENDER_OT_place_free(Operator):
+    """Place selected pieces at their table positions in the garment's XY plane"""
+
+    bl_idname = "designblender.place_free"
+    bl_label = "Place Free"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        garment = state.garment(context)
+        return garment is not None and bool(garment.pieces)
+
+    def execute(self, context):
+        root = state.root(context)
+        garment = store.load(root)
+        targets = _target_pieces(context, garment)
+        try:
+            shape_object.check_transform(root)
+            origin, normal = mirror_plane(context.scene.designblender.body)
+            affected = set()
+            for piece in targets:
+                if piece.id in affected:
+                    continue
+                angle = piece.layout.rotation
+                piece.placement = Placement(location=(*piece.layout.position, 0),
+                                            rotation=(math.cos(angle / 2), 0, 0, math.sin(angle / 2)))
+                affected.add(piece.id)
+                partner = mirror_placement(garment, piece, origin, normal, root)
+                if partner is not None:
+                    affected.add(partner)
+            _sync_and_save(context, root, garment, reset=affected)
         except (placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -866,7 +941,7 @@ def _pointer_on_guide(context, event, guide, distance, fallback_height=None):
 
 
 class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
-    """Drag a piece to slide it over its guide; hold Shift to turn it"""
+    """Drag a piece to move it; hold Shift to turn it"""
 
     bl_idname = "designblender.place_piece_drag"
     bl_label = "Place Piece"
@@ -911,11 +986,10 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         state.redraw(context)
 
         piece = garment.piece(piece_id)
-        if piece.placement is None or piece.placement.guide is None:
-            self.report({"WARNING"}, f"{piece.name} is not placed on a guide")
+        if piece.placement is None:
             return {"CANCELLED"}
         guide = next((g for g in garment.guides if g.id == piece.placement.guide), None)
-        if guide is None:
+        if guide is None and piece.placement.guide is not None:
             self.report({"ERROR"}, f"{piece.name} is placed on missing guide {piece.placement.guide}")
             return {"CANCELLED"}
 
@@ -925,7 +999,7 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         self.guide = guide
         self.base_garment = garment
         self.orig_shape = shape_object.read(obj)
-        self.distance = distance_out(guide, piece.placement)
+        self.distance = distance_out(guide, piece.placement) if guide else 0.0
         self.plane_origin, self.plane_normal = mirror_plane(context.scene.designblender.body)
 
         self._pressed_at = (event.mouse_x, event.mouse_y)
@@ -935,19 +1009,23 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         self.anchor_height = piece.placement.height
         self.anchor_tilt = piece.placement.tilt
         self.anchor_x = event.mouse_x
-        self.start_guide = _pointer_on_guide(context, event, guide, self.distance, self.anchor_height)
+        self.free_origin = shape_object.placed_positions(root, garment, piece, np.zeros((1, 2)))[0]
+        self.free_normal = context.region_data.view_rotation @ Vector((0, 0, 1))
+        self.start_free = self._free_pointer(context, event)
+        self.start_guide = (_pointer_on_guide(context, event, guide, self.distance, self.anchor_height)
+                            if guide else None)
         self.last_garment = None
         self.last_positions = None
         self.last_partner = None
 
-        context.workspace.status_text_set("Drag: slide over guide    Shift: turn piece    Esc: cancel")
+        context.workspace.status_text_set("Drag: move piece    Shift: turn piece    Esc: cancel")
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def _restore(self, context):
         try:
             shape_object.move(self.obj, self.orig_shape.positions)
-        except ReferenceError:
+        except (ReferenceError, placement.PlacementError):
             pass
         self._clean_up(context)
 
@@ -955,6 +1033,12 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         self._restore(context)
 
     def modal(self, context, event):
+        try:
+            shape_object.check_transform(self.obj)
+        except placement.PlacementError as error:
+            self._clean_up(context)
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         if self.navigating(event):
             return {"PASS_THROUGH"}
         if event.value == "PRESS" and event.type in {"ESC", "RIGHTMOUSE"}:
@@ -991,16 +1075,41 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
                         cur.around, cur.height, cur.tilt
                     )
                 self.anchor_x = event.mouse_x
-                self.start_guide = _pointer_on_guide(
-                    context, event, self.guide, self.distance, self.anchor_height)
+                if self.guide is None:
+                    self.base_garment = copy.deepcopy(self.last_garment or self.base_garment)
+                    self.start_free = self._free_pointer(context, event)
+                if self.guide is not None:
+                    self.start_guide = _pointer_on_guide(
+                        context, event, self.guide, self.distance, self.anchor_height)
             if self.dragged:
                 self._update(context, event)
         return {"RUNNING_MODAL"}
 
+    def _free_pointer(self, context, event):
+        coord = (event.mouse_x - context.region.x, event.mouse_y - context.region.y)
+        origin = region_2d_to_origin_3d(context.region, context.region_data, coord)
+        direction = region_2d_to_vector_3d(context.region, context.region_data, coord)
+        hit = geometry.intersect_line_plane(origin, origin + direction,
+                                            Vector(self.free_origin), self.free_normal)
+        return np.array(hit) if hit is not None else self.free_origin
+
+    def _update_free(self, context, event, garment, piece):
+        base = self.base_garment.piece(self.piece_id).placement
+        if self.turning:
+            angle = (event.mouse_x - self.anchor_x) / max(context.preferences.system.ui_scale, 0.5) * math.pi / 180
+            turn = placement.rotation_matrix((math.cos(angle / 2), 0, 0, math.sin(angle / 2)))
+            piece.placement.rotation = matrix_to_quat(placement.rotation_matrix(base.rotation) @ turn)
+        else:
+            offset = self._free_pointer(context, event) - self.start_free
+            local = np.linalg.solve(np.array(self.root.matrix_world)[:3, :3], offset)
+            piece.placement.location = tuple(float(v) for v in np.array(base.location) + local)
+
     def _update(self, context, event):
         garment = copy.deepcopy(self.base_garment)
         piece = garment.piece(self.piece_id)
-        if self.turning:
+        if self.guide is None:
+            self._update_free(context, event, garment, piece)
+        elif self.turning:
             scale = max(context.preferences.system.ui_scale, 0.5)
             delta = (event.mouse_x - self.anchor_x) / scale * (math.pi / 180.0)
             piece.placement.around = self.anchor_around
@@ -1014,20 +1123,21 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
             piece.placement.around = self.anchor_around + d_around
             piece.placement.height = self.anchor_height + d_height
             piece.placement.tilt = self.anchor_tilt
-        piece.placement.location = location_at_distance(
-            self.guide, piece.placement.around, piece.placement.height, self.distance)
-        partner_id = mirror_placement(garment, piece, self.plane_origin, self.plane_normal)
-
+        if self.guide is not None:
+            piece.placement.location = location_at_distance(
+                self.guide, piece.placement.around, piece.placement.height, self.distance)
         positions = self.orig_shape.positions.copy()
         try:
+            partner_id = mirror_placement(garment, piece, self.plane_origin, self.plane_normal, self.root)
             for pid in (self.piece_id, partner_id):
                 if pid is not None and pid in self.orig_shape.pieces:
                     idx = self.orig_shape.pieces.index(pid)
                     own = self.orig_shape.vertex_piece == idx
-                    positions[own] = placement.positions(garment, garment.piece(pid), self.orig_shape.rest[own])
+                    positions[own] = shape_object.placed_positions(self.root, garment, garment.piece(pid), self.orig_shape.rest[own])
             if partner_id is not None and partner_id not in self.orig_shape.pieces:
-                placement.positions(garment, garment.piece(partner_id), np.array([[0.0, 0.0]]))
-        except placement.PlacementError:
+                shape_object.placed_positions(self.root, garment, garment.piece(partner_id), np.array([[0.0, 0.0]]))
+        except placement.PlacementError as error:
+            context.workspace.status_text_set(str(error) + "    Esc: cancel")
             return
 
         self.last_garment = garment
@@ -1043,7 +1153,7 @@ class PlacePieceTool(WorkSpaceTool):
     bl_context_mode = "OBJECT"
     bl_idname = "designblender.place_piece_tool"
     bl_label = "Place Piece"
-    bl_description = "Drag a piece to slide it over its guide; hold Shift to turn it"
+    bl_description = "Drag a piece to move it; hold Shift to turn it"
     bl_icon = "ops.transform.translate"
     bl_keymap = (
         (DESIGNBLENDER_OT_place_piece_drag.bl_idname,
@@ -1109,6 +1219,52 @@ def _draw_guides():
 # --- Panel --------------------------------------------------------------------
 
 
+class DESIGNBLENDER_OT_apply_size(Operator):
+    """Resize the pattern to match the garment's current even object scale"""
+
+    bl_idname = "designblender.apply_size"
+    bl_label = "Apply Size to Pattern"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        from . import simulate
+        return state.root(context) is not None and not simulate.running()
+
+    def execute(self, context):
+        from ..core.editing import EditError
+        try:
+            shape_object.apply_size(state.root(context))
+        except (EditError, placement.PlacementError, meshing.MeshError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        _forget_field_edit()
+        state.garment(context)
+        state.redraw(context)
+        return {"FINISHED"}
+
+
+def draw_size(layout, root):
+    """Show unapplied size in both garment panels."""
+    if root is None:
+        return
+    linear = np.array(root.matrix_world)[:3, :3]
+    if (np.allclose(root.scale, 1, rtol=0, atol=1e-6)
+            and np.allclose(linear.T @ linear, np.eye(3), rtol=0, atol=2e-5)):
+        return
+    box = layout.box()
+    box.label(text="Pattern still has its old size")
+    try:
+        factor = shape_object.size_factor(root)
+        box.label(text=f"Garment size: {factor * 100:g}%")
+    except placement.PlacementError:
+        sizes = np.linalg.norm(linear, axis=0) * 100
+        box.label(text="Size: " + " / ".join(f"{v:g}%" for v in sizes))
+        box.label(text="Make the three scale values equal")
+        box.label(text="Parents must be unscaled")
+    box.operator(DESIGNBLENDER_OT_apply_size.bl_idname)
+
+
 class DESIGNBLENDER_PT_placement(Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -1123,6 +1279,7 @@ class DESIGNBLENDER_PT_placement(Panel):
             layout.label(text="Create or choose a garment first")
             return
 
+        draw_size(layout, state.root(context))
         layout.operator(DESIGNBLENDER_OT_fit_guides.bl_idname, icon="OUTLINER_OB_ARMATURE")
         layout.prop(settings, "facing")
         layout.prop(settings, "show_guides")
@@ -1141,9 +1298,8 @@ class DESIGNBLENDER_PT_placement(Panel):
 
         box = layout.box()
         box.label(text="Place")
-        if not garment.guides:
-            box.label(text="Fit guides to a body first")
-        else:
+        box.operator(DESIGNBLENDER_OT_place_free.bl_idname)
+        if garment.guides:
             for guide in garment.guides:
                 row = box.row(align=True)
                 row.label(text=guide.name)
@@ -1163,13 +1319,16 @@ class DESIGNBLENDER_PT_placement(Panel):
             if piece.placement is not None:
                 col = layout.column(align=True)
                 col.prop(settings, "guide")
-                sub = col.column(align=True)
-                sub.enabled = piece.placement.guide is not None
-                sub.prop(settings, "around")
-                sub.prop(settings, "height")
-                sub.prop(settings, "tilt")
-                sub.prop(settings, "wrap")
-                sub.prop(settings, "distance")
+                if piece.placement.guide is not None:
+                    sub = col.column(align=True)
+                    sub.prop(settings, "around")
+                    sub.prop(settings, "height")
+                    sub.prop(settings, "tilt")
+                    sub.prop(settings, "wrap")
+                    sub.prop(settings, "distance")
+                else:
+                    col.prop(settings, "location")
+                    col.prop(settings, "rotation")
             else:
                 layout.label(text="Not placed in 3D")
         else:
@@ -1181,10 +1340,12 @@ class DESIGNBLENDER_PT_placement(Panel):
 
 _CLASSES = (
     PlacementSettings,
+    DESIGNBLENDER_OT_apply_size,
     DESIGNBLENDER_OT_placement_report,
     DESIGNBLENDER_OT_fit_guides,
     DESIGNBLENDER_OT_place_on_guide,
     DESIGNBLENDER_OT_reset_placement,
+    DESIGNBLENDER_OT_place_free,
     DESIGNBLENDER_OT_remove_placement,
     DESIGNBLENDER_OT_place_piece_drag,
     DESIGNBLENDER_PT_placement,
