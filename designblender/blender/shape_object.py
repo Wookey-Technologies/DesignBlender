@@ -9,6 +9,7 @@ import bpy
 import numpy as np
 
 from ..core import drape, meshing, placement
+from . import drape_record
 from .delaunay import cdt
 
 _MARK = "designblender_pieces"  # on the mesh: IDs in the order _PIECE uses
@@ -83,15 +84,19 @@ def show(root, mesh, positions):
         obj.parent = root
         bpy.context.view_layer.update()
     else:
-        old = obj.data
-        for material in old.materials:
+        for material in obj.data.materials:
             data.materials.append(material)
-        obj.data = data
-        if old.users == 0:
-            bpy.data.meshes.remove(old)
+        _replace_mesh(obj, data)
     move(obj, positions)
     data.validate()
     return obj
+
+
+def _replace_mesh(obj, data):
+    old = obj.data
+    obj.data = data
+    if old.users == 0:
+        bpy.data.meshes.remove(old)
 
 
 def move(obj, positions):
@@ -121,6 +126,7 @@ def clear(root):
 
 def sync(root, garment, reset=()):
     """Refresh pattern geometry, preserving existing cloth and hand-edited faces."""
+    reset = set(reset)
     mesh, positions, _ = starting_shape(root, garment, reset)
     obj = find(root)
     if not mesh.pieces:
@@ -131,6 +137,9 @@ def sync(root, garment, reset=()):
         if (shape.pieces == mesh.pieces
                 and np.array_equal(shape.vertex_piece, mesh.vertex_piece)
                 and np.array_equal(shape.rest, mesh.rest.astype(np.float32))):
+            if reset.intersection(shape.pieces):
+                _replace_mesh(obj, obj.data.copy())
+                drape_record.clear(obj.data)
             move(obj, positions)
             return obj
     return show(root, mesh, positions)

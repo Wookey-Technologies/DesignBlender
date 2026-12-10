@@ -10,7 +10,7 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, cloth_drag, shape_object, state, store
+from . import body, cloth_drag, drape_record, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -113,9 +113,12 @@ class DESIGNBLENDER_OT_simulate(Operator):
         self.root, self.saved = root.name, root[store.PROPERTY]
         self.scene = context.scene.name
         self.body = target and (target.name, target.matrix_world.copy())
+        self.simulated_body = bodies[0] if bodies else None
         self.shape = shape_object.show(root, mesh, positions).name
+        self.mesh = bpy.data.objects[self.shape].data.session_uid
         self.count = len(positions)
         self.gravity = settings.gravity
+        self.settled = False
         self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
                          0.0 if settings.floor else None)
         self.drag = cloth_drag.Drag(self.runner, mesh, data.locked, positions)
@@ -133,7 +136,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if root is None or root.name != self.root or root[store.PROPERTY] != self.saved:
             return "garment"
         obj = shape_object.find(root)
-        if obj is None or obj.name != self.shape or len(obj.data.vertices) != self.count:
+        if (obj is None or obj.name != self.shape or obj.data.session_uid != self.mesh
+                or len(obj.data.vertices) != self.count):
             return "garment"
         return None if obj.mode == "OBJECT" else "mode"
 
@@ -155,6 +159,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
             _runner.set_gravity(_GRAVITY if self.gravity else 0.0)
         # Read the state first: positions taken after it are never older.
         current = _runner.state
+        if current != "stopped":  # stopping keeps the shape as it was
+            self.settled = current == "settled"
         positions = _runner.take_positions()
         if positions is not None:
             shape_object.move(bpy.data.objects[self.shape], positions)
@@ -176,6 +182,13 @@ class DESIGNBLENDER_OT_simulate(Operator):
         global _message
         steps = _runner.steps
         _stop()
+        root = bpy.data.objects.get(self.root)
+        obj = bpy.data.objects.get(self.shape)
+        if (root is not None and root.get(store.PROPERTY) == self.saved
+                and obj is not None and obj.type == "MESH" and obj.mode == "OBJECT"
+                and obj.data.session_uid == self.mesh
+                and len(obj.data.vertices) == self.count):
+            drape_record.write(obj.data, self.simulated_body, shape_object.read(obj).positions, self.settled)
         _message = f"{message} after {steps} steps" if steps else message
         state.redraw(context)
         return {"FINISHED"}
