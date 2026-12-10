@@ -10,7 +10,7 @@ PY="$("$BLENDER" -b --factory-startup --python-expr \
 PY="$(ls "$PY"/bin/python3.[0-9]* | head -1)"
 
 echo "== core tests"
-PYTHONPATH="$PWD" "$PY" -m unittest discover -v -s tests/core
+PYTHONPATH="$PWD:$PWD/tests" "$PY" -m unittest discover -v -s tests/core
 echo "== manifest"
 "$BLENDER" --factory-startup --command extension validate designblender
 echo "== Blender tests"

@@ -5,7 +5,7 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
 suite = unittest.defaultTestLoader.discover(os.path.join(ROOT, "tests", "blender"))
 result = unittest.TextTestRunner(verbosity=2).run(suite)
