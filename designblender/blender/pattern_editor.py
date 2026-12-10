@@ -109,7 +109,7 @@ def build(garment, selection, hover, format_length=None):
         hovered = hover is not None and hover.id == seam.id
         color = seam_color(seam) if seam.enabled else _SEAM_OFF
         add_seam(drawing, seam.a, seam.b, owners, 5.0 if chosen or hovered else 3.0, color,
-                 format_length if chosen and len(selection) <= _MAX_LENGTHS else None)
+                 format_length if chosen and len(selection) <= _MAX_LENGTHS else None, handles=chosen)
     if hover is not None and hover.kind == "edge" and hover.id in owners:
         piece, edge = owners[hover.id]
         drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _HOVER))
@@ -216,10 +216,12 @@ def add_side(drawing, spans, owners, width, color):
     return (parts[0][1][0], along(0.5)[0], parts[-1][1][-1]), total
 
 
-def add_seam(drawing, a, b, owners, width, color, format_length=None):
+def add_seam(drawing, a, b, owners, width, color, format_length=None, handles=False):
     """Draw a seam. With `format_length`, also show how its two sides compare."""
     (start_a, middle_a, end_a), length_a = add_side(drawing, a, owners, width, color)
     (start_b, middle_b, end_b), length_b = add_side(drawing, b, owners, width, color)
+    if handles:
+        drawing.points.append((np.array([start_a, end_a, start_b, end_b]), 8.0, color))
     if format_length is not None:
         faint = (*color[:3], 0.5)
         drawing.lines += [(np.array([start_a, start_b]), 1.0, faint), (np.array([end_a, end_b]), 1.0, faint)]

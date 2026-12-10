@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tools, commands and a panel for seams in the Pattern Editor."""
 
+import copy
 from functools import partial
 
 import bpy
+import numpy as np
 from bpy.types import Operator, Panel, WorkSpaceTool
 
 from ..core import editing, picking, sewing
 from . import pattern_editor, state, store
-from .edit_tools import Command, DESIGNBLENDER_OT_delete, DESIGNBLENDER_OT_edit, PatternWorkSpaceTool, hover_keymap
+from .edit_tools import (
+    Command, DESIGNBLENDER_OT_delete, PatternWorkSpaceTool, _EditTool, hover_keymap,
+)
 from .pattern_tool import PatternTool
 
 _PREVIEW = (1.0, 0.7, 0.3, 1.0)
@@ -16,6 +20,44 @@ _PREVIEW = (1.0, 0.7, 0.3, 1.0)
 
 def _selected_seams(garment):
     return [seam for seam in garment.seams if seam.id in state.selection]
+
+
+def _pick_place(garment, pointer, reach, snap_points):
+    """Return a place `(edge_id, fraction)` under the pointer, or None."""
+    kinds = ("point", "edge") if snap_points else ("edge",)
+    hit = picking.pick(garment, pointer, reach, kinds=kinds)
+    if hit is None:
+        return None
+    if hit.kind == "edge":
+        return hit.id, hit.fraction
+    piece = garment.piece(hit.piece)
+    for edges in [piece.outline, *(line.edges for line in piece.lines)]:
+        for edge in edges:
+            if edge.start == hit.id:
+                return edge.id, 0.0
+        if edges[-1].end == hit.id:
+            return edges[-1].id, 1.0
+    return None
+
+
+def _snap_on_path(garment, path_edge_id, pointer, reach, snap, match_place=None):
+    """Place on the path nearest the pointer, snapping to points and `match_place`."""
+    place, pos, _ = sewing.nearest_on_path(garment, path_edge_id, pointer)
+    if not snap:
+        return place, pos, False
+    best = None
+    if match_place is not None:
+        match_pos = sewing.place_position(garment, match_place)
+        dist = float(np.hypot(*(np.subtract(match_pos, pointer))))
+        if dist <= reach:
+            best = dist, match_place, match_pos
+    for pt_place, pt_pos in sewing.path_points(garment, path_edge_id):
+        dist = float(np.hypot(*(np.subtract(pt_pos, pointer))))
+        if dist <= reach and (best is None or dist < best[0] - 1e-9):
+            best = dist, pt_place, pt_pos
+    if best is not None:
+        return best[1], best[2], True
+    return place, pos, False
 
 
 class DESIGNBLENDER_OT_sew(PatternTool, Operator):
@@ -88,6 +130,356 @@ class DESIGNBLENDER_OT_sew(PatternTool, Operator):
             (_, middle, _), length = pattern_editor.add_side(drawing, shown[0], owners, 5.0, _PREVIEW)
             drawing.labels.append((middle, state.format_length(context, length)))
         return drawing
+
+
+class DESIGNBLENDER_OT_sew_part(PatternTool, Operator):
+    """Click the start and end of each side along an outline or internal line"""
+
+    bl_idname = "designblender.sew_part"
+    bl_label = "Sew Part"
+    bl_options = {"UNDO"}
+
+    status = ("Click: start and end of each side    Type: exact length    "
+              "Ctrl: no snapping    Backspace: step back    Esc: cancel")
+
+    def begin(self, context):
+        self.sides = []
+        self.start = None
+        self.forward = None
+        self.last_dist = 0.0
+        self._first_state = None
+        garment = state.garment(context)
+        if garment is None or _pick_place(garment, self.pointer, self.reach, not self.ctrl) is None:
+            return self.cancelled(context)
+        return None
+
+    def _update_direction(self, garment):
+        if self.start is None:
+            return
+        start_pos = sewing.place_position(garment, self.start)
+        dist_to_start = float(np.hypot(*(self.pointer - start_pos)))
+        proj, _, _ = sewing.nearest_on_path(garment, self.start[0], self.pointer)
+        d_fwd, total, closed = sewing.path_distance(garment, self.start, proj, True)
+        d_bwd, _, _ = sewing.path_distance(garment, self.start, proj, False)
+
+        if not closed:
+            if d_fwd is not None and d_fwd > 1e-6:
+                self.forward = True
+                self.last_dist = d_fwd
+            elif d_bwd is not None and d_bwd > 1e-6:
+                self.forward = False
+                self.last_dist = d_bwd
+            return
+
+        if self.forward is not None and self.last_dist < 0.5 * total and dist_to_start <= self.reach * 0.5:
+            self.forward = None
+            self.last_dist = 0.0
+            return
+
+        if self.forward is None:
+            if dist_to_start <= 1e-4 or (d_fwd <= 1e-6 and d_bwd <= 1e-6):
+                return
+            self.forward = d_fwd <= d_bwd
+            self.last_dist = d_fwd if self.forward else d_bwd
+        else:
+            dist = d_fwd if self.forward else d_bwd
+            if dist > 1e-6:
+                self.last_dist = dist
+
+    def _current_spans(self, context):
+        """Return `(spans, end_pos, snapped)` for the side being drawn, or `(None, None, False)`."""
+        if self.start is None:
+            return None, None, False
+        garment = state.garment(context)
+        typed = self.typed_length(context)
+        forward = self.forward
+        if forward is None:
+            if typed is not None and typed > 0:
+                forward = sewing.max_walk_distance(garment, self.start, True) > 1e-9
+            else:
+                return None, None, False
+
+        if typed is not None and typed > 0:
+            end = sewing.walk_path(garment, self.start, typed, forward)
+            try:
+                spans = sewing.path_spans(garment, self.start, end, forward)
+            except editing.EditError:
+                return None, None, False
+            return spans, sewing.place_position(garment, end), False
+
+        match_place = None
+        _, total, closed = sewing.path_distance(garment, self.start, self.start, forward)
+        if self.sides and not self.ctrl:
+            target_len = sewing.side_length(garment, self.sides[0])
+            limit = sewing.max_walk_distance(garment, self.start, forward)
+            if target_len <= limit + 1e-9:
+                is_full = closed and abs(target_len - total) <= 1e-9
+                if not is_full or self.last_dist >= 0.5 * total:
+                    match_place = sewing.walk_path(garment, self.start, target_len, forward)
+
+        end, end_pos, snapped = _snap_on_path(
+            garment, self.start[0], self.pointer, self.reach, not self.ctrl, match_place)
+        dist, total, closed = sewing.path_distance(garment, self.start, end, forward)
+        if dist is None:
+            return None, None, False
+        if dist <= 1e-9 and not (closed and self.last_dist >= 0.5 * total):
+            return None, None, False
+        try:
+            spans = sewing.path_spans(garment, self.start, end, forward)
+        except editing.EditError:
+            return None, None, False
+        return spans, end_pos, snapped
+
+    def move(self, context):
+        self._update_direction(state.garment(context))
+
+    def press(self, context):
+        garment = state.garment(context)
+        if self.start is None:
+            place = _pick_place(garment, self.pointer, self.reach, not self.ctrl)
+            if place is None:
+                return None
+            self.start = place
+            self.forward = None
+            self.last_dist = 0.0
+            self.typed = ""
+            return None
+        self._update_direction(garment)
+        return self._finish_side(context)
+
+    def confirm(self, context):
+        if self.start is None:
+            return None
+        return self._finish_side(context)
+
+    def _finish_side(self, context):
+        spans, _, _ = self._current_spans(context)
+        if not spans:
+            return None
+        if not self.sides:
+            self._first_state = (self.start, self.forward, self.last_dist)
+            self.sides.append(spans)
+            self.start = None
+            self.forward = None
+            self.last_dist = 0.0
+            self.typed = ""
+            return None
+        root = state.root(context)
+        garment = store.load(root)
+        try:
+            seam = sewing.add_seam(garment, self.sides[0], spans)
+        except editing.EditError as error:
+            self.report({"WARNING"}, str(error))
+            return self.cancelled(context)
+        store.save(root, garment)
+        state.garment(context)
+        state.selection.clear()
+        state.selection.add(seam.id)
+        return self.finish(context)
+
+    def back(self, context):
+        if self.start is not None:
+            if self.sides:
+                self.start = None
+                self.forward = None
+                self.last_dist = 0.0
+                return None
+            return self.cancelled(context)
+        if self.sides:
+            self.sides.pop()
+            self.start, self.forward, self.last_dist = self._first_state
+            return None
+        return self.cancelled(context)
+
+    def preview(self, context):
+        garment = state.garment(context)
+        owners = garment.edge_owners()
+        drawing = pattern_editor.Drawing()
+        spans, end_pos, snapped = self._current_spans(context)
+        if self.sides:
+            if spans:
+                pattern_editor.add_seam(
+                    drawing, self.sides[0], spans, owners, 5.0, _PREVIEW, partial(state.format_length, context))
+                if self.typed:
+                    drawing.labels.append((end_pos + np.array([0.0, self.reach * 2]), self.typed))
+            else:
+                (_, middle, _), length = pattern_editor.add_side(drawing, self.sides[0], owners, 5.0, _PREVIEW)
+                drawing.labels.append((middle, state.format_length(context, length)))
+        elif spans:
+            (_, middle, _), length = pattern_editor.add_side(drawing, spans, owners, 5.0, _PREVIEW)
+            drawing.labels.append((middle, self.typed or state.format_length(context, length)))
+
+        if self.start is not None:
+            drawing.points.append((np.array([sewing.place_position(garment, self.start)]), 7.0, _PREVIEW))
+            if end_pos is not None:
+                drawing.points.append((np.array([end_pos]), 9.0 if snapped else 7.0, _PREVIEW))
+        else:
+            place = _pick_place(garment, self.pointer, self.reach, not self.ctrl)
+            if place is not None:
+                drawing.points.append((np.array([sewing.place_position(garment, place)]), 7.0, _PREVIEW))
+        return drawing
+
+
+class SeamEndDrag:
+    """Slides one end of a seam along its outline or internal line."""
+
+    def __init__(self, garment, hit):
+        self.base = garment
+        self.seam_id = hit.id
+        self.touched = []
+        self.side, self.which, _ = hit.kind.split("_")
+        seam = next(s for s in garment.seams if s.id == self.seam_id)
+        spans = list(getattr(seam, self.side))
+        self.original_spans = list(spans)
+        self.last_spans = list(spans)
+        other = getattr(seam, "b" if self.side == "a" else "a")
+        self.other_length = sewing.side_length(garment, other)
+        self.end_pos = np.array(hit.position, dtype=float)
+
+        info = sewing.side_path(garment, spans)
+        if info is not None:
+            start, end, forward = info
+            self.forward = forward
+            self.prefix, self.suffix = [], []
+            if self.which == "end":
+                self.anchor, self.dir_from_anchor = start, forward
+            else:
+                self.anchor, self.dir_from_anchor = end, not forward
+            self.last_dist = sewing.side_length(garment, spans)
+        elif self.which == "end":
+            last = spans[-1]
+            self.forward = last.end > last.start
+            self.anchor, self.dir_from_anchor = (last.edge, last.start), self.forward
+            self.prefix, self.suffix = spans[:-1], []
+            self.last_dist = sewing.side_length(garment, [last])
+        else:
+            first = spans[0]
+            self.forward = first.end > first.start
+            self.anchor, self.dir_from_anchor = (first.edge, first.end), not self.forward
+            self.prefix, self.suffix = [], spans[1:]
+            self.last_dist = sewing.side_length(garment, [first])
+
+    def key(self, event):
+        pass
+
+    def _build_spans(self, place):
+        start, end = (self.anchor, place) if self.which == "end" else (place, self.anchor)
+        try:
+            middle = sewing.path_spans(self.base, start, end, self.forward)
+        except editing.EditError:
+            return None
+        return self.prefix + middle + self.suffix
+
+    def _compute_spans(self, context, tool):
+        fixed_len = sewing.side_length(self.base, self.prefix + self.suffix)
+        typed = tool.typed_length(context)
+        if typed is not None and typed > 0:
+            part_len = typed - fixed_len
+            if part_len > 1e-6:
+                place = sewing.walk_path(self.base, self.anchor, part_len, self.dir_from_anchor)
+                self.end_pos = np.array(sewing.place_position(self.base, place))
+                return self._build_spans(place)
+            return None
+
+        match_place = None
+        if not tool.ctrl:
+            part_target = self.other_length - fixed_len
+            limit = sewing.max_walk_distance(self.base, self.anchor, self.dir_from_anchor)
+            if 1e-6 < part_target <= limit + 1e-9:
+                match_place = sewing.walk_path(self.base, self.anchor, part_target, self.dir_from_anchor)
+
+        place, pos, _ = _snap_on_path(
+            self.base, self.anchor[0], tool.pointer, tool.reach, not tool.ctrl, match_place)
+        dist, total, closed = sewing.path_distance(self.base, self.anchor, place, self.dir_from_anchor)
+        if dist is None:
+            return None
+        if closed:
+            if dist <= 1e-9:
+                if self.last_dist >= 0.5 * total:
+                    dist = total
+                else:
+                    return None
+            elif self.last_dist < 0.25 * total and dist > 0.75 * total:
+                return None
+            elif self.last_dist > 0.75 * total and dist < 0.25 * total:
+                place = self.anchor
+                pos = sewing.place_position(self.base, place)
+                dist = total
+        elif dist <= 1e-9:
+            return None
+
+        self.last_dist = dist
+        self.end_pos = np.array(pos)
+        return self._build_spans(place)
+
+    def apply(self, context, tool):
+        garment = copy.deepcopy(self.base)
+        spans = self._compute_spans(context, tool)
+        if spans is not None:
+            try:
+                sewing.set_seam_side(garment, self.seam_id, self.side, spans)
+                self.last_spans = spans
+                return garment
+            except editing.EditError:
+                pass
+        sewing.set_seam_side(garment, self.seam_id, self.side, self.last_spans)
+        return garment
+
+    def draw(self, context, tool):
+        drawing = pattern_editor.Drawing()
+        drawing.points.append((np.array([self.end_pos]), 9.0, _PREVIEW))
+        if tool.typed:
+            drawing.labels.append((self.end_pos + (0.0, tool.reach * 2), tool.typed))
+        return drawing
+
+
+class DESIGNBLENDER_OT_edit_seam(_EditTool, Operator):
+    """Click to select seams, drag an end of a selected seam to slide it"""
+
+    bl_idname = "designblender.edit_seam"
+    bl_label = "Select Seam"
+    bl_options = {"UNDO"}
+
+    status = "Drag end: slide along outline    Type: length    Ctrl: no snapping    Esc: cancel"
+
+    def begin(self, context):
+        if state.garment(context) is None:
+            return self.cancelled(context)
+        return None
+
+    def press(self, context):
+        self.extend = self.shift
+        self.hit = sewing.pick_seam(state.garment(context), self.pointer, self.reach, state.selection)
+        self.was_selected = self.hit is not None and self.hit.id in state.selection
+        if self.hit is not None and not self.was_selected:
+            if not self.extend:
+                state.selection.clear()
+            state.selection.add(self.hit.id)
+
+    def move(self, context):
+        if self.dragged and not self.action and self.hit is not None and self.hit.kind.endswith("_handle"):
+            self.action = SeamEndDrag(store.load(state.root(context)), self.hit)
+
+    def release(self, context):
+        if self.action:
+            garment = self.action.apply(context, self)
+            if self.action.last_spans == self.action.original_spans:
+                return self.cancelled(context)
+            state.set_preview(None)
+            store.save(state.root(context), garment)
+            return self.finish(context)
+        if self.hit is None:
+            if not self.extend:
+                state.selection.clear()
+        elif self.was_selected and not self.hit.kind.endswith("_handle"):
+            if self.extend:
+                state.selection.discard(self.hit.id)
+            else:
+                state.selection.clear()
+                state.selection.add(self.hit.id)
+        return self.cancelled(context)
+
+    confirm = release
 
 
 class _SeamCommand(Command):
@@ -163,22 +555,36 @@ class SewTool(PatternWorkSpaceTool, WorkSpaceTool):
     )
 
 
+class SewPartTool(PatternWorkSpaceTool, WorkSpaceTool):
+    bl_idname = "designblender.sew_part_tool"
+    bl_label = "Sew Part"
+    bl_description = ("Click where each side starts and ends along an outline or internal line. "
+                      "Type a length or snap to the first side's length")
+    bl_icon = "ops.mesh.knife_tool"
+    bl_cursor = "CROSSHAIR"
+    bl_keymap = (
+        (DESIGNBLENDER_OT_sew_part.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True}, None),
+        hover_keymap("SHAPE"),
+    )
+
+
 class EditSeamTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = "designblender.edit_seam_tool"
     bl_label = "Select Seam"
-    bl_description = "Click to select seams.\nF: reverse, X: delete"
+    bl_description = "Click to select seams, drag an end of a selected seam to slide it.\nF: reverse, X: delete"
     bl_icon = "ops.generic.select_lasso"
     bl_keymap = (
-        (DESIGNBLENDER_OT_edit.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True},
-         {"properties": [("level", "SEAM")]}),
+        (DESIGNBLENDER_OT_edit_seam.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True}, None),
         (DESIGNBLENDER_OT_reverse_seam.bl_idname, {"type": "F", "value": "PRESS"}, None),
         hover_keymap("SEAM"),
     )
 
 
 _CLASSES = (
-    DESIGNBLENDER_OT_sew, DESIGNBLENDER_OT_reverse_seam, DESIGNBLENDER_OT_toggle_seam, DESIGNBLENDER_PT_seam)
-_TOOLS = (SewTool, EditSeamTool)
+    DESIGNBLENDER_OT_sew, DESIGNBLENDER_OT_sew_part, DESIGNBLENDER_OT_edit_seam,
+    DESIGNBLENDER_OT_reverse_seam, DESIGNBLENDER_OT_toggle_seam, DESIGNBLENDER_PT_seam,
+)
+_TOOLS = (SewTool, SewPartTool, EditSeamTool)
 
 
 def register():
