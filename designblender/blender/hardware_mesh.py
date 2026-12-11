@@ -5,11 +5,10 @@ import json
 
 import bpy
 import numpy as np
-from bpy.app.handlers import persistent
 from mathutils import Matrix
 
 from ..core import hardware
-from . import finish_armature, shape_object, store
+from . import finish_armature, shape_object
 
 NAME = 'Hardware'
 MARK = 'designblender_hardware'
@@ -245,18 +244,9 @@ def refresh(root, garment, surface, source, cache, live=False):
     cache['missing'] = warnings
 
 
-@persistent
-def _frame_changed(scene, *_):
-    from . import surface_parts
-    for root in store.roots(scene):
-        source = surface_parts._source(root)
-        if root.get(_HAS) and source and source.get(finish_armature._RIG):
-            surface_parts.refresh(root, live=True)
-
-
 def register():
-    bpy.app.handlers.frame_change_post.append(_frame_changed)
+    pass
 
 
 def unregister():
-    bpy.app.handlers.frame_change_post.remove(_frame_changed)
+    pass

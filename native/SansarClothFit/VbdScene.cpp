@@ -884,6 +884,9 @@ bool VbdScene::beginSettle() {
     return true;
 }
 bool VbdScene::safetyCheckpoint(bool exactHandoff) {
+    // Animation permits intersecting prescribed shells. Cloth contacts and
+    // finite/element bounds still run; frame diagnostics report penetration.
+    if(animatedBody){hasValidatedSnapshot=true;return true;}
     SpeedScope profile(SpeedKernel::SafetyCheckpoint);
     ++metrics.safetyCheckpoints;
     std::string reason;
@@ -2550,12 +2553,15 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 effVelRet=std::min(stepVelocityRetention,.60+(stepVelocityRetention-.60)*dynamicWarmStartScale);
             }
         }
+        if(animatedBody && dt != 1./120)effVelRet=std::pow(effVelRet,120*dt);
         lastStepMaxDisplacement=0.;
         for (uint32_t v = 0; v < positions.size(); ++v)
             if (topology.meshes[topology.vertexMesh[v]].active) {
                 const Vec3 disp = positions.get(v) - previous.get(v);
                 lastStepMaxDisplacement = std::max(lastStepMaxDisplacement, length(disp));
                 Vec3 speed = disp / dt;
+                if (animatedBody && animationDisplacement.size() == positions.size())
+                    speed += animationDisplacement.get(v) / dt;
                 velocity.set(v, quasiStatic?Vec3{}:speed * effVelRet);
                 metrics.maxSpeed = std::max(metrics.maxSpeed, length(speed));
             }
@@ -2641,7 +2647,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         else dynamicEndpoint={};
         if(reuseDetection&&epochReady)++dynamicEpochSteps;
         else dynamicEpochValid=false;
-        if(constructionPending_&&seams.progress==1)return weldConstructedSeams();
+        if(constructionPending_&&seams.progress==1&&!animatedBody)return weldConstructedSeams();
         if(!trajectory.exact()&&!recoveryBudgetAvailable(recoveryWork.elapsed()))return false;
         return true;
     } catch (const std::exception& e) {

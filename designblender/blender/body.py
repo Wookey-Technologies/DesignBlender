@@ -16,6 +16,103 @@ class BodyError(ValueError):
     """The object cannot be used as a body. The message says why."""
 
 
+class AnimationBody:
+    """Keep one cap recipe and winding for the entire evaluated animation."""
+
+    def __init__(self, context, obj):
+        self.name = obj.name
+        positions, self.faces = self._evaluated(context, obj)
+        self.count = len(positions)
+        self.parts = []
+        bm = bmesh.new()
+        try:
+            vertices = [bm.verts.new(p) for p in positions]
+            for face in self.faces:
+                bm.faces.new([vertices[i] for i in face])
+            bm.verts.index_update()
+            for faces in collision_body._parts(bm):
+                source = list(dict.fromkeys(v.index for f in faces for v in f.verts))
+                part = collision_body._copy(faces)
+                try:
+                    if any(len(e.link_faces) > 2 for e in part.edges):
+                        raise BodyError(f"{self.name}: separate or repair faces that share more than two sides before animating.")
+                    bmesh.ops.recalc_face_normals(part, faces=list(part.faces))
+                    open_triangles = collision_body.arrays(part).triangles
+                    boundary = [e for e in part.edges if e.is_boundary]
+                    bmesh.ops.holes_fill(part, edges=boundary, sides=0)
+                    bmesh.ops.recalc_face_normals(part, faces=list(part.faces))
+                    size = float(np.ptp(positions[source], axis=0).max())
+                    if size <= 1e-10:
+                        raise BodyError(f"{self.name}: close or thicken its damaged surface before animating.")
+                    sheet = (not collision_body._closed(part) or
+                             abs(part.calc_volume()) <= sum(f.calc_area() for f in part.faces) * size * .01)
+                    triangles = open_triangles if sheet else collision_body.arrays(part).triangles
+                    if sheet:
+                        # Both sides and each boundary keep their original indices.
+                        n = len(source)
+                        sides = []
+                        edges = {}
+                        for tri in triangles:
+                            for a, b in zip(tri, np.roll(tri, -1)):
+                                edges.setdefault(tuple(sorted((a, b))), []).append((a, b))
+                        for uses in edges.values():
+                            if len(uses) == 1:
+                                a, b = uses[0]
+                                sides.extend(((b, a, a+n), (b, a+n, b+n)))
+                        closed = np.concatenate((triangles, triangles[:, ::-1]+n,
+                                                 np.asarray(sides, int).reshape(-1, 3)))
+                    else:
+                        closed = triangles
+                    self.parts.append((np.asarray(source), triangles, closed, size / 2000 if sheet else 0))
+                finally:
+                    part.free()
+            if not self.parts:
+                raise BodyError(f"{self.name} has no faces. Choose a mesh with a surface.")
+        finally:
+            bm.free()
+        self.initial = self._prepare(positions)
+
+    def _evaluated(self, context, obj):
+        evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
+        if not evaluated.is_evaluated:
+            raise BodyError(f"{self.name} is disabled in viewports.")
+        mesh = evaluated.to_mesh()
+        try:
+            points = np.empty(len(mesh.vertices) * 3, np.float32)
+            mesh.vertices.foreach_get('co', points)
+            matrix = np.asarray(evaluated.matrix_world)
+            points = points.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            if not np.isfinite(points).all():
+                raise BodyError(f"{self.name} has invalid coordinates.")
+            return points, tuple(tuple(f.vertices) for f in mesh.polygons)
+        finally:
+            evaluated.to_mesh_clear()
+
+    def _prepare(self, positions):
+        points, faces, offset = [], [], 0
+        for source, triangles, closed, thickness in self.parts:
+            part = positions[source]
+            if thickness:
+                normals = np.zeros_like(part)
+                corners = part[triangles]
+                face_n = np.cross(corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0])
+                for k in range(3):
+                    np.add.at(normals, triangles[:, k], face_n)
+                normals /= np.maximum(np.linalg.norm(normals, axis=1)[:, None], 1e-30)
+                part = np.concatenate((part + normals * thickness, part - normals * thickness))
+            points.append(part)
+            faces.append(closed + offset)
+            offset += len(part)
+        return Body(np.concatenate(points), np.concatenate(faces))
+
+    def read(self, context, obj):
+        positions, faces = self._evaluated(context, obj)
+        if len(positions) != self.count or faces != self.faces:
+            raise BodyError(f"{self.name} changed its topology at frame {context.scene.frame_current}. "
+                            "Keep the same points and faces throughout the animation.")
+        return self._prepare(positions)
+
+
 def read(context, obj, require_closed=True, report=None):
     """World-space collision copy, or the visible surface for measurements.
 

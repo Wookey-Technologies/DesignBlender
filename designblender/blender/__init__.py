@@ -5,7 +5,7 @@ Each module listed in MODULES provides register() and unregister().
 """
 
 from . import (
-    attachment_tools, button_tools, check_tools, draw_tools, edit_tools, elastic_tools, fabric_look, fabric_panels, finished_mesh, fit_map, graphic_tools,
+    animation, animation_cache, attachment_tools, button_tools, check_tools, draw_tools, edit_tools, elastic_tools, fabric_look, fabric_panels, finished_mesh, fit_map, graphic_tools,
     hardware_mesh, hardware_tools, line_tools, mirror_tools, pattern_editor, pattern_files, pin_tools, placement_tools, print_tools, sansar_export, sew_tools, shape_tools,
     seam_allowance_tools, simulate, size_tools, starter_tools, state, stitch_mesh, stitch_tools, trim_mesh, trim_tools, surface_parts, surface_pattern, zipper_mesh, zipper_tools,
 )
@@ -14,6 +14,7 @@ MODULES = (
     state, surface_pattern, fit_map, fabric_look, pattern_editor, edit_tools, draw_tools, line_tools, shape_tools, sew_tools,
     fabric_panels, placement_tools, starter_tools, mirror_tools, simulate, check_tools, sansar_export, attachment_tools, finished_mesh,
     pattern_files, print_tools, graphic_tools, hardware_mesh, hardware_tools, stitch_tools, trim_tools, surface_parts, zipper_tools, button_tools, seam_allowance_tools, pin_tools, elastic_tools, size_tools,
+    animation_cache, animation,
 )
 
 
