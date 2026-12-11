@@ -88,7 +88,8 @@ or the shape before a simulation run.
 | --- | --- |
 | **Changed since the last check** | Run Check Garment again. Old results do not describe the current garment. |
 | A check says **not checked** | Supply the missing input, such as Body, and check again. It is not a pass. |
-| **Inside body** or **Cloth crossings** finds vertices | Use its selection icon to inspect them. Return to Object Mode, fix the placement or pattern and simulate again. |
+| **Inside body**, **Body crossings** or **Cloth crossings** finds vertices | Use its selection icon to inspect the orange mark. Body crossings can occur between cloth points. Return to Object Mode, fix the placement or pattern and simulate again. |
+| Simulate names crossing pieces or a crossing with the body | Click **Show Crossing** to select and frame the mark. Move the cloth apart in 3D or place the pieces again, then simulate. This also applies after editing a draped pattern. |
 | **Open seams** finds gaps | Let sewing finish. Check pairing, enabled state and zipper closure. Unsewn necklines and hems are intentional openings; this check concerns sewn paths. |
 | **Seam lengths** finds a difference | Decide whether you intended gathering. Otherwise adjust the longer or shorter flat edge before sewing. |
 | **Inside-out seams** finds a problem | Inspect the pairing and which face is outward. Reverse a wrongly paired seam and reset tangled placement. |

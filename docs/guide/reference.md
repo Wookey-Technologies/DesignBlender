@@ -871,15 +871,28 @@ it has no layer or pressure settings.
 
 ## Checks and measuring
 
-In **3D View > DesignBlender > Checks**, click **Check Garment** after draping.
+In **3D View > DesignBlender > Checks**, click **Check Garment** before or after draping.
 Choose **Show > Simulated** first if a finished mesh is displayed: checks
 describe the simulated cloth. Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
 **Seam lengths** and **Inside-out seams** check different problems. The checks
 flag seam gaps over 2 mm and flat length differences over 5%. No body chosen
 means the body check is skipped. A skipped check has not passed.
 
+**Body crossings** appears when cloth triangles pass through the body, including
+between cloth points. **Cloth crossings** includes crossings beside sewn corners.
+Checks use the starting shape that Simulate will use after a pattern edit, and
+include other garments set to **Simulate Too** or **Keep Still**. Surface contact
+alone is allowed. Crossings are marked in orange in the 3D view.
+
+If Simulate refuses a starting crossing, it names the pieces or the piece and
+body. With several garments it also names the garment. Click **Show Crossing**
+below the message, or the selection icon in Checks, to select and frame the
+marked cloth. Move it apart in 3D or place the pieces again, then simulate.
+If the solver's crossing cannot be located on the submitted cloth, the message
+says so. Run Check Garment and inspect the placement.
+
 Click the selection icon beside a finding to select its cloth vertices in Edit
-Mode. Return to Object Mode before simulation. **Changed since the last check**
+Mode and frame them in a 3D view. Return to Object Mode before simulation. **Changed since the last check**
 means run it again. Use the separate **Fit Map** panel for stretch, grain
 extension and distance colors on the drape. Its **Range** sets the legend's
 end color and does not set Fit's stopping limit. The former **Show Stretch**

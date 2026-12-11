@@ -239,3 +239,32 @@ def test_check_fit_map_live_simulation_and_clean_off(ui):
     assert set(bpy.data.objects.keys()) == objects_before
     assert list(obj.data.materials) == mats_before
     assert set(obj.data.attributes.keys()) == attrs_before
+
+
+def test_simulate_refusal_names_pieces_and_marks_the_crossing(ui):
+    from blender.test_start_checks import crossing_garment
+    from test_simulate import until
+
+    _clear_scene()
+    root, _, _, _ = crossing_garment()
+    yield from _setup_3d_view(ui, target=(0,0,0), distance=.65)
+    ui.region.data.view_rotation = Euler((1.1, 0, .6), 'XYZ').to_quaternion()
+    with ui.context():
+        assert bpy.ops.designblender.simulate('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+    yield from until(lambda: not simulate.running(), 'the crossing refusal')
+    assert 'Leg crosses Waistband' in simulate._message, simulate._message
+    assert 'faces ' not in simulate._message, simulate._message
+    assert check_tools._marks is not None and len(check_tools._marks[0])
+    assert check_tools._findings_stamp == check_tools._stamp(bpy.context, root)
+    for _ in range(5):
+        yield
+    ui.screenshot('simulate_crossing_message_and_mark')
+    with ui.context():
+        assert bpy.ops.designblender.select_check_finding(kind='cloth_crossing') == {'FINISHED'}
+    yield
+    assert bpy.context.mode == 'EDIT_MESH'
+    ui.screenshot('simulate_crossing_jump')
+    with ui.context():
+        bpy.ops.object.mode_set(mode='OBJECT')
+    yield from ui.key('ESC')
+    check_tools.clear_state()
