@@ -218,7 +218,7 @@ class PlacementToolsTest(unittest.TestCase):
         shape_object.move(obj, shape_object.read(obj).positions + (0, 0, 0.5))
         original = shape_object.read(obj).positions
         text = root[store.PROPERTY]
-        mesh = body.read(bpy.context, bpy.context.scene.designblender.body)
+        mesh = body.read(bpy.context, bpy.context.scene.designblender.body, require_closed=False)
         fitted = body_guides.fit(mesh.positions, mesh.triangles)
         rounded = [(n, tuple(np.asarray(loc) + 1e-10), rot, length + 1e-10, r0, r1)
                    for n, loc, rot, length, r0, r1 in fitted]
@@ -635,11 +635,12 @@ class PlacementToolsTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Choose a body first"):
             bpy.ops.designblender.fit_guides()
 
-        # BodyError: open mesh (grid).
+        # An open sheet is usable for collision, but is not a standing human.
         bpy.ops.mesh.primitive_grid_add()
         bpy.context.scene.designblender.body = bpy.context.object
-        with self.assertRaisesRegex(RuntimeError, "not a closed surface"):
+        with self.assertRaises(RuntimeError) as ctx:
             bpy.ops.designblender.fit_guides()
+        self.assertNotIn("Traceback", str(ctx.exception))
 
         # GuideError: closed sphere is not a standing body.
         bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5)

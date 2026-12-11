@@ -12,6 +12,7 @@ import math
 import numpy as np
 
 from . import sansar_glb, sansar_payload
+from ..core import sewing
 
 MAX_SEAM_GAP = 0.004  # meters (4 mm)
 MAX_COORDINATE = 100.0  # meters
@@ -105,7 +106,8 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
         raise ExportError("The garment mesh has vertices that are not part of any triangle.")
 
     pieces = [garment.piece(pid) for pid in mesh.pieces]
-    vertex_to_particle, welded_pos = _weld(pieces, mesh, positions)
+    chains = sewing.sewn_runs(garment, mesh)
+    vertex_to_particle, welded_pos = _weld(pieces, mesh, positions, chains)
 
     if facing == "-Y":
         # Rotate 180 degrees around world Z (proper rotation, det = +1, preserves winding).
@@ -123,6 +125,8 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
     materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric, material_sections)
+    if any(s.zipper is not None for s in garment.seams):
+        warnings.append('Sansar export leaves out zipper teeth and slider pulls.')
     owners = garment.edge_owners()
     if any(a.enabled and any(owners[s.edge][0].state != "off" and owners[s.edge][0].id in mesh.pieces
                              for s in a.spans) for a in garment.attachments):
@@ -235,7 +239,7 @@ def finish_glb(welded, gltf, binary, fabric=DEFAULT_FABRIC, exporter_version="0.
 # --- Welding & validation -----------------------------------------------------
 
 
-def _weld(pieces, mesh, positions):
+def _weld(pieces, mesh, positions, chains):
     """Union-find all seam pairs, check 4 mm seam closure, return welded positions."""
     n = len(mesh.rest)
     parent = list(range(n))
@@ -254,7 +258,7 @@ def _weld(pieces, mesh, positions):
             else:
                 parent[ra] = rb
 
-    for chain in mesh.chains:
+    for chain in chains:
         for a, b in zip(chain.a.tolist(), chain.b.tolist()):
             union(a, b)
 

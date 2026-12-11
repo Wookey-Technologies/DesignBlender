@@ -131,7 +131,7 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
     read_x = lambda: bpy.context.scene.designblender_graphic.x
     open_x = None
     # With Attachment open the last header is at the bottom; otherwise it fits above.
-    for header_y in (14, 84):
+    for header_y in (93, 42):
         if open_x is not None:
             break
         ui.at = sidebar.x + 35, sidebar.y + header_y
@@ -144,7 +144,7 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         for _ in range(20):
             ui.send('WHEELDOWNMOUSE', 'PRESS')
             yield
-        open_x = yield from _find_slider(ui, sidebar, read_x, sidebar.y + 147, sidebar.y + 137, dx=40)
+        open_x = yield from _find_slider(ui, sidebar, read_x, sidebar.y + 175, sidebar.y + 165, dx=40)
     ui.screenshot('graphics_panel')
     assert state.selection == {graphic_id}, 'Sidebar click changed graphic selection'
     assert open_x is not None, 'Could not open Graphics panel'
@@ -153,7 +153,7 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         read = lambda: getattr(bpy.context.scene.designblender_graphic, field)
         original = read()
         text = state.root(bpy.context)[store.PROPERTY]
-        pos = yield from _find_slider(ui, sidebar, read, sidebar.y + 158, sidebar.y + 25, dx=40)
+        pos = yield from _find_slider(ui, sidebar, read, sidebar.y + 186, sidebar.y + 53, dx=40)
         assert pos is not None, f'Could not locate graphic {field}'
         assert state.root(bpy.context)[store.PROPERTY] == text
         yield from _drag_slider(ui, *pos, dx=40)

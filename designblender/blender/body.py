@@ -2,34 +2,72 @@
 """Reads the avatar or any other object that cloth collides with."""
 
 import bmesh
+import hashlib
+from collections import OrderedDict
 import numpy as np
 
 from ..solver import Body
+from . import collision_body
+
+_cache = OrderedDict()
 
 
 class BodyError(ValueError):
     """The object cannot be used as a body. The message says why."""
 
 
-def read(context, obj, require_closed=True):
-    """The object as it looks now, with modifiers and pose, in world space."""
+def read(context, obj, require_closed=True, report=None):
+    """World-space collision copy, or the visible surface for measurements.
+
+    `require_closed=False` reads the visible surface without adding caps.
+    """
     evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
     if not evaluated.is_evaluated:
         raise BodyError(f"{obj.name} is not in this scene or is disabled in viewports")
+    mesh = evaluated.to_mesh()
+    try:
+        digest = hashlib.sha256()
+        for collection, attribute, width, dtype in (
+                (mesh.vertices, "co", 3, np.float32),
+                (mesh.edges, "vertices", 2, np.int32),
+                (mesh.loops, "vertex_index", 1, np.int32),
+                (mesh.polygons, "loop_total", 1, np.int32)):
+            values = np.empty(len(collection) * width, dtype=dtype)
+            collection.foreach_get(attribute, values)
+            digest.update(values.tobytes())
+        digest.update(np.asarray(evaluated.matrix_world).tobytes())
+        key = (obj.session_uid, require_closed, digest.digest())
+        if key not in _cache:
+            _cache[key] = _read(context, mesh, evaluated.matrix_world, obj.name, require_closed)
+        _cache.move_to_end(key)
+        while len(_cache) > 4:
+            _cache.popitem(last=False)
+        result, message, reported = _cache[key]
+        if report is not None and message and not reported:
+            report(message)
+            _cache[key] = result, message, True
+        return result
+    finally:
+        evaluated.to_mesh_clear()
+
+
+def _read(context, mesh, matrix, name, closed):
     bm = bmesh.new()
     try:
-        mesh = evaluated.to_mesh()
         bm.from_mesh(mesh)
-        evaluated.to_mesh_clear()
         if not bm.faces:
-            raise BodyError(f"{obj.name} has no faces")
+            raise BodyError(f"{name} has no faces. Choose a mesh with a surface.")
+        bm.transform(matrix)
+        if any(not np.isfinite(v.co).all() for v in bm.verts):
+            raise BodyError(f"{name}, part with invalid coordinates: fix or delete its damaged vertices.")
+        if closed:
+            try:
+                return collision_body.prepare(context, bm, name)
+            except collision_body.PreparationError as error:
+                raise BodyError(str(error)) from error
         count = [len(edge.link_faces) for edge in bm.edges]
         loose = sum(n < 2 for n in count)
         crowded = sum(n > 2 for n in count)
-        if require_closed and (loose or crowded):
-            raise BodyError(f"{obj.name} is not a closed surface: {loose} open edges, "
-                            f"{crowded} shared by more than two faces")
-        bm.transform(evaluated.matrix_world)
         if not loose and not crowded:
             bmesh.ops.recalc_face_normals(bm, faces=bm.faces)  # outward, for every separate part
         bm.verts.index_update()
@@ -37,7 +75,7 @@ def read(context, obj, require_closed=True):
         triangles = np.array([[corner.vert.index for corner in t] for t in bm.calc_loop_triangles()])
     finally:
         bm.free()
-    return Body(positions, triangles)
+    return Body(positions, triangles), "", False
 
 
 def _slice_y(verts, tris, z):

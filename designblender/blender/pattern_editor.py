@@ -22,9 +22,9 @@ from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
-from ..core import bands, curves, document, editing, fabrics, graphics, picking
+from ..core import bands, curves, document, editing, fabrics, graphics, picking, sewing, stitches, zippers
 from ..core.document import piece_edges
-from . import fabric_look, graphic_look, state, store
+from . import fabric_look, graphic_look, state, store, stitch_draw
 
 TREE_TYPE = "DesignBlenderPattern"
 
@@ -90,6 +90,7 @@ def snap_distance(context, region=None):
 class Drawing:
     """Plain geometry in table meters, ready to be sent to the GPU."""
 
+    stitches: list = field(default_factory=list)  # table segments, thickness, linear RGB, selection
     layers: list = field(default_factory=list)  # piece fills, fabric textures, graphics, in table order
     textures: list = field(default_factory=list)  # (piece, triangle corners, image, width, tint)
     graphics: list = field(default_factory=list)  # (piece, cloth corners, graphic, image)
@@ -164,6 +165,11 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
                 handle = top + arm / np.linalg.norm(arm) * 0.025
                 drawing.lines.append((np.array([top, handle]), 1.5, _SELECTED))
                 drawing.points.append((np.array([handle]), 10.0, _SELECTED))
+        if garment.stitches:
+            data = stitches.segments(garment, piece.id)
+            if len(data.positions):
+                chosen = np.isin(data.ids, list(selection | ({hover.id} if hover else set())))
+                drawing.stitches.append((editing.to_table(piece, data.positions), data.thickness, data.color, chosen))
         _build_bands(drawing, garment, piece, cloth, selection, hover)
         if piece.symmetry is not None:
             _build_symmetry(drawing, piece, cloth, selection, hover)
@@ -173,8 +179,11 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
         chosen = seam.id in selection
         hovered = hover is not None and hover.id == seam.id
         color = seam_color(seam) if seam.enabled else _SEAM_OFF
-        add_seam(drawing, seam.a, seam.b, owners, 5.0 if chosen or hovered else 3.0, color,
+        width = 5.0 if chosen or hovered else 3.0
+        add_seam(drawing, seam.a, seam.b, owners, width, color,
                  format_length if chosen and len(selection) <= _MAX_LENGTHS else None, handles=chosen)
+        if seam.zipper is not None:
+            _build_zipper(drawing, garment, seam, width, color)
     if hover is not None and hover.kind == "edge" and hover.id in owners:
         piece, edge = owners[hover.id]
         drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _HOVER))
@@ -342,6 +351,34 @@ def _build_grain(drawing, piece, middle, reach):
     drawing.lines.append((np.array(barbs), 1.0, _GRAIN))
 
 
+def _build_zipper(drawing, garment, seam, width, color):
+    closed = seam.zipper.closed if seam.enabled else 0
+    for spans in (seam.a, seam.b):
+        length = sewing.side_length(garment, spans)
+        count = min(4096, max(2, int(np.ceil(length / .004))))
+        fractions = np.unique(np.r_[np.linspace(0, 1, count+1), closed])
+        samples = zippers.side_points(garment, spans, fractions)
+        points = np.array([editing.to_table(garment.piece(pid), p) for pid, p, _, _ in samples])
+        # Bright crossbars mark teeth; the open portion has a thin, dashed center.
+        for i, (pid, point, tangent, _) in enumerate(samples):
+            piece = garment.piece(pid)
+            across = np.array([-tangent[1], tangent[0]]) * .003
+            tick = editing.to_table(piece, np.array([point-across, point+across]))
+            if fractions[i] <= closed and closed > 0:
+                drawing.lines.append((tick, 2, color))
+            elif i % 2 == 0:
+                drawing.lines.append((tick, 1, (*color[:3], .45)))
+        for i in range(len(fractions)-1):
+            if fractions[i] >= closed:
+                # Cover the plain-seam center before drawing open dashes.
+                drawing.lines.append((points[i:i+2], width+1, (.12, .12, .12, 1)))
+                if i % 2 == 0:
+                    drawing.lines.append((points[i:i+2], 1, color))
+        slider = points[int(np.argmin(abs(fractions-closed)))]
+        drawing.points.append((slider[None], 12, color))
+        drawing.labels.append((slider + (0, .012), 'Zipper'))
+
+
 def add_side(drawing, spans, owners, width, color):
     """Draw one side of a seam. Returns its start, middle and end, and its length.
 
@@ -505,6 +542,8 @@ def _batches(drawing):
     result += [(line, batch(line, "LINES", np.reshape(p, (-1, 2))) if np.ndim(p) == 3 else batch(line, "LINE_STRIP", p),
                 color, width, None, None) for p, width, color in drawing.lines]
     result += [(point, batch(point, "POINTS", p), color, None, size, None) for p, size, color in drawing.points]
+    if drawing.stitches:
+        result.append(stitch_draw.batch(drawing.stitches, UNITS))
     return result
 
 
@@ -592,6 +631,9 @@ def _draw_raw(context, batches, linear=False):
     viewport = gpu.state.viewport_get()[2:]
     gpu.state.blend_set('ALPHA_PREMULT' if linear else 'ALPHA')
     for shader, batch, color, width, size, image in batches:
+        if shader == stitch_draw._shader:
+            stitch_draw.draw(shader, batch, viewport, pixel_size(context.region), scale)
+            continue
         shader.bind()
         if linear and image is None:
             rgb = np.array(color[:3])
@@ -753,6 +795,7 @@ def unregister():
     _forget_textures()
     _texture_shader = None
     _graphic_shader = None
+    stitch_draw._shader = None
     while _handlers:
         SpaceNodeEditor.draw_handler_remove(_handlers.pop(), "WINDOW")
     _cache = None

@@ -19,6 +19,9 @@ def create(context, garment):
     root = bpy.data.objects.new(garment.name, None)
     root[PROPERTY] = text
     context.collection.objects.link(root)
+    if garment.stitches:
+        from . import stitch_mesh
+        stitch_mesh.refresh(root, garment)
     return root
 
 
@@ -37,13 +40,15 @@ def save(root, garment, undo_message=None):
     `undo_message` adds a named undo step. Leave it out in operators that use
     the UNDO option, because Blender adds their step when they finish.
     """
-    from . import fabric_look
+    from . import fabric_look, stitch_mesh, zipper_mesh
 
     text = document.dumps(garment)
     if root[PROPERTY] != text:
         fabric_look.make_local(root)
         root[PROPERTY] = text
     fabric_look.refresh(root, garment)
+    stitch_mesh.refresh(root, garment)
+    zipper_mesh.refresh(root, garment)
     if undo_message is not None:
         bpy.ops.ed.undo_push(message=undo_message)
 

@@ -2,10 +2,11 @@
 """Weld sewn cloth into a surface, keeping pattern coordinates at corners."""
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import numpy as np
 
-from . import fabrics
+from . import fabrics, sewing
 
 MAX_WELD_GAP = 0.005  # meters (5 mm)
 
@@ -36,6 +37,7 @@ def build(garment, shape, chains):
     independent of seam order: ambiguous layers stay separate on all sides.
     A lone vertex pair never welds two otherwise disconnected fans.
     """
+    chains = sewing.sewn_runs(garment, SimpleNamespace(chains=chains))
     pieces = {p.id: p for p in garment.pieces}
     active = np.array([pid in pieces and pieces[pid].state != "off" for pid in shape.pieces])
     own, tris = shape.vertex_piece, shape.triangles

@@ -19,7 +19,8 @@ from designblender.blender import body
 from designblender.solver.runner import Runner
 
 
-DATA = SimpleNamespace(locked=np.zeros(3, bool), triangles=np.array([[0, 1, 2]]))
+DATA = SimpleNamespace(locked=np.zeros(3, bool), triangles=np.array([[0, 1, 2]]),
+                       rest=np.array([[0, 0], [.02, 0], [0, .02]]))
 
 
 class FakeSimulation:
@@ -108,6 +109,23 @@ class RunnerTest(unittest.TestCase):
             self.assertFalse(runner.tight)
         finally:
             runner.stop()
+
+    def test_settling_follows_the_garment_size_and_not_its_particle_spacing(self):
+        for scale in (.15, 2.5):
+            rest = DATA.rest * scale
+            size = np.linalg.norm(np.ptp(rest, axis=0))
+            # How far the cloth drifts over a rest window, as a part of its size.
+            for drift, expected in ((.003, "running"), (.0005, "settled")):
+                with self.subTest(scale=scale, drift=drift):
+                    fake = FakeSimulation()
+                    fake.positions = lambda: np.full((3, 3), fake.count * size * drift / 60 / 3 ** .5)
+                    data = SimpleNamespace(locked=DATA.locked, triangles=DATA.triangles, rest=rest)
+                    runner = Runner(fake, data)
+                    try:
+                        wait(lambda: runner.steps > 130)
+                        self.assertEqual(runner.state, expected)
+                    finally:
+                        runner.stop()
 
     def test_latest_grab_is_copied_and_applied_on_the_solver_thread(self):
         fake, ready = FakeSimulation(), threading.Event()
@@ -240,7 +258,8 @@ class RunnerTest(unittest.TestCase):
         self.assertIsNone(runner.take_positions())
 
     def test_frozen_cloth_does_not_hide_a_moving_piece(self):
-        data = SimpleNamespace(locked=np.arange(103) < 100, triangles=np.array([[0, 1, 2], [100, 101, 102]]))
+        data = SimpleNamespace(locked=np.arange(103) < 100, triangles=np.array([[0, 1, 2], [100, 101, 102]]),
+                               rest=np.arange(206).reshape(-1, 2) * .01)
         fake = FakeSimulation()
         fake.positions = lambda: np.where(np.arange(103)[:, None] < 100, 0.0, -0.01 * fake.count) * np.ones(3)
         runner = Runner(fake, data)
@@ -289,10 +308,11 @@ class BodyTest(unittest.TestCase):
         self.assertAlmostEqual(result.positions[:, 0].mean(), 1.0, places=2)
         self.assertGreater(self.volume(result), 0.8)  # outward despite the mirror
 
-    def test_open_mesh_is_refused(self):
+    def test_open_mesh_is_a_thin_solid(self):
         bpy.ops.mesh.primitive_grid_add()
-        with self.assertRaisesRegex(body.BodyError, "Grid is not a closed surface: 40 open edges"):
-            body.read(bpy.context, bpy.context.object)
+        result = body.read(bpy.context, bpy.context.object)
+        self.assertGreater(self.volume(result), 0)
+        self.assertGreater(np.ptp(result.positions[:, 2]), 0)
 
     def test_separate_parts_all_face_outward(self):
         bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0), size=1)

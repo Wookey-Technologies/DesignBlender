@@ -11,9 +11,9 @@ import bpy
 import numpy as np
 
 import designblender
-from designblender.blender import fabric_look, graphic_look, sansar_export, sansar_textures, shape_object, store
+from designblender.blender import fabric_look, graphic_look, sansar_export, sansar_textures, shape_object, stitch_mesh, store
 from designblender.blender.delaunay import cdt
-from designblender.core import graphics, meshing
+from designblender.core import graphics, meshing, stitches
 from designblender.core.document import Fabric, new_garment
 from designblender.export import sansar, sansar_glb, texture_bake
 from samples import add_rectangle
@@ -48,6 +48,68 @@ class SansarTexturesTest(unittest.TestCase):
 
     def counts(self):
         return tuple(len(data) for data in (bpy.data.images, bpy.data.materials, bpy.data.meshes, bpy.data.objects))
+
+    def test_topstitching_alone_exports_a_texture_and_leaves_out_the_selected_thread_child(self):
+        stitches.add_stitch(self.g, [self.p.outline[0].id], thickness=.001, color=(.8, .2, .1))
+        store.save(self.root, self.g)
+        stitch_mesh.refresh(self.root, self.g)
+        thread = stitch_mesh.find(self.root)
+        self.assertIsNotNone(thread)
+        self.assertEqual(thread.parent, self.root)
+        self.assertTrue(thread['designblender_thread'])
+        self.assertGreater(len(thread.data.vertices), len(self.obj.data.vertices))
+        thread.hide_select = False
+        thread.select_set(True)
+        self.assertTrue(thread.select_get())
+        self.root.select_set(True)
+        before = self.counts()
+        welded = sansar.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'thread.glb')
+            self.assertEqual(sansar_export.export(bpy.context, self.root, path, texture_size=1024), [])
+            gltf, binary = sansar_glb.read_glb(Path(path).read_bytes())
+            sansar_glb.verify_garment_glb(Path(path).read_bytes())
+            self.assertEqual(len(gltf['images']), 1)
+            self.assertEqual(len(gltf['meshes']), 1)
+            positions, _, triangles, _, _ = sansar_glb.read_render_mesh(gltf, binary)
+            self.assertEqual(len(positions), len(welded.positions))
+            self.assertEqual(len(triangles), 3 * len(welded.triangles))
+        self.assertEqual(self.counts(), before)
+        self.assertTrue(thread.select_get())
+
+    def test_stitches_on_two_grains_and_custom_fabric_show_texture_size(self):
+        back = add_rectangle(self.g, 'Back', .4, .5)
+        back.grain = -1.2
+        for piece in (self.p, back):
+            stitches.add_stitch(self.g, [piece.outline[0].id], color=(.8, .2, .1))
+        self.mesh = meshing.build(self.g, cdt)
+        shape_object.show(self.root, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        store.save(self.root, self.g)
+        looks, warnings, textured = sansar_textures.read(self.root, self.g, self.mesh.pieces)
+        self.assertTrue(textured)
+        self.assertEqual(warnings, [])
+        for pid, look in zip(self.mesh.pieces, looks):
+            expected = stitches.segments(self.g, pid)
+            np.testing.assert_array_equal(look.thread.positions, expected.positions)
+            np.testing.assert_array_equal(look.thread.thickness, expected.thickness)
+            np.testing.assert_array_equal(look.thread.color, expected.color)
+        self.assertTrue(sansar_textures.matters(self.root, self.g))
+        layout = Mock()
+        sansar_export.DESIGNBLENDER_PT_sansar_export.draw(type('Panel', (), dict(layout=layout))(), bpy.context)
+        self.assertTrue(any(call.args[1] == 'texture_size' for call in layout.prop.call_args_list))
+        self.obj.data.materials[0] = bpy.data.materials.new('Own fabric')
+        self.assertTrue(sansar_textures.matters(self.root, self.g))
+        looks, warnings, textured = sansar_textures.read(self.root, self.g, self.mesh.pieces)
+        self.assertTrue(textured)
+        self.assertIn('custom material', warnings[0])
+        self.assertTrue(all(len(look.thread.positions) for look in looks))
+        for piece in (self.p, back):
+            piece.state = 'off'
+        self.assertFalse(sansar_textures.matters(self.root, self.g))
+        self.p.state = 'active'
+        for stitch in self.g.stitches:
+            stitch.offset = 10
+        self.assertFalse(sansar_textures.matters(self.root, self.g))
 
     def test_shared_texture_opaque_white_sections_with_independent_roughness_and_cleanup(self):
         second = Fabric(self.g.new_id('fabric'), 'Same color', color=self.g.fabrics[0].color)
