@@ -80,6 +80,27 @@ def wait(condition):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_steam_requires_all_triangles_and_locked_cloth_can_still_settle(self):
+        fake = FakeSimulation()
+        calls = []
+        def steam(scales):
+            calls.append(scales.copy())
+            return np.ones(1)
+        fake.set_triangle_rest_scales = steam
+        data = SimpleNamespace(locked=np.ones(3, bool), triangles=DATA.triangles, rest=DATA.rest)
+        runner = Runner(fake, data)
+        try:
+            with self.assertRaisesRegex(solver.SolverError, 'each cloth triangle'):
+                runner.set_steam([.8, .9])
+            request = np.array([.8])
+            runner.set_steam(request)
+            wait(lambda: calls and runner.state == 'settled')
+            np.testing.assert_array_equal(request, [.8])
+            self.assertEqual(len(calls), 1)
+            np.testing.assert_array_equal(calls[0], [1])
+        finally:
+            runner.stop()
+
     def test_displayed_progress_belongs_to_the_positions_and_handles_changes(self):
         fake = FakeSimulation()
         runner = Runner(fake, DATA)

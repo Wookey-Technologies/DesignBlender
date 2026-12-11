@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Simulate evaluated poses without blocking Blender's event loop."""
 
+from types import SimpleNamespace
+
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
@@ -10,7 +12,8 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, seam_view, shape_object, state, store
+from ..solver import outfit as cloth_scene
+from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store
 
 _job = None
 _message = ''
@@ -27,9 +30,11 @@ def stop():
 
 def accept(root, before, after):
     """Let a running job carry on after a save that changed only colors."""
-    if _job is not None and _job.root == root and _job.document == before:
-        _job.document = after
-        return _job
+    if _job is not None:
+        for member in _job.members:
+            if member.root == root and store.same_cloth(member.document, before):
+                member.document = after
+                return member
     return None
 
 
@@ -51,41 +56,65 @@ class Job:
         self.scene = scene
         self.target = scene.designblender.body
         self.scene_name = scene.name
+        choices = outfit.choices(scene, self.root)
+        rows = [(root, mode) for root, mode in choices if mode != 'IGNORE']
+        kept = [root.name for root, mode in rows if mode == 'STILL']
+        if kept:
+            raise solver.SolverError('Keep Still is not available for animation: ' + ', '.join(kept)
+                + '. Moving garment obstacles are not supported. Choose Simulate Too or Ignore.')
         scene.frame_set(self.start)
         self.reader = body.AnimationBody(context, self.target) if self.target else None
         bodies = [self.reader.initial] if self.reader else []
-        shape_object.apply_size(self.root)
-        garment = store.load(self.root)
-        mesh, positions, left_out = shape_object.starting_shape(self.root, garment)
-        if not mesh.pieces:
-            raise solver.SolverError('Place at least one piece in 3D first')
-        if left_out:
-            raise solver.SolverError('Place every active piece before simulating an animation.')
-        data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(self.root),
-                                          hardware_footprints=hardware_mesh.footprints(self.root, garment))
-        self.warnings = [w for w in warnings if w.startswith('Hardware ')]
-        if len(self.warnings) != len(warnings):
-            raise solver.SolverError(' '.join(w for w in warnings if w not in self.warnings))
-        if not bodies and settings.gravity and not settings.floor and not data.pins:
-            raise solver.SolverError('Choose a body, turn on the floor, or turn off gravity')
-        self.cache = animation_cache.writer(len(positions))
-        self.obj = shape_object.show(self.root, mesh, positions)
-        animation_cache.clear(self.obj)
-        self.document = self.root[store.PROPERTY]
-        self.shape = animation_cache.stamp(self.obj)
-        self.mesh = self.obj.data.session_uid
-        self.matrix = np.asarray(shape_object.world_matrix(self.root))
-        self.inverse = np.linalg.inv(self.matrix)
-        self.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(self.obj)))
+        self.members, entries, self.warnings = [], [], []
+        for root, mode in rows:
+            member = self if root == self.root else SimpleNamespace(root=root)
+            shape_object.apply_size(root)
+            garment = store.load(root)
+            mesh, positions, left_out = shape_object.starting_shape(root, garment)
+            if not mesh.pieces:
+                raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
+            if left_out:
+                raise solver.SolverError(f'{root.name}: Place every active piece before simulating an animation.')
+            data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root),
+                hardware_footprints=hardware_mesh.footprints(root, garment))
+            self.warnings.extend(w for w in warnings if w.startswith('Hardware '))
+            warnings = [w for w in warnings if not w.startswith('Hardware ')]
+            if warnings:
+                raise solver.SolverError(f'{root.name}: ' + ' '.join(warnings))
+            if not bodies and settings.gravity and not settings.floor and not data.pins:
+                raise solver.SolverError('Choose a body, turn on the floor, or turn off gravity')
+            member.data, member.mesh_data, member.positions = data, mesh, positions
+            self.members.append(member)
+            entries.append((root.name, data, False))
+        data, ranges = cloth_scene.combine(entries)
+        outfit.remember(self.root, choices)
+        for member, region in zip(self.members, ranges):
+            member.region = region
+            member.cache = animation_cache.writer(len(member.positions))
+            member.obj = shape_object.show(member.root, member.mesh_data, member.positions)
+            animation_cache.clear(member.obj)
+            member.document = member.root[store.PROPERTY]
+            member.shape = animation_cache.stamp(member.obj)
+            member.mesh = member.obj.data.session_uid
+            member.matrix = np.asarray(shape_object.world_matrix(member.root))
+            member.inverse = np.linalg.inv(member.matrix)
+            member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
+            member.reports = []
+            finished_mesh.simulated(member.root)
+        if len(self.members) > 1:
+            data.frame_groups = ranges
+            data.frame_fraction = 0.
+            data.frame_before = data.frame_after = np.array([np.eye(4) for _ in ranges])
+            backend = cloth_scene.Backend(backend, [root.name for root, _ in rows])
         self.reports = []
         self.completed = self.start - 1
         self.pending = self.start
         seam_view.clear()
-        finished_mesh.simulated(self.root)
         self.runner = Runner(backend, data, bodies,
                              -9.81 if settings.gravity else 0, 0 if settings.floor else None,
                              animation=True)
-        self.runner.submit_frame(self.start, bodies, np.eye(4), 0)
+        self.runner.submit_frame(self.start, bodies, np.eye(4), 0,
+                                 None if len(self.members) == 1 else data.frame_after)
 
     def changed(self, context):
         try:
@@ -97,10 +126,11 @@ class Job:
         return (context.scene != self.scene or state.root(context) != self.root
                 or self.scene.designblender.body != self.target
                 or (self.target is not None and self.target.name not in self.scene.objects)
-                or self.root[store.PROPERTY] != self.document
-                or shape_object.find(self.root) != self.obj
-                or self.obj.data.session_uid != self.mesh or self.obj.mode != 'OBJECT'
-                or animation_cache.stamp(self.obj) != self.shape)
+                or any(member.root.name not in self.scene.objects
+                    or not store.same_cloth(member.document, member.root[store.PROPERTY])
+                    or shape_object.find(member.root) != member.obj
+                    or member.obj.data.session_uid != member.mesh or member.obj.mode != 'OBJECT'
+                    or animation_cache.stamp(member.obj) != member.shape for member in self.members))
 
     def keep(self):
         result = self.runner.take_frame()
@@ -108,11 +138,13 @@ class Job:
             return
         frame, positions, report = result
         # Use the submitted pose even if the designer scrubbed while waiting.
-        inverse = self.pending_inverse
-        self.cache.append(positions @ inverse[:3, :3].T + inverse[:3, 3])
-        self.reports.append(dict(frame=frame, **report))
+        for member in self.members:
+            inverse = member.pending_inverse
+            own = positions[member.region]
+            member.cache.append(own @ inverse[:3, :3].T + inverse[:3, 3])
+            member.reports.append(dict(frame=frame, **report))
+            animation_cache.attach(member.root, member.obj, member.cache, self.start, member.reports)
         self.completed = frame
-        animation_cache.attach(self.root, self.obj, self.cache, self.start, self.reports)
 
     def tick(self, context):
         if self.changed(context):
@@ -130,9 +162,13 @@ class Job:
             self.pending += 1
             self.scene.frame_set(self.pending)
             bodies = [self.reader.read(context, self.target)] if self.reader else []
+            matrices = []
+            for member in self.members:
+                matrices.append(np.asarray(shape_object.world_matrix(member.root)) @ member.inverse)
+                member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
             matrix = np.asarray(shape_object.world_matrix(self.root)) @ self.inverse
-            self.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(self.obj)))
-            self.runner.submit_frame(self.pending, bodies, matrix, self.seconds)
+            self.runner.submit_frame(self.pending, bodies, matrix, self.seconds,
+                                     matrices if len(self.members) > 1 else None)
         return None
 
     def close(self, message, keep=True):
@@ -142,7 +178,8 @@ class Job:
         self.runner.stop()
         if keep:
             self.keep()
-        self.cache.close()
+        for member in self.members:
+            member.cache.close()
         scene = bpy.data.scenes.get(self.scene_name)
         if self.completed >= self.start and scene is not None:
             scene.frame_set(self.completed)

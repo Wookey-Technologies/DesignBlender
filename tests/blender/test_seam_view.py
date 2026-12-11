@@ -114,7 +114,7 @@ class SeamViewTest(unittest.TestCase):
     def test_panel_sewing_fit_stall_and_fixed_summary_height(self):
         runner = SimpleNamespace(state='running', steps=601, shown_scale=.97, fit_target=1.04,
                                  tight=False, rest_scale=.97)
-        operator = SimpleNamespace(size=1, frozen=False)
+        operator = SimpleNamespace(size=1, frozen=False, members=[None])
         with patch.object(simulate, '_runner', runner), patch.object(simulate, '_operator', operator):
             text = self.panel_text()
             self.assertIn('Fit: at 97%, going to 104%', text)

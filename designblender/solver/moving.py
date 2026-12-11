@@ -104,13 +104,25 @@ class Motion:
 
     def targets(self, bodies, matrix):
         ids, stiffness, positions = [], [], []
+        groups = getattr(self.data, 'frame_groups', None)
+        matrices = None
+        if groups is not None:
+            fraction = self.data.frame_fraction
+            matrices = self.data.frame_before * (1-fraction) + self.data.frame_after * fraction
         for pin, binding in zip(self.data.pins, self.pins):
+            transform = matrix if matrices is None else matrices[next(
+                i for i, region in enumerate(groups) if region.start <= pin.patch.vertices[0] < region.stop)]
             points = (binding.positions(bodies) if isinstance(binding, Binding)
-                      else binding @ matrix[:3, :3].T + matrix[:3, 3])
+                      else binding @ transform[:3, :3].T + transform[:3, 3])
             ids.extend(pin.patch.vertices)
             stiffness.extend(pin.patch.stiffness)
             positions.extend(points)
-        frozen = self.data.positions @ matrix[:3, :3].T + matrix[:3, 3]
+        if matrices is None:
+            frozen = self.data.positions @ matrix[:3, :3].T + matrix[:3, 3]
+        else:
+            frozen = np.empty_like(self.data.positions)
+            for region, transform in zip(groups, matrices):
+                frozen[region] = self.data.positions[region] @ transform[:3, :3].T + transform[:3, 3]
         return ids, stiffness, np.asarray(positions).reshape(-1, 3), frozen
 
 

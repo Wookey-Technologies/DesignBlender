@@ -119,7 +119,7 @@ def changed(scene, depsgraph):
         saved = record(obj)
         if saved is None or saved['stale']:
             continue
-        if (root[store.PROPERTY] != saved['document'] or obj.mode != 'OBJECT'
+        if (not store.same_cloth(saved['document'], root[store.PROPERTY]) or obj.mode != 'OBJECT'
                 or stamp(obj) != saved['shape']):
             invalidate(root)
 

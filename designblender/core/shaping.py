@@ -445,7 +445,11 @@ def cut(garment, line_id, sew=True):
 
 def _new_piece_like(garment, piece, points, outline, lines, notches):
     result = copy.copy(piece)
-    result.id, result.name = garment.new_id("piece"), f"{piece.name} 2"
+    number = 2
+    names = {p.name for p in garment.pieces}
+    while f"{piece.name} {number}" in names:
+        number += 1
+    result.id, result.name = garment.new_id("piece"), f"{piece.name} {number}"
     result.points, result.outline, result.lines, result.notches = points, outline, lines, notches
     result.layout, result.placement = copy.deepcopy(piece.layout), copy.deepcopy(piece.placement)
     result.interfacing = copy.deepcopy(piece.interfacing)

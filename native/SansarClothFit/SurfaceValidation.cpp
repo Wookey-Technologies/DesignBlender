@@ -151,6 +151,7 @@ static bool validateSurface(const Topology& t,const Soa3& x,std::string& reason,
             bool otherActive=t.meshes[t.faceMesh[j]].active!=0;
             if((scope==1&&!otherActive)||(scope==2&&otherActive))return;
             if(!active&&!otherActive)return;
+            if(!t.movingFace(i)&&!t.movingFace(j))return;
             if(residual && active!=otherActive) {
                 if(!t.meshes[t.faceMesh[active?j:i]].solid)return;
                 const auto points=[&](Triangle f) { return std::array<Vec3,3>{x.get(f[0]),x.get(f[1]),x.get(f[2])}; };
@@ -182,7 +183,7 @@ static bool validateSurface(const Topology& t,const Soa3& x,std::string& reason,
                 }
                 if(!valid)reason="seed clearance faces "+std::to_string(i)+" / "+std::to_string(j);
             }
-        });
+        },!t.movingFace(i));
         if(!valid)refusedFace[partition]=i;
     }
     };

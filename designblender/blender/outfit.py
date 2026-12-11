@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Other garments and their inside-to-outside order, saved on the Empties."""
+
+import bpy
+import numpy as np
+from bpy.props import CollectionProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
+from bpy.types import Operator, PropertyGroup
+
+from . import shape_object, state, store
+
+MODES = (('IGNORE', 'Ignore', 'Leave this garment out of the run'),
+         ('STILL', 'Keep Still', 'Rest on its current drape without changing it'),
+         ('SIMULATE', 'Simulate Too', 'Drape both garments in the same run'))
+
+
+class OtherGarment(PropertyGroup):
+    garment: PointerProperty(type=bpy.types.Object)
+    mode: EnumProperty(items=MODES, default='STILL')
+
+
+def visible(root, obj):
+    return root.visible_get() and obj.visible_get()
+
+
+def nearby(a, b):
+    def bounds(obj):
+        from mathutils import Vector
+        points = np.array([shape_object.world_matrix(obj) @ Vector(p) for p in obj.bound_box])
+        return points.min(0), points.max(0)
+    low, high = bounds(a)
+    other_low, other_high = bounds(b)
+    return bool(np.all(low <= other_high + .025) and np.all(other_low <= high + .025))
+
+
+def choices(scene, root):
+    """Return (Empty, mode), inside first. Drawing never writes scene data."""
+    others = [(other, shape_object.find(other)) for other in store.roots(scene) if other != root]
+    others = [(other, obj) for other, obj in others if obj is not None]
+    if not others:
+        return [(root, 'SIMULATE')]
+    bpy.context.view_layer.update()
+    own = shape_object.find(root)
+    saved = {row.garment: row.mode for row in root.designblender_other_garments if row.garment}
+    result = []
+    for other, obj in others:
+        mode = saved.get(other, 'STILL' if own is not None and nearby(own, obj) else 'IGNORE')
+        result.append((other, mode if visible(other, obj) else 'IGNORE'))
+    result.append((root, 'SIMULATE'))
+    outside = max(r.designblender_wear_order for r, _ in result) + 1
+    return sorted(result, key=lambda row: (
+        outside if row[0] == root and not root.designblender_wear_order else row[0].designblender_wear_order,
+        row[0].name))
+
+
+def choose(root, other, mode):
+    row = next((r for r in root.designblender_other_garments if r.garment == other), None)
+    if row is None:
+        row = root.designblender_other_garments.add()
+        row.garment = other
+    row.mode = mode
+
+
+def remember(root, rows):
+    known = {row.garment for row in root.designblender_other_garments}
+    for other, mode in rows:
+        if other != root and other not in known:
+            choose(root, other, mode)
+
+
+def order(roots):
+    for index, root in enumerate(roots, 1):
+        root.designblender_wear_order = index
+
+
+def crossings(scene, root, mesh, positions):
+    """Check contacts with chosen garments, selecting points on this garment."""
+    from mathutils.bvhtree import BVHTree
+    from ..core import checks
+    tree = BVHTree.FromPolygons(positions.tolist(), mesh.triangles.tolist(), all_triangles=True)
+    affected, names, pairs = set(), [], 0
+    for other, mode in choices(scene, root):
+        if other == root or mode == 'IGNORE':
+            continue
+        shape = shape_object.read(shape_object.find(other))
+        other_tree = BVHTree.FromPolygons(shape.positions.tolist(), shape.triangles.tolist(), all_triangles=True)
+        candidates = tree.overlap(other_tree)
+        if not candidates:
+            continue
+        a, b = np.array(candidates).T
+        triangles = np.concatenate((mesh.triangles, shape.triangles+len(positions)))
+        hit = checks._triangles_intersect(np.concatenate((positions, shape.positions)), triangles,
+                                          a, b+len(mesh.triangles))
+        if hit.any():
+            affected.update(a[hit].tolist())
+            pairs += int(hit.sum())
+            names.append(other.name)
+    faces = np.array(sorted(affected), int)
+    message = (f'{root.name} crosses ' + ', '.join(names) + '. Move the garments apart or check their Under / Over order.'
+               if names else 'No crossings with the other garments')
+    return checks.Finding('garment_crossing', 'Other garments', message, len(faces),
+        np.unique(mesh.triangles[faces]), faces, dict(pairs=pairs, garments=names))
+
+
+class DESIGNBLENDER_OT_other_garment(Operator):
+    """Choose how to wear another garment with this one"""
+    bl_idname = 'designblender.other_garment'
+    bl_label = 'Other Garment'
+    bl_options = {'UNDO'}
+    garment: StringProperty()
+    mode: EnumProperty(items=MODES)
+    action: EnumProperty(items=(('MODE', 'Participation', ''), ('UNDER', 'Under', ''),
+                               ('OVER', 'Over', ''), ('IN', 'Move Inward', ''), ('OUT', 'Move Outward', '')))
+
+    @classmethod
+    def poll(cls, context):
+        from . import animation, simulate
+        return state.root(context) is not None and not simulate.running() and not animation.running()
+
+    def execute(self, context):
+        root, other = state.root(context), bpy.data.objects.get(self.garment)
+        rows = choices(context.scene, root)
+        roots = [r for r, _ in rows]
+        if other not in roots or other == root:
+            return {'CANCELLED'}
+        if self.action == 'MODE':
+            choose(root, other, self.mode)
+        else:
+            index = roots.index(other)
+            if self.action in {'UNDER', 'OVER'}:
+                roots.remove(other)
+                roots.insert(roots.index(root) + (self.action == 'OVER'), other)
+            else:
+                destination = max(0, min(len(roots)-1, index + (-1 if self.action == 'IN' else 1)))
+                roots[index], roots[destination] = roots[destination], roots[index]
+        order(roots)
+        state.redraw(context)
+        return {'FINISHED'}
+
+
+def panel(layout, context):
+    root = state.root(context)
+    if root is None:
+        return
+    rows = choices(context.scene, root)
+    if len(rows) == 1:
+        return
+    box = layout.box()
+    box.label(text='Other Garments · inside to outside')
+    from . import animation, simulate
+    box.enabled = not simulate.running() and not animation.running()
+    active = next(i for i, (r, _) in enumerate(rows) if r == root)
+    for index, (other, mode) in enumerate(rows):
+        if other == root:
+            box.label(text=other.name + ' (active)', icon='OUTLINER_OB_EMPTY')
+            continue
+        row = box.row(align=True)
+        row.label(text=other.name)
+        for action, icon in (('IN', 'TRIA_UP'), ('OUT', 'TRIA_DOWN')):
+            button = row.operator('designblender.other_garment', text='', icon=icon)
+            button.garment, button.action = other.name, action
+        row = box.row(align=True)
+        for value, label, _ in MODES:
+            if value == 'SIMULATE':
+                row = box.row(align=True)
+            button = row.operator('designblender.other_garment', text=label, depress=mode == value)
+            button.garment, button.mode, button.action = other.name, value, 'MODE'
+        row = box.row(align=True)
+        for action in ('UNDER', 'OVER'):
+            button = row.operator('designblender.other_garment', text=action.title(),
+                                  depress=(index < active) == (action == 'UNDER'))
+            button.garment, button.action = other.name, action
+
+
+_CLASSES = (OtherGarment, DESIGNBLENDER_OT_other_garment)
+
+
+def register():
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Object.designblender_other_garments = CollectionProperty(type=OtherGarment)
+    bpy.types.Object.designblender_wear_order = IntProperty(default=0)
+
+
+def unregister():
+    del bpy.types.Object.designblender_other_garments
+    del bpy.types.Object.designblender_wear_order
+    for cls in reversed(_CLASSES):
+        bpy.utils.unregister_class(cls)

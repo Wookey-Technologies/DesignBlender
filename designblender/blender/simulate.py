@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Simulate button, its settings and the panel in the 3D view."""
 
+from types import SimpleNamespace
+
 import bpy
+import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
@@ -10,7 +13,8 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, state, store
+from ..solver import outfit as cloth_scene
+from . import body, drape_run, fit_map, outfit, seam_view, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -25,11 +29,20 @@ def running():
     return _runner is not None
 
 
+def participates(root):
+    return _operator is not None and any(member.root == root.name for member in _operator.members)
+
+
+def member(root):
+    return next((m for m in _operator.members if m.root == root.name), None) if _operator and root else None
+
+
 def _stop():
     """End the simulation at once. The 3D shape stays as last shown."""
     global _runner, _operator, _timer
     if _operator is not None:
-        _operator.drag.release()
+        for member in _operator.members:
+            member.drag.release()
     if _runner is not None:
         _runner.stop()
         _runner = None
@@ -103,64 +116,61 @@ class DESIGNBLENDER_OT_simulate(Operator):
             context, target, report=lambda message: self.report({"INFO"}, message))]
 
         root = state.root(context)
-        self.size = shape_object.size_factor(root)
-        garment = store.load(root)
-        mesh, positions, left_out = shape_object.starting_shape(root, garment)
-        if not mesh.pieces:
-            raise solver.SolverError("Place at least one piece in 3D first")
-        data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root), hardware_footprints=hardware_mesh.footprints(root, garment))
-        input_warning_count = len(warnings)
-        self.hold_key = None
-        self.data = data
-        self.frozen = bool(data.locked.any())
-        if not bodies:
-            owners = garment.edge_owners()
-            marked = any(a.enabled and any(owners[s.edge][0].id in mesh.pieces for s in a.spans)
-                         for a in garment.attachments)
-            if marked:
-                warnings.append("No body is selected. The garment will simulate without holding its marked bands.")
-            elif settings.gravity and not settings.floor and not data.pins:
-                raise solver.SolverError("Choose a body, turn on the floor, or turn off gravity")
-            if any(p.body for p in data.pins):
-                warnings.append('No body is selected. Body pins will stay in place for this drape.')
-        elif data.holds:
-            self.hold_key = hold_record.key(garment, mesh, bodies[0])
-            hold_record.read(shape_object.find(root), self.hold_key, data)
-        if left_out:
-            warnings.append("Left out because they are not placed: "
-                            + ", ".join(p.name for p in left_out))
-        shape_object.apply_size(root)
-        if self.size != 1:
-            garment = store.load(root)
-            mesh, positions, _ = shape_object.starting_shape(root, garment)
-            data, prepared = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root), hardware_footprints=hardware_mesh.footprints(root, garment))
-            self.data = data
-            warnings[:input_warning_count] = prepared
-            if bodies and data.holds:
-                self.hold_key = hold_record.key(garment, mesh, bodies[0])
-                hold_record.read(shape_object.find(root), self.hold_key, data)
-
-        for warning in warnings:
-            self.report({"WARNING"}, warning)
-
-        # Names, not objects: undo and file loading replace every object.
-        self.root, self.saved = root.name, root[store.PROPERTY]
-        self.garment = garment
-        self.pins_changed = False
+        shape_object.size_factor(root)
+        obj = shape_object.find(root)
+        if obj is not None:
+            shape_object.check_transform(obj)
+        rows = outfit.choices(context.scene, root)
+        multiple = sum(mode != 'IGNORE' for _, mode in rows) > 1
+        self.members, entries, self.obstacles = [], [], []
+        for other, mode in rows:
+            if mode == 'IGNORE':
+                continue
+            if mode == 'STILL':
+                obstacle = drape_run.obstacle(other)
+                self.obstacles.append(obstacle)
+                entries.append((other.name, obstacle.data, True))
+                continue
+            member = self if other == root else SimpleNamespace()
+            drape_run.prepare(member, other, bodies, settings)
+            self.members.append(member)
+            entries.append((other.name, member.data, False))
+        for member in self.members:
+            drape_run.resize(member)
+            for warning in member.warnings:
+                self.report({'WARNING'}, f'{member.root}: {warning}' if multiple else warning)
+        entries = [(name, next((m.data for m in self.members if m.root == name), data), still)
+                   for name, data, still in entries]
+        face = 0
+        for name, data, still in entries:
+            moving = next((m for m in self.members if m.root == name), None)
+            if moving is not None:
+                moving.triangle_region = slice(face, face + len(data.triangles))
+            face += len(data.triangles)
+        self.steam_scales = np.ones(face)
+        self.steam_changed = False
+        combined, ranges = cloth_scene.combine(entries)
+        outfit.remember(root, rows)
+        self.combined = combined
         self.scene = context.scene.name
         self.body = target and (target.name, target.matrix_world.copy())
-        self.simulated_body = bodies[0] if bodies else None
-        self.shape = shape_object.show(root, mesh, positions).name
-        self.mesh = bpy.data.objects[self.shape].data.session_uid
-        self.count = len(positions)
         self.gravity = settings.gravity
         self.settled = False
-        seam_view.begin(root, bpy.data.objects[self.shape], garment, mesh, positions)
-        fit_map.begin(root, bpy.data.objects[self.shape], data, mesh, positions, bodies)
-        self.sewing = seam_view._display
-        self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
-                         0.0 if settings.floor else None)
-        self.drag = cloth_drag.Drag(self.runner, mesh, data.locked, positions)
+        seam_view.clear()
+        fit_map.clear()
+        for member in self.members:
+            drape_run.begin(member, bodies)
+        seam_view._display, fit_map._display = self.sewing, self.fit_display
+        seam_view._others = {m.root: m.sewing for m in self.members if m is not self}
+        fit_map._others = {m.root: m.fit_display for m in self.members if m is not self}
+        fit_map.watch(context)
+        if len(entries) > 1:
+            backend = cloth_scene.Backend(backend, [name for name, _, _ in entries])
+        self.runner = _runner = Runner(backend, combined, bodies, _GRAVITY if settings.gravity else 0.0,
+                                       0.0 if settings.floor else None)
+        for member in self.members:
+            region = ranges[next(i for i, entry in enumerate(entries) if entry[0] == member.root)]
+            drape_run.attach(member, self.runner, region)
 
     def _changed(self, context):
         """What changed so that the simulation no longer fits, or None."""
@@ -172,19 +182,22 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if self.body != (target and (target.name, target.matrix_world)):
             return "body"
         root = state.root(context)
-        if root is None or root.name != self.root or root[store.PROPERTY] != self.saved:
+        if root is None or root.name != self.root or not store.same_cloth(self.saved, root[store.PROPERTY]):
             return "garment"
-        obj = shape_object.find(root)
-        if (obj is None or obj.name != self.shape or obj.data.session_uid != self.mesh
-                or len(obj.data.vertices) != self.count):
-            return "garment"
-        return None if obj.mode == "OBJECT" else "mode"
+        for member in self.members:
+            changed = drape_run.changed(member, context.scene)
+            if changed:
+                return changed
+        for obstacle in self.obstacles:
+            if drape_run.obstacle_changed(obstacle, context.scene):
+                return 'garment'
+        return None
 
     def modal(self, context, event):
         if self.runner is not _runner:  # ended by undo or loading a file
             return {"CANCELLED"}  # unlike FINISHED, adds no undo step
         undo = event.type == "Z" and (event.ctrl or event.oskey)
-        if undo and event.value == 'PRESS' and hasattr(self, 'steam_start'):
+        if undo and event.value == 'PRESS' and self.steam_changed:
             _stop()
             return {'CANCELLED', 'PASS_THROUGH'}
         if event.value == "PRESS" and (event.type == "ESC" or undo):
@@ -204,15 +217,12 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if current != "stopped":  # stopping keeps the shape as it was
             self.settled = current == "settled"
         positions = _runner.take_positions()
-        if self.sewing.history._revision != _runner.revision:
-            self.sewing.history.reset()
+        for member in self.members:
+            if member.sewing.history._revision != _runner.revision:
+                member.sewing.history.reset()
         if positions is not None:
-            shape_object.move(bpy.data.objects[self.shape], positions)
-            self.drag.positions = positions
-            fit_map.update(bpy.data.objects[self.shape], positions, _runner.shown_scale)
-            self.sewing.update(bpy.data.objects[self.shape], positions, _runner.shown_steps,
-                               _runner.shown_revision,
-                               _runner.shown_busy or _runner.shown_revision != _runner.revision)
+            for member in self.members:
+                drape_run.show(member, positions[member.region], _runner)
         state.redraw(context)
         if current == "failed":
             self.report({"ERROR"}, _runner.error)
@@ -233,43 +243,15 @@ class DESIGNBLENDER_OT_simulate(Operator):
         steps = _runner.steps
         factor, tight = _runner.shown_scale, _runner.tight
         _stop()
-        kept_sewing = False
-        root = bpy.data.objects.get(self.root)
-        obj = bpy.data.objects.get(self.shape)
-        if (root is not None and store.is_root(root)
-                and (root[store.PROPERTY] == self.saved or factor != 1)
-                and obj is not None and obj.type == "MESH"
-                and (obj.mode == "OBJECT" or (factor != 1 and obj.mode == "EDIT"))
-                and obj.data.session_uid == self.mesh
-                and len(obj.data.vertices) == self.count):
-            mode = obj.mode
-            if mode == "EDIT":
-                with context.temp_override(object=obj, active_object=obj):
-                    bpy.ops.object.mode_set(mode="OBJECT")
-            positions = shape_object.read(obj).positions
-            unchanged = root[store.PROPERTY] == self.saved
-            if unchanged and self.pins_changed:
-                store.save(root, self.garment)
-                if self.simulated_body is not None and self.data.holds:
-                    self.hold_key = hold_record.key(self.garment, self.drag.mesh, self.simulated_body)
-            if not unchanged:
-                self.hold_key = None
-            if factor != 1:
-                obj, garment, mesh = fit.keep(root, factor)
-                if unchanged and self.simulated_body is not None and self.data.holds:
-                    self.hold_key = hold_record.key(garment, mesh, self.simulated_body)
-            drape_record.write(obj.data, self.simulated_body, positions, self.settled)
-            hold_record.write(obj.data, self.hold_key, self.data, positions)
-            if mode == "EDIT":
-                with context.temp_override(object=obj, active_object=obj):
-                    bpy.ops.object.mode_set(mode="EDIT")
-            if unchanged and mode == "OBJECT" and abs(obj.matrix_world.determinant()) > 1e-12:
-                self.sewing.freeze(root, obj)
-                fit_map.freeze(root, obj)
-                kept_sewing = True
-        if not kept_sewing:
-            seam_view.clear()
-            fit_map.clear()
+        for member in self.members:
+            if not drape_run.finish(member, context, factor, self.settled):
+                if member is self:
+                    seam_view._display = None
+                    fit_map._display = None
+                else:
+                    seam_view._others.pop(member.root, None)
+                    fit_map._others.pop(member.root, None)
+                member.fit_display.close()
         _message = f"{message} after {steps} steps" if steps else message
         if abs(self.size - 1) > 1e-6:
             _message += f". Pattern resized to {self.size:.0%}"
@@ -289,7 +271,7 @@ class DESIGNBLENDER_OT_grab_cloth(Operator):
 
     @classmethod
     def poll(cls, context):
-        return (_operator is not None and not _operator.drag.held
+        return (_operator is not None and not any(m.drag.held for m in _operator.members)
                 and _runner.state in {"running", "settled"})
 
     def invoke(self, context, event):
@@ -300,10 +282,11 @@ class DESIGNBLENDER_OT_grab_cloth(Operator):
             result = bpy.ops.designblender.move_pin('INVOKE_DEFAULT')
             if 'CANCELLED' not in result:
                 return {'FINISHED'}
-            if _operator.drag.press(context, event, bpy.data.objects[_operator.shape]):
-                self.runner, self.drag = _runner, _operator.drag
-                context.window_manager.modal_handler_add(self)
-                return {"RUNNING_MODAL"}
+            for member in _operator.members:
+                if member.drag.press(context, event, bpy.data.objects[member.shape]):
+                    self.runner, self.drag = _runner, member.drag
+                    context.window_manager.modal_handler_add(self)
+                    return {"RUNNING_MODAL"}
         return {"CANCELLED", "PASS_THROUGH"}
 
     def modal(self, context, event):
@@ -367,6 +350,7 @@ class DESIGNBLENDER_PT_simulate(Panel):
         column.enabled = not running() and not animation.running()
         column.prop(main, "garment")
         column.prop(main, "body")
+        outfit.panel(layout, context)
         if animation.running():
             animation.panel(layout, context)
             return
@@ -395,6 +379,8 @@ class DESIGNBLENDER_PT_simulate(Panel):
         control = row.row()
         control.enabled = running()
         control.prop(context.window_manager, "designblender_fit", slider=True)
+        if running() and len(_operator.members) > 1:
+            layout.label(text='Fit resizes all Simulate Too garments.')
         layout.prop(settings, "gravity")
         layout.prop(settings, "floor")
         layout.prop(settings, "stop_when_settled")
@@ -435,7 +421,7 @@ def register():
         set=lambda self, value: _runner.set_fit(value / 100) if _runner is not None else None,
         description="100% is the pattern size. Resize gradually while simulating; "
                     "shrinking stops where the cloth is stretched 20%. Frozen shapes stay fixed, "
-                    "but their patterns resize when you stop")
+                    "but their patterns resize when you stop. Simulate Too garments resize together")
     for handlers in _HANDLERS:
         handlers.append(_before_replacing_data)
     bpy.app.handlers.depsgraph_update_post.append(_after_geometry)

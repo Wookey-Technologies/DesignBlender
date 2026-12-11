@@ -106,7 +106,7 @@ class TrimBlenderTest(unittest.TestCase):
         pos = shape_object.read(self.cloth).positions
         shape_object.move(self.cloth, pos+(0, 0, .1))
         bpy.context.view_layer.update()
-        with patch.object(simulate, 'running', return_value=True):
+        with patch.object(simulate, 'participates', return_value=True):
             surface_parts.moved(self.root)
             surface_parts._tick()
             self.assertFalse(obj.hide_viewport)

@@ -38,7 +38,7 @@ static bool relevant(const Topology& t, uint32_t a, uint32_t b, bool) {
 }
 ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, double q, double clearance,
                             bool animatedColliderPairs,const ContactExecutor& executor,bool activeOnly,CandidateCache* cache,ContactBatch* recycle,
-                            double preparedGamma,double reserve,const ContactBandPolicy* policy) {
+                            double preparedGamma,double reserve,const ContactBandPolicy* policy,bool restNear) {
     SpeedScope profile(SpeedKernel::ContactGather);
     ContactBatch out;
     if(recycle)out=std::move(*recycle);
@@ -52,8 +52,8 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     // wholly outside the retained query-band ball. Cached broad pairs remain.
     auto ballRedundant=[&](const ContactBatch::DatPlane& p,const std::array<uint32_t,4>& ids,unsigned positive,double distance,double activation) {
         if(preparedGamma==0||animatedColliderPairs||distance<activation||distance<q*.45)return false;
-        const bool plusMoving=t.meshes[t.vertexMesh[ids[0]]].active!=0;
-        const bool minusMoving=t.meshes[t.vertexMesh[ids[positive]]].active!=0;
+        bool plusMoving=false,minusMoving=false;
+        for(unsigned k=0;k<4;++k)(k<positive?plusMoving:minusMoving)|=t.movingVertex(ids[k]);
         if(plusMoving==minusMoving)return false;
         double plus=1e100,minus=-1e100;
         for(unsigned k=0;k<4;++k)if(k<positive)plus=std::min(plus,p.supports[k]);else minus=std::max(minus,p.supports[k]);
@@ -62,11 +62,12 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         const double plane=plusMoving?minus:plus;
         const double radius=.5*preparedGamma*q;
         const double proofMargin=radius*normalLength+1e-10;
-        for(unsigned k=0;k<4;++k)if(t.meshes[t.vertexMesh[ids[k]]].active){double sign=k<positive?1:-1;
+        for(unsigned k=0;k<4;++k)if(t.movingVertex(ids[k])){double sign=k<positive?1:-1;
             double skin=t.skinOffset(t.vertexMesh[ids[0]],t.vertexMesh[ids[positive]]);
             if(!(preparedGamma*(sign*(p.supports[k]-plane)-std::max(reserve,skin))>proofMargin))return false;}
         return true;
     };
+    const double margin=t.outfit?q*.5:q*.125, broadRadius=t.outfit?2*q:1.25*q;
     out.queryRadius = q;
     out.clearance = clearance;
     out.bodySkinCoverage = !animatedColliderPairs&&!activeOnly;
@@ -75,7 +76,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     Aabb activeBox;
     for (const auto& mesh : t.meshes)
         if(mesh.active){activeEdgeEnd=std::max(activeEdgeEnd,mesh.edgeEnd);
-            for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)activeBox.add(x.get(v));}else ++frozenMeshes;
+            for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)if(t.movingVertex(v))activeBox.add(x.get(v));}else ++frozenMeshes;
     bool sameProfile=cache&&cache->clearance==clearance&&
         cache->source==&t&&cache->meshes.size()==t.meshes.size()&&cache->scaledRestGap==t.scaledSewnRestGap&&
         cache->stitches==t.stitched&&cache->materialReference.x==t.contactRest.x&&
@@ -84,7 +85,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         if(a.active!=b.active||a.solid!=b.solid||a.halfThickness!=b.halfThickness||a.bodySkinOffset!=b.bodySkinOffset||a.vertexEnd!=b.vertexEnd||
             a.faceEnd!=b.faceEnd||a.edgeEnd!=b.edgeEnd){sameProfile=false;break;}}
     bool reuse=sameProfile&&cache->valid&&cache->radius==q&&cache->animated==animatedColliderPairs&&
-        cache->activeOnly==activeOnly&&cache->anchor.size()==x.size();
+        cache->activeOnly==activeOnly&&cache->restNear==restNear&&cache->anchor.size()==x.size();
     bool shareFixed=cache&&cache->shareFixedQueries&&preparedGamma>0&&!animatedColliderPairs&&!activeOnly;
     if(shareFixed){
         bool same=sameProfile&&cache->source==&t&&cache->fixedReference.size()==x.size()&&cache->stitches==t.stitched&&
@@ -108,7 +109,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     if(cache&&cache->fixedQueriesShared!=shareFixed)reuse=false;
     const bool pruneFixed=cache&&cache->pruneFixedBroadphase&&preparedGamma>0&&!animatedColliderPairs&&!activeOnly;
     if(cache&&cache->fixedBroadphasePruned!=pruneFixed)reuse=false;
-    if(pruneFixed&&reuse)for(const auto& mesh:t.meshes)if(!mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)
+    if(pruneFixed&&reuse)for(uint32_t v=0;v<x.size();++v)if(!t.movingVertex(v))
         if(x.x[v]!=cache->anchor.x[v]||x.y[v]!=cache->anchor.y[v]||x.z[v]!=cache->anchor.z[v]){reuse=false;break;}
     double fixedRadius=q;
     if(pruneFixed){double activeThickness=0,fixedThickness=0,scale=0,skin=0;
@@ -120,13 +121,13 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         // Beyond .55q+reserve their one-moving-side planes are strictly outside
         // the .5*gamma*q ball; .05q plus rounding guards the existing proof.
         // The entire activation band remains queried. Missing fixed pairs stay
-        // outside this radius while the sole moving side travels at most q/8.
+        // outside this radius while the sole moving side travels at most q/2.
         fixedRadius=std::min(q,std::max(.55*q+reserve+skin+rounding,activeThickness+fixedThickness+clearance+rounding));
     }
-    // A missing pair starts beyond 1.25q. Each primitive can move at most
-    // q/8 from the anchor, so it cannot enter q before the next refresh.
+    // Outfits retain 2q with q/2 travel per primitive; single garments keep
+    // 1.25q with q/8 travel. Missing pairs cannot enter q before a refresh.
     if(reuse)for(uint32_t v=0;v<x.size();++v)if((!activeOnly||t.meshes[t.vertexMesh[v]].active)&&
-        length(x.get(v)-cache->anchor.get(v))>q*.125){reuse=false;break;}
+        length(x.get(v)-cache->anchor.get(v))>margin){reuse=false;break;}
     uint32_t partitions=executor?64:1;
     if(reuse&&cache->buckets.size()!=partitions)reuse=false;
     speedCount(reuse?SpeedCounter::CacheReuse:SpeedCounter::CacheRefresh);
@@ -141,7 +142,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
             cache->fixedBroadphasePruned=pruneFixed;
             cache->source=&t;cache->meshes=t.meshes;cache->stitches=t.stitched;
             cache->materialReference=t.contactRest;cache->scaledRestGap=t.scaledSewnRestGap;
-            cache->animated=animatedColliderPairs;cache->activeOnly=activeOnly;cache->buckets.resize(partitions);
+            cache->animated=animatedColliderPairs;cache->activeOnly=activeOnly;cache->restNear=restNear;cache->buckets.resize(partitions);
             for(auto& bucket:cache->buckets){bucket.faces.clear();bucket.edges.clear();}}
     }
     std::vector<ContactBatch> buckets(cache?0:partitions);
@@ -159,6 +160,15 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         auto coordinate=uint32_t(std::clamp(span>0?(point[axis]-activeBox.lo[axis])/span:0.,0.,1.)*1023);
         for(unsigned bit=0;bit<10;++bit)code|=((coordinate>>bit)&1u)<<(3*bit+axis);}
         return code;};
+    std::vector<std::vector<std::pair<Candidate,ContactBatch::DatPlane>>> temporaryRest;
+    std::vector<uint32_t> vertexBase(t.meshes.size()),edgeBase(t.meshes.size());
+    auto& restRows=cache?cache->restPlanes:temporaryRest;
+    uint32_t restVertices=0,restEdges=0;
+    if(restNear){
+        for(uint32_t m=0;m<t.meshes.size();++m)if(t.meshes[m].active){vertexBase[m]=restVertices;edgeBase[m]=restEdges;
+            restVertices+=t.meshes[m].vertexEnd-t.meshes[m].vertexBegin;restEdges+=t.meshes[m].edgeEnd-t.meshes[m].edgeBegin;}
+        restRows.resize(size_t(restVertices)+restEdges);for(auto& row:restRows)row.clear();
+    }
     auto bucket=[&](uint32_t partition)->ContactBatch& {return cache?cache->buckets[partition].scratch:buckets[partition];};
     // Bind the submitting thread's diagnostic rows before dispatch. Independent
     // scenes on different submitting threads must never share writable rows.
@@ -185,8 +195,8 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     if(spatial){auto& queries=cache->buckets[partition].queries;queries.clear();
         for(uint32_t v=partition;v<x.size();v+=partitions){
             if(cache->fixedVertexRepresentative[v]!=v)continue;
-            Aabb b;b.add(x.get(v));b=b.expanded(pruneFixed&&!t.meshes[t.vertexMesh[v]].active?fixedRadius+q*.125:1.25*q);
-            if(!reuse&&!t.meshes[t.vertexMesh[v]].active&&!b.overlaps(activeBox))continue;
+            Aabb b;b.add(x.get(v));b=b.expanded(pruneFixed&&!t.movingVertex(v)?fixedRadius+margin:broadRadius);
+            if(!reuse&&!t.movingVertex(v)&&!b.overlaps(activeBox))continue;
             queries.push_back({morton(x.get(v)),v});}
         std::sort(queries.begin(),queries.end());}
     // Spatial execution is independent of canonical output/plane order. Rows
@@ -199,14 +209,14 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         if(shareFixed&&cache->fixedVertexRepresentative[v]!=v){++sharedQueries;continue;}
         Aabb b;
         b.add(x.get(v));
-        Aabb fixedBox=b.expanded(fixedRadius+(cache?q*.125:0));
-        b = b.expanded(cache?1.25*q:q);
+        Aabb fixedBox=b.expanded(fixedRadius+(cache?margin:0));
+        b = b.expanded(cache?broadRadius:q);
         uint32_t vm = t.vertexMesh[v];
-        if(pruneFixed&&!t.meshes[vm].active)b=fixedBox;
+        if(pruneFixed&&!t.movingVertex(v))b=fixedBox;
         if(activeOnly&&!t.meshes[vm].active)continue;
         // A static vertex outside the cloth's expanded bounding box cannot
         // own a vertex/cloth-face pair. Broad-cache offsets still get a row.
-        if(!reuse&&!animatedColliderPairs&&!t.meshes[vm].active&&!b.overlaps(activeBox))continue;
+        if(!reuse&&!animatedColliderPairs&&!t.movingVertex(v)&&!b.overlaps(activeBox))continue;
         if(shareFixed){queryRows[v].candidateBegin=checkedIndex(local.candidates.size());queryRows[v].contactBegin=checkedIndex(local.contacts.size());}
         auto testFace=[&](uint32_t f,double cachedGap=-1,bool cachedSewn=false,uint32_t cachedIndex=invalidId) {
                 ++broadPairs;
@@ -214,6 +224,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
                 if(activeOnly&&!t.meshes[fm].active)return;
                 if (!relevant(t, vm, fm, animatedColliderPairs))
                     return;
+                if (!t.movingVertex(v) && !t.movingFace(f)) return;
                 auto tri = t.face(f);
                 for (auto a : tri)
                     if (a == v)
@@ -224,17 +235,23 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
                 if(refresh){DetectionCostScope costClosest(cost.closest);c=closestSurfaceTriangle(t,x,f,x.get(v));d=length(x.get(v)-c.point);
                     if(reuse)cached->distances[cachedIndex]=d;}
                 else d=cached->distances[cachedIndex];
-                if (d > (cache&&!reuse?1.25*q:q)){++farFaces;return;}
+                if (d > (cache&&!reuse?broadRadius:q)){++farFaces;return;}
                 double gap=cachedGap;bool sewn=cachedSewn;
                 if(gap<0){DetectionCostScope costRest(cost.rest);++restQueries;gap=t.vertexFaceContactGap(v,tri,
                     t.contactBand(vm,fm,clearance));
                     for(auto a:tri)sewn|=t.isStitched(v,a);}
-                if(gap==0&&vm==fm&&!t.meshes[vm].solid&&!sewn)return;
+                const bool restPair=gap==0&&vm==fm&&!t.meshes[vm].solid&&!sewn;
+                if(restPair&&!restNear)return;
                 if(cached&&!reuse){cachedIndex=checkedIndex(cached->ids.size());cached->ids.push_back(f);cached->gaps.push_back(gap);
                     cached->sewn.push_back(sewn);cached->distances.push_back(d);cached->planes.emplace_back();}
                 if(d>q)return;
                 auto plane=refresh?makePlane(x.get(v),c.point,{v,tri[0],tri[1],tri[2]}):cached->planes[cachedIndex];
                 if(cached&&refresh)cached->planes[cachedIndex]=plane;
+                if(restPair){
+                    if(t.meshes[vm].active)restRows[vertexBase[vm]+v-t.meshes[vm].vertexBegin].push_back(
+                        {{PairType::VertexFace,v,f,d,0},plane});
+                    return;
+                }
                 if(policy) {
                     gap=(*policy)(PairType::VertexFace,v,f,d,gap,plane);
                     if(gap<0)return;
@@ -307,8 +324,8 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         if(reuse){auto row=v/partitions;for(auto k=cached->offsets[row];k<cached->ends[row];++k)
             testFace(cached->ids[k],cached->gaps[k],cached->sewn[k]!=0,k);}
         else {DetectionCostScope costQuery(cost.query);++faceQueries;fb.query(b,[&](uint32_t f){testFace(f);},
-            activeOnly || (!t.meshes[vm].active && (!animatedColliderPairs || frozenMeshes <= 1)),speedProfileEnabled()?&visits:nullptr,
-            pruneFixed&&t.meshes[vm].active?&fixedBox:nullptr);}
+            activeOnly || !t.movingVertex(v),speedProfileEnabled()?&visits:nullptr,
+            pruneFixed&&t.movingVertex(v)?&fixedBox:nullptr);}
         if(shareFixed){queryRows[v].candidateEnd=checkedIndex(local.candidates.size());queryRows[v].contactEnd=checkedIndex(local.contacts.size());}
         if(cached&&!reuse)cached->ends[v/partitions]=checkedIndex(cached->ids.size());
     }
@@ -325,14 +342,15 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         Aabb b;
         b.add(x.get(t.edgeA[e]));
         b.add(x.get(t.edgeB[e]));
-        Aabb fixedBox=b.expanded(fixedRadius+(cache?q*.125:0));
-        b = b.expanded(cache?1.25*q:q);
-        if(pruneFixed&&!t.meshes[t.edgeMesh[e]].active)b=fixedBox;
+        Aabb fixedBox=b.expanded(fixedRadius+(cache?margin:0));
+        b = b.expanded(cache?broadRadius:q);
+        if(pruneFixed&&!t.movingEdge(e))b=fixedBox;
         auto testEdge=[&](uint32_t j,double cachedGap=-1,bool cachedSewn=false,uint32_t cachedIndex=invalidId) {
                 ++broadPairs;
                 if(activeOnly&&!t.meshes[t.edgeMesh[j]].active)return;
                 if (j <= e || !relevant(t, t.edgeMesh[e], t.edgeMesh[j], animatedColliderPairs))
                     return;
+                if (!t.movingEdge(e) && !t.movingEdge(j)) return;
                 uint32_t a = t.edgeA[e], bv = t.edgeB[e], c = t.edgeA[j], d = t.edgeB[j];
                 if (a == c || a == d || bv == c || bv == d)
                     return;
@@ -342,17 +360,24 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
                 if(refresh){DetectionCostScope costClosest(cost.closest);cp=closestSurfaceEdges(x.get(a),x.get(bv),x.get(c),x.get(d),t.arbitraryCollider(t.edgeMesh[e])||t.arbitraryCollider(t.edgeMesh[j]));dis=length(cp.a-cp.b);
                     if(reuse)cached->distances[cachedIndex]=dis;}
                 else dis=cached->distances[cachedIndex];
-                if (dis > (cache&&!reuse?1.25*q:q)){++farEdges;return;}
+                if (dis > (cache&&!reuse?broadRadius:q)){++farEdges;return;}
                 double gap=cachedGap;bool sewn=cachedSewn;
                 if(gap<0){DetectionCostScope costRest(cost.rest);++restQueries;gap=t.edgeContactGap(a,bv,c,d,
                     t.contactBand(t.edgeMesh[e],t.edgeMesh[j],clearance));
                     for(auto u:{a,bv})for(auto v:{c,d})sewn|=t.isStitched(u,v);}
-                if(gap==0&&t.edgeMesh[e]==t.edgeMesh[j]&&!t.meshes[t.edgeMesh[e]].solid&&!sewn)return;
+                const bool restPair=gap==0&&t.edgeMesh[e]==t.edgeMesh[j]&&!t.meshes[t.edgeMesh[e]].solid&&!sewn;
+                if(restPair&&!restNear)return;
                 if(cached&&!reuse){cachedIndex=checkedIndex(cached->ids.size());cached->ids.push_back(j);cached->gaps.push_back(gap);
                     cached->sewn.push_back(sewn);cached->distances.push_back(dis);cached->planes.emplace_back();}
                 if(dis>q)return;
                 auto plane=refresh?makePlane(cp.a,cp.b,{a,bv,c,d}):cached->planes[cachedIndex];
                 if(cached&&refresh)cached->planes[cachedIndex]=plane;
+                if(restPair){
+                    const auto m=t.edgeMesh[e];
+                    if(t.meshes[m].active)restRows[restVertices+edgeBase[m]+e-t.meshes[m].edgeBegin].push_back(
+                        {{PairType::EdgeEdge,e,j,dis,0},plane});
+                    return;
+                }
                 if(policy) {
                     gap=(*policy)(PairType::EdgeEdge,e,j,dis,gap,plane);
                     if(gap<0)return;
@@ -400,8 +425,8 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         if(reuse){auto row=e/partitions;for(auto k=cached->offsets[row];k<cached->offsets[row+1];++k)
             testEdge(cached->ids[k],cached->gaps[k],cached->sewn[k]!=0,k);}
         else {DetectionCostScope costQuery(cost.query);++edgeQueries;eb.query(b,[&](uint32_t j){testEdge(j);},
-            activeOnly || (!t.meshes[t.edgeMesh[e]].active && (!animatedColliderPairs || frozenMeshes <= 1)),speedProfileEnabled()?&visits:nullptr,
-            pruneFixed&&t.meshes[t.edgeMesh[e]].active?&fixedBox:nullptr);}
+            activeOnly || !t.movingEdge(e),speedProfileEnabled()?&visits:nullptr,
+            pruneFixed&&t.movingEdge(e)?&fixedBox:nullptr);}
     }
     if(cache&&!reuse)cache->buckets[partition].edges.offsets.push_back(checkedIndex(cache->buckets[partition].edges.ids.size()));
     speedCount(SpeedCounter::FaceQueries,faceQueries);speedCount(SpeedCounter::EdgeQueries,edgeQueries);
@@ -461,6 +486,10 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         std::copy(local.contacts.begin()+contactBegin,local.contacts.end(),out.contacts.begin()+contactCursor);
     };
     if(executor)executor(0,partitions,merge);else merge(0);
+    // Rest-near self pairs use the same broad and closest-feature work.
+    // Retain their original vertex-then-edge order after ordinary candidates.
+    if(restNear)for(const auto& row:restRows)for(const auto& pair:row){
+        out.candidates.push_back(pair.first);out.datPlanes.push_back(pair.second);}
     out.datReference=x;
     // Every fixed-body vertex/face separating plane is already gathered above,
     // before OGC feature feasibility/deduplication. Its shifted DAT reserve owns
@@ -535,22 +564,22 @@ void appendRestNearSelfBounds(const Topology& t,const Soa3& x,const Bvh& faces,c
         for(unsigned k=0;k<4;++k)plane.supports[k]=dot(plane.normal,x.get(ids[k])-a);
         planes[owner].push_back({candidate,plane});};
     auto vertices=[&](uint32_t v){if(!t.meshes[t.vertexMesh[v]].active)return;Aabb box;box.add(x.get(v));
-        faces.query(box.expanded(radius),[&](uint32_t f){if(!t.meshes[t.faceMesh[f]].active)return;auto a=t.face(f);
+        faces.query(box.expanded(radius),[&](uint32_t f){if(!t.meshes[t.faceMesh[f]].active||(!t.movingVertex(v)&&!t.movingFace(f)))return;auto a=t.face(f);
             for(auto u:a)if(u==v||t.isStitched(v,u))return;
             double band=t.meshes[t.vertexMesh[v]].halfThickness+t.meshes[t.faceMesh[f]].halfThickness+.0005;
             if(t.vertexFaceContactGap(v,a,band)!=0)return;
             auto q=closestTriangle(x.get(v),x.get(a[0]),x.get(a[1]),x.get(a[2])).point;double d=length(x.get(v)-q);
             auto m=t.vertexMesh[v];auto owner=vertexBase[m]+v-t.meshes[m].vertexBegin;
             if(d<=radius)add(owner,{PairType::VertexFace,v,f,d,0},{v,a[0],a[1],a[2]},x.get(v),q);
-        },true);};
+        },!t.movingVertex(v));};
     auto edgePairs=[&](uint32_t e){if(!t.meshes[t.edgeMesh[e]].active)return;auto a=t.edgeA[e],b=t.edgeB[e];Aabb box;box.add(x.get(a));box.add(x.get(b));
-        edges.query(box.expanded(radius),[&](uint32_t f){if(f<=e||!t.meshes[t.edgeMesh[f]].active)return;auto c=t.edgeA[f],d=t.edgeB[f];
+        edges.query(box.expanded(radius),[&](uint32_t f){if(f<=e||!t.meshes[t.edgeMesh[f]].active||(!t.movingEdge(e)&&!t.movingEdge(f)))return;auto c=t.edgeA[f],d=t.edgeB[f];
             for(auto u:{a,b})for(auto v:{c,d})if(u==v||t.isStitched(u,v))return;
             double band=t.meshes[t.edgeMesh[e]].halfThickness+t.meshes[t.edgeMesh[f]].halfThickness+.0005;
             if(t.edgeContactGap(a,b,c,d,band)!=0)return;auto q=closestEdges(x.get(a),x.get(b),x.get(c),x.get(d));double distance=length(q.a-q.b);
             auto m=t.edgeMesh[e];auto owner=vertexCount+edgeBase[m]+e-t.meshes[m].edgeBegin;
             if(distance<=radius)add(owner,{PairType::EdgeEdge,e,f,distance,0},{a,b,c,d},q.a,q.b);
-        },true);};
+        },!t.movingEdge(e));};
     for(const auto& mesh:t.meshes)if(mesh.active){
         if(executor){executor(mesh.vertexBegin,mesh.vertexEnd,vertices);executor(mesh.edgeBegin,mesh.edgeEnd,edgePairs);}
         else {for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)vertices(v);for(uint32_t e=mesh.edgeBegin;e<mesh.edgeEnd;++e)edgePairs(e);}}

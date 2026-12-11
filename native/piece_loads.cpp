@@ -2,6 +2,8 @@
 #include "piece_loads.h"
 #include "SansarClothFit/Geometry.h"
 #include <set>
+#include <map>
+#include "SansarClothFit/SpeedProfile.h"
 
 namespace {
 namespace cf = SansarClothFit;
@@ -12,11 +14,24 @@ struct LayerSurface {
     cf::Bvh tree;
     uint32_t mesh;
     const std::vector<int32_t>& layers;
+    std::map<int32_t, std::vector<uint8_t>> lowerNodes;
 
     LayerSurface(const cf::Topology& t, const cf::Soa3& x, uint32_t m,
                  const std::vector<int32_t>& order) : topology(t), positions(x), mesh(m), layers(order)
     {
         tree.build(t, x, false);
+        const auto begin = t.meshes[mesh].faceBegin;
+        for (auto layer : std::set<int32_t>(layers.begin(), layers.end()))
+        {
+            auto& mask = lowerNodes[layer];
+            mask.resize(tree.nodes.size());
+            for (size_t i = tree.nodes.size(); i-->0;)
+            {
+                const auto& node = tree.nodes[i];
+                mask[i] = node.primitive == cf::invalidId ? mask[node.left] || mask[node.right] :
+                    t.faceMesh[node.primitive] == mesh && layers[node.primitive-begin] < layer;
+            }
+        }
     }
 
     // Whether a corner or edge of a lower triangle is on the cloth's open boundary.
@@ -43,17 +58,21 @@ struct LayerSurface {
 
     bool target(cf::Vec3 p, int32_t layer, double gap, double threshold, cf::Vec3& goal) const
     {
+        const auto mask = lowerNodes.find(layer);
+        if (mask == lowerNodes.end() || mask->second.empty() || !mask->second[0])
+            return false;
         double distance = .25;
         uint32_t nearest = cf::invalidId;
         cf::Vec3 foot{};
         const auto begin = topology.meshes[mesh].faceBegin;
         tree.nearest(p, distance, [&](uint32_t f) {
+            cf::speedCount(cf::SpeedCounter::LayerTriangles);
             if (topology.faceMesh[f] != mesh || layers[f - begin] >= layer)
                 return;
             const auto q = cf::closestSurfaceTriangle(topology, positions, f, p).point;
             const double d = cf::length(p - q);
             if (d < distance) { distance = d; nearest = f; foot = q; }
-        });
+        }, 7, &mask->second);
         if (nearest == cf::invalidId)
             return false;
         const auto ids = topology.face(nearest);
@@ -230,6 +249,7 @@ void arrangeLayers(cf::VbdScene& scene)
 namespace SansarClothFit {
 void VbdScene::preparePieceLoads()
 {
+    SpeedScope profile(SpeedKernel::PieceLoads);
     if (trianglePressures.empty() && triangleLayers.empty())
         return;
     pressureForces.resize(positions.size());

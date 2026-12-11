@@ -237,7 +237,7 @@ class HardwareBlenderTest(unittest.TestCase):
         positions[:, 2] += .05+positions[:, 0]*.3
         shape_object.move(self.cloth, positions)
         bpy.context.view_layer.update()
-        with patch.object(simulate, 'running', return_value=True):
+        with patch.object(simulate, 'participates', return_value=True):
             surface_parts.refresh(self.root, live=True)
         bpy.context.view_layer.update()
         after = world_vertices(obj)

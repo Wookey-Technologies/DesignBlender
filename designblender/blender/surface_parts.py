@@ -201,7 +201,7 @@ def refresh(root, garment=None, live=False, depsgraph=None):
         return
     _active.add(root.name)
     _watch()
-    if simulate.running() and not live:
+    if simulate.participates(root) and not live:
         moved(root)
         return
     if live:
@@ -280,7 +280,7 @@ def refresh(root, garment=None, live=False, depsgraph=None):
 def moved(root):
     if root is None or not any(root.get(k._HAS) for k in kinds()):
         return
-    if simulate.running():
+    if simulate.participates(root):
         for kind in kinds():
             obj = find(root, kind.MARK)
             if obj and not getattr(kind, 'LIVE', False) and not obj.hide_viewport:
@@ -314,7 +314,7 @@ def _tick():
         _dirty.clear(); _busy.clear(); _active.clear(); _cache.clear()
         return None
     for root in roots:
-        if simulate.running():
+        if simulate.participates(root):
             moved(root)
             if any(getattr(kind, 'LIVE', False) and root.get(kind._HAS) for kind in kinds()):
                 refresh(root, live=True)

@@ -2,7 +2,7 @@
 import bpy
 import numpy as np
 
-from designblender.blender import shape_object, simulate, store
+from designblender.blender import fit_map, outfit, shape_object, simulate, store
 from test_cloth_drag import move, prepare, stop
 from test_simulate import start, until
 
@@ -105,4 +105,90 @@ def test_steam_frozen_and_back_faces_are_not_brushed(ui):
         assert amount() == 0, 'Steam affected frozen cloth or its back face'
     with ui.context():
         bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
+    yield
+
+
+def layers(ui, still=False):
+    obj, mesh, positions = prepare(ui)
+    inner = bpy.context.scene.designblender.garment
+    garment = store.load(inner)
+    garment.name = 'Outer'
+    outer = store.create(bpy.context, garment)
+    shape_object.show(outer, mesh, positions+(0, 0, .03))
+    outfit.order([inner, outer])
+    outfit.choose(inner, outer, 'STILL' if still else 'SIMULATE')
+    bpy.context.scene.designblender_steam.radius = .07
+    bpy.context.scene.designblender_fit_map.mode = 'STEAM'
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Two Steam garments')
+    return inner.name, outer.name
+
+
+def test_steam_outer_cloth_with_inner_active_escape_undo_and_fit_map(ui):
+    inner, outer = layers(ui)
+    yield
+    start(ui)
+    runner = simulate._runner
+    yield from until(lambda: runner.state == 'settled', 'settling Steam layers')
+    ui.tool('steam')
+    yield
+    move(ui, (0, 0, 1))
+    yield
+    ui.send('LEFTMOUSE', 'PRESS')
+    yield
+    yield from ui.key('ESC')
+    assert simulate.running(), 'Esc during Steam stopped the outfit'
+    assert all(p.steam is None for p in store.load(bpy.data.objects[outer]).pieces)
+    member = next(m for m in simulate._operator.members if m.root == outer)
+    assert all(p.steam is None for p in member.garment.pieces), 'Esc left live Steam behind'
+    ui.send('LEFTMOUSE', 'RELEASE')
+    yield
+    yield from stroke(ui)
+    assert bpy.context.scene.designblender.garment.name == inner
+    assert amount() == 0, 'The nearer garment did not block the active one'
+    saved = bpy.data.objects[outer][store.PROPERTY]
+    assert any(p.steam for p in store.load(bpy.data.objects[outer]).pieces), 'Outer cloth was not steamed'
+    assert simulate.running() and simulate._operator._changed(bpy.context) is None
+    steps = runner.steps
+    yield from until(lambda: runner.steps > steps+80, 'showing each Steam map')
+    settings = bpy.context.scene.designblender_fit_map
+    assert member.fit_display.prepare(settings) and member.fit_display.values.max() > 0
+    assert fit_map._display.prepare(settings) and fit_map._display.values.max() == 0
+    ui.screenshot('outfit-steam-outer')
+    yield from stroke(ui, x=-.1)
+    yield from ui.key('Z', ctrl=True)
+    yield from until(lambda: not simulate.running(), 'undoing outer Steam')
+    assert bpy.data.objects[outer][store.PROPERTY] == saved, 'Undo did not restore the outer stroke'
+    assert amount() == 0
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert bpy.data.objects[outer][store.PROPERTY] != saved, 'Redo lost the outer stroke'
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
+    bpy.context.scene.designblender_fit_map.mode = 'OFF'
+    bpy.context.scene.designblender_simulation.gravity = True
+    bpy.context.scene.designblender_simulation.stop_when_settled = True
+    yield
+
+
+def test_steam_kept_outer_cloth_blocks_the_moving_inner_cloth(ui):
+    inner, outer = layers(ui, still=True)
+    saved = [bpy.data.objects[name][store.PROPERTY] for name in (inner, outer)]
+    positions = shape_object.read(shape_object.find(bpy.data.objects[outer])).positions
+    yield
+    start(ui)
+    runner = simulate._runner
+    yield from until(lambda: runner.state == 'settled', 'settling below kept cloth')
+    ui.tool('steam')
+    yield
+    yield from stroke(ui)
+    assert simulate.running() and not runner._held
+    assert saved == [bpy.data.objects[name][store.PROPERTY] for name in (inner, outer)]
+    assert not simulate._operator.steam_changed, 'Kept cloth let Steam through'
+    np.testing.assert_array_equal(shape_object.read(shape_object.find(bpy.data.objects[outer])).positions, positions)
+    yield from stop(ui)
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
+    bpy.context.scene.designblender_fit_map.mode = 'OFF'
     yield

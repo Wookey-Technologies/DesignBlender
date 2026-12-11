@@ -8,7 +8,7 @@
 #include <pthread/qos.h>
 #endif
 
-static std::unique_ptr<dbs_session> sheet(uint32_t side, uint32_t threads = 0)
+static std::unique_ptr<dbs_session> sheet(uint32_t side, uint32_t threads = 0, uint32_t frozen = 0)
 {
     auto s = std::make_unique<dbs_session>(threads);
     require(bool(s->executor) == (threads != 0), "Automatic simulation started workers before knowing the garment size.");
@@ -28,10 +28,12 @@ static std::unique_ptr<dbs_session> sheet(uint32_t side, uint32_t threads = 0)
     for (auto v : faces)
         metric.insert(metric.end(), {rest[3*v], rest[3*v+1]});
     std::vector<uint8_t> locked(side*side, 0);
+    std::fill_n(locked.begin(), frozen, 1);
     std::vector<uint32_t> fabrics(faces.size()/3, 0);
     const dbs_fabric fabric{3000,3000,25,.000006,.15,.3,.0006};
     require(dbs_set_cloth(s.get(), xyz.data(), rest.data(), locked.data(), side*side, faces.data(), metric.data(),
                           uint32_t(fabrics.size()), fabrics.data(), &fabric, 1), s->message);
+    if(frozen)require(dbs_set_outfit(s.get()),s->message);
     require(dbs_start(s.get(), -9.81, -INFINITY, .012), s->message);
     return s;
 }
@@ -158,6 +160,12 @@ int main()
             require(automatic->executor->threadCount() == clothThreads(side*side, std::thread::hardware_concurrency()),
                     "Automatic simulation did not use the garment's thread count.");
             require(dbs_step(automatic.get(), 1./120), automatic->message);
+        }
+        for(uint32_t frozen : {1000u, 2116u})
+        {
+            auto kept=sheet(46,0,frozen);
+            require(kept->executor->threadCount()==clothThreads(2116-frozen,std::thread::hardware_concurrency()),
+                    "Kept-still cloth increased the automatic thread count");
         }
         auto explicitCount = sheet(2, 3);
         require(explicitCount->executor->threadCount() == 3, "An explicit thread count was ignored.");

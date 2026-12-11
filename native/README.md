@@ -17,6 +17,7 @@ See [live Fit](FIT.md) for rest-size updates, stretch limits and reference measu
 See [layers and pressure](LAYERS.md) for outside selection, recovery and inflation measurements.
 See [hardware weight](HARDWARE_WEIGHT.md) for added mass, limits and measurements.
 See [thread measurements](THREADS.md) for automatic thread counts and Blender's core budget.
+See [outfit measurements](OUTFITS.md) for kept cloth, moving layers and worn examples.
 
 ## Fast cloth motion
 
@@ -84,6 +85,13 @@ repository, branch `codex/blender-clothing`, commit
   cooked; Fit and welds retain the original point mapping. Weighted seam welds
   conserve momentum. The existing moving-body carry and contact certificates
   stay unchanged; the subsequent solve uses full mass. See `HARDWARE_WEIGHT.md`.
+- Combined outfits opt in through C API version 16. `Topology`, `Bvh`, contact
+  gathering and surface validation omit pairs with no movable cloth. Kept
+  garments also leave the automatic worker budget unchanged. The single-garment
+  path retains its original pin, contact-area and search behavior.
+- Outfit broad searches retain a 2q band until either side travels q/2. Rest-near
+  self bounds share the contact search and keep their vertex/edge order.
+  `piece_loads.cpp` skips triangles outside the requested lower layers.
 - Left out: the importer for Sansar garment files (`V1Conversion`), which needs
   a file outside the library, `DynamicReplay.h`, and the project files.
 - `VbdScene` includes tension-only elastic in its vertex blocks and energy

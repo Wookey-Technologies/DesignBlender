@@ -67,14 +67,14 @@ def _body_normals(verts, tris):
     edge_n = np.zeros((len(uniq), 3))
     np.add.at(edge_n, inv, np.repeat(fn_u, 3, axis=0))
     el = np.linalg.norm(edge_n, axis=1)
-    edge_n = np.divide(edge_n, el[:, None], out=edge_n, where=el[:, None] > 1e-18)
+    edge_n = np.divide(edge_n, el[:, None], out=edge_n, where=el[:, None] > 1e-12)
 
     vert_n = np.zeros((nv, 3))
     for k, (u, v) in enumerate(((b - a, c - a), (a - b, c - b), (a - c, b - c))):
         ang = np.arccos(np.clip(np.sum(u * v, 1) / np.maximum(np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1), 1e-30), -1, 1))
         np.add.at(vert_n, tris[:, k], ang[:, None] * fn_u)
     vl = np.linalg.norm(vert_n, axis=1)
-    vert_n = np.divide(vert_n, vl[:, None], out=vert_n, where=vl[:, None] > 1e-18)
+    vert_n = np.divide(vert_n, vl[:, None], out=vert_n, where=vl[:, None] > 1e-12)
     return fn_u, edge_n, vert_n, inv.reshape(-1, 3), edge_b, vert_b, closed
 
 
@@ -82,7 +82,9 @@ def check_body_penetration(body_vertices, body_triangles, cloth_positions):
     """Find cloth vertices strictly inside the body and the deepest penetration.
 
     Uses exact closest-point projection with angle-weighted pseudonormals,
-    which is exact on closed orientable meshes. Points outside the body (even
+    with a winding check before reporting inside a closed body. Folded slivers
+    from remeshing cannot turn an exterior point into an inside finding.
+    Points outside the body (even
     closer than cloth thickness) are not failures. For open body meshes, face
     normals are taken as outward and points whose nearest surface point lies on
     an open boundary edge or vertex are treated as outside so cloth past open
@@ -140,7 +142,19 @@ def check_body_penetration(body_vertices, body_triangles, cloth_positions):
             normal = edge_n[eid]
         else:
             normal = fn_u[best_t]
-        if float(np.dot(p - best_q, normal)) < -1e-6:
+        negative = float(np.dot(p - best_q, normal)) < -1e-6
+        if closed and (negative or np.linalg.norm(normal) < .5):
+            # Folded remesh slivers can give a misleading nearest normal.
+            # Confirm an inside finding against the whole closed body.
+            a, b, c = ta - p, tb - p, tc - p
+            la, lb, lc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
+            angle = np.arctan2(np.einsum('ij,ij->i', a, np.cross(b, c)),
+                la*lb*lc + np.einsum('ij,ij->i', a, b)*lc
+                + np.einsum('ij,ij->i', b, c)*la + np.einsum('ij,ij->i', c, a)*lb).sum()
+            is_inside = abs(angle) > np.pi
+        else:
+            is_inside = negative
+        if is_inside:
             inside.append(vi)
             deepest = max(deepest, dist)
 
