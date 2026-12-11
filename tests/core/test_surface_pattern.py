@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from designblender.core import checks, curves, document, drape, flatten, sewing, surface_pattern as surface
+from designblender.core import checks, curves, document, drape, flatten, sewing, sizes, starters, surface_pattern as surface
 from surface_samples import grid, tube
 
 
@@ -20,6 +20,26 @@ class SurfacePatternTest(unittest.TestCase):
             self.assertFalse(chart.flat.flipped)
             self.assertFalse(flatten.outline_crosses(chart.flat.points[chart.boundary[0]]))
         return garment, shape
+
+    def test_panels_join_every_size_of_a_garment(self):
+        vertices, faces = tube()
+        result = surface.build(vertices, faces, ease=0)
+        garment = starters.draft_tube()
+        sizes.rename(garment, garment.base_size, "M")
+        sizes.from_percent(garment, {"S": 90, "M": 100, "L": 110})
+        sizes.switch(garment, "L")
+        old = [p.id for p in garment.pieces]
+        widths = {n: np.ptp([*sizes.at_size(garment, n).pieces[0].points.values()], axis=0) for n in "SML"}
+        shape = surface.add_to_garment(garment, result)
+        garment = document.loads(document.dumps(garment))
+        added = [p.id for p in garment.pieces if p.id not in old]
+        self.assertEqual(len(added), 1)
+        self.assertEqual(shape.pieces, added)
+        self.assertEqual((garment.current_size, garment.base_size), ("L", "M"))
+        for name in "SML":
+            view = sizes.at_size(garment, name)
+            self.assertEqual(view.piece(added[0]).points, garment.piece(added[0]).points)
+            np.testing.assert_allclose(np.ptp([*view.pieces[0].points.values()], axis=0), widths[name], atol=1e-9)
 
     def test_tube_is_one_rectangle_with_a_matching_closing_seam(self):
         vertices, faces = tube()

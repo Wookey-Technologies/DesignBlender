@@ -11,7 +11,7 @@ import numpy as np
 
 import designblender
 from designblender.blender import edit_tools, fabric_panels, finished_mesh, pattern_editor, shape_object, simulate, state, stitch_mesh, stitch_tools, store
-from designblender.core import document, editing, graphics, lines, stitches
+from designblender.core import document, editing, graphics, lines, sewing, stitches
 from stitch_samples import tank
 
 
@@ -98,8 +98,8 @@ class StitchTest(unittest.TestCase):
         self.assertEqual(restored.name, 'External edit')
 
     def test_seam_partial_both_sides_and_internal_line_selection(self):
-        self.g.seams.append(document.Seam(self.g.new_id('seam'), [document.Span(self.p.outline[0].id, .2, .8)],
-                                        [document.Span(self.p.outline[2].id, .8, .2)]))
+        sewing.add_seam(self.g, [document.Span(self.p.outline[0].id, .2, .8)],
+                        [document.Span(self.p.outline[2].id, .8, .2)])
         store.save(self.root, self.g)
         state.selection.add(self.g.seams[0].id)
         with self.context():

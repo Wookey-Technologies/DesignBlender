@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty
 from bpy.types import Operator, WorkSpaceTool
 
-from ..core import attachments, buttons, curves, drafting, editing, graphics, lines, picking, sewing, stitches, trims
+from ..core import attachments, buttons, curves, drafting, editing, graphics, lines, picking, sewing, sizes, stitches, trims
 from ..core.document import piece_edges
 from . import pattern_editor, state, store
 from .pattern_tool import PatternTool
@@ -290,20 +290,21 @@ class _EditTool(PatternTool):
     def preview(self, context):
         if not self.action:
             return None
-        state.set_preview(self.action.apply(context, self))
+        with sizes.preview():
+            state.set_preview(self.action.apply(context, self))
         return self.action.draw(context, self)
 
     def save(self, context):
-        garment = self.action.apply(context, self)
-        if hasattr(self.action, "finish_changes"):
-            self.action.finish_changes(garment, self)
         try:
+            garment = self.action.apply(context, self)
+            if hasattr(self.action, "finish_changes"):
+                self.action.finish_changes(garment, self)
             editing.check_edges(garment, self.action.touched)
-        except editing.EditError as error:
+            store.save(state.root(context), garment)
+        except ValueError as error:
             self.report({"WARNING"}, str(error))
             return self.cancelled(context)
         state.set_preview(None)
-        store.save(state.root(context), garment)
         return self.finish(context)
 
     def _clean_up(self, context):

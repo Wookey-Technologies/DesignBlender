@@ -11,7 +11,7 @@ import designblender
 from designblender import solver
 from designblender.blender import elastic_tools, pattern_editor, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import checks, document as d, editing, elastic, lines, meshing
+from designblender.core import checks, document as d, editing, elastic, lines, meshing, sewing, sizes
 from designblender.export import sansar
 from designblender.solver.sansar_clothfit import _search_radius
 import test_fit
@@ -342,9 +342,9 @@ class TreatmentToolsTest(unittest.TestCase):
         p = g.pieces[0]
         lid = lines.add_line(g, p.id, [(.02, .04), (.10, .04)])
         q = editing.add_rectangle(g, 'Other', (.2, 0), (.32, .08))
-        seam = d.Seam(g.new_id('seam'), [d.Span(p.outline[1].id)], [d.Span(q.outline[3].id, 1, 0)])
-        g.seams.append(seam)
+        seam = sewing.add_seam(g, [d.Span(p.outline[1].id)], [d.Span(q.outline[3].id, 1, 0)])
         store.save(self.root, g)
+        p = g.piece(p.id)
         for selected, edges in ((lid, {e.id for e in p.lines[0].edges}),
                                  (seam.id, {s.edge for s in seam.a + seam.b})):
             state.selection.clear()
@@ -358,9 +358,12 @@ class TreatmentToolsTest(unittest.TestCase):
         g = store.load(self.root)
         p = g.pieces[0]
         a, b = p.outline[:2]
-        g.elastics = [d.Elastic(g.new_id('elastic'), [d.Span(a.id, .2, .8)], 70, 3),
-                      d.Elastic(g.new_id('elastic'), [d.Span(a.id)], 80, 5),
-                      d.Elastic(g.new_id('elastic'), [d.Span(b.id)], 85, 7)]
+        @sizes.edit(shared=True)
+        def fixture(work):
+            work.elastics = [d.Elastic(work.new_id('elastic'), [d.Span(a.id, .2, .8)], 70, 3),
+                      d.Elastic(work.new_id('elastic'), [d.Span(a.id)], 80, 5),
+                      d.Elastic(work.new_id('elastic'), [d.Span(b.id)], 85, 7)]
+        fixture(g)
         store.save(self.root, g)
         state.selection.clear()
         state.selection.add(a.id)

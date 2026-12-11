@@ -213,6 +213,10 @@ class GraphicDrag:
                 graphic.width, graphic.height = map(float, sizes)
                 if not tool.ctrl:
                     graphic.position = editing._vec(anchor + turn @ (sign * sizes / 2))
+        values = {key: getattr(graphic, key) for key in ('position', 'rotation', 'width', 'height')}
+        # Restore the starting mark before the core edit records its movement.
+        graphic.__dict__.update(original.__dict__)
+        graphics.set_graphic(g, graphic.id, **values)
         return g
 
     def finish_changes(self, garment, tool):

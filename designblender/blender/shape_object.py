@@ -6,6 +6,7 @@ the attribute names are private to this module.
 """
 
 import hashlib
+import json
 import math
 
 import bpy
@@ -20,6 +21,8 @@ _MARK = "designblender_pieces"  # on the mesh: IDs in the order _PIECE uses
 _PIECE = "designblender_piece"
 _REST = "designblender_rest"
 _TOPOLOGY = "designblender_meshed_pattern"
+_PATTERN = "designblender_shape_pattern"
+_CONNECTIVITY = "designblender_shape_edges"
 
 
 def world_matrix(obj):
@@ -109,6 +112,9 @@ def apply_size(root):
         data.attributes[_REST].data.foreach_set("vector", rest.ravel().astype(np.float32))
         if data.get(_TOPOLOGY) == topology_stamp(old_mesh):
             data[_TOPOLOGY] = topology_stamp(mesh)
+        if mesh.pattern is not None:
+            data[_PATTERN] = json.dumps(mesh.pattern)
+            data[_CONNECTIVITY] = json.dumps(drape.topology(mesh))
         _replace_mesh(obj, data)
     old_world = root.matrix_world.copy()
     inverses = [child.matrix_parent_inverse.copy() for child in children]
@@ -148,6 +154,13 @@ def remember_size(obj, mesh):
     """Keep the fitted pattern coordinates without rewriting the drape."""
     obj.data.attributes[_REST].data.foreach_set("vector", mesh.rest.ravel().astype(np.float32))
     obj.data[_TOPOLOGY] = topology_stamp(mesh)
+    if getattr(mesh, 'pattern', None) is not None and hasattr(mesh, 'chains'):
+        obj.data[_PATTERN] = json.dumps(mesh.pattern)
+        obj.data[_CONNECTIVITY] = json.dumps(drape.topology(mesh))
+    else:
+        for key in (_PATTERN, _CONNECTIVITY):
+            if key in obj.data:
+                del obj.data[key]
     obj.data.update()
 
 
@@ -181,7 +194,9 @@ def _read(obj, mesh):
     return drape.Shape(
         list(obj.data[_MARK]), pieces.astype(int), rest.reshape(n, 2).astype(float),
         triangles.reshape(m, 3).astype(int),
-        local.reshape(n, 3) @ world[:3, :3].T + world[:3, 3])
+        local.reshape(n, 3) @ world[:3, :3].T + world[:3, 3],
+        json.loads(mesh[_PATTERN]) if _PATTERN in mesh else None,
+        json.loads(mesh[_CONNECTIVITY]) if _CONNECTIVITY in mesh else None)
 
 
 def piece_at_face(obj, face):
@@ -223,6 +238,12 @@ def show(root, mesh, positions):
         "value", mesh.vertex_piece.astype(np.int32))
     data[_MARK] = mesh.pieces
     data[_TOPOLOGY] = topology_stamp(mesh)
+    if getattr(mesh, 'pattern', None) is not None:
+        data[_PATTERN] = json.dumps(mesh.pattern)
+        if hasattr(mesh, 'edge_vertices'):
+            data[_CONNECTIVITY] = json.dumps(drape.topology(mesh))
+        elif mesh.topology is not None:
+            data[_CONNECTIVITY] = json.dumps(mesh.topology)
     if obj is None:
         obj = bpy.data.objects.new(data.name, data)
         for collection in root.users_collection:
@@ -295,12 +316,12 @@ def clear(root):
         bpy.data.meshes.remove(data)
 
 
-def sync(root, garment, reset=()):
+def sync(root, garment, reset=(), *, starting=None):
     """Refresh pattern geometry, preserving existing cloth and hand-edited faces."""
     reset, obj = set(reset), find(root)
     if obj is not None and obj.mode == "EDIT":
         raise placement.PlacementError("Leave Edit Mode before changing the garment in 3D")
-    mesh, positions, _ = starting_shape(root, garment, reset)
+    mesh, positions, _ = starting if starting is not None else starting_shape(root, garment, reset)
     if not mesh.pieces:
         clear(root)
         return None
@@ -341,9 +362,16 @@ def starting_shape(root, garment, reset=()):
     mesh = meshing.build(garment, cdt, ready)
     positions, missing = np.full((len(mesh.rest), 3), np.nan), list(mesh.pieces)
     if shape is not None and known:
+        # An untouched placement should grow with the new pattern.
+        for piece in garment.pieces:
+            if piece.id in known and piece.placement is not None:
+                own = shape.vertex_piece == shape.pieces.index(piece.id)
+                placed = placed_positions(root, garment, piece, shape.rest[own])
+                if np.allclose(shape.positions[own], placed, rtol=0, atol=2e-7):
+                    known.remove(piece.id)
         kept = drape.Shape(
-            [p if p not in reset else None for p in shape.pieces],
-            shape.vertex_piece, shape.rest, shape.triangles, shape.positions)
+            [p if p in known else None for p in shape.pieces],
+            shape.vertex_piece, shape.rest, shape.triangles, shape.positions, shape.pattern, shape.topology)
         positions, missing = drape.transfer(kept, mesh)
         for i, piece in enumerate(mesh.pieces):
             if piece in known:
@@ -353,6 +381,18 @@ def starting_shape(root, garment, reset=()):
     for piece in missing:
         own = mesh.vertex_piece == mesh.pieces.index(piece)
         positions[own] = placed_positions(root, garment, garment.piece(piece), mesh.rest[own])
+    if shape is not None and shape.pattern and shape.pattern != mesh.pattern and not reset:
+        from ..core import checks
+        if checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count:
+            kept_mesh = drape.reuse(shape, mesh)
+            if kept_mesh is not None:
+                kept_positions = shape.positions.copy()
+                for i, piece in enumerate(kept_mesh.pieces):
+                    if piece not in known:
+                        own = kept_mesh.vertex_piece == i
+                        kept_positions[own] = placed_positions(root, garment, garment.piece(piece), kept_mesh.rest[own])
+                if not checks.check_cloth_crossings(kept_positions, kept_mesh.triangles, kept_mesh.chains).count:
+                    mesh, positions = kept_mesh, kept_positions
     return mesh, positions, left_out
 
 

@@ -424,3 +424,7 @@ def snap_axis(piece, position, reach):
         if abs(local[0]) <= reach:
             return editing.to_table(piece, (0.0, local[1]))
     return position
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('make_symmetric', 'clear_symmetry', 'unfold'))

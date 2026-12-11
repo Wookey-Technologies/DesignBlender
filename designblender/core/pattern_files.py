@@ -37,6 +37,7 @@ class Result:
     pieces: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
     skipped: int = 0
+    garment: object = None  # our all-size files can restore the complete document
 
     def message(self):
         parts = [f"Imported {len(self.pieces)} pieces"]
@@ -409,3 +410,7 @@ def recover_allowance(piece, cutting, warnings, exact=None):
     else:
         for edge, value in zip(piece.outline, values):
             edge.seam_allowance = value
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('append_pieces',))

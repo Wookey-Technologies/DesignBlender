@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Menu, Operator, Panel, PropertyGroup, WorkSpaceTool
 
-from ..core import curves, drafting, editing, meshing, picking, placement, shaping, symmetry
+from ..core import curves, drafting, editing, meshing, picking, placement, shaping, sizes, symmetry
 from . import draw_tools, line_tools, pattern_editor, shape_object, state, store
 from .edit_tools import Command, PatternWorkSpaceTool
 from .pattern_tool import PatternTool
@@ -67,7 +67,8 @@ class _ShapeEdit(PatternTool):
         state.set_preview(None)
         try:
             garment = copy.deepcopy(self.base)
-            label = self.change(garment, context)
+            with sizes.preview():
+                label = self.change(garment, context)
             state.set_preview(garment)
             self.message = ""
             color = draw_tools.PREVIEW
