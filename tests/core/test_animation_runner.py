@@ -67,12 +67,17 @@ class AnimationRunnerTest(unittest.TestCase):
                     np.array(((0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3))))
         before = body.positions.copy()
         matrix = np.eye(4)
+        transforms = np.array([np.eye(4)])
+        cached = data.positions+(0, 0, .1)
+        expected_cache = cached.copy()
         runner = Runner(sim, data, [body], animation=True)
         try:
-            runner.submit_frame(8, [body], matrix, 1.25/60)
+            runner.submit_frame(8, [body], matrix, 1.25/60, transforms, cached)
             wait(sim.entered.is_set)
             body.positions[:] += 1
             matrix[0, 3] = 99
+            transforms[0, 0, 3] = 99
+            cached[:] = 99
             with self.assertRaises(SolverError):
                 runner.submit_frame(9, [body], matrix, 1/60)
             sim.proceed.set()
@@ -82,6 +87,8 @@ class AnimationRunnerTest(unittest.TestCase):
             self.assertEqual(report['inside'], 0)
             np.testing.assert_array_equal(sim.body, before)
             np.testing.assert_array_equal(sim.matrix, np.eye(4))
+            np.testing.assert_array_equal(data.frame_after, [np.eye(4)])
+            np.testing.assert_array_equal(data.cached_after, expected_cache)
             self.assertAlmostEqual(sum(sim.seconds), 1.25/60)
             self.assertEqual(runner.revision, 1)
             self.assertEqual(set(sim.threads), {runner._thread.ident})

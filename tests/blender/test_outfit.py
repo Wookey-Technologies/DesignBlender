@@ -414,7 +414,7 @@ class OutfitTest(unittest.TestCase):
                 self.assertTrue(animation_cache.enabled(obj))
                 np.testing.assert_allclose(animation_cache.positions(obj, 3), positions, atol=1e-6)
 
-    def test_animation_keep_still_refuses_with_and_without_full_playback_before_changes(self):
+    def test_animation_keep_still_requires_full_current_playback_before_changes(self):
         roots, _ = garments()
         shirt, jacket = roots
         obj = shape_object.find(shirt)
@@ -426,11 +426,10 @@ class OutfitTest(unittest.TestCase):
                 local = np.empty(len(obj.data.vertices)*3, np.float32)
                 obj.data.vertices.foreach_get('co', local)
                 cache.append(local.reshape(-1, 3))
-                cache.append(local.reshape(-1, 3)+(0, 0, .01))
                 animation_cache.attach(shirt, obj, cache, 1, [])
                 cache.close()
             before = animation_cache.stamp(obj), shirt[store.PROPERTY], bpy.context.scene.frame_current
-            with self.assertRaisesRegex(solver.SolverError, 'Keep Still.*Shirt.*Simulate Too or Ignore'):
+            with self.assertRaisesRegex(ValueError, 'Shirt: Choose Simulate Too or animate it first'):
                 animation.Job(bpy.context)
             self.assertEqual(before, (animation_cache.stamp(obj), shirt[store.PROPERTY], bpy.context.scene.frame_current))
 

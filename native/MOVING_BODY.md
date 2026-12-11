@@ -1,14 +1,14 @@
 # Moving bodies
 
 Animation is an additive Runner mode; ordinary draping follows its original
-code path. There is no garment document change. The native ABI is 13. The
+code path. There is no garment document change. The native ABI is 17. The
 600-step comparison against the local `main` library remains bitwise equal.
 
 Blender evaluates one mesh per frame on its main thread. `AnimationBody` keeps
 the initial face indices, cap triangulation, winding and sheet extrusion recipe.
 Separate shells remain separate, including while intersecting; animation never
-uses Boolean unions or voxel remeshing. Changed evaluated connectivity stops at
-that frame, preserving earlier samples. No bones or body axes are read.
+uses Boolean unions or voxel remeshing. Changed evaluated connectivity stops the
+run, discards its pending range and preserves the earlier recordings. No bones or body axes are read.
 
 The worker separates a best rigid transform from the evaluated surface's
 remaining deformation. It interpolates rotation on the rotation group, rather
@@ -259,3 +259,60 @@ zero. The reference native and backend sources are from `cc285c9`; they
 remained unchanged through `f682b03`. Other platforms, production character
 animations, long animation ranges and moving pressurized garments have not
 been measured. The optional fast runner is outside the reported grid.
+
+## Animated outfits (#155)
+
+Animation uses the same inside-to-outside garment choices as Simulate. Each
+Simulate Too garment contributes its own cloth, hardware weight, saved Steam,
+pins, held bands, elastic, fabrics and current size to one solve. Each receives
+its own PC2 file in its own object coordinates. A single garment still takes
+the original solver path. The origin/main (`efadba6`) tube and walking-skirt
+comparisons match all coordinate bits and float32 cache bits over 37 frames
+apiece, with one solver thread; maximum difference is 0 m.
+
+Keep Still means follow the existing animation. Before starting, Blender checks
+that its recording is current, readable and covers the full requested range.
+It submits each frame's cached cloth along with the evaluated body, and locks
+that garment's points. The cache itself is never rewritten. Native ABI 17 opts
+only these outfits into carrying against fixed cloth as well as skin. The
+cached targets enter the carry before contact searches; linear intermediate
+poses use the same samples as PC2 playback. Their travel contributes to the
+step budget. Element, endpoint and swept cloth checks guard the carried path;
+an unsafe cached motion refuses the run instead of teleporting an obstacle
+through moving cloth. Fully locked connected groups need no carry of their own.
+
+Frame samples are staged until completion or Stop. Publishing keeps copies of
+all earlier mesh and modifier records until every new cache is attached. A
+write, solve or attachment failure restores the earlier outfit. Undo, file load
+and deletion discard the pending range before any playback is replaced. Stop
+keeps only the common completed range. Existing save relocation, stale-cache,
+frame-to-drape, surface-part and evaluated Fit Map handlers apply separately
+to every garment.
+
+`test_animation_outfit.py` checks staged publication, disk/worker/attachment
+failures, missing/stale/short/damaged recordings, deletion and independent
+Clear/drape behavior. `test_animated_worn_outfit.py` checks every stored frame
+of sewn tops on a walking body with arms and a band over a walking four-legged
+blanket with both garments moving. Both cached lower garments are also tried:
+these worn cases are refused at frame 2 by the crossing check. The tests require
+both previous recordings to remain unchanged. Simple tube garments do follow
+their cached lower garment successfully; general worn cached obstacles remain
+unfinished. The surface carry can put an upper triangle through a prescribed
+lower triangle; smaller pose subdivisions and rigid fallback do not resolve it.
+A contact correction with a safe path is needed before accepting those cases.
+`render_animated_outfit.py` reproduces three views of each mode under `build/`.
+
+The two successful walking runs each store 13 frames at 12 fps over one second.
+All 26 frames have zero body penetrations, conservative cloth crossing warnings,
+independent transverse crossings and reversed touching points. The tops have
+1,096 shirt points and 903 jacket points at 25 mm; the blanket and band have
+945 and 211 points at 40 mm. Mean completed-frame times are 10.242 s for the
+tops and 0.613 s for the blanket and band. These include evaluated-body reads,
+worker diagnostics and the main-thread handoff, but exclude initial draping,
+publication, rendering and the independent final checks. The machine was shared
+with a trousers profile, so these are not quiet performance comparisons.
+
+Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-simulate-*.png`
+and inspected. The blue cropped jacket is visibly outside the gold shirt at
+the neckline and hem; the red band lies over the teal blanket while the legs
+move. No images from a refused cached-cloth run are presented as new results.

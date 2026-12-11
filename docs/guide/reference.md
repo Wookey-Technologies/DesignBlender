@@ -427,10 +427,18 @@ relative sizes while fitting. Each saves the reached change into its own
 pattern and sizes on Stop. **Keep Still** garments never resize.
 
 **Simulate Animation** writes a separate playback cache for each **Simulate
-Too** garment, in that garment's own coordinates. **Keep Still** is refused
-for animation, including garments with playback: moving garment obstacles
-are not supported. Choose **Simulate Too** or
-**Ignore** before starting.
+Too** garment, in that garment's own coordinates. For animation, **Keep Still**
+follows that garment's existing playback as a moving obstacle. Animate a shirt
+once, then keep it while trying different jackets. Its recording must be current
+and cover the whole requested range; otherwise choose **Simulate Too** or animate
+it first. If its motion cannot pass safely through the outfit, the run stops and
+asks you to choose **Simulate Too**.
+
+Stop keeps the same completed frames for every moving garment. A failed run,
+changed garment, Undo or file load leaves previous recordings untouched. New
+recordings replace the outfit's playback together when the run finishes or you
+press Stop. Each garment can then play, clear its animation, change size or use
+a frame as its own drape without changing the others.
 
 ## Moving bodies
 
@@ -472,8 +480,9 @@ click **Use Frame as Drape**. One Undo restores playback and the previous drape.
 The chosen shape is ready for simulation, finishing or export. To continue an
 animation there, set Start Frame to that frame and simulate a new range.
 The pattern, graphics, trims and hardware remain with the chosen drape.
-Simulate Animation uses the current size and animates only the chosen garment;
-other garments keep their own drapes or playback.
+Simulate Animation uses each participating garment's current size. **Simulate
+Too** garments move together; **Keep Still** follows its existing animation;
+**Ignore** keeps its own drape or playback.
 **Finished Mesh shows the drape**, not animated playback. Choose a drape frame
 before creating a finished mesh for another pose; its body-clearance copy
 belongs to that pose only.

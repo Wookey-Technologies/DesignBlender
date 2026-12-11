@@ -10,7 +10,7 @@ namespace SansarClothFit {
 static void limitCloth(const VbdScene& scene, Soa3& next)
 {
     Bvh tree;
-    tree.build(scene.topology, scene.positions, false, 1);
+    tree.build(scene.topology, scene.positions, false, scene.animatedCloth ? 5 : 1);
     Soa3 displacement;
     displacement.resize(scene.positions.size());
     for (auto v : scene.topology.colors.ids)
@@ -53,7 +53,7 @@ static bool validCarryPath(const VbdScene& scene, const Soa3& from, const Soa3& 
     for (auto v : scene.topology.colors.ids)
         displacement.set(v, to.get(v) - from.get(v));
     Bvh tree;
-    tree.build(scene.topology, from, false, 1);
+    tree.build(scene.topology, from, false, scene.animatedCloth ? 5 : 1);
     std::vector<double> fractions(from.size(), 1);
     DesignBlender::limitFastCloth(scene.topology, from, displacement, fractions, 0,
         from, tree, from, scene.parallelFor, 0, checkedIndex(scene.topology.colors.ids.size()));
@@ -71,7 +71,8 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
     const auto before = positions;
     animationDisplacement.resize(positions.size());
     Bvh tree;
-    tree.build(topology, positions, false, 2);
+    const uint8_t carriedKinds = animatedCloth ? 6 : 2;
+    tree.build(topology, positions, false, carriedKinds);
     std::vector<uint32_t> parent(positions.size());
     std::iota(parent.begin(), parent.end(), 0);
     auto root = [&](uint32_t v) {
@@ -89,19 +90,21 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
             join(v, topology.seamNeighbors.ids[j]);
     for (const auto& pair : coupledPinGroups)
         join(pair.first, pair.second);
+    auto prescribed = [&](uint32_t v) {
+        return !topology.meshes[topology.vertexMesh[v]].active ||
+            (animatedCloth && pinFrames[v] == PinFrame::WorldLocked);
+    };
     bool bodyMoved = false;
-    for (const auto& mesh : topology.meshes)
-        if (!mesh.active)
-            for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
-                bodyMoved |= !(before.get(v) == next.get(v));
+    for (uint32_t v = 0; v < positions.size(); ++v)
+        if (prescribed(v))
+            bodyMoved |= !(before.get(v) == next.get(v));
     std::vector<Vec3> bodyBefore, bodyAfter;
     std::vector<double> bodyWeights;
-    for (const auto& mesh : topology.meshes)
-        if (!mesh.active)
-            for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
-            {
-                bodyBefore.push_back(before.get(v)); bodyAfter.push_back(next.get(v)); bodyWeights.push_back(1);
-            }
+    for (uint32_t v = 0; v < positions.size(); ++v)
+        if (prescribed(v))
+        {
+            bodyBefore.push_back(before.get(v)); bodyAfter.push_back(next.get(v)); bodyWeights.push_back(1);
+        }
     const auto common = DesignBlender::movingFrame(bodyBefore, bodyAfter, bodyWeights);
     bool rigidMotion = true;
     for (size_t i = 0; i < bodyBefore.size(); ++i)
@@ -112,13 +115,16 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
             groups[root(v)].push_back(v);
 
     auto moved = before;
-    for (const auto& mesh : topology.meshes)
-        if (!mesh.active)
-            for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
-                moved.set(v, next.get(v));
+    for (uint32_t v = 0; v < positions.size(); ++v)
+        if (prescribed(v))
+            moved.set(v, next.get(v));
     for (const auto& group : groups)
     {
         if (group.empty() || tree.nodes.empty())
+            continue;
+        if (animatedCloth && std::all_of(group.begin(), group.end(), [&](uint32_t v) {
+                return pinFrames[v] == PinFrame::WorldLocked;
+            }))
             continue;
         if (rigidMotion)
         {
@@ -131,7 +137,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
                     const auto ids = topology.face(f);
                     const auto q = closestTriangle(p, before.get(ids[0]), before.get(ids[1]), before.get(ids[2]));
                     distance = std::min(distance, length(p - q.point));
-                }, 2);
+                }, carriedKinds);
                 if (distance < .25) { nearby = true; break; }
             }
             if (nearby)
@@ -157,7 +163,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
                 const auto q = closestTriangle(p, before.get(ids[0]), before.get(ids[1]), before.get(ids[2]));
                 const double d = length(p - q.point);
                 if (d < distance) { distance = d; face = f; foot = q; }
-            }, 2);
+            }, carriedKinds);
             if (face == invalidId)
                 continue;
             nearby |= distance < .25;
@@ -201,10 +207,9 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
             {
                 const auto target = next;
                 auto middle = before;
-                for (const auto& mesh : topology.meshes)
-                    if (!mesh.active)
-                        for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
-                            middle.set(v, (before.get(v) + target.get(v)) * .5);
+                for (uint32_t v = 0; v < positions.size(); ++v)
+                    if (prescribed(v))
+                        middle.set(v, (before.get(v) + target.get(v)) * .5);
                 positions = before;
                 acceptAnimationPose(middle, subdivision + 1);
                 const auto firstCarry = animationDisplacement;
@@ -254,6 +259,9 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         for (auto v : topology.colors.ids)
             if (pinFrames[v] != PinFrame::WorldLocked)
                 moved.set(v, common.point(before.get(v)));
+    if (animatedCloth && (!validateSeed(topology, moved, reason, 1, parallelFor) ||
+                          !validCarryPath(*this, before, moved)))
+        throw std::runtime_error("The cached garment cannot move safely through this outfit. Choose Simulate Too.");
     positions = std::move(moved);
     for (auto v : topology.colors.ids)
         animationDisplacement.set(v, positions.get(v) - before.get(v));

@@ -9,7 +9,7 @@ from bpy.types import Operator, PropertyGroup
 from . import shape_object, state, store
 
 MODES = (('IGNORE', 'Ignore', 'Leave this garment out of the run'),
-         ('STILL', 'Keep Still', 'Rest on its current drape without changing it'),
+         ('STILL', 'Keep Still', 'Keep its drape, or follow its saved animation'),
          ('SIMULATE', 'Simulate Too', 'Drape both garments in the same run'))
 
 

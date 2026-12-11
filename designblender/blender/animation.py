@@ -13,7 +13,7 @@ from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
 from ..solver import outfit as cloth_scene
-from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store
+from . import animation_cache, body, drape_record, drape_run, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store
 
 _job = None
 _message = ''
@@ -31,9 +31,11 @@ def stop():
 def accept(root, before, after):
     """Let a running job carry on after a save that changed only colors."""
     if _job is not None:
-        for member in _job.members:
+        for member in _job.participants:
             if member.root == root and store.same_cloth(member.document, before):
                 member.document = after
+                if member.still:
+                    member.saved_cache = member.obj[animation_cache.PROPERTY]
                 return member
     return None
 
@@ -58,16 +60,26 @@ class Job:
         self.scene_name = scene.name
         choices = outfit.choices(scene, self.root)
         rows = [(root, mode) for root, mode in choices if mode != 'IGNORE']
-        kept = [root.name for root, mode in rows if mode == 'STILL']
-        if kept:
-            raise solver.SolverError('Keep Still is not available for animation: ' + ', '.join(kept)
-                + '. Moving garment obstacles are not supported. Choose Simulate Too or Ignore.')
+        for root, mode in rows:
+            if mode == 'STILL':
+                animation_cache.require_range(root, self.start, self.end)
         scene.frame_set(self.start)
         self.reader = body.AnimationBody(context, self.target) if self.target else None
         bodies = [self.reader.initial] if self.reader else []
-        self.members, entries, self.warnings = [], [], []
+        self.members, self.participants, entries, self.warnings = [], [], [], []
+        self.failed = False
         for root, mode in rows:
             member = self if root == self.root else SimpleNamespace(root=root)
+            member.still = mode == 'STILL'
+            self.participants.append(member)
+            if member.still:
+                obstacle = drape_run.obstacle(root)
+                member.obj = shape_object.find(root)
+                member.saved_cache = member.obj[animation_cache.PROPERTY]
+                obstacle.data.positions = animation_cache.positions(member.obj, self.start)
+                member.data = obstacle.data
+                entries.append((root.name, member.data, True))
+                continue
             shape_object.apply_size(root)
             garment = store.load(root)
             mesh, positions, left_out = shape_object.starting_shape(root, garment)
@@ -88,11 +100,12 @@ class Job:
             entries.append((root.name, data, False))
         data, ranges = cloth_scene.combine(entries)
         outfit.remember(self.root, choices)
-        for member, region in zip(self.members, ranges):
+        for member, region in zip(self.participants, ranges):
             member.region = region
-            member.cache = animation_cache.writer(len(member.positions))
-            member.obj = shape_object.show(member.root, member.mesh_data, member.positions)
-            animation_cache.clear(member.obj)
+            if not member.still:
+                member.obj = shape_object.find(member.root)
+                if member.obj is None:
+                    member.obj = shape_object.show(member.root, member.mesh_data, member.positions)
             member.document = member.root[store.PROPERTY]
             member.shape = animation_cache.stamp(member.obj)
             member.mesh = member.obj.data.session_uid
@@ -100,8 +113,13 @@ class Job:
             member.inverse = np.linalg.inv(member.matrix)
             member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
             member.reports = []
-            finished_mesh.simulated(member.root)
-        if len(self.members) > 1:
+        for member in self.members:
+            member.cache = animation_cache.writer(len(member.positions))
+        self.combined = data
+        data.cached_regions = [m.region for m in self.participants if m.still]
+        if data.cached_regions:
+            data.cached_before = data.cached_after = data.positions.copy()
+        if len(self.participants) > 1:
             data.frame_groups = ranges
             data.frame_fraction = 0.
             data.frame_before = data.frame_after = np.array([np.eye(4) for _ in ranges])
@@ -114,7 +132,8 @@ class Job:
                              -9.81 if settings.gravity else 0, 0 if settings.floor else None,
                              animation=True)
         self.runner.submit_frame(self.start, bodies, np.eye(4), 0,
-                                 None if len(self.members) == 1 else data.frame_after)
+                                 None if len(self.participants) == 1 else data.frame_after,
+                                 data.cached_after if data.cached_regions else None)
 
     def changed(self, context):
         try:
@@ -130,7 +149,9 @@ class Job:
                     or not store.same_cloth(member.document, member.root[store.PROPERTY])
                     or shape_object.find(member.root) != member.obj
                     or member.obj.data.session_uid != member.mesh or member.obj.mode != 'OBJECT'
-                    or animation_cache.stamp(member.obj) != member.shape for member in self.members))
+                    or animation_cache.stamp(member.obj) != member.shape
+                    or (member.still and member.obj.get(animation_cache.PROPERTY) != member.saved_cache)
+                    for member in self.participants))
 
     def keep(self):
         result = self.runner.take_frame()
@@ -143,15 +164,24 @@ class Job:
             own = positions[member.region]
             member.cache.append(own @ inverse[:3, :3].T + inverse[:3, 3])
             member.reports.append(dict(frame=frame, **report))
-            animation_cache.attach(member.root, member.obj, member.cache, self.start, member.reports)
         self.completed = frame
 
     def tick(self, context):
+        try:
+            return self._tick(context)
+        except (solver.SolverError, body.BodyError, OSError, ValueError):
+            self.failed = True
+            raise
+
+    def _tick(self, context):
         if self.changed(context):
+            self.failed = True
             return 'Stopped because the garment or body changed'
         self.keep()
         if self.runner.state == 'failed':
-            return 'Stopped: ' + self.runner.error
+            names = ' and '.join(m.root.name for m in self.participants)
+            error = self.runner.error
+            return 'Stopped: ' + (error if error.startswith(names+':') else f'{names}: {error}')
         if self.runner.state == 'stopped':
             return 'Stopped'
         if self.runner._stopping.is_set():
@@ -163,12 +193,15 @@ class Job:
             self.scene.frame_set(self.pending)
             bodies = [self.reader.read(context, self.target)] if self.reader else []
             matrices = []
-            for member in self.members:
+            cached = self.combined.positions.copy() if self.combined.cached_regions else None
+            for member in self.participants:
+                if member.still:
+                    cached[member.region] = animation_cache.positions(member.obj, self.pending)
                 matrices.append(np.asarray(shape_object.world_matrix(member.root)) @ member.inverse)
                 member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
             matrix = np.asarray(shape_object.world_matrix(self.root)) @ self.inverse
             self.runner.submit_frame(self.pending, bodies, matrix, self.seconds,
-                                     matrices if len(self.members) > 1 else None)
+                                     matrices if len(self.participants) > 1 else None, cached)
         return None
 
     def close(self, message, keep=True):
@@ -176,14 +209,24 @@ class Job:
             self.manager.event_timer_remove(self.timer)
             self.timer = None
         self.runner.stop()
-        if keep:
-            self.keep()
-        for member in self.members:
-            member.cache.close()
+        keep = keep and not self.failed and self.runner.state != 'failed'
+        try:
+            if keep:
+                self.keep()
+        finally:
+            for member in self.members:
+                member.cache.close()
+        if keep and self.completed >= self.start:
+            animation_cache.publish(self.members, self.start)
+            for member in self.members:
+                finished_mesh.simulated(member.root)
         scene = bpy.data.scenes.get(self.scene_name)
-        if self.completed >= self.start and scene is not None:
+        if keep and self.completed >= self.start and scene is not None:
             scene.frame_set(self.completed)
             message += f'. Kept frames {self.start}–{self.completed}'
+            from . import surface_parts
+            for member in self.members:
+                surface_parts.refresh(member.root)
         inside = [str(r['frame']) for r in self.reports if r['inside']]
         crossings = [str(r['frame']) for r in self.reports if r['crossings']]
         if inside:
@@ -243,9 +286,14 @@ class DESIGNBLENDER_OT_simulate_animation(Operator):
 
     def finish(self, context, message):
         global _job, _message
-        _message = self.job.close(message, keep=not self.job.changed(context))
-        _job = None
-        self.report({'WARNING'} if any(r['inside'] or r['crossings'] for r in self.job.reports) else {'INFO'}, _message)
+        try:
+            _message = self.job.close(message, keep=not self.job.changed(context))
+        except (solver.SolverError, OSError, ValueError) as error:
+            _message = 'Stopped: ' + str(error)
+        finally:
+            _job = None
+        warning = _message.startswith('Stopped:') or any(r['inside'] or r['crossings'] for r in self.job.reports)
+        self.report({'WARNING'} if warning else {'INFO'}, _message)
         state.redraw(context)
 
     def cancel(self, context):

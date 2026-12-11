@@ -77,6 +77,50 @@ def attach(root, obj, cache, start, diagnostics):
                                    diagnostics=diagnostics))
 
 
+def require_range(root, start, end):
+    obj = shape_object.find(root)
+    saved = record(obj)
+    if (not enabled(obj) or not store.same_cloth(saved['document'], root[store.PROPERTY])
+            or stamp(obj) != saved['shape'] or saved['start'] > start or saved['end'] < end):
+        raise ValueError(f'{root.name}: Choose Simulate Too or animate it first for frames {start}–{end}.')
+    try:
+        for frame in (start, end):
+            points = positions(obj, frame)
+            if points.shape != (len(obj.data.vertices), 3) or not np.isfinite(points).all():
+                raise ValueError('Invalid cached cloth')
+    except (OSError, ValueError) as error:
+        raise ValueError(f'{root.name}: Choose Simulate Too or animate it first for frames {start}–{end}.') from error
+
+
+def publish(members, start):
+    """Publish the whole range together; an error restores every old playback."""
+    previous = []
+    for member in members:
+        obj = member.obj
+        modifier = obj.modifiers.get(MODIFIER)
+        playback = None if modifier is None else {key: getattr(modifier, key) for key in (
+            'cache_format', 'filepath', 'frame_start', 'frame_scale', 'interpolation', 'show_viewport', 'show_render')}
+        previous.append((obj, obj.data.copy(), obj.get(PROPERTY), playback))
+    try:
+        for member in members:
+            shape_object.show(member.root, member.mesh_data, member.positions)
+            attach(member.root, member.obj, member.cache, start, member.reports)
+    except Exception:
+        for obj, mesh, saved, playback in previous:
+            obj.data = mesh
+            clear(obj)
+            if saved is not None:
+                obj[PROPERTY] = saved
+            if playback is not None:
+                modifier = obj.modifiers.new(MODIFIER, 'MESH_CACHE')
+                for key, value in playback.items():
+                    setattr(modifier, key, value)
+        raise
+    else:
+        for _, mesh, _, _ in previous:
+            bpy.data.meshes.remove(mesh)
+
+
 def invalidate(root):
     if root is None:
         return

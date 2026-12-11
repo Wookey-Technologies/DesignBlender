@@ -56,12 +56,12 @@ struct LayerSurface {
         return false;
     }
 
-    bool target(cf::Vec3 p, int32_t layer, double gap, double threshold, cf::Vec3& goal) const
+    bool target(cf::Vec3 p, int32_t layer, double gap, double threshold, cf::Vec3& goal, bool worn = false, double reach = .25) const
     {
         const auto mask = lowerNodes.find(layer);
         if (mask == lowerNodes.end() || mask->second.empty() || !mask->second[0])
             return false;
-        double distance = .25;
+        double distance = reach;
         uint32_t nearest = cf::invalidId;
         cf::Vec3 foot{};
         const auto begin = topology.meshes[mesh].faceBegin;
@@ -98,13 +98,14 @@ struct LayerSurface {
         double bodyDistance = .25;
         cf::Vec3 bodyFoot{};
         bool nearBody = false;
-        tree.nearest(foot, bodyDistance, [&](uint32_t f) {
-            if (!topology.meshes[topology.faceMesh[f]].solid)
-                return;
-            const auto q = cf::closestSurfaceTriangle(topology, positions, f, foot).point;
-            const double d = cf::length(foot - q);
-            if (d < bodyDistance) { bodyDistance = d; bodyFoot = q; nearBody = true; }
-        }, 2);
+        if (!worn)
+            tree.nearest(foot, bodyDistance, [&](uint32_t f) {
+                if (!topology.meshes[topology.faceMesh[f]].solid)
+                    return;
+                const auto q = cf::closestSurfaceTriangle(topology, positions, f, foot).point;
+                const double d = cf::length(foot - q);
+                if (d < bodyDistance) { bodyDistance = d; bodyFoot = q; nearBody = true; }
+            }, 2);
         if (nearBody && cf::dot(normal, foot-bodyFoot) < 0)
             normal = -normal;
         const double side = cf::dot(p-foot, normal);
@@ -151,6 +152,31 @@ void arrangeLayers(cf::VbdScene& scene)
     const auto range = topology.meshes[mesh];
     const auto order = vertexLayers(topology, mesh, layers);
     const double gap = 2 * range.halfThickness + .0015;
+    if (scene.animatedBody && topology.outfit)
+    {
+        LayerSurface surface(topology, positions, mesh, layers);
+        bool ordered = true;
+        auto check = [&](cf::Vec3 point, int32_t layer) {
+            cf::Vec3 goal;
+            ordered &= !surface.target(point, layer, gap, 0, goal, true, scene.queryRadius);
+        };
+        for (uint32_t f = range.faceBegin; f < range.faceEnd && ordered; ++f)
+        {
+            const auto ids = topology.face(f);
+            const auto layer = layers[f-range.faceBegin];
+            cf::Vec3 center{};
+            for (unsigned k = 0; k < 3; ++k)
+            {
+                check(positions.get(ids[k]), layer);
+                check((positions.get(ids[k]) + positions.get(ids[(k+1)%3])) * .5, layer);
+                center += positions.get(ids[k]) / 3;
+            }
+            check(center, layer);
+        }
+        // A worn outfit needs no new gap opening at its sewn shoulders.
+        if (ordered)
+            return;
+    }
     // Repair the private starting shape in layer order. Only its certified
     // endpoint is handed to ordinary body and cloth admission.
     for (auto layer : std::set<int32_t>(layers.begin(), layers.end()))

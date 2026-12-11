@@ -103,3 +103,43 @@ failed jobs in 487.8 seconds, including both 600-step bitwise reference checks.
 `scripts/test_ui.sh` passed all 242 tests (`UI TESTS PASSED`). Native build and
 the separate frozen-panel 120-frame bitwise comparison also passed.
 Other platforms and finer spacings were not benchmarked.
+
+## Moving outfits (#155)
+
+Simulate Animation uses the same garment list and inside-to-outside order.
+Simulate Too garments share the solve and keep independent recordings. Keep
+Still follows an existing current recording for the whole chosen frame range,
+so an animated shirt can support several jacket trials. Missing or out-of-date
+recordings name the garment and ask for Simulate Too or an animation first.
+
+Cached cloth is prescribed before the native carry, with contact searches
+against both skin and fixed cloth. Its frame-to-frame travel adds steps.
+The ordinary static outfit path is unchanged. An unsafe cached cloth path
+stops with a plain refusal; no obstacle is silently jumped through the outfit.
+All new recordings are published together after completion or Stop. Failures
+retain every previous cache, including a failure while attaching the second
+recording. Each recording can be cleared or used as a drape independently.
+
+The walking regressions use the sewn, visibly worn examples above, after
+reading their saved garment documents. Every stored frame is checked for body
+penetration, cloth crossings and contact order, including an independent
+edge/triangle crossing check. The tested sewn tops use 25 mm cloth, and the four-legged example uses 40 mm.
+Both move together cleanly. Reusing either lower recording refuses at frame 2:
+the surface carry would cross a lower triangle. Both earlier recordings remain
+unchanged. Cached tube garments pass, but these worn cached obstacles need a
+solver follow-up; they are not presented as successful jacket or band trials.
+
+The two successful walking runs each store 13 frames at 12 fps over one second.
+All 26 frames have zero body penetrations, conservative cloth crossing warnings,
+independent transverse crossings and reversed touching points. The tops have
+1,096 shirt points and 903 jacket points at 25 mm; the blanket and band have
+945 and 211 points at 40 mm. Mean completed-frame times are 10.242 s for the
+tops and 0.613 s for the blanket and band. These include evaluated-body reads,
+worker diagnostics and the main-thread handoff, but exclude initial draping,
+publication, rendering and the independent final checks. The machine was shared
+with a trousers profile, so these are not quiet performance comparisons.
+
+Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-simulate-*.png`
+and inspected. The blue cropped jacket is visibly outside the gold shirt at
+the neckline and hem; the red band lies over the teal blanket while the legs
+move. No images from a refused cached-cloth run are presented as new results.

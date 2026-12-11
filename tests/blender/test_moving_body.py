@@ -461,7 +461,7 @@ class AnimationBodyTest(unittest.TestCase):
         self.assertGreater(after.positions[:, 1].mean(), .3)
         self.assertGreater(np.ptp(after.positions[:, 2]), np.ptp(reader.initial.positions[:, 2])+.4)
 
-    def test_topology_change_during_a_range_keeps_the_earlier_frames(self):
+    def test_topology_change_during_a_range_does_not_publish_a_failed_run(self):
         bpy.ops.mesh.primitive_cube_add(size=.1, location=(4, 0, 0))
         target = bpy.context.object
         bpy.context.scene.designblender.body = target
@@ -482,7 +482,7 @@ class AnimationBodyTest(unittest.TestCase):
             time.sleep(.002)
         message = job.close(error or 'Timed out')
         self.assertIn('topology at frame 6', message)
-        self.assertEqual(animation_cache.record(job.obj)['end'], 5)
+        self.assertIsNone(animation_cache.record(job.obj))
 
     def test_animation_cache_matches_playback_and_can_become_a_drape(self):
         garment, mesh, data, collider = skirt(distance=.06, height=.18, flare=0)

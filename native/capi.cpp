@@ -146,7 +146,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 16; }
+DBS_API uint32_t dbs_version() { return 17; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -240,6 +240,15 @@ DBS_API int dbs_set_outfit(dbs_session* s)
         require(!s->started && !s->cloth.positions.empty(), "Set the garments before starting the outfit.");
         s->scene.topology.outfit = true;
         s->cloth.locked = s->locked;
+    });
+}
+
+// Cached garments prescribe their locked cloth before the body carry.
+DBS_API int dbs_set_animation_obstacles(dbs_session* s)
+{
+    return guarded(s, [&] {
+        require(!s->started && s->scene.topology.outfit, "Set the outfit before its cached garments.");
+        s->scene.animatedCloth = true;
     });
 }
 
@@ -565,6 +574,14 @@ DBS_API int dbs_animation_pose(dbs_session* s, const double* xyz, uint32_t count
                     ++i;
                 }
         require(i == count, "The body changed its number of points.");
+        if (s->scene.animatedCloth)
+            for (uint32_t v = 0; v < s->locked.size(); ++v)
+                if (s->locked[v])
+                {
+                    const cf::Vec3 p{frozen[3*v], frozen[3*v+1], frozen[3*v+2]};
+                    require(cf::finite(p), "The cached garment has invalid coordinates.");
+                    next.set(s->scene.particle(s->clothMesh, v), p);
+                }
         s->scene.acceptAnimationPose(next);
         for (uint32_t v = 0; v < s->locked.size(); ++v)
             if (s->locked[v])

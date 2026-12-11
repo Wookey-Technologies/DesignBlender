@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: Apache-2.0
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import bpy
+import numpy as np
+
+import designblender
+from designblender import solver
+from designblender.blender import animation, animation_cache, outfit, shape_object, store
+from outfit_samples import garments
+
+
+def complete(job, frame=None):
+    deadline = time.monotonic()+40
+    while time.monotonic() < deadline:
+        message = job.tick(bpy.context)
+        if message:
+            return message
+        if frame is not None and job.completed >= frame:
+            job.runner.stop()
+            return 'Stopped'
+        time.sleep(.002)
+    raise AssertionError('Animation timed out')
+
+
+class AnimationOutfitTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+        self.roots, _ = garments()
+        self.scene = bpy.context.scene
+        settings = self.scene.designblender_simulation
+        settings.start_frame, settings.end_frame, settings.gravity = 1, 4, False
+        outfit.choose(self.roots[1], self.roots[0], 'SIMULATE')
+
+    def job(self):
+        job = animation.Job(bpy.context)
+        self.addCleanup(lambda: job.close('Cleanup', keep=False) if job.runner.alive() else None)
+        return job
+
+    def record(self):
+        job = self.job()
+        message = complete(job)
+        self.assertEqual(message, 'Animation complete')
+        job.close(message)
+        return [shape_object.find(root)[animation_cache.PROPERTY] for root in self.roots]
+
+    def assert_records(self, expected):
+        self.assertEqual([shape_object.find(root).get(animation_cache.PROPERTY) for root in self.roots], expected)
+        for root in self.roots:
+            obj = shape_object.find(root)
+            self.assertTrue(obj.modifiers[animation_cache.MODIFIER].show_viewport)
+
+    def test_completed_samples_are_staged_until_every_garment_finishes(self):
+        previous = self.record()
+        job = self.job()
+        complete(job, 2)
+        self.assert_records(previous)
+        message = job.close('Stopped')
+        self.assertIn('Kept frames 1–2', message)
+        self.assertEqual([animation_cache.record(shape_object.find(r))['end'] for r in self.roots], [2, 2])
+
+    def test_worker_failure_leaves_both_previous_caches_and_files_untouched(self):
+        previous = self.record()
+        files = {animation_cache.record(shape_object.find(r))['path']: None for r in self.roots}
+        files = {path: Path(path).read_bytes() for path in files}
+        job = self.job()
+        complete(job, 2)
+        job.runner.state, job.runner.error = 'failed', 'Failed test frame'
+        job.close('Stopped: Failed test frame')
+        self.assert_records(previous)
+        for path, contents in files.items():
+            self.assertEqual(Path(path).read_bytes(), contents)
+
+    def test_undo_and_file_load_handler_discard_the_pending_outfit(self):
+        previous = self.record()
+        job = self.job()
+        complete(job, 2)
+        with patch.object(animation, '_job', job):
+            animation.before_replacing()
+            self.assertFalse(animation.running())
+        self.assertFalse(job.runner.alive())
+        self.assert_records(previous)
+
+    def test_second_cache_write_failure_leaves_both_previous_caches(self):
+        previous = self.record()
+        job = self.job()
+        with patch.object(job.members[1].cache, 'append', side_effect=OSError('Disk full')):
+            with self.assertRaisesRegex(OSError, 'Disk full'):
+                complete(job)
+        job.close('Disk full')
+        self.assert_records(previous)
+
+    def test_second_publish_failure_restores_both_previous_meshes_and_modifiers(self):
+        previous = self.record()
+        shapes = [shape_object.read(shape_object.find(r)).positions for r in self.roots]
+        job = self.job()
+        complete(job)
+        attach = animation_cache.attach
+        def fail_second(root, *args):
+            if root == job.members[1].root:
+                raise OSError('Cannot attach second cache')
+            attach(root, *args)
+        with patch.object(animation_cache, 'attach', fail_second):
+            with self.assertRaisesRegex(OSError, 'second cache'):
+                job.close('Animation complete')
+        self.assert_records(previous)
+        for root, points in zip(self.roots, shapes):
+            np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, points)
+
+    def deleted(self, index):
+        previous = self.record()
+        job = self.job()
+        complete(job, 2)
+        remaining = shape_object.find(self.roots[1-index])
+        bpy.data.objects.remove(shape_object.find(self.roots[index]), do_unlink=True)
+        self.assertIn('changed', job.tick(bpy.context))
+        job.close('Stopped')
+        self.assertEqual(remaining[animation_cache.PROPERTY], previous[1-index])
+
+    def test_deleting_the_inner_garment_discards_the_whole_staged_range(self):
+        self.deleted(0)
+
+    def test_deleting_the_active_garment_discards_the_whole_staged_range(self):
+        self.deleted(1)
+
+    def test_keep_still_uses_every_cached_frame_without_replacing_the_shirt(self):
+        target = self.scene.designblender.body
+        target.keyframe_insert('location', frame=1)
+        target.location.x += .012
+        target.keyframe_insert('location', frame=4)
+        self.scene.frame_set(1)
+        previous = self.record()
+        obj = shape_object.find(self.roots[0])
+        expected = [animation_cache.positions(obj, frame) for frame in range(1, 5)]
+        outfit.choose(self.roots[1], self.roots[0], 'STILL')
+        job = self.job()
+        self.assertEqual(len(job.members), 1)
+        self.assertEqual(len(job.participants), 2)
+        self.assertEqual(complete(job), 'Animation complete')
+        points = job.runner.take_frame()
+        self.assertIsNone(points)
+        job.close('Animation complete')
+        self.assertEqual(obj[animation_cache.PROPERTY], previous[0])
+        for frame, positions in enumerate(expected, 1):
+            self.scene.frame_set(frame)
+            np.testing.assert_array_equal(animation_cache.positions(obj, frame), positions)
+        self.assertGreater(np.linalg.norm(expected[-1]-expected[0], axis=1).max(), .005)
+        self.assertTrue(all(not r['inside'] and not r['crossings'] for r in job.reports))
+
+    def test_stale_short_missing_and_corrupt_obstacles_refuse_before_changing_any_cache(self):
+        self.record()
+        obj = shape_object.find(self.roots[0])
+        outfit.choose(self.roots[1], self.roots[0], 'STILL')
+        saved = obj[animation_cache.PROPERTY]
+        for kind in ('stale', 'short', 'missing', 'corrupt'):
+            with self.subTest(kind=kind):
+                obj[animation_cache.PROPERTY] = saved
+                modifier = obj.modifiers[animation_cache.MODIFIER]
+                modifier.show_viewport = modifier.show_render = True
+                if kind == 'stale':
+                    animation_cache.invalidate(self.roots[0])
+                elif kind == 'short':
+                    self.scene.designblender_simulation.end_frame = 5
+                else:
+                    modifier.filepath = str(Path(bpy.app.tempdir)/(kind+'.pc2'))
+                    if kind == 'corrupt':
+                        Path(modifier.filepath).write_bytes(b'bad cache')
+                before = [shape_object.find(r)[animation_cache.PROPERTY] for r in self.roots]
+                with self.assertRaisesRegex(ValueError, 'Shirt: Choose Simulate Too or animate it first'):
+                    self.job()
+                self.assertEqual(before, [shape_object.find(r)[animation_cache.PROPERTY] for r in self.roots])
+                self.scene.designblender_simulation.end_frame = 4
+
+    def test_unsafe_cached_motion_refuses_without_replacing_either_recording(self):
+        self.record()
+        obj = shape_object.find(self.roots[0])
+        cache = animation_cache.writer(len(obj.data.vertices))
+        points = np.array([v.co[:] for v in obj.data.vertices])
+        cache.append(points)
+        for _ in range(3):
+            cache.append(np.broadcast_to(points[0], points.shape))
+        animation_cache.attach(self.roots[0], obj, cache, 1, [])
+        cache.close()
+        previous = [shape_object.find(r)[animation_cache.PROPERTY] for r in self.roots]
+        outfit.choose(self.roots[1], self.roots[0], 'STILL')
+        job = self.job()
+        message = complete(job)
+        self.assertIn('cached garment cannot move safely', message)
+        self.assertIn('Shirt', message)
+        job.close(message)
+        self.assert_records(previous)
+
+    def test_changing_a_cached_shirts_color_keeps_the_running_outfit_current(self):
+        self.record()
+        outfit.choose(self.roots[1], self.roots[0], 'STILL')
+        job = self.job()
+        garment = store.load(self.roots[0])
+        garment.fabrics[0].color = (.2, .3, .4)
+        with patch.object(animation, '_job', job):
+            store.save(self.roots[0], garment)
+        self.assertFalse(job.changed(bpy.context))
+        self.assertEqual(complete(job), 'Animation complete')
+        job.close('Animation complete')
+
+    def test_clear_drape_and_invalidation_affect_only_the_selected_garment(self):
+        previous = self.record()
+        inner = shape_object.find(self.roots[0])
+        self.scene.frame_set(3)
+        expected = animation_cache.positions(shape_object.find(self.roots[1]), 3)
+        self.assertEqual(bpy.ops.designblender.animation_drape(), {'FINISHED'})
+        np.testing.assert_allclose(shape_object.read(shape_object.find(self.roots[1])).positions, expected, atol=1e-6)
+        self.assertEqual(inner[animation_cache.PROPERTY], previous[0])
+        self.assertEqual(bpy.ops.designblender.clear_animation(), {'FINISHED'})
+        self.assertIsNone(animation_cache.record(shape_object.find(self.roots[1])))
+        self.assertEqual(inner[animation_cache.PROPERTY], previous[0])

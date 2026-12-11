@@ -315,7 +315,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==16,"Steam and outfits need library version 16");
+    require(dbs_version()==17,"Cached animated outfits need library version 17");
     for(bool still : {false,true})
     {
         dbs_session s(1);

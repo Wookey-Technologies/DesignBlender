@@ -246,6 +246,7 @@ class VbdScene {
     BodyTrajectory trajectory;
     SurfaceValidator validator;
     bool animatedBody = false;
+    bool animatedCloth = false;
     uint32_t animationRefusals = 0;
     Soa3 animationDisplacement;
     void acceptAnimationPose(const Soa3&, unsigned subdivision = 0);
