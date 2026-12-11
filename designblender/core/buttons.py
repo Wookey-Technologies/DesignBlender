@@ -598,3 +598,8 @@ def transform_selected(garment, item_ids, matrix, pivot, offset, angle=0):
             omitted.append(item_id)
         done.update((item_id, images.get(item_id)))
     return omitted
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), geometry=('transform_selected', 'space_evenly', 'set_parts'),
+            shared=('add', 'delete', 'duplicate', 'fasten', 'unfasten'))

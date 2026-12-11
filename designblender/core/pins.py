@@ -111,3 +111,7 @@ def pins(garment):
     """(piece ID, pin) for enabled pins on active cloth."""
     return [(piece.id, pin) for piece in garment.pieces if piece.state == 'active'
             for pin in piece.pins if pin.enabled]
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), geometry=('set',), shared=('add', 'delete'))

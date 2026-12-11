@@ -88,10 +88,7 @@ class DESIGNBLENDER_OT_add_stitch(edit_tools.Command, Operator):
         for seam in garment.seams:
             if seam.id in state.selection:
                 for side in (seam.a, seam.b):
-                    stitch = stitches.add_stitch(garment, [s.edge for s in side])
-                    # Seams may use only part of an edge, or walk it backward.
-                    from copy import deepcopy
-                    stitch.spans = deepcopy(side)
+                    stitch = stitches.add_stitch(garment, [s.edge for s in side], spans=side)
                     created.append(stitch.id)
         if not created:
             raise stitches.EditError('Select edges, an internal line or a seam')

@@ -699,7 +699,8 @@ class StarterHelpersTest(unittest.TestCase):
         # A new field must be carried over in merge_garment before it is added here.
         self.assertEqual({f.name for f in dataclasses.fields(document.Garment)}, {
             "name", "default_fabric", "fabrics", "pieces", "seams", "pairs", "guides",
-        "particle_distance", "next_id", "attachments", "stitches", "elastics", "trims"})
+        "particle_distance", "next_id", "attachments", "stitches", "elastics", "trims",
+        "sizes", "base_size", "current_size", "size_base"})
 
     def test_trim_starter_round_trip_renewal_and_merge(self):
         from designblender.core import fabrics, trims

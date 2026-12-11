@@ -38,8 +38,11 @@ def _path_text(piece, edges, shape=None):
     return " ".join(commands)
 
 
-def dumps(garment, piece_ids=None):
+def dumps(garment, piece_ids=None, *, all_sizes=False):
     """Return a true-size SVG of all pieces or the given piece IDs."""
+    if all_sizes:
+        from . import pattern_sizes
+        return pattern_sizes.svg(garment, piece_ids, dumps)
     pieces = chosen(garment, piece_ids)
     cutting = {}
     for p in pieces:
@@ -458,6 +461,10 @@ def _loads(text, pixel_size=.0254 / 96):
 
 def loads(text, pixel_size=.0254 / 96):
     """Return validated pieces and a report from SVG text."""
+    from . import pattern_sizes
+    restored = pattern_sizes.read_svg(text)
+    if restored is not None:
+        return restored
     try:
         return _loads(text, pixel_size)
     except PatternError:

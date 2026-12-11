@@ -74,3 +74,16 @@ and reuses unchanged mesh connectivity.
 Run `scripts/test_ui.sh` for the interactive tests. It opens a Blender window;
 leave the window available while the tests send mouse and keyboard events.
 Use `DESIGNBLENDER_UI_TEST=name scripts/test_ui.sh` to select a test by name.
+
+## Tools and named sizes
+
+Public core functions that accept garment data or write geometry must declare
+how they handle sizes. Register local geometry edits with `sizes.bind(geometry=...)`
+and structural edits with `sizes.bind(shared=...)`. The size policy test scans
+all core modules and fails on an unregistered function; readers, common
+settings and piece helpers need an explicit reason in `test_size_policy.py`.
+Blender tools must call those boundaries instead of changing returned points,
+marks or spans directly. References to pieces can change after an edit; keep
+IDs and look them up again. Use `sizes.preview()` only around an unsaved drag
+preview, then replay the edit outside it and save once on release. A saved
+multi-size garment is checked in every size.

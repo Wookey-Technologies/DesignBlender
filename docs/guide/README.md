@@ -17,6 +17,7 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 
 - [First garment: a sleeveless top](first-garment.md) — from an empty scene to a finished mesh and export.
 - [Dress any body](any-body.md) — a neck tube on a four-legged form, with free placement.
+- [Three sizes of a T-shirt](three-sizes.md) — make and check a set of named sizes.
 - [Tool and panel reference](reference.md) — controls, steps, keys and limits, grouped by task.
 - [Troubleshooting](troubleshooting.md) — messages, fit problems and recovery steps.
 

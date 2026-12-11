@@ -187,3 +187,7 @@ def split(garment, source, target):
             if retained:
                 other.id = garment.new_id("graphic")
             target.graphics.append(other)
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), geometry=('set_graphic',), shared=('add_graphic', 'duplicate_graphic', 'delete_graphic', 'transfer'))

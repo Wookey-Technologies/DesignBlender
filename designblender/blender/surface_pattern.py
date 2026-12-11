@@ -9,7 +9,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from .. import solver
-from ..core import checks, document, meshing, placement, surface_pattern
+from ..core import checks, document, editing, meshing, placement, surface_pattern
 from . import body, shape_object, simulate, state, store
 from .delaunay import cdt
 
@@ -140,13 +140,14 @@ def prepare(context, root, garment, name, surface, ease, max_stretch, detail, sm
                                    smooth_edges=smooth_edges)
     for refinement in range(4):
         garment = document.loads(before_fit)
-        shape = surface_pattern.add_to_garment(garment, result, name, detail / 4**refinement, frame)
-        garment = document.loads(document.dumps(garment))
         try:
+            shape = surface_pattern.add_to_garment(garment, result, name, detail / 4**refinement, frame)
+            garment = document.loads(document.dumps(garment))
             mesh, positions = fitted_mesh(root, garment, shape, vertices, all_faces, margin)
             break
-        except meshing.MeshError as error:
-            if refinement == 3 or not any(word in str(error) for word in ("crosses itself", "touches itself")):
+        except (meshing.MeshError, editing.EditError) as error:
+            # A garment with several sizes checks the outlines while adding them.
+            if refinement == 3 or not any(word in str(error) for word in ("crosses itself", "cross itself", "touches itself")):
                 raise
     data, _ = solver.cloth_input(garment, mesh, positions,
                                   pin_matrix=None if root is None else np.asarray(root.matrix_world))

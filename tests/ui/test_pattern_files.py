@@ -16,9 +16,9 @@ def test_pattern_files_round_trip_and_undo(ui):
     piece.name = 'Curved bodice'
     editing.bend_edge(garment, piece.outline[1].id, .5, (.045, 0))
     line = lines.add_rectangle(garment, piece.id, (.1, .15), (.18, .23))
-    garment.pieces[0].lines[0].hole = True
-    piece.notches.append(document.Notch(garment.new_id('notch'), piece.outline[0].id, .3))
-    piece.notches.append(document.Notch(garment.new_id('notch'), piece.outline[1].id, .6))
+    lines.set_hole(garment, [line], True)
+    lines.add_notch(garment, piece.outline[0].id, .3)
+    lines.add_notch(garment, piece.outline[1].id, .6)
     store.save(root, garment)
     state.selection.clear()
     state.selection.add(piece.id)
