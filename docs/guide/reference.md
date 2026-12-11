@@ -1094,8 +1094,7 @@ Separate zipper parts, piping, binding, buttons and buttonholes are omitted.
 **Version 2 (draft)** keeps each piece's fabric, grain, shrinkage, layer and
 pressure, sewn seams and fold angles, internal folds, held bands, enabled pins,
 elastic and fastened button pairs. Closed sewing is welded; sewing that is
-still open keeps its pairs. Close diamond darts first: the draft cannot fully
-describe an open dart with a shared tip at both ends.
+still open keeps its pairs.
 Steam changes local rest size separately from the flat pattern. Held bands
 keep their covered area and use the receiving program's default stiffness
 unless you set one. Frozen pieces do not become pins. The recorded drape body,

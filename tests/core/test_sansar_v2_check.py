@@ -219,7 +219,8 @@ class ValidatorTest(unittest.TestCase):
             self.reject(g, message)
         for pairs, message in [([(0, 4), (2, 5)], 'boundary'), ([(0, 4)], 'short'),
                                ([(0, 4), (1, 5), (3, 2)], 'not a mesh edge'),
-                               ([(2, 2), (3, 4)], 'dart tip'), ([(3, 4), (4, 3)], 'repeated')]:
+                               ([(0, 4), (2, 2), (3, 5)], 'dart tip'), ([(2, 2)], 'besides its dart tips'),
+                               ([(0, 0), (2, 2)], 'besides its dart tips'), ([(3, 4), (4, 3)], 'repeated')]:
             g = generator.make(True)
             seam = extension(g)['seams'][1]
             seam['pairs'] = g.accessor(pairs, 'VEC2', 5123)
@@ -243,12 +244,15 @@ class ValidatorTest(unittest.TestCase):
             g = generator.make(True)
             extension(g)['seams'][0]['fold'][field] = value
             self.reject(g, 'angle|mountain')
-        # A folded dart with a shared final tip is valid; the first side reaches
-        # the same mesh point along its boundary as the other side.
-        g = generator.make()
-        extension(g)['seams'] = [dict(name='Dart', kind='stitched', fold=dict(angle=.2, direction='valley'),
-            pairs=g.accessor([(1, 3), (0, 0)], 'VEC2', 5123))]
-        check.check(g.encode())
+        # A folded dart may share a tip at either end or both; each side reaches
+        # the same mesh point along its own boundary.
+        for pairs in ([(1, 3), (0, 0)], [(0, 0), (1, 3)], [(0, 0), (1, 3), (2, 2)]):
+            g = generator.make()
+            extension(g)['seams'] = [dict(name='Dart', kind='stitched', fold=dict(angle=.2, direction='valley'),
+                pairs=g.accessor(pairs, 'VEC2', 5123))]
+            check.check(g.encode())
+        extension(g)['seams'][0]['restLength'] = g.accessor([.01, 0, 0])
+        self.reject(g, 'dart tip')
 
     def test_attachment_values_kinds_and_paths(self):
         cases = [(0, 'stiffness', -1, 'stiffness'), (0, 'maxSlide', -1, 'maxSlide'),

@@ -252,7 +252,8 @@ def _paths(ext, access, edges):
             key = tuple(sorted((int(a), int(b))))
             require(key not in pairs_seen, f'{path}: a stitched pair is repeated.')
             pairs_seen.add(key)
-            require(a != b or j == len(pairs) - 1 and lengths[j] == 0, f'{path}: only the final dart tip may pair a particle with itself, with rest length 0.')
+            require(a != b or j in (0, len(pairs) - 1) and lengths[j] == 0, f'{path}: only the first or last pair may be a dart tip, with rest length 0')
+        require((pairs[:, 0] != pairs[:, 1]).any(), f'{path}: a seam needs at least one pair besides its dart tips.')
         if 'fold' in seam:
             for side in pairs.T:
                 path_check(side, path + '.pairs', boundary=True)
