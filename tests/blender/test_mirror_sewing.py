@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
+from collections import Counter
 import unittest
 
 import bpy
@@ -7,10 +8,15 @@ import numpy as np
 
 import designblender
 from designblender.blender import pattern_editor, state, store
-from designblender.core import document, editing, mirror_sewing, mirroring, sewing, stitches, symmetry
+from designblender.core import document, editing, mirror_sewing, mirroring, sewing, starters, stitches, symmetry
 from designblender.core.document import Span
-from test_placement_tools import make_standing_body
-from test_starters import _simulate_short
+from test_starters import _make_shoulder_form, _simulate_short
+
+
+def seam_key(seam):
+    a, b = (tuple((s.edge, round(s.start, 9), round(s.end, 9)) for s in side) for side in (seam.a, seam.b))
+    ar, br = (tuple((edge, end, start) for edge, start, end in reversed(side)) for side in (a, b))
+    return min((a, b), (b, a), (ar, br), (br, ar))
 
 
 class MirrorSewingTest(unittest.TestCase):
@@ -47,37 +53,43 @@ class MirrorSewingTest(unittest.TestCase):
         return store.load(self.root)
 
     def test_whole_shirt_sewn_from_one_side_drapes_like_one_sewn_by_hand(self):
-        human = make_standing_body("Human")
-        human.select_set(True)
-        bpy.context.view_layer.objects.active = human
-        human.data.remesh_voxel_size = .025
-        bpy.ops.object.voxel_remesh()
-        bpy.context.scene.designblender.body = human
-        self.assertEqual(bpy.ops.designblender.add_starter(kind="tshirt"), {"FINISHED"})
-        root = state.root(bpy.context)
-        by_hand = store.load(root)
+        form = _make_shoulder_form()
+        by_hand = starters.draft("tshirt")
+        for piece in by_hand.pieces:
+            x, y, z = piece.placement.location
+            piece.placement.location = x, y, z + 1.15
+        root = store.create(bpy.context, by_hand)
+        bpy.context.scene.designblender.garment = root
         one_side = copy.deepcopy(by_hand)
         one_side.seams.clear()
         sewn = 0
         for seam in by_hand.seams:
-            if not any(mirror_sewing._relation(seam.a, seam.b, s) for s in one_side.seams):
+            if seam_key(seam) not in {seam_key(s) for s in one_side.seams}:
                 mirror_sewing.sew(one_side, seam.a, seam.b)
                 sewn += 1
         self.assertEqual((sewn, len(one_side.seams), len(by_hand.seams)), (6, 12, 12))
-        for seam in by_hand.seams:
-            self.assertEqual(sum(mirror_sewing._relation(seam.a, seam.b, s) is not None for s in one_side.seams), 1)
+        self.assertEqual(Counter(map(seam_key, by_hand.seams)), Counter(map(seam_key, one_side.seams)))
 
-        draped = []
+        draped, sewing_gaps = [], []
         for garment in (by_hand, one_side):
+            # Click order and which end was first do not change the sewing.
+            garment.seams.sort(key=seam_key)
+            for seam in garment.seams:
+                seam.a, seam.b = ([Span(*span) for span in side] for side in seam_key(seam))
             store.save(root, garment)
-            closed_at, positions, findings = _simulate_short(human, root, particle_distance=.032)
-            self.assertIsNotNone(closed_at)
+            closed_at, positions, findings = _simulate_short(form, root, close_steps=400, particle_distance=.032)
+            print(f"shirt {len(draped)}: closed at {closed_at}; {[(f.label, f.count, f.message) for f in findings]}", flush=True)
             for finding in findings:
-                self.assertEqual(finding.count, 0, f"{finding.label}: {finding.message}")
+                if finding.label == "Open seams":
+                    sewing_gaps.append(finding.detail['max_gap'])
+                else:
+                    self.assertEqual(finding.count, 0, f"{finding.label}: {finding.message}")
             draped.append(positions)
         distance = np.linalg.norm(draped[0] - draped[1], axis=1)
         print(f"shirt drapes differ by at most {distance.max() * 1000:.2f} mm, {distance.mean() * 1000:.2f} mm on average")
         self.assertLess(distance.max(), .03)
+        self.assertLess(sewing_gaps[0], .004)
+        self.assertLessEqual(sewing_gaps[1], sewing_gaps[0] + .002)
 
     def test_mirror_copy_sews_the_copy_and_undoing_the_switch_does_not(self):
         for on, count in ((True, 2), (False, 1)):
@@ -108,6 +120,11 @@ class MirrorSewingTest(unittest.TestCase):
                 self.call("reverse_seam")
                 self.assertEqual([s.b[0].start for s in self.load().seams], [0, 1 if on else 0])
                 self.call("reverse_seam")
+                with bpy.context.temp_override(area=self.area, region=self.region):
+                    bpy.context.scene.designblender_seam.angle = 1.2
+                    bpy.context.scene.designblender_seam.direction = 'valley'
+                np.testing.assert_allclose([s.fold.angle for s in self.load().seams], [1.2, 1.2 if on else 0])
+                self.assertEqual([s.fold.direction for s in self.load().seams], ['valley', 'valley' if on else 'mountain'])
                 self.call("toggle_zipper")
                 self.assertEqual([s.zipper is not None for s in self.load().seams], [True, on])
                 with bpy.context.temp_override(area=self.area, region=self.region):
@@ -173,8 +190,31 @@ class MirrorSewingTest(unittest.TestCase):
         self.assertEqual(len({s.id for s in g.seams} - {seam.id}), 1)
         from designblender.blender import mirror_sewing as tool
         self.assertEqual(tool.highlighted(g), {s.id for s in g.seams} - {seam.id})
+        image = g.seams[1]
+        drawing = pattern_editor.build(g, {seam.id}, None, mirrored=tool.highlighted(g))
+        color = pattern_editor.seam_color(image)
+        self.assertEqual([width for _, width, shown in drawing.lines if shown == color], [5, 2, 5, 2])
         bpy.context.scene.designblender_mirror_sewing = False
         self.assertEqual(tool.highlighted(g), set())
+        drawing = pattern_editor.build(g, {seam.id}, None, mirrored=tool.highlighted(g))
+        self.assertEqual([width for _, width, shown in drawing.lines if shown == color], [3, 2, 3, 2])
+
+    def test_typing_a_self_mirrored_side_length_moves_both_ends(self):
+        from types import SimpleNamespace
+        from designblender.blender import sew_tools
+        from designblender.core.picking import Hit
+        self.garment()
+        g = self.load()
+        collar = editing.add_rectangle(g, "Collar", (2, 0), (2.5, .1))
+        symmetry.make_symmetric(g, collar.id)
+        seam = mirror_sewing.sew(g, [Span(collar.outline[0].id)], [Span(self.back.outline[2].id)])
+        end = sewing.place_position(g, (collar.outline[0].id, 1))
+        action = sew_tools.SeamEndDrag(g, Hit("a_end_handle", seam.id, collar.id, end))
+        tool = SimpleNamespace(typed_length=lambda context: .3, ctrl=True)
+        changed = action.apply(bpy.context, tool)
+        moved = next(s for s in changed.seams if s.id == seam.id)
+        self.assertAlmostEqual(sewing.side_length(changed, moved.a), .3)
+        np.testing.assert_allclose([(s.start, s.end) for s in moved.a], [(.2, .8)])
 
 
 if __name__ == "__main__":

@@ -317,6 +317,24 @@ def reverse_seam(garment, seam_id):
     seam.b[:] = [Span(s.edge, s.end, s.start) for s in reversed(seam.b)]
 
 
+def set_fold(garment, seam_ids, **values):
+    """Change crease settings on seams, preserving fields that were not edited."""
+    wanted = set(seam_ids)
+    seams = [s for s in garment.seams if s.id in wanted]
+    if not wanted or len(seams) != len(wanted):
+        raise EditError("Select a seam first")
+    if values.keys() - {"angle", "direction"}:
+        raise EditError("Unknown seam fold field")
+    checked = [replace(s.fold, **values) for s in seams]
+    for fold in checked:
+        if not math.isfinite(fold.angle) or not 0 <= fold.angle <= math.pi:
+            raise EditError("Fold angle must be from 0 to pi")
+        if fold.direction not in ("mountain", "valley"):
+            raise EditError("Fold direction must be mountain or valley")
+    for seam, fold in zip(seams, checked):
+        seam.fold = fold
+
+
 def set_zipper(garment, seam_ids, enabled=True, **values):
     """Change selected hardware atomically. Each seam owns its own settings."""
     wanted = set(seam_ids)
@@ -431,4 +449,4 @@ def pick_seam(garment, position, radius, selected=()):
 
 
 from .sizes import bind as _bind_sizes
-_bind_sizes(globals(), shared=('add_seam', 'set_seam_side', 'reverse_seam', 'set_zipper', 'flip_zipper', 'delete_seams'))
+_bind_sizes(globals(), shared=('add_seam', 'set_seam_side', 'reverse_seam', 'set_fold', 'set_zipper', 'flip_zipper', 'delete_seams'))

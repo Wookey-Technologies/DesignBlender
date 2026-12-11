@@ -13,7 +13,11 @@ from designblender.core.editing import EditError
 
 def same(a, b):
     """Whether two seams sew the same cloth together, whichever side or end comes first."""
-    return mirror_sewing._relation(a.a, a.b, b) is not None
+    def walks(seam):
+        sides = [tuple((s.edge, round(s.start, 9), round(s.end, 9)) for s in side) for side in (seam.a, seam.b)]
+        backward = [tuple((edge, end, start) for edge, start, end in reversed(side)) for side in sides]
+        return min(tuple(sides), tuple(reversed(sides)), tuple(backward), tuple(reversed(backward)))
+    return walks(a) == walks(b)
 
 
 def one_side(garment):
@@ -181,7 +185,7 @@ class NoGuessTest(Base):
         self.assertSeams((self.edge(pocket, 3), Span(line.edges[0].id)),
                          (self.edge(pocket, 1, 1, 0), Span(self.back.symmetry[line.edges[0].id], 1, 0)))
 
-    def test_pieces_placed_across_each_other(self):
+    def test_local_symmetry_on_different_panels_is_not_a_mirror_pair(self):
         sleeve = self.symmetric("Sleeve", (3, 0), (3.4, .4))
         turn = np.sqrt(.5)
         for rotation, count in (((turn, 0, turn, 0), 1), ((1, 0, 0, 0), 2), ((0, 0, 1, 0), 2)):
@@ -189,6 +193,19 @@ class NoGuessTest(Base):
             self.back.placement, sleeve.placement = Placement(), Placement(location=(.4, 0, 0), rotation=rotation)
             self.sew(self.edge(sleeve, 1), self.edge(self.back, 3))
             self.assertEqual(len(self.g.seams), count, rotation)
+
+    def test_pairs_sew_on_an_asymmetric_body_without_a_common_mirror_plane(self):
+        fore = editing.add_rectangle(self.g, "Foreleg", (0, 2), (.2, 2.4))
+        twin = mirroring.mirror_copy(self.g, [fore.id])[0]
+        turn = np.sqrt(.5)
+        for piece, location, rotation in ((self.fl, (.4, 0, 0), (1, 0, 0, 0)),
+                                          (self.fr, (-.4, 0, 0), (1, 0, 0, 0)),
+                                          (fore, (0, .4, 0), (turn, 0, 0, turn)),
+                                          (twin, (0, -.4, 0), (turn, 0, 0, turn))):
+            piece.placement = Placement(location=location, rotation=rotation)
+        self.sew(self.edge(self.fl, 0), self.edge(fore, 2))
+        self.assertSeams((self.edge(self.fl, 0), self.edge(fore, 2)),
+                         (self.edge(self.fr, 0), self.edge(twin, 2)))
 
     def test_other_side_already_sewn_differently(self):
         strap = editing.add_rectangle(self.g, "Sash", (3, 0), (3.1, .6))
@@ -248,6 +265,14 @@ class EditTest(Base):
         mirror_sewing.slide(self.g, self.seam.id, "a", [self.edge(self.fl, 3, 0, .5)])
         self.assertSeams((self.edge(self.fl, 3, 0, .5), self.edge(self.back, 1, 1, 0)))
 
+    def test_slide_refusals_leave_both_seams_unchanged(self):
+        before = doc.dumps(self.g)
+        for seam_id, side, spans in ((self.seam.id, "a", []), (self.seam.id, "end", self.seam.a),
+                                     ("missing", "a", self.seam.a)):
+            with self.assertRaises(EditError):
+                mirror_sewing.slide(self.g, seam_id, side, spans)
+            self.assertEqual(doc.dumps(self.g), before)
+
     def test_slide_center_seam(self):
         center = self.sew(self.edge(self.fl, 1), self.edge(self.fr, 1))
         mirror_sewing.slide(self.g, center.id, "b", [self.edge(self.fr, 1, .2, 1)])
@@ -293,6 +318,16 @@ class EditTest(Base):
             self.assertEqual((self.seam.a, self.image.a), ([self.edge(self.fl, 3)], [self.edge(self.fr, 3)]))
             self.assertEqual(self.image.b, [self.edge(self.back, 3)])
 
+    def test_adding_the_missing_zipper_keeps_existing_settings_and_closing_end(self):
+        self.image.a = mirror_sewing._backward(self.image.a)
+        self.image.b = mirror_sewing._backward(self.image.b)
+        sewing.set_zipper(self.g, [self.seam.id], closed=.4, width=.008)
+        sewing.set_zipper(self.g, [self.image.id])
+        mirror_sewing.align_zippers(self.g, [self.image.id])
+        self.assertEqual(self.image.zipper, self.seam.zipper)
+        self.assertIsNot(self.image.zipper, self.seam.zipper)
+        self.assertEqual(self.image.a, [self.edge(self.fr, 3)])
+
     def test_every_size_gets_both(self):
         sizes.add(self.g, "L")
         sizes.switch(self.g, "L")
@@ -332,6 +367,14 @@ class MarkTest(Base):
         self.assertEqual(self.edges(mirror_sewing.add_stitch(self.g, [edge])), {edge})
         self.assertEqual(self.edges(mirror_sewing.add_attachment(self.g, [edge], "waist")), {edge})
 
+    def test_separate_attachments_on_internal_lines_are_images_without_an_offset(self):
+        line = self.line(self.fl, [(-.05, -.1), (-.05, .1)])
+        edge = line.edges[0].id
+        other = self.g.pairs[0].match[edge]
+        a = attachments.add_attachment(self.g, [edge], "waist")
+        b = attachments.add_attachment(self.g, [other], "waist")
+        self.assertEqual(set(mirror_sewing.with_images(self.g, iter([a.id]))), {a.id, b.id})
+
     def test_internal_line_threads_stay_on_mirrored_sides(self):
         line = self.line(self.fl, [(-.05, -.1), (-.05, .1)])
         stitch = mirror_sewing.add_stitch(self.g, [line.edges[0].id])
@@ -368,6 +411,7 @@ class MirrorCopyTest(unittest.TestCase):
     def test_copies_are_sewn_to_symmetric_neighbors_with_the_same_options(self):
         seam = sewing.add_seam(self.g, [self.a], [self.b])
         seam.enabled, seam.zipper = False, Zipper(closed=.4)
+        seam.fold = doc.Fold(.7, "valley")
         held = attachments.add_attachment(self.g, [self.front.outline[0].id, self.back.outline[0].id], "waist")
         (copied,), messages = mirror_sewing.mirror_copy(self.g, [self.front.id])
         self.assertEqual(messages, [])

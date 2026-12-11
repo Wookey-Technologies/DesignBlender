@@ -555,6 +555,8 @@ class DESIGNBLENDER_PT_seam(Panel):
         layout.operator(DESIGNBLENDER_OT_delete.bl_idname, icon="TRASH")
         from . import zipper_tools
         zipper_tools.draw(layout, context, seams)
+        from . import seam_options
+        seam_options.draw(layout, context)
 
 
 class SewTool(PatternWorkSpaceTool, WorkSpaceTool):

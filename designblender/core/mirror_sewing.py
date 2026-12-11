@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import attachments, editing, lines, mirroring, placement, polylines, sewing, stitches, trims, zippers
+from . import attachments, editing, lines, mirroring, placement, polylines, sewing, stitches, zippers
 from .document import Seam, Span, Stitch, piece_edges
 from .editing import EditError
 from .sizes import edit as _size_edit
@@ -98,41 +98,33 @@ def _overlap(a, b):
     return any(_covered(span, b) > _CLOSE for span in a)
 
 
-# --- Whether two pieces share a mirror plane ----------------------------------
-
-
-def _mirror_direction(garment, piece):
-    """Direction from cloth to its image in 3D, or None if the placement doesn't tell."""
-    if piece.symmetry is not None:
-        other, ids = piece, piece.symmetry
-    else:
-        pair, other = editing.linked_partner(garment, piece)
-        ids = editing._partner_ids(pair, piece)
-    if piece.placement is None or other.placement is None:
-        return None
-    own = [e.start for e in piece.outline]
-    try:
-        here = placement.positions(garment, piece, [piece.points[i] for i in own])
-        there = placement.positions(garment, other, [other.points[ids[i]] for i in own])
-    except placement.PlacementError:
-        return None
-    _, sizes, directions = np.linalg.svd(there - here)
-    if sizes[0] < editing.MIN_LENGTH or sizes[1] > 0.3 * sizes[0]:
-        return None  # a partner lying somewhere else shows no common plane
-    return directions[0]
+# --- Local symmetry of sewn-on pieces ----------------------------------------
 
 
 def _placed_across(garment, pieces):
-    """Whether pieces placed in 3D mirror in directions more than about 25 degrees apart.
+    """Local symmetry of panels around a tube is not a mirror pair.
 
-    A sleeve with equal front and back halves mirrors along the arm's plane,
-    not the body's.
+    Explicit pairs keep their matches wherever they are placed. For pieces
+    with only their own symmetry, placement can show different mirror axes.
     """
-    for on_guide in (False, True):  # free pieces are placed in the garment's own axes
-        found = [_mirror_direction(garment, p) for p in pieces
-                 if p.placement is not None and (p.placement.guide is not None) == on_guide]
-        found = [d for d in found if d is not None]
-        if any(abs(a @ b) < 0.9 for i, a in enumerate(found) for b in found[:i]):
+    pieces = list(pieces)
+    if any(p.symmetry is None for p in pieces):
+        return False
+    for on_guide in (False, True):
+        directions = []
+        for piece in pieces:
+            if piece.placement is None or (piece.placement.guide is not None) != on_guide:
+                continue
+            own = [e.start for e in piece.outline]
+            try:
+                here = placement.positions(garment, piece, [piece.points[i] for i in own])
+                there = placement.positions(garment, piece, [piece.points[piece.symmetry[i]] for i in own])
+            except placement.PlacementError:
+                continue
+            _, lengths, axes = np.linalg.svd(there - here)
+            if lengths[0] > editing.MIN_LENGTH and lengths[1] <= 0.3 * lengths[0]:
+                directions.append(axes[0])
+        if any(abs(a @ b) < 0.9 for i, a in enumerate(directions) for b in directions[:i]):
             return True
     return False
 
@@ -174,8 +166,8 @@ def image(garment, a, b, ignore=None):
 
     None if a piece has no mirror image, if the seam is its own image, if the
     image is sewn already, and wherever sewing it would be a guess: cloth that
-    would be in two places, pieces that mirror about different planes, and
-    cloth sewn to something else while the first side was still free.
+    would be in two places, a pocket's own middle mistaken for the garment's,
+    and cloth sewn to something else while the first side was still free.
     """
     if not a or not b:
         return None
@@ -286,7 +278,13 @@ def slide(garment, seam_id, side, spans):
 
     A seam without a mirror image changes alone.
     """
-    seam = next(s for s in garment.seams if s.id == seam_id)
+    if side not in ("a", "b"):
+        raise EditError("Choose an end of the seam to slide")
+    seam = next((s for s in garment.seams if s.id == seam_id), None)
+    if seam is None:
+        raise EditError("Select a seam first")
+    if not spans:
+        raise EditError("A seam needs two sides")
     images = _edge_images(garment)
     found = _partner(garment, seam, images)
     sides = {seam_id: {"a": seam.a, "b": seam.b, side: list(spans)}}
@@ -307,11 +305,18 @@ def slide(garment, seam_id, side, spans):
 def align_zippers(garment, seam_ids):
     """Let mirror images among these new zippers start closing at the mirrored end."""
     seams, images, done, turned = {s.id: s for s in garment.seams}, _edge_images(garment), set(), []
+    inherited = {}
     for seam_id in seam_ids:
         done.add(seam_id)
         found = _partner(garment, seams[seam_id], images)
-        if found and found[2] and found[0].id in seam_ids and found[0].id not in done:
+        if found and found[0].zipper is not None and found[0].id not in seam_ids:
+            inherited[seam_id] = vars(found[0].zipper).copy()
+            if found[2]:
+                turned.append(seam_id)
+        elif found and found[2] and found[0].id in seam_ids and found[0].id not in done:
             turned.append(found[0].id)
+    for seam_id, values in inherited.items():
+        sewing.set_zipper(garment, [seam_id], **values)
     if turned:
         sewing.flip_zipper(garment, turned)
 
@@ -350,7 +355,9 @@ def _mark_partners(garment, item, collection):
         if opposite:
             values["offset"] = -values["offset"]
         return values
-    for opposite, spans in zip((False, True), _mark_images(garment, item.spans)):
+    same, opposite = _mark_images(garment, item.spans)
+    kinds = ((False, same), (True, opposite)) if isinstance(item, Stitch) else ((False, same + opposite),)
+    for opposite, spans in kinds:
         for other in collection:
             if (other is not item and _same_cloth(other.spans, spans)
                     and settings(other) == settings(item, opposite)):
@@ -399,6 +406,7 @@ def add_attachment(garment, edge_ids, region):
 
 def with_images(garment, ids):
     """The IDs of seams, topstitching and attachments together with those of their mirror images."""
+    ids = list(ids)
     result = dict.fromkeys(ids)
     images = _edge_images(garment)
     for seam in garment.seams:
