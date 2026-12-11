@@ -127,6 +127,15 @@ def _assert_corner_rest_matches_pattern(case, mesh, pg):
 
 
 class SansarExportBlenderTest(unittest.TestCase):
+    def test_wind_is_left_out_with_a_plain_message_in_both_formats(self):
+        root, _, _, _ = self._create_draped_tube()
+        bpy.ops.designblender.add_wind()
+        bpy.context.view_layer.update()
+        with tempfile.TemporaryDirectory(dir='.') as folder:
+            for format in ('V1', 'V2'):
+                warnings = sansar_export.export(bpy.context, root, os.path.join(folder, f'{format}.glb'), format=format)
+                self.assertTrue(any('leaves out wind' in warning for warning in warnings))
+
     def test_v1_reader_accepts_a_garment_with_held_bands_and_no_added_pin_weights(self):
         garment = _closed_tube_garment()
         garment.attachments.append(Attachment(garment.new_id("attachment"), "waist",

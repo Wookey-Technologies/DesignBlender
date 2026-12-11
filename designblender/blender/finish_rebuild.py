@@ -5,7 +5,7 @@ import bpy
 from bpy.types import Operator
 
 from ..core import colorways, placement
-from . import finish_armature, finished_mesh, shape_object, simulate, state, store, surface_parts
+from . import finish_armature, finished_mesh, shape_object, simulate, state, store, surface_parts, tack_body
 
 BACKUP = 'designblender_before_body_change'
 
@@ -90,6 +90,9 @@ def rebuild(root, target):
             if key in replacement:
                 del replacement[key]
         garment = store.load(root)
+        places, moved, tack_warnings = tack_body.resolve(bpy.context, stage, garment, target)
+        tack_body.keep(stage, places, moved)
+        garment = store.load(stage)
         chosen = old.get(finished_mesh._COLORWAY, garment.current_colorway)
         if any(look.id == chosen for look in garment.colorways):
             garment = colorways.at_colorway(garment, chosen)
@@ -104,6 +107,8 @@ def rebuild(root, target):
         originals = [obj for obj in root.children if any(obj.get(mark) for mark in marks)]
         keys = [key for kind in surface_parts.kinds()
                 for key in (kind._HAS, getattr(kind, '_MATERIALS', ''), getattr(kind, '_COLORS', '')) if key]
+        if moved:
+            keys.append(store.PROPERTY)
         root_values = {key: root[key].to_dict() if hasattr(root[key], 'to_dict') else root[key]
                        for key in keys if key in root}
         for obj in originals:
@@ -131,6 +136,8 @@ def rebuild(root, target):
                 surface_parts._visibility(obj, replacement if root.get(finished_mesh._SHOW) else sources[0])
         surface_parts.moved(root)
         installed = True
+        for message in tack_warnings:
+            bpy.ops.designblender._fabric_report('EXEC_DEFAULT', message=message)
         return replacement, opened
     except Exception as error:
         # Restore even a failure during publication; all original geometry still exists.

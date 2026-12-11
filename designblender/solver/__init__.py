@@ -65,6 +65,7 @@ class ClothInput:
     point_masses: list = field(default_factory=list)  # optional added kg per point, independent of fabric
     garments: list = field(default_factory=list)  # point slices for independent garments sharing a solve
     surface_names: list = field(default_factory=list)  # pieces in permanent sewn-on joins, for refusals
+    tacks: list = field(default_factory=list)  # TackHold threads
 
     @property
     def thickness(self):
@@ -99,6 +100,9 @@ class Simulation(Protocol):
     def set_pins(self, pins) -> None:
         """Replace the persistent patch holds while the cloth keeps running."""
         ...
+    def set_wind(self, winds) -> None:
+        """Replace every wind: (velocity in m/s, gusts, seed) each. Empty: no air."""
+        ...
     def close(self) -> None: ...
 
 
@@ -129,14 +133,16 @@ def backend():
     raise SolverError("No cloth solver is available. " + " ".join(reasons))
 
 
-def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprints=None):
+def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprints=None, body_points=None):
     """Combine a meshed garment and its starting shape.
 
     Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
+    body_points maps tacks held to the body to their places in the scene.
     """
     from .holds import body_holds
     from .openings import separate
     from .point_holds import pin_holds, button_holds
+    from .tacks import tack_holds
     from .hardware_weight import point_masses
     from ..core.sewing import sewn_runs
     from ..core import surface_seams
@@ -200,6 +206,8 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
     fixed = frozen[mesh.vertex_piece]
     held, messages = pin_holds(garment, mesh, np.asarray(positions), pin_matrix)
     warnings.extend(messages)
+    tacked, messages = tack_holds(garment, mesh, body_points)
+    warnings.extend(messages)
     masses, messages = point_masses(garment, mesh, metric, fabrics, triangle_fabric, hardware_footprints)
     warnings.extend(messages)
     return ClothInput(
@@ -212,7 +220,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
         [pieces[i].pressure if pieces[i].state == 'active' else 0 for i in mesh.triangle_piece]
         if any(p.pressure and p.state == 'active' for p in pieces) else [], masses,
         surface_names=[pieces[i].name for i in sorted({int(mesh.vertex_piece[v]) for c in chains if c.gap
-                                                      for v in np.r_[c.a, c.b]})]), warnings
+                                                      for v in np.r_[c.a, c.b]})], tacks=tacked), warnings
 
 
 def check_sewing(garment, mesh, chains=None):

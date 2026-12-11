@@ -903,6 +903,7 @@ def _join_one(garment, seam, keep_line):
     a.buttons += b.buttons
     a.buttonholes += b.buttonholes
     a.pins += b.pins
+    a.tack_points += b.tack_points
     garment.seams[:] = [s for s in garment.seams if s.id != seam.id]
     if keep_line:
         from .document import InternalLine
