@@ -12,7 +12,7 @@ import designblender
 from designblender.blender import body, drape_record, sansar_export, shape_object, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
-from designblender.core.document import Fabric, Placement, Seam, Span, new_garment
+from designblender.core.document import Attachment, Fabric, Placement, Seam, Span, new_garment
 from designblender.export import sansar, sansar_glb, sansar_payload
 from samples import add_rectangle
 
@@ -127,6 +127,26 @@ def _assert_corner_rest_matches_pattern(case, mesh, pg):
 
 
 class SansarExportBlenderTest(unittest.TestCase):
+    def test_v1_reader_accepts_a_garment_with_held_bands_and_no_added_pin_weights(self):
+        garment = _closed_tube_garment()
+        garment.attachments.append(Attachment(garment.new_id("attachment"), "waist",
+                                             [Span(p.outline[2].id) for p in garment.pieces]))
+        root, *_ = self._create_draped_tube(garment)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "held.glb")
+            warnings = sansar_export.export(bpy.context, root, path)
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("held bands", warnings[0])
+            with open(path, "rb") as stream:
+                data = stream.read()
+            sansar_glb.verify_garment_glb(data)
+            gltf, binary = sansar_glb.read_glb(data)
+            info = gltf["extensions"][sansar_glb.EXTENSION]
+            self.assertEqual(info["schemaVersion"], 1)
+            self.assertNotIn("attachments", info)
+            payload = sansar_payload.decode(sansar_glb.buffer_view_bytes(gltf, binary, info["payloadBufferView"]))
+            self.assertFalse(any(payload.pins))
+
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.context.scene.unit_settings.system = "METRIC"
