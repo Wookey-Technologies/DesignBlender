@@ -50,7 +50,7 @@ class GarmentMesh:
     edge_vertices: dict  # edge ID -> vertices from its start to its end
 
 
-def build(garment, cdt, pieces=None):
+def build(garment, cdt, pieces=None, *, piece_mesher=None):
     """Mesh every piece that is not off, and pair up the enabled seams.
 
     `pieces` limits this to some piece IDs. Seams to other pieces are left out.
@@ -76,7 +76,7 @@ def build(garment, cdt, pieces=None):
     edge_vertices = {}
     total = 0
     for index, piece in enumerate(pieces):
-        points, faces, on_edges = _mesh_piece(piece, outlines, counts, cdt)
+        points, faces, on_edges = (piece_mesher or _mesh_piece)(piece, outlines, counts, cdt)
         rest.append(points)
         vertex_piece.append(np.full(len(points), index))
         triangles.append(faces + total)
@@ -380,7 +380,7 @@ def _pair(seam_id, a, b, edges, counts, edge_vertices):
 # --- Meshing one piece --------------------------------------------------------
 
 
-def _mesh_piece(piece, edges, counts, cdt):
+def _sample_piece(piece, edges, counts):
     points = [piece.points[p] for p in piece.points]
     index = {p: i for i, p in enumerate(piece.points)}
     samples = {}  # edge ID -> indices into points
@@ -407,6 +407,12 @@ def _mesh_piece(piece, edges, counts, cdt):
     if area / spacing**2 > MAX_PIECE_VERTICES:
         raise MeshError(f"{piece.name}: the particle distance is too small for its size")
 
+    return points, segments, samples, loops, spacing
+
+
+def _mesh_piece(piece, edges, counts, cdt):
+    points, segments, samples, loops, spacing = _sample_piece(piece, edges, counts)
+
     fixed = len(points)
     inside = _interior_points(loops, points, segments, spacing)
     smoothing_passes = 2 if len(inside) else 0
@@ -421,6 +427,10 @@ def _mesh_piece(piece, edges, counts, cdt):
         if step < smoothing_passes:
             inside = _smooth(out, faces)[where[fixed:]]
 
+    return _finish_piece(piece, edges, samples, where, out, faces)
+
+
+def _finish_piece(piece, edges, samples, where, out, faces):
     _check_outline(piece, samples, where, faces)
     a, b, c = out[faces[:, 0]], out[faces[:, 1]], out[faces[:, 2]]
     doubled = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
