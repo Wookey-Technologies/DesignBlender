@@ -4,6 +4,7 @@ import gpu
 import numpy as np
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from designblender.blender import fit_map, shape_object, simulate, state, store
 from designblender.blender.delaunay import cdt
@@ -16,6 +17,78 @@ from test_simulate import set_up, start, until
 def shown(ui):
     with ui.context():
         return fit_map.current(bpy.context)
+
+
+def pixels(ui, points, legend):
+    samples = []
+
+    def read():
+        if bpy.context.area == ui.area:
+            fb = gpu.state.active_framebuffer_get()
+            coords = [(x - ui.region.x, y - ui.region.y) for x, y in
+                      (_screen_of(ui, p) for p in points)] + legend
+            samples.append(np.array([fb.read_color(x, y, 1, 1, 4, 0, 'FLOAT')[0][0][:3]
+                                     for x, y in coords]))
+
+    handler = bpy.types.SpaceView3D.draw_handler_add(read, (), 'WINDOW', 'POST_PIXEL')
+    try:
+        with ui.context():
+            bpy.ops.wm.redraw_timer(type='DRAW_WIN', iterations=2)
+        assert samples, 'No viewport pixels were read'
+        return samples[-1]
+    finally:
+        bpy.types.SpaceView3D.draw_handler_remove(handler, 'WINDOW')
+
+
+def test_fit_map_cloth_pixels_match_legend_and_folds_keep_shading(ui):
+    garment = two_panels()
+    root = store.create(bpy.context, garment)
+    bpy.context.scene.designblender.garment = root
+    rest, positions, triangles = [], [], []
+    centers = []
+    for i, extension in enumerate((0, .1, .2, .2)):
+        x = (i - 1.5) * .21
+        corners = np.array(((-.08, -.08), (.08, -.08), (.08, .08), (-.08, .08)))
+        p = np.column_stack((corners[:, 0] + x, np.full(4, .14), corners[:, 1] + .9))
+        if i == 3:
+            p[:, 1] += corners[:, 0]
+            corners[:, 0] *= np.sqrt(2)
+        rest.extend(corners / (1 + extension))
+        positions.extend(p)
+        triangles.extend(((4 * i, 4 * i + 1, 4 * i + 2), (4 * i, 4 * i + 2, 4 * i + 3)))
+        centers.append(p.mean(0))
+    mesh = meshing.GarmentMesh([garment.pieces[0].id], np.array(rest), np.zeros(16, int),
+                               np.array(triangles), np.zeros(8, int), [], {})
+    obj = shape_object.show(root, mesh, np.array(positions))
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, -.4, .9))
+    target = bpy.context.object
+    bpy.context.scene.designblender.body = target
+    for other in bpy.context.scene.objects:
+        other.hide_set(other not in {root, obj, target})
+    bpy.context.scene.designblender_placement.show_guides = False
+    yield from _setup_3d_view(ui, target=(0, 0, .9), distance=1.8)
+    ui.region.data.view_perspective = 'ORTHO'
+    ui.area.spaces.active.overlay.show_overlays = True
+    maps = bpy.context.scene.designblender_fit_map
+    maps.mode = 'STRETCH'
+    maps.stretch = maps.along = maps.across = 20
+    for mode in ('STRETCH', 'ALONG', 'ACROSS'):
+        maps.mode = mode
+        yield from until(lambda: shown(ui).batch is not None, mode + ' pixel swatches')
+        swatches = pixels(ui, centers, [(41, 105), (184, 105), (327, 105)])
+        np.testing.assert_allclose(swatches[:3], swatches[4:], atol=.012)
+        shade = .75 + .25 / np.sqrt(2)
+        np.testing.assert_allclose(swatches[3], swatches[2] * shade, atol=.012)
+        assert np.linalg.norm(swatches[3] - swatches[2]) > .04, swatches
+    maps.mode = 'DISTANCE'
+    maps.distance = 20
+    yield from until(lambda: shown(ui).batch is not None, 'distance pixel swatches')
+    display = shown(ui)
+    np.testing.assert_allclose(display.values[:12], 40, atol=1e-4)
+    swatches = pixels(ui, centers[:3], [(327, 105)])
+    np.testing.assert_allclose(swatches[:3], np.repeat(swatches[3:], 3, axis=0), atol=.012)
+    ui.screenshot('fit-map-legend-pixels')
+    maps.mode = 'OFF'
 
 
 def test_fit_map_tube_all_maps_pointer_fit_stop_edit_undo(ui):
@@ -96,11 +169,11 @@ def test_fit_map_tube_all_maps_pointer_fit_stop_edit_undo(ui):
     obj.data.vertices[0].co.x += .02
     obj.data.update()
     yield
-    assert shown(ui) is None
+    assert shown(ui) is not display
     with ui.context():
         bpy.ops.ed.undo()
     yield
-    assert fit_map._display is None
+    yield from until(lambda: shown(ui) is not None and shown(ui).batch is not None, 'fit map after Undo')
     maps = bpy.context.scene.designblender_fit_map
     maps.mode = 'OFF'
     settings = bpy.context.scene.designblender_simulation
@@ -210,7 +283,7 @@ def test_fit_map_depth_occlusion_and_ten_thousand_point_frame_cost(ui):
     fit_map.clear()
 
 
-def test_fit_map_distance_follows_moving_cloth_frames(ui):
+def test_fit_map_distance_follows_fast_frames_and_catches_up_on_stop(ui):
     set_up(distance=.05)
     root = state.root(bpy.context)
     obj = shape_object.find(root)
@@ -223,27 +296,118 @@ def test_fit_map_distance_follows_moving_cloth_frames(ui):
     maps.mode = 'DISTANCE'
     yield from _setup_3d_view(ui, target=(0, 0, .9), distance=2)
     ui.area.spaces.active.overlay.show_overlays = True
-    start(ui)
-    revisions = set()
+    revisions, stale = set(), set()
+    original = fit_map.Distance.run
+
+    def slow(worker, positions):
+        time.sleep(.18)
+        return original(worker, positions)
 
     def measured():
         if bpy.context.area != ui.area:
             return
         display = fit_map.current(bpy.context)
-        if display is not None and display.batch is not None:
-            np.testing.assert_array_equal(display.positions, simulate._operator.drag.positions)
-            assert display.key == (display.revision, 'DISTANCE')
-            revisions.add(display.revision)
+        if display is not None:
+            if revisions:
+                assert display.values is not None, 'Distance flickered'
+            if display.batch is not None:
+                np.testing.assert_array_equal(display.positions, simulate._operator.drag.positions)
+                assert display.key[1] == 'DISTANCE' and display.key[0] <= display.revision
+                revisions.add(display.revision)
+                if display.key[0] < display.revision:
+                    stale.add(display.revision)
 
-    handler = bpy.types.SpaceView3D.draw_handler_add(measured, (), 'WINDOW', 'POST_PIXEL')
-    try:
-        yield from until(lambda: len(revisions) >= 3, 'distance on three moving cloth frames', seconds=30)
-    finally:
-        bpy.types.SpaceView3D.draw_handler_remove(handler, 'WINDOW')
+    with patch.object(fit_map.Distance, 'run', slow):
+        start(ui)
+        handler = bpy.types.SpaceView3D.draw_handler_add(measured, (), 'WINDOW', 'POST_PIXEL')
+        try:
+            yield from until(lambda: len(stale) >= 4, 'retained Distance on four faster cloth frames', seconds=30)
+        finally:
+            bpy.types.SpaceView3D.draw_handler_remove(handler, 'WINDOW')
+        with ui.context():
+            bpy.ops.designblender.stop_simulation()
+        yield from until(lambda: not simulate.running(), 'stopping moving fit map')
+        yield from until(lambda: shown(ui) is not None and shown(ui).batch is not None
+                         and shown(ui).key == (shown(ui).revision, 'DISTANCE'), 'final Distance catch-up')
+    display = shown(ui)
+    assert display.stopped
+    np.testing.assert_array_equal(display.positions, shape_object.read(shape_object.find(root)).positions)
+    expected, known, _ = original(display.distance, display.positions)
+    np.testing.assert_array_equal(display.values, expected[display.measure.vertices])
+    np.testing.assert_array_equal(display.known, known[display.measure.vertices])
+    ui.screenshot('fit-map-final-distance')
+    maps.mode = 'OFF'
+    settings.stop_when_settled = True
+
+
+def test_fit_map_real_sleeveless_top_all_maps_and_undo(ui):
+    from blender.test_placement_tools import make_standing_body
+    body = make_standing_body('Fit map mannequin', facing_y=1)
+    bpy.ops.object.select_all(action='DESELECT')
+    body.select_set(True)
+    bpy.context.view_layer.objects.active = body
+    body.data.remesh_voxel_size = .025
+    bpy.ops.object.voxel_remesh()
+    bpy.context.scene.designblender.body = body
+    yield from _setup_3d_view(ui, target=(0, 0, 1.17), distance=1.9)
+    sidebar = next(region for region in ui.area.regions if region.type == 'UI')
+    ui.at = (sidebar.x + sidebar.width // 2, sidebar.y + sidebar.height // 2)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    for _ in range(30):
+        ui.send('WHEELUPMOUSE', 'PRESS')
+        yield
+    ui.area.spaces.active.overlay.show_overlays = True
+    with ui.context():
+        assert bpy.ops.designblender.add_starter(kind='sleeveless_top') == {'FINISHED'}
+    root = state.root(bpy.context)
+    garment = store.load(root)
+    garment.particle_distance = .032
+    store.save(root, garment)
+    obj = shape_object.find(root)
+    for other in bpy.context.scene.objects:
+        other.hide_set(other not in {root, obj, body})
+    bpy.context.scene.designblender_placement.show_guides = False
+    settings = bpy.context.scene.designblender_simulation
+    settings.gravity, settings.floor, settings.stop_when_settled = False, False, False
+    maps = bpy.context.scene.designblender_fit_map
+    maps.mode = 'OFF'
+    start(ui)
+    yield from until(lambda: simulate._runner and simulate._runner.steps >= 140, 'starter top sewing')
+    steps = simulate._runner.steps
+    settings.gravity = True
+    yield from until(lambda: simulate._runner and simulate._runner.steps >= steps + 100, 'starter top drape')
     with ui.context():
         bpy.ops.designblender.stop_simulation()
-    yield from until(lambda: not simulate.running(), 'stopping moving fit map')
-    yield from until(lambda: shown(ui) is not None and shown(ui).batch is not None, 'stopped distance map')
-    assert shown(ui).stopped
+    yield from until(lambda: not simulate.running(), 'stopped top')
+    obj = shape_object.find(root)
+    saved = shape_object.read(obj)
+    assert len(garment.seams) == 4 and len(garment.pieces[0].outline) > 4
+    # Select maps later, after discarding all in-memory simulation measurements.
+    fit_map.clear()
+    for mode in ('STRETCH', 'ALONG', 'ACROSS', 'DISTANCE'):
+        maps.mode = mode
+        yield from until(lambda: shown(ui) is not None and shown(ui).batch is not None, 'saved top ' + mode)
+        display = shown(ui)
+        assert display.stopped and np.isfinite(display.values).all()
+        np.testing.assert_array_equal(display.positions, saved.positions)
+        expected = (display.distance.run(saved.positions)[0][display.measure.vertices]
+                    if mode == 'DISTANCE' else display.measure.measure(saved.positions, mode))
+        np.testing.assert_allclose(display.values, expected, atol=1e-8)
+        ui.screenshot('fit-map-top-' + mode.lower())
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Saved top fit')
+    obj.data.vertices[0].co.x += .02
+    obj.data.update()
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Edited top fit')
+    yield
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield from until(lambda: shown(ui) is not None and shown(ui).batch is not None, 'saved top after Undo')
+    display = shown(ui)
+    np.testing.assert_array_equal(display.positions, saved.positions)
+    assert display.stopped and not simulate.running()
+    maps = bpy.context.scene.designblender_fit_map
     maps.mode = 'OFF'
+    settings = bpy.context.scene.designblender_simulation
     settings.stop_when_settled = True

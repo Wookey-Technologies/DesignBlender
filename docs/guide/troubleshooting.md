@@ -69,6 +69,10 @@ or the shape before a simulation run.
 | **Fit: at …, going to …** | The first size is the one reached; the second is your request. Wait while they differ. If the tight message appears, give the cloth more room or edit the pattern. |
 | Fit returns to 100% after stopping | This is expected. The reached size was saved to the pattern. The next run starts from that size. |
 | **The garment is tight at …** | Shrinking reached its stretch limit. Increase Fit for more room, or edit the affected pattern area after stopping. Do not keep shrinking to force trapped cloth through the body. |
+| Fit colors are missing | Open **DesignBlender > Fit Map**, choose a map, turn Viewport Overlays on and leave Edit Mode. Any saved drape works, including after opening a file or Undo. Simulate first only if there is no drape. |
+| Distance colors lag while the cloth moves | The last completed colors follow the moving cloth while the next measurement runs. Stop and let it catch up before judging the final gap. **Updating fit map…** appears only before the first measurement. |
+| Distance asks for a body, or differs from the visible skin | Choose the current **Body**. Distance uses the same repaired collision surface as Simulate, including caps and thin shells. Purple means inside, pale means zero and orange means a gap. |
+| Stretch changed after editing the pattern | Fit Map keeps the rest coordinates saved with the drape and applies the document's current grain and Shrinkage. Elastic is a separate pull and does not shorten the fabric rest size. Rebuild or simulate when the drape should follow the new pattern. |
 | A frozen piece did not move with Fit | Frozen shapes stay fixed during the run. Their patterns still resize when it stops. Use Active to simulate them. |
 | Fabric looks gray | Switch the viewport to Material Preview. Check the piece's Fabric assignment and the chosen fabric's Color. |
 | A fabric control is disabled | A replacement material may not have the nodes that control needs. Use a generated fabric material if you want the panel to control the look. |

@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 
 from designblender.core.fit_map import Stretch, Surface, colors, interpolate
+from fit_map_reference import Surface as ReferenceSurface
 
 
 def cube():
@@ -111,6 +112,44 @@ class StretchTest(unittest.TestCase):
 
 
 class DistanceTest(unittest.TestCase):
+    def test_vectorized_surface_matches_original_on_body_variants(self):
+        vertices, triangles = cube()
+        vertices = vertices @ np.array(((1, .2, .1), (0, .8, .3), (.2, 0, 1.2))) + 1000
+        multipart = np.concatenate((vertices, vertices + (4, 0, 0), vertices + (8, 0, 0)))
+        parts = np.concatenate((triangles, triangles[:, ::-1] + 8, triangles[:-1] + 16))
+        variants = ((vertices, triangles), (vertices, triangles[:-1]),
+                    (vertices, np.concatenate((triangles[:-1], triangles[-1:, ::-1]))),
+                    (vertices, triangles[:, ::-1]), (multipart, parts))
+        points = np.random.default_rng(127).uniform(-2, 10, (60, 3)) + 1000
+        for positions, faces in variants:
+            with self.subTest(triangles=len(faces)):
+                old, new = ReferenceSurface(positions, faces), Surface(positions, faces)
+                np.testing.assert_array_equal(new.known, old.known)
+                np.testing.assert_allclose(new.normals, old.normals, atol=2e-14)
+                expected, known = old.measure(points)
+                actual, actual_known = new.measure(points)
+                np.testing.assert_allclose(actual, expected, atol=1e-12)
+                np.testing.assert_array_equal(actual_known, known)
+
+    def test_two_hundred_thousand_body_triangles_prepare_under_point_three_seconds(self):
+        n = 320
+        u, v = np.meshgrid(np.arange(n) * 2 * np.pi / n, np.arange(n) * 2 * np.pi / n)
+        positions = np.column_stack(((2 + np.cos(v.ravel())) * np.cos(u.ravel()),
+                                     (2 + np.cos(v.ravel())) * np.sin(u.ravel()), np.sin(v.ravel())))
+        a = np.arange(n * n).reshape(n, n)
+        b, c, d = np.roll(a, -1, axis=1), np.roll(a, -1, axis=0), np.roll(a, (-1, -1), (0, 1))
+        triangles = np.concatenate((np.column_stack((a.ravel(), b.ravel(), d.ravel())),
+                                    np.column_stack((a.ravel(), d.ravel(), c.ravel()))))
+        samples = []
+        for _ in range(3):
+            start = time.perf_counter()
+            surface = Surface(positions, triangles)
+            samples.append(time.perf_counter() - start)
+            self.assertTrue(surface.known.all())
+        seconds = np.median(samples)
+        print(f'Fit map body: {len(triangles):,} triangles, median {seconds * 1000:.2f} ms', flush=True)
+        self.assertLess(seconds, .3)
+
     def test_outside_inside_surface_edges_vertices_and_reversed_winding(self):
         vertices, triangles = cube()
         points = np.array(((1.1, 0, 0), (.9, 0, 0), (1, 0, 0), (2, 2, 0),

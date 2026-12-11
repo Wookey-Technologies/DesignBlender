@@ -2,6 +2,7 @@
 from concurrent.futures import Future
 from types import SimpleNamespace
 import time
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -83,7 +84,7 @@ class FitMapTest(unittest.TestCase):
         self.settings.mode = 'STRETCH'
         self.assertEqual(self.settings.stretch, 30)
         self.assertEqual(self.settings.along, 12)
-        self.assertEqual(self.settings.across, 20)
+        self.assertEqual(self.settings.across, 10)
         self.assertEqual(self.settings.distance, 20)
 
     def test_rest_setup_happens_before_the_first_shown_frame_only_when_enabled(self):
@@ -96,25 +97,71 @@ class FitMapTest(unittest.TestCase):
             fit_map.begin(self.root, self.obj, self.data, self.mesh, self.positions, [])
         self.assertIsNone(fit_map._display.measure)
 
-    def test_distance_old_worker_result_is_never_drawn_on_new_positions(self):
+    def test_distance_keeps_results_during_fast_frames_and_catches_up_on_stop(self):
         self.settings.mode = 'DISTANCE'
-        self.display.future = Future()
-        self.display.pending = self.display.revision
-        self.display.future.set_result((np.full(len(self.positions), 99), np.ones(len(self.positions), bool), .01))
-        self.display.update(self.obj, self.positions + (0, 0, .1), 1)
-        with patch.object(fit_map.Distance, 'run', return_value=(np.full(len(self.positions), 3),
-                           np.ones(len(self.positions), bool), .01)):
+        jobs = []
+
+        def submit(run, positions):
+            future = Future()
+            jobs.append((positions.copy(), future))
+            return future
+
+        with patch.object(fit_map, 'ThreadPoolExecutor') as pool:
+            pool.return_value.submit.side_effect = submit
             self.assertFalse(self.display.prepare(self.settings))
-            self.assertIsNone(self.display.values)
-            self.display.future.result(timeout=10)
+            first_revision = self.display.revision
+            for step in range(1, 5):
+                self.display.update(self.obj, self.positions + (0, 0, step * .01), 1)
+                self.assertFalse(self.display.prepare(self.settings))
+            jobs[0][1].set_result((np.full(len(self.positions), 9), np.ones(len(self.positions), bool), .01))
             self.assertTrue(self.display.prepare(self.settings))
-            np.testing.assert_array_equal(self.display.values, 3)
+            self.assertEqual(self.display.key, (first_revision, 'DISTANCE'))
+            np.testing.assert_array_equal(self.display.values, 9)
+            np.testing.assert_array_equal(jobs[1][0], self.display.positions)
+            for step in range(5, 9):
+                self.display.update(self.obj, self.positions + (0, 0, step * .01), 1)
+                self.assertTrue(self.display.prepare(self.settings))
+                np.testing.assert_array_equal(self.display.values, 9)
+            self.display.freeze(self.root, self.obj)
+            jobs[1][1].set_result((np.full(len(self.positions), 4), np.ones(len(self.positions), bool), .01))
+            self.assertTrue(self.display.prepare(self.settings))
+            np.testing.assert_array_equal(jobs[2][0], self.display.positions)
+            jobs[2][1].set_result((np.full(len(self.positions), 8), np.ones(len(self.positions), bool), .01))
+            self.assertTrue(self.display.prepare(self.settings))
+            self.assertEqual(self.display.key, (self.display.revision, 'DISTANCE'))
+            np.testing.assert_array_equal(self.display.values, 8)
+            self.assertEqual(len(jobs), 3)
 
     def test_missing_body_has_a_message_instead_of_a_distance(self):
         self.settings.mode = 'DISTANCE'
         self.display.bodies = []
         self.assertFalse(self.display.prepare(self.settings))
         self.assertIsNone(self.display.worker)
+
+    def test_fit_panel_is_easy_to_find_and_requests_simulation_only_without_a_drape(self):
+        panel = fit_map.DESIGNBLENDER_PT_fit_map
+        self.assertFalse(getattr(panel, 'bl_parent_id', ''))
+        from designblender.blender import MODULES, placement_tools
+        self.assertLess(MODULES.index(fit_map), MODULES.index(placement_tools))
+        self.assertLess(MODULES.index(fit_map), MODULES.index(simulate))
+        for field in ('stretch', 'along', 'across'):
+            self.assertEqual(getattr(self.settings, field), 10)
+        labels = []
+        layout = SimpleNamespace(prop=lambda *a, **kw: None,
+                                 label=lambda text: labels.append(text))
+        self.settings.mode = 'STRETCH'
+        fit_map.clear()
+        panel.draw(SimpleNamespace(layout=layout), self.context)
+        self.assertEqual(labels, [])
+        self.settings.mode = 'DISTANCE'
+        display = fit_map.current(self.context)
+        display.prepare(self.settings)
+        panel.draw(SimpleNamespace(layout=layout), self.context)
+        self.assertEqual(labels, ['Choose a body for Distance.'])
+        labels.clear()
+        bpy.data.objects.remove(self.obj, do_unlink=True)
+        panel.draw(SimpleNamespace(layout=layout), self.context)
+        self.assertEqual(labels, ['Simulate to see the fit.'])
 
     def test_off_cancels_distance_work_and_clear_releases_it(self):
         self.settings.mode = 'DISTANCE'
@@ -130,7 +177,8 @@ class FitMapTest(unittest.TestCase):
         fit_map.clear()
         self.assertTrue(worker.cancelled.is_set())
 
-    def test_live_mesh_edits_clear_but_simulates_own_positions_do_not(self):
+    def test_live_mesh_edits_refresh_but_simulates_own_positions_do_not(self):
+        self.settings.mode = 'STRETCH'
         positions = self.positions + (0, 0, .02)
         shape_object.move(self.obj, positions)
         self.display.update(self.obj, positions, 1)
@@ -139,9 +187,9 @@ class FitMapTest(unittest.TestCase):
         self.obj.data.vertices[0].co.x += .01
         self.obj.data.update()
         bpy.context.view_layer.update()
-        self.assertIsNone(fit_map.current(self.context))
+        self.assertIsNotNone(fit_map.current(self.context))
 
-    def test_stopped_result_survives_fit_bake_and_is_invalidated_by_edits(self):
+    def test_stopped_result_survives_fit_bake_and_refreshes_after_edits(self):
         self.settings.mode = 'STRETCH'
         self.display.update(self.obj, self.positions, .8)
         self.display.prepare(self.settings)
@@ -153,12 +201,13 @@ class FitMapTest(unittest.TestCase):
         self.obj.data.vertices[0].co.x += .01
         self.obj.data.update()
         bpy.context.view_layer.update()
-        self.assertIsNone(fit_map.current(self.context))
+        self.assertIsNotNone(fit_map.current(self.context))
 
-    def test_document_mesh_transform_edit_mode_and_lifecycle_invalidate(self):
+    def test_document_mesh_transform_and_lifecycle_refresh_with_edit_mode_paused(self):
         for change in ('document', 'mesh', 'move', 'rotate', 'scale', 'mode', 'load', 'undo', 'redo'):
             with self.subTest(change=change):
                 self.setUp()
+                self.settings.mode = 'STRETCH'
                 self.display.freeze(self.root, self.obj)
                 if change == 'document':
                     g = store.load(self.root)
@@ -180,7 +229,12 @@ class FitMapTest(unittest.TestCase):
                                 'redo': bpy.app.handlers.redo_pre}[change]
                     self.assertIn(fit_map.clear, handlers)
                     fit_map.clear()
-                self.assertIsNone(fit_map.current(self.context))
+                restored = fit_map.current(self.context)
+                if change == 'mode':
+                    self.assertIsNone(restored)
+                else:
+                    self.assertIsNotNone(restored)
+                    self.assertIsNot(restored, self.display)
 
     def test_world_transform_is_baked_once_and_pointer_reads_world_values(self):
         self.root.matrix_world = Matrix.Translation((3, -2, .5)) @ Matrix.Rotation(.73, 4, 'X') @ Matrix.Scale(1.7, 4)
@@ -216,6 +270,70 @@ class FitMapTest(unittest.TestCase):
         for mode in ('STRETCH', 'ALONG', 'ACROSS'):
             np.testing.assert_allclose(mapping.measure(self.positions, mode, .85),
                                        baked.measure(self.positions, mode), atol=1e-12)
+
+    def test_saved_drape_chosen_later_uses_saved_rest_and_current_settings(self):
+        fit_map.clear()
+        garment = store.load(self.root)
+        piece = garment.pieces[0]
+        piece.grain, piece.shrink_warp, piece.shrink_weft = .4, 10, -5
+        elastic.set_edges(garment, [piece.outline[0].id], 75, 2)
+        store.save(self.root, garment)
+        fresh = solver.cloth_input(garment, self.mesh, self.positions)[0]
+        # A later pattern edit does not replace the saved drape's flat coordinates.
+        piece.points = {key: (x * 1.5, y * 1.5) for key, (x, y) in piece.points.items()}
+        store.save(self.root, garment)
+        before = shape_object.read(self.obj)
+        self.settings.mode = 'ALONG'
+        display = fit_map.current(self.context)
+        self.assertTrue(display.stopped)
+        self.assertTrue(display.prepare(self.settings))
+        np.testing.assert_allclose(display.data.metric, fresh.metric, atol=1e-8)
+        expected = fit_map.measure.Stretch(fresh.metric, fresh.triangles, self.mesh.triangle_piece)
+        np.testing.assert_allclose(display.values, expected.measure(before.positions, 'ALONG'), atol=1e-4)
+        garment.elastics.clear()
+        store.save(self.root, garment)
+        plain = fit_map.current(self.context)
+        plain.prepare(self.settings)
+        np.testing.assert_array_equal(plain.values, display.values)
+        np.testing.assert_array_equal(shape_object.read(self.obj).rest, before.rest)
+        np.testing.assert_array_equal(shape_object.read(self.obj).positions, before.positions)
+
+    def test_opened_file_restores_all_maps_without_simulating(self):
+        self.settings.mode = 'STRETCH'
+        self.display.freeze(self.root, self.obj)
+        self.display.prepare(self.settings)
+        expected = self.display.values.copy()
+        path = str(Path('saved-fit-map.blend').resolve())
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        fit_map.clear()
+        bpy.ops.wm.open_mainfile(filepath=path)
+        settings = bpy.context.scene.designblender_fit_map
+        restored = fit_map.current(bpy.context)
+        self.assertTrue(restored.stopped)
+        self.assertFalse(simulate.running())
+        for mode in ('STRETCH', 'ALONG', 'ACROSS'):
+            settings.mode = mode
+            self.assertTrue(restored.prepare(settings))
+            np.testing.assert_allclose(restored.values, expected, atol=1e-4)
+        bpy.ops.mesh.primitive_plane_add(size=2, location=(0, 0, .9))
+        bpy.context.scene.designblender.body = bpy.context.object
+        settings.mode = 'DISTANCE'
+        restored = fit_map.current(bpy.context)
+        self.assertFalse(restored.prepare(settings))
+        restored.future.result(timeout=10)
+        self.assertTrue(restored.prepare(settings))
+        prepared = body.read(bpy.context, bpy.context.scene.designblender.body)
+        np.testing.assert_array_equal(restored.distance.surface.positions, prepared.positions)
+
+    def test_deleted_pattern_piece_keeps_its_saved_drape_measurable(self):
+        garment = store.load(self.root)
+        garment.pieces.pop()
+        garment.seams.clear()
+        store.save(self.root, garment)
+        self.settings.mode = 'STRETCH'
+        restored = fit_map.current(self.context)
+        self.assertTrue(restored.prepare(self.settings))
+        np.testing.assert_allclose(restored.values, 0, atol=1e-5)
 
     def test_maps_leave_simulation_bitwise_identical(self):
         p = self.garment.pieces[0]
@@ -267,7 +385,13 @@ class FitMapTest(unittest.TestCase):
         display.freeze(self.root, self.obj)
         target.location.x += .1
         bpy.context.view_layer.update()
-        self.assertIsNone(fit_map.current(self.context))
+        restored = fit_map.current(self.context)
+        self.assertIsNot(restored, display)
+        self.assertFalse(restored.prepare(self.settings))
+        restored.future.result(timeout=10)
+        self.assertTrue(restored.prepare(self.settings))
+        prepared = body.read(bpy.context, target)
+        np.testing.assert_array_equal(restored.distance.surface.positions, prepared.positions)
 
     def test_distance_worker_ten_thousand_points_and_main_thread_cost(self):
         angle = np.arange(10000) * 2 * np.pi / 10000

@@ -243,9 +243,9 @@ for the next run. Frozen cloth stays fixed while running, but its pattern also
 resizes when stopping. Fit is a global size change; use Edit Shape to change
 only a neckline, armhole or other local fit.
 
-Open **Simulation > Fit Map** to color the draped cloth. Choose **Off**,
+Open **3D View > DesignBlender > Fit Map** to color any saved drape. Choose **Off**,
 **Stretch**, **Along Grain**, **Across Grain** or **Distance to Body**.
-Each map remembers one **Range**, initially **20%** for stretch or **20 mm**
+Each map remembers one **Range**, initially **10%** for stretch or **20 mm**
 for distance. The legend shows the units and the ends of that range; values
 beyond it keep the end color. Point at visible cloth to read its value in the
 legend. Viewport Overlays must be on.
@@ -254,24 +254,28 @@ legend. Viewport Overlays must be on.
 **Across Grain** follow each piece's grain. Blue means no extension or
 compression; green through yellow means increasing extension. Folds and ease
 are not colored as tightness. Measurements use the simulation's fabric rest
-size, including shrinkage and the reached Fit size. Elastic pulls the cloth
+size saved with the drape, including the reached Fit size, and the document's
+current grain and Shrinkage settings. Later pattern edits leave the saved
+drape's rest coordinates in use until the cloth is rebuilt. Elastic pulls the cloth
 with its own relaxed length; gathered fabric can remain neutral while its
 stretched neighbors light up. Values are averaged by rest area within each
 piece, keeping the two sides of a sewn join separate. These are fabric
 extension measurements, not pressure readings.
 
-**Distance to Body** measures to the collision surface used for this drape,
+**Distance to Body** measures to the currently chosen body's collision surface,
 including any openings closed or sheets thickened for collision. Purple is
 negative distance inside a closed surface, pale is zero, and orange is a
 positive gap in millimeters. Open or inconsistently wound surfaces have an
 unsigned gap: the legend says that the side is unknown. This works with
 nonhuman shapes and separate body parts too.
 
-Maps update during Simulate and remain on the stopped drape. Distance may
-briefly say **Updating fit map…** while its measurement finishes; colors
-appear only on the matching cloth shape. **Off** stops measurements. Editing
-the pattern or mesh, transforming the stopped shape or body, Undo, Redo, or
-loading a file clears the result. Simulate again to measure the new shape.
+Maps work after opening a file, Undo or Redo, and when chosen later, without
+starting Simulate. Maps update during Simulate and remain on the stopped drape.
+Distance says **Updating fit map…** only before its first result. While a new
+measurement runs, its last colors follow the current cloth; after Stop it catches
+up to the final shape. Gentle shading keeps folds visible; cloth facing the
+view matches the legend. **Off** stops measurements. Changes to the cloth,
+document or body refresh the measurements. Leave Edit Mode to see the map.
 Maps change only the view, leaving the garment's materials and colors intact.
 
 ## Pins
@@ -468,9 +472,10 @@ means the body check is skipped. A skipped check has not passed.
 
 Click the selection icon beside a finding to select its cloth vertices in Edit
 Mode. Return to Object Mode before simulation. **Changed since the last check**
-means run it again. **Show Stretch** colors visible simulated cloth blue through
-green to red; **Stretch Limit** sets the amount shown as red. This display does
-not set Fit's stopping limit.
+means run it again. Use the separate **Fit Map** panel for stretch, grain
+extension and distance colors on the drape. Its **Range** sets the legend's
+end color and does not set Fit's stopping limit. The former **Show Stretch**
+controls have been replaced by Fit Map.
 
 Choose **Measure** in the 3D toolbar. Click the body for a **Girth**, meaning
 distance around a section. Drag to tilt the section. When cloth crosses the

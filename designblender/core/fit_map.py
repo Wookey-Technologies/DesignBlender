@@ -58,39 +58,43 @@ class Surface:
         self.triangles = np.array(triangles, int, copy=True)
         self.corners = self.positions[self.triangles]
         n = len(self.positions)
-        parent = np.arange(n)
-
-        def root(i):
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
-        edges = {}
-        for tri in self.triangles:
-            for a, b in zip(tri, np.roll(tri, -1)):
-                parent[root(b)] = root(a)
-                edges.setdefault((min(a, b), max(a, b)), []).append((a, b))
-        groups = np.array([root(i) for i in range(n)])
-        labels = groups[self.triangles[:, 0]]
+        # Sort undirected edges once for winding checks and edge normals.
+        edges = self.triangles[:, ((0, 1), (0, 2), (1, 2))].reshape(-1, 2)
+        keys = edges.min(axis=1) * n + edges.max(axis=1)
+        order = np.argsort(keys, kind='stable')
+        starts = np.r_[0, np.flatnonzero(np.diff(keys[order])) + 1]
+        counts = np.diff(np.r_[starts, len(edges)])
+        unique = edges[order[starts]]
+        groups = np.arange(n)
+        u, v = unique.T
+        while True:
+            low = np.minimum(groups[u], groups[v])
+            new = groups.copy()
+            np.minimum.at(new, groups[u], low)
+            np.minimum.at(new, groups[v], low)
+            new = new[new]
+            if np.array_equal(new, groups):
+                break
+            groups = new
+        labels, first, inverse = np.unique(groups[self.triangles[:, 0]],
+                                           return_index=True, return_inverse=True)
         a, b, c = self.corners.transpose(1, 0, 2)
         normals = np.cross(b - a, c - a)
         lengths = np.linalg.norm(normals, axis=1)
         normals /= np.maximum(lengths[:, None], 1e-30)
-        bad = {groups[a] for (a, b), uses in edges.items()
-               if len(uses) != 2 or uses[0] != uses[1][::-1]}
-        bad.update(labels[lengths <= 1e-18])
-        for label in np.unique(labels):
-            own = labels == label
-            # Subtract a local origin to retain precision far from world zero.
-            origin = a[own][0]
-            volume = np.einsum('ij,ij->', a[own] - origin,
-                               np.cross(b[own] - origin, c[own] - origin))
-            if abs(volume) <= 1e-18:
-                bad.add(label)
-            elif volume < 0:
-                normals[own] *= -1
-        self.known = ~np.isin(labels, list(bad))
+        direction = np.where(edges[:, 0] < edges[:, 1], 1, -1).reshape(-1, 3)
+        direction[:, 1] *= -1
+        balanced = np.add.reduceat(direction.ravel()[order], starts) == 0
+        bad = np.zeros(n, bool)
+        bad[groups[unique[(counts != 2) | ~balanced, 0]]] = True
+        bad[groups[self.triangles[lengths <= 1e-18, 0]]] = True
+        # A local origin retains precision far from world zero.
+        origin = a[first][inverse]
+        volume = np.bincount(inverse, weights=np.einsum('ij,ij->i', a - origin,
+                                      np.cross(b - origin, c - origin)))
+        bad[labels[np.abs(volume) <= 1e-18]] = True
+        normals[volume[inverse] < 0] *= -1
+        self.known = ~bad[labels[inverse]]
         vertex_normals = np.zeros((n, 3))
         for k in range(3):
             u = self.corners[:, (k + 1) % 3] - self.corners[:, k]
@@ -99,14 +103,12 @@ class Surface:
             for axis in range(3):
                 vertex_normals[:, axis] += np.bincount(self.triangles[:, k],
                     weights=angle * normals[:, axis], minlength=n)
-        edge_normals = {edge: np.zeros(3) for edge in edges}
-        for tri, normal in zip(self.triangles, normals):
-            for u, v in ((0, 1), (0, 2), (1, 2)):
-                edge_normals[tuple(sorted((tri[u], tri[v])))] += normal
+        summed = np.add.reduceat(np.repeat(normals, 3, axis=0)[order], starts, axis=0)
+        edge_normals = np.empty((len(edges), 3))
+        edge_normals[order] = np.repeat(summed, counts, axis=0)
         self.normals = np.empty((len(self.triangles), 7, 3))
         self.normals[:, :3] = vertex_normals[self.triangles]
-        for k, (u, v) in enumerate(((0, 1), (0, 2), (1, 2)), 3):
-            self.normals[:, k] = [edge_normals[tuple(sorted((t[u], t[v])))] for t in self.triangles]
+        self.normals[:, 3:6] = edge_normals.reshape(-1, 3, 3)
         self.normals[:, 6] = normals
 
     def nearest(self, points):

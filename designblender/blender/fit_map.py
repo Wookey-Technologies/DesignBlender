@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Temporary fit colors on the positions already shown by Simulate."""
+"""Temporary fit colors on live cloth or a saved drape."""
 
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
+from types import SimpleNamespace
 
 import blf
 import bpy
@@ -16,7 +17,8 @@ from gpu_extras.batch import batch_for_shader
 from mathutils.bvhtree import BVHTree
 
 from ..core import fit_map as measure
-from . import cloth_drag, shape_object, state, store
+from ..core.fabric_metric import rest_metric
+from . import body, cloth_drag, shape_object, state, store
 
 _display = None
 _pointer = None
@@ -66,6 +68,7 @@ class Display:
         self.document = root[store.PROPERTY]
         self.matrix = shape_object.world_matrix(obj)
         self.data, self.mesh, self.bodies = data, mesh, bodies
+        self.error = None
         target = bpy.context.scene.designblender.body
         self.body = None if target is None else (target.name, target.session_uid, target.matrix_world.copy())
         self.stopped = False
@@ -83,14 +86,15 @@ class Display:
     def update(self, obj, positions, scale):
         if self.positions is not None and self.scale == scale and np.array_equal(self.positions, positions):
             return
-        self.positions, self.scale = positions, scale
+        self.positions, self.scale = np.array(positions, copy=True), scale
         self.matrix = shape_object.world_matrix(obj)
         self.local = np.empty(len(obj.data.vertices) * 3, np.float32)
         obj.data.vertices.foreach_get('co', self.local)
         self.revision += 1
-        self.values = self.batch = self.hover = None
+        self.batch = self.hover = None
 
     def freeze(self, root, obj):
+        self.update(obj, shape_object.read(obj).positions, self.scale)
         self.stopped = True
         self.document = root[store.PROPERTY]
         self.mesh_uid = obj.data.session_uid
@@ -110,10 +114,10 @@ class Display:
 
     def valid(self):
         root, obj = bpy.data.objects.get(self.root), bpy.data.objects.get(self.object)
-        if self.stopped and self.body is not None:
-            name, uid, matrix = self.body
-            body = bpy.data.objects.get(name)
-            if body is None or body.session_uid != uid or body.matrix_world != matrix:
+        if self.stopped:
+            target = bpy.context.scene.designblender.body
+            chosen = None if target is None else (target.name, target.session_uid, target.matrix_world)
+            if chosen != self.body:
                 return False
         return (root is not None and root.session_uid == self.root_uid
                 and root.get(store.PROPERTY) == self.document
@@ -131,27 +135,32 @@ class Display:
         started = time.perf_counter()
         self.setup()
         if settings.mode == 'DISTANCE':
+            if self.bodies is None:
+                target = bpy.context.scene.designblender.body
+                try:
+                    self.bodies = [] if target is None else [body.read(bpy.context, target)]
+                except body.BodyError as error:
+                    self.bodies, self.error = [], str(error)
             if not self.bodies:
                 self.values = self.batch = self.hover = None
                 return False
             if self.future is not None and self.future.done():
                 revision, future = self.pending, self.future
                 self.future = None
-                values, known, self.seconds = future.result()
-                if revision == self.revision:
+                result = future.result()
+                if result is not None:
+                    values, known, self.seconds = result
                     self.values = values[self.measure.vertices]
                     self.known = known[self.measure.vertices]
-                    self.key = key
+                    self.key = revision, 'DISTANCE'
                     self.batch = None
-                    return True
-            if self.future is None:
+            if self.future is None and self.key != key:
                 if self.worker is None:
                     self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='Fit distance')
                     self.distance = Distance(self.bodies)
                 self.pending = self.revision
                 self.future = self.worker.submit(self.distance.run, self.positions)
-            self.values = self.batch = self.hover = None
-            return False
+            return self.values is not None
         self.values = self.measure.measure(self.positions, settings.mode, self.scale)
         self.known = np.ones(len(self.values), bool)
         self.batch = None
@@ -206,13 +215,26 @@ def clear(*_):
 
 
 def current(context):
-    if _display is None:
-        return None
-    if not _display.valid():
-        clear()
-        return None
+    global _display
     root = state.root(context)
-    return _display if root is not None and root.name == _display.root else None
+    if _display is not None and (not _display.valid() or root is None or root.name != _display.root):
+        clear()
+    if _display is None and context.scene.designblender_fit_map.mode != 'OFF' and root is not None:
+        obj = shape_object.find(root)
+        if obj is not None and obj.mode == 'OBJECT':
+            shape = shape_object.read(obj)
+            if len(shape.triangles):
+                shape.triangle_piece = shape.vertex_piece[shape.triangles[:, 0]]
+                data = SimpleNamespace(metric=rest_metric(store.load(root), shape), triangles=shape.triangles)
+                _display = Display(root, obj, data, shape, shape.positions, None)
+                _display.freeze(root, obj)
+                if not bpy.app.background and not bpy.app.timers.is_registered(start_pointer):
+                    bpy.app.timers.register(start_pointer)
+    return _display
+
+
+def start_pointer():
+    watch(bpy.context)
 
 
 @persistent
@@ -243,6 +265,7 @@ def watch(context):
 
 
 def refresh(self, context):
+    current(context)
     if _display is not None:
         if self.mode != 'DISTANCE':
             _display.close()
@@ -262,9 +285,9 @@ def recolor(self, context):
 
 class FitMapSettings(PropertyGroup):
     mode: EnumProperty(name='Fit Map', items=_MODES, default='OFF', update=refresh)
-    stretch: FloatProperty(name='Range (%)', default=20, min=.1, soft_max=100, update=recolor)
-    along: FloatProperty(name='Range (%)', default=20, min=.1, soft_max=100, update=recolor)
-    across: FloatProperty(name='Range (%)', default=20, min=.1, soft_max=100, update=recolor)
+    stretch: FloatProperty(name='Range (%)', default=10, min=.1, soft_max=100, update=recolor)
+    along: FloatProperty(name='Range (%)', default=10, min=.1, soft_max=100, update=recolor)
+    across: FloatProperty(name='Range (%)', default=10, min=.1, soft_max=100, update=recolor)
     distance: FloatProperty(name='Range (mm)', default=20, min=.1, soft_max=100, update=recolor)
 
 
@@ -272,7 +295,6 @@ class DESIGNBLENDER_PT_fit_map(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = 'DesignBlender'
-    bl_parent_id = 'DESIGNBLENDER_PT_simulate'
     bl_label = 'Fit Map'
 
     def draw(self, context):
@@ -282,9 +304,12 @@ class DESIGNBLENDER_PT_fit_map(Panel):
             self.layout.prop(settings, _RANGES[settings.mode])
             display = current(context)
             if display is None:
-                self.layout.label(text='Simulate to see the fit.')
-            elif settings.mode == 'DISTANCE' and not display.bodies:
-                self.layout.label(text='Choose a body, then Simulate.')
+                root = state.root(context)
+                obj = shape_object.find(root) if root is not None else None
+                self.layout.label(text='Leave Edit Mode to see the fit.' if obj is not None and obj.mode != 'OBJECT'
+                                  else 'Simulate to see the fit.')
+            elif settings.mode == 'DISTANCE' and display.bodies is not None and not display.bodies:
+                self.layout.label(text=display.error or 'Choose a body for Distance.')
 
 
 class DESIGNBLENDER_OT_fit_map_pointer(Operator):
@@ -330,8 +355,10 @@ def shader():
     if _shader is None:
         interface = gpu.types.GPUStageInterfaceInfo('fit_color')
         interface.smooth('VEC4', 'tint')
+        interface.smooth('VEC3', 'viewPosition')
         info = gpu.types.GPUShaderCreateInfo()
         info.push_constant('MAT4', 'matrix')
+        info.push_constant('MAT4', 'viewMatrix')
         info.vertex_in(0, 'VEC3', 'pos')
         info.vertex_in(1, 'VEC4', 'color')
         info.vertex_out(interface)
@@ -341,9 +368,20 @@ def shader():
                 gl_Position = matrix * vec4(pos, 1.0);
                 gl_Position.z -= 0.000001 * gl_Position.w;
                 tint = color;
+                viewPosition = (viewMatrix * vec4(pos, 1.0)).xyz;
             }
         ''')
-        info.fragment_source('void main() { fragColor = tint; }')
+        info.fragment_source('''
+            void main() {
+                vec3 normal = normalize(cross(dFdx(viewPosition), dFdy(viewPosition)));
+                float shade = 0.75 + 0.25 * abs(normal.z);
+                // The POST_VIEW framebuffer encodes linear output as sRGB.
+                vec3 rgb = tint.rgb * shade;
+                vec3 linear = mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)),
+                                  greaterThan(rgb, vec3(0.04045)));
+                fragColor = vec4(linear, tint.a);
+            }
+        ''')
         _shader = gpu.shader.create_from_info(info)
     return _shader
 
@@ -380,6 +418,7 @@ def draw():
         gpu.state.blend_set('NONE')
         program.bind()
         program.uniform_float('matrix', context.region_data.perspective_matrix)
+        program.uniform_float('viewMatrix', context.region_data.view_matrix)
         display.batch.draw(program)
     finally:
         gpu.state.depth_test_set(depth)
@@ -419,7 +458,8 @@ def draw_legend():
         rectangle(28, 42, 320, 108, [(.025, .025, .035, .94)] * 4)
         text(40, 130, label)
         if not ready:
-            text(40, 102, 'Choose a body, then Simulate.' if distance and not display.bodies else 'Updating fit map…')
+            text(40, 102, (display.error or 'Choose a body for Distance.')
+                 if distance and not display.bodies else 'Updating fit map…')
             return
         stops = np.linspace(-limit if distance else 0, limit, 33)
         colors = measure.colors(stops, limit, distance)
@@ -473,6 +513,8 @@ def register():
 def unregister():
     global _shader
     clear()
+    if bpy.app.timers.is_registered(start_pointer):
+        bpy.app.timers.unregister(start_pointer)
     if _pointer is not None:
         _pointer.cancel(bpy.context)
     for handler in _draw_handlers:
