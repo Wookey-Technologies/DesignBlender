@@ -5,7 +5,7 @@ import copy
 
 import bpy
 import numpy as np
-from bpy.props import BoolProperty, PointerProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Menu, Operator, Panel, PropertyGroup, WorkSpaceTool
 
 from ..core import curves, drafting, editing, meshing, picking, placement, shaping, symmetry
@@ -263,6 +263,70 @@ class ShapeSettings(PropertyGroup):
     sew_cut: BoolProperty(name="Sew the cut", default=True)
     keep_join_line: BoolProperty(name="Keep join line", description="Keep the old edge as an internal line with its fold")
     move_outline: BoolProperty(name="Move outline", description="Move the outline instead of adding an internal line")
+    pleat_depth: FloatProperty(name="Depth", subtype="DISTANCE", unit="LENGTH", default=.02, min=.0001)
+    pleat_kind: EnumProperty(name="Kind", items=(("knife", "Knife", "One facing fold"),
+                                              ("box", "Box", "Two folds facing away from each other")))
+    pleat_flip: BoolProperty(name="Flip", description="Face left instead of right; invert a box pleat")
+    pleat_count: IntProperty(name="Count", default=1, min=1, max=100)
+    pleat_spacing: FloatProperty(name="Spacing", description="Finished distance; at least depth + 3 mm for knives, twice depth + 3 mm for boxes",
+                                subtype="DISTANCE", unit="LENGTH", default=0, min=0)
+    pleat_sew: BoolProperty(name="Sew pleat ends", default=True)
+    pleat_close: EnumProperty(name="Close", items=(("start", "Start", "Close where the line starts"),
+                                                ("end", "End", "Close where the line ends"),
+                                                ("both", "Both", "Close both ends")))
+
+
+def _pleat_settings(layout, context):
+    settings = context.scene.designblender_shape
+    selected = line_tools._selected_lines(state.garment(context))
+    if len(selected) == 1:
+        piece, line = shaping._find_line(state.garment(context), selected[0].id)
+        start = editing.to_table(piece, piece.points[line.edges[0].start])
+        x, y = (state.format_length(context, v) for v in start)
+        layout.label(text=f"Start: X {x}, Y {y}")
+    for prop in ("pleat_kind", "pleat_depth", "pleat_flip", "pleat_count", "pleat_spacing", "pleat_sew"):
+        layout.prop(settings, prop)
+    row = layout.row()
+    row.enabled = settings.pleat_sew
+    row.prop(settings, "pleat_close")
+    layout.label(text="Start to end: right; Flip: left")
+
+
+class DESIGNBLENDER_OT_pleat(Command, Operator):
+    """Add cloth and flat folds at one straight internal line"""
+
+    bl_idname = "designblender.pleat"
+    bl_label = "Pleat"
+
+    def execute(self, context):
+        from . import simulate
+        if simulate.running():
+            self.report({"WARNING"}, "Stop simulation before pleating")
+            return {"CANCELLED"}
+        root = state.root(context)
+        before = store.load(root)
+        garment = copy.deepcopy(before)
+        settings = context.scene.designblender_shape
+        try:
+            selected = line_tools._selected_lines(garment)
+            if len(selected) != 1:
+                raise editing.EditError("Select one straight open internal line to pleat")
+            result = shaping.pleat(garment, selected[0].id, settings.pleat_depth, settings.pleat_kind,
+                                   settings.pleat_flip, settings.pleat_count, settings.pleat_spacing,
+                                   settings.pleat_sew, settings.pleat_close)
+            prepared = shape_object.pleat_shape(root, before, garment, result['moves'])
+        except (editing.EditError, meshing.MeshError, placement.PlacementError) as error:
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        store.save(root, garment)
+        if prepared is not None:
+            shape_object.show(root, *prepared)
+        state.hover = None
+        state.garment(context)
+        state.selection.clear()
+        state.selection.update(result['lines'])
+        state.redraw(context)
+        return {"FINISHED"}
 
 
 class DESIGNBLENDER_OT_cut(Command, Operator):
@@ -368,6 +432,9 @@ class DESIGNBLENDER_MT_shape(Menu):
         self.layout.separator()
         self.layout.operator("designblender.join_pieces")
         self.layout.prop(context.scene.designblender_shape, "keep_join_line")
+        self.layout.separator()
+        self.layout.operator("designblender.pleat")
+        _pleat_settings(self.layout, context)
 
 
 class DESIGNBLENDER_OT_shape_menu(Operator):
@@ -408,6 +475,11 @@ class DESIGNBLENDER_PT_shape(Panel):
         row = layout.row(align=True)
         row.operator("designblender.join_pieces")
         row.prop(context.scene.designblender_shape, "keep_join_line")
+        layout.separator()
+        row = layout.row()
+        row.enabled = len(line_tools._selected_lines(state.garment(context))) == 1
+        row.operator("designblender.pleat")
+        _pleat_settings(layout, context)
 
 
 class DartTool(PatternWorkSpaceTool, WorkSpaceTool):
@@ -441,7 +513,7 @@ class OffsetTool(PatternWorkSpaceTool, WorkSpaceTool):
 
 
 _CLASSES = (ShapeSettings, DESIGNBLENDER_OT_dart, DESIGNBLENDER_OT_shape_hover, DESIGNBLENDER_OT_spread,
-            DESIGNBLENDER_OT_offset, DESIGNBLENDER_OT_cut, DESIGNBLENDER_OT_join_pieces, DESIGNBLENDER_MT_shape,
+            DESIGNBLENDER_OT_offset, DESIGNBLENDER_OT_cut, DESIGNBLENDER_OT_pleat, DESIGNBLENDER_OT_join_pieces, DESIGNBLENDER_MT_shape,
             DESIGNBLENDER_OT_shape_menu, DESIGNBLENDER_PT_shape)
 _TOOLS = (DartTool, SpreadTool, OffsetTool)
 _menu_key = None
