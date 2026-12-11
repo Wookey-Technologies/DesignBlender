@@ -195,3 +195,101 @@ def test_finished_mesh_body_clearance_panel_undo(ui):
     p, t = surface(obj)
     assert not tree(p, t).overlap(tree(collision.positions, collision.triangles))
     ui.screenshot('finished_clearance_after_panel_change')
+
+
+def test_finished_mesh_rebuild_for_chosen_body_click_confirmation_undo_and_pose(ui):
+    from blender.test_finish_armature import rigged_tubes
+    from blender.test_finish_rebuild import evaluated
+    from designblender.blender import finish_armature, finish_rebuild
+    root, cloth, _ = _make_draped_tube(radius=.12)
+    first_rig, first = rigged_tubes(rings=9, sides=24)
+    first_rig_name = first_rig.name
+    with ui.context():
+        bpy.ops.designblender.create_finished_mesh()
+        bpy.ops.designblender.attach_finished_mesh()
+    root_name = root.name
+    old = finished_mesh.find(root)
+    old_name = old.name
+    for obj in bpy.context.scene.objects:
+        if obj not in {root, cloth, old, first, first_rig}:
+            obj.hide_set(True)
+    first_rig.hide_set(True)
+    yield from _view(ui)
+    ui.screenshot('rebuild_first_body')
+    next_rig, target = rigged_tubes(rings=9, sides=24)
+    next_rig_name = next_rig.name
+    target.name = 'Second wider body'
+    for vertex in target.data.vertices:
+        vertex.co.x *= 1.4
+        vertex.co.y *= 1.4
+    next_rig.hide_set(True)
+    first.hide_set(True)
+    # A new drape is already fitted around the second body.
+    positions = shape_object.read(cloth).positions
+    positions[:, :2] *= 1.4
+    shape_object.move(cloth, positions)
+    finished_mesh.show(root, True)
+    yield from _view(ui)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before body rebuild')
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    # The same panel row now offers Rebuild for Chosen Body instead of Update.
+    yield from _click(ui, sidebar.x + sidebar.width // 2, sidebar.y + 48)
+    yield
+    ui.screenshot('rebuild_confirmation')
+    assert finished_mesh.find(root) == old
+    # Cancel must keep the old finish and its rig.
+    yield from ui.key('ESC')
+    assert finished_mesh.find(root) == old
+    assert old[finish_armature._RIG] == first_rig
+    yield from _click(ui, sidebar.x + sidebar.width // 2, sidebar.y + 48)
+    yield
+    yield from ui.key('RET')
+    yield
+    replacement = finished_mesh.find(root)
+    assert replacement != old
+    assert replacement.name == old_name
+    assert replacement[finish_armature._RIG] == next_rig
+    assert old[finish_rebuild.BACKUP]
+    ui.screenshot('rebuild_second_body')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    root = bpy.data.objects[root_name]
+    old = finished_mesh.find(root)
+    assert old.name == old_name
+    assert old[finish_armature._RIG].name == first_rig_name
+    assert not any(obj.get(finish_rebuild.BACKUP) for obj in root.children)
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    root = bpy.data.objects[root_name]
+    replacement = finished_mesh.find(root)
+    next_rig = replacement[finish_armature._RIG]
+    assert next_rig.name == next_rig_name
+    target = replacement[finished_mesh._BODY]
+    next_rig.hide_set(False)
+    for obj in bpy.context.scene.objects:
+        if obj not in {root, shape_object.find(root), replacement, target, next_rig}:
+            obj.hide_viewport = True
+    target.hide_viewport = False
+    target.hide_set(False)
+    replacement.hide_viewport = False
+    replacement.hide_set(False)
+    yield
+    before = evaluated(replacement)
+    body_before = evaluated(target)
+    next_rig.pose.bones[1].rotation_mode = 'XYZ'
+    next_rig.pose.bones[1].rotation_euler.y = .65
+    bpy.context.scene.frame_set(bpy.context.scene.frame_current)
+    after = evaluated(replacement)
+    body_after = evaluated(target)
+    assert np.max(abs(after-before)) > .08
+    assert np.max(abs(body_after-body_before)) > .08
+    for _ in range(5):
+        yield
+    ui.screenshot('rebuild_second_body_posed')
+    # Moving the first rig must not move this garment any more.
+    first_rig = bpy.data.objects[first_rig_name]
+    first_rig.pose.bones[0].location.y = .2
+    np.testing.assert_array_equal(evaluated(replacement), after)
