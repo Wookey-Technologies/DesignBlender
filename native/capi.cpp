@@ -8,11 +8,16 @@
 #include "SansarClothFit/VbdScene.h"
 #include "body_holds.h"
 #include "point_holds.h"
+#include "piece_loads.h"
+#include "thread_priority.h"
+#include "threads.h"
 
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #define DBS_API extern "C" __declspec(dllexport)
@@ -24,13 +29,19 @@ namespace cf = SansarClothFit;
 
 struct dbs_session
 {
-    explicit dbs_session(uint32_t threads) : executor(threads) {}
+    explicit dbs_session(uint32_t threads)
+    {
+        if (threads)
+            executor.emplace(threads);
+    }
 
-    cf::CpuExecutor executor;
+    std::optional<cf::CpuExecutor> executor;
     cf::VbdScene scene;
     cf::MeshInput cloth;
     std::vector<uint8_t> locked;
     std::vector<DesignBlender::ElasticSegment> elastics;
+    std::vector<int32_t> layers;
+    std::vector<double> pressures;
     std::string message;
     uint32_t clothMesh = cf::invalidId;
     std::vector<uint32_t> held; // cloth vertices, not solver particles
@@ -52,6 +63,7 @@ struct dbs_fabric
 template <class F>
 static int guarded(dbs_session* s, F&& work)
 {
+    DesignBlender::ThreadPriority priority;
     try
     {
         work();
@@ -131,7 +143,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 12; }
+DBS_API uint32_t dbs_version() { return 13; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -215,6 +227,32 @@ DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest,
         cloth.bodySkinOffset = cloth.fabric.bodySkinOffset;
         s->locked.assign(locked, locked + vertices);
         s->cloth = std::move(cloth);
+    });
+}
+
+DBS_API int dbs_set_layers(dbs_session* s, const int32_t* layers, uint32_t count)
+{
+    return guarded(s, [&] {
+        require(!s->started && count == s->cloth.triangles.size(), "Set each piece's layer before simulating.");
+        for (uint32_t f = 0; f < count; ++f)
+            require(layers[f] >= -1000 && layers[f] <= 1000,
+                    "Layer must be a whole number between -1000 and 1000.");
+        s->layers.assign(layers, layers + count);
+        if (count && std::all_of(s->layers.begin(), s->layers.end(), [&](int32_t layer) { return layer == layers[0]; }))
+            s->layers.clear();
+    });
+}
+
+DBS_API int dbs_set_pressures(dbs_session* s, const double* pressures, uint32_t count)
+{
+    return guarded(s, [&] {
+        require(!s->started && count == s->cloth.triangles.size(), "Set each piece's pressure before simulating.");
+        for (uint32_t f = 0; f < count; ++f)
+            require(std::isfinite(pressures[f]) && std::abs(pressures[f]) <= 100000,
+                    "Pressure must be between -100000 and 100000 Pa.");
+        s->pressures.assign(pressures, pressures + count);
+        if (std::all_of(s->pressures.begin(), s->pressures.end(), [](double p) { return p == 0; }))
+            s->pressures.clear();
     });
 }
 
@@ -392,6 +430,9 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
 {
     return guarded(s, [&] {
         require(!s->started && !s->cloth.positions.empty(), "there is no garment to simulate");
+        if (!s->executor)
+            s->executor.emplace(
+                DesignBlender::clothThreads(uint32_t(s->cloth.positions.size()), std::thread::hardware_concurrency()));
         auto& scene = s->scene;
         if (!s->holds.bands.empty() && std::isfinite(radius) && radius > 0)
             radius = std::max(2 * s->cloth.halfThickness + .001002, .5 * radius);
@@ -400,11 +441,14 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
         s->cloth.bodySkinOffset = std::min({s->cloth.bodySkinOffset, .55 * radius,
                                             radius - 2 * s->cloth.halfThickness - .0005 - 1e-6});
         s->clothMesh = scene.addMesh(s->cloth, true);
+        scene.pieceLoadMesh = s->clothMesh;
+        scene.triangleLayers = s->layers;
+        scene.trianglePressures = s->pressures;
         scene.elasticSegments = s->elastics;
         for (auto& spring : scene.elasticSegments)
             spring.mesh = s->clothMesh;
         scene.parallelFor = [s](uint32_t first, uint32_t last, const std::function<void(uint32_t)>& kernel) {
-            s->executor.run(first, last, kernel);
+            s->executor->run(first, last, kernel);
         };
         // Required by the solver. Its own checks still run; this hook is for
         // a second opinion in test builds.
@@ -431,10 +475,24 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
                 scene.pinFrames[v] = cf::PinFrame::WorldLocked;
                 scene.pinTargets.set(v, scene.positions.get(v));
             }
+        if (!s->layers.empty())
+        {
+            DesignBlender::arrangeLayers(scene);
+            scene.cook();
+            std::string reason;
+            const bool valid = cf::validateSeed(scene.topology, scene.positions, reason, 1);
+            require(valid, "Spread the layered pieces apart before simulating. " + reason);
+        }
         if (scene.animatedBody)
             scene.acceptAnimationPose(scene.positions);
         else
             require(scene.recover(), scene.diagnostic.message);
+        if (!s->layers.empty())
+        {
+            std::string reason;
+            const bool valid = cf::validateRuntimeSurface(scene.topology, scene.positions, reason);
+            require(valid, "Spread the layered pieces clear of the body before simulating. " + reason);
+        }
         if (!s->holds.bands.empty())
         {
             // Keep every spring soft, even for an unusually large authored value.

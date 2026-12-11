@@ -432,6 +432,29 @@ joining different treatments keeps the first piece's settings with a message.
 Sansar export keeps the draped shape and shrunk rest size, and warns once that
 elastic pull and per-piece stiffness will differ when simulated there.
 
+## Layers and pressure
+
+Select pieces in the Pattern Editor's **Cloth** sidebar tab. **Layer** starts
+at 0. Give a jacket a higher number than its shirt, or a pocket a higher number
+than its panel, then **Simulate**. This also works when the first garment is
+already draped: freeze it to keep its shape while the second garment settles.
+Higher layers recover toward the outside; ordinary cloth contact keeps the
+order after that. Equal numbers use ordinary cloth contact throughout.
+
+Near the body, outside means away from its nearest surface, in any pose.
+More than 25 cm from the body, the lower piece's front sets the outside.
+Recovery never overrides body or cloth checks. If the starting shape cannot
+be separated, spread the pieces apart and simulate again.
+
+**Pressure (Pa)** inflates toward the cloth's front. Use negative values to
+push toward its back. Pressure turns with the cloth and acts over its current
+area; sew panels around their edges to make a cushion or puffer chamber.
+Pins, held bands and Fit still work. Frozen pieces ignore pressure. Values
+outside −100,000 to 100,000 Pa are refused. Copies, cuts and mirror-linked
+edits keep both settings; joining different settings keeps the first piece's
+values with a message. Sansar v1 keeps the draped shape and warns once that
+it has no layer or pressure settings.
+
 ## Checks and measuring
 
 In **3D View > DesignBlender > Checks**, click **Check Garment** after draping.

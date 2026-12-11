@@ -4,7 +4,7 @@
 from dataclasses import replace
 
 import bpy
-from bpy.props import BoolProperty, FloatProperty, PointerProperty
+from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Panel, PropertyGroup
 
 from ..core import elastic
@@ -74,7 +74,8 @@ def _property(field, edge=False, toggle=False, **options):
         fabric_panels._edit_field(context, ('elastic', tuple(ids), field), getter(self), new,
             lambda doc: [value(item) for item in _items(doc, edge)] or [False], change, reversible=not toggle)
 
-    return (BoolProperty if toggle else FloatProperty)(get=getter, set=setter, **options)
+    kind = BoolProperty if toggle else IntProperty if field == 'layer' else FloatProperty
+    return kind(get=getter, set=setter, **options)
 
 
 class TreatmentSettings(PropertyGroup):
@@ -92,6 +93,10 @@ class TreatmentSettings(PropertyGroup):
         description='Make selected pieces stiffer without changing their fabric')
     stretch: _property('stretch', name='Stretch Stiffness', min=1, soft_max=20, default=2)
     bending: _property('bending', name='Bending Stiffness', min=1, soft_max=100, default=10)
+    layer: _property('layer', name='Layer', min=-1000, max=1000, default=0,
+        description='Higher layers settle outside lower layers; equal layers use ordinary cloth contact')
+    pressure: _property('pressure', name='Pressure (Pa)', soft_min=-1000, soft_max=1000, precision=1,
+        description='Inflate toward the front of the cloth; negative pressure pushes toward the back')
 
 
 class DESIGNBLENDER_PT_treatments(Panel):
@@ -124,7 +129,9 @@ class DESIGNBLENDER_PT_treatments(Panel):
                 layout.prop(settings, 'stretch')
                 layout.prop(settings, 'bending')
                 layout.label(text='Multipliers of the assigned fabric')
-            if len({(p.shrink_warp, p.shrink_weft,
+            layout.prop(settings, 'layer')
+            layout.prop(settings, 'pressure')
+            if len({(p.shrink_warp, p.shrink_weft, p.layer, p.pressure,
                      None if p.interfacing is None else (p.interfacing.stretch, p.interfacing.bending))
                     for p in _items(g, False)}) > 1:
                 layout.label(text='Mixed piece treatments')

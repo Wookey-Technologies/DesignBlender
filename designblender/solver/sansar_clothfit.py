@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 12  # must equal dbs_version() in native/capi.cpp
+_VERSION = 13  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -37,6 +37,8 @@ def _load():
              [session, array, array, array, count, array, array, count, array, ct.POINTER(_Fabric), count]),
             ("set_folds", ct.c_int, [session, array, array, count]),
             ("set_elastics", ct.c_int, [session, array, array, count]),
+            ("set_layers", ct.c_int, [session, array, count]),
+            ("set_pressures", ct.c_int, [session, array, count]),
             ("set_metric_rest", ct.c_int, [session]),
             ("add_seam", ct.c_int, [session, array, array, count, real]),
             ("add_hold", ct.c_int, [session, array, array, array, array, count]),
@@ -165,6 +167,17 @@ class _Simulation:
                        fabrics, len(fabrics))
             if data.metric_rest:
                 self._call('set_metric_rest')
+            if len(data.layers):
+                authored = np.asarray(data.layers)
+                if authored.dtype.kind not in 'iu' or np.any(authored < -1000) or np.any(authored > 1000):
+                    raise SolverError('Layer must be a whole number between -1000 and 1000.')
+                layers = _array(authored, np.int32, m)
+                self._call('set_layers', layers.ctypes.data, m)
+            if len(data.pressures):
+                if not np.isfinite(data.pressures).all() or np.any(np.abs(data.pressures) > 100000):
+                    raise SolverError('Pressure must be between -100000 and 100000 Pa.')
+                pressures = _array(data.pressures, np.float64, m)
+                self._call('set_pressures', pressures.ctypes.data, m)
             if data.elastics:
                 springs = np.asarray(data.elastics)
                 ids = _array(springs[:, :2], np.uint32, len(springs), 2)

@@ -362,6 +362,7 @@ def line_to_piece(garment, line_id):
     new_piece.particle_distance = piece.particle_distance
     new_piece.shrink_warp, new_piece.shrink_weft = piece.shrink_warp, piece.shrink_weft
     new_piece.interfacing = copy.deepcopy(piece.interfacing)
+    new_piece.layer, new_piece.pressure = piece.layer, piece.pressure
     from .document import Elastic, Span
     mapped = dict(zip((e.id for e in line.edges), (e.id for e in new_piece.outline)))
     for item in list(garment.elastics):

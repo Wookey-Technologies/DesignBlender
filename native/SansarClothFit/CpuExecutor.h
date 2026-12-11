@@ -16,6 +16,7 @@ class CpuExecutor {
     using ThreadFactory = std::function<std::thread(std::function<void()>)>;
     explicit CpuExecutor(uint32_t threads = 1, ThreadFactory factory = {});
     static uint32_t recommendedThreads();
+    uint32_t threadCount() const { return uint32_t(workers.size()) + 1; }
     ~CpuExecutor();
     CpuExecutor(const CpuExecutor&) = delete;
     CpuExecutor& operator=(const CpuExecutor&) = delete;

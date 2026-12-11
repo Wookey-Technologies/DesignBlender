@@ -232,6 +232,14 @@ class VbdScene {
     void cookElastics();
     void elasticBlock(uint32_t, Vec3&, Mat3&) const;
     double elasticEnergy(const Soa3&) const;
+    uint32_t pieceLoadMesh = invalidId;
+    std::vector<int32_t> triangleLayers;
+    std::vector<double> trianglePressures, layerStiffness;
+    Soa3 pressureForces, layerTargets;
+    void preparePieceLoads();
+    void pieceLoadBlock(uint32_t, Vec3&, Mat3&) const;
+    double pieceLoadEnergy(uint32_t, Vec3) const;
+    double pieceLoadEnergy(const Soa3&) const;
     std::vector<PinFrame> pinFrames;
     std::vector<uint8_t> pinBuyerHard;
     std::vector<BodyAttachment> attachments;
