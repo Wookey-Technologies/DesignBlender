@@ -3392,6 +3392,9 @@ def _merge_garment(target, source, replace_default_fabric=False):
             notch.edge = id_map[notch.edge]
         for graphic in piece.graphics:
             graphic.id = renew(graphic.id)
+        for item in piece.hardware:
+            item.id = renew(item.id)
+            item.mesh = id_map.get(item.mesh) or renew(item.mesh)
         for bh in piece.buttonholes:
             bh.id = renew(bh.id)
         for btn in piece.buttons:

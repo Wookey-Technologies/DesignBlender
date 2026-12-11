@@ -121,7 +121,7 @@ def _forget_missing_matches(garment, pair):
     piece = garment.piece(pair.a)
     parts = set(piece.points) | {e.id for e in piece_edges(piece)}
     parts |= {line.id for line in piece.lines} | {n.id for n in piece.notches}
-    parts |= {item.id for item in piece.buttons + piece.buttonholes}
+    parts |= {item.id for item in piece.buttons + piece.buttonholes + piece.hardware}
     pair.match = {a: b for a, b in pair.match.items() if a in parts}
 
 
@@ -149,6 +149,8 @@ def _mirror_geometry(garment, piece, point_ids=None, edge_ids=None, handle=None)
             handle = getattr(edge, name)
             setattr(other, name, None if handle is None else (-handle[0], handle[1]))
 
+    from . import hardware
+    hardware.mirror(garment, piece)
     buttons.mirror(garment, piece)
     buttons.reconcile(garment)
 
@@ -200,7 +202,7 @@ def copy_pieces(garment, piece_ids):
     Only those pieces and their shape-linked partners are copied. Everything
     else is shared with the original, so do not add or remove anything.
     """
-    if any(p.buttons or p.buttonholes or p.pins for p in garment.pieces):
+    if any(p.buttons or p.buttonholes or p.pins or p.hardware for p in garment.pieces):
         return copy.deepcopy(garment)
     touched = set(piece_ids)
     for piece_id in piece_ids:
@@ -353,7 +355,7 @@ def _copy_pieces(garment, piece_ids):
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
         for graphic in piece.graphics:
             graphic.id = renew(graphic.id)
-        for item in piece.buttons + piece.buttonholes:
+        for item in piece.buttons + piece.buttonholes + piece.hardware:
             item.id = renew(item.id)
         piece.pins = []
         piece.placement = None
@@ -433,6 +435,9 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
                 edge.end_handle = _vec(np.multiply(edge.end_handle, factor))
         for item in buttons.anchors(piece):
             item.position = _vec(np.multiply(item.position, factor))
+        for item in piece.hardware:
+            item.scale = tuple(v * factor for v in item.scale)
+            item.lift *= factor
         for pin in piece.pins:
             if pin.target is not None:
                 pin.target = tuple(float(v) for v in center + (np.array(pin.target) - center) * factor)
@@ -471,6 +476,9 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
         buttons.delete(garment, lost)
     for piece, scaled in zip(garment.pieces, work.pieces):
         piece.pins[:] = [pin for pin in piece.pins if pin.id in places]
+        piece.hardware[:] = [item for item in piece.hardware if item.id in places]
+        for item, other in zip(piece.hardware, scaled.hardware):
+            item.scale, item.lift = other.scale, other.lift
         for item in buttons.anchors(piece):
             item.position = places[item.id]
         for pin, other in zip(piece.pins, scaled.pins):

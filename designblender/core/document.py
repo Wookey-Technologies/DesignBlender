@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 15
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -168,6 +168,20 @@ class Graphic:
 
 
 @dataclass
+class Hardware:
+    """A rigid mesh, mounted in local XY with its front toward +Z."""
+
+    id: str
+    name: str
+    mesh: str  # key into mesh datablock links on the garment root
+    position: Vec2
+    rotation: float = 0.0
+    scale: Vec3 = (1.0, 1.0, 1.0)
+    side: Literal['front', 'back'] = 'front'
+    lift: float = 0.0
+
+
+@dataclass
 class Button:
     id: str
     position: Vec2
@@ -229,6 +243,7 @@ class Piece:
     # f on it is 1 - f there, except an internal edge along the axis.
     symmetry: Optional[dict[str, str]] = None
     graphics: list[Graphic] = field(default_factory=list)
+    hardware: list[Hardware] = field(default_factory=list)
     buttons: list[Button] = field(default_factory=list)
     buttonholes: list[Buttonhole] = field(default_factory=list)
     seam_allowance: float = 0.0  # m, outside the sew outline; never part of the cloth mesh
@@ -555,6 +570,13 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
                     say(f'{item.id} position must be a finite 2D point')
                 elif not buttons.on_cloth(piece, item.position):
                     say(f'{item.id} must lie inside its piece and outside its holes')
+        from . import hardware
+        for item in piece.hardware:
+            claim(item.id, f'hardware on {piece.id}')
+            if not item.id.startswith('hardware-'):
+                say(f'{item.id} must be a hardware ID')
+            for problem in hardware.problems(piece, item):
+                say(f'{item.id}: {problem}')
         for pin in piece.pins:
             claim(pin.id, f'a pin of {piece.id}')
             if not pin.id.startswith('pin-'):
@@ -720,6 +742,7 @@ def _part_kinds(piece):
         "notches": {n.id for n in piece.notches},
         "buttons": {b.id for b in piece.buttons},
         "buttonholes": {h.id for h in piece.buttonholes},
+        "hardware": {h.id for h in piece.hardware},
     }
 
 
@@ -782,6 +805,15 @@ def _check_symmetry(piece, say):
             elif (item.length != other.length or
                   abs(math.remainder(item.rotation + other.rotation, math.pi)) > SYMMETRY_TOLERANCE):
                 say(f'{piece.id} symmetry buttonholes do not mirror each other for {item.id}')
+
+    from . import hardware
+    parts = {item.id: item for item in piece.hardware}
+    for item in piece.hardware:
+        other = parts[ids[item.id]]
+        if item is not other and not hardware.is_image(item, other):
+            say(f'{piece.id} hardware does not mirror for {item.id}')
+        elif item is other and abs(item.position[0]) > SYMMETRY_TOLERANCE:
+            say(f'{piece.id} hardware must sit on the symmetry axis for {item.id}')
 
 
 def _check_match(pair, a, b, say):
@@ -995,6 +1027,12 @@ def loads(text: str) -> Garment:
     if version < 13 and isinstance(data.get('garment'), dict):
         data['garment'].update(sizes=[asdict(Size())], base_size="Base",
                                current_size="Base", size_base=None)
+    # Hardware is independent of the colorways migration in schema 14.
+    if version < 15 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('hardware', [])
     garment = _parse(Garment, data.get("garment"), "garment")
     # As for single-size files, allow damaged outlines to open for repair.
     validate(garment, size_geometry=False)
