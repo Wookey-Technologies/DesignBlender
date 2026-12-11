@@ -62,7 +62,7 @@ def _rounded(vertices, triangles, normals, seams):
         new_normals = normals[edges].sum(axis=1)
         new_normals /= np.maximum(np.linalg.norm(new_normals, axis=1)[:, None], 1e-30)
         # Interpolate the ease offset so drawn seams stay exact after rounding.
-        for edge in fixed:
+        for edge in marked & set(middle):
             new_normals[middle[edge] - len(normals)] = normals[list(edge)].mean(axis=0)
         normals = np.r_[normals, new_normals]
         faces = []
