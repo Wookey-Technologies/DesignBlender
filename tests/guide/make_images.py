@@ -235,16 +235,9 @@ def top(ui):
     yield
     for sign in (1, -1):
         yield from ui.click((sign*.27, .66))
-        for start, end, axis, distance in [((sign*.27, .66), (sign*.27, .50), 'Y', '28'),
-                                          ((sign*.27, .38), (sign*.21, .38), 'X', '5')]:
-            ui.move(start)
-            yield
-            yield from ui.key('G')
-            ui.move(end)
-            yield
-            yield from ui.key(axis)
-            yield from ui.type(distance)
-            yield from ui.key('RET')
+        settings = bpy.context.scene.designblender_fabric
+        settings.point_x, settings.point_y = sign*22, 5
+        yield
     ui.tool('edit_piece')
     yield
     yield from ui.click((0, .2))
@@ -302,8 +295,6 @@ def top(ui):
     # Add a row along the open borders: hem, armholes and neckline.
     yield from ui.pattern()
     ui.op('frame_pattern', everything=True)
-    with ui.context():
-        bpy.ops.view2d.zoom_out()
     yield
     ui.tool('edit_shape')
     yield

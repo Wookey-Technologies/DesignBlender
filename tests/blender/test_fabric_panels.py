@@ -400,6 +400,74 @@ class FabricPanelsTest(unittest.TestCase):
         pattern_editor.DESIGNBLENDER_PT_garment.draw(type("_P", (), {"layout": fake})(), bpy.context)
         self.assertEqual(root[store.PROPERTY], text)
 
+    def test_exact_drafting_point_and_edge_fields(self):
+        root, front_id, back_id = self.make_garment(paired=True)
+        g = store.load(root)
+        g.piece(front_id).placement = Placement(location=(0.0, -0.2, 1.0))
+        g.piece(back_id).placement = Placement(location=(0.0, 0.2, 1.0))
+        store.save(root, g)
+        shape_object.sync(root, g)
+        settings = bpy.context.scene.designblender_fabric
+        rna = fabric_panels.FabricSettings.bl_rna.properties
+
+        # Tooltips explain the origin and edge-length behavior.
+        self.assertIn("center", rna["point_x"].description.lower())
+        self.assertIn("center", rna["point_y"].description.lower())
+        self.assertIn("start point", rna["edge_length"].description.lower())
+        self.assertIn("handles", rna["edge_length"].description.lower())
+        self.assertGreaterEqual(rna["piece_grain"].precision, 4)
+
+        # Edit one point in all three units; linked partner and placed cloth follow.
+        front = store.load(root).piece(front_id)
+        pid = front.outline[1].start
+        state.selection.clear()
+        state.selection.add(pid)
+        for unit, size in (("CM", 0.01), ("MM", 0.001), ("IN", 0.0254)):
+            bpy.context.scene.designblender.unit = unit
+            fabric_panels._forget_field_edit()
+            before = root[store.PROPERTY]
+            orig_x = settings.point_x
+            settings.point_x = orig_x + 2.0
+            updated = store.load(root).piece(front_id)
+            self.assertAlmostEqual(updated.points[pid][0], (orig_x + 2.0) * size, places=5)
+            # Partner mirrored in X.
+            partner = store.load(root).piece(back_id)
+            partner_pid = store.load(root).pairs[0].match[pid]
+            self.assertAlmostEqual(partner.points[partner_pid][0], -updated.points[pid][0], places=5)
+            # Restoring the original value restores the exact JSON snapshot.
+            settings.point_x = orig_x
+            self.assertEqual(root[store.PROPERTY], before)
+
+        # Invalid point move (collapsing an edge) is refused without changing the document.
+        bpy.context.scene.designblender.unit = "CM"
+        fabric_panels._forget_field_edit()
+        before = root[store.PROPERTY]
+        other_x = store.load(root).piece(front_id).points[front.outline[0].start][0] / 0.01
+        settings.point_x = other_x
+        self.assertEqual(root[store.PROPERTY], before)
+
+        # Edit one curved edge's length and verify placed cloth still transfers cleanly.
+        g = store.load(root)
+        edge_id = g.piece(front_id).outline[0].id
+        editing.bend_edge(g, edge_id, 0.5, (0.0, -0.04))
+        store.save(root, g)
+        state.selection.clear()
+        state.selection.add(edge_id)
+        fabric_panels._forget_field_edit()
+        settings.edge_length = 60.0
+        updated = store.load(root)
+        from designblender.core import curves
+        actual = curves.length(editing.edge_curve(updated.piece(front_id), updated.piece(front_id).outline[0]))
+        self.assertAlmostEqual(actual, 0.60, places=5)
+        mesh, positions, _ = shape_object.starting_shape(root, updated)
+        self.assertTrue(np.isfinite(positions).all())
+
+        # Zero length is refused without changing the document.
+        before = root[store.PROPERTY]
+        fabric_panels._forget_field_edit()
+        settings.edge_length = 0.0
+        self.assertEqual(root[store.PROPERTY], before)
+
 
 @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
 class PresetSolverTest(unittest.TestCase):

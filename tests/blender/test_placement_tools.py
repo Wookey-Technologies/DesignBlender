@@ -681,6 +681,74 @@ class PlacementToolsTest(unittest.TestCase):
         bottom = wire[wire[:, 2] < 1.01]
         np.testing.assert_allclose(np.hypot(bottom[:, 0], bottom[:, 1]), 0.25, atol=1e-5)
 
+    def test_placement_panel_heading_and_field_precision(self):
+        root, front_id, back_id = make_garment_with_two_rectangles()
+        rna = placement_tools.PlacementSettings.bl_rna.properties
+        for prop_name in ("location", "rotation", "around", "height", "tilt", "distance"):
+            self.assertGreaterEqual(rna[prop_name].precision, 4, prop_name)
+        self.assertEqual(bpy.utils.units.to_string("METRIC", "LENGTH", 1.23, precision=rna["location"].precision),
+                         "1.23 m")
+        self.assertEqual(bpy.utils.units.to_string("METRIC", "LENGTH", 1.234, precision=rna["location"].precision),
+                         "1.234 m")
+        self.assertEqual(
+            bpy.utils.units.to_string("METRIC", "ROTATION", math.radians(45.25), precision=rna["rotation"].precision),
+            "45.25°")
+
+        class _FakeLayout:
+            def __init__(self):
+                self.labels = []
+                self.props = []
+
+            def label(self, text="", **_kwargs):
+                self.labels.append(text)
+
+            def prop(self, _data, prop, **_kwargs):
+                self.props.append(prop)
+
+            def operator(self, *_args, **_kwargs):
+                return type("_Op", (), {})()
+
+            def row(self, **_kwargs):
+                return self
+
+            def column(self, **_kwargs):
+                return self
+
+            def box(self):
+                return self
+
+        def draw_labels():
+            fake = _FakeLayout()
+            placement_tools.DESIGNBLENDER_PT_placement.draw(type("_P", (), {"layout": fake})(), bpy.context)
+            return fake.labels, fake.props
+
+        # Nothing selected: clear heading and Piece dropdown.
+        state.selection.clear()
+        labels, props = draw_labels()
+        self.assertIn("Placing (none selected):", labels)
+        self.assertIn("piece", props)
+
+        # One piece selected.
+        state.selection.add(front_id)
+        labels, props = draw_labels()
+        self.assertIn("Placing: Front", labels)
+        self.assertNotIn("piece", props)
+
+        # Two pieces selected.
+        state.selection.add(back_id)
+        labels, props = draw_labels()
+        self.assertIn("Placing: Front, Back", labels)
+        self.assertNotIn("piece", props)
+
+        # Four pieces selected: summarized cleanly without overflowing.
+        g = store.load(root)
+        p3 = editing.add_rectangle(g, "Sleeve L", (1.0, 0.0), (1.3, 0.4))
+        p4 = editing.add_rectangle(g, "Sleeve R", (1.4, 0.0), (1.7, 0.4))
+        store.save(root, g)
+        state.selection.update([p3.id, p4.id])
+        labels, _ = draw_labels()
+        self.assertIn("Placing: Front, Back (+2 more)", labels)
+
 
 if __name__ == "__main__":
     unittest.main()
