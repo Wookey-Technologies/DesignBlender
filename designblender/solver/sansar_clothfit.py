@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 16  # must equal dbs_version() in native/capi.cpp
+_VERSION = 17  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -228,6 +228,11 @@ class _Simulation:
                 self._motion = Motion(data, bodies, self._clearance)
                 self._matrix = np.eye(4)
                 self._radius = hold_radius
+        except SolverError as error:
+            self.close()
+            if data.surface_names:
+                raise SolverError(f"{' and '.join(data.surface_names)}: {error}") from error
+            raise
         except BaseException:
             self.close()
             raise

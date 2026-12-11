@@ -63,7 +63,8 @@ std::vector<Vec3> VbdScene::expand(uint32_t mesh, const Soa3& values) const {
         result.push_back(mapping[i]==invalidId?meshSources.at(mesh).positions[i]:values.get(mapping[i]));
     return result;
 }
-uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegacySeams) {
+uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacySeams) {
+    auto source=input;
     if(!source.triangleFabrics.empty()) {
         if(source.triangleFabrics.size()!=source.triangles.size()||source.charts.empty()||!source.calibratedFabric)
             throw std::runtime_error("triangle fabrics require one grain chart per triangle");
@@ -71,19 +72,25 @@ uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegac
     }
     // Validate the authored topology before any compaction or scene mutation.
     Topology admittedTopology;Soa3 admittedPositions,admittedRest;
+    bool surfaceConstruction=false;
     admittedTopology.add(source,active,admittedPositions,admittedRest);
     if(!source.seams.empty()) {SeamModel validation;validation.chains=source.seams;
         // Frozen garments are sewn with the same authored boundary contract.
-        admittedTopology.meshes[0].active=1;validation.cook(admittedTopology,admittedRest,admittedPositions);}
+        admittedTopology.meshes[0].active=1;validation.cook(admittedTopology,admittedRest,admittedPositions);
+        for(const auto& stitch:validation.stitches)if(stitch.side!=0){double error=0;
+            for(const auto& row:surfaceStitchRows(stitch,admittedPositions,1))error+=row.residual*row.residual;
+            surfaceConstruction|=error>constructionWeldTolerance*constructionWeldTolerance;}
+        source.seams=std::move(validation.chains);}
     MeshInput m=source;ParticleMap mapping;mapping.originalTriangles=source.triangles;
     std::vector<uint32_t> parent(source.positions.size());
     for(uint32_t i=0;i<parent.size();++i)parent[i]=i;
     auto root=[&](uint32_t v){while(parent[v]!=v){parent[v]=parent[parent[v]];v=parent[v];}return v;};
-    auto weldable=[](const SeamChain& c){return c.a.size()==c.b.size()&&!c.a.empty();};
+    auto weldable=[](const SeamChain& c){return !c.permanent&&c.a.size()==c.b.size()&&!c.a.empty();};
     bool construct=false;
     if(fitSewnSeams&&active&&!source.solid)for(const auto& chain:source.seams)if(weldable(chain))
         for(size_t i=0;i<chain.a.size();++i)
             construct|=length(source.positions[chain.a[i]]-source.positions[chain.b[i]])>coincidentSeamTolerance;
+    if(fitSewnSeams&&active&&!source.solid)construct|=surfaceConstruction;
     const bool preclose=closeLegacySeams && construct &&
         std::all_of(source.seams.begin(),source.seams.end(),[&](const SeamChain& chain) {
             return chain.pairedSamples && chain.gap==0 && weldable(chain);
@@ -111,6 +118,7 @@ uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegac
         for(auto* side:{&chain.a,&chain.b})for(auto& v:*side){if(v>=parent.size())throw std::runtime_error("seam outside garment");v=mapping.originalToParticle[v];}
         m.seams.push_back(std::move(chain));}
     if(fitSewnSeams&&!construct&&!source.solid)for(const auto& chain:m.seams){
+        if(chain.permanent)continue;
         // Place the gathered (more densely sampled) boundary on its authored
         // arclength targets before contact/recovery can observe the garment.
         const auto& gathered=chain.a.size()>=chain.b.size()?chain.a:chain.b;
@@ -542,7 +550,8 @@ SurfaceCheck VbdScene::auditFit(const Soa3& full) {
         Vec3 separation{};
         for(unsigned k=0;k<4;++k)if(stitch.vertices[k]!=invalidId)
             separation+=full.get(stitch.vertices[k])*stitch.weights[k];
-        const double gap=std::abs(length(separation)-stitch.gap);
+        double gap=std::abs(length(separation)-stitch.gap);
+        if(stitch.side!=0){gap=0;for(const auto& row:surfaceStitchRows(stitch,full,1))gap+=row.residual*row.residual;gap=std::sqrt(gap);}
         if(!std::isfinite(gap)) {
             check.markPending(FitMeasure::Seam,FitWarningCode::SeamResidual);
             continue;
@@ -1036,7 +1045,10 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
         row.ids={topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};std::array<Vec3,4> grad;
         dihedral({positions.get(row.ids[0]),positions.get(row.ids[1]),positions.get(row.ids[2]),positions.get(row.ids[3])},&grad);
         for(unsigned c=0;c<4;++c)row.jac[c]=grad[c];add(row);}
-    for(const auto& s:seams.stitches){Vec3 difference{};for(unsigned c=0;c<4;++c)if(s.weights[c]!=0)difference+=positions.get(s.vertices[c])*s.weights[c];
+    for(const auto& s:seams.stitches){
+        if(s.side!=0){for(const auto& r:surfaceStitchRows(s,positions,seams.progress)){Row row;row.k=s.stiffness*(.01+.99*seams.progress)*seams.stiffnessScale;row.count=8;
+                for(unsigned c=0;c<8;++c){row.ids[c]=r.vertices[c];row.jac[c]=r.gradient[c];}add(row);}continue;}
+        Vec3 difference{};for(unsigned c=0;c<4;++c)if(s.weights[c]!=0)difference+=positions.get(s.vertices[c])*s.weights[c];
         auto normal=unit(difference);for(unsigned a=0;a<4;++a){Row row;row.k=s.stiffness*(.01+.99*seams.progress)*seams.stiffnessScale*(a==0?seams.progress:1-seams.progress);row.count=4;
             Vec3 direction=normal;if(a>0){direction={};direction[a-1]=1;}
             for(unsigned c=0;c<4;++c){row.ids[c]=s.weights[c]!=0?s.vertices[c]:s.vertices[0];row.jac[c]=direction*s.weights[c];}add(row);}
@@ -2315,6 +2327,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                         if(settleDamp&&length(d)>1e-6) {
                             auto localEnergy=[&](Vec3 xv) {
                                 double e=.5*inertia*dot(xv-guess.get(v),xv-guess.get(v));
+                                e+=seams.surfaceEnergy(v,positions,xv);
                                 if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(v,xv);
                                 if(!elasticNeighbors.empty())for(const auto& spring:elasticNeighbors[v]) {
                                     const double extension=std::max(0.,length(xv-positions.get(spring.vertex))-spring.relaxed);

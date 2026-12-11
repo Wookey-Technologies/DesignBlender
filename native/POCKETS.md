@@ -1,0 +1,113 @@
+# Sewing onto internal lines
+
+Issue #156's four steps are a regression in `tests/blender/test_pockets.py`:
+a 400 × 400 mm panel, a 100 × 100 mm patch, a 100 mm internal line, free
+starting placements and gravity off. The test lets the physically separate
+pieces close over 20 seconds of cloth time, then checks closure, front side
+and crossings.
+
+## Construction
+
+An unbroken sewing path containing an interior mesh edge is permanent. The
+normal edge-to-edge admission, springs, hinges and welding stay on their
+original path. A saved HEAD library and the changed library produced bitwise
+equal positions over 360 steps of ordinary edge sewing under gravity.
+
+Permanent stitches keep two particle sets. Their three residuals are
+`A - B - side * gap * normal` after sewing closes. The gap is the garment's
+conservative cloth thickness plus 1.5 mm: the 0.5 mm cloth contact clearance
+and another 1 mm of space. The supporting frame averages the normals of the
+two triangles beside the line, without adding a hinge between the sheets.
+Meeting seams share one frame at their common supporting point. The sewn-on
+sheet remains free to hinge. Its supporting sheet retains its original
+triangles, bending and authored folds. A seam fold is ignored; the Python
+adapter names the pieces and directs the designer to the internal line fold.
+
+`surface_stitches.cpp` differentiates the moving normalized frame, including
+both supporting triangles. The same residuals and Jacobians enter vertex
+blocks, the dynamic line search, static rows and closure measurements. The
+native regression checks them against finite differences. Sheet contacts
+retain their normal collision distance and geometric separation checks;
+permanent stitches do not add the welded seam's rest-contact shortcuts.
+Hand pulls on these garments use sixteen vertex sweeps instead of four to
+reduce lag under the moving stitch constraints. Other garments keep four.
+
+Different layers choose the front/back side. Equal layers use the initial
+signed separation, falling back to the supporting front at coincidence.
+Coincident or reversed layered starting sheets are separated privately before
+collision admission. The constraint frame follows subsequent cloth motion.
+Normal body, cloth and element path checks continue to guard the solve.
+
+Construction completes at the gap without a weld. Native `sewn()`, settling
+and quality use the permanent residual. Designer seam feedback checks the
+distance from the designed gap, independently for each attachment; two
+pockets sharing a supporting line do not become a three-sheet point group.
+Finished meshes, quad interpolation and saved mesh topology retain the gap.
+
+## Checks and artifacts
+
+Run `scripts/build_native.sh`, then `scripts/test.sh`. `test_pockets` checks
+native derivatives, unequal sampling, shared corners, separate topology,
+preserved fold data, closure, snapshot restoration and static settling.
+Blender tests cover the issue reproduction, three-sided and closed pockets,
+ease, both sides, layers, coincidence, internal-to-internal lining sewing,
+two pockets, a nearby edge and dart, and a pocket across two joined panels.
+They also exercise named sizes, mirrors, Fit, Steam, fastened buttons,
+combined garments, placement, topstitching, finished quads and armature weights.
+The fold coupon allows 60 seconds of cloth time; its attached flap increases
+the settling time relative to the bare coupon. There is no separate Press
+operator in this branch; authored Line folds are the existing pressing control.
+
+`tests/measure_pockets.py` writes PNGs, Blender files, mesh arrays and
+`build/pockets.json`. It measures gravity on a mannequin leg and a four-legged
+coat, a loop sewn at both ends and a lining sewn between internal lines.
+It also moves the body and pulls the pocket with the same grab used by the
+interactive hand tool. Side measurements use the supporting surface's
+oriented face, edge and vertex normals; crossings and body penetration are
+checked independently. The returned hand target is 156 mm from its start;
+cloth contact and stitch forces limit its actual travel.
+
+The timing comparison keeps each supporting garment and its internal lines,
+with only the attached piece switched off. Each run uses one solver thread,
+600 warm-up steps and 120 timed steps at 1/120 s. These small fixtures measure
+the additional sewing and cloth-contact work; they are not a benchmark for
+large production garments or other machines. The JSON contains measured
+step times, ratios and geometry counts for the recorded run.
+
+Recorded on this machine, with the other test jobs running:
+
+| Case | Points | Maximum stitch gap (mm) | Minimum front-side distance (mm) | Step with / without attachment (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Pocket on leg | 641 | 2.1022 | 0.6182 | 7.358 / 3.293 |
+| Pocket on four-legged coat | 330 | 2.1013 | 2.0469 | 3.838 / 1.000 |
+| Belt loop | 631 | 2.1001 | 0.9699 | 6.390 / 3.349 |
+| Lining | 683 | 2.1000 | 0.0929 | 7.432 / 3.314 |
+
+Every case had zero cloth crossings and zero points inside the body at the
+sampled steps and endpoint. The moving-body pull had zero animation refusals,
+zero crossings and zero inside points, with 40.82 mm actual hand-patch travel.
+Its largest stitch-gap error was 1.8782 mm during the pull and 0.6046 mm after
+release; the closest front-side distance during the pull remained positive
+(0.00119 mm). Cloth contact limits this deliberately strong 156 mm hand target.
+
+`tests/measure_lining_inside.py` also puts the lining on layer -1 between the
+leg and the trousers. It checks the lining directly against the outer cloth,
+then renders a transparent cutaway into `build/lining-inside-cutaway.png`.
+After six seconds under gravity, maximum stitch gap was 2.10015 mm, minimum
+inside-side distance 0.01218 mm, and crossings and inside-body counts were zero.
+
+## Limits
+
+Sansar v1 refuses permanent interior joins before writing; welding them would
+put three triangles along an edge. The v2 exporter was not changed here.
+A path must stay on cloth: split sewing at a panel join or dart opening
+instead of drawing a line across missing material. Messages name the pieces.
+The placement control computes one rigid flat frame; simulation conforms it
+to curved cloth rather than storing a new type of placement.
+
+Combined garments currently share one conservative collision thickness.
+When permanent joins are present, garments with different maximum assigned
+thicknesses are refused before simulation, with the affected pieces named.
+Using the larger gap would make saved single-garment seam checks incorrect;
+using the smaller gap would oppose cloth contact. Mixed fabrics within one
+garment retain the documented maximum-thickness rule.

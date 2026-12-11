@@ -64,6 +64,7 @@ class ClothInput:
     pressures: list = field(default_factory=list)  # Pa per triangle toward its current front
     point_masses: list = field(default_factory=list)  # optional added kg per point, independent of fabric
     garments: list = field(default_factory=list)  # point slices for independent garments sharing a solve
+    surface_names: list = field(default_factory=list)  # pieces in permanent sewn-on joins, for refusals
 
 
 class Simulation(Protocol):
@@ -133,6 +134,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
     from .point_holds import pin_holds, button_holds
     from .hardware_weight import point_masses
     from ..core.sewing import sewn_runs
+    from ..core import surface_seams
 
     pieces = [garment.piece(p) for p in mesh.pieces]
     if not pieces:
@@ -181,6 +183,13 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
                 folds.update((tuple(sorted((a, b))), angle(line.fold)) for a, b in zip(ids, ids[1:]))
     seams = {s.id: s for s in garment.seams}
     chains = sewn_runs(garment, mesh)
+    for chain in chains:
+        if chain.gap and seams[chain.seam].fold.angle:
+            names = [pieces[i].name for i in sorted(set(mesh.vertex_piece[np.r_[chain.a, chain.b]]))]
+            message = f"{' and '.join(names)}: sewing to an internal line hinges freely. The seam fold is ignored; set the fold on the internal line instead."
+            if message not in warnings:
+                warnings.append(message)
+    positions = surface_seams.separate(garment, mesh, positions, chains)
     sewn = [(c.a, c.b) for c in chains]
     fixed = frozen[mesh.vertex_piece]
     held, messages = pin_holds(garment, mesh, np.asarray(positions), pin_matrix)
@@ -190,12 +199,14 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
     return ClothInput(
         separate(positions, mesh.triangles, sewn, fixed), rest, mesh.triangles, metric, fixed,
         sewn, fabrics, triangle_fabric, folds,
-        [angle(seams[c.seam].fold) for c in chains],
+        [0 if c.gap else angle(seams[c.seam].fold) for c in chains],
         body_holds(garment, mesh, np.asarray(positions)), held, button_holds(garment, mesh),
         _elastic_segments(garment, mesh), any(p.shrink_warp or p.shrink_weft or (p.steam is not None and bool(p.steam.values)) for p in pieces),
         [pieces[i].layer for i in mesh.triangle_piece] if len({p.layer for p in pieces}) > 1 else [],
         [pieces[i].pressure if pieces[i].state == 'active' else 0 for i in mesh.triangle_piece]
-        if any(p.pressure and p.state == 'active' for p in pieces) else [], masses), warnings
+        if any(p.pressure and p.state == 'active' for p in pieces) else [], masses,
+        surface_names=[pieces[i].name for i in sorted({int(mesh.vertex_piece[v]) for c in chains if c.gap
+                                                      for v in np.r_[c.a, c.b]})]), warnings
 
 
 def _elastic_segments(garment, mesh):

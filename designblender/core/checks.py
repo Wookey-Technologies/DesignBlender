@@ -270,7 +270,19 @@ def check_cloth_crossings(positions, triangles, seam_chains=()):
     m = len(tris)
     if m < 2 or not len(pos):
         return Finding("cloth_crossing", "Cloth crossings", "No crossing cloth triangles", 0, np.empty(0, int), detail={"pairs": 0})
-    tri_groups = _vertex_groups(len(pos), seam_chains)[tris]
+    seam_chains = list(seam_chains)
+    interior = set()
+    if any(not hasattr(c, 'gap') for c in seam_chains):
+        edges = np.sort(np.concatenate((tris[:, :2], tris[:, 1:], tris[:, [2, 0]])), axis=1)
+        unique, counts = np.unique(edges, axis=0, return_counts=True)
+        interior = {tuple(edge) for edge in unique[counts == 2]}
+    boundary_seams = []
+    for chain in seam_chains:
+        sides = (chain.a, chain.b) if hasattr(chain, 'a') else chain
+        if not getattr(chain, 'gap', 0) and not any(tuple(sorted((a, b))) in interior
+                for side in sides for a, b in zip(side, side[1:])):
+            boundary_seams.append(chain)
+    tri_groups = _vertex_groups(len(pos), boundary_seams)[tris]
     pts = pos[tris]
     t_min, t_max = pts.min(1), pts.max(1)
     _, cx, cy, cz, rep, large = _grid_entries(t_min, t_max, max(float(np.median(t_max - t_min)) * 1.5, 1e-4))

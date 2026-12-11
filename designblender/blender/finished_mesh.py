@@ -500,7 +500,7 @@ def _source(root, mesh, positions, chains=None):
                 lookup[key] = -1 if key in lookup else i
             mapping = np.array([lookup.get((int(piece), *point), -1)
                                 for piece, point in zip(mesh.vertex_piece, mesh.rest.astype(np.float32))])
-            chains = [meshing.SeamChain(c.seam, mapping[c.a], mapping[c.b], c.fractions) for c in chains]
+            chains = [meshing.SeamChain(c.seam, mapping[c.a], mapping[c.b], c.fractions, c.gap) for c in chains]
             return current, chains
     return drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, positions), chains
 

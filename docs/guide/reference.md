@@ -185,8 +185,8 @@ the edit. Undo restores the pattern and its prior 3D shape together.
 
 ## Sewing
 
-A seam is a join between two paths in cloth. Sewing makes their points meet
-during simulation. It does not add a visible thread row; use Topstitching for that.
+A seam joins two paths in cloth. Sewing brings them together during simulation;
+internal joins leave room for cloth thickness. Use Topstitching to add a visible thread row.
 
 | Tool or panel | Steps | Keys and limits |
 | --- | --- | --- |
@@ -296,6 +296,7 @@ are selected, it shows **Placing (none selected):** and the **Piece** list.
 | **Guide** and guided controls | For a guided piece, adjust **Around**, **Height**, **Tilt**, **Wrap** and **Distance**. **Wrap** goes from flat at 0 to fully bent around the guide at 1. | **Distance** moves outward from the guide. Choose **None** for free placement. |
 | **Show Guides** | Show or hide the guide outlines. | Hiding them does not remove the placement. |
 | **Reset** | Return the targeted pieces to their stored starting placement. | Discards those pieces' simulated shapes. |
+| **Place on Sewn Lines** | Bring selected pockets, loops or linings to their internal sewing on a placed garment. | Gives one flat starting frame; Simulate conforms it to curved cloth. |
 | **Remove** | Take the targeted pieces out of 3D. | Keeps their flat patterns. Unplaced pieces are left out of simulation. |
 
 The body may face any direction. Choose the mesh object in **Simulation > Body**.
@@ -305,6 +306,44 @@ Open volumetric parts receive collision caps; overlaps are combined; flat sheets
 receive a thin collision shell. This leaves the visible body unchanged. See
 [Dressing any avatar](../any-avatar.md) for how each kind of mesh is prepared. A repair
 message may appear on the first simulation. Keep the body still during the run.
+
+## Pockets, loops and linings
+
+Sew an outline to an internal line for a patch pocket, flap or belt-loop end.
+You can also sew two internal lines together for a lining or a stitched pleat.
+The line must follow cloth throughout its length. It may end inside a piece,
+turn corners or close into a loop. For a pocket, sew the sides and bottom and
+leave the top unsewn. Unequal lengths keep their usual ease or gathering.
+
+Place the supporting garment first. Select the pocket and click **Placement >
+Place on Sewn Lines** to bring it to its sewing. This also works after fitting
+the garment to a body. It gives the pocket one flat starting placement; use
+Simulate to conform it to a curved garment. A loop can use two separate seams
+for its ends. For a pocket across a panel join or a dart, end each internal
+line at the joined outline and sew the corresponding parts of the pocket edge.
+Do not draw a line across the empty opening of an unsewn dart.
+
+Different piece **Layers** decide the side: the higher layer goes toward the
+supporting cloth's front, and the lower layer toward its back. With equal
+layers, the pocket keeps the side it starts on. If both sides coincide, it
+starts on the supporting cloth's front. Use the layer to choose an inside
+pocket when the starting position is unclear. The choice follows the cloth
+as it moves. Several pockets can share one supporting piece.
+
+These joins keep separate cloth surfaces with permanent stitches, including
+at corners. The supporting piece retains its own bending and any fold drawn
+on the internal line. The pocket can hinge at the stitching. A **Seam > Fold**
+setting is ignored for this join, with a message naming the pieces; put the
+fold on the supporting **Line** instead.
+
+Check Garment measures closure from the stitch gap. Finished meshes and quads
+keep the two surfaces separate; topstitching, buttons and transferred armature
+weights continue to follow their own piece. Sansar **v1** cannot represent
+these permanent joins and refuses them by piece name before writing a file.
+When simulating several garments together, each garment must have the same
+maximum fabric thickness if any has these joins. Otherwise the run names the
+pieces and asks you to match thicknesses or simulate the garments separately.
+This keeps the outfit's shared cloth contact distance from fighting its stitches.
 
 ## Simulating and fitting
 
@@ -320,8 +359,10 @@ or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
 current shape. Undo restores the shape before that run.
 
 The panel reports how many sewn seams are still open and the widest gap.
-**All seams are closed** means every sewn join is within **2 mm**, the same
-limit used by Check Garment and Sansar export. Disabled seams, unplaced pieces
+**All seams are closed** means every sewn join is within **2 mm** of its intended
+separation, the same limit used by Check Garment. Ordinary edge seams meet; sewing onto an internal
+line keeps a gap equal to the thickest assigned fabric plus **1.5 mm**, so the
+stitches leave room for cloth contact. Disabled seams, unplaced pieces
 and the open part of a zipper do not count. Thin lines in each seam's Pattern
 Editor color show only gaps over that limit. The result stays after Stop;
 editing, moving, rotating or scaling that shape clears the old feedback.

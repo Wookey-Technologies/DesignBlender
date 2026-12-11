@@ -14,7 +14,7 @@ from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_
 from gpu_extras.batch import batch_for_shader
 from mathutils import Euler, Quaternion, Vector, geometry
 
-from ..core import body_guides, document, meshing, placement
+from ..core import body_guides, document, meshing, placement, surface_seams
 from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
 from ..core.placement import guide_frame
@@ -828,6 +828,38 @@ class DESIGNBLENDER_OT_place_on_guide(Operator):
         return {"FINISHED"}
 
 
+class DESIGNBLENDER_OT_place_on_sewn_lines(Operator):
+    """Bring selected pockets, loops or linings to their sewn lines"""
+
+    bl_idname = "designblender.place_on_sewn_lines"
+    bl_label = "Place on Sewn Lines"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return state.root(context) is not None
+
+    def execute(self, context):
+        root = state.root(context)
+        garment = store.load(root)
+        selected = [p.id for p in _target_pieces(context, garment)]
+        for pid in selected:
+            if garment.piece(pid).placement is None:
+                garment.piece(pid).placement = Placement()
+        try:
+            mesh, positions, _ = shape_object.starting_shape(root, garment)
+            inverse = np.linalg.inv(np.array(root.matrix_world))
+            local = positions @ inverse[:3, :3].T + inverse[:3, 3]
+            frames = surface_seams.placements(garment, mesh, local, selected)
+            for pid, (rotation, location) in frames.items():
+                garment.piece(pid).placement = Placement(location=tuple(location), rotation=matrix_to_quat(rotation))
+            _sync_and_save(context, root, garment, reset=frames)
+        except (placement.PlacementError, meshing.MeshError) as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 class DESIGNBLENDER_OT_reset_placement(Operator):
     """Return the selected pieces to their placement, dropping any simulated shape"""
 
@@ -1310,7 +1342,9 @@ class DESIGNBLENDER_PT_placement(Panel):
 
         box = layout.box()
         box.label(text="Place")
-        box.operator(DESIGNBLENDER_OT_place_free.bl_idname)
+        row = box.row(align=True)
+        row.operator(DESIGNBLENDER_OT_place_free.bl_idname, text="Free")
+        row.operator(DESIGNBLENDER_OT_place_on_sewn_lines.bl_idname, text="On Sewn Lines")
         if garment.guides:
             for guide in garment.guides:
                 row = box.row(align=True)
@@ -1356,6 +1390,7 @@ _CLASSES = (
     DESIGNBLENDER_OT_placement_report,
     DESIGNBLENDER_OT_fit_guides,
     DESIGNBLENDER_OT_place_on_guide,
+    DESIGNBLENDER_OT_place_on_sewn_lines,
     DESIGNBLENDER_OT_reset_placement,
     DESIGNBLENDER_OT_place_free,
     DESIGNBLENDER_OT_remove_placement,

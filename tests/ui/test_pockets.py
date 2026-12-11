@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+import bpy
+
+from designblender.blender import shape_object, state, store
+from designblender.core import checks, document
+from pockets import coupon
+
+
+def test_place_on_sewn_lines(ui):
+    g, _, _ = coupon()
+    g.pieces[0].placement = document.Placement(location=(0, 0, 1))
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    state.selection.clear()
+    state.selection.add(g.pieces[1].id)
+    ui.area.ui_type = 'VIEW_3D'
+    yield
+    with ui.context():
+        assert bpy.ops.designblender.place_on_sewn_lines() == {'FINISHED'}
+    yield
+    mesh, positions, missing = shape_object.starting_shape(root, store.load(root))
+    assert not missing
+    assert checks.check_open_seams(positions, mesh.chains).count == 0
+    assert checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count == 0
+    ui.screenshot('pocket-placed-on-lines')
