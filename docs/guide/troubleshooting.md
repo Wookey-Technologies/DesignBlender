@@ -42,6 +42,7 @@ or the shape before a simulation run.
 | **Switch to Object Mode first** | Leave Blender Edit Mode before Simulate or export. |
 | **Set Scene Properties > Units > Unit Scale to 1.0** | Use Unit Scale 1.0. Changing the pattern Unit only changes how flat lengths are entered and shown. Check the body's physical size too. |
 | **Place at least one piece in 3D first** | Select pieces and use Placement > Place Free, or a guide's Front/Back button. |
+| **…more than two cloth edges are sewn together in the same place** | Remove one of the named pieces' seams there, or sew one piece to an internal line drawn beside the edge. |
 | **Left out because they are not placed: …** | Place the named pieces. If the omission is intentional, read the resulting garment carefully before export. |
 | **Choose a body, turn on the floor, or turn off gravity** | Choose the collision mesh in Body. For a body-free experiment, use Floor or turn Gravity off. |
 | **No body is selected…without holding its marked bands** | Choose Body before relying on attachments. |

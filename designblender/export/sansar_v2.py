@@ -186,7 +186,11 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
                 continue
             if chain.gap or (len(kept) < len(pairs) and (len(kept) < 2 or np.ptp(kept) != len(kept) - 1)):
                 del item['fold']
-            seams.append(dict(item, kind='stitched', pairs=listing(pairs[kept], 'VEC2')))
+            item.update(kind='stitched', pairs=listing(pairs[kept], 'VEC2'))
+            if chain.gap:
+                lengths = np.where(pairs[kept, 0] == pairs[kept, 1], 0, chain.gap)
+                item['restLength'] = listing(lengths, component=5126)
+            seams.append(item)
     folds = []
     for piece in pieces:
         for line in piece.lines:
