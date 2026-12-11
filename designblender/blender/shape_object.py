@@ -342,6 +342,20 @@ def sync(root, garment, reset=(), *, starting=None):
     return show(root, mesh, positions)
 
 
+def _coincident_seams(mesh, positions):
+    """Keep a sewn corner identical on both sides through float32 storage."""
+    from ..core.checks import _vertex_groups
+    groups = _vertex_groups(len(positions), mesh.chains)
+    ids, counts = np.unique(groups, return_counts=True)
+    result = positions.copy()
+    for group in ids[counts > 1]:
+        own = np.flatnonzero(groups == group)
+        points = positions[own]
+        if np.linalg.norm(points.max(axis=0) - points.min(axis=0)) <= 2e-7:
+            result[own] = points.mean(axis=0)
+    return result
+
+
 def starting_shape(root, garment, reset=()):
     """Mesh the garment and find where it starts in 3D.
 
@@ -384,17 +398,28 @@ def starting_shape(root, garment, reset=()):
         positions[own] = placed_positions(root, garment, garment.piece(piece), mesh.rest[own])
     if shape is not None and shape.pattern and shape.pattern != mesh.pattern and not reset:
         from ..core import checks
-        if checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count:
-            kept_mesh = drape.reuse(shape, mesh)
-            if kept_mesh is not None:
+        kept_mesh = drape.reuse(shape, mesh)
+        if kept_mesh is not None:
+            crossed = checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count
+            target, body_mesh = bpy.context.scene.designblender.body, None
+            if target is not None:
+                from . import body
+                body_mesh = body.read(bpy.context, target)
+                crossed |= checks.check_surface_crossings(positions, mesh.triangles,
+                    body_mesh.positions, body_mesh.triangles).count
+            if crossed:
                 kept_positions = shape.positions.copy()
                 for i, piece in enumerate(kept_mesh.pieces):
                     if piece not in known:
                         own = kept_mesh.vertex_piece == i
                         kept_positions[own] = placed_positions(root, garment, garment.piece(piece), kept_mesh.rest[own])
-                if not checks.check_cloth_crossings(kept_positions, kept_mesh.triangles, kept_mesh.chains).count:
+                clear = not checks.check_cloth_crossings(kept_positions, kept_mesh.triangles, kept_mesh.chains).count
+                if clear and body_mesh is not None:
+                    clear = not checks.check_surface_crossings(kept_positions, kept_mesh.triangles,
+                        body_mesh.positions, body_mesh.triangles).count
+                if clear:
                     mesh, positions = kept_mesh, kept_positions
-    return mesh, positions, left_out
+    return mesh, _coincident_seams(mesh, positions), left_out
 
 
 def _as_saved(garment):
@@ -423,10 +448,17 @@ def cut_shape(root, garment, sources):
         if source in known:
             index = shape.pieces.index(source)
             triangles = shape.triangles[shape.vertex_piece[shape.triangles[:, 0]] == index]
-            positions[own] = drape._carry(shape, triangles, mesh.rest[own])
+            source_piece = garment.piece(source)
+            old = shape.vertex_piece == index
+            if source_piece.placement is not None and np.allclose(
+                    shape.positions[old], placed_positions(root, garment, source_piece, shape.rest[old]),
+                    rtol=0, atol=2e-7):
+                positions[own] = placed_positions(root, garment, garment.piece(piece_id), mesh.rest[own])
+            else:
+                positions[own] = drape._carry(shape, triangles, mesh.rest[own])
         else:
             positions[own] = placed_positions(root, garment, garment.piece(piece_id), mesh.rest[own])
-    return mesh, positions
+    return mesh, _coincident_seams(mesh, positions)
 
 
 def join_shape(root, garment, moves):
@@ -514,6 +546,13 @@ def pleat_shape(root, before, garment, moves):
     for i, piece in enumerate(mesh.pieces):
         own = mesh.vertex_piece == i
         operations = [move for move in moves if move['piece'] == piece]
+        previous = source.vertex_piece == source.pieces.index(piece)
+        placed = garment.piece(piece)
+        if not operations and placed.placement is not None and np.allclose(
+                source.positions[previous], placed_positions(root, before, before.piece(piece), source.rest[previous]),
+                rtol=0, atol=2e-7):
+            result[own] = placed_positions(root, garment, placed, mesh.rest[own])
+            continue
         query, height = _pleat_coordinates(mesh.rest[own], operations)
         triangles = source.triangles[source.vertex_piece[source.triangles[:, 0]] == source.pieces.index(piece)]
         carried = drape._carry(source, triangles, query)
@@ -542,4 +581,4 @@ def pleat_shape(root, before, garment, moves):
         if a < b and (new[a] or new[b]) and faces[a].isdisjoint(faces[b]):
             raise placement.PlacementError(
                 "The folded pleat touches other cloth. Move the cloth apart or use a smaller depth")
-    return mesh, result
+    return mesh, _coincident_seams(mesh, result)
