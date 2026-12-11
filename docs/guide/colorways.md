@@ -16,5 +16,11 @@
    choice to change it. Under **Sansar Export**, choose one look or **All Colorways**
    to write a separate GLB for each. Export does not switch the editing look.
 
+A finished mesh can change colorway even after **Simulate Animation**. Choose
+the new look and click **Update Finished Mesh** at any frame. This changes
+materials without moving vertices, copying bone weights or changing the
+recording. A changed drape, pattern, face choice or quad size needs **Use Frame
+as Drape** before a shape rebuild. Hand-replaced materials remain in their slots.
+
 Save the Blender file to keep all looks and their materials. A saved starter
 also has a companion `.looks.blend` file; move both files together.
