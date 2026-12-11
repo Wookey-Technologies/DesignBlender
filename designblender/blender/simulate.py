@@ -3,7 +3,7 @@
 
 import bpy
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, FloatProperty, PointerProperty
+from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
 from .. import solver
@@ -40,6 +40,8 @@ def _stop():
 
 
 class SimulationSettings(PropertyGroup):
+    start_frame: IntProperty(name='Start Frame', default=1)
+    end_frame: IntProperty(name='End Frame', default=250)
     gravity: BoolProperty(
         name="Gravity", default=True,
         description="Let the cloth hang. Turn it off to close the seams first. "
@@ -61,6 +63,9 @@ class DESIGNBLENDER_OT_simulate(Operator):
 
     @classmethod
     def poll(cls, context):
+        from . import animation
+        if animation.running():
+            return False
         if running():
             return True
         if state.root(context) is None:
@@ -327,10 +332,15 @@ class DESIGNBLENDER_OT_stop_simulation(Operator):
 
     @classmethod
     def poll(cls, context):
-        return running()
+        from . import animation
+        return running() or animation.running()
 
     def execute(self, context):
-        _runner.stop(wait=False)
+        from . import animation
+        if animation.running():
+            animation.stop()
+        elif _runner is not None:
+            _runner.stop(wait=False)
         return {"FINISHED"}
 
 
@@ -341,12 +351,16 @@ class DESIGNBLENDER_PT_simulate(Panel):
     bl_label = "Simulation"
 
     def draw(self, context):
+        from . import animation
         layout = self.layout
         settings, main = context.scene.designblender_simulation, context.scene.designblender
         column = layout.column()
-        column.enabled = not running()
+        column.enabled = not running() and not animation.running()
         column.prop(main, "garment")
         column.prop(main, "body")
+        if animation.running():
+            animation.panel(layout, context)
+            return
         row = layout.row()
         row.scale_y = 1.5
         if running():
@@ -375,6 +389,8 @@ class DESIGNBLENDER_PT_simulate(Panel):
         layout.prop(settings, "gravity")
         layout.prop(settings, "floor")
         layout.prop(settings, "stop_when_settled")
+        if not running():
+            animation.panel(layout, context)
 
 
 @persistent

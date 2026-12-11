@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 12  # must equal dbs_version() in native/capi.cpp
+_VERSION = 13  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -45,6 +45,10 @@ def _load():
             ("set_pins", ct.c_int, [session, array, array, array, count]),
             ("add_button", ct.c_int, [session, array, array, array, array, count, count, real]),
             ("start", ct.c_int, [session, real, real, real]),
+            ("start_animation", ct.c_int, [session, real, real, real]),
+            ("animation_pose", ct.c_int, [session, array, count, array]),
+            ("animation_holds", ct.c_int, [session, array, count]),
+            ("animation_refusals", count, [session]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
             ("set_rest_scale", ct.c_int, [session, real, real]),
@@ -74,6 +78,10 @@ def unavailable():
 
 def start(data, bodies=(), gravity=-9.81, floor=None):
     return _Simulation(data, bodies, gravity, floor)
+
+
+def start_animation(data, bodies=(), gravity=-9.81, floor=None):
+    return _Simulation(data, bodies, gravity, floor, animation=True)
 
 
 def _array(values, kind, *shape):
@@ -120,7 +128,7 @@ def _search_radius(data):
 
 
 class _Simulation:
-    def __init__(self, data, bodies, gravity, floor):
+    def __init__(self, data, bodies, gravity, floor, animation=False):
         if len(data.triangles) == 0:
             raise SolverError("The garment has no cloth to simulate.")
         fabric_ids = _array(data.triangle_fabric, np.uint32, len(data.triangles))
@@ -199,9 +207,15 @@ class _Simulation:
                 stiffness = _array(np.r_[a.stiffness, b.stiffness], np.float64, len(ids))
                 self._call("add_button", triangles.ctypes.data, weights.ctypes.data, ids.ctypes.data,
                            stiffness.ctypes.data, len(a.vertices), len(b.vertices), button.gap)
-            self._call("start", float(gravity), -np.inf if floor is None else floor, radius)
+            self._call("start_animation" if animation else "start", float(gravity),
+                       -np.inf if floor is None else floor, radius)
             if data.pins:
                 self.set_pins(data.pins)
+            if animation:
+                from .moving import Motion
+                self._motion = Motion(data, bodies, self._clearance)
+                self._matrix = np.eye(4)
+                self._radius = hold_radius
         except BaseException:
             self.close()
             raise
@@ -215,6 +229,49 @@ class _Simulation:
 
     def step(self, seconds):
         self._call("step", seconds)
+
+    def begin_frame(self, bodies, matrix, seconds):
+        from . import Body
+        from .moving import PosePath, same_topology, surface
+        same_topology(self._bodies, bodies)
+        if not np.isfinite(matrix).all() or not np.isfinite(seconds) or seconds <= 0:
+            raise SolverError("The animation needs a finite pose and a positive frame rate.")
+        self._seed_bodies, self._target_bodies = self._bodies, bodies
+        self._seed_matrix, self._target_matrix = self._matrix, np.array(matrix, copy=True)
+        self._pose_paths = [PosePath(a, b) for a, b in zip(self._bodies, bodies)]
+        points = self.positions()
+        low, high = points.min(axis=0)-.25, points.max(axis=0)+.25
+        deformation = 0
+        paths = self._pose_paths
+        if len(paths) > 1:
+            paths = [PosePath(Body(*surface(self._bodies)), Body(*surface(bodies)))]
+        for path in paths:
+            near = np.all((path.before.positions >= low) & (path.before.positions <= high), axis=1)
+            deformation = max(deformation, path.deformation(near, self._radius))
+        return min(256, max(1, int(np.ceil(seconds * 120)),
+                            int(np.ceil(deformation / (.25 * self._radius)))))
+
+    def animation_step(self, fraction, seconds):
+        from .moving import surface
+        bodies = [path.body(fraction) for path in self._pose_paths]
+        matrix = self._seed_matrix * (1-fraction) + self._target_matrix * fraction
+        ids, stiffness, targets, frozen = self._motion.targets(bodies, matrix)
+        xyz = _array(surface(bodies)[0], np.float64, sum(len(b.positions) for b in bodies), 3)
+        frozen = _array(frozen, np.float64, self._count, 3)
+        self._call('animation_pose', xyz.ctypes.data, len(xyz), frozen.ctypes.data)
+        if self._motion.holds is not None:
+            holds = np.ascontiguousarray(self._motion.holds.positions(bodies), dtype=np.float64)
+            self._call('animation_holds', holds.ctypes.data, len(holds))
+        ids = _array(ids, np.uint32, len(ids))
+        stiffness = _array(stiffness, np.float64, len(ids))
+        targets = _array(targets, np.float64, len(ids), 3)
+        if len(ids):
+            self._call('set_pins', ids.ctypes.data, stiffness.ctypes.data, targets.ctypes.data, len(ids))
+        self.step(seconds)
+        self._bodies, self._matrix = bodies, matrix
+
+    def animation_refusals(self):
+        return self._library.dbs_animation_refusals(self._session)
 
     def positions(self):
         result = np.empty((self._count, 3))
