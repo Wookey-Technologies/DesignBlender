@@ -901,6 +901,12 @@ def _draw_preview_labels():
 # --- Sidebar Panel ------------------------------------------------------------
 
 
+def _note(layout, text, width, icon):
+    """Wrapped text with the icon on its first line only."""
+    for index, line in enumerate(textwrap.wrap(text, width=width)):
+        layout.label(text=line, icon=icon if index == 0 else "BLANK1")
+
+
 class DESIGNBLENDER_PT_print(Panel):
     bl_space_type = "NODE_EDITOR"
     bl_region_type = "UI"
@@ -934,18 +940,15 @@ class DESIGNBLENDER_PT_print(Panel):
 
         plan, plan_err = cached_print_plan(context)
         if summary_is_stale(context, 0):
-            for line in textwrap.wrap("Out of date - updating after edits pause", width=wrap_w):
-                pdf_box.label(text=line, icon="TIME")
+            _note(pdf_box, "Out of date - updating after edits pause", wrap_w, "TIME")
         if plan_err:
-            for line in textwrap.wrap(plan_err, width=wrap_w):
-                pdf_box.label(text=line, icon="INFO")
+            _note(pdf_box, plan_err, wrap_w, "INFO")
         elif plan is not None:
             if plan.is_tiled:
                 summary = f"{plan.page_count} sheets ({plan.page_size} {plan.orientation}, 1 map + {len(plan.tiles)} tiled)"
             else:
                 summary = f"1 sheet ({plan.page_size} {plan.orientation})"
-            for line in textwrap.wrap(summary, width=wrap_w):
-                pdf_box.label(text=line, icon="FILE_TEXT")
+            _note(pdf_box, summary, wrap_w, "FILE_TEXT")
 
         pdf_box.operator(DESIGNBLENDER_OT_export_pdf_pattern.bl_idname, icon="EXPORT")
 
@@ -966,29 +969,23 @@ class DESIGNBLENDER_PT_print(Panel):
 
         layouts, lay_err = cached_fabric_layouts(context)
         if summary_is_stale(context, 1):
-            for line in textwrap.wrap("Out of date - updating after edits pause", width=wrap_w):
-                lay_box.label(text=line, icon="TIME")
+            _note(lay_box, "Out of date - updating after edits pause", wrap_w, "TIME")
         if lay_err:
-            for line in textwrap.wrap(lay_err, width=wrap_w):
-                lay_box.label(text=line, icon="INFO")
+            _note(lay_box, lay_err, wrap_w, "INFO")
         elif layouts:
             for lay in layouts:
                 if lay.error:
-                    for line in textwrap.wrap(fabric_layout.length_summary(lay, unit), width=wrap_w):
-                        lay_box.label(text=line, icon="ERROR")
+                    _note(lay_box, fabric_layout.length_summary(lay, unit), wrap_w, "ERROR")
                 else:
                     used_str = fabric_layout.format_cloth_length(lay.used_length, unit)
                     prefix = f"{lay.fabric_name}: " if len(layouts) > 1 else ""
                     summary = f"{prefix}{fabric_layout.length_summary(lay, unit)} (used {used_str}, {lay.share_used * 100:.0f}%)"
-                    for line in textwrap.wrap(summary, width=wrap_w):
-                        lay_box.label(text=line, icon="MOD_CLOTH")
+                    _note(lay_box, summary, wrap_w, "MOD_CLOTH")
                     if lay.open_buy_length is not None:
                         length = fabric_layout.format_cloth_length(lay.open_buy_length, unit)
-                        for line in textwrap.wrap(f"Open cloth can fit in {length} using simple rows.", width=wrap_w):
-                            lay_box.label(text=line, icon="INFO")
+                        _note(lay_box, f"Open cloth can fit in {length} using simple rows.", wrap_w, "INFO")
                 for note in fabric_layout.layout_notes(lay):
-                    for line in textwrap.wrap(note, width=wrap_w):
-                        lay_box.label(text=line, icon="INFO")
+                    _note(lay_box, note, wrap_w, "INFO")
 
         lay_box.prop(s, "show_layout_preview", toggle=True, icon="HIDE_OFF" if s.show_layout_preview else "HIDE_ON")
         lay_box.prop(s, "layout_pdf_mode", text="PDF")
