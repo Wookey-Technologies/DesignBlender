@@ -104,3 +104,53 @@ def test_circle_from_center(ui):
     close(picking.piece_bounds(ui.garment().pieces[0]), [(-0.1, -0.1), (0.1, 0.1)])
     piece = ui.garment().pieces[0]
     close(math.hypot(*editing.edge_curve(piece, piece.outline[0])[0]), 0.1)
+
+
+def test_draw_piece_ctrl_and_shift_start_first_click(ui):
+    ui.create(((-0.2, -0.1), (0.0, 0.1)))
+    ui.tool("draw_piece")
+    yield
+    # Ctrl held on first click starts the piece and disables snapping to the nearby corner (0.0, 0.1).
+    near = (0.004, 0.098)
+    yield from ui.click(near, ctrl=True)
+    yield from ui.click((0.15, 0.1))
+    yield from ui.click((0.15, -0.1))
+    yield from ui.key("RET")
+    assert len(ui.garment().pieces) == 2
+    first_corner = corners(ui, 1)[0]
+    assert np.hypot(*(first_corner - np.array((0.0, 0.1)))) > 0.002, first_corner
+
+    # Shift held on first click also starts Draw Piece.
+    yield from ui.click((0.02, -0.02), shift=True)
+    yield from ui.click((0.12, -0.02))
+    yield from ui.click((0.07, -0.12))
+    yield from ui.key("RET")
+    assert len(ui.garment().pieces) == 3
+
+    # Internal line, Sew Part, and Dart also start with Ctrl/Shift on first click.
+    ui.tool("draw_line")
+    yield
+    yield from ui.click((-0.15, 0.0), ctrl=True)
+    yield from ui.click((-0.05, 0.0))
+    yield from ui.key("RET")
+    assert len(ui.garment().pieces[0].lines) == 1
+
+    ui.tool("sew_part")
+    yield
+    yield from ui.click((-0.19, -0.1), ctrl=True)
+    yield from ui.click((-0.05, -0.1))
+    yield from ui.click((0.15, 0.05), shift=True)
+    yield from ui.click((0.15, -0.05))
+    assert len(ui.garment().seams) == 1
+
+    ui.tool("dart")
+    yield
+    yield from ui.drag((-0.1, 0.1), (-0.08, 0.04), ctrl=True)
+    assert len(ui.garment().pieces[0].outline) > 4
+
+    # Edit Shape Ctrl-click still adds a point (not broken by any-modifier changes).
+    before_edges = len(ui.garment().pieces[1].outline)
+    ui.tool("edit_shape")
+    yield
+    yield from ui.click((0.15, 0.0), ctrl=True)
+    assert len(ui.garment().pieces[1].outline) == before_edges + 1

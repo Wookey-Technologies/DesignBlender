@@ -17,7 +17,7 @@ length. Keep **Scene Properties > Units > Unit Scale** at **1.0** for simulation
 | Tool or panel | Use and steps | Keys and limits |
 | --- | --- | --- |
 | **Garment** | Choose the garment to edit, or click **New Garment**. This starts an empty garment. Drawing without one also creates it. Set the garment's **Particle Distance (mm)** here. | Save the Blender file to keep the garment, its placement and its drape. Selection is not saved by Undo. |
-| **Draw Piece** | Click each corner. Click the first corner again, or press **Enter**, to close the shape. Start with an ordinary click; use modifiers after that. | Type the next edge's length. **Shift** uses 15° directions. **Ctrl** disables snapping. **Backspace** removes typed text, then the last corner. **Esc** cancels. Needs at least three corners and an outline that does not cross itself. |
+| **Draw Piece** | Click each corner. Click the first corner again, or press **Enter**, to close the shape. | Type the next edge's length. **Shift** uses 15° directions. **Ctrl** disables snapping. **Backspace** removes typed text, then the last corner. **Esc** cancels. Needs at least three corners and an outline that does not cross itself. |
 | **Rectangle Piece** | Drag between opposite corners, or click the first corner and then the opposite one. | Type `width x height`, then **Enter**, in the chosen Unit. **Shift** makes equal sides. **Alt** draws from the center. **Ctrl** disables snapping. **Esc** cancels. |
 | **Ellipse Piece** | Draw between corners of the box that will contain the ellipse. | Same controls as Rectangle Piece. **Shift** makes a circle. **Alt** draws from the center. |
 | **Frame Pattern** | Fit the selected pieces in the canvas. With no selected pieces, fit all of them. | **Numpad .** frames the selection; **Home** frames everything. Wheel zooms; middle mouse pans. |
@@ -42,6 +42,7 @@ the pattern shows it. **Grain** turns that direction without turning the piece.
 | Duplicate | Select pieces, press **Shift D**, then place the copies. | These copies are independent. **Esc** cancels the whole duplication. |
 | **Delete** | Select pieces, points, lines, notches, seams, held bands, stitching, graphics or buttons, then delete. | **X** or **Delete**. A piece must retain at least three corners. Deleting an edge also removes details that depend on it. |
 | **Piece** | With whole pieces selected, edit **Name**, **Fabric**, **Grain**, spacing and state. | Name needs one selected piece. **Active** simulates; **Frozen** stays fixed; **Off** leaves the piece out of simulation and meshing. |
+| **Point**, **Edge** | With one point selected, edit **X** and **Y** (from the piece's center) in the garment's Unit. With one edge selected, edit **Length** (keeps the start point and direction, moves the end point, and scales curve handles). | Uses the same rules as dragging for symmetry, linked pieces, seams, holes, buttons, pins and placed cloth. |
 
 Undo is Blender's usual **Ctrl Z** (**Command Z** on macOS). An undo restores
 the edit, but may leave a different selection. Check selection before continuing.
@@ -148,9 +149,9 @@ the garment for you.
 
 ## Placement
 
-Use **3D View > DesignBlender > Placement**. Pattern Editor selection chooses
-the pieces to place. If no whole pieces are selected, the **Piece** list chooses
-one. Clear an old selection if the list seems to do nothing.
+Use **3D View > DesignBlender > Placement**. When whole pieces are selected in
+the Pattern Editor, the panel shows **Placing: …** with their names. When none
+are selected, it shows **Placing (none selected):** and the **Piece** list.
 
 | Control or tool | Steps | Limits |
 | --- | --- | --- |

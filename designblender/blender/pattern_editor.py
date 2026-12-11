@@ -743,6 +743,62 @@ class DESIGNBLENDER_OT_new_garment(Operator):
         return {"FINISHED"}
 
 
+def _clear_rect(area, region, margin):
+    """Unoccluded pixel rect (left, bottom, right, top) inside `region`."""
+    inset_left = inset_right = inset_bottom = inset_top = 0.0
+    rx0, ry0 = region.x, region.y
+    rx1, ry1 = rx0 + region.width, ry0 + region.height
+    for other in area.regions:
+        if other == region or other.type == "WINDOW" or other.width <= 1 or other.height <= 1:
+            continue
+        ox0, ox1 = max(rx0, other.x), min(rx1, other.x + other.width)
+        oy0, oy1 = max(ry0, other.y), min(ry1, other.y + other.height)
+        if ox1 <= ox0 or oy1 <= oy0:
+            continue
+        if other.type in {"HEADER", "TOOL_HEADER", "FOOTER", "ASSET_SHELF", "ASSET_SHELF_HEADER"} or other.alignment in {"TOP", "BOTTOM"}:
+            if other.y + other.height / 2.0 >= ry0 + region.height / 2.0:
+                inset_top = max(inset_top, float(ry1 - other.y))
+            else:
+                inset_bottom = max(inset_bottom, float(other.y + other.height - ry0))
+        else:
+            if other.x + other.width / 2.0 <= rx0 + region.width / 2.0:
+                inset_left = max(inset_left, float(other.x + other.width - rx0))
+            else:
+                inset_right = max(inset_right, float(rx1 - other.x))
+    left, right = inset_left + margin, region.width - inset_right - margin
+    if right <= left:
+        left, right = inset_left, region.width - inset_right
+    if right <= left:
+        left, right = 0.0, float(region.width)
+    bottom, top = inset_bottom + margin, region.height - inset_top - margin
+    if top <= bottom:
+        bottom, top = inset_bottom, region.height - inset_top
+    if top <= bottom:
+        bottom, top = 0.0, float(region.height)
+    return left, bottom, right, top
+
+
+def _zoom_border_rect(region_width, region_height, box_pixels, clear_rect):
+    """Integer zoom_border bounds placing `box_pixels` centered inside `clear_rect`."""
+    x0, y0, x1, y1 = box_pixels
+    left, bottom, right, top = clear_rect
+    bw, bh = max(x1 - x0, 1e-6), max(y1 - y0, 1e-6)
+    avail_w, avail_h = max(right - left, 1.0), max(top - bottom, 1.0)
+    scale = min(avail_w / bw, avail_h / bh)
+    zw = max(region_width / scale, 8.0)
+    zh = max(region_height / scale, 8.0)
+    bx, by = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    cx_target, cy_target = (left + right) / 2.0, (bottom + top) / 2.0
+    zcx = bx - (cx_target - region_width / 2.0) / scale
+    zcy = by - (cy_target - region_height / 2.0) / scale
+    return (
+        math.floor(zcx - zw / 2.0),
+        math.ceil(zcx + zw / 2.0),
+        math.floor(zcy - zh / 2.0),
+        math.ceil(zcy + zh / 2.0),
+    )
+
+
 class DESIGNBLENDER_OT_frame_pattern(Operator):
     """Fit the selected pieces, or all of them, in the view"""
 
@@ -753,7 +809,10 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
 
     @classmethod
     def poll(cls, context):
-        return is_pattern_editor(context) and context.region.type == "WINDOW" and state.garment(context)
+        return (is_pattern_editor(context)
+                and context.area is not None
+                and any(r.type == "WINDOW" for r in context.area.regions)
+                and bool(state.garment(context)))
 
     def execute(self, context):
         garment = state.garment(context)
@@ -772,14 +831,26 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
                 except editing.EditError:
                     pass
         box = np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
-        region = context.region
-        margin = 40 * context.preferences.system.ui_scale
-        (x0, y0), (x1, y1) = to_region(region, box[0]), to_region(region, box[1])
-        grow_x, grow_y = (margin * (x1 - x0) / region.width, margin * (y1 - y0) / region.height)
-        # Zooming to a rectangle given in the current view's pixels.
-        bpy.ops.view2d.zoom_border(
-            xmin=int(x0 - grow_x), xmax=int(x1 + grow_x), ymin=int(y0 - grow_y), ymax=int(y1 + grow_y),
-            wait_for_input=False, zoom_out=False)
+        region = (context.region if context.region and context.region.type == "WINDOW"
+                  else next(r for r in context.area.regions if r.type == "WINDOW"))
+        margin = 36.0 * context.preferences.system.ui_scale
+        clear = _clear_rect(context.area, region, margin)
+        # Zooming to a rectangle given in the current view's pixels. A second pass
+        # cleans up integer rounding when starting zoomed far out.
+        for _ in range(2):
+            (x0, y0), (x1, y1) = to_region(region, box[0]), to_region(region, box[1])
+            xmin, xmax, ymin, ymax = _zoom_border_rect(region.width, region.height, (x0, y0, x1, y1), clear)
+            if context.region == region:
+                bpy.ops.view2d.zoom_border(
+                    xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, wait_for_input=False, zoom_out=False)
+            else:
+                with context.temp_override(region=region):
+                    bpy.ops.view2d.zoom_border(
+                        xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, wait_for_input=False, zoom_out=False)
+            (nx0, ny0), (nx1, ny1) = to_region(region, box[0]), to_region(region, box[1])
+            left, bottom, right, top = clear
+            if nx0 >= left - 1 and nx1 <= right + 1 and ny0 >= bottom - 1 and ny1 <= top + 1 and xmax - xmin >= 100:
+                break
         context.area.tag_redraw()
         return {"FINISHED"}
 

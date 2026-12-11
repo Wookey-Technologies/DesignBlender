@@ -14,8 +14,7 @@ or the shape before a simulation run.
 | A panel is missing | Select the item it edits: a whole piece for Piece, an internal line for Line, a seam for Seam. Press N and open Pattern. Scroll the sidebar if necessary. |
 | **Create or choose a garment first** | Choose the garment in Garment, or draw a new piece in the Pattern Editor. |
 | Clicking a toolbar icon changes nothing | The icon selects a tool. Move onto its canvas and use it there. Watch the status bar for the next step. |
-| Draw Piece will not start while Ctrl is held | Start with an ordinary click. Use Ctrl to disable snapping after the first corner. |
-| Placement moves an unexpected piece | Pattern Editor selection takes priority over the Piece list. Clear it with Alt A under Select Piece, or explicitly select the piece you want. |
+| Placement moves an unexpected piece | Check the **Placing** heading at the top of Placement. Pattern Editor selection overrides the Piece list; clear it with Alt A under Select Piece, or select the pieces you want. |
 | Undo restored the shape but not my selection | Selection is separate. Select the required items again. |
 | A typed movement goes the wrong way | The pointer sets its direction. Move toward the intended side before typing a positive distance. X or Y constrains the pattern-table axis. |
 
@@ -52,6 +51,7 @@ or the shape before a simulation run.
 | Cloth is inside the body | Stop. Inspect from several angles. Reset the affected pieces and place them fully outside the skin. Close seams with Gravity off before turning it on if the pieces fall too far while sewing. |
 | A seam twists the cloth | Stop. Use Select Seam and F to reverse the pairing, or delete and sew again. Click near the two ends that should meet. Reset placement if the drape is already tangled. |
 | A seam will not close | Check whether it is enabled, whether a zipper leaves it open, whether the flat lengths match and whether cloth must pass through the body to reach it. Place the pieces closer together and outside the body. |
+| One side seam stays open next to an arm | Something is in the way. Leave real space between the arms and the body, or move the pieces so the seam can close. Arms that touch or merge with the body block the cloth. One blocked seam also keeps the other seams from locking together. |
 | The cloth is coarse or angular | Reduce Particle Distance (mm) and simulate again. Finished Mesh's Density smooths the visible surface but does not add simulation detail. |
 | Simulation will not settle | Read Check Garment. Look for open seams, stretched cloth and trapped folds. You may click Stop when the shape looks right; this keeps it, but does not mean it passed checks. |
 | **Stopped because the body changed** | Finish the body move or pose first, check placement, then start another run. Keep the body still during draping. |

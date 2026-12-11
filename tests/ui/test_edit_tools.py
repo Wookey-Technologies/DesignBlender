@@ -221,3 +221,40 @@ def test_hover(ui):
     yield
     yield
     assert state.hover is None
+
+
+def test_home_frames_clear_of_toolbar_header_and_open_sidebar(ui):
+    import bpy
+    from designblender.blender import pattern_editor
+    from designblender.core import picking
+
+    ui.create(((-0.27, 0.0), (0.27, 0.66)), ((0.45, 0.0), (0.99, 0.66)))
+    ui.area.spaces.active.show_region_toolbar = True
+    ui.area.spaces.active.show_region_ui = True
+    yield
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    sidebar.active_panel_category = "Pattern"
+    yield
+
+    try:
+        for scale, shot_name in ((1.0, "home_framed_scale1"), (1.5, "home_framed_scale15")):
+            bpy.context.preferences.view.ui_scale = scale
+            yield
+            yield
+            region = ui.region
+            ui.at = (region.x + region.width // 2, region.y + region.height // 2)
+            yield from ui.key("HOME")
+            yield
+            box = picking.garment_bounds(ui.garment())
+            (x0, y0), (x1, y1) = pattern_editor.to_region(region, box[0]), pattern_editor.to_region(region, box[1])
+            left, bottom, right, top = pattern_editor._clear_rect(ui.area, region, 0.0)
+            assert x0 > left, (scale, x0, left)
+            assert x1 < right, (scale, x1, right)
+            assert y0 > bottom, (scale, y0, bottom)
+            assert y1 < top, (scale, y1, top)
+            ui.screenshot(shot_name)
+    finally:
+        bpy.context.preferences.view.ui_scale = 1.0
+        ui.area.spaces.active.show_region_ui = False
+        yield
+        yield
