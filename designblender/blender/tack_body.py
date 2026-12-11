@@ -10,6 +10,7 @@ from ..core.document import BodyPoint
 from . import shape_object, store
 
 NEAR = .05  # of the body's largest dimension: the farthest a tack moves to a new body
+FLIP_ROUNDING = 1e-6  # of the body's largest dimension: only surface rounding during Flip
 
 
 def surface(context, obj):
@@ -64,19 +65,20 @@ def keep_flipped(root, garment, found, places):
         return
     fingerprint, points, triangles = found
     corners = points[triangles]
-    size = np.ptp(corners.reshape(-1, 3), axis=0).max()
+    tolerance = FLIP_ROUNDING * np.ptp(corners.reshape(-1, 3), axis=0).max()
     for tack in garment.tacks:
         if tack.a not in places:
             continue
         target = places[tack.a]
-        feet, _ = measure.tri_closest_features(target, *corners.transpose(1, 0, 2))
-        distance = np.linalg.norm(feet - target, axis=1)
-        face = int(np.argmin(distance))
-        if distance[face] > NEAR * size:
+        current = tacks.place(tack.body, points)
+        if np.linalg.norm(target - current) <= tolerance:
+            # At touching body parts, a new search could switch to the other part.
+            tack.body = make(root, fingerprint, tack.body.vertices, tack.body.weights, current)
+            continue
+        face, foot, weights = measure.nearest_triangle(target, corners)
+        if np.linalg.norm(foot - target) > tolerance:
             raise placement.PlacementError('A flipped tack would miss the body. Remove it, flip the cloth, then place it again')
-        tri = corners[face]
-        uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
-        tack.body = make(root, fingerprint, triangles[face], np.r_[1 - uv.sum(), uv], feet[face])
+        tack.body = make(root, fingerprint, triangles[face], weights, foot)
 
 
 def resolve(context, root, garment, obj):
@@ -106,19 +108,14 @@ def resolve(context, root, garment, obj):
             continue
         name = tacks.ends(garment, tack)[0][0].name
         before = matrix[:3, :3] @ tack.body.position + matrix[:3, 3]
-        corners = points[triangles]
-        feet, _ = measure.tri_closest_features(before, *corners.transpose(1, 0, 2))
-        distance = np.linalg.norm(feet - before, axis=1)
-        face = int(np.argmin(distance))
-        if distance[face] > NEAR * size:
+        face, foot, weights = measure.nearest_triangle(before, points[triangles])
+        if np.linalg.norm(foot - before) > NEAR * size:
             moved[tack.id] = None
             warnings.append(f'{name}: a tack to the body was removed, because {obj.name} is too far from its place. '
                             'Place it again on this body.')
             continue
-        tri = corners[face]
-        uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
-        places[tack.id] = feet[face]
-        moved[tack.id] = make(root, fingerprint, triangles[face], np.r_[1 - uv.sum(), uv], feet[face])
+        places[tack.id] = foot
+        moved[tack.id] = make(root, fingerprint, triangles[face], weights, foot)
         warnings.append(f'{name}: a tack to the body moved to the nearest place on {obj.name}. Check that it is right.')
     return places, moved, warnings
 

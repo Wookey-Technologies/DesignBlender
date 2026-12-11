@@ -27,6 +27,8 @@ def line(g, piece, points, closed=False):
 
 def coupon(kind='pocket', side=1, ease=1, closed=False, frozen=False, spacing=.025):
     g = d.new_garment(kind)
+    # Equal-width IDs keep this physical coupon's mesh when saved keys are sorted.
+    g.next_id = 1000
     g.particle_distance = spacing
     base = add_rectangle(g, 'Coat front', .4, .4)
     base.state = 'frozen' if frozen else 'active'

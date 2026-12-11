@@ -6,13 +6,25 @@ import numpy as np
 
 from designblender import solver
 from designblender.blender.delaunay import cdt
-from designblender.core import checks, drape, finish, meshing, quads, surface_seams
+from designblender.core import checks, document, drape, finish, meshing, quads, surface_seams
 from designblender.core.document import Fold
 from designblender.export import sansar
 from pockets import STEP, coupon, line, measure, worn
 
 
 class InteriorSewingTest(unittest.TestCase):
+    def test_coupon_point_order_and_mesh_survive_a_document_round_trip(self):
+        g, before, _ = coupon()
+        restored = document.loads(document.dumps(g))
+        for piece, saved in zip(g.pieces, restored.pieces):
+            self.assertEqual(list(piece.points), list(saved.points))
+        after = meshing.build(restored, cdt)
+        np.testing.assert_array_equal(after.rest, before.rest)
+        np.testing.assert_array_equal(after.triangles, before.triangles)
+        for a, b in zip(before.chains, after.chains):
+            np.testing.assert_array_equal(a.a, b.a)
+            np.testing.assert_array_equal(a.b, b.b)
+
     def test_issue_156_four_steps(self):
         # 40 x 40 cm panel; 10 x 10 cm patch; 10 cm internal line; free placement, no gravity.
         from designblender.core.document import Seam, Span, new_garment

@@ -105,6 +105,13 @@ it still requires less than 1 mm, zero body penetrations, zero crossings and
 the pocket on the chosen side. The 2 mm open-seam check and export limit are
 unchanged.
 
+The coupon starts its generated IDs at 1000 so sorting equal-width point IDs
+when reading a saved document keeps the original mesh. Sorting mixed-width
+IDs as text changed this 641-point fixture's triangulation and raised the held-pull error to
+4.163369 mm. Equal-width IDs restore the original points and triangles exactly;
+the pull, simulation steps, material and bounds stay the same. The production
+mesher keeps its stable saved-document order, including existing sample caches.
+
 `tests/measure_lining_inside.py` also puts the lining on layer -1 between the
 leg and the trousers. It checks the lining directly against the outer cloth,
 then renders a transparent cutaway into `build/lining-inside-cutaway.png`.
