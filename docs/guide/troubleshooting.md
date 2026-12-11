@@ -86,7 +86,7 @@ or the shape before a simulation run.
 | **Seam lengths** finds a difference | Decide whether you intended gathering. Otherwise adjust the longer or shorter flat edge before sewing. |
 | **Inside-out seams** finds a problem | Inspect the pairing and which face is outward. Reverse a wrongly paired seam and reset tangled placement. |
 | **Older than the simulated shape** | Click Update Finished Mesh after stopping. |
-| Checks pass but the finished surface shows skin through it | Checks describe the simulated cloth. Try Density 0 and turn Finished Mesh's Thickness off, then inspect again. Smoothing and the rim can each pull part of the finished surface into the body. |
+| Checks pass but the finished surface shows skin through it | Choose the body used for the drape and Update Finished Mesh. Finishing makes small corrections for smoothing and thickness. If the body moved or the cloth needs a larger change, simulate again first. |
 | Finished mesh reports open seams left unwelded | Fix and close those seams in the simulated garment, then update. Smoothing is not a way to close them. |
 | **…is still open (…mm gap; maximum is 4 mm)** on Sansar export | Simulate until the seam closes, check it, then export again. |
 | **This garment has no 3D shape yet…** | Place and simulate it before export. |
