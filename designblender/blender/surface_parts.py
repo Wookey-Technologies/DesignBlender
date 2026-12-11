@@ -228,7 +228,7 @@ def refresh(root, garment=None, live=False):
             world = np.array(shape_object.world_matrix(obj).inverted())
             local = positions @ world[:3, :3].T + world[:3, 3]
             # Stable mesh IDs keep undo snapshots and user material slots intact.
-            topology = (data.session_uid, cache.get('plan_stamp'), len(positions), len(faces))
+            topology = (data.session_uid, cache.get('plan_stamp'), cache.get('topology'), len(positions), len(faces))
             same = getattr(kind, 'LIVE', False) and cache.get('uploaded') == topology
             if same:
                 data.vertices.foreach_set('co', local.ravel().astype(np.float32))
@@ -248,6 +248,8 @@ def refresh(root, garment=None, live=False):
                     data.uv_layers.new(name='Pattern').uv.foreach_set('vector', cache['uv'].ravel().astype(np.float32))
             _visibility(obj, source)
             data.update()
+            if hasattr(kind, 'deform'):
+                kind.deform(obj, source)
         _dirty.discard(root.name)
         if not live:
             _busy.discard(root.name)

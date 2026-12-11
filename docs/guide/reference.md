@@ -355,8 +355,17 @@ edge edit is kept in the document and hidden until it fits again.
 Trims follow the cloth front in any pose, including mirrored pieces and
 horizontal collars. They remain visible during simulation. The finished view
 uses its evaluated thickness and both faces, including finish clearance against
-the saved body. Fabric images repeat along the trim in meters, with their
+the saved body. Smooth pattern edges use smooth curves through the cloth's edge
+points. Binding's inner lips follow the cloth too. Square binding corners keep
+their shape under subdivision and have a diagonal mitre; prints meet at that
+fold. Very sharp binding turns round off to avoid long spikes.
+Fabric images repeat along the trim in meters, with their
 fabric repeat size. A continuous run keeps its texture phase across pieces.
+
+Both triangle and quad finishes carry trims. **Attach to Avatar** also gives
+the trim mesh the cloth's bone weights and an Armature modifier. Include that
+mesh when exporting or rendering a posed garment. Saved starters keep trims,
+including their spans and fabric choices, when loaded or added to a garment.
 
 The separate **Piping and Binding** mesh has its own material slots and can be
 selected in 3D. Include it with the finished cloth when using Blender's GLB or

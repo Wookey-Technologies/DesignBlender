@@ -97,3 +97,36 @@ def corner(striped=False):
     mesh = meshing.build(g, cdt)
     positions = np.column_stack((mesh.rest, np.full(len(mesh.rest), .004)))
     return g, mesh, positions
+
+
+def sleeve():
+    g = d.new_garment('Bound sleeve with a piped seam')
+    g.particle_distance = .035
+    g.fabrics[0].color = (.035, .15, .21)
+    length = 2*math.pi*.118
+    p = editing.add_rectangle(g, 'Sleeve', (0, 0), (length, .8))
+    p.placement = d.Placement()
+    seam = sewing.add_seam(g, [d.Span(p.outline[1].id)], [d.Span(p.outline[3].id, 1, 0)])
+    trims.add_trim(g, spans=seam.a, width=.004, color=(.9, .5, .12))
+    trims.add_trim(g, [p.outline[i].id for i in (0, 2)], kind='binding', width=.007, color=(.9, .5, .12))
+    mesh = meshing.build(g, cdt)
+    theta = mesh.rest[:, 0]/.118
+    positions = np.column_stack((.118*np.cos(theta), .118*np.sin(theta), .5+mesh.rest[:, 1]))
+    return g, mesh, positions
+
+
+def round_hem():
+    g = d.new_garment('Round hem with binding')
+    g.particle_distance = .015
+    p = editing.add_polygon(g, 'Round panel', [(.1, 0), (0, .1), (-.1, 0), (0, -.1)])
+    k = .055228475
+    for edge, a, b in zip(p.outline, ((0, k), (-k, 0), (0, -k), (k, 0)),
+                           ((k, 0), (0, k), (-k, 0), (0, -k))):
+        editing.set_curved(g, edge.id, True)
+        editing.set_handles(g, edge.id, a, b)
+    p.placement = d.Placement()
+    trims.add_trim(g, [e.id for e in p.outline], kind='binding', width=.008, color=(.9, .5, .12))
+    mesh = meshing.build(g, cdt)
+    r = np.linalg.norm(mesh.rest, axis=1)
+    positions = np.column_stack((mesh.rest, .018*np.cos(r/.1*math.pi/2)))
+    return g, mesh, positions

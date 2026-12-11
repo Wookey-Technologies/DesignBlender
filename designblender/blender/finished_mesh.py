@@ -308,6 +308,37 @@ def _create(root, garment):
     hems = set(map(tuple, ends[uses == 1].tolist()))
     sharp = [tuple(sorted(edge)) in hems for edge in edges.reshape(-1, 2).tolist()]
     data.attributes.new("sharp_edge", "BOOLEAN", "EDGE").data.foreach_set("value", sharp)
+    if garment.trims:
+        from ..core import trims
+        # Hold actual binding corners during subdivision. Otherwise even a
+        # square cloth corner becomes a bevel under its mitred strip.
+        held = np.zeros(len(local), np.float32)
+        border_count = np.bincount(np.array(list(hems), int).ravel(), minlength=len(local))
+        face_piece = np.repeat(result.face_piece, [len(face) for face in faces])
+        covered = {}
+        owners = garment.edge_owners()
+        for trim in garment.trims:
+            if trim.kind != 'binding':
+                continue
+            for span in trim.spans:
+                edge = owners[span.edge][1]
+                for fraction in (span.start, span.end):
+                    point = edge.start if fraction == 0 else edge.end if fraction == 1 else None
+                    if point:
+                        covered.setdefault(point, set()).add(edge.id)
+        for pi, pid in enumerate(shape.pieces):
+            piece = garment.piece(pid)
+            targets = [p for p in trims._pattern_corners(piece)
+                       if any(len(covered.get(point_id, ())) > 1 and np.linalg.norm(np.array(pos)-p) < 1e-13
+                              for point_id, pos in piece.points.items())]
+            mask = face_piece == pi
+            if not mask.any():
+                continue
+            for point in targets:
+                hit = np.linalg.norm(rest[mask]-point, axis=1) < max(np.ptp(rest[mask], axis=0).max()*1e-7, 1e-13)
+                vertices = corners[mask][hit]
+                held[vertices[border_count[vertices] == 2]] = 1
+        data.attributes.new('crease_vert', 'FLOAT', 'POINT').data.foreach_set('value', held)
     for mat in materials:
         data.materials.append(mat)
     data[fabric_look.SLOTS] = result.fabrics
@@ -533,6 +564,7 @@ class DESIGNBLENDER_OT_attach_finished_mesh(Operator):
         root = state.root(context)
         try:
             finish_armature.attach(find(root), context.scene.designblender.body)
+            surface_parts.refresh(root)
         except ValueError as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}

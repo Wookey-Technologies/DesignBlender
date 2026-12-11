@@ -216,6 +216,24 @@ class TrimTest(unittest.TestCase):
         self.assertEqual(run.piece, a.id)
         self.assertEqual(run.fabric_piece, b.id)
 
+    def test_binding_corner_between_pieces_has_one_snug_mitre(self):
+        g = d.new_garment('Joined corner')
+        a = editing.add_polygon(g, 'A', [(0, 0), (.1, 0), (.05, .05)])
+        b = editing.add_polygon(g, 'B', [(0, 0), (.05, .05), (0, .1)])
+        sewing.add_seam(g, [d.Span(a.outline[2].id)], [d.Span(b.outline[0].id, 1, 0)])
+        trims.add_trim(g, [a.outline[0].id, b.outline[2].id], kind='binding', width=.006)
+        flat = np.array([[p.points[e.start] for e in p.outline] for p in (a, b)])
+        world = np.array([editing.to_table(p, xy) for p, xy in zip((a, b), flat)])
+        solid = np.concatenate((world, np.zeros((2, 3, 1))), axis=2)
+        mesh, _ = trims.on_surface(g, ([a.id, b.id], np.array([0, 1]), flat, solid), {})
+        rings = mesh.positions.reshape(-1, 22, 3)
+        joint = np.linalg.norm(rings[:, 1, :2], axis=1).argmin()
+        np.testing.assert_allclose(rings[joint, 21, :2], (.006, .006), atol=1e-10)
+        SweepTest().check_closed(mesh)
+        for face in mesh.faces[:-2:22]:
+            x, y, z = mesh.positions[face[:3]]
+            self.assertGreaterEqual(np.cross(y-x, z-x)[2], -1e-12)
+
     def test_deleted_fabric_returns_trim_to_piece_fabric(self):
         extra = fabrics.add_fabric(self.g)
         t = self.add(fabric=extra.id)
@@ -243,6 +261,54 @@ class TrimTest(unittest.TestCase):
 
 
 class SweepTest(unittest.TestCase):
+    def test_surface_border_is_smooth_through_mesh_points_with_exact_ends(self):
+        x = np.linspace(-.12, .12, 9)
+        rest = np.array([(u, v) for v in (0, .04) for u in x])
+        triangles = np.array([f for i in range(8) for f in ((i, i+1, i+10), (i, i+10, i+9))])
+        solid = np.column_stack((rest, .025*np.cos(rest[:, 0]*14)))
+        corners = rest[[0, 8, 9, 17]]
+        points = np.column_stack((x, np.zeros(9)))
+        result, _, _ = trims._sample(rest[triangles], solid[triangles], points, np.tile((0, 1), (9, 1)), {}, corners)
+        np.testing.assert_allclose(result, solid[:9], atol=1e-12)
+        epsilon = 1e-6
+        points = np.array([(u+d, 0) for u in x[1:-1] for d in (-epsilon, 0, epsilon)])
+        p, _, _ = trims._sample(rest[triangles], solid[triangles], points, np.tile((0, 1), (len(points), 1)), {}, corners)
+        p = p.reshape(-1, 3, 3)
+        left, right = (p[:, 1]-p[:, 0])/epsilon, (p[:, 2]-p[:, 1])/epsilon
+        np.testing.assert_allclose(left, right, atol=2e-5)
+
+    def test_noisy_corner_attributes_weld_and_preserve_affine_maps(self):
+        flat = np.array([[(0., 0), (.1, 0), (.1, .1)], [(0, 0), (.1, .1), (0, .1)]])
+        flat[1, :2] += 2e-9
+        transform = np.array([[.8, -.2], [.3, .9], [.5, .1]])
+        solid = flat @ transform.T+(3, -2, 1)
+        points = np.array([[0, 0], [.03, 0], [.1, 0], [.1, .04], [.1, .1]])
+        cache = {}
+        result, _, _ = trims._sample(flat, solid, points, np.tile((0, 1), (len(points), 1)), cache,
+                                     np.array([[0, 0], [.1, 0], [.1, .1], [0, .1]]))
+        self.assertEqual(len(cache['border'][2]), 4)
+        np.testing.assert_allclose(result, points @ transform.T+(3, -2, 1), atol=1e-8)
+        g = d.new_garment('Small true turn')
+        p = editing.add_polygon(g, 'Panel', [(0, 0), (.1, 0), (.2, .02), (.2, .1), (0, .1)])
+        point = p.points[p.outline[1].start]
+        self.assertLess(np.linalg.norm(trims._pattern_corners(p)-point, axis=1).min(), 1e-12)
+
+    def test_binding_uvs_split_on_the_diagonal_mitre(self):
+        points = [(0, 0), (.1, 0), (.1, .1)]
+        mesh = self.sweep(points, 'binding', width=.008)
+        # One front profile edge runs from the cut lip to the outside fold.
+        a, b = mesh.positions[[22, 23]]
+        np.testing.assert_allclose(a[:2], (.092, .008))
+        np.testing.assert_allclose(b[:2], (.1, 0), atol=1e-12)
+        self.assertGreater(a[2], mesh.positions[0, 2])
+        uvs = []
+        offset = 0
+        for face in mesh.faces:
+            if 22 in face and 23 in face:
+                uvs.append(mesh.uv[offset+face.index(22), 0])
+            offset += len(face)
+        self.assertGreater(np.ptp(uvs), .01)
+
     def sweep(self, points, kind='piping', closed=False, width=.004):
         path = np.column_stack((points, np.zeros(len(points))))
         normal = np.tile((0, 0, 1.), (len(path), 1))

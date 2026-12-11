@@ -37,6 +37,10 @@ def geometry(garment, surface, cache):
     slots = {sid: i for i, (sid, _, _) in enumerate(items(garment))}
     cache['uv'] = mesh.uv
     cache['faces'] = mesh.faces
+    topology = tuple(cache['rings'])
+    if cache.get('topology') != topology:
+        cache.pop('clearance_faces', None)
+    cache['topology'] = topology
     return mesh.positions, mesh.faces, [slots[sid+'.'+fid] for sid, fid in keys]
 
 
@@ -70,20 +74,39 @@ def color_material(mat, color):
     fabric_look._color(mat, Fabric('', '', color=color))
 
 
+def deform(obj, source):
+    from . import finish_armature
+    finish_armature.follow_surface(obj, source)
+
+
 def clearance(root, source, positions, cache):
-    """Keep the whole profile outside the body's saved finish collision shell."""
+    """Keep the profile outside the body, using its current pose when attached."""
     import numpy as np
     from mathutils.bvhtree import BVHTree
-    from . import finish_clearance, finished_mesh, shape_object, store
+    import bpy
+    from . import finish_armature, finish_clearance, finished_mesh, shape_object, store
     from ..core import checks
-    collision = source.data.get(finish_clearance._BODY) if source.get(finished_mesh.MARK) else None
-    if collision is None or not len(positions):
+    if not len(positions):
         return positions
-    stamp = (collision.session_uid, tuple(v for row in shape_object.world_matrix(source) for v in row))
-    if cache.get('collision_stamp') != stamp:
+    rig = source.get(finish_armature._RIG)
+    if rig:
+        target = bpy.context.scene.designblender.body
+        if not target or not any(m.type == 'ARMATURE' and m.object == rig for m in target.modifiers):
+            return positions
+        current = finish_clearance.read()
+        if current is None:
+            return positions
+        bp, bt = current.positions, current.triangles
+        stamp = (rig.session_uid, hash(bp.tobytes()), hash(bt.tobytes()))
+    else:
+        collision = source.data.get(finish_clearance._BODY) if source.get(finished_mesh.MARK) else None
+        if collision is None:
+            return positions
         world = np.array(shape_object.world_matrix(source))
+        stamp = (collision.session_uid, tuple(world.ravel()))
         bp = finish_clearance._positions(collision) @ world[:3, :3].T + world[:3, 3]
         bt = finish_clearance._triangles(collision)
+    if cache.get('collision_stamp') != stamp:
         tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
         cache.update(collision_stamp=stamp, collision_tree=tree,
                      collision_surface=(bp, bt, checks._body_normals(bp, bt)[:4]))

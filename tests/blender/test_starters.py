@@ -14,7 +14,7 @@ from mathutils import Euler, Matrix, Vector
 import designblender
 from designblender import solver
 from designblender.blender import body as collision_body, graphic_look, shape_object, starter_tools, state, store
-from designblender.core import checks, document, fabrics, starters
+from designblender.core import checks, document, fabrics, starters, trims
 from designblender.core.document import Graphic
 from test_placement_tools import make_standing_body
 
@@ -146,6 +146,8 @@ class StarterBlenderTest(unittest.TestCase):
         root = state.root(bpy.context)
         g = store.load(root)
         fabrics.set_fabric(g, g.default_fabric, name="Canvas", color=(0.7, 0.3, 0.2))
+        trim = trims.add_trim(g, [g.pieces[0].outline[0].id], kind='binding', width=.005,
+                              fabric=g.default_fabric, color=(.2, .4, .6))
         img_path = Path(self._tmp.name) / "badge.png"
         img = bpy.data.images.new("Badge", width=4, height=4)
         img.filepath_raw = str(img_path)
@@ -180,6 +182,12 @@ class StarterBlenderTest(unittest.TestCase):
         loaded_g = store.load(loaded_root)
         self.assertEqual(len(loaded_g.pieces), 3)
         self.assertEqual(loaded_g.fabrics[0].name, "Canvas")
+        self.assertEqual(len(loaded_g.trims), 1)
+        loaded_trim, = loaded_g.trims
+        self.assertEqual((loaded_trim.kind, loaded_trim.width, loaded_trim.color),
+                         (trim.kind, trim.width, trim.color))
+        self.assertEqual(loaded_trim.fabric, loaded_g.default_fabric)
+        self.assertIn(loaded_trim.spans[0].edge, loaded_g.edge_owners())
         self.assertIsNotNone(graphic_look.image_for_graphic(loaded_root, loaded_g.pieces[0].graphics[0]))
         loaded_pos = shape_object.read(shape_object.find(loaded_root)).positions
         self.assertLess(float(loaded_pos[:, 2].mean()), 1.0)
@@ -192,6 +200,10 @@ class StarterBlenderTest(unittest.TestCase):
             {"FINISHED"},
         )
         merged_g = store.load(loaded_root)
+        self.assertEqual(len(merged_g.trims), 2)
+        self.assertNotEqual(merged_g.trims[0].id, merged_g.trims[1].id)
+        self.assertNotEqual(merged_g.trims[0].spans, merged_g.trims[1].spans)
+        self.assertNotEqual(merged_g.trims[0].fabric, merged_g.trims[1].fabric)
         self.assertEqual(len(merged_g.pieces), before_count + 3)
         new_ids = {p.id for p in merged_g.pieces} - before_ids
         self.assertEqual(len(new_ids), 3)

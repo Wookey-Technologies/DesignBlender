@@ -199,6 +199,71 @@ class TrimBlenderTest(unittest.TestCase):
             np.testing.assert_array_equal(getattr(before, field), getattr(after, field))
         self.assertEqual(before.seams, after.seams)
 
+    def test_triangles_and_quads_keep_square_binding_corners_and_uv_fold(self):
+        from trim_samples import corner
+        for topology in ('TRIANGLES', 'QUADS'):
+            g, mesh, positions = corner(True)
+            root = store.create(bpy.context, g)
+            shape_object.show(root, mesh, positions)
+            root.designblender_finish.topology = topology
+            root.designblender_finish.density = 1
+            obj, _ = finished_mesh.create(root, g)
+            surface = surface_parts._surface(obj, bpy.context.evaluated_depsgraph_get(), both=True)
+            run, = trims.paths(g, g.trims[0])
+            mapped, _, _ = trims._sample(surface[2], surface[3], run.points, run.inward, {},
+                                         trims._pattern_corners(g.pieces[0]))
+            for point in g.pieces[0].points.values():
+                index = np.linalg.norm(run.points-point, axis=1).argmin()
+                np.testing.assert_allclose(mapped[index, :2], point, atol=2e-6)
+            trim_mesh.refresh(root)
+            self.assertTrue(trim_mesh.find(root).data.uv_layers.get('Pattern'))
+
+    def test_both_finishes_attach_trims_and_move_without_a_timer(self):
+        from blender.test_finish_armature import rigged_tubes, evaluated
+        from designblender.blender import finish_armature
+        from trim_samples import sleeve
+        for topology, volume in (('TRIANGLES', False), ('QUADS', True)):
+            g, mesh, positions = sleeve()
+            root = store.create(bpy.context, g)
+            shape_object.show(root, mesh, positions)
+            root.designblender_finish.topology = topology
+            root.designblender_finish.density = 1
+            rig, body = rigged_tubes(volume=volume)
+            obj, _ = finished_mesh.create(root, g)
+            finish_armature.attach(obj, body)
+            trim_mesh.refresh(root)
+            trim = trim_mesh.find(root)
+            before = evaluated(trim)
+            self.assertIs(trim.modifiers[0].object, rig)
+            self.assertEqual(trim.modifiers[0].use_deform_preserve_volume, volume)
+            for vertex in trim.data.vertices:
+                self.assertLessEqual(len(vertex.groups), 4)
+                self.assertAlmostEqual(sum(g.weight for g in vertex.groups), 1, places=6)
+            rig.pose.bones[1].rotation_mode = 'XYZ'
+            rig.pose.bones[1].rotation_euler.x = .6
+            after = evaluated(trim)
+            self.assertGreater(np.linalg.norm(after-before, axis=1).max(), .15)
+            trim_mesh.refresh(root)
+            rebuilt = evaluated(trim)
+            self.assertLess(np.linalg.norm(rebuilt-after, axis=1).max(), .002)
+            bpy.ops.object.select_all(action='DESELECT')
+            for item in (obj, trim, rig):
+                item.select_set(True)
+            with tempfile.TemporaryDirectory() as folder:
+                path = str(Path(folder, 'posed-trim.glb'))
+                bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True)
+                gltf, _ = sansar_glb.read_glb(Path(path).read_bytes())
+            self.assertTrue(any('skin' in node and 'Piping' in node.get('name', '') for node in gltf['nodes']))
+            name = root.name
+            with tempfile.TemporaryDirectory() as folder:
+                path = str(Path(folder, 'trim-rig.blend'))
+                bpy.ops.wm.save_as_mainfile(filepath=path)
+                bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+            root = bpy.data.objects[name]
+            trim = trim_mesh.find(root)
+            np.testing.assert_allclose(evaluated(trim), rebuilt, atol=1e-6)
+            self.assertTrue(trim.modifiers[0].object)
+
     def test_10000_point_live_preview_cost(self):
         g = store.load(self.root)
         g.particle_distance = .0037

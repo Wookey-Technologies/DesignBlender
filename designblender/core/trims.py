@@ -247,11 +247,11 @@ def paths(garment, trim, piece_id=None, strict=False):
             continue
         curve = editing.edge_curve(piece, edge)
         ts = curves.fraction_to_t(curve, [span.start, span.end])
-        part = curves.flatten(curves.subcurve(curve, *map(float, ts)), min(.00003, trim.width/32))
+        part = curves.flatten(curves.subcurve(curve, *map(float, ts)), min(.000005, trim.width/512))
         # Long straight edges need samples too, to follow the deformed cloth.
         samples = []
         for a, b in zip(part[:-1], part[1:]):
-            count = max(1, int(np.ceil(np.linalg.norm(b-a)/.005)))
+            count = max(1, int(np.ceil(np.linalg.norm(b-a)/min(.0015, trim.width/2))))
             samples.extend(a + np.arange(count)[:, None]/count*(b-a))
         part = np.array([*samples, part[-1]])
         part = part[np.r_[True, np.linalg.norm(np.diff(part, axis=0), axis=1) > 1e-12]]
@@ -342,6 +342,10 @@ def _corners(run, width, kind, fold_radius=.0009, loops=()):
     tangent = np.tan(angles/2)
     turns = np.sign(polylines._cross(arm[corners-1], arm[corners]))
     radius = np.full(len(corners), width*.6) if kind == 'piping' else np.where(turns*side > 0, width, fold_radius)
+    rounded = np.zeros(len(corners), bool)
+    if kind == 'binding':
+        rounded = angles > 3*np.pi/4
+        radius[rounded] = np.where(turns[rounded]*side > 0, width+fold_radius, fold_radius*1.2)
     wanted = radius*tangent
     reach = wanted.copy()
     reach[0] = min(reach[0], (along[corners[0]]-along[0])*.95)
@@ -370,10 +374,10 @@ def _corners(run, width, kind, fold_radius=.0009, loops=()):
             raise EditError(message)
     result = []
     low = 0
-    for index, distance, angle, turn in zip(corners, reach, angles, turns):
+    for index, distance, angle, turn, round_corner in zip(corners, reach, angles, turns, rounded):
         start, stop = along[index]-distance, along[index]+distance
-        result.extend(points[low:np.searchsorted(along, start)].tolist())
-        if kind == 'piping':
+        result.extend(points[low:np.searchsorted(along, start-1e-10)].tolist())
+        if kind == 'piping' or round_corner:
             a = np.array([np.interp(start, along, points[:, k]) for k in (0, 1)])
             r = distance/math.tan(angle/2)
             normal = np.array([-arm[index-1, 1], arm[index-1, 0]])*turn
@@ -382,7 +386,7 @@ def _corners(run, width, kind, fold_radius=.0009, loops=()):
             result.extend((center+r*np.column_stack((np.cos(phi), np.sin(phi)))).tolist())
         else:
             result.append(points[index].tolist())
-        low = int(np.searchsorted(along, stop, side='right'))
+        low = int(np.searchsorted(along, stop+1e-10, side='right'))
     result.extend(points[low:].tolist())
     result = np.asarray(result)
     direction = np.gradient(result, axis=0)
@@ -423,7 +427,7 @@ class Mesh:
 
 
 def sweep(path, normals, inward, width, kind='piping', half_thickness=0.0003,
-          thickness=0.0006, closed=False, cache=None):
+          thickness=0.0006, closed=False, cache=None, lips=None, mitres=None):
     """Sweep a closed profile in the cloth's own frame. No global axis is used.
 
     Path is the cloth midsurface. Binding covers width on both faces. UV U is
@@ -437,11 +441,19 @@ def sweep(path, normals, inward, width, kind='piping', half_thickness=0.0003,
     path, normals, inward = path[keep], normals[keep], inward[keep]
     h = np.broadcast_to(half_thickness, (len(keep),))[keep]
     fabric_thickness = np.broadcast_to(thickness, (len(keep),))[keep]
+    if lips is not None:
+        lips = [np.asarray(p)[keep] for p in lips]
+    if mitres is not None:
+        mitres = np.asarray(mitres)[keep]
     if len(path) < 2:
         return Mesh(np.empty((0, 3)), [], np.empty((0, 2)))
     if closed and np.linalg.norm(path[0]-path[-1]) < 1e-9:
         path, normals, inward, h = path[:-1], normals[:-1], inward[:-1], h[:-1]
         fabric_thickness = fabric_thickness[:-1]
+        if lips is not None:
+            lips = [p[:-1] for p in lips]
+        if mitres is not None:
+            mitres = mitres[:-1]
     if len(path) < 2:
         return Mesh(np.empty((0, 3)), [], np.empty((0, 2)))
     normals = _unit(normals)
@@ -477,6 +489,18 @@ def sweep(path, normals, inward, width, kind='piping', half_thickness=0.0003,
     else:
         raise ValueError('Unknown trim kind')
     vertices = path[:, None] + across[:, None]*profile[:, :, :1] + normals[:, None]*profile[:, :, 1:]
+    if kind == 'binding' and lips is not None:
+        for k, lip in zip((0, 10, 11, 21), lips):
+            vertices[:, k] = lip
+    if kind == 'binding':
+        # A little extra fabric on the diagonal makes the folded mitre visible
+        # even on plain cloth. The inner lips still meet the cloth surface.
+        fold = (before*after).sum(axis=1) < .95
+        if mitres is not None:
+            fold &= mitres
+        ridge = normals*(fabric_thickness*.35*fold)[:, None]
+        vertices[:, (0, 1)] += ridge[:, None]
+        vertices[:, (9, 10)] -= ridge[:, None]
     n, ring = vertices.shape[:2]
     if cache is not None and cache.get('shape') == (n, ring, closed):
         return Mesh(vertices.reshape(-1, 3), cache['faces'], cache['uv'])
@@ -496,6 +520,14 @@ def sweep(path, normals, inward, width, kind='piping', half_thickness=0.0003,
             coords = [(u0, across_uv[i, k]), (u1, across_uv[j, k]),
                       (u1, perimeter[j] if q == 0 else across_uv[j, q]),
                       (u0, perimeter[i] if q == 0 else across_uv[i, q])]
+            if kind == 'binding':
+                # Each side unfolds along its own arm. Separate UVs on the
+                # bisector make a print meet at the diagonal fold.
+                for corner, section, profile_index, tangent in ((0, i, k, after[i]), (1, j, k, before[j]),
+                                                               (2, j, q, before[j]), (3, i, q, after[i])):
+                    if fold[section]:
+                        u, v = coords[corner]
+                        coords[corner] = (u+np.dot(across[section], tangent)*profile[section, profile_index, 0], v)
             if positive:
                 face.reverse(); coords.reverse()
             faces.append(face); uv.extend(coords)
@@ -526,9 +558,10 @@ def pick(garment, pointer, reach):
     return best[1] if best else None
 
 
-def _sample(flat, solid, points, inward, cache):
+def _sample(flat, solid, points, inward, cache, corners=None):
     """Cache only rest-space lookup; all positions and normals stay live."""
     if not (np.array_equal(cache.get('flat'), flat) and np.array_equal(cache.get('points'), points)):
+        cache.clear()
         triangles = np.arange(flat.size//2).reshape(-1, 3)
         found, weights = drape._locate(flat.reshape(-1, 2), triangles, points)
         # Subdivision can shrink the boundary slightly. Continue its nearest
@@ -542,8 +575,8 @@ def _sample(flat, solid, points, inward, cache):
             tri = flat[found[i]]
             uv = np.linalg.solve((tri[1:]-tri[0]).T, points[i]-tri[0])
             weights[i] = [1-uv.sum(), *uv]
-        _, shared = np.unique(flat.reshape(-1, 2), axis=0, return_inverse=True)
-        cache.update(flat=flat.copy(), points=points.copy(), found=found, weights=weights, shared=shared)
+        vertices, shared = _weld_flat(flat)
+        cache.update(flat=flat.copy(), points=points.copy(), found=found, weights=weights, shared=shared, vertices=vertices)
     found, weights, shared = (cache[k] for k in ('found', 'weights', 'shared'))
     face_normal = np.cross(solid[:, 1]-solid[:, 0], solid[:, 2]-solid[:, 0])
     normal = np.column_stack([np.bincount(shared, weights=np.repeat(face_normal[:, k], 3)) for k in range(3)])
@@ -555,7 +588,194 @@ def _sample(flat, solid, points, inward, cache):
     u = polylines._cross(inward, b) / denom
     v = polylines._cross(a, inward) / denom
     direction = _unit(u[:, None]*(solid[found, 1]-solid[found, 0]) + v[:, None]*(solid[found, 2]-solid[found, 0]))
+    return _boundary_sample(flat, solid, points, inward, centers, normals, direction, cache, corners)
+
+
+def _weld_flat(flat):
+    """Corner attributes acquire a little float noise during subdivision."""
+    unique, inverse = np.unique(flat.reshape(-1, 2), axis=0, return_inverse=True)
+    tolerance = max(float(np.ptp(unique, axis=0).max())*2e-7, 1e-14)
+    cells, vertices, ids = {}, [], []
+    for point in unique:
+        cell = tuple(np.floor(point/tolerance).astype(np.int64))
+        found = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for i in cells.get((cell[0]+dx, cell[1]+dy), ()):
+                    if np.linalg.norm(vertices[i]-point) <= tolerance:
+                        found = i
+                        break
+                if found is not None:
+                    break
+            if found is not None:
+                break
+        if found is None:
+            found = len(vertices)
+            vertices.append(point)
+            cells.setdefault(cell, []).append(found)
+        ids.append(found)
+    return np.array(vertices), np.array(ids)[inverse]
+
+
+def _boundary_sample(flat, solid, points, inward, centers, normals, direction, cache, corners):
+    """Interpolate smooth border bends through cloth vertices, in rest space.
+
+    The same Hermite curve in flat and solid space preserves affine maps and
+    extends curved patterns beyond their mesh chords. Sharp flat turns have
+    separate one-sided tangents. No world axis chooses a frame.
+    """
+    if 'border' not in cache:
+        vertices, shared = cache['vertices'], cache['shared']
+        faces = shared.reshape(-1, 3)
+        edges = np.concatenate((faces[:, :2], faces[:, 1:], faces[:, (2, 0)]))
+        unique, uses = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+        border = unique[uses == 1]
+        if not len(border):
+            cache['border'] = None
+            return centers, normals, direction
+        neighbors = [[] for _ in vertices]
+        for a, b in border:
+            neighbors[a].append(b)
+            neighbors[b].append(a)
+        # At a junction or true pattern corner, keep each arm's tangent.
+        previous, following = [], []
+        for a, b in border:
+            ends = []
+            for v, other in ((a, b), (b, a)):
+                n = neighbors[v]
+                opposite = next((j for j in n if j != other), v) if len(n) == 2 else v
+                u, w = vertices[v]-vertices[opposite], vertices[other]-vertices[v]
+                smooth = np.dot(_unit(u), _unit(w)) > .95
+                if corners is not None:
+                    tolerance = max(float(np.ptp(vertices, axis=0).max())*1e-6, 1e-13)
+                    smooth = not len(corners) or np.linalg.norm(corners-vertices[v], axis=1).min() > tolerance
+                smooth &= opposite != v
+                ends.append(opposite if smooth else v)
+            previous.append(ends[0]); following.append(ends[1])
+        delta = vertices[border[:, 1]]-vertices[border[:, 0]]
+        length = np.linalg.norm(delta, axis=1)
+        # Limit lookup memory on long hems and dense finished surfaces.
+        nearest, fraction, distance = [], [], []
+        for batch in np.array_split(points, max(1, int(np.ceil(len(points)/128)))):
+            t = np.clip(((batch[:, None]-vertices[border[:, 0]])*delta).sum(axis=2)/length**2, 0, 1)
+            d = np.linalg.norm(batch[:, None]-vertices[border[:, 0]]-t[:, :, None]*delta, axis=2)
+            hit = d.argmin(axis=1)
+            nearest.extend(hit); fraction.extend(t[np.arange(len(batch)), hit]); distance.extend(d.min(axis=1))
+        cache['border'] = (vertices, shared, border, np.array(previous), np.array(following),
+                           length, np.array(nearest), np.array(fraction), np.array(distance))
+    if cache['border'] is None:
+        return centers, normals, direction
+    rest, shared, edges, previous, following, length, hit, t, distance = cache['border']
+    # Average duplicate corners, including the two triangles within a quad.
+    count = np.bincount(shared)
+    xyz = np.column_stack([np.bincount(shared, weights=solid.reshape(-1, 3)[:, k])/count for k in range(3)])
+    a, b = edges.T
+
+    def slopes(value):
+        arm = (value[b]-value[a])/length[:, None]
+        before = np.linalg.norm(rest[a]-rest[previous], axis=1)
+        after = np.linalg.norm(rest[following]-rest[b], axis=1)
+        left = (value[a]-value[previous])/np.maximum(before[:, None], 1e-30)
+        right = (value[following]-value[b])/np.maximum(after[:, None], 1e-30)
+        left = (left*length[:, None]+arm*before[:, None])/np.maximum((before+length)[:, None], 1e-30)
+        right = (right*length[:, None]+arm*after[:, None])/np.maximum((after+length)[:, None], 1e-30)
+        return left*length[:, None], right*length[:, None]
+
+    def curve(value):
+        left, right = slopes(value)
+        u = t[:, None]
+        return ((2*u**3-3*u**2+1)*value[a[hit]] + (u**3-2*u**2+u)*left[hit]
+                + (-2*u**3+3*u**2)*value[b[hit]] + (u**3-u**2)*right[hit])
+
+    # Project to the flat cubic rather than its chord. That keeps the curve's
+    # parameter smooth as it passes each cloth vertex.
+    left, right = slopes(rest)
+    for _ in range(4):
+        u = t[:, None]
+        tangent = ((6*u**2-6*u)*rest[a[hit]] + (3*u**2-4*u+1)*left[hit]
+                   + (-6*u**2+6*u)*rest[b[hit]] + (3*u**2-2*u)*right[hit])
+        second = ((12*u-6)*rest[a[hit]] + (6*u-4)*left[hit]
+                  + (-12*u+6)*rest[b[hit]] + (6*u-2)*right[hit])
+        delta = curve(rest)-points
+        divisor = (tangent*tangent+delta*second).sum(axis=1)
+        t = np.clip(t-(delta*tangent).sum(axis=1)/np.maximum(divisor, 1e-30), 0, 1)
+    flat_curve, solid_curve = curve(rest), curve(xyz)
+    # Interpolate the deformation gradient too, so extending past curved mesh
+    # chords does not reintroduce a kink at each triangle boundary.
+    fa, fb = flat[:, 1]-flat[:, 0], flat[:, 2]-flat[:, 0]
+    area = polylines._cross(fa, fb)
+    da, db = solid[:, 1]-solid[:, 0], solid[:, 2]-solid[:, 0]
+    gradient = np.stack(((da*fb[:, 1, None]-db*fa[:, 1, None])/area[:, None],
+                         (db*fa[:, 0, None]-da*fb[:, 0, None])/area[:, None]), axis=2)
+    vertex_gradient = np.column_stack([np.bincount(shared, weights=np.repeat(gradient[:, j, k], 3))/count
+                                      for j in range(3) for k in range(2)])
+    smooth_gradient = curve(vertex_gradient).reshape(-1, 3, 2)
+    correction = points-flat_curve
+    curved = solid_curve + np.einsum('ijk,ik->ij', smooth_gradient, correction)
+    # Farther inside the cloth keep its actual surface. The border correction
+    # fades smoothly within half the local mesh spacing.
+    blend = np.clip((.5-distance/np.maximum(length[hit], 1e-12))/.3, 0, 1)
+    blend = blend**2*(3-2*blend)
+    centers = centers+(curved-centers)*blend[:, None]
+    smooth_normal = _unit(np.cross(smooth_gradient[:, :, 0], smooth_gradient[:, :, 1]))
+    smooth_normal *= np.where((smooth_normal*normals).sum(axis=1) < 0, -1, 1)[:, None]
+    normals = _unit(normals+(smooth_normal-normals)*blend[:, None])
+    smooth_direction = _unit(np.einsum('ijk,ik->ij', smooth_gradient, inward))
+    direction = _unit(direction+(smooth_direction-direction)*blend[:, None])
     return centers, normals, direction
+
+
+def _pattern_corners(piece):
+    result = []
+    for edges in (piece.outline, *(line.edges for line in piece.lines if line.hole)):
+        for a, b in zip(edges, edges[1:]+edges[:1]):
+            before = curves.tangent(editing.edge_curve(piece, a), 1)
+            after = curves.tangent(editing.edge_curve(piece, b), 0)
+            if np.dot(before, after) < 1-1e-6:
+                result.append(piece.points[a.end])
+    return np.asarray(result).reshape(-1, 2)
+
+
+def _binding_joins(run, keys, width, closed):
+    """Leave room for a mitre where separately sampled pieces meet."""
+    points, normal, inward = run[2:5]
+    along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
+    keep = np.ones(len(points), bool)
+    joints = np.flatnonzero(run[12])
+    for i in joints:
+        if not closed and i in (0, len(points)-1):
+            continue
+        if closed and i == len(points)-1:
+            continue
+        before = _unit(points[i]-points[i-1 if i else -2])
+        after = _unit(points[i+1]-points[i])
+        cosine = np.clip(np.dot(before, after), -1, 1)
+        if cosine >= .95:
+            continue
+        side = np.sign(np.dot(np.cross(normal[i], before), inward[i]))
+        convex = np.dot(np.cross(before, after), normal[i])*side > 0
+        radius = width if convex else run[5][i]+run[7][i]
+        reach = radius*np.sqrt((1-cosine)/max(1+cosine, 1e-12))
+        distance = np.abs(along-along[i])
+        if closed:
+            distance = np.minimum(distance, along[-1]-distance)
+        keep &= (distance >= reach) | (distance < 1e-10)
+        if convex:
+            # The two lips meet on the sewn cloth farther along each arm,
+            # rather than at the average of the two one-sided offsets.
+            targets = along[i]+np.array([-reach, reach])
+            targets = targets % along[-1] if closed else np.clip(targets, 0, along[-1])
+            for lip in run[8:12]:
+                lip[i] = [np.interp(targets, along, lip[:, k]).mean() for k in range(3)]
+    keep[joints] = True
+    keep[[0, -1]] = True
+    indices = np.flatnonzero(keep)
+    if closed:
+        for lip in run[8:12]:
+            lip[-1] = lip[0]
+    for k in (2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13):
+        run[k] = run[k][keep]
+    return run, [keys[min(i, len(keys)-1)] for i in indices[:-1]]
 
 
 def on_surface(garment, surface, cache):
@@ -587,8 +807,9 @@ def on_surface(garment, surface, cache):
             if not mask.any():
                 continue
             rest, cloth = flat[mask], solid[mask]
+            corners = _pattern_corners(piece)
             sample_cache = cache.setdefault((trim.id, run_index, 'front'), {})
-            centers, normals, inward = _sample(rest, cloth, run.points, run.inward, sample_cache)
+            centers, normals, inward = _sample(rest, cloth, run.points, run.inward, sample_cache, corners)
             fid = trim.fabric or garment.piece(run.fabric_piece).fabric or garment.default_fabric
             fabric = fabrics[fid]
             h = np.full(len(centers), fabrics[piece.fabric or garment.default_fabric].thickness/2)
@@ -597,12 +818,37 @@ def on_surface(garment, surface, cache):
                 mask = back_own == pieces.index(run.piece)
                 if mask.any():
                     rear, _, _ = _sample(back_flat[mask], back_solid[mask], run.points, run.inward,
-                                         cache.setdefault((trim.id, run_index, 'back'), {}))
+                                         cache.setdefault((trim.id, run_index, 'back'), {}), corners)
                     h = np.maximum(0, ((centers-rear)*normals).sum(axis=1)/2)
                     centers = (centers+rear)/2
                 elif not getattr(surface, 'mid_surface', True):
                     h[:] = 0
-            mapped.append([run.start, run.end, centers, normals, inward, h, fid, np.full(len(centers), fabric.thickness)])
+            lips = []
+            if trim.kind == 'binding':
+                points = run.points
+                closed = np.linalg.norm(points[0]-points[-1]) < 1e-9
+                arms = _unit(np.diff(points, axis=0))
+                before = np.vstack((arms[-1:] if closed else arms[:1], arms))
+                after = np.vstack((arms, arms[:1] if closed else arms[-1:]))
+                a = np.column_stack((-before[:, 1], before[:, 0]))
+                b = np.column_stack((-after[:, 1], after[:, 0]))
+                across = _unit(a+b)
+                across *= np.where((across*run.inward).sum(axis=1) < 0, -1, 1)[:, None]
+                across /= np.maximum(np.abs((across*a).sum(axis=1))[:, None], 1e-6)
+                lip_points = points+across*trim.width
+                front_lip, front_normal, _ = _sample(rest, cloth, lip_points, run.inward,
+                    cache.setdefault((trim.id, run_index, 'lip_front'), {}), corners)
+                if getattr(surface, 'mid_surface', True):
+                    front_lip = front_lip+front_normal*h[:, None]
+                rear_lip = front_lip-front_normal*h[:, None]*2
+                rear_normal = -front_normal
+                if back is not None and mask.any():
+                    rear_lip, rear_normal, _ = _sample(back_flat[mask], back_solid[mask], lip_points, run.inward,
+                        cache.setdefault((trim.id, run_index, 'lip_back'), {}), corners)
+                lips = [front_lip+front_normal*fabric.thickness, rear_lip+rear_normal*fabric.thickness,
+                        rear_lip, front_lip]
+            markers = [np.zeros(len(centers), bool), (before*after).sum(axis=1) < .95] if lips else []
+            mapped.append([run.start, run.end, centers, normals, inward, h, fid, np.full(len(centers), fabric.thickness), *lips, *markers])
         # Sewn endpoints form one ring, including loops across several pieces.
         # Fabric transitions retain their material slot at each segment.
         while mapped:
@@ -614,27 +860,36 @@ def on_surface(garment, surface, cache):
                     if not any(run[0] in other[:2] for other in mapped):
                         break
                     run[0], run[1] = run[1], run[0]
-                    for k in (2, 3, 4, 5, 7):
+                    for k in (2, 3, 4, 5, 7, *range(8, len(run))):
                         run[k] = run[k][::-1].copy()
                     keys.reverse()
                     continue
                 other = mapped.pop(match)
                 if run[1] == other[1]:
                     other[0], other[1] = other[1], other[0]
-                    for k in (2, 3, 4, 5, 7):
+                    for k in (2, 3, 4, 5, 7, *range(8, len(other))):
                         other[k] = other[k][::-1]
                 # Average both sides at the weld, including their cloth frames.
-                for k in (2, 3, 4, 5, 7):
+                if trim.kind == 'binding':
+                    run[12][-1] = True
+                    run[13][-1] = True
+                for k in (2, 3, 4, 5, 7, *range(8, len(run))):
                     run[k][-1] = (run[k][-1]+other[k][0])/2
                     run[k] = np.concatenate((run[k], other[k][1:]))
                 run[1] = other[1]
                 keys.extend([other[6]]*(len(other[2])-1))
             closed = run[0] == run[1]
             if closed:
-                for k in (2, 3, 4, 5, 7):
+                if trim.kind == 'binding':
+                    run[12][0] = run[12][-1] = True
+                    run[13][0] = run[13][-1] = True
+                for k in (2, 3, 4, 5, 7, *range(8, len(run))):
                     run[k][0] = run[k][-1] = (run[k][0]+run[k][-1])/2
+            if trim.kind == 'binding':
+                run, keys = _binding_joins(run, keys, trim.width, closed)
             mesh = sweep(run[2], run[3], run[4], trim.width, trim.kind, run[5], run[7], closed,
-                         cache.setdefault(('sweep', trim.id, count), {}))
+                         cache.setdefault(('sweep', trim.id, count), {}), lips=run[8:12] or None,
+                         mitres=run[13] if trim.kind == 'binding' else None)
             if not len(mesh.positions):
                 continue
             positions.append(mesh.positions)
