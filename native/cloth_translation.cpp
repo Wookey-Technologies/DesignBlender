@@ -32,6 +32,9 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
     std::vector<uint8_t> elastic(n);
     for (const auto& spring : scene.elasticSegments)
         elastic[parent[scene.particle(spring.mesh, spring.a)]] = 1;
+    if (!scene.trianglePressures.empty())
+        for (auto v : t.colors.ids)
+            elastic[parent[v]] |= cf::length(scene.pressureForces.get(v)) > 0;
 
     const bool isolated = std::all_of(t.colors.ids.begin(), t.colors.ids.end(),
                                      [&](uint32_t v) { return parent[v] == parent[t.colors.ids.front()]; });
@@ -52,6 +55,8 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
         travel[group] += (p - previous.get(v)) * scene.masses[v];
         mass[group] += scene.masses[v];
         force[group] += (guess.get(v) - p) * inertia;
+        if (!scene.trianglePressures.empty())
+            force[group] += scene.pressureForces.get(v);
         double stiffness = inertia;
         const double internal = scene.coupledPinStrength.empty() ? 0 : scene.coupledPinStrength[v];
         const double strength = std::max(0., scene.pinStrength[v] - internal);

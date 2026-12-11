@@ -125,6 +125,9 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
     materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric, material_sections)
+    if any((p.layer or p.pressure) and p.state != 'off' for p in pieces):
+        warnings.append('Sansar v1 has no layer or pressure settings. The draped shape is kept; '
+                        'layer order and inflation will need support when simulated there.')
     if garment.elastics or any(p.shrink_warp or p.shrink_weft or p.interfacing for p in pieces):
         warnings.append('Sansar has no elastic, piece shrinkage or interfacing settings. '
                         'The draped shape and shrunk rest size are kept; the pull and stiffness will differ there.')
