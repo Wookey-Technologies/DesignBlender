@@ -4,9 +4,10 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import bpy
+import bmesh
 import numpy as np
 from mathutils import Matrix
 
@@ -82,6 +83,133 @@ class HardwareBlenderTest(unittest.TestCase):
         self.assertGreater(np.linalg.norm(world_vertices(obj)[0]-points[0]), .0019)
         self.assertEqual(self.source.matrix_world, source_matrix)
         self.assertFalse(self.source.parent)
+
+    def test_rendered_mirror_keeps_details_reuses_snapshot_and_refreshes_selected(self):
+        for vertex in self.source.data.vertices:
+            vertex.co.x += .01
+        mirror = self.source.modifiers.new('Buckle mirror', 'MIRROR')
+        mirror.show_viewport = False
+        before = world_vertices(self.source).copy()
+        count = len(bpy.data.objects)
+        key = hardware_mesh.link_source(self.root, self.g, self.source)
+        mesh = self.root[hardware_mesh.MESHES][key]
+        snapshot = np.array([v.co for v in mesh.vertices])
+        self.assertIsNot(mesh, self.source.data)
+        self.assertEqual(len(mesh.vertices), len(self.source.data.vertices)*2)
+        self.assertEqual(mesh.uv_layers[0].name, 'Stud UV')
+        np.testing.assert_allclose([uv.vector for uv in mesh.uv_layers[0].uv][:len(self.source.data.loops)],
+                                   [uv.vector for uv in self.source.data.uv_layers[0].uv])
+        self.assertTrue(mesh.has_custom_normals)
+        self.assertIs(mesh.materials[0], self.source.data.materials[0])
+        np.testing.assert_allclose([n.vector for n in mesh.corner_normals], (0, 0, 1)*np.ones((len(mesh.loops), 3)), atol=1e-7)
+        self.assertEqual(len(bpy.data.objects), count)
+        self.assertFalse(mirror.show_viewport)
+        np.testing.assert_array_equal(world_vertices(self.source), before)
+        mesh_count = len(bpy.data.meshes)
+        self.assertEqual(hardware_mesh.link_source(self.root, self.g, self.source), key)
+        self.assertEqual(len(bpy.data.meshes), mesh_count)
+        hardware.set_part(self.g, self.item.id, mesh=key)
+        store.save(self.root, self.g)
+        state.selection.clear(); state.selection.add(self.item.id)
+        bpy.context.scene.designblender_hardware.source = self.source
+        self.source.data.vertices[0].co.z += .003
+        self.source.data.update()
+        bpy.context.view_layer.update()
+        np.testing.assert_array_equal([v.co for v in mesh.vertices], snapshot)
+        self.assertEqual(bpy.ops.designblender.hardware_command(action='REPLACE'), {'FINISHED'})
+        updated = hardware_mesh.mesh_for(self.root, store.load(self.root).pieces[0].hardware[0])
+        self.assertIsNot(updated, mesh)
+        self.assertIs(self.instance().data, updated)
+
+    def test_snapshot_keeps_object_materials_and_uv_edits_and_explains_refresh(self):
+        self.source.modifiers.new('Mirror', 'MIRROR')
+        material = bpy.data.materials.new('Buckle finish')
+        self.source.material_slots[0].link = 'OBJECT'
+        self.source.material_slots[0].material = material
+        reporter = Mock()
+        key = hardware_tools._link_source(reporter, bpy.context, self.g, self.source)
+        mesh = self.root[hardware_mesh.MESHES][key]
+        self.assertIs(mesh.materials[0], material)
+        self.assertIn('Use Mesh for Selected', reporter.report.call_args.args[1])
+        self.source.data.uv_layers[0].uv[0].vector = (.25, .75)
+        self.source.data.update()
+        updated = hardware_mesh.link_source(self.root, self.g, self.source)
+        self.assertNotEqual(updated, key)
+        np.testing.assert_allclose(self.root[hardware_mesh.MESHES][updated].uv_layers[0].uv[0].vector, (.25, .75))
+
+    def test_modifier_snapshot_reuses_mesh_after_save_and_reopen(self):
+        self.source.modifiers.new('Mirror', 'MIRROR')
+        key = hardware_mesh.link_source(self.root, self.g, self.source)
+        hardware.set_part(self.g, self.item.id, mesh=key)
+        store.save(self.root, self.g)
+        self.root.name = 'Snapshot garment'
+        self.source.name = 'Snapshot source'
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder, 'snapshot.blend'))
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            self.root = bpy.data.objects['Snapshot garment']
+            self.source = bpy.data.objects['Snapshot source']
+            self.g = store.load(self.root)
+            count = len(bpy.data.meshes)
+            self.assertEqual(hardware_mesh.link_source(self.root, self.g, self.source), key)
+            self.assertEqual(len(bpy.data.meshes), count)
+
+    def test_bevel_and_render_subdivision_are_applied_without_changing_source(self):
+        bpy.ops.mesh.primitive_cube_add(size=.012, location=(3, 0, 0))
+        source = bpy.context.object
+        bevel = source.modifiers.new('Rounded edges', 'BEVEL')
+        bevel.width, bevel.segments = .001, 2
+        bevel.show_viewport = False
+        key = hardware_mesh.link_source(self.root, self.g, source)
+        beveled = self.root[hardware_mesh.MESHES][key]
+        self.assertGreater(len(beveled.vertices), 8)
+        subdiv = source.modifiers.new('Smooth buckle', 'SUBSURF')
+        subdiv.levels, subdiv.render_levels = 0, 2
+        key = hardware_mesh.link_source(self.root, self.g, source)
+        smooth = self.root[hardware_mesh.MESHES][key]
+        self.assertGreater(len(smooth.polygons), len(beveled.polygons)*4)
+        self.assertEqual((subdiv.levels, subdiv.render_levels, bevel.show_viewport), (0, 2, False))
+        self.assertEqual(len(source.data.vertices), 8)
+        disabled = source.modifiers.new('Construction copies', 'ARRAY')
+        disabled.count, disabled.show_render = 3, False
+        self.assertEqual(hardware_mesh.link_source(self.root, self.g, source), key)
+        self.assertTrue(disabled.show_viewport)
+
+    def test_render_disabled_modifiers_keep_live_mesh_and_edit_mode_is_synced(self):
+        mirror = self.source.modifiers.new('Construction mirror', 'MIRROR')
+        mirror.use_mirror_merge = False
+        mirror.show_render = False
+        self.assertEqual(hardware_mesh.link_source(self.root, self.g, self.source), self.key)
+        bpy.context.view_layer.objects.active = self.source
+        self.source.select_set(True)
+        bpy.ops.object.mode_set(mode='EDIT')
+        try:
+            edit = bmesh.from_edit_mesh(self.source.data)
+            edit.verts.ensure_lookup_table()
+            edit.verts[0].co.z += .008
+            # Do not flush the edit mesh: linking must include the latest edit.
+            key = hardware_mesh.link_source(self.root, self.g, self.source)
+            self.assertEqual(key, self.key)
+            self.assertAlmostEqual(self.source.data.vertices[0].co.z, .011, places=6)
+            mirror.show_render = True
+            mirrored = hardware_mesh.link_source(self.root, self.g, self.source)
+            mesh = self.root[hardware_mesh.MESHES][mirrored]
+            self.assertEqual(len(mesh.vertices), 16)
+            self.assertAlmostEqual(max(v.co.z for v in mesh.vertices), .011, places=6)
+            self.assertEqual(self.source.mode, 'EDIT')
+            self.assertEqual(hardware_mesh.link_source(self.root, self.g, self.source), mirrored)
+        finally:
+            bpy.ops.object.mode_set(mode='OBJECT')
+
+    def test_duplicate_command_uses_linked_mesh_width_and_scale(self):
+        hardware.set_part(self.g, self.item.id, scale=(2, 3, 1), rotation=.4)
+        store.save(self.root, self.g)
+        state.selection.clear(); state.selection.add(self.item.id)
+        self.assertEqual(bpy.ops.designblender.hardware_command(action='DUPLICATE'), {'FINISHED'})
+        items = store.load(self.root).pieces[0].hardware
+        np.testing.assert_allclose(np.subtract(items[1].position, items[0].position),
+                                   np.array((math.cos(.4), math.sin(.4)))*.024, atol=1e-8)
 
     def test_live_simulation_frame_moves_and_stays_rigid(self):
         obj = self.instance()

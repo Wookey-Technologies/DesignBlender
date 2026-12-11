@@ -551,7 +551,8 @@ open **Hardware** in the DesignBlender sidebar. Choose the source **Mesh**, then
 and click the garment in the 3D view or a piece in the Pattern Editor. The
 source object's local XY plane is its mounting face; local +Z points away
 from the cloth. Its origin is the fastening point. Its object scale is kept;
-its location, object rotation and modifiers are not copied. Orient the mesh
+its location and object rotation are not copied. Modifiers enabled for rendering
+are included, using the render subdivision level. Orient the mesh
 in Edit Mode when choosing a different mounting face. The original object is
 left untouched.
 
@@ -563,6 +564,9 @@ and Smaller buttons, **Flip Side**, **Duplicate**, and **Delete**. Lift is the
 gap from the selected cloth face. Esc cancels a drag. Undo and redo include
 placement, edits, rows and deletion. A small turned square marks each anchor
 in the Pattern Editor.
+Clicking the visible inside of the garment places hardware on that side.
+**Duplicate** places the copy about one part width away, finding room on the
+cloth if an edge, hole or another part blocks that position.
 
 Set **Copies** and **Offset**, then choose **Row Between Two Picks** and click
 two positions on the hardware's piece. The new copies include both picked
@@ -572,8 +576,12 @@ to the left as you walk the path. Open paths leave half a spacing at each end;
 closed paths go around once. The original hardware stays in place. A row that
 would put an anchor outside the cloth or in a hole is refused as a whole.
 
-Each copy shares the source mesh datablock, including its materials, UVs and
-custom normals. Mesh edits appear on every copy. Renaming the source is safe;
+Without rendered modifiers, each copy shares the source mesh datablock,
+including its materials, UVs and custom normals. Mesh edits appear on every copy.
+With rendered modifiers, hardware uses a mesh snapshot that keeps those details.
+Placing the unchanged source again reuses that snapshot. After editing such a
+source, choose **Use Mesh for Selected** to update the selected part.
+Sources can be used while in Edit Mode. Renaming the source is safe;
 deleting its object keeps the mesh used by the garment. If the mesh datablock
 itself is deleted, a message names the missing hardware and it is skipped.
 Choose a replacement Mesh and **Use Mesh for Selected** to restore it. Save
@@ -590,9 +598,13 @@ update it too.
 
 Pattern shape edits carry the anchor. Resizing a piece keeps the modeled
 hardware size; resizing the whole garment scales its hardware and lift too.
+Named garment sizes keep separate fastening positions and the same modeled
+part size. Moving a part changes its position in the selected size; mesh,
+rotation, scale, side and lift changes apply to every size.
 Mirror pairs and symmetry reflect the mesh and its placement. Cuts transfer
 each anchor to its remaining cloth; joins keep it. Cutting a hole under an
-anchor removes it and reports its ID. DXF and SVG omit hardware, and Sansar's
+anchor removes it and reports its ID. Printed PDF patterns mark each fastening
+with a small cross and its name, including on-fold patterns. DXF and SVG omit hardware, and Sansar's
 current cloth format omits it and lists each name in the export report.
 
 ## Seam allowance

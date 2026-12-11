@@ -9,7 +9,7 @@ from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty,
 from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 from mathutils.bvhtree import BVHTree
 
-from ..core import buttons, editing, hardware
+from ..core import buttons, editing, hardware, sizes
 from . import cloth_drag, edit_tools, fabric_panels, hardware_mesh, pattern_editor, state, store, surface_parts
 from .pattern_tool import MouseTool
 
@@ -18,6 +18,13 @@ _draw_handle = None
 
 def selected(garment):
     return next(((p, x) for p in garment.pieces for x in p.hardware if x.id in state.selection), None) if garment else None
+
+
+def _link_source(operator, context, garment, source):
+    key = hardware_mesh.link_source(state.root(context), garment, source)
+    if any(m.show_render for m in source.modifiers):
+        operator.report({'INFO'}, 'Hardware includes rendered modifiers. After editing the source, choose Use Mesh for Selected')
+    return key
 
 
 def _property(field, scale=1, **options):
@@ -71,15 +78,20 @@ def cloth_point(context, event):
         for piece in reversed(garment.pieces):
             local = editing.to_local(piece, table)
             if buttons.on_cloth(piece, local):
-                return piece.id, np.array(local)
+                return piece.id, np.array(local), 'front'
         return None
     source = surface_parts._source(state.root(context))
     if source is None or not source.visible_get():
         return None
-    surface = surface_parts._surface(source, context.evaluated_depsgraph_get())
+    surface = surface_parts._surface(source, context.evaluated_depsgraph_get(), both=True)
     if surface is None or not len(surface[1]):
         return None
     pieces, own, rest, solid = surface
+    front_count = len(own)
+    if surface.back is not None:
+        own = np.concatenate((own, surface.back[0]))
+        rest = np.concatenate((rest, surface.back[1]))
+        solid = np.concatenate((solid, surface.back[2]))
     vertices = solid.reshape(-1, 3)
     triangles = np.arange(len(vertices)).reshape(-1, 3)
     tree = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist(), all_triangles=True)
@@ -90,7 +102,8 @@ def cloth_point(context, event):
     a, b, c = solid[index]
     uv = np.linalg.lstsq(np.column_stack((b-a, c-a)), np.array(point)-a, rcond=None)[0]
     flat = np.array([1-uv.sum(), *uv]) @ rest[index]
-    return pieces[own[index]], flat
+    back = index >= front_count or np.dot(np.cross(b-a, c-a), direction) > 0
+    return pieces[own[index]], flat, 'back' if back else 'front'
 
 
 def _pick(context, hit):
@@ -115,6 +128,7 @@ class DESIGNBLENDER_OT_hardware_mouse(MouseTool, Operator):
     def invoke(self, context, event):
         self.base = store.load(state.root(context))
         self.work, self.start, self.first, self.item_id = None, None, None, None
+        self.values = None
         self.original_selection = set(state.selection)
         settings = context.scene.designblender_hardware
         self.source = settings.source or context.active_object
@@ -188,7 +202,9 @@ class DESIGNBLENDER_OT_hardware_mouse(MouseTool, Operator):
                         factor = float(max(np.linalg.norm(pointer-original.position)/distance, 1e-6))
                         values = {'scale': tuple(v*factor for v in original.scale)}
                     self.work = copy.deepcopy(self.base)
-                    hardware.set_part(self.work, self.item_id, **values)
+                    with sizes.preview():
+                        hardware.set_part(self.work, self.item_id, **values)
+                    self.values = values
                     state.set_preview(self.work)
                     surface_parts.refresh(state.root(context), self.work)
             if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
@@ -198,11 +214,14 @@ class DESIGNBLENDER_OT_hardware_mouse(MouseTool, Operator):
                     state.selection.discard(self.item_id)
                 if self.action == 'PLACE' and self.start:
                     self.work = copy.deepcopy(self.base)
-                    key = hardware_mesh.link_mesh(state.root(context), self.work, self.source.data)
+                    key = _link_source(self, context, self.work, self.source)
                     item = hardware.add(self.work, self.start[0], key, editing._vec(self.start[1]), self.source.name,
-                                        scale=tuple(self.source.scale))
+                                        scale=tuple(self.source.scale), side=self.start[2])
                     state.selection.clear(); state.selection.add(item.id)
                 if self.work:
+                    if self.values is not None:
+                        self.work = copy.deepcopy(self.base)
+                        hardware.set_part(self.work, self.item_id, **self.values)
                     store.save(state.root(context), self.work)
                     return self.finish(context)
                 if self.action != 'ROW' and self.start:
@@ -250,13 +269,13 @@ class DESIGNBLENDER_OT_hardware_command(Operator):
                 if source is None:
                     self.report({'WARNING'}, 'Choose the mesh object to use as hardware')
                     return {'CANCELLED'}
-                key = hardware_mesh.link_mesh(state.root(context), g, source.data)
+                key = _link_source(self, context, g, source)
                 hardware.set_part(g, item.id, mesh=key)
             elif self.action == 'DELETE':
                 hardware.delete(g, [item.id])
                 state.selection.discard(item.id)
             elif self.action == 'DUPLICATE':
-                other = hardware.duplicate(g, item.id)
+                other = hardware.duplicate(g, item.id, hardware_mesh.part_width(state.root(context), item))
                 state.selection.clear(); state.selection.add(other.id)
             elif self.action == 'FLIP':
                 hardware.set_part(g, item.id, side='back' if item.side == 'front' else 'front')

@@ -22,6 +22,7 @@ _READERS = {
     'finish': 'build',
     'graphics': 'find on_cloth pick overlaps',
     'held_points': 'attachment_points',
+    'hardware': 'find problems is_image frames',
     'lines': 'check_line check_curved_line',
     'meshing': 'build',
     'mirroring': 'find_pair',
@@ -49,6 +50,7 @@ _READERS = {
 _HELPERS = {
     'buttons': 'mirror reconcile reframe transform symmetrize split',
     'graphics': 'reframe transform split',
+    'hardware': 'reflect mirror symmetrize',
     'pattern_files': 'add_path build_piece recover_allowance',
     'placement': 'move_origin',
     'stitches': 'flip_offsets cut_spans closed_cut_spans join_spans',
@@ -87,7 +89,7 @@ class SizePolicyTest(unittest.TestCase):
                     continue
                 args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
                 geometry = {'pieces', 'points', 'outline', 'lines', 'position', 'spans',
-                            'start_handle', 'end_handle', 'graphics', 'buttons', 'pins', 'notches', 'buttonholes'}
+                            'start_handle', 'end_handle', 'graphics', 'buttons', 'pins', 'notches', 'buttonholes', 'hardware'}
                 writes_geometry = any(
                     isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
                     and any(isinstance(part, ast.Attribute) and part.attr in geometry

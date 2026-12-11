@@ -147,10 +147,38 @@ def delete(garment, item_ids):
             editing._forget_missing_matches(garment, pair)
 
 
-def duplicate(garment, item_id):
+def duplicate(garment, item_id, width=.01):
     piece, item = find(garment, item_id)
-    return add(garment, piece.id, item.mesh, item.position, item.name, rotation=item.rotation,
-               scale=item.scale, side=item.side, lift=item.lift)
+    if not document._finite(width) or width <= 0:
+        raise EditError('Hardware width must be greater than zero')
+    direction = np.array([math.cos(item.rotation), math.sin(item.rotation)])*np.sign(item.scale[0])
+    origin = np.array(item.position)
+    target = origin + direction*width
+    extent = np.linalg.norm(np.ptp(list(piece.points.values()), axis=0))
+    radii = np.unique(np.r_[width*np.array([.125, .25, .5, .75, 1, 1.25, 1.5, 2]),
+                            np.geomspace(min(width, extent)/8, extent, 16)])
+    angles = np.arange(64)*math.tau/64 + math.atan2(direction[1], direction[0])
+    candidates = origin + (radii[:, None, None]*np.column_stack((np.cos(angles), np.sin(angles)))).reshape(-1, 2)
+    candidates = candidates[np.argsort(np.linalg.norm(candidates-target, axis=1), kind='stable')]
+    image_id = buttons.image_ids(garment).get(item_id)
+    image_piece = find(garment, image_id)[0] if image_id else None
+    for spacing in (width*.9, min(width*.1, extent*.025)):
+        for position in candidates:
+            if any(np.linalg.norm(position-x.position) < spacing for x in piece.hardware):
+                continue
+            if not buttons.on_cloth(piece, position):
+                continue
+            if image_piece is not None:
+                image = position*(-1, 1)
+                if not buttons.on_cloth(image_piece, image):
+                    continue
+                if image_piece is piece and np.linalg.norm(image-position) < spacing and abs(position[0]) > 1e-9:
+                    continue
+                if any(np.linalg.norm(image-x.position) < spacing for x in image_piece.hardware):
+                    continue
+            return add(garment, piece.id, item.mesh, _vec(position), item.name, rotation=item.rotation,
+                       scale=item.scale, side=item.side, lift=item.lift)
+    raise EditError('There is no room for another hardware part on this piece')
 
 
 def copy_along(garment, item_id, count, start=None, end=None, path_id=None, offset=0.0):
@@ -252,3 +280,7 @@ def frames(garment, surface, cache):
     up *= side[:, None]; normal *= side[:, None]
     centers += normal*np.array([x.lift for _, x in items])[:, None]
     return items, np.stack((centers, along, up, normal), axis=1), found, bary
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), geometry=('set_part',), shared=('add', 'delete', 'duplicate', 'copy_along'))

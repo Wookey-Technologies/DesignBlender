@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import document as d, editing, hardware, lines, mirroring, pattern_dxf, pattern_svg, placement, shaping, starters, symmetry
+from designblender.core import buttons, document as d, editing, hardware, lines, mirroring, pattern_dxf, pattern_svg, placement, shaping, sizes, starters, symmetry
 from core.test_join import two_rectangles
 
 
@@ -52,6 +52,92 @@ class HardwareTest(unittest.TestCase):
             with self.assertRaises(d.DocumentError):
                 d.dumps(work)
         self.roundtrip()
+
+    def test_sizes_keep_positions_independent_and_part_dimensions_shared(self):
+        hardware.set_part(self.g, self.a.id, scale=(2, 3, 4), lift=.004)
+        sizes.from_percent(self.g, {'L': 150})
+        before = copy.deepcopy(self.g)
+        large = sizes.at_size(self.g, 'L').pieces[0].hardware[0]
+        np.testing.assert_allclose(large.position, (.09, .045))
+        self.assertEqual((large.scale, large.lift), ((2, 3, 4), .004))
+        sizes.validate(self.g)
+        self.assertEqual(self.g, before)
+        sizes.switch(self.g, 'L')
+        hardware.set_part(self.g, self.a.id, position=(.14, .07), mesh='mesh-999',
+                          name='Clasp', scale=(3, 4, 5), rotation=.8, side='back', lift=.007)
+        self.assertEqual(hardware.set_part.size_edit, 'geometry')
+        for name, position in (('Base', (.06, .03)), ('L', (.14, .07))):
+            item = sizes.at_size(self.g, name).pieces[0].hardware[0]
+            np.testing.assert_allclose(item.position, position)
+            self.assertEqual((item.mesh, item.name, item.scale, item.rotation, item.side, item.lift),
+                             ('mesh-999', 'Clasp', (3, 4, 5), .8, 'back', .007))
+        self.roundtrip()
+
+    def test_sized_add_duplicate_row_and_delete_keep_matching_structure(self):
+        sizes.from_percent(self.g, {'L': 150})
+        sizes.switch(self.g, 'L')
+        item = hardware.add(self.g, self.p.id, self.key, (.15, .15), scale=(2, 1, 1))
+        other = hardware.duplicate(self.g, item.id, width=.025)
+        row = hardware.copy_along(self.g, item.id, 3, (-.15, -.15), (.15, -.15))
+        for name, factor in (('Base', 1), ('L', 1.5)):
+            view = sizes.at_size(self.g, name)
+            part = hardware.find(view, item.id)[1]
+            np.testing.assert_allclose(part.position, np.array((.1, .1))*factor)
+            np.testing.assert_allclose(np.subtract(hardware.find(view, other.id)[1].position, part.position), (.025, 0), atol=1e-12)
+            np.testing.assert_allclose([hardware.find(view, x.id)[1].position for x in row],
+                                       np.array([(-.1, -.1), (0, -.1), (.1, -.1)])*factor, atol=1e-12)
+        hardware.delete(self.g, [item.id, other.id, *(x.id for x in row)])
+        self.assertEqual([len(sizes.at_size(self.g, s.name).pieces[0].hardware) for s in self.g.sizes], [1, 1])
+        self.roundtrip()
+
+    def test_schema_13_and_14_keep_named_sizes_without_a_colorways_step(self):
+        sizes.from_percent(self.g, {'L': 120})
+        hardware.delete(self.g, [self.a.id])
+        for version in (13, 14):
+            data = json.loads(d.dumps(self.g))
+            data['schema_version'] = version
+            del data['garment']['pieces'][0]['hardware']
+            self.assertEqual(d.loads(json.dumps(data)), self.g)
+
+    def test_duplicate_uses_part_width_and_avoids_holes_edges_and_occupied_positions(self):
+        other = hardware.duplicate(self.g, self.a.id, width=.03)
+        np.testing.assert_allclose(other.position, (.09, .03), atol=1e-12)
+        third = hardware.duplicate(self.g, self.a.id, width=.03)
+        self.assertGreater(np.linalg.norm(np.subtract(third.position, other.position)), .026)
+        hole = lines.add_rectangle(self.g, self.p.id, (.11, -.02), (.16, .08))
+        lines.set_hole(self.g, [hole], True)
+        hardware.set_part(self.g, self.a.id, position=(.18, .03))
+        edge_copy = hardware.duplicate(self.g, self.a.id, width=.03)
+        self.assertTrue(buttons.on_cloth(self.p, edge_copy.position))
+        self.assertGreater(np.linalg.norm(np.subtract(edge_copy.position, self.a.position)), .026)
+        hardware.set_part(self.g, self.a.id, position=(.13, -.04), rotation=math.pi/2)
+        hole_copy = hardware.duplicate(self.g, self.a.id, width=.05)
+        self.assertTrue(buttons.on_cloth(self.p, hole_copy.position))
+        self.assertGreater(np.linalg.norm(np.subtract(hole_copy.position, self.a.position)), .044)
+        self.roundtrip()
+
+    def test_duplicate_larger_than_piece_uses_available_cloth(self):
+        other = hardware.duplicate(self.g, self.a.id, width=20)
+        self.assertTrue(buttons.on_cloth(self.p, other.position))
+        self.assertGreater(np.linalg.norm(np.subtract(other.position, self.a.position)), .01)
+        self.roundtrip()
+
+    def test_duplicate_reflects_offset_and_mesh_on_mirror_pairs_and_symmetry(self):
+        hardware.set_part(self.g, self.a.id, rotation=.6, scale=(2, 3, 4), side='back')
+        for symmetric in (False, True):
+            work = copy.deepcopy(self.g)
+            if symmetric:
+                symmetry.make_symmetric(work, self.p.id)
+            else:
+                mirroring.mirror_copy(work, [self.p.id])
+            image_id = buttons.image_ids(work)[self.a.id]
+            other = hardware.duplicate(work, image_id, width=.02)
+            image = hardware.find(work, buttons.image_ids(work)[other.id])[1]
+            self.assertTrue(hardware.is_image(other, image))
+            original = hardware.find(work, image_id)[1]
+            np.testing.assert_allclose(np.subtract(other.position, original.position),
+                                       (-math.cos(.6)*.02, math.sin(.6)*.02), atol=1e-12)
+            d.validate(work)
 
     def test_duplicate_delete_and_piece_copy_keep_source_key(self):
         other = hardware.duplicate(self.g, self.a.id)

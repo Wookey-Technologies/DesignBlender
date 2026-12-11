@@ -34,7 +34,7 @@ def _size(garment, name):
 
 
 def _anchors(piece):
-    return [*piece.graphics, *piece.buttons, *piece.buttonholes, *piece.pins]
+    return [*piece.graphics, *piece.buttons, *piece.buttonholes, *piece.pins, *piece.hardware]
 
 
 def _paths(garment):
@@ -230,6 +230,7 @@ def _view(garment, name):
             lines=[replace(line, edges=[copy.copy(e) for e in line.edges]) for line in piece.lines],
             graphics=[copy.copy(a) for a in piece.graphics], buttons=[copy.copy(a) for a in piece.buttons],
             buttonholes=[copy.copy(a) for a in piece.buttonholes], pins=[copy.copy(a) for a in piece.pins],
+            hardware=[copy.copy(a) for a in piece.hardware],
             notches=[copy.copy(n) for n in piece.notches]))
     for attr in ('seams', 'attachments', 'stitches', 'elastics', 'trims'):
         setattr(result, attr, [copy.copy(item) for item in getattr(garment, attr)])
@@ -432,6 +433,8 @@ def _mapped_arguments(function, args, kwargs, source, target):
     bound = inspect.signature(function).bind(target, *args, **kwargs)
     values = bound.arguments
     pid = values.get('piece_id')
+    if pid is None and 'item_id' in values:
+        pid = next((p.id for p in source.pieces if any(a.id == values['item_id'] for a in _anchors(p))), None)
     if pid is None:
         return bound.args[1:], bound.kwargs
     a, b = source.piece(pid), target.piece(pid)
@@ -447,7 +450,7 @@ def _mapped_arguments(function, args, kwargs, source, target):
     for key in ('corner', 'opposite'):
         if key in values:
             values[key] = _vec(table([values[key]])[0])
-    for key in ('center', 'position'):
+    for key in ('center', 'position', 'start', 'end'):
         if key in values and np.asarray(values[key]).shape == (2,):
             values[key] = _vec(local([values[key]])[0])
     return bound.args[1:], bound.kwargs

@@ -454,6 +454,7 @@ def halve_symmetric_piece(piece: Piece, keep_sign: float = 1.0) -> Optional[Half
         graphics=[],
         buttons=new_buttons,
         buttonholes=new_holes,
+        hardware=[copy.deepcopy(h) for h in piece.hardware if h.position[0] * keep_sign >= -tol],
         seam_allowance=piece.seam_allowance,
     )
     if abs(shaping._path_signed_area(half_piece, half_piece.outline)) <= 1e-8:
@@ -915,6 +916,8 @@ def collect_piece_markings(
 
     # Edge finishes and assembly marks.
     edge_marks: list[EdgeMark] = []
+    edge_marks.extend(EdgeMark(kind="hardware", points=np.array([h.position], dtype=float), label=h.name)
+                      for h in work_piece.hardware)
 
     def map_span_to_work(span: Span, from_partner: bool = False) -> Optional[Span]:
         eid = span.edge
@@ -1115,6 +1118,17 @@ def _layout_piece_grain_and_labels(
     grain_perp = np.array([-grain_dir[1], grain_dir[0]], dtype=float)
 
     placed_boxes: list[tuple[float, float, float, float]] = []
+    for mark in markings.edge_marks:
+        if mark.kind == "hardware":
+            x, y = mark.points[0]
+            placed_boxes.append((x - 0.003, y - 0.003, x + 0.003, y + 0.003))
+            label_lines = wrap_text(mark.label, 100, 6.5, text_outlines=text_outlines)
+            if label_lines:
+                w, h = _text_block_size_m(label_lines, 6.5, False, text_outlines)
+                pos = mark.points[0] + (0.004 + w/2, 0)
+                box = _rotated_box(pos, w, h, 0)
+                markings.labels.append(PlacedLabel(pos, label_lines, 6.5, color=_COLOR_HARDWARE, box=box))
+                placed_boxes.append(box)
     # Reserve space occupied by buttons, buttonholes, and dart tips so labels never sit on hardware.
     for btn in markings.buttons:
         r = btn.radius + 0.002
@@ -2021,7 +2035,16 @@ def draw_piece_markings(
 
     # 8. Edge finishes and fold bracket.
     for em in markings.edge_marks:
-        if em.kind == "fold_edge" and markings.fold_bracket is not None:
+        if em.kind == "hardware":
+            center = em.points[0]
+            page.save()
+            page.set_stroke_color(*_COLOR_HARDWARE)
+            page.set_line_width(0.50 * lw)
+            for delta in (np.array([0.002, 0.002]), np.array([0.002, -0.002])):
+                a, b = map_pts(center - delta), map_pts(center + delta)
+                page.draw_line(a[0], a[1], b[0], b[1])
+            page.restore()
+        elif em.kind == "fold_edge" and markings.fold_bracket is not None:
             fs, fe, fn = markings.fold_bracket
             p0, p1 = map_pts(fs), map_pts(fe)
             inw = map_pts(fs + fn * 0.01) - p0
