@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import math
+import inspect
 from dataclasses import dataclass
 
 import numpy as np
@@ -30,7 +31,6 @@ STARTER_KINDS = (
 )
 STARTER_IDS = tuple(item[0] for item in STARTER_KINDS)
 AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
-SECTION_KINDS = ("sleeveless_top", "tshirt", "poncho", "cape")  # sized by a click, without a drag
 HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape")
 
 _SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
@@ -2303,6 +2303,9 @@ def draft(kind, **measurements):
     }
     if kind not in builders:
         raise StarterError(f"Unknown starter kind {kind!r}")
+    bound = inspect.signature(builders[kind]).bind(**measurements)
+    bound.apply_defaults()
+    measurements = bound.arguments
     sizes = {k: v for k, v in measurements.items() if k not in _NOT_LENGTHS and v is not None}
     try:
         largest = float(max(sizes.values()))
@@ -2313,7 +2316,7 @@ def draft(kind, **measurements):
     # The drafts' gaps and shortest edges suit everyday sizes. Draft a tiny garment large, then shrink it.
     factor = 1.0 / largest
     garment = builders[kind](**{**measurements, **{k: v * factor for k, v in sizes.items()}})
-    scale_garment(garment, 1.0 / factor)
+    editing.scale_garment(garment, 1.0 / factor)
     for fabric in garment.fabrics:
         fabric.thickness /= factor
     document.validate(garment)
@@ -2391,11 +2394,7 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
 
     # Prefer real cross-section girth from the body mesh, bounded by the guide's circle
     # so attached arms at the armpits cannot inflate the torso measurement.
-    # Shoulder blades and the arms' roots can be wider than the chest below them, and a top must close there too.
-    g_chest = _max_torso_girth(
-        body_vertices, body_triangles, z_chest, z_crotch + 0.90 * torso.length,
-        cx=cx, half_x=r_chest * 1.02, samples=7,
-    )
+    g_chest = _slice_girth_z(body_vertices, body_triangles, z_chest, cx=cx, half_x=r_chest * 1.02)
     g_waist = _slice_girth_z(body_vertices, body_triangles, z_waist, cx=cx, half_x=r_waist * 1.05)
     g_hip = _max_torso_girth(
         body_vertices, body_triangles, z_crotch + 0.02 * torso.length, z_crotch + 0.22 * torso.length,
@@ -3160,10 +3159,8 @@ def _push_pieces(garment, mesh, bsurf, world, piece_ids, margin, straight=False)
     return unclear, moved
 
 
-def around_body_properties(kind, section, drag_offset=0.0, end_section=None, body_scale=1.0, panels=None, mesh=None):
+def around_body_properties(kind, section, drag_offset=0.0, end_section=None, body_scale=1.0, panels=None):
     """Return operator property dict for Around Body placement from a CrossSection.
-
-    `mesh` is the CrossSectionMesh the section came from. Tops use it to find the shoulders.
 
     Shared by the interactive modal tool and tests/scripts so both produce
     identical measurements, ease and placement frames.
@@ -3219,7 +3216,7 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
         props.update({
             "waist_girth": float(section.girth),
             "length": float(length),
-            "flare": min(2.0, 0.98 * widest_flare(section.girth + ease, length)),
+            "flare": min(2.0, 1.0 + 0.98 * (widest_flare(section.girth + ease, length) - 1.0)),
             "ease": ease,
             # Skirt hangs toward local -Z, so align local +Z with -drag_dir.
             "frame_center": tuple(float(v) for v in section.center),
@@ -3238,50 +3235,14 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
             "frame_radial": tuple(float(v) for v in section.radial),
         })
     else:
-        sizes = default_measurements(kind, body_scale)
-        center, up = section.point, np.array([0.0, 0.0, 1.0])
-        if kind in SECTION_KINDS and section.girth > 0.0:
-            rise = _size_to_section(kind, sizes, section, mesh)
-            center, up = section.center + rise * section.direction, section.direction
-        for key, val in sizes.items():
+        for key, val in default_measurements(kind, body_scale).items():
             props["poncho_style" if key == "style" else key] = val
         props.update({
-            "frame_center": tuple(float(v) for v in center),
-            "frame_direction": tuple(float(v) for v in up),
+            "frame_center": tuple(float(v) for v in section.point),
+            "frame_direction": (0.0, 0.0, 1.0),
             "frame_radial": tuple(float(v) for v in section.radial),
         })
     return props
-
-
-def _size_to_section(kind, sizes, section, mesh):
-    """Give a top, poncho or cape the girth of the clicked section, keeping its lengths.
-
-    Returns how far above the section the garment's own origin belongs.
-    """
-    if kind in ("poncho", "cape"):
-        sizes["neck_girth"] = 1.15 * section.girth
-        opening = (sizes["neck_girth"] + sizes["ease"]) / math.pi
-        sizes["length"] = max(sizes["length"], 1.5 * opening)
-        if kind == "poncho":
-            sizes["width"] = max(sizes["width"], 2.4 * opening)
-        return 0.0
-    wide = section.girth / sizes["chest_girth"]
-    for key in ("chest_girth", "hem_girth", "shoulder_width", "neck_width", "cuff_girth", "ease"):
-        if key in sizes:
-            sizes[key] *= wide
-    length = sizes["length"]
-    return _shoulder_height(section, mesh, 0.42 * length, length) - 0.46 * length
-
-
-def _shoulder_height(section, mesh, default, furthest, samples=16):
-    """How far along its direction a section narrows to a neck, or the body ends."""
-    if mesh is None:
-        return default
-    for height in np.linspace(0.0, furthest, samples + 1)[1:]:
-        found = cross_section_at_offset(mesh, None, section, height)
-        if found is None or found[0] < 0.6 * section.girth:
-            return float(height)
-    return default
 
 
 def scale_guides(guides, factor):
