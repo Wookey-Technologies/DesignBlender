@@ -14,7 +14,7 @@ from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
 from ..solver import outfit as cloth_scene
-from . import body, drape_run, fit_map, outfit, seam_view, shape_object, state, store
+from . import body, drape_run, fit_map, outfit, seam_view, shape_object, state, store, wind
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -62,6 +62,10 @@ class SimulationSettings(PropertyGroup):
     floor: BoolProperty(
         name="Floor", default=False,
         description="Stop the cloth at height 0. Takes effect at the next start")
+    wind: BoolProperty(
+        name="Wind", default=False,
+        description="Blow on the cloth with the scene's visible Wind force fields, along their arrows. "
+                    "Can be changed during a simulation")
     stop_when_settled: BoolProperty(
         name="Stop When Settled", default=True,
         description="Stop once the seams are closed and the cloth has come to rest")
@@ -156,6 +160,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         self.scene = context.scene.name
         self.body = target and (target.name, target.matrix_world.copy())
         self.gravity = settings.gravity
+        self.winds = wind.read(context)
         self.settled = False
         seam_view.clear()
         fit_map.clear()
@@ -168,7 +173,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if len(entries) > 1:
             backend = cloth_scene.Backend(backend, [name for name, _, _ in entries])
         self.runner = _runner = Runner(backend, combined, bodies, _GRAVITY if settings.gravity else 0.0,
-                                       0.0 if settings.floor else None)
+                                       0.0 if settings.floor else None, winds=self.winds)
         for member in self.members:
             region = ranges[next(i for i, entry in enumerate(entries) if entry[0] == member.root)]
             drape_run.attach(member, self.runner, region)
@@ -213,6 +218,10 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if settings.gravity != self.gravity:
             self.gravity = settings.gravity
             _runner.set_gravity(_GRAVITY if self.gravity else 0.0)
+        winds = wind.read(context)
+        if winds != self.winds:
+            self.winds = winds
+            _runner.set_wind(winds)
         # Read the state first: positions taken after it are never older.
         current = _runner.state
         if current != "stopped":  # stopping keeps the shape as it was
@@ -390,6 +399,7 @@ class DESIGNBLENDER_PT_simulate(Panel):
             layout.label(text='Fit resizes all Simulate Too garments.')
         layout.prop(settings, "gravity")
         layout.prop(settings, "floor")
+        wind.panel(layout, context)
         layout.prop(settings, "stop_when_settled")
         if not running():
             animation.panel(layout, context)

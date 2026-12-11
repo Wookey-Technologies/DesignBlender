@@ -34,7 +34,8 @@ def _size(garment, name):
 
 
 def _anchors(piece):
-    return [*piece.graphics, *piece.buttons, *piece.buttonholes, *piece.pins, *piece.hardware]
+    return [*piece.graphics, *piece.buttons, *piece.buttonholes, *piece.pins, *piece.hardware,
+            *piece.tack_points]
 
 
 def _paths(garment):
@@ -230,7 +231,7 @@ def _view(garment, name):
             lines=[replace(line, edges=[copy.copy(e) for e in line.edges]) for line in piece.lines],
             graphics=[copy.copy(a) for a in piece.graphics], buttons=[copy.copy(a) for a in piece.buttons],
             buttonholes=[copy.copy(a) for a in piece.buttonholes], pins=[copy.copy(a) for a in piece.pins],
-            hardware=[copy.copy(a) for a in piece.hardware],
+            hardware=[copy.copy(a) for a in piece.hardware], tack_points=[copy.copy(a) for a in piece.tack_points],
             notches=[copy.copy(n) for n in piece.notches]))
     for attr in ('seams', 'attachments', 'stitches', 'elastics', 'trims'):
         setattr(result, attr, [copy.copy(item) for item in getattr(garment, attr)])
@@ -417,7 +418,7 @@ def _record(garment, before, edited):
     base = garment.size_base
     after = capture(edited)
     if any(set(getattr(before, a)) != set(getattr(after, a)) for a in ('points', 'handles', 'positions', 'notches', 'spans')):
-        raise DocumentError('This move would remove a part in one size. Move its buttons or pins farther inside the cloth first')
+        raise DocumentError('This move would remove a part in one size. Move its buttons, pins or tacks farther inside the cloth first')
     if garment.current_size == garment.base_size:
         for attr in ('points', 'handles', 'positions', 'notches', 'spans'):
             old, new, dest = getattr(before, attr), getattr(after, attr), getattr(base, attr)
@@ -464,6 +465,10 @@ def _mapped_arguments(function, args, kwargs, source, target):
     for key in ('center', 'position', 'start', 'end'):
         if key in values and np.asarray(values[key]).shape == (2,):
             values[key] = _vec(local([values[key]])[0])
+    if values.get('other_piece_id') is not None:  # a tack's second end can be on another piece
+        a, b = source.piece(values['other_piece_id']), target.piece(values['other_piece_id'])
+        ids = list(a.points)
+        values['other_position'] = _vec(local([values['other_position']])[0])
     return bound.args[1:], bound.kwargs
 
 

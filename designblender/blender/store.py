@@ -44,7 +44,7 @@ def save(root, garment, undo_message=None):
     from . import fabric_look, surface_parts
 
     text = document.dumps(garment)
-    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin|trim|hardware)-\d', root[PROPERTY]):
+    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin|trim|hardware|tack)-\d', root[PROPERTY]):
         from ..core import buttons
         before = document.loads(root[PROPERTY])
         for label, collection in (('buttons and buttonholes', buttons.items), ('pins', lambda p: p.pins), ('hardware', lambda p: p.hardware)):
@@ -53,6 +53,10 @@ def save(root, garment, undo_message=None):
             if removed:
                 bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
                     message=f'Removed {label}: ' + ', '.join(removed))
+        kept = {tack.id for tack in garment.tacks}
+        lost = [tack.id for tack in before.tacks if tack.id not in kept]
+        if lost:
+            bpy.ops.designblender._fabric_report('EXEC_DEFAULT', message='Removed tacks: ' + ', '.join(lost))
         from ..core import trims
         for trim in garment.trims:
             problem = trims.geometry_problem(garment, trim)

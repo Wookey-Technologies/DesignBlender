@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 17  # must equal dbs_version() in native/capi.cpp
+_VERSION = 20  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -46,6 +46,8 @@ def _load():
             ("add_hold", ct.c_int, [session, array, array, array, array, count]),
             ("set_pins", ct.c_int, [session, array, array, array, count]),
             ("add_button", ct.c_int, [session, array, array, array, array, count, count, real]),
+            ("add_tack", ct.c_int, [session, array, array, array, array, count, count, real, ct.c_int, ct.c_int]),
+            ("set_wind", ct.c_int, [session, array, count]),
             ("start", ct.c_int, [session, real, real, real]),
             ("start_animation", ct.c_int, [session, real, real, real]),
             ("animation_pose", ct.c_int, [session, array, count, array]),
@@ -219,6 +221,8 @@ class _Simulation:
                 stiffness = _array(np.r_[a.stiffness, b.stiffness], np.float64, len(ids))
                 self._call("add_button", triangles.ctypes.data, weights.ctypes.data, ids.ctypes.data,
                            stiffness.ctypes.data, len(a.vertices), len(b.vertices), button.gap)
+            for tack in data.tacks:
+                self._add_tack(tack, bodies)
             self._call("start_animation" if animation else "start", float(gravity),
                        -np.inf if floor is None else floor, radius)
             if data.pins:
@@ -243,6 +247,29 @@ class _Simulation:
         if not getattr(self._library, "dbs_" + name)(self._session, *arguments):
             message = self._library.dbs_message(self._session).decode("utf-8", "replace")
             raise SolverError(message or "The solver failed without a reason.")
+
+    def _add_tack(self, tack, bodies):
+        a, b = tack.a, tack.b
+        if b is None:
+            if not bodies:
+                return
+            from .tacks import on_body
+            triangle, place = on_body(tack.target, bodies)
+            vertices, coefficients = a.vertices, a.stiffness
+        else:
+            triangle, place = b.triangle, b.weights
+            vertices, coefficients = np.r_[a.vertices, b.vertices], np.r_[a.stiffness, b.stiffness]
+        triangles = _array(np.r_[a.triangle, triangle], np.uint32, 6)
+        weights = _array(np.r_[a.weights, place], np.float64, 6)
+        ids = _array(vertices, np.uint32, len(vertices))
+        stiffness = _array(coefficients, np.float64, len(ids))
+        self._call("add_tack", triangles.ctypes.data, weights.ctypes.data, ids.ctypes.data, stiffness.ctypes.data,
+                   len(a.vertices), len(ids) - len(a.vertices), float(tack.length), int(b is None), tack.side)
+
+    def set_wind(self, winds):
+        values = _array([[*velocity, gusts, seed] for velocity, gusts, seed in winds] or np.empty((0, 5)),
+                        np.float64, len(winds), 5)
+        self._call("set_wind", values.ctypes.data, len(values))
 
     def step(self, seconds):
         self._call("step", seconds)

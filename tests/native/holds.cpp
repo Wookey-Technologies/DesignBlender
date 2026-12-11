@@ -48,6 +48,36 @@ static void rotatedTargets(dbs_session& s)
     }
 }
 
+static void slackTack(dbs_session& s)
+{
+    auto& scene = s.scene;
+    auto particle = [&](uint32_t vertex) { return scene.particle(s.clothMesh, vertex); };
+    auto position = [&](uint32_t vertex) { return scene.positions.get(particle(vertex)); };
+    DesignBlender::Tack tack{};
+    tack.a = {3,3,3};
+    tack.b = {6,6,6};
+    tack.wa = tack.wb = {1,0,0};
+    tack.reach = 0;
+    for (auto vertex : {0,3,5,6,7})
+        tack.left.push_back({uint32_t(vertex), 40, {}});
+    s.points.tacks.push_back(tack);
+    s.points.base.push_back({6, 20, position(6)});
+    s.points.pins.push_back({7, 30, position(7)});
+    const uint32_t hand[] = {5};
+    const auto target = position(5);
+    const double xyz[] = {target.x, target.y, target.z};
+    check(dbs_grab(&s, hand, xyz, 1), s);
+    s.points.apply(scene, s.clothMesh, s.held, 0);
+    require(scene.pinStrength[particle(3)] > 0, "tight tack did not pull");
+    s.points.tacks[0].reach = INFINITY;
+    scene.updateSoftPins();
+    near(scene.pinStrength[particle(3)], 0);
+    near(scene.pinStrength[particle(6)] * scene.adjustableAnchorStiffness, 20);
+    near(scene.pinStrength[particle(7)] * scene.adjustableAnchorStiffness, 30);
+    near(scene.pinStrength[particle(5)] * scene.adjustableAnchorStiffness, 1000);
+    near(scene.pinStrength[particle(0)], 1);
+}
+
 int main()
 {
     try
@@ -218,6 +248,7 @@ int main()
         near(s.scene.pinTargets.get(v).z, xyz[17]);
         near(s.scene.pinStrength[frozen], 1);
         rotatedTargets(s);
+        slackTack(s);
         std::cout << "area springs, welded forces, sliding, anchoring, frozen cloth and hand priority passed\n";
     }
     catch (const std::exception& error)

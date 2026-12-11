@@ -9,7 +9,7 @@ import numpy as np
 from .. import solver
 from ..core import colorways, steam
 from ..core.meshing import SeamChain
-from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, store
+from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, store, tack_body
 
 
 def obstacle(root):
@@ -51,8 +51,10 @@ def prepare(run, root, bodies, settings):
     run.mesh_data, run.positions, left_out = shape_object.starting_shape(root, run.garment)
     if not run.mesh_data.pieces:
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
+    context = bpy.context
+    run.tack_places, run.tacks_moved, lost = tack_body.resolve(context, root, run.garment, context.scene.designblender.body)
     run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
-        hardware_footprints=hardware_mesh.footprints(root, run.garment))
+        hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places)
     run.input_warning_count = len(warnings)
     run.hold_key = None
     run.simulated_body = bodies[0] if bodies else None
@@ -66,6 +68,7 @@ def prepare(run, root, bodies, settings):
             raise solver.SolverError('Choose a body, turn on the floor, or turn off gravity')
         if any(p.body for p in run.data.pins):
             warnings.append('No body is selected. Body pins will stay in place for this drape.')
+    warnings.extend(lost)
     if left_out:
         warnings.append('Left out because they are not placed: ' + ', '.join(p.name for p in left_out))
     run.warnings = warnings
@@ -80,11 +83,14 @@ def prepare(run, root, bodies, settings):
 def resize(run):
     root = bpy.data.objects[run.root]
     shape_object.apply_size(root)
+    tack_body.keep(root, run.tack_places, run.tacks_moved)
+    if run.tacks_moved:
+        run.garment = store.load(root)
     if run.size != 1:
         run.garment = store.load(root)
         run.mesh_data, run.positions, _ = shape_object.starting_shape(root, run.garment)
         run.data, prepared = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
-            hardware_footprints=hardware_mesh.footprints(root, run.garment))
+            hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places)
         run.warnings[:run.input_warning_count] = prepared
     if run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.key(run.garment, run.mesh_data, run.simulated_body)
