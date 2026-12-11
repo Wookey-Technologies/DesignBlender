@@ -25,6 +25,8 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
     for (uint32_t v = 0; v + 1 < t.seamNeighbors.offsets.size(); ++v)
         for (auto j = t.seamNeighbors.offsets[v]; j < t.seamNeighbors.offsets[v + 1]; ++j)
             join(v, t.seamNeighbors.ids[j]);
+    for (const auto& pair : scene.coupledPinGroups)
+        join(pair.first, pair.second);
     for (uint32_t v = 0; v < n; ++v)
         parent[v] = root(v);
 
@@ -47,11 +49,14 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
         mass[group] += scene.masses[v];
         force[group] += (guess.get(v) - p) * inertia;
         double stiffness = inertia;
-        if (scene.pinStrength[v] > 0 && scene.pinFrames[v] == cf::PinFrame::Adjustable)
+        const double internal = scene.coupledPinStrength.empty() ? 0 : scene.coupledPinStrength[v];
+        const double strength = std::max(0., scene.pinStrength[v] - internal);
+        if (strength > 0 && scene.pinFrames[v] == cf::PinFrame::Adjustable)
         {
             held[group] = 1;
-            const auto error = scene.pinTargets.get(v) - p;
-            const double hold = scene.adjustableAnchorStiffness * scene.pinStrength[v];
+            const auto target = internal > 0 ? scene.uncoupledPinTargets[v] : scene.pinTargets.get(v);
+            const auto error = target - p;
+            const double hold = scene.adjustableAnchorStiffness * strength;
             force[group] += error * hold;
             stiffness += hold;
             pulled[group] |= cf::length(error) > .01;

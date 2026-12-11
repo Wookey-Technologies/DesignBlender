@@ -102,7 +102,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         mesh, positions, left_out = shape_object.starting_shape(root, garment)
         if not mesh.pieces:
             raise solver.SolverError("Place at least one piece in 3D first")
-        data, warnings = solver.cloth_input(garment, mesh, positions)
+        data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))
         self.hold_key = None
         self.data = data
         self.frozen = bool(data.locked.any())
@@ -112,8 +112,10 @@ class DESIGNBLENDER_OT_simulate(Operator):
                          for a in garment.attachments)
             if marked:
                 warnings.append("No body is selected. The garment will simulate without holding its marked bands.")
-            elif settings.gravity and not settings.floor:
+            elif settings.gravity and not settings.floor and not data.pins:
                 raise solver.SolverError("Choose a body, turn on the floor, or turn off gravity")
+            if any(p.body for p in data.pins):
+                warnings.append('No body is selected. Body pins will stay in place for this drape.')
         elif data.holds:
             self.hold_key = hold_record.key(garment, mesh, bodies[0])
             hold_record.read(shape_object.find(root), self.hold_key, data)
@@ -127,13 +129,15 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if self.size != 1:
             garment = store.load(root)
             mesh, positions, _ = shape_object.starting_shape(root, garment)
-            self.data = data = solver.cloth_input(garment, mesh, positions)[0]
+            self.data = data = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))[0]
             if bodies and data.holds:
                 self.hold_key = hold_record.key(garment, mesh, bodies[0])
                 hold_record.read(shape_object.find(root), self.hold_key, data)
 
         # Names, not objects: undo and file loading replace every object.
         self.root, self.saved = root.name, root[store.PROPERTY]
+        self.garment = garment
+        self.pins_changed = False
         self.scene = context.scene.name
         self.body = target and (target.name, target.matrix_world.copy())
         self.simulated_body = bodies[0] if bodies else None
@@ -222,6 +226,10 @@ class DESIGNBLENDER_OT_simulate(Operator):
                     bpy.ops.object.mode_set(mode="OBJECT")
             positions = shape_object.read(obj).positions
             unchanged = root[store.PROPERTY] == self.saved
+            if unchanged and self.pins_changed:
+                store.save(root, self.garment)
+                if self.simulated_body is not None and self.data.holds:
+                    self.hold_key = hold_record.key(self.garment, self.drag.mesh, self.simulated_body)
             if not unchanged:
                 self.hold_key = None
             if factor != 1:
@@ -257,6 +265,9 @@ class DESIGNBLENDER_OT_grab_cloth(Operator):
 
     def invoke(self, context, event):
         if not _operator._changed(context):
+            result = bpy.ops.designblender.move_pin('INVOKE_DEFAULT')
+            if 'CANCELLED' not in result:
+                return {'FINISHED'}
             if _operator.drag.press(context, event, bpy.data.objects[_operator.shape]):
                 self.runner, self.drag = _runner, _operator.drag
                 context.window_manager.modal_handler_add(self)
@@ -267,6 +278,11 @@ class DESIGNBLENDER_OT_grab_cloth(Operator):
         if self.runner is not _runner or not self.drag.held:
             self.drag.release()
             return {"CANCELLED"}
+        if event.type == 'P' and event.value == 'PRESS':
+            from . import pin_tools
+            pin_tools.add_drag(context, self.drag)
+            self.drag.release()
+            return {'FINISHED'}
         if ((event.type == "ESC" and event.value == "PRESS")
                 or (event.type == "LEFTMOUSE" and event.value == "RELEASE")):
             self.drag.release()

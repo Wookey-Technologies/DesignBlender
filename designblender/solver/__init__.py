@@ -55,6 +55,8 @@ class ClothInput:
     folds: dict = field(default_factory=dict)  # (vertex, vertex) -> signed angle
     seam_angles: list = field(default_factory=list)  # signed angle for each seam; empty means flat
     holds: list = field(default_factory=list)  # BodyHold springs, independent of hand dragging
+    pins: list = field(default_factory=list)  # PinHold patches
+    buttons: list = field(default_factory=list)  # ButtonHold pairs
 
 
 class Simulation(Protocol):
@@ -78,6 +80,9 @@ class Simulation(Protocol):
         """
 
     def release(self) -> None: ...
+    def set_pins(self, pins) -> None:
+        """Replace the persistent patch holds while the cloth keeps running."""
+        ...
     def close(self) -> None: ...
 
 
@@ -108,13 +113,14 @@ def backend():
     raise SolverError("No cloth solver is available. " + " ".join(reasons))
 
 
-def cloth_input(garment, mesh, positions):
+def cloth_input(garment, mesh, positions, pin_matrix=None):
     """Combine a meshed garment and its starting shape.
 
     Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
     """
     from .holds import body_holds
     from .openings import separate
+    from .point_holds import pin_holds, button_holds
     from ..core.sewing import sewn_runs
 
     pieces = [garment.piece(p) for p in mesh.pieces]
@@ -163,8 +169,10 @@ def cloth_input(garment, mesh, positions):
     chains = sewn_runs(garment, mesh)
     sewn = [(c.a, c.b) for c in chains]
     fixed = frozen[mesh.vertex_piece]
+    held, messages = pin_holds(garment, mesh, np.asarray(positions), pin_matrix)
+    warnings.extend(messages)
     return ClothInput(
         separate(positions, mesh.triangles, sewn, fixed), rest, mesh.triangles, metric, fixed,
         sewn, fabrics, triangle_fabric, folds,
         [angle(seams[c.seam].fold) for c in chains],
-        body_holds(garment, mesh, np.asarray(positions))), warnings
+        body_holds(garment, mesh, np.asarray(positions)), held, button_holds(garment, mesh)), warnings

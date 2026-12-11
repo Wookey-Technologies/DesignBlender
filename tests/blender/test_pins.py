@@ -88,23 +88,24 @@ class PinsBlenderTest(unittest.TestCase):
             shape_object.apply_size(root)
         self.assertEqual(root[store.PROPERTY], before)
 
-    def test_fit_scales_targets_around_cloth_center_in_garment_frame(self):
+    def test_fit_keeps_targets_in_scene_under_rotated_empty(self):
         root = self.root()
         root.location = (2, -3, 1)
         root.rotation_euler = (.4, .5, .6)
         bpy.context.view_layer.update()
         obj = shape_object.sync(root, store.load(root))
         shape = shape_object.read(obj)
-        inverse = np.linalg.inv(np.array(root.matrix_world))
-        own = shape.positions @ inverse[:3, :3].T + inverse[:3, 3]
-        center = (own.min(0) + own.max(0)) / 2
+        targets = self.world_targets()
         _, after, _ = fit.keep(root, 1.2)
         for before, pin in zip(self.expected.pieces[0].pins, after.pieces[0].pins):
             if before.target is None:
                 self.assertIsNone(pin.target)
             else:
-                np.testing.assert_allclose(pin.target, center + (before.target - center) * 1.2)
+                np.testing.assert_allclose(pin.target, before.target)
             self.assertEqual(pin.radius, .01)
+        for pin_id, target in self.world_targets().items():
+            np.testing.assert_allclose(target, targets[pin_id], atol=1e-6)
+        np.testing.assert_allclose(shape_object.read(obj).positions, shape.positions, atol=1e-6)
 
     def test_save_load_and_blend_reopen(self):
         self.assertEqual(store.load(self.root()), self.expected)
