@@ -429,9 +429,9 @@ def check_surface_crossings(positions, triangles, other_positions, other_triangl
 # --- Seam checks --------------------------------------------------------------
 
 
-def check_open_seams(positions, chains, max_gap=MAX_SEAM_GAP):
+def check_open_seams(positions, chains, max_gap=MAX_SEAM_GAP, *, triangles=(), layers=()):
     """Find open sewing groups, using the same limit as simulation and export."""
-    measure = SeamGaps(chains)
+    measure = SeamGaps(chains, triangles, layers)
     gaps = measure.measure(positions, max_gap)
     seams = measure.open_seams(gaps)
     widest = gaps.widest if seams else 0.0
@@ -507,10 +507,11 @@ def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
     """Run the garment checks, adding a body crossing row when needed."""
     from .sewing import sewn_runs
     chains = sewn_runs(garment, mesh)
-    moving = None
+    moving, layers = None, ()
     if hasattr(mesh, 'vertex_piece'):
         active = np.array([garment.piece(pid).state != 'frozen' for pid in mesh.pieces])
         moving = active[mesh.vertex_piece[mesh.triangles[:, 0]]]
+        layers = np.array([garment.piece(pid).layer for pid in mesh.pieces])[mesh.vertex_piece]
     pen = (check_body_penetration(body_vertices, body_triangles, positions)
            if body_vertices is not None and body_triangles is not None
            else Finding("body_penetration", "Inside body", "No body chosen", 0, np.empty(0, int),
@@ -520,7 +521,7 @@ def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
     return [
         pen,
         check_cloth_crossings(positions, mesh.triangles, chains, moving=moving),
-        check_open_seams(positions, chains),
+        check_open_seams(positions, chains, triangles=mesh.triangles, layers=layers),
         check_seam_lengths(garment, chains),
         check_flipped_seams(positions, mesh.triangles, chains),
     ] + ([crossing] if crossing is not None and crossing.count else [])

@@ -10,7 +10,7 @@ from mathutils import Matrix
 import designblender
 from designblender import solver
 from designblender.blender import (
-    button_mesh, drape_run, finish_armature, finished_mesh, shape_object, shape_tools, state, stitch_mesh, store, surface_parts,
+    button_mesh, drape_run, finish_armature, finished_mesh, seam_view, shape_object, shape_tools, state, stitch_mesh, store, surface_parts,
 )
 from designblender.blender.delaunay import cdt
 from designblender.core import buttons, checks, document as d, editing, lines, meshing, sewing, stitches, surface_seams
@@ -24,6 +24,41 @@ class PocketToolsTest(unittest.TestCase):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()
         self.addCleanup(designblender.unregister)
+
+    def test_pocket_checks_and_feedback_count_sideways_slip_like_the_solver(self):
+        for side in (1, -1):
+            with self.subTest(side=side):
+                g, mesh, positions = coupon(side=side, frozen=True)
+                own = mesh.vertex_piece == 1
+                positions[own, 0] += .00204
+                positions[own, 2] = 1 + side*.0005
+                root = store.create(bpy.context, g)
+                bpy.context.scene.designblender.garment = root
+                obj = shape_object.show(root, mesh, positions)
+                data, _ = solver.cloth_input(g, mesh, positions)
+                sim = solver.backend().start(data, gravity=0)
+                try:
+                    self.assertFalse(sim.sewn())
+                finally:
+                    sim.close()
+                finding = next(f for f in checks.run_all(g, mesh, positions) if f.kind == 'open_seam')
+                self.assertEqual(finding.count, 3)
+                self.assertAlmostEqual(finding.detail['max_gap'], np.hypot(.00204, mesh.chains[0].gap-.0005))
+                display = seam_view.Display(root, obj, g, mesh, positions)
+                self.assertEqual(display.gaps.open.sum(), 3)
+                self.assertGreater(len(display.lines), 0)
+                positions[own, 0] -= .00204
+                positions[own, 2] = 1 + side*mesh.chains[0].gap
+                display.update(obj, positions, 1, 0, False)
+                self.assertFalse(display.gaps.open.any())
+                finding = next(f for f in checks.run_all(g, mesh, positions) if f.kind == 'open_seam')
+                self.assertEqual(finding.count, 0)
+                data, _ = solver.cloth_input(g, mesh, positions)
+                sim = solver.backend().start(data, gravity=0)
+                try:
+                    self.assertTrue(sim.sewn())
+                finally:
+                    sim.close()
 
     def test_place_unplaced_pocket_on_existing_shape_with_transformed_root(self):
         g, mesh, positions = coupon()

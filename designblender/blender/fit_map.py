@@ -18,7 +18,7 @@ from mathutils.bvhtree import BVHTree
 
 from ..core import fit_map as measure
 from ..core.fabric_metric import rest_metric
-from . import animation_cache, body, cloth_drag, shape_object, state, store
+from . import animation_cache, body, cloth_drag, hidden_pieces, shape_object, state, store
 
 _display = None
 _others = {}
@@ -385,11 +385,12 @@ class DESIGNBLENDER_OT_fit_map_pointer(Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        # The last event isn't ours either: it may be a click or Ctrl Z.
         if _pointer is not self:
-            return {'FINISHED'}
+            return {'FINISHED', 'PASS_THROUGH'}
         if _display is None or context.scene.designblender_fit_map.mode == 'OFF':
             self.cancel(context)
-            return {'FINISHED'}
+            return {'FINISHED', 'PASS_THROUGH'}
         if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
             self.mouse = event.mouse_x, event.mouse_y
             state.redraw(context)
@@ -491,7 +492,8 @@ def _draw(context, display):
                                 settings.mode in {'DISTANCE', 'STEAM'})
         display.batch = batch_for_shader(program, 'TRIS', {
             'pos': np.asarray(display.positions[display.measure.vertices], np.float32),
-            'color': colors}, indices=display.measure.corners)
+            'color': colors}, indices=display.measure.corners[hidden_pieces.shown_vertices(
+                bpy.data.objects[display.root], display.mesh)[display.data.triangles[:, 0]]])
     depth, mask, blend = gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get()
     try:
         gpu.state.depth_test_set('LESS_EQUAL')

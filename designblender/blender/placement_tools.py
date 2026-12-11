@@ -116,11 +116,21 @@ def _placement_toward(guide, target_dir):
 
 
 def mirror_plane(body_obj):
-    """Return (origin, unit_normal) of the body's X = 0 mirror plane in world space."""
+    """Return the evaluated body's middle across local X, in world space."""
     if body_obj is None:
         return np.zeros(3), np.array([1.0, 0.0, 0.0])
     mat = np.array(body_obj.matrix_world, dtype=float)
     origin = mat[:3, 3]
+    evaluated = body_obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    try:
+        if mesh is not None and len(mesh.vertices):
+            points = np.empty(len(mesh.vertices)*3, np.float32)
+            mesh.vertices.foreach_get('co', points)
+            x = points.reshape(-1, 3)[:, 0]
+            origin = origin + mat[:3, 0] * ((float(x.min()) + float(x.max())) / 2)
+    finally:
+        evaluated.to_mesh_clear()
     normal = np.array(body_obj.matrix_world.inverted_safe().transposed(), dtype=float)[:3, 0]
     norm = float(np.linalg.norm(normal))
     normal = normal / norm if norm > 1e-9 else np.array([1.0, 0.0, 0.0])

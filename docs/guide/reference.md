@@ -47,6 +47,52 @@ Smaller **Particle Distance (mm)** adds more cloth points. It captures smaller
 curves and folds but takes longer to simulate. The piece can override the
 garment's spacing in **Piece**. The arrow beside it is **Use Garment Default**.
 
+## Select on Cloth
+
+Choose **Select on Cloth** in the 3D toolbar, or in **N > Selection**. Hovering
+highlights the piece, edge, internal line or seam a click will select. This is
+the same selection as the Pattern Editor's, in both directions. Placed pieces
+work before their first drape, and recorded frames can be selected too.
+
+**Shift-click** adds or removes an item. Where sewing covers an edge, a normal
+click takes the seam first. Hold **Ctrl** to preview the next item underneath;
+keep Ctrl-clicking in the same place to cycle through the edges, piece, pocket,
+other garments and far side. The label names the next choice. A normal click
+returns to the visible surface. Clicking another garment makes it the garment
+being edited. The **Selection** sidebar offers the same fabric, layer, sewing,
+elastic and finishing controls as the Pattern Editor for the chosen items.
+
+Select pieces and press **H** to hide them or **Shift H** to isolate them in
+their garment. **Alt H**, or **Show All** in the Selection sidebar, restores
+every garment's pieces. An amber label lists hidden pieces even with overlays
+off. Hiding only affects the working view: all pieces still simulate,
+finish and export. Hidden choices survive undo, a new drape and saving the
+Blender file. The finished mesh always shows every piece.
+
+## Draw on Cloth
+
+Choose **Draw on Cloth** in the 3D toolbar or **Selection** sidebar. Click the
+points of an open style line on the visible garment, then press **Enter**.
+The blue preview follows the cloth between clicks, including folds. **Backspace**
+removes the last point; **Esc** or right-click cancels. Turning the view or
+changing the cloth while drawing cancels the unfinished line.
+
+The result is selected internal lines in the flat pattern, split at sewn seams
+into continuous parts on each piece. Their positions are recovered from
+the cloth's flat coordinates, within 0.5 mm. Ends at an outline or internal
+sewing line attach to it. A line drawn from outside one outline to outside
+another is ready for **Cut** in the Selection sidebar or Pattern Editor.
+Other sizes and linked pattern pieces follow the existing internal-line rules.
+The complete stroke undoes in one step and keeps the drape.
+After resizing a pattern, drawing on its retained drape follows the edited
+pattern. A matching stroke across linked mirror pieces creates each line once.
+
+Draw across the visible layer. Hide or isolate pieces first to reach covered
+cloth. A line cannot jump across an open seam, a body covering the cloth or
+the hidden side of a fold. Crossings with existing internal lines are refused;
+cancel and draw each part separately, ending on the existing line. A pattern
+edit makes a recorded animation older, as with drawing in the Pattern Editor.
+
 ## Pattern from a surface
 
 Select mesh faces in **Edit Mode**, then click **3D View > N > DesignBlender >
@@ -183,6 +229,27 @@ Placed pieces retain their drape as pleats are added. The extra cloth starts
 folded with small gaps between its layers. Contacts with other cloth can block
 the edit. Undo restores the pattern and its prior 3D shape together.
 
+## Everyday drafting
+
+**Right-click > Drafting** has these everyday edits. Round Corner, Extend Line
+and Trim Line also have toolbar tools. **Esc** cancels a preview or dialog;
+Blender's **Undo** restores a completed edit. Shape edits repeat in every named
+size and on symmetric halves and shape-linked partners.
+
+| Tool | Use | Result |
+|---|---|---|
+| **Round Corner** | Drag from a corner or type a radius. Select several corner points with Edit Shape first to round them together. | Straight and curved edges meet the new arc smoothly. The radius stops at what fits in the smallest size, with a message. A button, pin or other detail in the cloth being removed can require a smaller radius. |
+| **Divide Edge** | Select edges with Edit Shape, then choose the number of **Equal Parts**. | Divides by length along the curve. Sewing, notches and allowance follow the new edges. |
+| **Extend Line** | Click near the end of an open internal line. | Continues straight from its end to the nearest outline or internal line and joins it there. A curved end keeps its curve and gets a straight continuation. |
+| **Trim Line** | Click near the end to shorten. Another line must already end on this line. | Removes the end back to that junction. Sewing and details on the remaining run stay; move a detail first if trimming would remove it entirely. |
+| **Flip Horizontally / Vertically** | Select pieces, stop simulation and choose a direction. | Flips each piece about its center on the table, or its symmetry axis. Grain and print direction turn with it; image lettering stays readable. Linked partners flip too. A sewn selection mirrors together across the body's middle in 3D; select its sewn neighbors if requested. Existing drapes and pin targets follow the flip. Both directions keep the cloth upright in 3D; Vertical turns its view on the table. |
+| **Align Left / Center / Right / Bottom / Middle / Top** | Select two or more pieces. | Lines up their bounds or centers inside the selection's overall bounds. |
+| **Distribute Horizontally / Vertically** | Select three or more pieces. | Makes the gaps equal and keeps the outer two pieces in place. |
+
+Align and Distribute only arrange the pattern table. They leave the cloth's
+shape, placement and drape in 3D unchanged. Negative gaps mean the pieces
+overlap; spread the outer pieces farther apart before distributing to add room.
+
 ## Sewing
 
 A seam joins two paths in cloth. Sewing brings them together during simulation;
@@ -194,6 +261,30 @@ internal joins leave room for cloth thickness. Use Topstitching to add a visible
 | **Sew Part** | Click the start and end of the first path, then the start and end of the other. It can follow outlines or internal lines. | Type a path length. The second side can snap to the first side's length. **Ctrl** disables snapping. **Backspace** steps back; **Esc** cancels. |
 | **Select Seam** | Click a seam's colored path. Drag an end handle to slide its end along the cloth boundary. | **Shift-click** extends selection. **F** reverses the second side. **X/Delete** removes the seam. **Esc** cancels a handle drag. |
 | **Seam** | Shows **First side**, **Second side** and **Difference** for one seam. | **Reverse Seam** changes which ends meet. **Turn Off** excludes selected seams from sewing; **Turn On** enables them again. **Delete** removes them. |
+
+**Mirror Sewing** in the Pattern Editor header is on by default. Sew one side
+of linked mirror pairs or symmetric pieces and its image is sewn too, including
+partial paths, gathers and sewing onto internal lines. Both paths highlight
+while you choose them. Press **M** during Sew Edges or Sew Part to switch it.
+Turn it off to sew or edit just the selected side.
+
+Reverse, sliding an end, on/off, delete, **Fold Angle**, **Fold Direction** and
+zippers also follow an existing image. Topstitching and body attachments follow
+the same mirror links. **Mirror Copy** adds a copied piece's sewing to symmetric
+neighbors; it names any neighbor that still needs sewing. Center seams are
+created once. Cloth without an image, or already sewn differently on the other
+side, stays independent. Editing a lone seam leaves it alone; turning the
+switch on does not add missing seams to an existing garment.
+
+Mixed outline and internal-line topstitching creates separate rows, so either
+mirror image can be selected and edited. A row on a symmetric panel's center
+line has an offset image on the other side. With zero offset and several rows,
+the center row and further rows become separately editable on both pieces.
+Sliding leaves the other seam side unchanged in every size; Mirror Copy uses
+each size's own sewing spans.
+
+Set a seam's **Fold Angle** from 0° (flat) to 180° (pressed flat). **Mountain**
+creases toward the front of the cloth; **Valley** creases away from it.
 
 Different flat lengths make the longer side gather, or the shorter side stretch.
 A gather is extra cloth drawn into a shorter seam. Check the length difference
