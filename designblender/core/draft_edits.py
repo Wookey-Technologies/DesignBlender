@@ -647,11 +647,12 @@ def flip_plan(garment, piece_ids):
         for other in inside[1:]:
             joined = groups[inside[0].id] | groups[other.id]
             groups.update((i, joined) for i in joined)
-        crossing += [(p.name, o.name) for p in inside if p.symmetry is None for o in outside]
+        crossing += [(p, o) for p in inside for o in outside]
     together = {i for i, group in groups.items() if len(group) > 1}
     for pair in garment.pairs:
         if pair.shape and {pair.a, pair.b} & together:
             together |= {pair.a, pair.b}
+    crossing = [(p.name, o.name) for p, o in crossing if p.symmetry is None or p.id in together]
     return FlipPlan([p.id for p in pieces], together, list(dict.fromkeys(crossing)))
 
 

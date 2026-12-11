@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 
 from designblender.blender import pattern_editor, shape_object, state, store
-from designblender.core import curves, document, editing, lines, picking, sizes
+from designblender.core import curves, document, editing, lines, picking, sewing, sizes, symmetry
 from test_shape_tools import end_drag, saved, start_drag, undo_redo
 
 
@@ -194,3 +194,37 @@ def test_drafting_flip_align_distribute_menus_undo_and_3d_unchanged_for_layout(u
         ui.screenshot('drafting_layout_' + str(index))
         if saved() != before:
             yield from undo_redo(ui, before)
+
+
+def test_drafting_flip_requires_all_sewn_sides_of_a_moving_symmetric_front(ui):
+    for current in ('M', 'S', 'L'):
+        create(ui, current, count=3)
+        root = state.root(bpy.context)
+        g = store.load(root)
+        front, left, right = g.pieces
+        symmetry.make_symmetric(g, front.id)
+        front, left, right = g.pieces
+        for a, b in ((front.outline[3], left.outline[1]), (front.outline[1], right.outline[3])):
+            sewing.add_seam(g, [document.Span(a.id)], [document.Span(b.id)])
+        for i, p in enumerate(g.pieces):
+            p.placement = document.Placement(location=(i*.7, 0, 0))
+        store.save(root, g, undo_message='Sewn front')
+        obj = shape_object.sync(root, g)
+        positions = shape_object.read(obj).positions.copy()
+        state.garment(bpy.context)
+        ui.tool('edit_piece')
+        yield
+        yield from ui.click((0, 0))
+        yield from ui.click((.65, .1), shift=True)
+        assert state.selection == {front.id, left.id}
+        before = saved()
+        yield from menu(ui, 4)
+        assert saved() == before
+        np.testing.assert_array_equal(shape_object.read(obj).positions, positions)
+        ui.screenshot('drafting_partial_sewn_flip_' + current)
+        yield from ui.click((1.3, .2), shift=True)
+        assert state.selection == {front.id, left.id, right.id}
+        yield from menu(ui, 4)
+        check(ui)
+        assert saved() != before
+        yield from undo_redo(ui, before)

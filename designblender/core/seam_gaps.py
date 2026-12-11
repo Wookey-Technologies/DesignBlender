@@ -19,16 +19,68 @@ class Gaps:
     widest: float
 
 
+@dataclass
+class _SurfaceRun:
+    indices: np.ndarray
+    faces: np.ndarray
+    side: float
+    default_side: float
+
+    def normal(self, positions, delta):
+        p = positions[self.faces]
+        normals = np.cross(p[:, :, 1]-p[:, :, 0], p[:, :, 2]-p[:, :, 0])
+        normals /= np.maximum(np.linalg.norm(normals, axis=2, keepdims=True), 1e-30)
+        normal = normals.sum(axis=1)
+        length = np.linalg.norm(normal, axis=1)
+        normal[length < 1e-8] = normals[length < 1e-8, 0]
+        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-30)
+        if not self.side:
+            side = np.sum(delta*normal)
+            self.side = np.sign(side) if abs(side) > 1e-8 else self.default_side
+        return normal*self.side
+
+
+def _surface_frames(chains, triangles, layers):
+    faces, shared = {}, {}
+    if any(c.gap for c in chains):
+        for tri in triangles:
+            for a, b in zip(tri, np.roll(tri, -1)):
+                faces.setdefault(tuple(sorted((a, b))), []).append(tri)
+    for chain in chains:
+        if not chain.gap or not faces:
+            yield None
+            continue
+        incident = [[faces.get(tuple(sorted((a, b))), []) for a, b in zip(side, side[1:])]
+                    for side in (chain.a, chain.b)]
+        interior = [any(len(f) == 2 for f in row) for row in incident]
+        base = 1 if interior[1] else 0
+        side = float(np.sign(layers[chain.a[0]]-layers[chain.b[0]])) if len(layers) else 0
+        if all(interior) and side:
+            base = int(side > 0)
+        for a, b, row in zip((chain.a, chain.b)[base], (chain.a, chain.b)[base][1:], incident[base]):
+            if row:
+                frame = [row[0], row[-1]]
+                shared.setdefault(int(a), frame)
+                shared.setdefault(int(b), frame)
+        vertices = (chain.a, chain.b)[base]
+        if not all(int(v) in shared for v in vertices):
+            yield None
+            continue
+        yield np.array([shared[int(v)] for v in vertices]), side, 1 if base else -1
+
+
 class SeamGaps:
     """Compile sewn runs once; measure only their vertices on each update.
 
     All vertices in a sewing group must meet. In a three-layer join, checking
     only adjacent layers could hide a gap between the two outside layers.
     Attribute such gaps to each seam joining that group.
+    Surface joins use the supporting triangles and vertex layers to measure
+    sideways slip as well as clearance, keeping their starting side.
     """
 
-    def __init__(self, chains):
-        chains = list(chains)
+    def __init__(self, chains, triangles=(), layers=()):
+        chains = [c for c in chains if len(c.a)]
         self.seams = list(dict.fromkeys(c.seam for c in chains if len(c.a)))
         indices = {sid: i for i, sid in enumerate(self.seams)}
         parent, links, direct, surface = {}, [], {}, []
@@ -40,11 +92,11 @@ class SeamGaps:
                 v = parent[v]
             return v
 
-        for chain in chains:
+        for chain, frame in zip(chains, _surface_frames(chains, triangles, layers)):
+            if chain.gap:
+                surface.append((chain, frame))
+                continue
             for a, b in zip(chain.a.tolist(), chain.b.tolist()):
-                if chain.gap:
-                    surface.append((tuple(sorted((a, b))), indices[chain.seam], chain.gap))
-                    continue
                 ra, rb = find(a), find(b)
                 parent[rb] = ra
                 links.append((a, b, indices[chain.seam]))
@@ -66,11 +118,16 @@ class SeamGaps:
                                else (min(owners[root]), max(owners[root])))
                 memberships.extend((seam, index) for seam in sorted(owners[root]))
         designed = [0.] * len(pairs)
-        for pair, seam, gap in surface:
-            memberships.append((seam, len(pairs)))
-            pairs.append(pair)
-            drawing.append((seam, seam))
-            designed.append(gap)
+        self._surface = []
+        for chain, frame in surface:
+            start, seam = len(pairs), indices[chain.seam]
+            for a, b in zip(chain.a.tolist(), chain.b.tolist()):
+                memberships.append((seam, len(pairs)))
+                pairs.append((a, b))
+                drawing.append((seam, seam))
+                designed.append(chain.gap)
+            if frame is not None:
+                self._surface.append(_SurfaceRun(np.arange(start, len(pairs)), *frame))
         self.designed = np.array(designed)
         self.pairs = np.array(pairs, dtype=int).reshape(-1, 2)
         self.drawing = np.array(drawing, dtype=int).reshape(-1, 2)
@@ -88,6 +145,10 @@ class SeamGaps:
         delta = pos[self.pairs[:, 0]] - pos[self.pairs[:, 1]]
         distances = np.sqrt(np.einsum('ij,ij->i', delta, delta))
         distances = np.abs(distances - self.designed)
+        for run in self._surface:
+            ids = run.indices
+            normal = run.normal(pos, delta[ids])
+            distances[ids] = np.linalg.norm(delta[ids]-normal*self.designed[ids, None], axis=1)
         maxima = np.zeros(len(self.seams))
         means = np.zeros(len(self.seams))
         if len(self._pair):

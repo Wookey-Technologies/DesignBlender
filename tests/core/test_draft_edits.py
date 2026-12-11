@@ -694,6 +694,17 @@ class FlipTest(Case):
         partner = mirroring.mirror_copy(self.g, [p.id])[0]
         self.assertEqual(set(de.flip_plan(self.g, iter([p.id])).pieces), {p.id, partner.id})
 
+    def test_symmetric_piece_moving_with_sewn_cloth_requires_its_other_sewn_pieces(self):
+        front, left, right = (piece(self.g, n, (i, 0)) for i, n in enumerate(('Front', 'Left', 'Right')))
+        symmetry.make_symmetric(self.g, front.id)
+        seam(self.g, [d.Span(front.outline[3].id)], [d.Span(left.outline[1].id)])
+        seam(self.g, [d.Span(front.outline[1].id)], [d.Span(right.outline[3].id)])
+        self.assertEqual(de.flip_plan(self.g, [front.id]).crossing, [])
+        plan = de.flip_plan(self.g, [front.id, left.id])
+        self.assertEqual(plan.together, {front.id, left.id})
+        self.assertEqual(plan.crossing, [('Front', 'Right')])
+        self.assertEqual(de.flip_plan(self.g, [front.id, left.id, right.id]).crossing, [])
+
     def test_every_size_flips_about_its_own_middle(self):
         p = editing.add_polygon(self.g, "Panel", [(0, 0), (.4, 0), (.3, .5), (.1, .5)])
         p.points = {i: (x + .1, y) for i, (x, y) in p.points.items()}

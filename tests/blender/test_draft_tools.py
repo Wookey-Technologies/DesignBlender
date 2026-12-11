@@ -2,6 +2,7 @@
 """Drafting commands, 3D placement and sewn starters in several sizes."""
 import unittest
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Euler
@@ -90,6 +91,88 @@ class DraftToolsTest(unittest.TestCase):
             expected = places[piece.id] * (-1, 1, 1)
             np.testing.assert_allclose(shape_object.placed_positions(root, after, piece, list(piece.points.values())), expected, atol=1e-7)
         self.assertEqual(after.pieces[2], g.pieces[2])
+
+    def test_flip_refuses_a_symmetric_front_moving_away_from_an_unselected_panel(self):
+        g = self.panels()
+        front, left, right = g.pieces
+        symmetry.make_symmetric(g, front.id)
+        for a, b in ((front.outline[3], left.outline[1]), (front.outline[1], right.outline[3])):
+            g.seams.append(d.Seam(g.new_id('seam'), [d.Span(a.id)], [d.Span(b.id)]))
+        root = self.save(g)
+        obj = shape_object.sync(root, g)
+        before, positions = root[store.PROPERTY], shape_object.read(obj).positions.copy()
+        state.selection.update((front.id, left.id))
+        self.assertEqual(self.op('flip'), {'CANCELLED'})
+        self.assertEqual(root[store.PROPERTY], before)
+        np.testing.assert_array_equal(shape_object.read(obj).positions, positions)
+
+    def test_sewn_flip_uses_the_evaluated_body_middle_with_an_off_center_origin(self):
+        g = self.panels()
+        a, b = g.pieces[:2]
+        g.seams.append(d.Seam(g.new_id('seam'), [d.Span(a.outline[0].id)], [d.Span(b.outline[0].id)]))
+        root = self.save(g)
+        bpy.ops.mesh.primitive_cube_add(size=1)
+        body = bpy.context.object
+        for vertex in body.data.vertices:
+            vertex.co.x += 2
+        # Find the middle of the evaluated shape, including shape keys.
+        body.shape_key_add(name='Basis')
+        moved = body.shape_key_add(name='Moved')
+        for vertex in moved.data:
+            vertex.co.x += .4
+        moved.value = 1
+        body.location, body.rotation_euler, body.scale = (1, -2, .5), (.1, .2, .3), (1.2, .8, 1.1)
+        bpy.context.scene.designblender.body = body
+        bpy.context.view_layer.update()
+        world = np.array(body.matrix_world)
+        origin = world[:3, :3] @ (2.4, 0, 0) + world[:3, 3]
+        normal = np.linalg.inv(world).T[:3, 0]
+        normal /= np.linalg.norm(normal)
+        for p, x in ((a, 2.2), (b, 2.6)):
+            p.placement = d.Placement(location=tuple(world[:3, :3] @ (x, 0, 0) + world[:3, 3]))
+        store.save(root, g)
+        obj = shape_object.sync(root, g)
+        before = shape_object.read(obj)
+        state.selection.update((a.id, b.id))
+        self.assertEqual(self.op('flip'), {'FINISHED'})
+        after = shape_object.read(shape_object.find(root))
+        expected = before.positions - 2 * ((before.positions - origin) @ normal)[:, None] * normal
+        own = np.isin(before.vertex_piece, [0, 1])
+        np.testing.assert_allclose(after.positions[own], expected[own], atol=2e-6)
+        saved = store.load(root)
+        for p in saved.pieces[:2]:
+            old = shape_object.placed_positions(root, g, g.piece(p.id), list(g.piece(p.id).points.values()))
+            expected = old - 2 * ((old - origin) @ normal)[:, None] * normal
+            np.testing.assert_allclose(shape_object.placed_positions(root, saved, p, list(p.points.values())), expected, atol=2e-6)
+
+    def test_flip_transfers_cloth_after_dissolving_a_collinear_boundary_vertex(self):
+        g = d.new_garment('Hand edited panel')
+        g.particle_distance = 1
+        p = editing.add_polygon(g, 'Panel', [(0, 0), (.4, 0), (.4, .3), (.4, .6), (0, .6), (0, .3)])
+        p.placement = d.Placement()
+        root = self.save(g)
+        obj = shape_object.sync(root, g)
+        shape = shape_object.read(obj)
+        positions = shape.positions.copy()
+        positions[:, 2] += .1 * shape.rest[:, 0]
+        shape_object.move(obj, positions)
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            middle = max((v for v in bm.verts if len([e for e in v.link_edges if e.is_boundary]) == 2 and
+                          np.linalg.norm(np.cross(*(e.other_vert(v).co-v.co for e in v.link_edges if e.is_boundary))) < 1e-8),
+                         key=lambda v: v.index)
+            bmesh.ops.dissolve_verts(bm, verts=[middle])
+            bm.to_mesh(obj.data)
+        finally:
+            bm.free()
+        self.assertEqual(len(obj.data.vertices), len(shape.rest)-1)
+        state.selection.add(p.id)
+        self.assertEqual(self.op('flip'), {'FINISHED'})
+        after = shape_object.read(shape_object.find(root))
+        np.testing.assert_allclose(after.positions[:, :2], after.rest, atol=2e-7)
+        np.testing.assert_allclose(after.positions[:, 2], -.1 * after.rest[:, 0], atol=2e-7)
+        d.validate(store.load(root))
 
     def test_linked_pair_flips_once_and_keeps_placements(self):
         g = self.panels()

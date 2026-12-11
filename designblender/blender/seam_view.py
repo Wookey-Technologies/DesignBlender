@@ -21,7 +21,8 @@ class Display:
         self.root_uid, self.object_uid = root.session_uid, obj.session_uid
         self.mesh_uid = obj.data.session_uid
         self.document = root[store.PROPERTY]
-        self.measure = SeamGaps(sewing.sewn_runs(garment, mesh))
+        layers = np.array([garment.piece(pid).layer for pid in mesh.pieces])[mesh.vertex_piece]
+        self.measure = SeamGaps(sewing.sewn_runs(garment, mesh), mesh.triangles, layers)
         owners = garment.edge_owners()
         seams = {s.id: s for s in garment.seams}
         self.names = []

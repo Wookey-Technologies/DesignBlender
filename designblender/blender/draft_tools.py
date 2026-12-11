@@ -163,7 +163,8 @@ def _mirror_placement(garment, piece, root, origin, normal):
 
 def _keep_triangles(source, mesh, edge_images):
     """Keep folds exact when the old boundary samples still fit the flipped cloth."""
-    if source.pieces != mesh.pieces or not source.topology:
+    if (source.pieces != mesh.pieces or not source.topology
+            or not np.array_equal(source.triangles, source.topology['triangles'])):
         return None
     mapping = np.full(len(mesh.rest), -1, int)
     for edge, vertices in mesh.edge_vertices.items():
@@ -171,6 +172,8 @@ def _keep_triangles(source, mesh, edge_images):
         if old is None:
             return None
         old = np.array(old, int)
+        if not len(old) or (old < 0).any() or (old >= len(source.rest)).any():
+            return None
         distances = np.linalg.norm(mesh.rest[vertices, None] - source.rest[old], axis=2)
         nearest = distances.argmin(axis=1)
         if (distances[np.arange(len(vertices)), nearest] > 2e-7).any():
