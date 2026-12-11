@@ -176,6 +176,23 @@ class HardwareBlenderTest(unittest.TestCase):
         self.assertEqual(hardware_mesh.link_source(self.root, self.g, source), key)
         self.assertTrue(disabled.show_viewport)
 
+    def test_unchanged_source_always_reuses_its_mesh_and_small_edits_do_not(self):
+        # Blender's subdivided UVs vary in the last digits between evaluations.
+        bpy.ops.mesh.primitive_cube_add(size=.012)
+        source = bpy.context.object
+        bevel = source.modifiers.new('Rounded edges', 'BEVEL')
+        bevel.width, bevel.segments = .001, 2
+        source.modifiers.new('Smooth buckle', 'SUBSURF').render_levels = 2
+        key = hardware_mesh.link_source(self.root, self.g, source)
+        for corner in source.data.uv_layers.active.uv:
+            corner.vector.x = np.nextafter(np.float32(corner.vector.x), np.float32(2))
+        self.assertEqual({hardware_mesh.link_source(self.root, self.g, source) for _ in range(60)}, {key})
+        source.data.uv_layers.active.uv[0].vector.x += .001
+        moved = hardware_mesh.link_source(self.root, self.g, source)
+        self.assertNotEqual(moved, key)
+        source.data.vertices[0].co.x += 1e-5
+        self.assertNotIn(hardware_mesh.link_source(self.root, self.g, source), (key, moved))
+
     def test_render_disabled_modifiers_keep_live_mesh_and_edit_mode_is_synced(self):
         mirror = self.source.modifiers.new('Construction mirror', 'MIRROR')
         mirror.use_mirror_merge = False
