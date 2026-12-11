@@ -553,6 +553,7 @@ class DESIGNBLENDER_PT_pictures(Panel):
     bl_region_type = "UI"
     bl_category = "Pattern"
     bl_label = "Reference Pictures"
+    bl_order = 800
     bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod
