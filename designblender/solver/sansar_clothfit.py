@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 5  # must equal dbs_version() in native/capi.cpp
+_VERSION = 8  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -37,6 +37,7 @@ def _load():
              [session, array, array, array, count, array, array, count, array, ct.POINTER(_Fabric), count]),
             ("set_folds", ct.c_int, [session, array, array, count]),
             ("add_seam", ct.c_int, [session, array, array, count, real]),
+            ("add_hold", ct.c_int, [session, array, array, array, array, count]),
             ("start", ct.c_int, [session, real, real, real]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
@@ -143,7 +144,15 @@ class _Simulation:
             for (a, b), angle in zip(data.seams, angles):
                 a, b = _array(a, np.uint32, len(a)), _array(b, np.uint32, len(a))
                 self._call("add_seam", a.ctypes.data, b.ctypes.data, len(a), angle)
-            self._call("start", gravity, -np.inf if floor is None else floor, radius)
+            if bodies:
+                for hold in data.holds:
+                    ids = _array(hold.vertices, np.uint32, len(hold.vertices))
+                    stiffness = _array(hold.stiffness, np.float64, len(ids))
+                    reference = _array(hold.reference, np.float64, len(ids), 3)
+                    across = _array(hold.across, np.float64, len(ids), 3)
+                    self._call("add_hold", ids.ctypes.data, stiffness.ctypes.data, reference.ctypes.data,
+                               across.ctypes.data, len(ids))
+            self._call("start", float(gravity), -np.inf if floor is None else floor, radius)
         except BaseException:
             self.close()
             raise

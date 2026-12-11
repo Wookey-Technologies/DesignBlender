@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core.document import Fabric, new_garment
+from designblender.core.document import Attachment, Fabric, Span, new_garment
 from designblender.core.meshing import GarmentMesh, SeamChain
 from designblender.export import sansar, sansar_glb, sansar_payload
 from samples import add_rectangle
@@ -61,6 +61,22 @@ def _make_two_piece_garment():
 
 
 class WeldingTest(unittest.TestCase):
+    def test_only_enabled_bands_on_exported_pieces_warn_and_geometry_is_unchanged(self):
+        g = _make_two_piece_garment()
+        mesh, pos = _two_piece_mesh(g)
+        ordinary = sansar.prepare(g, mesh, pos)
+        hold = Attachment(g.new_id("attachment"), "waist", [Span(g.pieces[0].outline[0].id)])
+        g.attachments.append(hold)
+        held = sansar.prepare(g, mesh, pos)
+        self.assertEqual(held.warnings, ["Sansar v1 leaves out held bands. The garment will need support when simulated there."])
+        for field in ("positions", "triangles", "corner_rest", "corner_uvs", "triangle_material"):
+            np.testing.assert_array_equal(getattr(held, field), getattr(ordinary, field))
+        hold.enabled = False
+        self.assertEqual(sansar.prepare(g, mesh, pos).warnings, [])
+        hold.enabled = True
+        g.pieces[0].state = "off"
+        self.assertEqual(sansar.prepare(g, mesh, pos).warnings, [])
+
     def test_welds_seam_pairs_to_mean_and_not_by_distance(self):
         g = _make_two_piece_garment()
         mesh, pos = _two_piece_mesh(g, gap=0.002, sewn=True)
