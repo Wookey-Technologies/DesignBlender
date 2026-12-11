@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Combine independent garments without changing their source data."""
+
+from dataclasses import replace
+
+import numpy as np
+
+from . import ClothInput, SolverError
+
+
+def pin(pin, offset, namespace):
+    return replace(pin, id=f'{namespace}/{pin.id}', patch=_patch(pin.patch, offset))
+
+
+def _patch(patch, offset):
+    return replace(patch, vertices=patch.vertices + offset, triangle=patch.triangle + offset)
+
+
+def combine(garments):
+    """Inside to outside (name, ClothInput, keep still); return data and slices.
+
+    A single garment takes the original path, including its array identities.
+    """
+    if len(garments) == 1:
+        data = garments[0][1]
+        return data, [slice(0, len(data.positions))]
+    positions, rest, triangles, metric, locked, materials = [], [], [], [], [], []
+    fabrics, seams, angles, holds, pins, buttons, elastics, layers, pressures = ([] for _ in range(9))
+    folds, ranges, level, offset, left = {}, [], 0, 0, 0.
+    for index, (name, data, still) in enumerate(garments):
+        count, faces = len(data.positions), len(data.triangles)
+        ranges.append(slice(offset, offset + count))
+        positions.append(data.positions)
+        flat = data.rest.copy()
+        flat[:, 0] += left - flat[:, 0].min()
+        left = flat[:, 0].max() + 1
+        rest.append(flat)
+        triangles.append(data.triangles + offset)
+        metric.append(data.metric)
+        locked.append(np.ones(count, bool) if still else data.locked)
+        materials.append(data.triangle_fabric + len(fabrics))
+        fabrics.extend(replace(f, id=f'{index}/{f.id}', name=f'{name}: {f.name}') for f in data.fabrics)
+        seams.extend((a + offset, b + offset) for a, b in data.seams)
+        angles.extend(data.seam_angles or [0.] * len(data.seams))
+        folds.update(((a + offset, b + offset), angle) for (a, b), angle in data.folds.items())
+        authored = np.asarray(data.layers if len(data.layers) else [0] * faces)
+        levels = np.unique(authored)
+        layers.extend((np.searchsorted(levels, authored) + level).tolist())
+        level += len(levels)
+        pressures.extend([0.] * faces if still or not len(data.pressures) else data.pressures)
+        if not still:
+            holds.extend(replace(h, vertices=h.vertices + offset) for h in data.holds)
+            pins.extend(pin(p, offset, index) for p in data.pins)
+            buttons.extend(replace(b, a=_patch(b.a, offset), b=_patch(b.b, offset)) for b in data.buttons)
+            elastics.extend((a + offset, b + offset, length, strength) for a, b, length, strength in data.elastics)
+        offset += count
+    if level > 2001:
+        raise SolverError('Too many cloth layers. Use fewer layers within each garment.')
+    result = ClothInput(np.concatenate(positions), np.concatenate(rest), np.concatenate(triangles),
+        np.concatenate(metric), np.concatenate(locked), seams, fabrics, np.concatenate(materials),
+        folds, angles, holds, pins, buttons, elastics, any(d.metric_rest for _, d, _ in garments),
+        (np.asarray(layers) - 1000).tolist(), pressures if any(pressures) else [])
+    return result, ranges
+
+
+class Backend:
+    """Add garment names to a refusal, keeping recovery in the chosen solver."""
+    def __init__(self, backend, names):
+        self.backend, self.names = backend, names
+
+    def _start(self, method, *args):
+        try:
+            return getattr(self.backend, method)(*args)
+        except SolverError as error:
+            message = str(error).split(' seed crossing faces ', 1)[0]
+            message = message.replace('Spread the layered pieces', 'Move these garments')
+            raise SolverError(f'{" and ".join(self.names)}: {message}') from error
+
+    def start(self, *args):
+        return self._start('start', *args)
+
+    def start_animation(self, *args):
+        return self._start('start_animation', *args)

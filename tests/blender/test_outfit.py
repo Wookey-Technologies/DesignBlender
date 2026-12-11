@@ -1,0 +1,455 @@
+# SPDX-License-Identifier: Apache-2.0
+from pathlib import Path
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import bpy
+import numpy as np
+from mathutils.bvhtree import BVHTree
+
+import designblender
+from designblender import solver
+from designblender.blender import (
+    animation, animation_cache, cloth_drag, drape_record, drape_run, fit_map, outfit, pin_tools,
+    seam_view, shape_object, simulate, state, store, surface_parts,
+)
+from designblender.core import checks, elastic, measure, pins, sizes
+from designblender.solver import outfit as cloth_scene
+from held_bands import four_legged_body, rotation
+from outfit_samples import garments
+from test_layers import clean
+
+
+class Run:
+    _start = simulate.DESIGNBLENDER_OT_simulate._start
+    _changed = simulate.DESIGNBLENDER_OT_simulate._changed
+    _finish = simulate.DESIGNBLENDER_OT_simulate._finish
+    modal = simulate.DESIGNBLENDER_OT_simulate.modal
+
+    def report(self, level, message):
+        pass
+
+
+def wait(predicate, seconds=40):
+    deadline = time.monotonic()+seconds
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError('Outfit simulation timed out')
+        time.sleep(.002)
+
+
+class OutfitTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+        settings = bpy.context.scene.designblender_simulation
+        settings.gravity, settings.stop_when_settled = False, False
+
+    def start(self):
+        run = Run()
+        run._start(bpy.context)
+        simulate._operator = run
+        self.addCleanup(simulate._stop)
+        wait(lambda: run.runner.steps >= 90 or run.runner.state == 'failed')
+        self.assertNotEqual(run.runner.state, 'failed', run.runner.error)
+        positions = run.runner.take_positions()
+        run.shown = positions
+        for member in run.members:
+            drape_run.show(member, positions[member.region], run.runner)
+        return run
+
+    def test_defaults_hidden_near_far_deleted_renamed_and_saved_object_pointers(self):
+        roots, _ = garments(3)
+        shirt, jacket, coat = roots
+        self.assertEqual(outfit.choices(bpy.context.scene, coat), [(jacket, 'STILL'), (shirt, 'STILL'), (coat, 'SIMULATE')])
+        outfit.choose(coat, shirt, 'SIMULATE')
+        shirt.name = 'Renamed shirt'
+        self.assertEqual(dict(outfit.choices(bpy.context.scene, coat))[shirt], 'SIMULATE')
+        obj = shape_object.find(shirt)
+        obj.hide_set(True)
+        self.assertEqual(dict(outfit.choices(bpy.context.scene, coat))[shirt], 'IGNORE')
+        obj.hide_set(False)
+        jacket.location.x += 4
+        bpy.context.view_layer.update()
+        self.assertEqual(dict(outfit.choices(bpy.context.scene, coat))[jacket], 'IGNORE')
+        outfit.order([coat, shirt, jacket])
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder)/'outfit.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        coat = state.root(bpy.context)
+        shirt = bpy.data.objects['Renamed shirt']
+        self.assertEqual(coat.designblender_other_garments[0].garment, shirt)
+        self.assertEqual([r.name for r, _ in outfit.choices(bpy.context.scene, coat)], ['Coat', 'Renamed shirt', 'Jacket'])
+        bpy.data.objects.remove(shirt, do_unlink=True)
+        self.assertEqual(len(outfit.choices(bpy.context.scene, coat)), 2)
+        self.assertIsNone(coat.designblender_other_garments[0].garment)
+
+    def test_total_order_controls_under_over_and_three_garments(self):
+        shirt, jacket, coat = garments(3)[0]
+        class Layout:
+            def __init__(self):
+                self.labels, self.buttons = [], []
+            def row(self, **options):
+                return self
+            column = box = row
+            def label(self, text, **options):
+                self.labels.append(text)
+            def prop(self, *args, **options):
+                pass
+            def operator(self, name, **options):
+                button = SimpleNamespace(name=name, **options)
+                self.buttons.append(button)
+                return button
+        layout = Layout()
+        with patch.object(simulate, '_message', ''):
+            simulate.DESIGNBLENDER_PT_simulate.draw(SimpleNamespace(layout=layout), bpy.context)
+        self.assertIn('Other Garments · inside to outside', layout.labels)
+        self.assertTrue({'Shirt', 'Jacket', 'Coat (active)'}.issubset(layout.labels))
+        for action in ('MODE', 'UNDER', 'OVER', 'IN', 'OUT'):
+            self.assertTrue(any(getattr(button, 'action', None) == action for button in layout.buttons))
+        modes = {button.mode for button in layout.buttons if getattr(button, 'action', None) == 'MODE'}
+        self.assertEqual(modes, {'IGNORE', 'STILL', 'SIMULATE'})
+        for other in (shirt, jacket):
+            bpy.ops.designblender.other_garment(garment=other.name, mode='SIMULATE', action='MODE')
+        bpy.ops.designblender.other_garment(garment=shirt.name, action='OVER')
+        self.assertEqual([r for r, _ in outfit.choices(bpy.context.scene, coat)], [jacket, coat, shirt])
+        bpy.ops.designblender.other_garment(garment=shirt.name, action='IN')
+        self.assertEqual([r for r, _ in outfit.choices(bpy.context.scene, coat)], [jacket, shirt, coat])
+        bpy.ops.designblender.other_garment(garment=jacket.name, action='OUT')
+        self.assertEqual([r for r, _ in outfit.choices(bpy.context.scene, coat)], [shirt, jacket, coat])
+        run = self.start()
+        self.assertEqual(len(run.members), 3)
+        clean(self, run.shown, run.combined.triangles, [run.simulated_body])
+        run._finish(bpy.context, 'Stopped')
+
+    def test_keep_still_mesh_document_materials_and_transform_are_bitwise_unchanged(self):
+        roots, collider = garments(start='crossing')
+        shirt, jacket = roots
+        obj = shape_object.find(shirt)
+        before, mesh, document = animation_cache.stamp(obj), obj.data, shirt[store.PROPERTY]
+        points, matrix, record = shape_object.read(obj).positions, obj.matrix_world.copy(), drape_record.read(obj.data)
+        run = self.start()
+        self.assertEqual(len(run.members), 1)
+        self.assertEqual(jacket.designblender_other_garments[0].garment, shirt)
+        self.assertEqual(jacket.designblender_other_garments[0].mode, 'STILL')
+        self.assertTrue(run.combined.locked[:len(points)].all())
+        clean(self, run.shown, run.combined.triangles, [collider])
+        run._finish(bpy.context, 'Stopped')
+        self.assertEqual(obj.data, mesh)
+        self.assertEqual(animation_cache.stamp(obj), before)
+        self.assertEqual(shirt[store.PROPERTY], document)
+        self.assertEqual(obj.matrix_world, matrix)
+        self.assertEqual(drape_record.read(obj.data), record)
+        np.testing.assert_array_equal(shape_object.read(obj).positions, points)
+        self.assertIsNotNone(drape_record.read(shape_object.find(jacket).data))
+
+    def test_simulate_too_sizes_fabrics_live_displays_hand_pins_and_saved_drapes(self):
+        roots, collider = garments()
+        shirt, jacket = roots
+        outfit.choose(jacket, shirt, 'SIMULATE')
+        for index, root in enumerate(roots):
+            garment = store.load(root)
+            sizes.from_percent(garment, {'Large': 105+5*index})
+            # Keep different current sizes without changing their authored fit.
+            if index:
+                sizes.switch(garment, 'Large')
+            piece = garment.pieces[0]
+            pins.add(garment, piece.id, (0, 0), radius=.015)
+            elastic.set_edges(garment, [piece.outline[0].id], 98, .03)
+            elastic.set_pieces(garment, [piece.id], pressure=1+index)
+            elastic.set_pieces(garment, [p.id for p in garment.pieces], layer=500-index*1000)
+            store.save(root, garment)
+        run = self.start()
+        self.assertEqual(len(run.members), 2)
+        self.assertEqual(len(run.combined.pins), 2)
+        self.assertEqual(len(run.combined.holds), 2)
+        self.assertTrue(run.combined.elastics)
+        self.assertEqual(set(run.combined.pressures), {0, 1, 2})
+        self.assertNotEqual(run.combined.fabrics[0].density, run.combined.fabrics[-1].density)
+        main, other = run, next(m for m in run.members if m is not run)
+        for member in run.members:
+            obj = bpy.data.objects[member.shape]
+            np.testing.assert_allclose(member.drag.positions, shape_object.read(obj).positions, atol=1e-7)
+            np.testing.assert_array_equal(member.fit_display.positions, member.drag.positions)
+            self.assertEqual(member.sewing.object, obj.name)
+        with patch.object(run.runner, 'grab') as grab:
+            main.drag.runner.grab(np.array([0]), np.zeros((1, 3)))
+            np.testing.assert_array_equal(grab.call_args.args[0], [main.region.start])
+        garment = store.load(jacket)
+        pin = next(p for piece in garment.pieces for p in piece.pins)
+        pins.set(garment, [pin.id], target=(0, 0, 1.1))
+        with patch.object(run.runner, 'set_pins', wraps=run.runner.set_pins) as update:
+            pin_tools.save(bpy.context, garment, pin.id)
+        requested = update.call_args.args[0]
+        self.assertEqual(len(requested), 2)
+        self.assertEqual(len({p.id for p in requested}), 2)
+        pin_tools.selected = other.root, other.data.pins[0].id
+        self.assertIs(pin_tools.selected_member(), other)
+        bpy.ops.designblender.pin_hold(hold='body')
+        self.assertTrue(other.data.pins[0].body)
+        settings = bpy.context.scene.designblender_fit_map
+        settings.mode = 'STRETCH'
+        face = other.data.triangles[0]
+        point = other.drag.positions[face].mean(0)
+        with patch.object(cloth_drag, 'hit', side_effect=lambda context, event, obj:
+                          (None, point, 0) if obj.name == other.shape else None):
+            found = fit_map.at_pointer(bpy.context, 0, 0, main.fit_display)
+        self.assertIs(found[0], other.fit_display)
+        self.assertTrue(np.isfinite(found[1]))
+        run._finish(bpy.context, 'Stopped')
+        for root in roots:
+            self.assertIsNotNone(drape_record.read(shape_object.find(root).data))
+            self.assertEqual(store.load(root).current_size, 'Large' if root == jacket else 'Base')
+        self.assertEqual(next(p for piece in store.load(jacket).pieces for p in piece.pins).target, (0, 0, 1.1))
+
+    def test_moved_or_deleted_participant_stops_before_publishing_into_it(self):
+        roots, _ = garments()
+        shirt, jacket = roots
+        outfit.choose(jacket, shirt, 'SIMULATE')
+        run = self.start()
+        shirt.location.x += .01
+        bpy.context.view_layer.update()
+        self.assertEqual(run._changed(bpy.context), 'garment')
+        bpy.data.objects.remove(shirt, do_unlink=True)
+        self.assertEqual(run._changed(bpy.context), 'garment')
+        run._finish(bpy.context, 'Stopped')
+
+    def test_fit_resizes_both_patterns_and_keeps_the_kept_garment(self):
+        roots, _ = garments(3)
+        shirt, jacket, coat = roots
+        outfit.choose(coat, jacket, 'SIMULATE')
+        before = [store.load(root) for root in roots]
+        kept = animation_cache.stamp(shape_object.find(shirt)), shirt[store.PROPERTY]
+        run = self.start()
+        run.runner.set_fit(1.01)
+        wait(lambda: run.runner.rest_scale >= 1.01 or run.runner.state == 'failed')
+        self.assertNotEqual(run.runner.state, 'failed', run.runner.error)
+        positions = run.runner.take_positions()
+        self.assertEqual(run.runner.shown_scale, 1.01)
+        for member in run.members:
+            drape_run.show(member, positions[member.region], run.runner)
+        run._finish(bpy.context, 'Stopped')
+        self.assertEqual(kept, (animation_cache.stamp(shape_object.find(shirt)), shirt[store.PROPERTY]))
+        for index, root in enumerate(roots[1:], 1):
+            after = store.load(root)
+            for a, b in zip(before[index].pieces, after.pieces):
+                np.testing.assert_allclose(np.array(list(b.points.values())), np.array(list(a.points.values()))*1.01, atol=1e-8)
+
+    def test_checks_name_both_garments_and_ignore_leaves_them_out(self):
+        roots, _ = garments(start='crossing')
+        shirt, jacket = roots
+        garment = store.load(jacket)
+        mesh, positions, _ = shape_object.starting_shape(jacket, garment)
+        finding = outfit.crossings(bpy.context.scene, jacket, mesh, positions)
+        self.assertGreater(finding.count, 0)
+        self.assertIn('Jacket crosses Shirt', finding.message)
+        self.assertLess(finding.vertices.max(), len(positions))
+        outfit.choose(jacket, shirt, 'IGNORE')
+        self.assertEqual(outfit.crossings(bpy.context.scene, jacket, mesh, positions).count, 0)
+
+    def test_only_simulated_garments_move_or_hide_their_surface_parts(self):
+        from animation_samples import garment, points
+        rows = [garment() for _ in range(3)]
+        for root, obj in rows:
+            surface_parts.refresh(root)
+        before = {obj.name: (points(obj), obj.hide_viewport, obj.hide_render)
+                  for root, _ in rows for obj in root.children if obj.type == 'MESH'}
+        operator = SimpleNamespace(members=[SimpleNamespace(root=root.name) for root, _ in rows[:2]])
+        with patch.object(simulate, '_operator', operator), patch.object(simulate, '_runner', object()):
+            for root, obj in rows[:2]:
+                shape_object.move(obj, shape_object.read(obj).positions+(0, 0, .025))
+            surface_parts._tick()
+            for root, source in rows:
+                for kind in surface_parts.kinds():
+                    objects = kind.instances(root) if hasattr(kind, 'instances') else [kind.find(root)]
+                    for obj in objects:
+                        if obj is None:
+                            continue
+                        if root == rows[-1][0]:
+                            old, hidden, render_hidden = before[obj.name]
+                            np.testing.assert_array_equal(points(obj), old)
+                            self.assertEqual((obj.hide_viewport, obj.hide_render), (hidden, render_hidden))
+                        elif getattr(kind, 'LIVE', False):
+                            np.testing.assert_allclose(points(obj), before[obj.name][0]+(0, 0, .025), atol=1e-6)
+                        else:
+                            self.assertTrue(obj.hide_viewport)
+        surface_parts._tick()
+
+    def test_single_garment_solver_positions_remain_bitwise_identical(self):
+        root = garments(1)[0][0]
+        garment = store.load(root)
+        mesh, positions, _ = shape_object.starting_shape(root, garment)
+        data = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))[0]
+        combined, _ = cloth_scene.combine([(root.name, data, False)])
+        self.assertIs(combined, data)
+        a, b = solver.backend().start(data, gravity=0), solver.backend().start(combined, gravity=0)
+        try:
+            for _ in range(120):
+                a.step(1/120)
+                b.step(1/120)
+                np.testing.assert_array_equal(a.positions(), b.positions())
+        finally:
+            a.close()
+            b.close()
+
+    def test_animation_two_garments_keep_separate_local_caches_and_own_transforms(self):
+        roots, _ = garments()
+        shirt, jacket = roots
+        outfit.choose(jacket, shirt, 'SIMULATE')
+        scene = bpy.context.scene
+        scene.designblender_simulation.start_frame, scene.designblender_simulation.end_frame = 1, 3
+        for index, root in enumerate(roots):
+            garment = store.load(root)
+            garment.attachments.clear()
+            for piece in garment.pieces:
+                piece.state = 'frozen'
+            store.save(root, garment)
+            root.keyframe_insert('location', frame=1)
+            root.location.z += .002*(index+1)
+            root.keyframe_insert('location', frame=3)
+        scene.frame_set(1)
+        before = [shape_object.read(shape_object.find(root)).positions for root in roots]
+        job = animation.Job(bpy.context)
+        self.addCleanup(lambda: job.close('Cleanup', keep=False) if job.runner.alive() else None)
+        message = None
+        def complete():
+            nonlocal message
+            message = job.tick(bpy.context)
+            return message is not None
+        wait(complete)
+        self.assertEqual(message, 'Animation complete')
+        job.close(message)
+        records = [animation_cache.record(shape_object.find(root)) for root in roots]
+        self.assertNotEqual(records[0]['path'], records[1]['path'])
+        for index, root in enumerate(roots):
+            obj = shape_object.find(root)
+            self.assertEqual(records[index]['end'], 3)
+            np.testing.assert_allclose(animation_cache.positions(obj, 3), before[index]+(0, 0, .002*(index+1)), atol=1e-6)
+            self.assertTrue(all(r['inside'] == r['crossings'] == 0 for r in records[index]['diagnostics']))
+        expected = [(root.name, animation_cache.positions(shape_object.find(root), 3)) for root in roots]
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder)/'animated-outfit.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            for name, positions in expected:
+                obj = shape_object.find(bpy.data.objects[name])
+                self.assertTrue(animation_cache.enabled(obj))
+                np.testing.assert_allclose(animation_cache.positions(obj, 3), positions, atol=1e-6)
+
+    def test_animation_keep_still_refuses_with_and_without_full_playback_before_changes(self):
+        roots, _ = garments()
+        shirt, jacket = roots
+        obj = shape_object.find(shirt)
+        settings = bpy.context.scene.designblender_simulation
+        settings.start_frame, settings.end_frame = 1, 2
+        for playback in (False, True):
+            if playback:
+                cache = animation_cache.writer(len(obj.data.vertices))
+                local = np.empty(len(obj.data.vertices)*3, np.float32)
+                obj.data.vertices.foreach_get('co', local)
+                cache.append(local.reshape(-1, 3))
+                cache.append(local.reshape(-1, 3)+(0, 0, .01))
+                animation_cache.attach(shirt, obj, cache, 1, [])
+                cache.close()
+            before = animation_cache.stamp(obj), shirt[store.PROPERTY], bpy.context.scene.frame_current
+            with self.assertRaisesRegex(solver.SolverError, 'Keep Still.*Shirt.*Simulate Too or Ignore'):
+                animation.Job(bpy.context)
+            self.assertEqual(before, (animation_cache.stamp(obj), shirt[store.PROPERTY], bpy.context.scene.frame_current))
+
+    def test_animation_recovers_two_active_garments_and_follows_the_moving_body(self):
+        roots, _ = garments(start='crossing')
+        outfit.choose(roots[1], roots[0], 'SIMULATE')
+        scene = bpy.context.scene
+        settings = scene.designblender_simulation
+        settings.start_frame, settings.end_frame = 1, 3
+        target = scene.designblender.body
+        target.keyframe_insert('location', frame=1)
+        target.location.x += .006
+        target.keyframe_insert('location', frame=3)
+        job = animation.Job(bpy.context)
+        try:
+            message = None
+            def complete():
+                nonlocal message
+                message = job.tick(bpy.context)
+                return message is not None
+            wait(complete)
+            self.assertEqual(message, 'Animation complete')
+        finally:
+            job.close('Stopped')
+        for frame in range(1, 4):
+            scene.frame_set(frame)
+            points, faces, offset = [], [], 0
+            for root in roots:
+                obj = shape_object.find(root)
+                shape = shape_object.read(obj)
+                positions = animation_cache.positions(obj, frame)
+                points.append(positions)
+                faces.append(shape.triangles+offset)
+                offset += len(positions)
+            from designblender.blender import body
+            clean(self, np.concatenate(points), np.concatenate(faces), [body.read(bpy.context, target)])
+
+
+class OutfitRecoveryTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+
+    def test_independent_crossed_tubes_recover_in_order_on_upright_tilted_and_four_legged_bodies(self):
+        for kind in ('upright', 'tilted', 'four-legged'):
+            for still in (False, True):
+                with self.subTest(body=kind, keep_still=still):
+                    for root in store.roots(bpy.context.scene):
+                        bpy.data.objects.remove(root, do_unlink=True)
+                    roots, collider = garments(start='crossing', body=four_legged_body() if kind == 'four-legged' else None,
+                                               turn=rotation(55) if kind == 'tilted' else None)
+                    entries = []
+                    for index, root in enumerate(roots):
+                        if still and index == 0:
+                            data = drape_run.obstacle(root).data
+                        else:
+                            garment = store.load(root)
+                            mesh, positions, _ = shape_object.starting_shape(root, garment)
+                            data = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))[0]
+                            data.holds.clear()
+                        entries.append((root.name, data, still and index == 0))
+                    data, regions = cloth_scene.combine(entries)
+                    sim = solver.backend().start(data, [collider], gravity=0)
+                    try:
+                        for step in range(121):
+                            if step % 30 == 0:
+                                clean(self, sim.positions(), data.triangles, [collider])
+                            sim.step(1/120)
+                        positions = sim.positions()
+                        if still:
+                            np.testing.assert_array_equal(positions[regions[0]], data.positions[regions[0]])
+                        lower = data.triangles[np.all(data.triangles < regions[0].stop, axis=1)]
+                        tree = BVHTree.FromPolygons(positions.tolist(), lower.tolist(), all_triangles=True)
+                        upper = positions[regions[1]]
+                        closest = [tree.find_nearest(p) for p in upper]
+                        face = np.array([c[2] for c in closest])
+                        a, b, c = (positions[lower[face, k]] for k in range(3))
+                        feet, features = measure.tri_closest_features(upper, a, b, c)
+                        face_n, edge_n, vertex_n, edges, edge_b, vertex_b, _ = checks._body_normals(positions, lower)
+                        normal = face_n[face].copy()
+                        vertex, edge = features < 3, (features >= 3) & (features < 6)
+                        normal[vertex] = vertex_n[lower[face[vertex], features[vertex]]]
+                        normal[edge] = edge_n[edges[face[edge], features[edge]-3]]
+                        over = np.ones(len(upper), bool)
+                        over[vertex] = ~vertex_b[lower[face[vertex], features[vertex]]]
+                        over[edge] = ~edge_b[edges[face[edge], features[edge]-3]]
+                        body_tree = BVHTree.FromPolygons(collider.positions.tolist(), collider.triangles.tolist(), all_triangles=True)
+                        away = feet - np.array([body_tree.find_nearest(p)[0] for p in feet])
+                        normal[np.einsum('ij,ij->i', normal, away) < 0] *= -1
+                        separation = np.einsum('ij,ij->i', upper-feet, normal)
+                        self.assertTrue(over.any())
+                        self.assertGreater(separation[over].min(), -1e-5)
+                    finally:
+                        sim.close()

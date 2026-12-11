@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One garment's display and saved drape within a simulation."""
+
+from types import SimpleNamespace
+
+import bpy
+import numpy as np
+
+from .. import solver
+from . import cloth_drag, drape_record, fit, fit_map, hold_record, seam_view, shape_object, store
+
+
+def obstacle(root):
+    obj = shape_object.find(root)
+    shape_object.check_transform(root)
+    shape_object.check_transform(obj)
+    shape = shape_object.read(obj)
+    garment = store.load(root)
+    pieces = [garment.piece(p) for p in shape.pieces]
+    fabrics = garment.fabrics
+    assigned = [next(i for i, f in enumerate(fabrics) if f.id == (p.fabric or garment.default_fabric)) for p in pieces]
+    owners = shape.vertex_piece[shape.triangles[:, 0]]
+    rest, left = shape.rest.copy(), 0.
+    for index in range(len(pieces)):
+        own = shape.vertex_piece == index
+        rest[own, 0] += left - rest[own, 0].min()
+        left = rest[own, 0].max() + 1
+    data = solver.ClothInput(shape.positions, rest, shape.triangles, shape.rest[shape.triangles],
+        np.ones(len(rest), bool),
+        [(np.array(c['a'], int), np.array(c['b'], int)) for c in (shape.topology or {}).get('chains', [])], fabrics, np.asarray(assigned)[owners],
+        layers=[pieces[i].layer for i in owners])
+    return SimpleNamespace(root=root.name, root_uid=root.session_uid, shape=obj.name,
+        mesh=obj.data.session_uid, count=len(rest), saved=root[store.PROPERTY], data=data,
+        root_matrix=shape_object.world_matrix(root), shape_matrix=shape_object.world_matrix(obj))
+
+
+def obstacle_changed(run, scene):
+    return changed(run, scene) is not None
+
+
+def prepare(run, root, bodies, settings, report):
+    run.size = shape_object.size_factor(root)
+    run.garment = store.load(root)
+    run.mesh_data, run.positions, left_out = shape_object.starting_shape(root, run.garment)
+    if not run.mesh_data.pieces:
+        raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
+    run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root))
+    run.hold_key = None
+    run.simulated_body = bodies[0] if bodies else None
+    if not bodies:
+        owners = run.garment.edge_owners()
+        marked = any(a.enabled and any(owners[s.edge][0].id in run.mesh_data.pieces for s in a.spans)
+                     for a in run.garment.attachments)
+        if marked:
+            warnings.append('No body is selected. The garment will simulate without holding its marked bands.')
+        elif settings.gravity and not settings.floor and not run.data.pins:
+            raise solver.SolverError('Choose a body, turn on the floor, or turn off gravity')
+        if any(p.body for p in run.data.pins):
+            warnings.append('No body is selected. Body pins will stay in place for this drape.')
+    if left_out:
+        warnings.append('Left out because they are not placed: ' + ', '.join(p.name for p in left_out))
+    for warning in warnings:
+        report(warning)
+    run.root, run.saved = root.name, root[store.PROPERTY]
+    run.pins_changed = False
+    run.root_uid = root.session_uid
+    run.root_matrix = shape_object.world_matrix(root)
+    run.frozen = bool(run.data.locked.any())
+    run.left_out = left_out
+
+
+def resize(run):
+    root = bpy.data.objects[run.root]
+    shape_object.apply_size(root)
+    if run.size != 1:
+        run.garment = store.load(root)
+        run.mesh_data, run.positions, _ = shape_object.starting_shape(root, run.garment)
+        run.data = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root))[0]
+    if run.simulated_body is not None and run.data.holds:
+        run.hold_key = hold_record.key(run.garment, run.mesh_data, run.simulated_body)
+        hold_record.read(shape_object.find(root), run.hold_key, run.data)
+    run.saved = root[store.PROPERTY]
+    run.root_matrix = shape_object.world_matrix(root)
+
+
+def begin(run, bodies):
+    root = bpy.data.objects[run.root]
+    obj = shape_object.show(root, run.mesh_data, run.positions)
+    run.shape, run.mesh, run.count = obj.name, obj.data.session_uid, len(run.positions)
+    run.shape_matrix = shape_object.world_matrix(obj)
+    run.sewing = seam_view.Display(root, obj, run.garment, run.mesh_data, run.positions)
+    run.fit_display = fit_map.Display(root, obj, run.data, run.mesh_data, run.positions, bodies)
+
+
+def changed(run, scene):
+    root, obj = bpy.data.objects.get(run.root), bpy.data.objects.get(run.shape)
+    if (root is None or root.name not in scene.objects or root.session_uid != run.root_uid
+            or root.get(store.PROPERTY) != run.saved or shape_object.world_matrix(root) != run.root_matrix
+            or obj is None or obj != shape_object.find(root) or obj.data.session_uid != run.mesh
+            or len(obj.data.vertices) != run.count or shape_object.world_matrix(obj) != run.shape_matrix):
+        return 'garment'
+    return None if obj.mode == 'OBJECT' else 'mode'
+
+
+class Hand:
+    """Translate a local cloth grab to the shared solver's point numbers."""
+    def __init__(self, runner, offset):
+        self.runner, self.offset = runner, offset
+
+    def grab(self, vertices, targets):
+        self.runner.grab(vertices + self.offset, targets)
+
+    def release(self):
+        self.runner.release()
+
+
+def attach(run, runner, region):
+    run.region = region
+    run.drag = cloth_drag.Drag(runner if region.start == 0 else Hand(runner, region.start),
+                               run.mesh_data, run.data.locked, run.positions)
+
+
+def show(run, positions, runner):
+    obj = bpy.data.objects[run.shape]
+    shape_object.move(obj, positions)
+    run.drag.positions = positions
+    run.fit_display.update(obj, positions, runner.shown_scale)
+    run.sewing.update(obj, positions, runner.shown_steps, runner.shown_revision,
+                       runner.shown_busy or runner.shown_revision != runner.revision)
+
+
+def finish(run, context, factor, settled):
+    root = bpy.data.objects.get(run.root)
+    obj = bpy.data.objects.get(run.shape)
+    if (root is None or not store.is_root(root)
+            or root.session_uid != run.root_uid
+            or (root[store.PROPERTY] != run.saved and factor == 1)
+            or obj is None or obj.type != 'MESH' or obj != shape_object.find(root)
+            or (obj.mode != 'OBJECT' and not (factor != 1 and obj.mode == 'EDIT'))
+            or obj.data.session_uid != run.mesh or len(obj.data.vertices) != run.count):
+        return False
+    mode = obj.mode
+    if mode == 'EDIT':
+        with context.temp_override(object=obj, active_object=obj):
+            bpy.ops.object.mode_set(mode='OBJECT')
+    positions = shape_object.read(obj).positions
+    unchanged = root[store.PROPERTY] == run.saved
+    if unchanged and run.pins_changed:
+        store.save(root, run.garment)
+        if run.simulated_body is not None and run.data.holds:
+            run.hold_key = hold_record.key(run.garment, run.drag.mesh, run.simulated_body)
+    if not unchanged:
+        run.hold_key = None
+    if factor != 1:
+        obj, garment, mesh = fit.keep(root, factor)
+        if unchanged and run.simulated_body is not None and run.data.holds:
+            run.hold_key = hold_record.key(garment, mesh, run.simulated_body)
+    drape_record.write(obj.data, run.simulated_body, positions, settled)
+    hold_record.write(obj.data, run.hold_key, run.data, positions)
+    if mode == 'EDIT':
+        with context.temp_override(object=obj, active_object=obj):
+            bpy.ops.object.mode_set(mode='EDIT')
+    if unchanged and mode == 'OBJECT' and abs(obj.matrix_world.determinant()) > 1e-12:
+        run.sewing.freeze(root, obj)
+        run.fit_display.freeze(root, obj)
+        return True
+    return False

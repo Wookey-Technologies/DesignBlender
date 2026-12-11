@@ -117,7 +117,7 @@ class Runner:
     def alive(self):
         return self._thread.is_alive()
 
-    def submit_frame(self, frame, bodies, matrix, seconds):
+    def submit_frame(self, frame, bodies, matrix, seconds, transforms=None):
         """One evaluated pose from the main thread; no Blender data is retained."""
         from . import Body
         from .moving import same_topology
@@ -130,7 +130,8 @@ class Runner:
                 raise SolverError("Keep the completed frame before simulating the next one.")
             self.revision += 1
             self._frame_busy = True
-            self._frame = (frame, copied, np.array(matrix, copy=True), seconds)
+            poses = None if transforms is None else np.array(transforms, copy=True)
+            self._frame = (frame, copied, np.array(matrix, copy=True), seconds, poses)
             self._frame_ready.set()
 
     def take_frame(self):
@@ -149,17 +150,23 @@ class Runner:
                 if self._stopping.is_set():
                     break
                 with self._lock:
-                    frame, bodies, matrix, seconds = self._frame
+                    frame, bodies, matrix, seconds, transforms = self._frame
                     self._frame = None
                     self._frame_ready.clear()
+                if transforms is not None:
+                    data.frame_before = getattr(data, 'frame_after', transforms)
+                    data.frame_after = transforms
                 steps = simulation.begin_frame(bodies, matrix, seconds) if seconds else 0
                 for step in range(steps):
                     if self._stopping.is_set():
                         break
-                    simulation.animation_step((step + 1) / steps, seconds / steps)
+                    fraction = (step + 1) / steps
+                    if transforms is not None:
+                        data.frame_fraction = fraction
+                    simulation.animation_step(fraction, seconds / steps)
                     self.steps += 1
                 else:
-                    positions = simulation.positions() if seconds else np.array(data.positions, copy=True)
+                    positions = simulation.positions() if seconds or transforms is not None else np.array(data.positions, copy=True)
                     if not np.isfinite(positions).all():
                         raise SolverError(f"Frame {frame}: the cloth has invalid coordinates.")
                     from .moving import diagnostics

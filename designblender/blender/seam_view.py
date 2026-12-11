@@ -12,6 +12,7 @@ from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps, StallHistory
 from . import pattern_editor, shape_object, state, store
 
 _display = None
+_others = {}
 
 
 class Display:
@@ -101,41 +102,46 @@ class Display:
 
 def begin(root, obj, garment, mesh, positions):
     global _display
+    clear()
     _display = Display(root, obj, garment, mesh, positions)
 
 
 def clear(*_):
     global _display
     _display = None
+    _others.clear()
 
 
 def current(context):
     global _display
-    if _display is None:
-        return None
     root = state.root(context)
-    if root is None or root.name != _display.root:
+    display = _others.get(root.name, _display) if root else None
+    if display is None or root.name != display.root:
         return None
-    if not _display.valid():
-        if _display.stopped:
-            clear()
+    if not display.valid():
+        if display.stopped:
+            if display is _display:
+                _display = None
+            else:
+                _others.pop(display.root, None)
         return None
-    return _display
+    return display
 
 
 def changed(scene, depsgraph):
     """Only reread stopped geometry when Blender says it changed."""
-    if _display is None or not _display.stopped:
-        return
-    if not _display.valid():
-        clear()
-        return
-    obj = bpy.data.objects.get(_display.object)
-    for update in depsgraph.updates:
-        if (update.is_updated_geometry and update.id.original in (obj, obj.data)
-                and not _display.unchanged_geometry(obj)):
-            clear()
-            return
+    global _display
+    for display in list(_others.values()) + ([_display] if _display else []):
+        if not display.stopped:
+            continue
+        obj = bpy.data.objects.get(display.object)
+        if (not display.valid() or any(update.is_updated_geometry
+                and update.id.original in (obj, obj.data) and not display.unchanged_geometry(obj)
+                for update in depsgraph.updates)):
+            if display is _display:
+                _display = None
+            else:
+                _others.pop(display.root, None)
 
 
 def wrapped(context, text):
@@ -179,7 +185,17 @@ def labels(layout, context, text, rows=0):
 
 
 def panel(layout, context):
-    display = current(context)
+    displays = ([_display] if _display else []) + list(_others.values())
+    if len(displays) > 1:
+        for display in displays:
+            if display.valid() and display.measure.seams:
+                layout.label(text=display.root)
+                _panel(layout, context, display)
+    else:
+        _panel(layout, context, current(context))
+
+
+def _panel(layout, context, display):
     if display is None or not display.measure.seams:
         return
     box = layout.column(align=True)
@@ -198,8 +214,13 @@ def draw():
     context = bpy.context
     if context.region_data is None or not context.space_data.overlay.show_overlays:
         return
-    display = current(context)
-    if display is None or not len(display.lines):
+    displays = ([_display] if _display else []) + list(_others.values())
+    for display in displays:
+        _draw(context, display)
+
+
+def _draw(context, display):
+    if display is None or not display.valid() or not len(display.lines):
         return
     obj = bpy.data.objects.get(display.object)
     if not obj.visible_get() or not obj.visible_in_viewport_get(context.space_data):

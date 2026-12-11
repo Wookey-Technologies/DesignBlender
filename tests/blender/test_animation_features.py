@@ -11,7 +11,7 @@ import numpy as np
 import designblender
 from designblender.blender import (
     animation, animation_cache, body, fabric_look, fit_map, graphic_look,
-    shape_object, store, surface_parts,
+    outfit, shape_object, store, surface_parts,
 )
 from designblender.core import drape, sizes
 from animation_samples import garment, playback, points, transform
@@ -294,6 +294,7 @@ class AnimationFeaturesTest(unittest.TestCase):
         before = shape_object.read(other)
         other_parts = {obj.name: points(obj) for obj in other_root.children if obj.type == 'MESH'}
         bpy.context.scene.designblender.garment = self.root
+        outfit.choose(self.root, other_root, 'IGNORE')
         settings = bpy.context.scene.designblender_simulation
         settings.gravity, settings.start_frame, settings.end_frame = False, 1, 3
         job = animation.Job(bpy.context)
