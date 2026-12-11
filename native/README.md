@@ -19,6 +19,7 @@ See [hardware weight](HARDWARE_WEIGHT.md) for added mass, limits and measurement
 See [thread measurements](THREADS.md) for automatic thread counts and Blender's core budget.
 See [outfit measurements](OUTFITS.md) for kept cloth, moving layers and worn examples.
 See [interior sewing](POCKETS.md) for patch pockets, lining joins, side selection and measurements.
+See [wind and tacks](WIND_AND_TACKS.md) for air forces, closing threads and checks.
 
 ## Fast cloth motion
 
@@ -76,7 +77,7 @@ repository, branch `codex/blender-clothing`, commit
   derivatives participate in both vertex blocks and the static solve. The
   dynamic line search includes this same energy. No hinge is added between
   the sheets, and the supporting mesh's bending and authored folds remain.
-  `VbdScene` closes these joins without welding them. C API behavior version 18
+  `VbdScene` closes these joins without welding them. C API behavior version 21
   admits interior mesh edges, derives their thickness/contact gap, selects a
   side using layers or arrangement, and measures `dbs_sewn` at that gap. See
   `POCKETS.md` for the scope and reproducible checks.

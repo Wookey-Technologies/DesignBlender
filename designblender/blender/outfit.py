@@ -6,7 +6,7 @@ import numpy as np
 from bpy.props import CollectionProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Operator, PropertyGroup
 
-from . import shape_object, state, store
+from . import hidden_pieces, shape_object, state, store
 
 MODES = (('IGNORE', 'Ignore', 'Leave this garment out of the run'),
          ('STILL', 'Keep Still', 'Keep its drape, or follow its saved animation'),
@@ -25,7 +25,10 @@ def visible(root, obj):
 def nearby(a, b):
     def bounds(obj):
         from mathutils import Vector
-        points = np.array([shape_object.world_matrix(obj) @ Vector(p) for p in obj.bound_box])
+        if hidden_pieces.hidden(obj.parent):  # the box leaves them out
+            points = shape_object.read(obj).positions
+        else:
+            points = np.array([shape_object.world_matrix(obj) @ Vector(p) for p in obj.bound_box])
         return points.min(0), points.max(0)
     low, high = bounds(a)
     other_low, other_high = bounds(b)

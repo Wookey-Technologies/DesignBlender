@@ -60,6 +60,21 @@ class SewingTest(unittest.TestCase):
         sewing.reverse_seam(self.g, seam.id)
         self.assertEqual(doc.dumps(self.g), before)
 
+    def test_fold_fields_are_independent_and_checked_before_changing_any_seam(self):
+        seam = self.sew()
+        other = sewing.add_seam(self.g, [Span(self.left.outline[0].id)], [Span(self.right.outline[0].id)])
+        sewing.set_fold(self.g, [seam.id, other.id], direction="valley")
+        sewing.set_fold(self.g, [seam.id], angle=1.2)
+        self.assertEqual((seam.fold.angle, other.fold.angle), (1.2, 0))
+        self.assertEqual([s.fold.direction for s in self.g.seams], ["valley", "valley"])
+        before = doc.dumps(self.g)
+        for ids, values in (([seam.id], {"angle": -1}), ([seam.id], {"angle": float('nan')}),
+                            ([seam.id], {"direction": "up"}), ([seam.id], {"unknown": 1}),
+                            ([seam.id, "missing"], {"angle": 1})):
+            with self.assertRaises(EditError):
+                sewing.set_fold(self.g, ids, **values)
+            self.assertEqual(doc.dumps(self.g), before)
+
     def test_pick_and_delete(self):
         seam = self.sew()
         part = sewing.add_seam(self.g, [Span(self.a, 0.5, 1.0)], [Span(self.right.outline[1].id)])

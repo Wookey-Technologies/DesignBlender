@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-import time
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import bpy
 import numpy as np
+from mathutils import Vector
 
 import designblender
 from designblender import solver
-from designblender.blender import animation, animation_cache, outfit, shape_object, store
+from designblender.blender import animation, animation_cache, body, outfit, shape_object, store, tack_body
+from designblender.core import measure, tacks
+from designblender.solver.point_holds import patch as grip
 from outfit_samples import garments
+from worn_outfit import touching_order
 
 
 def complete(job, frame=None):
@@ -149,7 +153,11 @@ class AnimationOutfitTest(unittest.TestCase):
 
     def test_second_publish_failure_restores_both_previous_meshes_and_modifiers(self):
         previous = self.record()
+        for root in self.roots:
+            shape_object.find(root).modifiers.new('Thickness', 'SOLIDIFY')
+        modifiers = [[(m.name, m.type) for m in shape_object.find(r).modifiers] for r in self.roots]
         shapes = [shape_object.read(shape_object.find(r)).positions for r in self.roots]
+        meshes = len(bpy.data.meshes)
         job = self.job()
         complete(job)
         attach = animation_cache.attach
@@ -161,6 +169,8 @@ class AnimationOutfitTest(unittest.TestCase):
             with self.assertRaisesRegex(OSError, 'second cache'):
                 job.close('Animation complete')
         self.assert_records(previous)
+        self.assertEqual([[(m.name, m.type) for m in shape_object.find(r).modifiers] for r in self.roots], modifiers)
+        self.assertEqual(len(bpy.data.meshes), meshes)
         for root, points in zip(self.roots, shapes):
             np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, points)
 
@@ -215,6 +225,77 @@ class AnimationOutfitTest(unittest.TestCase):
             np.testing.assert_array_equal(animation_cache.positions(obj, frame), positions)
         self.assertGreater(np.linalg.norm(expected[-1]-expected[0], axis=1).max(), .005)
         self.assertTrue(all(not r['inside'] and not r['crossings'] for r in job.reports))
+
+    def test_animated_wind_and_body_tack_keep_the_jacket_outside_its_recorded_shirt(self):
+        self.scene.designblender_simulation.end_frame = 16
+        target = self.scene.designblender.body
+        target.keyframe_insert('location', frame=1)
+        target.location.x += .02
+        target.keyframe_insert('location', frame=16)
+        previous = self.record()
+        shirt, jacket = self.roots
+        inner = shape_object.find(shirt)
+        path = Path(animation_cache.record(inner)['path'])
+        contents = path.read_bytes()
+        outfit.choose(jacket, shirt, 'STILL')
+        self.scene.frame_set(1)
+        g = store.load(jacket)
+        mesh, points, _ = shape_object.starting_shape(jacket, g)
+        patch = grip(mesh, g.pieces[0].id, (0, -.04), .01)
+        place = patch.center(points)
+        fingerprint, vertices, triangles = tack_body.surface(bpy.context, target)
+        raised = place + (0, 0, .04)
+        feet, _ = measure.tri_closest_features(raised, *vertices[triangles].transpose(1, 0, 2))
+        face = np.argmin(np.linalg.norm(feet-raised, axis=1))
+        tri, foot = vertices[triangles[face]], feet[face]
+        uv = np.linalg.lstsq((tri[1:]-tri[0]).T, foot-tri[0], rcond=None)[0]
+        anchor = tack_body.make(jacket, fingerprint, triangles[face], np.r_[1-uv.sum(), uv], foot)
+        tack = tacks.add(g, g.pieces[0].id, (0, -.04), body=anchor, length=.015)
+        store.save(jacket, g)
+        bpy.ops.designblender.add_wind()
+        field = bpy.context.object
+        direction = place-foot
+        direction[2] = 0
+        field.rotation_euler = Vector(direction).to_track_quat('Z', 'Y').to_euler()
+        field.field.noise = 0
+        field.field.strength = 0
+        field.field.keyframe_insert('strength', frame=1)
+        field.field.strength = 6
+        field.field.keyframe_insert('strength', frame=8)
+
+        def record_jacket():
+            job = self.job()
+            self.assertEqual(complete(job), 'Animation complete')
+            job.close('Animation complete')
+            result = []
+            for frame in range(1, 17):
+                self.scene.frame_set(frame)
+                lower, upper = [animation_cache.positions(shape_object.find(root), frame) for root in self.roots]
+                near, reversed_order = touching_order(lower, shape_object.read(inner).triangles, upper)
+                self.assertGreater(near, 20, frame)
+                self.assertEqual(reversed_order, 0, frame)
+                self.assertEqual(job.reports[frame-1]['inside'], 0, frame)
+                self.assertEqual(job.reports[frame-1]['crossings'], 0, frame)
+                result.append(upper)
+            self.assertTrue(animation_cache.enabled(shape_object.find(jacket)))
+            self.assertFalse(job.changed(bpy.context))
+            return np.array(result)
+
+        self.scene.designblender_simulation.wind = False
+        calm = record_jacket()
+        self.scene.designblender_simulation.wind = True
+        blown = record_jacket()
+        self.assertGreater(np.linalg.norm(blown[-1]-calm[-1], axis=1).max(), .0005)
+        moved_anchor = tacks.place(store.load(jacket).tacks[0].body, body.read(bpy.context, target).positions)
+        self.assertLess(np.linalg.norm(patch.center(blown[-1])-moved_anchor), .025)
+        g = store.load(jacket)
+        tacks.delete(g, [tack.id])
+        store.save(jacket, g)
+        loose = record_jacket()
+        self.assertGreater(np.linalg.norm(patch.center(loose[-1])-moved_anchor),
+                           np.linalg.norm(patch.center(blown[-1])-moved_anchor)+.005)
+        self.assertEqual(inner[animation_cache.PROPERTY], previous[0])
+        self.assertEqual(path.read_bytes(), contents)
 
     def test_stale_short_missing_and_corrupt_obstacles_refuse_before_changing_any_cache(self):
         self.record()

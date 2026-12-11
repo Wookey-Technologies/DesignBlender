@@ -58,6 +58,31 @@ class AnimationRunnerTest(unittest.TestCase):
         return SimpleNamespace(positions=sim.positions(), locked=np.zeros(3, bool),
                                rest=sim.positions()[:, :2], triangles=np.array(((0, 1, 2),)), seams=[])
 
+    def test_wind_moves_smoothly_from_frame_to_frame_and_still_air_is_never_set(self):
+        sim = Simulation()
+        seen = []
+        sim.set_wind = lambda winds: seen.append((sim.steps, winds))
+        first, second = [((0., 0., 0.), 0., 5)], [((4., 0., 8.), 1., 5)]
+        runner = Runner(sim, self.data(sim), animation=True, winds=first)
+        try:
+            for frame, seconds, winds in ((1, 0, first), (2, 1/24, second), (3, 1/24, second), (4, 1/24, [])):
+                runner.submit_frame(frame, [], np.eye(4), seconds, winds=winds)
+                wait(lambda: runner._completed_frame is not None)
+                runner.take_frame()
+        finally:
+            runner.stop()
+        self.assertEqual(seen[:6], [(0, first), *((k, [((k + 1., 0., 2. * (k + 1)), (k + 1) / 4, 5)]) for k in range(4)),
+                                    (8, [])])
+        self.assertTrue(all(winds == [] for _, winds in seen[5:]))
+        calm = Simulation()
+        runner = Runner(calm, self.data(calm), animation=True)  # it has no set_wind to call
+        try:
+            runner.submit_frame(1, [], np.eye(4), 1/24)
+            wait(lambda: runner._completed_frame is not None)
+            self.assertEqual(runner.error, '')
+        finally:
+            runner.stop()
+
     def test_pose_requests_are_copied_and_all_work_runs_off_the_calling_thread(self):
         sim = Simulation()
         sim.proceed.clear()

@@ -126,6 +126,9 @@ def apply_size(root):
         for pin in piece.pins:
             if pin.id in targets:
                 pin.target = tuple(float(v) for v in frame[:3, :3] @ targets[pin.id] + frame[:3, 3])
+    for tack in garment.tacks:
+        if tack.body is not None:
+            tack.body.position = tuple(float(v) for v in frame[:3, :3] @ tack.body.position + frame[:3, 3])
     for child, inverse in zip(children, inverses):
         child.matrix_parent_inverse = compensation @ inverse
     result = finished_mesh.find(root)
@@ -263,7 +266,8 @@ def show(root, mesh, positions):
     fabric_look.make_local(root)
     garment = store.load(root)
     fabric_look.refresh(root, garment)
-    from . import surface_parts
+    from . import hidden_pieces, surface_parts
+    hidden_pieces.refresh(root)
     surface_parts.refresh(root, garment)
     return obj
 

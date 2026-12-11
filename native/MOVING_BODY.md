@@ -1,7 +1,8 @@
 # Moving bodies
 
 Animation is an additive Runner mode; ordinary draping follows its original
-code path. There is no garment document change. The native ABI is 18. The
+code path. Animation adds no garment document fields. The combined native ABI is 21,
+with wind and tacks retained from main and garment schema 19. The
 600-step comparison against the local `main` library remains bitwise equal.
 
 Blender evaluates one mesh per frame on its main thread. `AnimationBody` keeps
@@ -273,7 +274,7 @@ apiece, with one solver thread; maximum difference is 0 m.
 Keep Still means follow the existing animation. Before starting, Blender checks
 that its recording is current, readable and covers the full requested range.
 It submits each frame's cached cloth along with the evaluated body, and locks
-that garment's points. The cache itself is never rewritten. Native ABI 18 opts
+that garment's points. The cache itself is never rewritten. Native ABI 21 opts
 only these outfits into carrying against fixed cloth as well as skin. The
 cached targets enter the carry before contact searches; linear intermediate
 poses use the same samples as PC2 playback. Their travel contributes to the

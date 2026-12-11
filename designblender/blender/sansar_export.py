@@ -258,6 +258,9 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     warnings = list(welded.warnings) + warnings
+    from . import wind
+    if wind.read(context):
+        warnings.append('Sansar export keeps the draped shape but leaves out wind. Set up wind again in the destination.')
     if left_out:
         names = ", ".join(p.name for p in left_out)
         warnings.append(f"Left out pieces with no 3D shape: {names}.")

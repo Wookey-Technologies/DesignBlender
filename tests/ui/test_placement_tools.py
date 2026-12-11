@@ -220,14 +220,20 @@ def test_panel_slider_drag_is_one_undo_step(ui):
     _, front_id, _ = _make_scene(ui, paired=False)
     yield from _setup_3d_view(ui)
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    # Other panels leave this editor scrolled; the field search starts at the top.
+    ui.at = (sidebar.x + 80, sidebar.y + 80)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    for _ in range(35):
+        ui.send("WHEELUPMOUSE", "PRESS")
+        yield
     orig_place = ui.garment().piece(front_id).placement
     orig_positions = _shape().positions.copy()
 
-    # Drag across the left-center of Placement rows (top-down, skipping header/Fit Guides):
-    # hits labels and Reset harmlessly, never hits Remove or Simulation below.
+    # Search below the guide controls, allowing for panels above Placement.
     found = False
     x_start = sidebar.x + int(sidebar.width * 0.30)
-    for dy in range(sidebar.height - 140, max(sidebar.height - 520, 40), -16):
+    for dy in range(sidebar.height - 140, 40, -16):
         y = sidebar.y + dy
         ui.at = (x_start, y)
         ui.send("MOUSEMOVE", "NOTHING")
@@ -259,6 +265,7 @@ def test_panel_slider_drag_is_one_undo_step(ui):
                 "Dragging a placement field took more than one undo step"
             assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
             break
+    ui.screenshot("placement_slider_fields")
     assert found, "Could not locate and drag a field in the Placement panel"
 
     root = state.root(bpy.context)

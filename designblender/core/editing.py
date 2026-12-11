@@ -204,7 +204,7 @@ def copy_pieces(garment, piece_ids):
     Only those pieces and their shape-linked partners are copied. Everything
     else is shared with the original, so do not add or remove anything.
     """
-    if any(p.buttons or p.buttonholes or p.pins or p.hardware for p in garment.pieces):
+    if any(p.buttons or p.buttonholes or p.pins or p.hardware or p.tack_points for p in garment.pieces):
         return copy.deepcopy(garment)
     touched = set(piece_ids)
     for piece_id in piece_ids:
@@ -359,7 +359,7 @@ def _copy_pieces(garment, piece_ids):
             graphic.id = renew(graphic.id)
         for item in piece.buttons + piece.buttonholes + piece.hardware:
             item.id = renew(item.id)
-        piece.pins = []
+        piece.pins, piece.tack_points = [], []
         piece.placement = None
         if piece.symmetry is not None:
             piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
@@ -483,6 +483,7 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
     for piece, scaled in zip(garment.pieces, work.pieces):
         piece.pins[:] = [pin for pin in piece.pins if pin.id in places]
         piece.hardware[:] = [item for item in piece.hardware if item.id in places]
+        piece.tack_points[:] = [point for point in piece.tack_points if point.id in places]
         for item, other in zip(piece.hardware, scaled.hardware):
             item.scale, item.lift = other.scale, other.lift
         for item in buttons.anchors(piece):
@@ -501,6 +502,7 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
             piece.placement.location = scaled.placement.location
     for attachment, scaled in zip(garment.attachments, work.attachments):
         attachment.width = scaled.width
+    garment.tacks = work.tacks
     for stitch, scaled in zip(garment.stitches, work.stitches):
         stitch.offset, stitch.spacing = scaled.offset, scaled.spacing
 

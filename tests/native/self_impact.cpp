@@ -503,7 +503,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==18,"Interior sewing and cached animated outfits need library version 18");
+    require(dbs_version()==21,"Interior sewing, wind, tacks and cached animated outfits need library version 21");
     for(bool still : {false,true})
     {
         dbs_session s(1);

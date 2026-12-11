@@ -13,7 +13,7 @@ from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
 from ..solver import outfit as cloth_scene
-from . import animation_cache, body, drape_record, drape_run, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store
+from . import animation_cache, body, drape_record, drape_run, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store, tack_body, wind
 
 _job = None
 _message = ''
@@ -95,8 +95,11 @@ class Job:
                 raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
             if left_out:
                 raise solver.SolverError(f'{root.name}: Place every active piece before simulating an animation.')
+            places, moved, lost = tack_body.resolve(context, root, garment, self.target)
+            tack_body.keep(root, places, moved)
+            self.warnings.extend(lost)
             data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root),
-                hardware_footprints=hardware_mesh.footprints(root, garment))
+                hardware_footprints=hardware_mesh.footprints(root, garment), body_points=places)
             self.warnings.extend(w for w in warnings if w.startswith('Hardware '))
             warnings = [w for w in warnings if not w.startswith('Hardware ')]
             if warnings:
@@ -140,10 +143,10 @@ class Job:
         seam_view.clear()
         self.runner = Runner(backend, data, bodies,
                              -9.81 if settings.gravity else 0, 0 if settings.floor else None,
-                             animation=True)
+                             animation=True, winds=wind.read(context))
         self.runner.submit_frame(self.start, bodies, np.eye(4), 0,
                                  None if len(self.participants) == 1 else data.frame_after,
-                                 data.cached_after if data.cached_regions else None)
+                                 data.cached_after if data.cached_regions else None, winds=wind.read(context))
 
     def changed(self, context):
         try:
@@ -215,7 +218,7 @@ class Job:
                 member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
             matrix = np.asarray(shape_object.world_matrix(self.root)) @ self.inverse
             self.runner.submit_frame(self.pending, bodies, matrix, self.seconds,
-                                     matrices if len(self.participants) > 1 else None, cached)
+                                     matrices if len(self.participants) > 1 else None, cached, winds=wind.read(context))
         return None
 
     def close(self, message, keep=True):
@@ -237,6 +240,14 @@ class Job:
         scene = bpy.data.scenes.get(self.scene_name)
         if keep and self.completed >= self.start and scene is not None:
             scene.frame_set(self.completed)
+            for member in self.members:
+                places, moved, _ = tack_body.resolve(bpy.context, member.root, store.load(member.root), self.target)
+                tack_body.keep(member.root, places, moved)
+                if moved:
+                    member.document = member.root[store.PROPERTY]
+                    animation_cache.attach(member.root, member.obj, member.cache, self.start, member.reports)
+                member.mesh = member.obj.data.session_uid
+                member.shape = animation_cache.stamp(member.obj)
             message += f'. Kept frames {self.start}–{self.completed}'
             from . import surface_parts
             for member in self.members:

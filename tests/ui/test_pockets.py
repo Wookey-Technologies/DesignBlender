@@ -15,6 +15,8 @@ def test_place_on_sewn_lines(ui):
     sleeve = add_rectangle(g, 'Sleeve', .1, .2)
     sleeve.placement = None
     root = store.create(bpy.context, g)
+    root.location, root.rotation_euler, root.scale = (.3, .4, .2), (.2, .3, .4), (3, 3, 3)
+    bpy.context.view_layer.update()
     bpy.context.scene.designblender.garment = root
     state.selection.clear()
     state.selection.update((g.pieces[1].id, sleeve.id))

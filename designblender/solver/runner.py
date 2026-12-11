@@ -16,6 +16,15 @@ _STILL_STEPS = 60
 _FIT_RATE = .10  # at most ten percentage points per second of cloth time
 
 
+def _between(before, after, fraction):
+    """Winds partway from one frame's to the next frame's."""
+    if len(before) != len(after):
+        return after
+    def mix(a, b):
+        return a * (1 - fraction) + b * fraction
+    return [(tuple(map(mix, a[0], b[0])), mix(a[1], b[1]), b[2]) for a, b in zip(before, after)]
+
+
 class Runner:
     """Start it, poll `take_positions` and `state`, then call `stop`.
 
@@ -24,7 +33,7 @@ class Runner:
     running, and goes back to "running" if something moves it again.
     """
 
-    def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None, animation=False):
+    def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None, animation=False, winds=()):
         self.state = "starting"
         self.error = ""
         self.steps = 0
@@ -35,6 +44,7 @@ class Runner:
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._gravity = None  # a change the thread has not applied yet
+        self._wind = list(winds) or None  # as above; still air needs no call
         self._grab = None
         self._pins = None
         self._held = False
@@ -96,6 +106,14 @@ class Runner:
             if self.state == "settled":
                 self.state = "running"
 
+    def set_wind(self, winds):
+        """Replace every wind: (velocity in m/s, gusts, seed) each."""
+        with self._lock:
+            self.revision += 1
+            self._wind = list(winds)
+            if self.state == "settled":
+                self.state = "running"
+
     def grab(self, vertices, targets):
         """Hold these points at the latest targets; discard older requests."""
         with self._lock:
@@ -133,7 +151,7 @@ class Runner:
     def alive(self):
         return self._thread.is_alive()
 
-    def submit_frame(self, frame, bodies, matrix, seconds, transforms=None, obstacles=None):
+    def submit_frame(self, frame, bodies, matrix, seconds, transforms=None, obstacles=None, winds=()):
         """One evaluated pose from the main thread; no Blender data is retained."""
         from . import Body
         from .moving import same_topology
@@ -148,7 +166,7 @@ class Runner:
             self._frame_busy = True
             poses = None if transforms is None else np.array(transforms, copy=True)
             cached = None if obstacles is None else np.array(obstacles, copy=True)
-            self._frame = (frame, copied, np.array(matrix, copy=True), seconds, poses, cached)
+            self._frame = (frame, copied, np.array(matrix, copy=True), seconds, poses, cached, list(winds))
             self._frame_ready.set()
 
     def take_frame(self):
@@ -161,13 +179,16 @@ class Runner:
         try:
             simulation = backend.start_animation(data, bodies, gravity, floor)
             refusals = 0
+            blowing, self._wind = self._wind or [], None
+            if blowing:
+                simulation.set_wind(blowing)
             self.state = 'running'
             while not self._stopping.is_set():
                 self._frame_ready.wait()
                 if self._stopping.is_set():
                     break
                 with self._lock:
-                    frame, bodies, matrix, seconds, transforms, cached = self._frame
+                    frame, bodies, matrix, seconds, transforms, cached, winds = self._frame
                     self._frame = None
                     self._frame_ready.clear()
                 if transforms is not None:
@@ -183,9 +204,13 @@ class Runner:
                     fraction = (step + 1) / steps
                     if transforms is not None or cached is not None:
                         data.frame_fraction = fraction
+                    if winds != blowing:
+                        simulation.set_wind(_between(blowing, winds, fraction))
                     simulation.animation_step(fraction, seconds / steps)
                     self.steps += 1
                 else:
+                    if steps:
+                        blowing = winds
                     positions = simulation.positions() if seconds or transforms is not None else np.array(data.positions, copy=True)
                     if not np.isfinite(positions).all():
                         raise SolverError(f"Frame {frame}: the cloth has invalid coordinates.")
@@ -228,6 +253,7 @@ class Runner:
                 with self._lock:
                     revision, held = self.revision, self._held
                     gravity, self._gravity = self._gravity, None
+                    wind, self._wind = self._wind, None
                     grab, self._grab = self._grab, None
                     fit, self._fit = self._fit, None
                     steam, self._steam = self._steam, None
@@ -244,6 +270,9 @@ class Runner:
                     before = None
                 if gravity is not None:
                     simulation.set_gravity(gravity)
+                    before = None
+                if wind is not None:
+                    simulation.set_wind(wind)
                     before = None
                 if fit is not None:
                     target = fit
@@ -279,7 +308,7 @@ class Runner:
                     resting = simulation.sewn() and all(
                         np.percentile(moved[piece], 95) < still for piece in moving)
                     with self._lock:
-                        resting = (resting and self._gravity is None
+                        resting = (resting and self._gravity is None and self._wind is None
                                    and self._grab is None and not self._held
                                    and self._pins is None
                                    and self._fit is None and not fitting

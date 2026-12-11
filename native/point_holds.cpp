@@ -32,15 +32,23 @@ void PointHolds::clear(cf::VbdScene& scene, uint32_t mesh, const std::vector<uin
 
 void PointHolds::apply(cf::VbdScene& scene, uint32_t mesh, const std::vector<uint32_t>& hand, double seconds)
 {
+    shorten(scene, mesh, seconds);
     refresh(scene, mesh, hand, seconds);
-    if (!buttons.empty())
+    if (joined())
         scene.updateSoftPins = [this, &scene, mesh, hand] { refresh(scene, mesh, hand, 0); };
 }
 
 void PointHolds::refresh(cf::VbdScene& scene, uint32_t mesh, const std::vector<uint32_t>& hand, double seconds)
 {
-    previous.clear();
     const auto held = grabbed(scene, mesh, hand);
+    // A thread can go slack between solver colors. Remove its last pull first.
+    for (auto vertex : previous)
+    {
+        const auto v = scene.particle(mesh, vertex);
+        if (scene.pinFrames[v] != cf::PinFrame::WorldLocked && !held.count(v))
+            scene.pinStrength[v] = 0;
+    }
+    previous.clear();
     struct Sum { double k = 0, damping = 0, coupled = 0; cf::Vec3 weighted, external; };
     std::map<uint32_t, Sum> sums;
     auto add = [&](const PointSpring& spring, cf::Vec3 target, bool stationary, bool coupled) {
@@ -62,7 +70,7 @@ void PointHolds::refresh(cf::VbdScene& scene, uint32_t mesh, const std::vector<u
         add(spring, spring.target, false, false);
     for (const auto& pin : pins)
         add(pin, pin.target, true, false);
-    if (!buttons.empty())
+    if (joined())
     {
         scene.coupledPinStrength.assign(scene.positions.size(), 0);
         scene.uncoupledPinTargets.resize(scene.positions.size());
@@ -93,6 +101,10 @@ void PointHolds::refresh(cf::VbdScene& scene, uint32_t mesh, const std::vector<u
         for (const auto& spring : button.right)
             add(spring, scene.positions.get(scene.particle(mesh, spring.vertex)) - delta * right, false, true);
     }
+    for (const auto& tack : tacks)
+        if (!tack.body)
+            scene.coupledPinGroups.emplace_back(scene.particle(mesh, tack.a[0]), scene.particle(mesh, tack.b[0]));
+    pull(scene, mesh, [&](const PointSpring& spring, cf::Vec3 target, bool cloth) { add(spring, target, false, cloth); });
     double total = 0;
     for (const auto& entry : sums)
         total += entry.second.k;
@@ -104,10 +116,10 @@ void PointHolds::refresh(cf::VbdScene& scene, uint32_t mesh, const std::vector<u
                 strength *= old / scene.adjustableAnchorStiffness;
     for (const auto& [v, sum] : sums)
     {
-        const double other = buttons.empty() ? scene.pinStrength[v] * scene.adjustableAnchorStiffness : 0;
+        const double other = !joined() ? scene.pinStrength[v] * scene.adjustableAnchorStiffness : 0;
         scene.pinTargets.set(v, (sum.weighted + scene.pinTargets.get(v) * other) / (sum.k + other));
         scene.pinStrength[v] = (sum.k + other) / scene.adjustableAnchorStiffness;
-        if (!buttons.empty())
+        if (joined())
         {
             scene.coupledPinStrength[v] = sum.coupled / scene.adjustableAnchorStiffness;
             scene.uncoupledPinTargets[v] = sum.k > sum.coupled ? sum.external / (sum.k-sum.coupled) : scene.positions.get(v);

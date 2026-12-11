@@ -71,6 +71,7 @@ def attach(root, obj, cache, start, diagnostics):
     modifier.frame_start = start
     modifier.frame_scale = 1
     modifier.interpolation = 'LINEAR'
+    obj.modifiers.move(len(obj.modifiers)-1, 0)  # it replaces every position, so others follow it
     obj[PROPERTY] = json.dumps(dict(start=start, end=start + cache.count-1,
                                    path=cache.path,
                                    document=root[store.PROPERTY], shape=stamp(obj), stale=False,
@@ -100,7 +101,7 @@ def publish(members, start):
         modifier = obj.modifiers.get(MODIFIER)
         playback = None if modifier is None else {key: getattr(modifier, key) for key in (
             'cache_format', 'filepath', 'frame_start', 'frame_scale', 'interpolation', 'show_viewport', 'show_render')}
-        previous.append((obj, obj.data.copy(), obj.get(PROPERTY), playback))
+        previous.append((obj, obj.data.copy(), obj.get(PROPERTY), playback, obj.modifiers.find(MODIFIER)))
     try:
         for member in members:
             matrix = np.asarray(shape_object.world_matrix(member.obj))
@@ -108,8 +109,11 @@ def publish(members, start):
             shape_object.show(member.root, member.mesh_data, positions)
             attach(member.root, member.obj, member.cache, start, member.reports)
     except Exception:
-        for obj, mesh, saved, playback in previous:
+        for obj, mesh, saved, playback, index in previous:
+            replaced = obj.data
             obj.data = mesh
+            if replaced.users == 0:
+                bpy.data.meshes.remove(replaced)
             clear(obj)
             if saved is not None:
                 obj[PROPERTY] = saved
@@ -117,9 +121,10 @@ def publish(members, start):
                 modifier = obj.modifiers.new(MODIFIER, 'MESH_CACHE')
                 for key, value in playback.items():
                     setattr(modifier, key, value)
+                obj.modifiers.move(len(obj.modifiers)-1, index)
         raise
     else:
-        for _, mesh, _, _ in previous:
+        for _, mesh, _, _, _ in previous:
             bpy.data.meshes.remove(mesh)
 
 

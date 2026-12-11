@@ -16,7 +16,7 @@ file(GENERATE OUTPUT eigen-source.txt CONTENT "${eigen_SOURCE_DIR}\n")
 find_package(Threads REQUIRED)
 
 file(GLOB SOLVER_SOURCES CONFIGURE_DEPENDS SansarClothFit/*.cpp)
-add_library(clothfit OBJECT fast_cloth.cpp cloth_translation.cpp body_holds.cpp point_holds.cpp rest_size.cpp elastic.cpp piece_loads.cpp hardware_weight.cpp surface_stitches.cpp moving_frame.cpp moving_body.cpp cloth_separation.cpp ${SOLVER_SOURCES})
+add_library(clothfit OBJECT fast_cloth.cpp cloth_translation.cpp body_holds.cpp point_holds.cpp tacks.cpp wind.cpp rest_size.cpp elastic.cpp piece_loads.cpp hardware_weight.cpp surface_stitches.cpp moving_frame.cpp moving_body.cpp cloth_separation.cpp ${SOLVER_SOURCES})
 set_target_properties(clothfit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(designblender_solver SHARED capi.cpp $<TARGET_OBJECTS:clothfit>)
 set_target_properties(designblender_solver PROPERTIES PREFIX "")
