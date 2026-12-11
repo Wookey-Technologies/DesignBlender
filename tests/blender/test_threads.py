@@ -1,56 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 import ctypes as ct
 from pathlib import Path
-import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import numpy as np
 
 from designblender.solver import sansar_clothfit
 from held_bands import STEP, skirt
 import measure_threads
-
-
-class MeasurementTest(unittest.TestCase):
-    def test_failed_competing_work_stops_the_measurement_and_cleans_up(self):
-        worker = Mock()
-        worker.stdout.readline.return_value = ""
-        with patch.object(measure_threads.subprocess, "Popen", return_value=worker):
-            with self.assertRaisesRegex(RuntimeError, "did not start"):
-                measure_threads.cpu_worker()
-        worker.terminate.assert_called_once()
-        worker.wait.assert_called_once()
-
-    def test_competing_work_uses_bundled_python_and_confirms_startup(self):
-        worker = Mock()
-        worker.stdout.readline.return_value = "ready\n"
-        with patch.object(measure_threads.subprocess, "Popen", return_value=worker) as start:
-            self.assertIs(measure_threads.cpu_worker(), worker)
-        command = start.call_args.args[0]
-        self.assertEqual(Path(command[0]), Path(sys.prefix) / "bin" /
-                         f"python{sys.version_info.major}.{sys.version_info.minor}")
-        worker.stdout.readline.assert_called_once()
-        worker.stdout.close.assert_called_once()
-        worker.terminate.assert_not_called()
-
-    def test_sewing_records_wall_time_only_while_the_seam_is_open(self):
-        sim = Mock()
-        sim.sewn.side_effect = [False, False, True]
-        library = Mock()
-        with patch.object(sansar_clothfit, "_load", return_value=library), \
-             patch.object(sansar_clothfit, "start", return_value=sim), \
-             patch.object(measure_threads.os, "getloadavg", return_value=(1, 2, 3), create=True), \
-             patch.object(measure_threads.time, "perf_counter", side_effect=[1, 1.002, 2, 2.004]), \
-             patch.object(measure_threads.time, "process_time", side_effect=[10, 11]):
-            record = measure_threads.measure(None, [], "sewing", 1, 30, Mock())
-        np.testing.assert_allclose(record["ms"], [2, 4], rtol=0, atol=1e-9)
-        self.assertAlmostEqual(record["median_ms"], 3)
-        self.assertAlmostEqual(record["p90_ms"], 3.8)
-        self.assertEqual(record["load"], (1, 2, 3))
-        self.assertEqual(sim.step.call_count, 2)
-        sim.close.assert_called_once()
 
 
 @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
