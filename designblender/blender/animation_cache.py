@@ -71,6 +71,7 @@ def attach(root, obj, cache, start, diagnostics):
     modifier.frame_start = start
     modifier.frame_scale = 1
     modifier.interpolation = 'LINEAR'
+    obj.modifiers.move(len(obj.modifiers)-1, 0)  # it replaces every position, so others follow it
     obj[PROPERTY] = json.dumps(dict(start=start, end=start + cache.count-1,
                                    path=cache.path,
                                    document=root[store.PROPERTY], shape=stamp(obj), stale=False,

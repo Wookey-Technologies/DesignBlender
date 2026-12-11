@@ -5,7 +5,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import document, polylines
-from . import finished_mesh, shape_object, simulate, store
+from . import finished_mesh, hidden_pieces, shape_object, simulate, store
 
 _dirty = set()
 _busy = set()
@@ -112,8 +112,10 @@ def _surface(source, depsgraph, both=False, cache=None):
     """
     evaluated = source.evaluated_get(depsgraph)
     mesh = evaluated.to_mesh()
+    hidden = (hidden_pieces.hidden(source.parent) if source.parent is not None and shape_object._MARK in source.data
+              else frozenset())
     try:
-        signature = (source.session_uid, source.data.session_uid, len(mesh.vertices), len(mesh.loops), len(mesh.polygons), both)
+        signature = (source.session_uid, source.data.session_uid, len(mesh.vertices), len(mesh.loops), len(mesh.polygons), both, hidden)
         if cache is not None and cache.get('signature') == signature:
             local = np.empty(len(mesh.vertices)*3, np.float32)
             mesh.vertices.foreach_get('co', local)
@@ -124,6 +126,7 @@ def _surface(source, depsgraph, both=False, cache=None):
             result.back_vertices = cache['back_vertices'] if both else None
             result.back = (*cache['back'], positions[cache['back_vertices']]) if both else None
             result.mid_surface = cache['mid_surface']
+            result.face_piece = cache['face_piece']
             return result
         rest_attr = mesh.attributes.get(shape_object._REST)
         own_attr = mesh.attributes.get(shape_object._PIECE)
@@ -143,22 +146,28 @@ def _surface(source, depsgraph, both=False, cache=None):
         own_attr.data.foreach_get('value', own)
         owner = own[faces] if own_attr.domain == 'FACE' else own[vertices.reshape(-1, 3)[:, 0]]
         area = polylines._cross(flat[:, 1]-flat[:, 0], flat[:, 2]-flat[:, 0])
+        pieces = list(source.data.get(shape_object._MARK, source.data.get(finished_mesh._PIECES, ())))
+        if hidden:
+            # Details treat a hidden piece like one that is not placed.
+            pieces = [None if piece in hidden else piece for piece in pieces]
+            area[np.array([piece is None for piece in pieces])[owner]] = 0
         front = area > 1e-20
         local = np.empty(len(mesh.vertices) * 3, np.float32)
         mesh.vertices.foreach_get('co', local)
         world = np.array(shape_object.world_matrix(source))
         positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
         corners = positions[vertices.reshape(-1, 3)]
-        pieces = list(source.data.get(shape_object._MARK, source.data.get(finished_mesh._PIECES, ())))
         result = Surface((pieces, owner[front], flat[front].astype(float), corners[front]))
         result.vertices = vertices.reshape(-1, 3)[front]
         result.back_vertices = vertices.reshape(-1, 3)[area < -1e-20] if both else None
         result.back = (owner[area < -1e-20], flat[area < -1e-20].astype(float), corners[area < -1e-20]) if both else None
         result.mid_surface = shape_object._MARK in source.data
+        result.face_piece = np.full(len(mesh.polygons), -1, np.int32)
+        result.face_piece[faces] = owner
         if cache is not None:
             cache.update(signature=signature, front=result[:3], front_vertices=vertices.reshape(-1, 3)[front],
                          back=result.back[:2] if both else None, back_vertices=vertices.reshape(-1, 3)[area < -1e-20],
-                         mid_surface=result.mid_surface)
+                         mid_surface=result.mid_surface, face_piece=result.face_piece)
         return result
     finally:
         evaluated.to_mesh_clear()

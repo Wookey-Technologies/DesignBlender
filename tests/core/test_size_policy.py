@@ -10,6 +10,7 @@ from designblender.core import sizes
 # Readers and builders do not mutate the supplied garment. Lists are explicit:
 # a new public function must choose a boundary or explain its exemption here.
 _READERS = {
+    'cloth_strokes': 'pattern_paths',
     'colorways': 'color_items find at_colorway image_keys physical_key',
     'attachments': '',
     'buttons': 'on_cloth items anchors find image_ids fastened_pairs pick material_keys material_items hardware',
