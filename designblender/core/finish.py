@@ -76,15 +76,15 @@ def crossing_witnesses(cloth, body):
 @dataclass
 class FinishedMesh:
     positions: np.ndarray
-    faces: np.ndarray
-    uv: np.ndarray  # (faces, 3, 2), in pattern meters
+    faces: np.ndarray | list  # triangles, or mixed triangles and quads
+    uv: np.ndarray | list  # face corners in pattern meters
     fabrics: list  # fabric IDs; face_fabric indexes into this
     face_fabric: np.ndarray
     thickness: np.ndarray
     vertex_map: np.ndarray  # source vertex -> finished vertex, or -1 if unused
     open_seams: int
     seams: np.ndarray  # (n, 2) vertices of each welded edge
-    rest: np.ndarray  # (faces, 3, 2), before the fabric grain rotation
+    rest: np.ndarray | list  # face corners before the fabric grain rotation
     face_piece: np.ndarray  # indexes into the source shape's pieces
 
 

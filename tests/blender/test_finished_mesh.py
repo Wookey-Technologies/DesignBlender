@@ -17,7 +17,7 @@ from designblender.blender.delaunay import cdt
 from designblender.core import document, fabrics, finish, meshing
 from designblender.core.document import Placement, Seam, Span
 from samples import add_rectangle
-from test_check_tools import _make_draped_tube
+from blender.test_check_tools import _make_draped_tube
 
 
 def flat_panels(spacing=0.025):
