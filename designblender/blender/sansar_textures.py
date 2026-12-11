@@ -4,6 +4,7 @@
 from mathutils import Euler
 import numpy as np
 
+from ..core import stitches
 from ..export import texture_bake
 from . import fabric_look, graphic_look
 
@@ -16,6 +17,8 @@ def matters(root, garment):
     for piece in garment.pieces:
         if piece.state == "off":
             continue
+        if len(stitches.segments(garment, piece.id).positions):
+            return True
         mat = fabric_look.material(root, piece.fabric or garment.default_fabric)
         tex = fabric_look.node(mat, fabric_look.TEXTURE)
         if mat is not None and (tex is None or fabric_look.node(mat, fabric_look.SURFACE) is None):
@@ -64,7 +67,7 @@ def _mapping(mat):
 
 
 def read(root, garment, piece_ids):
-    """Return looks, warnings and whether any available image needs baking."""
+    """Return looks, warnings and whether any decoration needs baking."""
     fabrics = {f.id: f for f in garment.fabrics}
     cache, warnings, looks = {}, [], []
 
@@ -82,6 +85,7 @@ def read(root, garment, piece_ids):
         piece = garment.piece(pid)
         fabric = fabrics[piece.fabric or garment.default_fabric]
         look = texture_bake.Look(fabric.color)
+        look.thread = stitches.segments(garment, pid)
         looks.append(look)
         mat = fabric_look.material(root, fabric.id)
         surface = fabric_look.node(mat, fabric_look.SURFACE)
@@ -114,4 +118,4 @@ def read(root, garment, piece_ids):
             pixels = image_pixels(image, True, f'{piece.name} — {graphic.name}')
             if pixels is not None:
                 look.graphics.append((graphic, pixels))
-    return looks, warnings, any(look.image is not None or look.graphics for look in looks)
+    return looks, warnings, any(look.image is not None or look.graphics or len(look.thread.positions) for look in looks)

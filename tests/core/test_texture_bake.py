@@ -8,10 +8,80 @@ from types import SimpleNamespace
 import numpy as np
 
 from designblender.core.document import Graphic
+from designblender.core.stitches import Segments
 from designblender.export import texture_bake as bake
 
 
 class TextureBakeTest(unittest.TestCase):
+    def thread(self, positions, thickness, color=(1, 1, 1), ids=None, shape=(32, 32)):
+        n = len(positions)
+        data = Segments(np.array(positions, float), np.broadcast_to(thickness, (n,)),
+                        np.broadcast_to(color, (n, 3)), np.array(ids or ['a'] * n))
+        at, ink, alpha = bake.thread_layer(data, np.eye(2), np.zeros(2), shape)
+        coverage = np.zeros(shape)
+        coverage.ravel()[at] = alpha
+        return coverage, ink
+
+    def test_coverage_matches_the_area_of_a_stitch_at_any_angle(self):
+        for width in (0.05, 0.4, 1, 2.3):
+            for angle in np.linspace(0, math.pi, 13):
+                for shift in (0, 0.17, 0.51):
+                    with self.subTest(width=width, angle=angle, shift=shift):
+                        arm = 10 * np.array((math.cos(angle), math.sin(angle)))
+                        middle = np.array((16, 16)) + shift
+                        coverage, _ = self.thread([[middle - arm, middle + arm]], width)
+                        area = 20 * width + math.pi * (width / 2)**2
+                        self.assertAlmostEqual(coverage.sum(), area, delta=area * .02)
+
+    def test_a_dash_bent_into_short_parts_has_no_gaps_or_dark_joints(self):
+        whole, _ = self.thread([[(3.2, 4.4), (15.2, 10.4)]], 1.2)
+        points = [np.array((3.2, 4.4)) + t * np.array((12, 6)) for t in (0, .3, .302, .7, 1)]
+        split, _ = self.thread(list(zip(points, points[1:])), 1.2)
+        np.testing.assert_allclose(split, whole, atol=.03)
+        corner, ink = self.thread([[(4, 8.5), (12.5, 8.5)], [(12.5, 8.5), (12.5, 16)]], .6, (.3, .6, .9))
+        self.assertAlmostEqual(corner[8, 12], .6 - .3**2, delta=.1)
+        np.testing.assert_allclose(ink.sum(axis=0), np.array((.3, .6, .9)) * corner.sum())
+
+    def test_overlapping_rows_blend_in_drawing_order_in_linear_light(self):
+        positions = [[(4, 8.5), (28, 8.5)]] * 2
+        red, blue = (1, 0, 0), (0, 0, 1)
+        for first, last in ((red, blue), (blue, red)):
+            coverage, ink = self.thread(positions, .2, [first, last], ['first', 'last'])
+            at = np.flatnonzero(coverage) == 8 * 32 + 16
+            self.assertAlmostEqual(coverage[8, 16], .36, places=3)
+            np.testing.assert_allclose(ink[at][0], .16 * np.array(first) + .2 * np.array(last), atol=1e-3)
+        # An opaque middle row hides the one below it; the thin last row still blends.
+        coverage, ink = self.thread(positions + positions[:1], [.2, 3, .2], [red, (0, 1, 0), blue], list('abc'))
+        self.assertAlmostEqual(coverage[8, 16], 1)
+        np.testing.assert_allclose(ink[np.flatnonzero(coverage) == 8 * 32 + 16][0], (0, .8, .2), atol=1e-3)
+
+    def test_thread_is_flat_above_prints_and_graphics_in_each_pieces_local_frame(self):
+        local = np.array([[[0, 0], [1, 0], [1, 1]], [[0, 0], [1, 1], [0, 1]]], float)
+        uv = np.concatenate((local * .4 + (.05, .1), local * .4 + (.55, .1)))
+        pieces = [SimpleNamespace(grain=angle) for angle in (0.2, 1.1)]
+        looks = [bake.Look((0.2, .4, .6), self.image((.5, .5, .5, 1))) for _ in pieces]
+        for look in looks:
+            graphic = Graphic('a', 'a', None, (.5, .5), 0, 2, 2)
+            look.graphics = [(graphic, self.image((1, 0, 0, 1), True))]
+            look.thread = Segments(np.array([[[.2, .5], [.8, .5]]]), np.array([.02]),
+                                   np.array([[.1, .7, .3]]), np.array(['a']))
+        atlas = bake.bake(pieces, np.tile(local, (2, 1, 1)), np.array([0, 0, 1, 1]), uv, looks, 1024)
+        expected = np.rint(bake.to_srgb(np.array([.1, .7, .3])) * 255)
+        for offset in (0, 512):
+            np.testing.assert_array_equal(atlas[307, 250 + offset], expected)
+            np.testing.assert_array_equal(atlas[290, 250 + offset], (255, 0, 0))
+            np.testing.assert_array_equal(atlas[305:310, 245 + offset:255 + offset],
+                                          np.broadcast_to(expected, (5, 10, 3)))
+
+    def test_thread_at_cloth_edge_keeps_coverage_when_texel_center_is_outside_cloth(self):
+        uv = np.array([[[.1002, .1], [.4, .1], [.4, .4]], [[.1002, .1], [.4, .4], [.1002, .4]]])
+        look = bake.Look((0, 0, 0))
+        look.thread = Segments(np.array([[[.1003, .2], [.1003, .3]]]), np.array([.0001]),
+                               np.ones((1, 3)), np.array(['a']))
+        atlas = bake.bake([SimpleNamespace(grain=0)], uv, np.array([0, 0]), uv, [look], 1024)
+        expected = round(float(bake.to_srgb(np.array(.0001 * 1024))) * 255)
+        np.testing.assert_array_equal(atlas[250, 102], (expected,) * 3)
+
     def image(self, rgba, artwork=False):
         return bake.Image(np.array(rgba, np.float32).reshape(1, 1, 4).repeat(8, axis=0).repeat(8, axis=1), artwork)
 

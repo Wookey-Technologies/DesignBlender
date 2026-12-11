@@ -8,7 +8,7 @@ import zlib
 
 import numpy as np
 
-from ..core import fabrics, graphics
+from ..core import fabrics, graphics, stitches
 
 SIZES = (1024, 2048, 4096)
 MARGIN = 4
@@ -91,6 +91,73 @@ class Look:
     mapping: np.ndarray = field(default_factory=lambda: np.eye(3))
     graphics: list = field(default_factory=list)  # (Graphic, Image), in drawing order
     roughness: float = 0.8
+    thread: stitches.Segments | None = None
+
+
+def _covered(middle, half, size):
+    """Part of a texel inside a band from middle - half to middle + half.
+
+    size holds the texel's two sides as seen across the band, so this is exact
+    for any angle.
+    """
+    def below(x):
+        ramp = sum(sign * np.maximum(x + offset @ size.T / 2, 0)**2
+                   for sign, offset in ((1, np.array((1, 1))), (-1, np.array((1, -1))),
+                                        (-1, np.array((-1, 1))), (1, np.array((-1, -1)))))
+        return ramp / (2 * size.prod(axis=1))
+    return below(half - middle) - below(-half - middle)
+
+
+def thread_layer(data, matrix, offset, shape):
+    """Return (texels, premultiplied linear color, opacity) of the stitching.
+
+    A stitch covers each texel by its width there times its length there. Thread
+    thinner than a texel therefore fades instead of vanishing.
+    """
+    if data is None or not len(data.positions):
+        return np.empty(0, int), np.empty((0, 3)), np.empty(0)
+    h, w = shape
+    a, b = np.moveaxis(data.positions @ matrix + offset, 1, 0)
+    radius = data.thickness * np.linalg.norm(matrix[0]) / 2
+    length = np.linalg.norm(b - a, axis=1)
+    along = (b - a) / np.maximum(length, 1e-12)[:, None]
+    # A bent dash is a chain of segments. Only its two ends are round, which is
+    # drawn as a square end of the same area.
+    joined = (data.ids[1:] == data.ids[:-1]) & (np.abs(data.positions[1:, 0] - data.positions[:-1, 1]) < 1e-9).all(axis=1)
+    dash = np.concatenate(([0], np.cumsum(~joined)))
+    cap = radius * math.pi / 4
+    start = -np.where(np.concatenate(([False], joined)), 0, cap)
+    end = length + np.where(np.concatenate((joined, [False])), 0, cap)
+    reach = (radius + 1)[:, None]
+    low = np.maximum(np.floor(np.minimum(a, b) - reach), 0).astype(int)
+    size = np.maximum(np.minimum(np.ceil(np.maximum(a, b) + reach), (w, h)).astype(int) - low, 0)
+    count = size.prod(axis=1)
+    keys, areas = [], []
+    for first in range(0, len(a), 4096):
+        part = np.arange(first, min(first + 4096, len(a)))
+        own = np.repeat(part, count[part])
+        at = np.arange(len(own)) - np.repeat(np.cumsum(count[part]) - count[part], count[part])
+        x, y = low[own, 0] + at % size[own, 0], low[own, 1] + at // size[own, 0]
+        d = along[own]
+        dx, dy = x + 0.5 - a[own, 0], y + 0.5 - a[own, 1]
+        sides = np.maximum(np.abs(d), 1e-4)
+        area = (_covered(dy * d[:, 0] - dx * d[:, 1], radius[own], sides)
+                * _covered(dx * d[:, 0] + dy * d[:, 1] - (start + end)[own] / 2, (end - start)[own] / 2, sides))
+        hit = area > 1e-6
+        keys.append((y[hit] * w + x[hit]) * len(a) + dash[own[hit]])
+        areas.append(area[hit])
+    keys, index = np.unique(np.concatenate(keys), return_inverse=True)
+    if not len(keys):
+        return np.empty(0, int), np.empty((0, 3)), np.empty(0)
+    alpha = np.bincount(index, np.concatenate(areas)).clip(0, 1 - 1e-9)
+    # Later dashes lie on top: each color shows through all that follow it.
+    texels, starts, count = np.unique(keys // len(a), return_index=True, return_counts=True)
+    clear = np.cumsum(np.log1p(-alpha))
+    total = clear[starts + count - 1]
+    color = data.color[np.unique(dash, return_index=True)[1]][keys % len(a)]
+    ink = np.add.reduceat(color * (alpha * np.exp(np.repeat(total, count) - clear))[:, None], starts)
+    before = np.concatenate(([0], total[:-1]))
+    return texels, ink, 1 - np.exp(total - before)
 
 
 def colors(look, piece, points, step):
@@ -192,10 +259,17 @@ def bake(pieces, rest, triangle_piece, corner_uvs, looks, size):
         pixels = np.zeros((h, w, 3), np.uint8)
         transform = np.linalg.solve(uv[0, 1:] - uv[0, 0], local[0, 1:] - local[0, 0])
         step = float(np.linalg.norm(transform[0]))
+        matrix = np.linalg.inv(transform)
+        thread, ink, opacity = thread_layer(look.thread, matrix, uv[0, 0] - local[0, 0] @ matrix - low, (h, w))
+        mask.ravel()[thread] = True
         for row in range(0, h, 64):
             ys, xs = np.nonzero(mask[row:row + 64])
             points = (np.column_stack((xs, ys + row)) + low + 0.5 - uv[0, 0]) @ transform + local[0, 0]
             rgb = colors(look, piece, points, step)
+            first, last = np.searchsorted(thread, (row * w, (row + 64) * w))
+            at = thread[first:last]
+            target = np.searchsorted((ys + row) * w + xs, at)
+            rgb[target] = rgb[target] * (1 - opacity[first:last, None]) + ink[first:last]
             pixels[ys + row, xs] = np.rint(to_srgb(rgb) * 255).astype(np.uint8)
         filled = _extend(pixels, mask)
         atlas[low[1]:high[1], low[0]:high[0]][filled] = pixels[filled]
