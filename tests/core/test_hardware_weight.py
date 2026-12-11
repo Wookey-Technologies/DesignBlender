@@ -34,7 +34,7 @@ class HardwareWeightDocumentTest(unittest.TestCase):
         g, p, _, _ = sheet()
         item = hardware.add(g, p.id, g.new_id('mesh'), (.08, .12), weight=123.4)
         self.assertEqual(document.loads(document.dumps(g)), g)
-        self.assertEqual(json.loads(document.dumps(g))['schema_version'], 17)
+        self.assertEqual(json.loads(document.dumps(g))['schema_version'], document.SCHEMA_VERSION)
         for version in (15, 16):
             data = json.loads(document.dumps(g))
             data['schema_version'] = version
