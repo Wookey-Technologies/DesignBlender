@@ -50,27 +50,32 @@ def supports(garment, mesh, positions, chains, selected=()):
 def separate(garment, mesh, positions, chains):
     """Part coincident sewn surfaces before collision chooses a side.
 
-    The sewn-on piece moves. If it is frozen, its support moves away instead;
-    those moves come first, so that other pieces can follow the support.
+    The sewn-on piece moves. If it is frozen, its support moves away instead.
+    Move each support before the pieces that follow it.
     """
     positions = np.asarray(positions, float)
     frozen = [garment.piece(pid).state == 'frozen' for pid in mesh.pieces]
-    for support_moves in (True, False):
-        moves = {}
-        for chain, attached, base, normal in supports(garment, mesh, positions, chains):
-            owner, support = int(mesh.vertex_piece[attached[0]]), int(mesh.vertex_piece[base[0]])
-            if owner == support or frozen[owner] != support_moves or frozen[owner] and frozen[support]:
-                continue
+    moves, dependencies = {}, {}
+    for chain, attached, base, normal in supports(garment, mesh, positions, chains):
+        owner, support = int(mesh.vertex_piece[attached[0]]), int(mesh.vertex_piece[base[0]])
+        if owner == support or frozen[owner] and frozen[support]:
+            continue
+        piece, other = (support, owner) if frozen[owner] else (owner, support)
+        moves.setdefault(piece, []).append((chain, attached, base, normal, frozen[owner]))
+        dependencies.setdefault(piece, set()).add(other)
+    if moves:
+        positions = positions.copy()
+    while moves:
+        piece = next((p for p in moves if not dependencies[p].intersection(moves)), next(iter(moves)))
+        lift = np.zeros(3)
+        for chain, attached, base, normal, support_moves in moves.pop(piece):
             delta = positions[attached]-positions[base]
             height = np.einsum('ij,ij->i', delta, normal)
             tangent = delta-height[:, None]*normal
-            if np.linalg.norm(tangent, axis=1).max() < 1e-5 and height.min() < chain.gap:
-                lift = normal*(chain.gap-height)[:, None]
-                moves.setdefault(support if support_moves else owner, []).extend(-lift if support_moves else lift)
-        if moves:
-            positions = positions.copy()
-        for piece, values in moves.items():
-            positions[mesh.vertex_piece == piece] += np.mean(values, axis=0)
+            if np.linalg.norm(tangent, axis=1).max() < 1e-5:
+                for direction, clearance in zip(-normal if support_moves else normal, chain.gap-height):
+                    lift += direction*max(0, clearance-direction @ lift)
+        positions[mesh.vertex_piece == piece] += lift
     return positions
 
 

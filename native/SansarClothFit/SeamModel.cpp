@@ -89,8 +89,10 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
         chain.permanent|=interior[0]||interior[1];
         if(chain.permanent){if(chain.surfaceSide>1)chain.surfaceSide=interior[1]?1:0;
             chain.gap=std::max(chain.gap,2*topology.meshes[topology.vertexMesh[chain.a[0]]].halfThickness+.0015);}
-        std::set<uint32_t> a(chain.a.begin(),chain.a.end());for(auto v:chain.b)if(a.count(v))
-            throw std::runtime_error("seam sides share physical particles");
+        std::set<uint32_t> a(chain.a.begin(),chain.a.end());for(auto v:chain.b)if(a.count(v)){
+            bool joinedEnd=chain.permanent&&!chain.closed&&
+                ((v==chain.a.front()&&v==chain.b.front())||(v==chain.a.back()&&v==chain.b.back()));
+            if(!joinedEnd)throw std::runtime_error("seam sides share physical particles");}
         auto sideA=chain.a,sideB=chain.b;
         if(chain.closed){sideA.push_back(sideA.front());sideB.push_back(sideB.front());}
         auto ta=parameters(sideA,rest),tb=parameters(sideB,rest);
@@ -122,7 +124,10 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
                 auto n=surfaceStitchNormal(surface(u),arrangement);
                 side+=dot(difference(point,arrangement),n);}
             chain.side=std::abs(side)>1e-8?(side>0?1:-1):(chain.surfaceSide==1?1:-1);}
-        for(size_t ki=0;ki<stitchKnots.size()-(chain.closed?1:0);++ki){auto u=stitchKnots[ki];Stitch s;s.chain=c;s.gap=chain.gap;
+        for(size_t ki=0;ki<stitchKnots.size()-(chain.closed?1:0);++ki){auto u=stitchKnots[ki];
+            // Ordinary sewing already holds these corners together.
+            if(chain.permanent&&!chain.closed&&((u==0&&sideA.front()==sideB.front())||(u==1&&sideA.back()==sideB.back())))continue;
+            Stitch s;s.chain=c;s.gap=chain.gap;
             double dual=.5*((ki?u-stitchKnots[ki-1]:0)+(ki+1<stitchKnots.size()?stitchKnots[ki+1]-u:0));
             double k=chain.stiffness*(chain.distributed?std::max(dual*boundaryLength,1e-6):1);
             s.stiffness=1/(1/k+chain.compliance);

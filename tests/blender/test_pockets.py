@@ -502,6 +502,99 @@ class InteriorSewingTest(unittest.TestCase):
         for piece, height in enumerate((1-gap, 1, 1-2*gap)):
             np.testing.assert_allclose(moved[mesh.vertex_piece == piece, 2], height)
 
+    def test_separation_only_lifts_a_tilted_pocket_away_from_its_support(self):
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        g = new_garment('Raised pocket')
+        g.particle_distance = .025
+        front = add_rectangle(g, 'Front', .4, .4)
+        front.state = 'frozen'
+        patch = add_rectangle(g, 'Pocket', .1, .1)
+        target = line(g, front, [(.15, .15), (.25, .15)])
+        g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[0].id)], [Span(target.edges[0].id)]))
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        own = mesh.vertex_piece == 1
+        start[own] += (.15, .15, 0)
+        start[own, 2] += .0002+.05*mesh.rest[own, 0]
+        data, _ = solver.cloth_input(g, mesh, start)
+        np.testing.assert_array_equal(data.positions[~own], start[~own])
+        self.assertGreaterEqual((data.positions[own, 2]-start[own, 2]).min(), 0)
+        self.assertGreaterEqual(data.positions[own, 2].min(), 1+mesh.chains[0].gap-1e-10)
+        self.assertEqual(checks.check_cloth_crossings(data.positions, mesh.triangles).count, 0)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(480):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            self.assertEqual(checks.check_cloth_crossings(sim.positions(), mesh.triangles).count, 0)
+        finally:
+            sim.close()
+
+    def test_nested_surface_sewing_follows_support_in_either_seam_order(self):
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                g = new_garment('Pocket on facing')
+                g.particle_distance = .025
+                front = add_rectangle(g, 'Front', .4, .4)
+                front.state = 'frozen'
+                facing = add_rectangle(g, 'Facing', .16, .16)
+                patch = add_rectangle(g, 'Pocket', .08, .08)
+                for a, b in [(facing.outline[0], line(g, front, [(.12, .1), (.28, .1)]).edges[0]),
+                             (patch.outline[0], line(g, facing, [(.04, .06), (.12, .06)]).edges[0])]:
+                    g.seams.append(Seam(g.new_id('seam'), [Span(a.id)], [Span(b.id)]))
+                if reverse:
+                    g.seams.reverse()
+                mesh = meshing.build(g, cdt)
+                start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+                start[mesh.vertex_piece == 1] += (.12, .1, 0)
+                start[mesh.vertex_piece == 2] += (.16, .16, 0)
+                data, _ = solver.cloth_input(g, mesh, start)
+                for piece in range(3):
+                    np.testing.assert_allclose(data.positions[mesh.vertex_piece == piece, 2], 1+piece*mesh.chains[0].gap)
+                np.testing.assert_array_equal(start[:, 2], 1)
+                sim = solver.backend().start(data, gravity=0)
+                try:
+                    for _ in range(240):
+                        sim.step(STEP)
+                    self.assertTrue(sim.sewn())
+                    self.assertEqual(checks.check_cloth_crossings(sim.positions(), mesh.triangles).count, 0)
+                finally:
+                    sim.close()
+
+    def test_facing_internal_stitches_meet_an_ordinary_edge_seam(self):
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        g = new_garment('Facing at top edge')
+        g.particle_distance = .025
+        front = add_rectangle(g, 'Front', .4, .4)
+        front.state = 'frozen'
+        patch = add_rectangle(g, 'Facing', .1, .12)
+        target = line(g, front, [(.15, .4), (.15, .28), (.25, .28), (.25, .4)])
+        for i, edge in zip((3, 0, 1), target.edges):
+            g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[i].id)], [Span(edge.id)]))
+        g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[2].id)], [Span(front.outline[2].id, .375, .625)]))
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        start[mesh.vertex_piece == 1] += (.15, .28, mesh.chains[0].gap)
+        data, _ = solver.cloth_input(g, mesh, start)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(480):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            now = sim.positions()
+            ordinary = mesh.chains[-1]
+            np.testing.assert_array_equal(now[ordinary.a], now[ordinary.b])
+            for chain in mesh.chains[:3]:
+                gaps = np.linalg.norm(now[chain.a[1:-1]]-now[chain.b[1:-1]], axis=1)
+                np.testing.assert_allclose(gaps, chain.gap, atol=.001)
+            self.assertEqual(checks.check_cloth_crossings(now, mesh.triangles, mesh.chains).count, 0)
+        finally:
+            sim.close()
+
     def test_named_sizes_and_mirrored_pieces_keep_their_interior_sewing(self):
         from designblender.core import mirroring, sizes
         g, _, _ = coupon()
