@@ -25,10 +25,10 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
-from ..core import body_guides, document, meshing, placement, starters
+from ..core import body_guides, colorways, document, meshing, placement, starters
 from ..core.editing import EditError
 from ..core.starters import AROUND_BODY_KINDS, HUMAN_GUIDE_KINDS, STARTER_IDS, STARTER_KINDS, StarterError
-from . import body, graphic_look, shape_object, state, store
+from . import body, graphic_look, starter_looks, shape_object, state, store
 from .delaunay import cdt
 
 _SAVED_PREFIX = "saved:"
@@ -172,7 +172,7 @@ def save_starter_file(root, name, overwrite=False):
 
     images_meta = {}
     links = root.get(graphic_look.IMAGES, {})
-    used_keys = {g.image for p in clean.pieces for g in p.graphics if g.image}
+    used_keys = colorways.image_keys(clean)
     for key in sorted(used_keys):
         img = links.get(key)
         if img is not None:
@@ -185,9 +185,12 @@ def save_starter_file(root, name, overwrite=False):
     if images_meta:
         payload["images"] = images_meta
 
-    text = json.dumps(payload, indent=1, ensure_ascii=False, allow_nan=False)
     tmp_path = None
     try:
+        library = starter_looks.save(root, path)
+        if library:
+            payload["colorway_library"] = library
+        text = json.dumps(payload, indent=1, ensure_ascii=False, allow_nan=False)
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
@@ -203,6 +206,9 @@ def save_starter_file(root, name, overwrite=False):
             os.fsync(fh.fileno())
         os.replace(tmp_path, path)
         tmp_path = None
+        for previous in path.parent.glob(path.stem + '.*.looks.blend'):
+            if previous.name != library:
+                previous.unlink(missing_ok=True)
     except OSError as error:
         raise StarterError(f"Could not save starter: {error}") from error
     finally:
@@ -249,19 +255,29 @@ def load_starter_file(path):
         raise StarterError(f"Starter file is invalid: {error}") from error
 
     images_meta = data.get("images") if isinstance(data.get("images"), dict) else {}
+    library = data.get('colorway_library')
+    if library:
+        if not isinstance(library, str) or not re.fullmatch(re.escape(path.stem) + r'\.[a-f0-9]{16}\.looks\.blend', library):
+            raise StarterError('Saved colorway material library has an invalid name')
+        images_meta[starter_looks.META] = str(path.parent / library)
     display_name = data.get("starter_name") if isinstance(data.get("starter_name"), str) else path.stem
     return garment, images_meta, display_name
 
 
-def _restore_graphic_images(root, garment, piece_ids, images_meta):
+def _restore_graphic_images(root, garment, piece_ids, images_meta, mapping=None):
     """Relink saved graphic image references on `root`, returning missing image names."""
     if not images_meta:
         return []
     missing = []
     key_cache = {}
+    mapping = mapping or {}
+    images_meta = {mapping.get(key, key): value for key, value in images_meta.items()}
     for pid in piece_ids:
         piece = garment.piece(pid)
-        for graphic in piece.graphics:
+        candidates = list(piece.graphics)
+        for look in garment.colorways:
+            candidates.extend(look.graphics[g.id] for g in piece.graphics if g.id in look.graphics)
+        for graphic in candidates:
             if not graphic.image or graphic.image not in images_meta:
                 continue
             if graphic.image in key_cache:
@@ -477,9 +493,12 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
                         location=tuple(float(v) for v in loc),
                         rotation=body_guides.matrix_to_quat(rot),
                     )
-        new_ids, _ = starters.merge_garment(target, incoming)
+        new_ids, mapping = starters.merge_garment(target, incoming)
         if images_meta:
-            missing_images = _restore_graphic_images(cur_root, target, new_ids, images_meta)
+            if starter_looks.META in images_meta:
+                missing_images = starter_looks.install(cur_root, target, mapping, images_meta)
+            else:
+                missing_images = _restore_graphic_images(cur_root, target, new_ids, images_meta, mapping)
         store.save(cur_root, target)
         shape_object.sync(cur_root, target, reset=new_ids)
         state.selection.clear()
@@ -487,7 +506,8 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
         state.redraw(context)
         return cur_root, missing_images
 
-    fresh = starters.renew_ids(garment)
+    fresh = document.Garment(name=garment.name, default_fabric='', fabrics=[], particle_distance=garment.particle_distance)
+    _, mapping = starters.merge_garment(fresh, garment, replace_default_fabric=True)
     root = store.create(context, fresh)
     if root_matrix is not None:
         loc, rot, _ = root_matrix.decompose()
@@ -497,7 +517,10 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
         bpy.context.view_layer.update()
     if images_meta:
         loaded = store.load(root)
-        missing_images = _restore_graphic_images(root, loaded, [p.id for p in loaded.pieces], images_meta)
+        if starter_looks.META in images_meta:
+            missing_images = starter_looks.install(root, loaded, mapping, images_meta)
+        else:
+            missing_images = _restore_graphic_images(root, loaded, [p.id for p in loaded.pieces], images_meta, mapping)
         store.save(root, loaded)
         fresh = loaded
     context.scene.designblender.garment = root
@@ -1256,6 +1279,8 @@ class DESIGNBLENDER_OT_delete_saved_starter(Operator):
             settings.starter = STARTER_IDS[0]
         try:
             path.unlink()
+            for library in path.parent.glob(path.stem + '.*.looks.blend'):
+                library.unlink(missing_ok=True)
         except OSError as error:
             self.report({"ERROR"}, f"Could not delete starter: {error}")
             return {"CANCELLED"}

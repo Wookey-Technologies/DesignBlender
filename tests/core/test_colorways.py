@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: Apache-2.0
+import copy
+import json
+import unittest
+
+from designblender.core import colorways as cw, document as d, editing, fabrics, graphics, shaping, sizes, starters
+from samples import two_panels
+
+
+def garment():
+    g = two_panels()
+    a, b = g.pieces
+    a.buttons.append(d.Button(g.new_id('button'), (.1, .1)))
+    a.buttonholes.append(d.Buttonhole(g.new_id('buttonhole'), (.1, .2)))
+    graphics.add_graphic(g, a.id, g.new_id('image'))
+    g.seams[0].zipper = d.Zipper()
+    g.stitches.append(d.Stitch(g.new_id('stitch'), 'Thread', [d.Span(a.outline[0].id)]))
+    g.trims.append(d.Trim(g.new_id('trim'), 'Binding', [d.Span(b.outline[0].id)]))
+    cw.sync(g)
+    return g
+
+
+class ColorwaysTest(unittest.TestCase):
+    def test_cut_and_join_reconcile_looks_before_transaction_validation(self):
+        from test_join import cut_fixture
+        g, piece, line = cut_fixture()
+        sizes.from_percent(g, {'Large': 110})
+        cw.add(g, 'Red')
+        cw.add(g, 'Winter')
+        shaping.cut(g, line)
+        d.validate(g)
+        shaping.join(g, g.seams[-1].id)
+        d.validate(g)
+        present = {graphic.id for p in g.pieces for graphic in p.graphics}
+        self.assertTrue(all(set(look.graphics) == present for look in g.colorways))
+        for size in g.sizes:
+            for look in g.colorways:
+                d.validate(cw.at_colorway(sizes.at_size(g, size.name), look.id))
+
+    def test_switch_all_parts_and_sizes_in_both_orders(self):
+        g = garment()
+        sizes.from_percent(g, {'Large': 110})
+        base = g.current_colorway
+        red = cw.add(g, '赤い cloth')
+        cw.switch(g, red.id)
+        physical = cw.physical_key(g)
+        for _, item in cw.color_items(g):
+            item.color = (.7, .2, .1)
+        g.pieces[0].graphics[0].image = g.new_id('image')
+        g.pieces[0].graphics[0].visible = False
+        cw.sync(g)
+        red_look = copy.deepcopy(cw.find(g, red.id))
+        before = copy.deepcopy(g)
+        for size in ('Large', 'Base'):
+            sizes.switch(g, size)
+            geometry = sizes.capture(g)
+            for cid in (base, red.id, base, red.id):
+                cw.switch(g, cid)
+                self.assertEqual(sizes.capture(g), geometry)
+                if cid == red.id:
+                    self.assertTrue(all(item.color == (.7, .2, .1) for _, item in cw.color_items(g)))
+                    self.assertFalse(g.pieces[0].graphics[0].visible)
+        self.assertEqual(cw.physical_key(g), physical)
+        view = cw.at_colorway(before, base)
+        view.fabrics[0].color = (0, 0, 0)
+        self.assertEqual(cw.find(before, red.id), red_look)
+        self.assertEqual(cw.at_colorway(before, red.id), before)
+        self.assertEqual(d.loads(d.dumps(g)), g)
+
+    def test_new_and_deleted_parts_and_names(self):
+        g = garment()
+        base = g.current_colorway
+        second = cw.add(g, 'Night')
+        cw.switch(g, second.id)
+        f = fabrics.add_fabric(g, 'Denim')
+        gr = graphics.add_graphic(g, g.pieces[1].id, None)
+        cw.sync(g)
+        for look in g.colorways:
+            self.assertEqual(look.colors[f.id], f.color)
+            self.assertEqual(look.graphics[gr.id], d.GraphicLook())
+        fid = g.default_fabric
+        g.fabrics[0].color = (.8, .1, .4)
+        cw.use_fabric_in_all(g, fid)
+        self.assertEqual(len({c.colors[fid] for c in g.colorways}), 1)
+        fabrics.delete_fabric(g, f.id)
+        graphics.delete_graphic(g, gr.id)
+        cw.sync(g)
+        self.assertTrue(all(f.id not in c.colors and gr.id not in c.graphics for c in g.colorways))
+        cw.rename(g, second.id, '冬 ' * 25)
+        cw.reorder(g, second.id, 0)
+        self.assertEqual(g.colorways[0].id, second.id)
+        for name in (' BASE ', '', 'x' * 81):
+            with self.assertRaises(d.DocumentError):
+                cw.add(g, name)
+        cw.remove(g, second.id)
+        self.assertEqual(g.current_colorway, base)
+        with self.assertRaisesRegex(d.DocumentError, 'at least one'):
+            cw.remove(g, base)
+
+    def test_migration_and_clear_validation(self):
+        g = garment()
+        raw = json.loads(d.dumps(g))
+        raw['schema_version'] = 13
+        del raw['garment']['colorways'], raw['garment']['current_colorway']
+        for p in raw['garment']['pieces']:
+            for gr in p['graphics']:
+                del gr['visible']
+        old = d.loads(json.dumps(raw))
+        self.assertEqual([c.name for c in old.colorways], ['Base'])
+        self.assertEqual(old.current_colorway, 'colorway-base')
+        for mutate, message in (
+            (lambda g: g.colorways.clear(), 'at least one'),
+            (lambda g: setattr(g, 'current_colorway', 'absent'), 'does not exist'),
+            (lambda g: setattr(g.colorways[0], 'id', 'bad'), 'stable IDs'),
+            (lambda g: g.colorways[0].colors.update({'missing': (1, 1, 1)}), 'deleted part'),
+            (lambda g: g.colorways[0].colors.update({g.default_fabric: (2, 1, 1)}), 'linear RGB'),
+        ):
+            work = copy.deepcopy(g)
+            mutate(work)
+            with self.assertRaisesRegex(d.DocumentError, message):
+                d.validate(work)
+
+    def test_merge_and_renew_every_look_and_size_without_mutating_source(self):
+        source = garment()
+        sizes.from_percent(source, {'Large': 115})
+        red = cw.add(source, 'Red')
+        cw.switch(source, red.id)
+        for _, item in cw.color_items(source):
+            item.color = (.8, .2, .1)
+        cw.add(source, 'Winter')
+        text = d.dumps(source)
+        target = two_panels()
+        sizes.from_percent(target, {'Small': 95})
+        target_current = target.current_colorway
+        _, ids = starters.merge_garment(target, source)
+        self.assertEqual(target.current_colorway, target_current)
+        self.assertEqual([c.name for c in target.colorways], ['Base', 'Red', 'Winter'])
+        self.assertEqual([s.name for s in target.sizes], ['Base', 'Small', 'Large'])
+        self.assertEqual(d.dumps(source), text)
+        for look in source.colorways:
+            selected = next(c for c in target.colorways if c.name == look.name)
+            av, bv = cw.at_colorway(source, look.id), cw.at_colorway(target, selected.id)
+            actual = dict(cw.color_items(bv))
+            for key, item in cw.color_items(av):
+                self.assertEqual(actual[ids[key]].color, item.color)
+        fresh = starters.renew_ids(starters.prepare_for_save(source))
+        self.assertEqual([c.name for c in fresh.colorways], [c.name for c in source.colorways])
+        self.assertEqual(cw.find(fresh, fresh.current_colorway).name, 'Red')
+        d.validate(target)
+        d.validate(fresh)
+        ambiguous = copy.deepcopy(source)
+        ambiguous.colorways[0].name = ' base '
+        saved = d.dumps(target)
+        with self.assertRaisesRegex(d.DocumentError, 'spaces or case'):
+            starters.merge_garment(target, ambiguous)
+        self.assertEqual(d.dumps(target), saved)

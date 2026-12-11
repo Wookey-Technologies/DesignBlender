@@ -10,6 +10,7 @@ from designblender.core import sizes
 # Readers and builders do not mutate the supplied garment. Lists are explicit:
 # a new public function must choose a boundary or explain its exemption here.
 _READERS = {
+    'colorways': 'color_items find at_colorway image_keys physical_key',
     'attachments': '',
     'buttons': 'on_cloth items anchors find image_ids fastened_pairs pick material_keys material_items hardware',
     'checks': 'check_seam_lengths run_all',
@@ -74,7 +75,11 @@ EXEMPT.update((f'sizes.{name}', 'Size manager: explicitly records and validates 
               'switch add rename reorder set_base remove validate set_changes copy_changes from_percent change_length even_seam merge'.split())
 
 
-EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to sizes.merge before changing the target.'
+EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to colorways.merge and sizes.merge.'
+EXEMPT.update((f'colorways.{name}', 'Look-only edit: never writes geometry or size records.') for name in
+              'sync switch add duplicate rename reorder remove use_fabric_in_all validate copy_looks'.split())
+
+EXEMPT['colorways.merge'] = 'Combines looks around the structure and size merge boundary in starters.'
 
 
 class SizePolicyTest(unittest.TestCase):
