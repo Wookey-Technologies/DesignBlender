@@ -218,8 +218,8 @@ class InteriorSewingTest(unittest.TestCase):
         combined, regions = outfit.combine([('First coat', data, False), ('Second coat', other, False)])
         self.assertTrue(combined.surface_names)
         thick = copy.deepcopy(other)
-        thick.fabrics[0].thickness *= 3
-        with self.assertRaisesRegex(solver.SolverError, 'First coat:.*Patch pocket.*same maximum fabric thickness'):
+        thick.fabrics[0].thickness = data.fabrics[0].thickness+.002
+        with self.assertRaisesRegex(solver.SolverError, 'First coat:.*Patch pocket.*within 1 mm'):
             outfit.combine([('First coat', data, False), ('Thick coat', thick, False)])
         sim = solver.backend().start(combined, gravity=0)
         try:
@@ -241,6 +241,47 @@ class InteriorSewingTest(unittest.TestCase):
                 self.assertEqual(report['crossings'], 0)
         finally:
             sim.close()
+
+    def test_a_thicker_garment_in_the_outfit_keeps_pocket_seams_closed(self):
+        from designblender.core.seam_gaps import MAX_SEAM_GAP, SeamGaps
+        from designblender.solver import outfit
+        g, mesh, positions = coupon(frozen=True)
+        data, _ = solver.cloth_input(g, mesh, positions)
+        thick = copy.deepcopy(data)
+        thick.positions = thick.positions+(0, 0, .2)
+        thick.fabrics[0].thickness = data.fabrics[0].thickness+.0009
+        combined, regions = outfit.combine([('Shirt', data, False), ('Denim jacket', thick, False)])
+        sim = solver.backend().start(combined, gravity=0)
+        try:
+            for _ in range(600):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            result = sim.positions()
+        finally:
+            sim.close()
+        # The shirt's own check still uses its thinner fabric.
+        seams = SeamGaps(mesh.chains)
+        self.assertFalse(seams.open_seams(seams.measure(result[regions[0]], MAX_SEAM_GAP)))
+        self.assertEqual(checks.check_cloth_crossings(result, combined.triangles).count, 0)
+
+    def test_sansar_v2_keeps_sewn_on_pieces_as_unfolded_stitches(self):
+        from designblender.export import sansar_v2, sansar_v2_check
+        from core.test_sansar_v2_export import listing, render
+        for closed in (False, True):
+            with self.subTest(closed=closed):
+                g, mesh, positions = coupon(closed=closed, frozen=True)
+                data, _ = solver.cloth_input(g, mesh, positions)
+                prepared = sansar_v2.prepare(g, mesh, data.positions)
+                self.assertEqual(len(prepared.positions), len(mesh.rest), 'The two surfaces stay separate')
+                seams = prepared.extension['seams']
+                self.assertEqual({s['kind'] for s in seams}, {'stitched'})
+                self.assertFalse(any('fold' in s or 'restLength' in s for s in seams))
+                pairs = np.concatenate([listing(prepared, s, 'pairs') for s in seams])
+                sewn = {tuple(sorted(map(int, pair))) for c in mesh.chains for pair in zip(c.a, c.b)}
+                self.assertEqual({tuple(sorted(map(int, pair))) for pair in pairs}, sewn)
+                self.assertEqual(len(pairs), len(sewn), 'List a shared corner once')
+                doc, binary = render(prepared)
+                sansar_v2_check.check(sansar_v2.finish_glb(prepared, doc, binary))
 
     def test_named_sizes_and_mirrored_pieces_keep_their_interior_sewing(self):
         from designblender.core import mirroring, sizes

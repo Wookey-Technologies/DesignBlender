@@ -25,6 +25,9 @@ _THICKNESS = "designblender_finish_thickness"  # as last set from the fabrics
 _WEIGHTS = "designblender_finish_weights"
 _EVEN_OFFSET = "designblender_finish_even_offset"
 _PIECES = "designblender_finish_pieces"
+_TOPOLOGY = 'designblender_finish_topology'
+_QUAD_SIZE = 'designblender_finish_quad_size'
+_BODY = 'designblender_finish_body'
 _stamps = {}  # current cloth fingerprints, None while it changes; never calculated in a panel draw
 
 
@@ -176,6 +179,10 @@ def _quad_size(self):
 
 
 def _set_quad_size(self, value):
+    obj = find(self.id_data)
+    # Older files keep this choice only in the panel settings.
+    if obj and _QUAD_SIZE not in obj and obj.get('designblender_quad_share'):
+        obj[_QUAD_SIZE] = _quad_size(self)
     self["quad_size"] = value
 
 
@@ -214,6 +221,8 @@ def create(root, garment, colorway=None):
         chosen = colorway or root.designblender_finish.colorway
         if chosen != 'CURRENT':
             garment = colorways.at_colorway(garment, chosen)
+        if _look_only(root, garment):
+            return _update_look(root, garment), 0
         return _create(root, garment)
     except ValueError as error:
         if backup:
@@ -224,9 +233,12 @@ def create(root, garment, colorway=None):
                 bpy.data.meshes.remove(changed)
                 if collision and collision.users == 0:
                     bpy.data.meshes.remove(collision)
-            for key in (_SOURCE, _DOCUMENT, _THICKNESS, _EVEN_OFFSET, 'designblender_quad_share'):
+            for key in (_SOURCE, _DOCUMENT, _THICKNESS, _EVEN_OFFSET, _TOPOLOGY, _QUAD_SIZE,
+                        _COLORWAY, _MATERIALS, _BODY, 'designblender_quad_share'):
                 if key in backup:
                     obj[key] = backup[key]
+                elif key in obj:
+                    del obj[key]
             for modifier, previous in zip(obj.modifiers, backup.modifiers):
                 modifier.show_viewport, modifier.show_render = previous.show_viewport, previous.show_render
                 if modifier.type == 'SOLIDIFY':
@@ -245,12 +257,50 @@ def create(root, garment, colorway=None):
                     bpy.data.meshes.remove(collision)
 
 
-def _create(root, garment):
+def _look_only(root, garment):
+    obj, cloth = find(root), shape_object.find(root)
+    if obj is None or cloth is None or not obj.get(_DOCUMENT):
+        return False
+    from . import animation_cache, finish_rebuild
+    saved = animation_cache.record(cloth)
+    settings = root.designblender_finish
+    topology = obj.get(_TOPOLOGY, 'QUADS' if obj.get('designblender_quad_share') else 'TRIANGLES')
+    return (not finish_rebuild.needed(root, bpy.context.scene.designblender.body)
+            and _physical(obj[_DOCUMENT]) == colorways.physical_key(garment)
+            and obj.get(_SOURCE) == _stamp(cloth)
+            and settings.topology == topology
+            and (topology != 'QUADS' or obj.get(_QUAD_SIZE, settings.quad_size) == settings.quad_size)
+            and (obj.get(_COLORWAY) != garment.current_colorway or (saved is not None and not saved['stale'])))
+
+
+def _update_look(root, garment):
+    """Change material links without rebuilding the drape or its attachment."""
+    from . import surface_parts
+    obj = find(root)
+    previous = obj.get(_MATERIALS, {})
+    wanted = {}
+    for index, fid in enumerate(obj.data.get(fabric_look.SLOTS, ())):
+        mat = colorway_look.material(root, fid, garment.current_colorway)
+        if mat is None or index >= len(obj.material_slots):
+            continue
+        slot = obj.material_slots[index]
+        if slot.material == previous.get(fid):
+            slot.material = mat
+        wanted[fid] = mat
+    obj[_COLORWAY], obj[_MATERIALS] = garment.current_colorway, wanted
+    # Keep the source document: a look update must never mark a changed shape as rebuilt.
+    surface_parts.refresh_looks(root, garment)
+    return obj
+
+
+def _create(root, garment, *, refresh_parts=True):
     """Replace only the finished object's geometry. Return it and the open seam count."""
-    from . import animation_cache
+    from . import animation_cache, finish_rebuild
+    if finish_rebuild.needed(root, bpy.context.scene.designblender.body):
+        raise placement.PlacementError('Use Rebuild for Chosen Body to replace this finish and keep a copy of its hand edits.')
     saved = animation_cache.record(shape_object.find(root))
     if saved is not None and not saved['stale']:
-        raise placement.PlacementError('Use Frame as Drape before creating a finished mesh for this pose.')
+        raise placement.PlacementError('This changes the shape. Use Frame as Drape, then update the finished mesh. Colorway changes can keep the recording.')
     mesh, positions, _ = shape_object.starting_shape(root, garment)
     if not mesh.pieces:
         raise placement.PlacementError("Place at least one piece in 3D first")
@@ -465,6 +515,7 @@ def _create(root, garment):
         _stamps[cloth.session_uid] = stamp
     obj[_SOURCE], obj[_DOCUMENT] = stamp, document.dumps(garment)
     obj[_COLORWAY] = garment.current_colorway
+    obj[_TOPOLOGY], obj[_QUAD_SIZE] = settings.topology, settings.quad_size
     obj[_MATERIALS] = {fid: colorway_look.material(root, fid, garment.current_colorway)
                        for fid in result.fabrics if colorway_look.material(root, fid, garment.current_colorway)}
     show(root, True)
@@ -477,8 +528,10 @@ def _create(root, garment):
     finish_clearance.correct(obj)
     if attached:
         finish_armature.apply(obj, finish_armature.prepare(obj, bpy.context.scene.designblender.body))
+        obj[_BODY] = bpy.context.scene.designblender.body
     from . import surface_parts
-    surface_parts.refresh(root, garment)
+    if refresh_parts:
+        surface_parts.refresh(root, garment)
     return obj, result.open_seams
 
 
@@ -519,11 +572,17 @@ class DESIGNBLENDER_OT_create_finished_mesh(Operator):
                 and not simulate.running() and (find(root) is None or find(root).mode != "EDIT"))
 
     def execute(self, context):
+        previous = find(state.root(context))
+        previous_data = previous.data if previous else None
         try:
-            _, opened = create(state.root(context), store.load(state.root(context)))
+            obj, opened = create(state.root(context), store.load(state.root(context)))
         except (meshing.MeshError, placement.PlacementError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        if obj.data == previous_data:
+            self.report({'INFO'}, 'Finished mesh look updated; geometry and recording kept')
+            state.redraw(context)
+            return {'FINISHED'}
         from ..core import trims
         garment = store.load(state.root(context))
         for trim in garment.trims:
@@ -550,22 +609,28 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
             self.layout.label(text="Choose a garment first")
             return
         settings, obj = root.designblender_finish, find(root)
+        from . import finish_rebuild
+        rebuild = finish_rebuild.needed(root, context.scene.designblender.body)
         self.layout.prop(settings, "colorway")
         self.layout.label(text="Keeps this choice when the current look changes")
         self.layout.prop(settings, "topology", expand=True)
         if settings.topology == 'QUADS':
             self.layout.prop(settings, "quad_size")
-        row = self.layout.row()
-        row.enabled = obj is not None and not simulate.running()
-        row.operator(DESIGNBLENDER_OT_attach_finished_mesh.bl_idname)
+        if not rebuild:
+            row = self.layout.row()
+            row.enabled = obj is not None and not simulate.running()
+            row.operator(DESIGNBLENDER_OT_attach_finished_mesh.bl_idname)
         if obj and obj.get('designblender_finish_rig'):
-            self.layout.label(text="Follows the avatar", icon='ARMATURE_DATA')
+            self.layout.label(text="Follows the previous body" if rebuild else "Follows the avatar", icon='ARMATURE_DATA')
         if obj and settings.topology == 'QUADS':
             self.layout.label(text=f"{obj.get('designblender_quad_share', 0):.0%} quads")
         self.layout.prop(settings, "thickness")
         self.layout.prop(settings, "density")
-        self.layout.operator(DESIGNBLENDER_OT_create_finished_mesh.bl_idname,
-                             text="Update Finished Mesh" if obj else "Create Finished Mesh")
+        if rebuild:
+            self.layout.operator(finish_rebuild.DESIGNBLENDER_OT_rebuild_for_body.bl_idname)
+        else:
+            self.layout.operator(DESIGNBLENDER_OT_create_finished_mesh.bl_idname,
+                                 text="Update Finished Mesh" if obj else "Create Finished Mesh")
         row = self.layout.row()
         row.enabled = obj is not None and not simulate.running()
         row.prop(settings, "show", expand=True)
@@ -633,16 +698,19 @@ _HANDLERS = (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.han
 
 
 def register():
+    from . import finish_rebuild
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Object.designblender_finish = PointerProperty(type=FinishSettings)
+    finish_rebuild.register()
     bpy.app.handlers.depsgraph_update_post.append(_changed)
     for handlers in _HANDLERS:
         handlers.append(_restore)
 
 
 def unregister():
-    from . import finish_clearance
+    from . import finish_clearance, finish_rebuild
+    finish_rebuild.unregister()
     finish_clearance.clear()
     for handlers in _HANDLERS:
         handlers.remove(_restore)

@@ -338,12 +338,14 @@ fold on the supporting **Line** instead.
 
 Check Garment measures closure from the stitch gap. Finished meshes and quads
 keep the two surfaces separate; topstitching, buttons and transferred armature
-weights continue to follow their own piece. Sansar **v1** cannot represent
+weights continue to follow their own piece. Sansar **Version 1** cannot represent
 these permanent joins and refuses them by piece name before writing a file.
-When simulating several garments together, each garment must have the same
-maximum fabric thickness if any has these joins. Otherwise the run names the
-pieces and asks you to match thicknesses or simulate the garments separately.
-This keeps the outfit's shared cloth contact distance from fighting its stitches.
+**Version 2 (draft)** keeps them as stitches.
+
+You can simulate garments with pockets together with other garments. If any
+garment has these joins, the thickest fabric of each garment must be within
+**1 mm** of the others. Otherwise the run names the pieces and asks you to
+match thicknesses or simulate the garments separately.
 
 ## Simulating and fitting
 
@@ -517,7 +519,10 @@ Simulate Animation uses the current size and animates only the chosen garment;
 other garments keep their own drapes or playback.
 **Finished Mesh shows the drape**, not animated playback. Choose a drape frame
 before creating a finished mesh for another pose; its body-clearance copy
-belongs to that pose only.
+belongs to that pose only. Changing the finished mesh's **Colorway** and clicking
+**Update Finished Mesh** keeps the recording and every cloth vertex in place.
+Changes to the pattern, drape, face choice or quad size still need **Use Frame
+as Drape** before rebuilding.
 
 Held bands and body pins follow the body surface. Space pins and frozen cloth
 follow the garment's Empty when it is animated. Fastened buttons, elastic,
@@ -909,15 +914,28 @@ it has no layer or pressure settings.
 
 ## Checks and measuring
 
-In **3D View > DesignBlender > Checks**, click **Check Garment** after draping.
+In **3D View > DesignBlender > Checks**, click **Check Garment** before or after draping.
 Choose **Show > Simulated** first if a finished mesh is displayed: checks
 describe the simulated cloth. Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
 **Seam lengths** and **Inside-out seams** check different problems. The checks
 flag seam gaps over 2 mm and flat length differences over 5%. No body chosen
 means the body check is skipped. A skipped check has not passed.
 
+**Body crossings** appears when cloth triangles pass through the body, including
+between cloth points. **Cloth crossings** includes crossings beside sewn corners.
+Checks use the starting shape that Simulate will use after a pattern edit, and
+include other garments set to **Simulate Too** or **Keep Still**. Surface contact
+alone is allowed. Crossings are marked in orange in the 3D view.
+
+If Simulate refuses a starting crossing, it names the pieces or the piece and
+body. With several garments it also names the garment. Click **Show Crossing**
+below the message, or the selection icon in Checks, to select and frame the
+marked cloth. Move it apart in 3D or place the pieces again, then simulate.
+If the solver's crossing cannot be located on the submitted cloth, the message
+says so. Run Check Garment and inspect the placement.
+
 Click the selection icon beside a finding to select its cloth vertices in Edit
-Mode. Return to Object Mode before simulation. **Changed since the last check**
+Mode and frame them in a 3D view. Return to Object Mode before simulation. **Changed since the last check**
 means run it again. Use the separate **Fit Map** panel for stretch, grain
 extension and distance colors on the drape. Its **Range** sets the legend's
 end color and does not set Fit's stopping limit. The former **Show Stretch**
@@ -1041,6 +1059,11 @@ colorway when you switch the editing look. Edits to that colorway's material
 still appear on the finished mesh. Choose another colorway and update to change
 its look. If you remove its colorway, its existing materials remain on the mesh.
 Look changes alone do not make the mesh older than its drape.
+Changing only the colorway updates material links, including graphic looks,
+without rebuilding geometry or bone weights. This also works with a recorded
+animation at any frame and keeps the recording. Hand-replaced material slots
+and face assignments stay as they are. To change the shape while a recording
+is valid, choose **Use Frame as Drape**, then update.
 
 Choose **Quads** for cells that follow each piece's grain. **Quad Size** is in
 scene units and starts at the particle distance. Corners, holes, internal lines
@@ -1059,6 +1082,24 @@ Preserve Volume setting are respected. Restore collapsed bone scales if
 attachment is refused. Attachment and mesh creation each undo in one step.
 After a new drape, updating the finished mesh copies weights again. Changing
 the body's shape keys calls for another drape and update.
+
+To fit another body, choose it under **Simulation > Body**, place and drape the
+cloth around it, then click **Rebuild for Chosen Body**. This replaces Update
+and Attach when the existing finish follows a different body. The confirmation
+explains that geometry and bone weights are replaced from the current drape.
+Materials and their edits, the name, collections, thickness, density, face
+choice, quad size, finished colorway and visibility are kept. The new finish
+follows the chosen rig, including a different rig or a non-human rig. With an
+unrigged body, the dialog says that the rebuilt finish will stay unattached.
+The old body and rig need not still exist.
+
+The old finished object and surface details remain hidden in their collections
+as **Before Body Change** copies. These keep sculpting, shape keys, painted
+weights, extra UV layers and other hand work that cannot be carried to new
+geometry. Reveal a copy in the Outliner to recover that work. The current
+simulated cloth remains editable. Other garments and both bodies keep their
+data and poses. The rebuild and attachment undo together in one step; a failed
+rebuild keeps the old result.
 
 **Show > Simulated / Finished** switches the visible surface. Starting Simulate
 returns to Simulated. After changing the drape or pattern, click **Update
@@ -1082,7 +1123,8 @@ With no usable body, finishing keeps the cloth as it is.
 
 Use **File > Export > Sansar Garment (.glb)**, or **Sansar Export > Sansar
 Garment (.glb)** in the 3D sidebar. Choose **Garment Faces** for the direction
-the garment's front actually faces in Blender, then a Sansar **Fabric** preset.
+the garment's front actually faces in Blender. **Format** defaults to
+**Version 1 (current Sansar)**, which uses a Sansar **Fabric** preset.
 **-Y** rotates the export to Sansar's +Y forward; **+Y** keeps its facing.
 Fabric offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
 These are Sansar presets, separate from the fabric used to drape in Blender.
@@ -1092,9 +1134,9 @@ remain if a later file fails. Export keeps the editing colorway, selection and
 undo history, including on failure.
 
 Export uses the simulated garment rather than the smoothed, thickened finished
-mesh. Simulate on the intended body and close seams first. Export refuses seam
-gaps over 2 mm, using the same limit as sewing feedback and Check Garment.
-It welds the seam edges and checks the GLB before writing.
+mesh. Simulate on the intended body first. Version 1 refuses seam gaps over
+2 mm, using the same limit as sewing feedback and Check Garment. It welds the
+closed seam edges. Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
 
@@ -1104,6 +1146,25 @@ Read the reported pixels per centimeter to judge small detail. Fabric sections
 retain roughness. Missing images or unsupported materials fall back to fabric
 color with a message. Artwork also appears on the inside face in this version.
 Separate zipper parts, piping, binding, buttons and buttonholes are omitted.
+
+**Version 2 (draft)** keeps each piece's fabric, grain, shrinkage, layer and
+pressure, sewn seams and fold angles, internal folds, held bands, enabled pins,
+elastic and fastened button pairs. Closed sewing is welded; sewing that is
+still open keeps its pairs.
+Steam changes local rest size separately from the flat pattern. Held bands
+keep their covered area and use the receiving program's default stiffness
+unless you set one. Frozen pieces do not become pins. The recorded drape body,
+when available, is a starting hint; exporting also works without it. Mirrored
+3D objects keep their front faces in version 2; object scale changes the drape
+while the pattern keeps its own rest size.
+
+Version 2 reports omitted hardware and its weight, button and buttonhole
+geometry, piping, binding and zipper parts by name. Elastic below 50% relaxed
+length and Poisson ratios outside the format's limits are limited with a
+message. Both formats share the render materials, texture controls and content
+checks. An invalid export leaves the existing target file alone.
+**Sansar cannot read version 2 yet.** Use it to inspect or exchange the draft
+cloth data in an ordinary GLB viewer; use version 1 for current Sansar files.
 
 **Sansar export has not been tried in the Sansar client yet.** A successful
 export here proves that the file was written and checked, not that it has been

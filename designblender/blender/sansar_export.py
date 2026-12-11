@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Export a draped DesignBlender garment to a Sansar .glb file."""
 
+from dataclasses import replace
 import math
 import os
 from pathlib import Path
@@ -14,13 +15,19 @@ from bpy_extras.io_utils import ExportHelper
 import numpy as np
 
 from ..core import colorways, document, meshing, placement
-from ..export import sansar, sansar_glb, texture_bake
+from ..export import sansar, sansar_glb, sansar_v2, texture_bake
 from ..export.sansar import ExportError
 from . import colorway_tools, drape_record, sansar_textures, shape_object, state, store
 
 
+FORMATS = (
+    ("V1", "Version 1 (current Sansar)", "Current Sansar garment format"),
+    ("V2", "Version 2 (draft)", "Sansar cannot read version 2 yet"),
+)
+
+
 def read_body_record(root):
-    """Return (stored drape record, warnings) for the future v2 exporter."""
+    """Return (stored drape record, warnings) for the v2 exporter."""
     obj = shape_object.find(root)
     record = drape_record.read(obj.data) if obj is not None else None
     warnings = [] if record is not None else [
@@ -190,11 +197,13 @@ def _write_atomic(filepath, data):
 
 
 def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.DEFAULT_FABRIC,
-           texture_size=2048, report=None, colorway=None):
+           texture_size=2048, report=None, colorway=None, format="V1"):
     """Export the garment under `root` to `filepath` as a verified Sansar GLB.
 
     Returns a list of user-facing warnings. Raises ExportError on any failure.
     """
+    if format not in ("V1", "V2"):
+        raise ExportError("Choose Version 1 or Version 2 for Format.")
     if context.mode != "OBJECT" or (context.active_object is not None and context.active_object.mode != "OBJECT"):
         raise ExportError("Switch to Object Mode before exporting.")
     if root is None or not store.is_root(root):
@@ -216,13 +225,13 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
     if not all(math.isfinite(v) for row in matrix for v in row):
         raise ExportError("The garment's 3D object has an invalid transform.")
     det = matrix.to_3x3().determinant()
-    if det < -1e-12:
+    if det < -1e-12 and format == "V1":
         raise ExportError(
             "The garment has a mirrored (negative) scale, which would export inside out. "
             "Remove the negative scale on the garment or its 3D mesh "
             "(Object Properties > Transform > Scale) before exporting."
         )
-    if det <= 1e-12:
+    if abs(det) <= 1e-12:
         raise ExportError(
             "The garment has a zero scale. Set a positive scale on the garment and its 3D mesh before exporting."
         )
@@ -235,8 +244,19 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
     except (document.DocumentError, meshing.MeshError, placement.PlacementError) as error:
         raise ExportError(str(error)) from error
 
+    if det < 0:
+        mesh = replace(mesh, triangles=mesh.triangles[:, [0, 2, 1]])
+
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces)
-    welded = sansar.prepare(garment, mesh, positions, facing=facing, fabric=fabric, material_sections=textured)
+    try:
+        if format == "V2":
+            record, _ = read_body_record(root)
+            welded = sansar_v2.prepare(garment, mesh, positions, facing=facing,
+                                      material_sections=textured, body=record)
+        else:
+            welded = sansar.prepare(garment, mesh, positions, facing=facing, fabric=fabric, material_sections=textured)
+    except sansar_glb.GlbError as error:
+        raise ExportError(str(error)) from error
     warnings = list(welded.warnings) + warnings
     if left_out:
         names = ", ".join(p.name for p in left_out)
@@ -255,14 +275,19 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
         roughness = [looks[int(mesh.triangle_piece[np.flatnonzero(welded.triangle_material == i)[0]])].roughness
                      for i in range(len(welded.materials))]
         gltf, binary = texture_bake.embed(gltf, binary, atlas, roughness)
-    data = sansar.finish_glb(
-        welded,
-        gltf,
-        binary,
-        fabric=fabric,
-        exporter_version=_addon_version(),
-        blender_version=bpy.app.version_string,
-    )
+    finish = sansar_v2.finish_glb if format == "V2" else sansar.finish_glb
+    options = {} if format == "V2" else dict(fabric=fabric)
+    try:
+        data = finish(
+            welded,
+            gltf,
+            binary,
+            **options,
+            exporter_version=_addon_version(),
+            blender_version=bpy.app.version_string,
+        )
+    except sansar_glb.GlbError as error:
+        raise ExportError(str(error)) from error
     _write_atomic(filepath, data)
     if atlas is not None and report is not None:
         detail = texture_bake.pixels_per_cm(rest, welded.corner_uvs, int(texture_size))
@@ -285,12 +310,12 @@ def colorway_paths(garment, filepath):
 
 
 def export_colorways(context, root, filepath, colorway='CURRENT', facing=sansar.DEFAULT_FACING,
-                     fabric=sansar.DEFAULT_FABRIC, texture_size=2048, report=None):
+                     fabric=sansar.DEFAULT_FABRIC, texture_size=2048, report=None, format="V1"):
     if colorway != 'ALL':
-        return export(context, root, filepath, facing, fabric, texture_size, report, colorway)
+        return export(context, root, filepath, facing, fabric, texture_size, report, colorway, format)
     warnings = []
     for cid, path in colorway_paths(store.load(root), filepath):
-        warnings.extend(export(context, root, str(path), facing, fabric, texture_size, report, cid))
+        warnings.extend(export(context, root, str(path), facing, fabric, texture_size, report, cid, format))
     return warnings
 
 
@@ -298,6 +323,8 @@ def export_colorways(context, root, filepath, colorway='CURRENT', facing=sansar.
 
 
 class SansarExportSettings(PropertyGroup):
+    format: EnumProperty(name="Format", description="Sansar cannot read version 2 yet",
+                         items=FORMATS, default="V1")
     colorway: EnumProperty(name='Colorway', items=colorway_tools.export_items)
     facing: EnumProperty(
         name="Garment Faces",
@@ -326,6 +353,8 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
     bl_label = "Export Sansar Garment"
     filename_ext = ".glb"
     filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
+    format: EnumProperty(name="Format", description="Sansar cannot read version 2 yet",
+                         items=FORMATS, default="V1")
     colorway: EnumProperty(name='Colorway', items=colorway_tools.export_items)
 
     facing: EnumProperty(
@@ -353,6 +382,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
 
     def invoke(self, context, event):
         settings = context.scene.designblender_sansar
+        self.format = settings.format
         self.facing = settings.facing
         self.fabric = settings.fabric
         self.texture_size = settings.texture_size
@@ -366,21 +396,24 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
+        layout.prop(self, "format")
         layout.prop(self, "facing")
-        layout.prop(self, "fabric")
+        if self.format == "V1":
+            layout.prop(self, "fabric")
         layout.prop(self, "colorway")
         if sansar_textures.matters(state.root(context), state.garment(context)):
             layout.prop(self, "texture_size")
 
     def execute(self, context):
         settings = context.scene.designblender_sansar
+        settings.format = self.format
         settings.facing = self.facing
         settings.fabric = self.fabric
         settings.texture_size = self.texture_size
         settings.colorway = self.colorway
         try:
             warnings = export_colorways(context, state.root(context), self.filepath, self.colorway,
-                self.facing, self.fabric, int(self.texture_size), lambda message: self.report({'INFO'}, message))
+                self.facing, self.fabric, int(self.texture_size), lambda message: self.report({'INFO'}, message), self.format)
         except ExportError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -402,8 +435,10 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
         layout.use_property_split = True
         layout.use_property_decorate = False
         settings = context.scene.designblender_sansar
+        layout.prop(settings, "format")
         layout.prop(settings, "facing")
-        layout.prop(settings, "fabric")
+        if settings.format == "V1":
+            layout.prop(settings, "fabric")
         layout.prop(settings, "colorway")
         if sansar_textures.matters(state.root(context), state.garment(context)):
             layout.prop(settings, "texture_size")
