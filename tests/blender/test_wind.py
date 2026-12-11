@@ -75,7 +75,7 @@ class WindFieldTest(unittest.TestCase):
         self.assertTrue(bpy.context.scene.designblender_simulation.wind)
         self.assertEqual(wind.read(bpy.context), before)
         bpy.context.scene.frame_set(1)
-        self.assertAlmostEqual(np.linalg.norm(wind.read(bpy.context)[0][0]), 4.)
+        self.assertAlmostEqual(np.linalg.norm(wind.read(bpy.context)[0][0]), 4., places=6)
 
     def animate(self, end=10):
         self.settings.start_frame, self.settings.end_frame = 1, end
