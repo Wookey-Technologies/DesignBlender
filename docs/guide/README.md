@@ -1,0 +1,50 @@
+# DesignBlender user guide
+
+DesignBlender is an Apache-2.0 garment design add-on for Blender. Draw flat cloth
+pieces, sew their edges, arrange them around a body and simulate the cloth so
+it drapes, or hangs over the body.
+Then add surface details and make a finished mesh. You can also exchange flat
+patterns and export a garment GLB for Sansar.
+
+You need basic Blender selection, movement and scaling. The tutorials explain
+the sewing terms as you meet them. They use bodies made from Blender primitives.
+
+## Contents
+
+- [First garment: a sleeveless top](first-garment.md) — from an empty scene to a finished mesh and export.
+- [Dress any body](any-body.md) — a neck tube on a four-legged form, with free placement.
+- [Tool and panel reference](reference.md) — controls, steps, keys and limits, grouped by task.
+- [Troubleshooting](troubleshooting.md) — messages, fit problems and recovery steps.
+
+## Install and find the controls
+
+Follow [Building and installing](../../README.md#building-and-installing) in the
+project README. It describes the supported Blender version, platform and zip
+installation. Enable DesignBlender before starting a tutorial.
+
+In any area's editor-type menu, choose **Pattern Editor**. Its left toolbar has
+drawing, editing and sewing tools. Press **T** if it is hidden. Hover over an
+icon to read its tool name. The right sidebar opens with **N**; choose **Pattern**
+for **Garment**, **Piece**, **Fabric** and the other pattern panels. Some panels
+appear only after selecting the right kind of item. **Pattern Files** is in the
+editor header.
+
+Return another area to **3D Viewport**. Press **N** and choose **DesignBlender**
+for **Placement**, **Simulation**, **Checks**, **Sansar Export** and **Finished
+Mesh**. Expand a heading to open a panel. Drag the sidebar's left edge to make
+long labels readable. Placement, Measure and cloth handling use the 3D View;
+drawing and sewing use the Pattern Editor.
+
+Keep the **Garment** field set to the garment you are editing. Set **Body** to
+the mesh that the cloth should rest on. The body can have any size, shape, pose
+or facing. Human guides are optional. **Simulate** is the add-on's drape button;
+Blender's timeline Play button does not start it.
+
+Save your .blend file to keep the editable garment. DXF, SVG and Sansar GLB
+exports are separate deliverables. **Sansar export has not been tried in the
+Sansar client. DXF files from other programs are untested.**
+
+The screenshots are from Blender 5.3.1 on macOS. To rebuild them, see the run
+comment in [make_images.py](../../tests/guide/make_images.py). That script is
+separate from the test suites and writes its working Blender files to the
+temporary folder you give it.

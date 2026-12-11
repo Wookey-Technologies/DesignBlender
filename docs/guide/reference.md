@@ -1,0 +1,404 @@
+# Tool and panel reference
+
+[Guide contents](README.md) · [Troubleshooting](troubleshooting.md)
+
+The Pattern Editor has its tools on the left. Press **T** to show them. Its
+sidebar is on the right: press **N**, then choose **Pattern**. In the 3D View,
+press **N** and choose **DesignBlender**. Some panels appear only when their
+kind of item is selected. Expand a panel by clicking its heading.
+
+## Drawing
+
+A pattern piece is a flat shape cut from cloth. Its outline is the outside
+edge. Draw at real size. **Garment > Unit** controls typed pattern lengths:
+**Millimeters**, **Centimeters** or **Inches**. You can also type a unit with a
+length. Keep **Scene Properties > Units > Unit Scale** at **1.0** for simulation.
+
+| Tool or panel | Use and steps | Keys and limits |
+| --- | --- | --- |
+| **Garment** | Choose the garment to edit, or click **New Garment**. This starts an empty garment. Drawing without one also creates it. Set the garment's **Particle Distance (mm)** here. | Save the Blender file to keep the garment, its placement and its drape. Selection is not saved by Undo. |
+| **Draw Piece** | Click each corner. Click the first corner again, or press **Enter**, to close the shape. Start with an ordinary click; use modifiers after that. | Type the next edge's length. **Shift** uses 15° directions. **Ctrl** disables snapping. **Backspace** removes typed text, then the last corner. **Esc** cancels. Needs at least three corners and an outline that does not cross itself. |
+| **Rectangle Piece** | Drag between opposite corners, or click the first corner and then the opposite one. | Type `width x height`, then **Enter**, in the chosen Unit. **Shift** makes equal sides. **Alt** draws from the center. **Ctrl** disables snapping. **Esc** cancels. |
+| **Ellipse Piece** | Draw between corners of the box that will contain the ellipse. | Same controls as Rectangle Piece. **Shift** makes a circle. **Alt** draws from the center. |
+| **Frame Pattern** | Fit the selected pieces in the canvas. With no selected pieces, fit all of them. | **Numpad .** frames the selection; **Home** frames everything. Wheel zooms; middle mouse pans. |
+
+Smaller **Particle Distance (mm)** adds more cloth points. It captures smaller
+curves and folds but takes longer to simulate. The piece can override the
+garment's spacing in **Piece**. The arrow beside it is **Use Garment Default**.
+
+## Editing
+
+Grain is the direction of the lengthwise threads in woven cloth. The arrow on
+the pattern shows it. **Grain** turns that direction without turning the piece.
+
+| Tool or command | Use and steps | Keys and limits |
+| --- | --- | --- |
+| **Select Piece** | Click inside a piece to select it. Drag it to rearrange the flat pattern. Drag empty canvas for a selection box. | **Shift-click** adds or removes a selection. **A** selects all pieces; **Alt A** clears selection. |
+| **Edit Shape** | Click or drag a point or edge. Moving an edge moves its ends. Curve handles appear when you select a curved edge. | **Ctrl-click** an edge adds a point. **Shift-click** extends selection. A box selects points and edges. **A** selects all points. |
+| **Edit Curve** | Drag the middle of a straight edge to bend it. Then drag its handles to refine the curve. | While dragging handles, **Shift** uses 15° steps and **Ctrl** disables snapping. **Esc** restores the old curve. |
+| **Add Point** | Press on an edge. Slide to the new point's position and release. This preserves the curve's shape. | Type a distance from the nearer end before releasing. The midpoint snaps; **Ctrl** disables that snap. **Esc** cancels. |
+| **Straight or Curved** | Select edges with Edit Shape, then switch their curve type. | **V**. Making a curved edge straight removes its bend. |
+| Move, rotate, scale | Select pieces or shape points, then use **G**, **R** or **S**. Move the pointer, or type a value, and confirm with a click or **Enter**. | **X/Y** constrain movement or scaling on the pattern table. **Shift** snaps movement directions and rotation to 15° steps, or scaling to steps. **Ctrl** disables movement snapping. Typed movement follows the direction of the pointer. **Esc** cancels. |
+| Duplicate | Select pieces, press **Shift D**, then place the copies. | These copies are independent. **Esc** cancels the whole duplication. |
+| **Delete** | Select pieces, points, lines, notches, seams, held bands, stitching, graphics or buttons, then delete. | **X** or **Delete**. A piece must retain at least three corners. Deleting an edge also removes details that depend on it. |
+| **Piece** | With whole pieces selected, edit **Name**, **Fabric**, **Grain**, spacing and state. | Name needs one selected piece. **Active** simulates; **Frozen** stays fixed; **Off** leaves the piece out of simulation and meshing. |
+
+Undo is Blender's usual **Ctrl Z** (**Command Z** on macOS). An undo restores
+the edit, but may leave a different selection. Check selection before continuing.
+
+## Symmetry and linked pieces
+
+Use **Pattern > Mirror** for these controls.
+
+| Control | Steps | Limits |
+| --- | --- | --- |
+| **Edit Symmetrically** | Select one whole piece and enable it. Edits to one half repeat on the other half. | Enabling it can reshape the piece to make its halves match. Turn it off before an edit that needs an asymmetric result. |
+| **Unfold at Edge** | Select one straight outline edge with Edit Shape. Click Unfold at Edge. The half pattern becomes a whole symmetric piece across that edge. | The selected edge must be suitable for unfolding without overlapping the cloth. |
+| **Mirror Copy** | Select whole pieces and click Mirror Copy, or press **Alt D**. | Makes linked reflected partners. A symmetric piece cannot also receive a mirror partner. |
+| **Pair Pieces** | Select two pieces. Under **Pair as mirror images:** choose **Keep …'s Shape** for the source you want. | This replaces the other piece's shape. Read the source name before clicking. |
+| **Mirror Shape** | Select one member of a pair and enable this to repeat pattern edits on its partner. | Turning it on copies the selected member's shape. |
+| **Mirror Placement** | Enable this to reflect placement changes to the partner. | This uses the body's mirror plane, or the fallback plane without a body. It is an optional convenience for symmetric bodies, not a requirement for dressing them. |
+| **Unpair** | Select either member and click Unpair. | Keeps both current shapes but removes the link. |
+
+## Internal lines and notches
+
+An internal line is a path inside a piece. It can mark a fold, a cut or a sewn
+detail. A notch is a small matching mark along an edge.
+
+| Tool or control | Steps | Keys and limits |
+| --- | --- | --- |
+| **Internal Line** | Start inside a piece or on its boundary. Click points. **Enter** or double-click finishes an open line. Click the first point to close it. | Type edge lengths. **Shift** uses 15° directions; **Ctrl** disables snapping; **Backspace** steps back; **Esc** cancels. Keep the path in the cloth. An open path for cutting must end on the outline. |
+| **Internal Rectangle**, **Internal Ellipse** | Draw a box inside a piece, as for Rectangle Piece or Ellipse Piece. | The shape must fit inside the piece. Width × height typing, **Shift**, **Alt**, **Ctrl** and **Esc** work as for the corresponding piece tools. |
+| **Line > Hole** | Select a closed internal line, then enable Hole to remove its inside. | Open lines cannot be holes. A hole cannot contain another internal line. |
+| **Line > Fold Angle**, **Fold Direction** | Select internal lines. **Mountain** creases toward the front of the cloth; **Valley** creases away from it. | A plain, flat line has angle 0°. A pressed flat fold is 180°. These controls are disabled for holes. Simulate to see the fold. |
+| **Make Piece** | Select a closed internal line and choose Make Piece in Line. | Makes a separate piece from its shape. An open line cannot make a piece. |
+| **Notch** | Click an edge to add a notch. Drag an existing notch along its edge. | Type a distance from the nearer end before release. **Esc** cancels; **Delete** removes a selected notch. It marks the pattern; it does not hold cloth together. |
+
+Use Select Piece to select a whole internal line; use Edit Shape for its points
+and edges. Use Edit Curve to bend its edges.
+
+## Darts, cutting, spreading and pleats
+
+A dart takes a wedge out of a flat pattern and sews its sides together, making
+room for a rounded body. A diamond dart does this inside a piece, with a point
+at each end. A pleat adds cloth folded back on itself. These tools
+are in the toolbar and **Pattern > Shape**. **Right-click** opens the Shape menu.
+
+| Tool or command | Steps | Keys and limits |
+| --- | --- | --- |
+| **Dart** | Drag inward from an outline edge for depth and sideways for width. For a diamond dart, start inside the cloth and drag from its center. | Type `width x depth`; a single value sets depth. **Shift** uses 15° directions; **Ctrl** disables snapping. The opening must fit the edge and the tip must remain inside the cloth. |
+| **Offset** | Drag an outline or internal line to make a parallel line. | Type the distance. **O** toggles **Move outline**, which changes the boundary instead of adding an internal line. **Esc** cancels. Excessive offsets can fail at tight corners. This is different from seam allowance. |
+| **Cut** | Select internal lines and click Cut. **Sew the cut** adds a seam between the new edges. | Open cuts must attach to the outline at both ends and only there. A closed line can cut out a separate piece. Existing holes and crossing details can block a cut. |
+| **Slash and Spread** | Draw an open internal line from outline to outline. Drag near one end to open that end, or near the middle to open both. | Type the opening distance; **Ctrl** disables snapping; **Esc** cancels. The new cloth must not overlap itself. |
+| **Join Pieces** | Select one seam, or its two outline edges, then click Join Pieces. **Keep join line** retains the old join as an internal line and preserves its fold. | Stop simulation first. Needs one continuous run of whole outline edges per side, on different pieces. Enable the seam and remove its zipper. Edge lengths and shapes must match within 0.1 mm after alignment. It cannot close a ring or make the pieces overlap elsewhere. |
+| **Pleat** | Select one straight open internal line attached to the outline at both ends. Set **Kind**, **Depth**, **Flip**, **Count** and **Spacing**, then click Pleat. | Turn off Edit Symmetrically first. Shape-linked partners follow. **Count** is at most 100. Stop simulation first. A repeat that leaves the cloth or touches a line or hole cancels the whole operation. |
+
+**Knife** makes one facing fold and adds twice Depth in cloth. **Box** makes
+two folds with a central front panel and adds four times Depth. **Flip** reverses
+a knife's direction or makes an inverted box. Looking from the selected line's
+start toward its arrow, added cloth opens to the right; Flip opens to the left.
+
+**Spacing** is the finished distance between pleats. For repeats, it must be at
+least Depth plus 3 mm for Knife, or twice Depth plus 3 mm for Box. The flat
+pattern includes the extra cloth as well as this spacing.
+
+**Sew pleat ends** closes **Start** by default. **Close** also offers **End** and
+**Both**. The displayed Start coordinates and line arrow identify the ends.
+Existing seams and held bands skip the extra folded cloth. Slanted or curved
+outlines currently get straight edges across the added gaps. Inspect these
+ends before using the result as a cutting pattern.
+
+Placed pieces retain their drape as pleats are added. The extra cloth starts
+folded with small gaps between its layers. Contacts with other cloth can block
+the edit. Undo restores the pattern and its prior 3D shape together.
+
+## Sewing
+
+A seam is a join between two paths in cloth. Sewing makes their points meet
+during simulation. It does not add a visible thread row; use Topstitching for that.
+
+| Tool or panel | Steps | Keys and limits |
+| --- | --- | --- |
+| **Sew Edges** | Click the first edge, then the edge to join it to. Click near the ends that should meet. Colored ticks show the paired direction. | **Shift-click** collects several connected edges on one side; **Enter** advances to the other side. **Backspace** removes an edge; **Esc** cancels. Already sewn paths cannot simply receive duplicate seams. |
+| **Sew Part** | Click the start and end of the first path, then the start and end of the other. It can follow outlines or internal lines. | Type a path length. The second side can snap to the first side's length. **Ctrl** disables snapping. **Backspace** steps back; **Esc** cancels. |
+| **Select Seam** | Click a seam's colored path. Drag an end handle to slide its end along the cloth boundary. | **Shift-click** extends selection. **F** reverses the second side. **X/Delete** removes the seam. **Esc** cancels a handle drag. |
+| **Seam** | Shows **First side**, **Second side** and **Difference** for one seam. | **Reverse Seam** changes which ends meet. **Turn Off** excludes selected seams from sewing; **Turn On** enables them again. **Delete** removes them. |
+
+Different flat lengths make the longer side gather, or the shorter side stretch.
+A gather is extra cloth drawn into a shorter seam. Check the length difference
+before assuming a lumpy seam is a simulation failure.
+
+## Attaching to the body
+
+An attachment holds a narrow band of cloth near the body. It is useful for a
+waistband that would otherwise slide off. In **Pattern > Attachment**, select
+edges, choose **Region**, and click **Attach to Body**. **Select Attachment**
+clicks the shaded band for editing. Set **Width (mm)**, **Automatic Stiffness**,
+or a manual **Stiffness (N/m³)**. **Enabled** turns the hold on or off;
+**Delete Attachment** removes it.
+
+Region names are intended for human garments. Free placement and ordinary body
+collision work without them. Place the band near the surface it should hold.
+With no Body chosen, marked bands do not hold anything. Buttons do not replace
+these holds.
+
+The Region choices are **Neck**, **Shoulders**, **Chest**, **Waist**, **Hips**,
+**Wrists**, **Ankles** and **Other**. They label the hold; they do not reposition
+the garment for you.
+
+## Placement
+
+Use **3D View > DesignBlender > Placement**. Pattern Editor selection chooses
+the pieces to place. If no whole pieces are selected, the **Piece** list chooses
+one. Clear an old selection if the list seems to do nothing.
+
+| Control or tool | Steps | Limits |
+| --- | --- | --- |
+| **Place Free** | Put selected pieces into 3D at their pattern-table positions. Select one piece and edit **Position in Garment** and **Rotation in Garment**. | These coordinates are relative to the garment object. The initial plane is XY. Rotate it to face the body and leave a gap outside the body. |
+| **Place Piece** | In the 3D toolbar, drag a placed piece to move it. Hold **Shift** to turn it. | Works on free pieces as well as guided ones. It moves cloth pieces, rather than the whole garment object. |
+| Blender transforms | Select the garment's parent object in the Outliner. Use Blender **G/R/S** to move, rotate and uniformly scale the entire garment. | Do this before simulation. Use equal positive scale values. Avoid scaled parents and shear. **Apply Size to Pattern** keeps this size in the flat pattern; Simulate also applies it. Do not use Blender's Apply Scale as a substitute for this garment control. |
+| **Fit Guides to Body** | Choose Body, then fit optional placement guides. For a human, choose **Facing** if **Automatic** chooses incorrectly. | These guides are for standing human forms. They are not needed for other poses, species or free placement. |
+| **Front**, **Back** | Click the appropriate button beside a fitted guide's name. | Each guide places selected pieces. Mirror Placement may also move a partner. |
+| **Guide** and guided controls | For a guided piece, adjust **Around**, **Height**, **Tilt**, **Wrap** and **Distance**. **Wrap** goes from flat at 0 to fully bent around the guide at 1. | **Distance** moves outward from the guide. Choose **None** for free placement. |
+| **Show Guides** | Show or hide the guide outlines. | Hiding them does not remove the placement. |
+| **Reset** | Return the targeted pieces to their stored starting placement. | Discards those pieces' simulated shapes. |
+| **Remove** | Take the targeted pieces out of 3D. | Keeps their flat patterns. Unplaced pieces are left out of simulation. |
+
+The body may face any direction. Choose the mesh object in **Simulation > Body**.
+For a body made from several primitives, join them into one mesh object first.
+The current pose, modifiers and object transforms are used for collision.
+Open volumetric parts receive collision caps; overlaps are combined; flat sheets
+receive a thin collision shell. This leaves the visible body unchanged. See
+[Dressing any avatar](../any-avatar.md) for how each kind of mesh is prepared. A repair
+message may appear on the first simulation. Keep the body still during the run.
+
+## Simulating and fitting
+
+**Simulation** contains **Garment**, **Body**, **Simulate**, **Fit**, **Gravity**,
+**Floor** and **Stop When Settled**. Use Object Mode. Place pieces before starting.
+
+Click **Simulate** to sew and drape. This is separate from Blender's timeline
+Play button. **Gravity** can be changed while running: turn it off to close
+seams before letting the garment hang. **Floor** stops cloth at world height 0;
+its change takes effect at the next start. **Stop When Settled** ends the run
+when seams have closed and the cloth rests. Turn it off if you want time to fit
+or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
+current shape. Undo restores the shape before that run.
+
+While running, drag visible cloth with the left mouse button to hold and pull
+it. Release to let go. **Esc** releases a hold; middle mouse releases it for
+navigation. This is temporary handling, not a saved pin.
+
+**Fit** changes the whole pattern's size gradually during simulation. Double-click
+its number to type a percentage, or drag the slider. **100%** is the size at the
+start of this run. Below it shrinks; above it grows. The range is **30–150%**.
+Shrinking stops if cloth reaches the stretch limit of **20%**. Read
+**The garment is tight at …** if it cannot reach the requested size.
+
+When you stop, the reached size is saved into the pattern. Fit returns to 100%
+for the next run. Frozen cloth stays fixed while running, but its pattern also
+resizes when stopping. Fit is a global size change; use Edit Shape to change
+only a neckline, armhole or other local fit.
+
+## Fabric and graphics
+
+In **Piece**, choose a **Fabric**, or leave **Default (…)** so it follows the
+garment's default. In **Fabric**, click the fabric to edit. **Add Preset** adds
+one; **Apply Preset** replaces the chosen fabric's values and color. The copy
+icon is **Duplicate Fabric**. The trash icon is **Delete Fabric**. **Make Default**
+assigns it to pieces without their own fabric. You cannot delete the default;
+make another fabric default first. Deleted fabric assignments return to the default.
+
+| Fabric control | Meaning |
+| --- | --- |
+| **Name**, **Color**, **Roughness** | Name, tint and surface shine. Use Material Preview to inspect the look. |
+| **Texture** | Choose a loaded image, use the folder to open one, or X to clear it. Color multiplies the image; white leaves it unchanged. |
+| **Texture Width (mm)** | Physical width of one repeat of the fabric print. |
+| **Density (kg/m²)** | Weight per area. |
+| **Warp Stretch (N/m)**, **Weft Stretch (N/m)** | Resistance to stretching along and across the grain. Higher values stretch less. Warp means lengthwise threads; weft means crosswise threads. |
+| **Shear (N/m)** | Resistance to the threads skewing diagonally. |
+| **Warp Bend (µN·m)**, **Weft Bend (µN·m)** | Resistance to bending in those directions. |
+| **Friction**, **Thickness (mm)** | Sliding resistance and physical cloth thickness. Used pieces share the highest friction and thickness in the garment for contact. |
+
+Presets are starting points, not measured samples. Simulate again after changing
+physical settings. A custom Blender material can replace the generated material,
+but some appearance controls then become unavailable. Check export warnings for
+unsupported material effects. Pack or keep source images available with the file.
+
+A graphic is a placed image, such as a logo, rather than a repeating fabric
+print. Select a piece and use **Graphics > Add Graphic** to open an image. The
+image list and plus button add one already loaded. Select it with the **Graphics**
+tool or its panel row. Drag to move; corner handles resize. **Shift** frees the
+proportions; **Ctrl** resizes around the center or snaps rotation to 15° steps.
+**G/R/S** move, rotate and scale; **Shift D** duplicates; **Delete** removes.
+
+The panel has **Name**, **Image**, **X (mm)**, **Y (mm)**, **Width (mm)**,
+**Height (mm)**, **Rotation (°)** and **Keep Proportions**, plus order buttons.
+The up and down arrows change the stacking order; the copy and trash icons
+duplicate and delete the selected graphic. Coordinates are local to the piece.
+Drag onto another piece to transfer it.
+Graphics are clipped to the cloth. The panel warns when only some images can
+show in 3D: the limit is 40 distinct images per fabric material. It also warns
+when a custom material has no Fabric Surface node. Keep originals
+available for baking.
+
+## Topstitching
+
+Topstitching is visible thread sewn on the face of cloth. Select outline edges,
+internal lines or a seam. Open **Pattern > Topstitching** and click **Add
+Topstitching**. A seam gets thread on both sides. Use **Select Topstitching**
+to click a row and edit it. **Delete Topstitching** or **Delete** removes it.
+
+Set **Name**, **Offset (mm)**, **Rows**, **Spacing (mm)**, **Stitch Length (mm)**,
+**Gap (mm)**, **Thickness (mm)** and **Color**. The material field lets you use
+another thread material. Outline offsets go inward. Internal-line offsets go
+left of its direction when positive, right when negative. Additional rows
+continue on the same side. Rows range from 1 to 16 and stop at boundaries and holes.
+
+Thread follows the draped and finished surfaces and hides during simulation.
+Sizing the garment scales offset and row spacing but keeps thread dimensions.
+Sansar export bakes its flat color over the other artwork; Texture Size controls
+the available detail. It does not export separate thread geometry.
+
+## Zippers
+
+Select a seam, then click **Seam > Add Zipper**. **Closed** runs from 0 (open)
+to 1 (closed), starting at the seam's start. **Flip** starts from the other end.
+Set **Width (mm)** and **Color**, or replace the zipper's material.
+To replace it, select the separate zipper object in the Outliner and use
+Blender's Material Properties.
+
+Simulate again after changing Closed. Only the zipped part is sewn. The closure
+ends at the nearest cloth point, so smaller particle spacing gives finer control.
+Teeth and pull follow the drape and finished mesh and hide during simulation.
+**Remove Zipper** returns it to a plain seam. Remove it before Join Pieces.
+Sansar export omits the teeth and pull.
+
+## Buttons and buttonholes
+
+A buttonhole is the stitched opening a button passes through. Choose **Add
+Button** or **Add Buttonhole** in the toolbar or **Buttons and Buttonholes**
+panel. Click inside cloth. **Select Buttons** selects with click, Shift-click
+or a box. Drag or **G** moves; **R** turns a buttonhole; **Shift D** duplicates;
+**Delete Selected** or **Delete** removes. **Esc** cancels a placement or move.
+
+The panel edits **X (mm)**, **Y (mm)**, **Diameter (mm)** for buttons,
+**Length (mm)** and **Rotation (°)** for buttonholes, and **Color**. Select at
+least three on one piece for **Space Evenly**.
+
+Select buttons and holes, then **Fasten**. Pairing follows piece order, then
+bottom to top within each piece. Read the message for parts left unpaired.
+**Unfasten** removes the pairing. A fastened button displays on its hole when
+they are within 3 cm; otherwise it displays on its own piece. Fastening currently
+changes appearance only. It does not hold a garment closed during simulation.
+Use a seam for a simulated closure.
+
+Parts retain their physical size when the garment resizes. Parts that leave a
+piece during shape editing are removed. Deleting or turning a piece Off
+unfastens its buttons. Parts of one color share a material. Select the separate
+parts object in the Outliner to replace it in Material Properties. Sansar
+export omits buttons and buttonholes and reports this.
+
+## Seam allowance
+
+Seam allowance is extra cloth outside the line you sew along, used when cutting real
+fabric. In **Pattern > Seam Allowance**, select whole pieces and set
+**Pieces (…)**, in the garment's Unit. The dashed boundary is the cutting line.
+Select outline edges to set **Edges (…)**. Zero explicitly gives that edge no
+allowance, useful on a fold. The arrow **Use Piece Allowance** removes the override.
+
+The panel reports an edge when its allowance will not fit the shape. Reduce
+that allowance or simplify the corner. A narrow dart may have a straight
+cutting line across its opening. Allowance keeps its physical width on resizing.
+It affects cutting patterns only, not draping, Finished Mesh or Sansar export.
+
+## Checks and measuring
+
+In **3D View > DesignBlender > Checks**, click **Check Garment** after draping.
+Choose **Show > Simulated** first if a finished mesh is displayed: checks
+describe the simulated cloth. Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
+**Seam lengths** and **Inside-out seams** check different problems. The checks
+flag seam gaps over 2 mm and flat length differences over 5%. No body chosen
+means the body check is skipped. A skipped check has not passed.
+
+Click the selection icon beside a finding to select its cloth vertices in Edit
+Mode. Return to Object Mode before simulation. **Changed since the last check**
+means run it again. **Show Stretch** colors visible simulated cloth blue through
+green to red; **Stretch Limit** sets the amount shown as red. This display does
+not set Fit's stopping limit.
+
+Choose **Measure** in the 3D toolbar. Click the body for a **Girth**, meaning
+distance around a section. Drag to tilt the section. When cloth crosses the
+section, it can also show garment length and ease. Ease is garment circumference
+minus body circumference; positive ease leaves extra room. Incomplete sections
+are labeled. In the tool settings choose **Length**, or use **Shift-click**, then
+click two body points for surface and straight distances. **Esc** clears the
+measurement. It creates no saved measuring object.
+
+## Pattern files: DXF and SVG
+
+Use **Pattern Files** in the Pattern Editor header, or **File > Import/Export**:
+**Import DXF Pattern**, **Import SVG Pattern**, **Export DXF Pattern** and
+**Export SVG Pattern**. Import adds pieces to the current garment; it does not
+replace them. Export offers **Selected Pieces Only**. Check imported size before
+sewing. **Fallback Unit (m)** supplies meters per DXF drawing unit when units
+are missing. **Pixel Size (m)** supplies meters per SVG pixel.
+
+These are flat pattern exchanges. They do not preserve seams, fabrics, mirror
+pairs, symmetry or 3D placement. Keep the .blend file as the editable master.
+DXF export uses an R12 drawing with separate piece blocks; curves are sampled.
+SVG export uses physical millimeter dimensions. Internal lines, holes, grain,
+notches and suitable seam allowances are supported. DXF cutting lines use
+layer 1 and sew lines layer 14; SVG uses separate paths. A constant-width pair
+of lines can be read back as allowance. An unfamiliar file may import only some
+entities; read its message. Input text is limited to 8 MB.
+
+**DXF files from other garment programs are untested.** Try a copy, measure it,
+and inspect every outline and internal line. These tools do not guarantee a
+complete exchange of another program's pattern format.
+
+## Finished mesh
+
+After stopping simulation, open **Finished Mesh** in the 3D sidebar. Set
+**Thickness** and **Density**, then click **Create Finished Mesh**. Density runs
+from 0 to 3 and controls smoothing detail. Thickness uses the fabrics' thickness
+and gives open borders a rim. Closed sewn borders are welded, meaning their
+duplicate points are joined into one surface. Open seams are left unwelded;
+read the count in the result message.
+
+**Show > Simulated / Finished** switches the visible surface. Starting Simulate
+returns to Simulated. After changing the drape or pattern, click **Update
+Finished Mesh**. **Older than the simulated shape** means the existing result
+needs that update. Updates retain material replacements where possible. Keep
+the simulated garment so you can continue editing and draping.
+
+Inspect the finished surface against the body too. Smoothing can pull tight
+cloth inward even when the simulated cloth passes Check Garment. Try Density 0
+with Thickness off to inspect the plain finished surface, then add detail only
+while it remains clear of the body.
+
+## Sansar export
+
+Use **File > Export > Sansar Garment (.glb)**, or **Sansar Export > Sansar
+Garment (.glb)** in the 3D sidebar. Choose **Garment Faces** for the direction
+the garment's front actually faces in Blender, then a Sansar **Fabric** preset.
+**-Y** rotates the export to Sansar's +Y forward; **+Y** keeps its facing.
+Fabric offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
+These are Sansar presets, separate from the fabric used to drape in Blender.
+
+Export uses the simulated garment rather than the smoothed, thickened finished
+mesh. Simulate on the intended body and close seams first. Export refuses seam
+gaps over 4 mm. It welds the seam edges and checks the GLB before writing.
+The limits are 50,000 simulation points and 100,000 triangles. Increase particle
+spacing if the simulated garment exceeds them.
+
+Fabric tint, prints, graphics and topstitching bake to one opaque image.
+**Texture Size** offers 1024, 2048 or 4096 when images or stitching need it.
+Read the reported pixels per centimeter to judge small detail. Fabric sections
+retain roughness. Missing images or unsupported materials fall back to fabric
+color with a message. Artwork also appears on the inside face in this version.
+Separate zipper parts, buttons and buttonholes are omitted.
+
+**Sansar export has not been tried in the Sansar client yet.** A successful
+export here proves that the file was written and checked, not that it has been
+accepted or worn in Sansar.
