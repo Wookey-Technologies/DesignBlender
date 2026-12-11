@@ -149,12 +149,19 @@ matching sides, and keeps the better valid plan. Exact developments stay plain.
 Pattern size is corrected from the original body, and the placed cloth clears
 that body with the requested Ease. Moving or turning the body does not set
 the rounded plan's axes; its collision gap does not set its cuts.
+Poor coarse plans also try broad sides with a seam along the body's middle.
+This middle can curve with a turned body. The private cloth is remeshed into
+even triangles so small facets do not force extra scraps. Marked seams are
+planned together, including any new cuts through them, so both sides stay sewn.
+Other plans with scraps can try even triangles too, without rounding the surface.
 
 With Smooth Edges on, a stepped selection rim that lies within one face width
 of a plane can be cut again as a whole curve on the original body. This removes
 broad waves without folding the old tiny boundary triangles. Marked boundaries
-and the body's own openings keep their paths. Other rims keep the local step
-cleanup. The source is never subdivided, cut or smoothed. If a coarse plan's
+and the body's own openings keep their paths. Jagged non-planar rims can also
+be replaced by a smooth line on nearby faces, keeping the same openings.
+The rounded cloth's free rims can curve with the rest of its surface when
+Smooth Edges is on. The source is never subdivided, cut or smoothed. If a coarse plan's
 fitted outlines fail validation, other planned cuts are tried before refusing.
 
 Very strict stretch limits can stop the panel search before a pattern is

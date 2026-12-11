@@ -17,6 +17,12 @@ def lowpoly(name="creature"):
         return tuple(data[name + "_" + key].copy() for key in ("v", "t", "allf", "normals"))
 
 
+def animal(name="coat"):
+    # Original joined primitives, including saved selections with marked seams.
+    with np.load(Path(__file__).parent / "data" / "surface_animals.npz") as data:
+        return tuple(data[name + "_" + key].copy() for key in ("v", "t", "allf", "normals", "seams"))
+
+
 def tube(segments=32, rings=8, taper=0.0, bend=0.0, slit=False):
     columns = segments + int(slit)
     vertices, faces = [], []

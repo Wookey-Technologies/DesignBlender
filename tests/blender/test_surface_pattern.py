@@ -17,7 +17,7 @@ from designblender import solver
 from designblender.blender import body, check_tools, shape_object, state, store, surface_pattern
 from designblender.core import checks, document, drape, editing, meshing, sewing
 from designblender.blender.delaunay import cdt
-from surface_samples import lowpoly
+from surface_samples import animal, lowpoly
 
 
 def select_faces(obj, predicate=lambda face: True):
@@ -225,6 +225,36 @@ class SurfaceOperatorTest(unittest.TestCase):
         self.assertEqual(results[0][0], results[1][0])
         np.testing.assert_array_equal(results[0][1], results[1][1])
         np.testing.assert_array_equal(results[0][2], results[1][2])
+
+    def test_animal_coat_and_marked_back_start_and_sew_without_crossings(self):
+        for name in ("coat", "marked-back"):
+            with self.subTest(name=name):
+                self.setUp()
+                vertices, selected, faces, _, seams = animal(name)
+                mesh = bpy.data.meshes.new(name)
+                mesh.from_pydata(vertices.tolist(), [], faces.tolist())
+                obj = bpy.data.objects.new(name, mesh)
+                bpy.context.scene.collection.objects.link(obj)
+                marked = {tuple(sorted(e)) for e in seams}
+                for edge in mesh.edges:
+                    edge.use_seam = tuple(sorted(edge.vertices)) in marked
+                selected = {tuple(sorted(f)) for f in selected}
+                _, garment, cloth, positions = self.make(
+                    obj, lambda face: tuple(sorted(v.index for v in face.verts)) in selected)
+                self.assertLessEqual(len(garment.pieces), 8)
+                collision = body.read(bpy.context, obj)
+                data, _ = solver.cloth_input(garment, cloth, positions)
+                simulation = solver.backend().start(data, [collision], gravity=-9.81)
+                try:
+                    for _ in range(30):
+                        simulation.step(1 / 120)
+                    end = simulation.positions()
+                    self.assertTrue(simulation.sewn())
+                    findings = checks.run_all(garment, cloth, end, collision.positions, collision.triangles)
+                    self.assertTrue(all(not f.count and not f.skipped for f in findings),
+                                    [(f.kind, f.count, f.message) for f in findings])
+                finally:
+                    simulation.close()
 
     def test_y_branch_and_long_neck_on_a_four_legged_form(self):
         obj = branched()
