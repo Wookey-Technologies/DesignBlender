@@ -91,23 +91,51 @@ class MovingBodyTest(unittest.TestCase):
         for case in (tube, walking, blanket, pinch, jerk):
             for fps in (24, 60):
                 with self.subTest(case=case.__name__, fps=fps):
-                    result, _ = run(case(), frames=18, fps=fps, recovery=60 if case == jerk else 0)
+                    result, _ = run(case(), frames=18, fps=fps, recovery=round(.5*fps) if case in (jerk, pinch) else 0, transverse=True)
                     reports = result['frames']
                     self.assertEqual(reports[0]['inside'], 0)
-                    if case != jerk:
-                        self.assertEqual(reports[-1]['inside'], 0)
-                    else:
-                        # A teleport is outside the documented motion budget.
-                        # Keep the range and its exact penetration report.
-                        self.assertTrue(any(r['inside'] for r in reports))
+                    self.assertEqual(reports[-1]['inside'], 0)
                     if case in (tube, walking):
                         self.assertFalse(any(r['inside'] or r['crossings'] for r in reports))
                     if case == pinch:
                         self.assertTrue(any(r['inside'] for r in reports))
-                    self.assertFalse(any(r['crossings'] for r in reports))
+                    self.assertFalse(any(r['crossing_edges'] for r in reports))
+
+    def test_articulated_surfaces_keep_cloth_clear(self):
+        from moving_body import armature, fast_walking, run, trot
+        cases = (('skirt', lambda: fast_walking(), 3),
+                 ('trousers', lambda: fast_walking(trousers=True), 3),
+                 ('trot', trot, 0), ('armature', armature, 3), ('bend', lambda: armature(bend=True), 0))
+        for name, case, allowed in cases:
+            with self.subTest(case=name):
+                result, _ = run(case(), frames=36, fps=24, recovery=1,
+                                gravity=-9.81, seconds=True, transverse=True)
+                reports = result['frames']
+                findings = [(r['frame'], r['inside'], r['crossing_edges']) for r in reports
+                            if r['inside'] or r['crossing_edges']]
+                self.assertFalse(any(r['crossing_edges'] for r in reports), findings)
+                self.assertLessEqual(max(r['inside'] for r in reports), allowed, findings)
+                for before, after in zip(reports, reports[1:]):
+                    if before['inside']:
+                        self.assertEqual(after['inside'], 0, findings)
+                self.assertEqual(reports[-1]['inside'], 0, findings)
+
+    def test_pinch_relief_clears_the_finer_fold_within_half_a_second(self):
+        from moving_body import pinch, run
+        result, _ = run(pinch(.02), frames=24, fps=24, recovery=12, gravity=-9.81, transverse=True)
+        self.assertEqual(result['frames'][-1]['inside'], 0)
+        self.assertFalse(any(r['crossing_edges'] for r in result['frames']))
 
     def test_tube_follows_a_translating_body(self):
-        _, mesh, data, collider = skirt(distance=.04, height=.18, flare=0)
+        from dataclasses import replace
+        _, _, data, collider = skirt(distance=.04, height=.18, flare=0)
+        drape = solver.backend().start(data, [collider], gravity=0)
+        try:
+            for _ in range(240):
+                drape.step(1/120)
+            data = replace(data, positions=drape.positions())
+        finally:
+            drape.close()
         sim = solver.backend().start_animation(data, [collider], gravity=0)
         try:
             before = sim.positions()
@@ -115,9 +143,59 @@ class MovingBodyTest(unittest.TestCase):
                 posed = solver.Body(collider.positions + (frame*.003, 0, 0), collider.triangles)
                 after = advance(sim, [posed])
                 report = diagnostics(data, [posed], after)
-                print('moving tube', frame, report, flush=True)
-                self.assertTrue(np.isfinite(after).all())
+                self.assertEqual(report['inside'], 0)
+                self.assertEqual(report['crossings'], 0)
             self.assertGreater(after[:, 0].mean() - before[:, 0].mean(), .01)
+        finally:
+            sim.close()
+
+    def test_fast_body_carries_the_skirt_without_burial_or_refusals(self):
+        from moving_body import fast_tube, run
+        for fps in (24, 60):
+            for kind, speed in (('sway', 4), ('walk', 3), ('turn', 1)):
+                with self.subTest(fps=fps, kind=kind):
+                    result, _ = run(fast_tube(.04, kind, speed), frames=fps, fps=fps,
+                                    gravity=-9.81, seconds=True)
+                    reports = result['frames']
+                    self.assertFalse(any(r['inside'] or r['crossings'] for r in reports))
+                    self.assertEqual(reports[-1]['limited'], 0)
+                    self.assertLess(max(r.get('offset', 0) for r in reports), .05)
+                    self.assertLessEqual(max(r.get('steps', 0) for r in reports), 5)
+
+    def test_a_loose_hem_keeps_inertia(self):
+        from moving_body import fast_tube, run
+        sample = fast_tube()
+        _, points = run(sample, frames=24, seconds=True, gravity=-9.81)
+        data, _, pose = sample
+        error = points[:, 0]-data.positions[:, 0]-pose(1)[0].positions[:, 0].mean()
+        y = data.rest[:, 1]
+        hem, band = error[y < np.quantile(y, .25)], error[y > np.quantile(y, .75)]
+        self.assertGreater(abs(hem.mean()-band.mean()), .0005)
+
+    def test_layers_keep_their_order_on_a_moving_body(self):
+        from moving_body import layered, layer_sides
+        from dataclasses import replace
+        data, bodies, pose = layered()
+        drape = solver.backend().start(data, bodies, gravity=0)
+        try:
+            for _ in range(240):
+                drape.step(1/120)
+            data = replace(data, positions=drape.positions())
+        finally:
+            drape.close()
+        sim = solver.backend().start_animation(data, bodies, gravity=0)
+        try:
+            for frame in range(1, 19):
+                target = pose(frame/24)
+                points = advance(sim, target)
+                sides = layer_sides(data, points, target)
+                self.assertGreater(len(sides), len(points)//4)
+                self.assertGreater(sides.min(), -.0001)
+                report = diagnostics(data, target, points)
+                self.assertEqual(report['inside'], 0)
+                from tangles import crossings
+                unique, remap = np.unique(points, axis=0, return_inverse=True)
+                self.assertEqual(crossings(unique, remap[data.triangles]), 0)
         finally:
             sim.close()
 

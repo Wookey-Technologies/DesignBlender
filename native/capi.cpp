@@ -582,6 +582,9 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
             s->points.apply(s->scene, s->clothMesh, s->held, seconds);
         const unsigned iterations = holding && s->scene.constructionPending() ? 1 : 4;
         const auto animationBefore = s->scene.animatedBody ? s->scene.positions : cf::Soa3{};
+        if (s->scene.animatedBody)
+            for (auto v : s->scene.topology.colors.ids)
+                s->scene.velocity.set(v, s->scene.velocity.get(v) - s->scene.animationDisplacement.get(v) / seconds);
         const bool advanced = s->scene.step(seconds, iterations) && !done(s->scene);
         std::string reason;
         const bool crossed = advanced && s->scene.animatedBody &&
@@ -598,6 +601,9 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         }
         else
             require(advanced, s->scene.diagnostic.message);
+        if (s->scene.animatedBody)
+            for (auto v : s->scene.topology.colors.ids)
+                s->scene.animationDisplacement.set(v, {});
         const auto after = s->scene.expand(s->clothMesh, s->scene.positions);
         s->motion = 0;
         for (size_t i = 0; i < before.size(); ++i)

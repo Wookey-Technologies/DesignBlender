@@ -263,14 +263,19 @@ A modifier that changes their number or order stops at that frame and keeps
 earlier frames. Openings keep the same closing triangles throughout the run;
 intersecting shells are not joined together for animation.
 
-Start with smooth contacting-surface motion no faster than **0.1 m/s**:
-about **4 mm per frame at 24 fps**, or **1.7 mm at 60 fps**. This is a cautious
-starting speed, not a guarantee for every fold or spacing. Fast jerks and an
-arm pressed into the side can trap cloth inside the body. The range still
-finishes and reports the affected frames; it also reports cloth crossings and
-limited movement. Inspect those frames. Slow the motion or release the pinch
-and simulate again before using a damaged drape. Very fast motion can remain
-inside even after the body stops.
+Use smooth starts and stops. The tube tests now cover **3 m/s body travel**,
+**4 m/s sway**, and **one turn per second** at 24 and 60 fps. Cloth moves with
+the body before each solve; a loose hem can still lag and swing. For a first
+character check, use **20 mm spacing**, around **1.5 m/s body travel** and
+**2–3 m/s at hands and feet**, then inspect the completed range. Folds, close
+layers and body shape still matter, especially at fine spacing. These speeds need review:
+the measured running body still has buried points near 3 m/s limb movement.
+
+An arm pressed firmly into the body can leave cloth trapped after release.
+The range reports inside points, cloth crossing warnings and limited movement;
+inspect those frames before using the drape. The measured 45 cm jerk is a
+stress test, not a useful animation key. Release pinches and use gradual keys
+when preparing motion for a garment.
 
 ## Pins
 

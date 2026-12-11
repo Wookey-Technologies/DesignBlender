@@ -231,25 +231,29 @@ class _Simulation:
         self._call("step", seconds)
 
     def begin_frame(self, bodies, matrix, seconds):
-        from .moving import same_topology, surface
+        from . import Body
+        from .moving import PosePath, same_topology, surface
         same_topology(self._bodies, bodies)
         if not np.isfinite(matrix).all() or not np.isfinite(seconds) or seconds <= 0:
             raise SolverError("The animation needs a finite pose and a positive frame rate.")
         self._seed_bodies, self._target_bodies = self._bodies, bodies
         self._seed_matrix, self._target_matrix = self._matrix, np.array(matrix, copy=True)
-        before, _ = surface(self._bodies)
-        after, _ = surface(bodies)
-        travel = np.linalg.norm(after - before, axis=1).max(initial=0)
-        locked = self._motion.data.positions[self._motion.data.locked]
-        travel = max(travel, np.linalg.norm(locked @ (matrix[:3, :3] - self._matrix[:3, :3]).T
-                     + matrix[:3, 3] - self._matrix[:3, 3], axis=1).max(initial=0))
-        return min(256, max(1, int(np.ceil(seconds * 120)), int(np.ceil(travel / (.5 * self._radius)))))
+        self._pose_paths = [PosePath(a, b) for a, b in zip(self._bodies, bodies)]
+        points = self.positions()
+        low, high = points.min(axis=0)-.25, points.max(axis=0)+.25
+        deformation = 0
+        paths = self._pose_paths
+        if len(paths) > 1:
+            paths = [PosePath(Body(*surface(self._bodies)), Body(*surface(bodies)))]
+        for path in paths:
+            near = np.all((path.before.positions >= low) & (path.before.positions <= high), axis=1)
+            deformation = max(deformation, path.deformation(near, self._radius))
+        return min(256, max(1, int(np.ceil(seconds * 120)),
+                            int(np.ceil(deformation / (.25 * self._radius)))))
 
     def animation_step(self, fraction, seconds):
-        from . import Body
         from .moving import surface
-        bodies = [Body(a.positions * (1-fraction) + b.positions * fraction, a.triangles)
-                  for a, b in zip(self._seed_bodies, self._target_bodies)]
+        bodies = [path.body(fraction) for path in self._pose_paths]
         matrix = self._seed_matrix * (1-fraction) + self._target_matrix * fraction
         ids, stiffness, targets, frozen = self._motion.targets(bodies, matrix)
         xyz = _array(surface(bodies)[0], np.float64, sum(len(b.positions) for b in bodies), 3)

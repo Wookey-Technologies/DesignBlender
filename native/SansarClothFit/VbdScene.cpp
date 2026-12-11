@@ -2553,12 +2553,15 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 effVelRet=std::min(stepVelocityRetention,.60+(stepVelocityRetention-.60)*dynamicWarmStartScale);
             }
         }
+        if(animatedBody && dt != 1./120)effVelRet=std::pow(effVelRet,120*dt);
         lastStepMaxDisplacement=0.;
         for (uint32_t v = 0; v < positions.size(); ++v)
             if (topology.meshes[topology.vertexMesh[v]].active) {
                 const Vec3 disp = positions.get(v) - previous.get(v);
                 lastStepMaxDisplacement = std::max(lastStepMaxDisplacement, length(disp));
                 Vec3 speed = disp / dt;
+                if (animatedBody && animationDisplacement.size() == positions.size())
+                    speed += animationDisplacement.get(v) / dt;
                 velocity.set(v, quasiStatic?Vec3{}:speed * effVelRet);
                 metrics.maxSpeed = std::max(metrics.maxSpeed, length(speed));
             }

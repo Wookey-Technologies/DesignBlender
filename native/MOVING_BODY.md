@@ -1,7 +1,7 @@
 # Moving bodies
 
 Animation is an additive Runner mode; ordinary draping follows its original
-code path. There is no garment document change. The native ABI is 12. The
+code path. There is no garment document change. The native ABI is 13. The
 600-step comparison against the local `main` library remains bitwise equal.
 
 Blender evaluates one mesh per frame on its main thread. `AnimationBody` keeps
@@ -10,26 +10,62 @@ Separate shells remain separate, including while intersecting; animation never
 uses Boolean unions or voxel remeshing. Changed evaluated connectivity stops at
 that frame, preserving earlier samples. No bones or body axes are read.
 
-The worker interpolates evaluated vertex positions and Empty targets over the
-scene's actual frame duration, `fps_base / fps`. Steps are at most 1/120 second
-and aim for at most half a contact radius of collider travel, capped at 256
-steps per frame. Runner revisions advance with submitted poses. Stop discards
-an incomplete frame; a single completed frame waits for the main thread, so
-frames cannot be dropped and a long range does not fill memory.
+The worker separates a best rigid transform from the evaluated surface's
+remaining deformation. It interpolates rotation on the rotation group, rather
+than shrinking a turning body along vertex chords. Frame duration remains
+`fps_base / fps`. Steps are at most 1/120 second. Extra steps depend on remaining
+surface travel and changes in all three triangle edge lengths and local
+tangent/normal frames near the cloth, after removing the rigid transform,
+rather than distance travelled. Separately supplied body meshes share the
+frame used for this budget, so an arm moving relative to a torso still counts.
+The angular budget targets about one degree of local turning per substep.
+There are at most 256 steps per frame. Runner revisions, cancellation and the
+one-completed-frame handoff keep their original behavior.
 
-`BodyTrajectory` and `Adjustable` targets were studied first. The existing
-reference-to-target trajectory performs fitting admission and can delay the
-collider, which cannot represent prescribed frame times or intersecting arms.
-The small timed extension uses the existing trajectory's exact-pose state and
-normal VBD solve. It sweeps moving body triangles against cloth points before
-each step. Surface corrections use the existing `limitFastCloth` continuous
-vertex/face and edge/edge bounds and element bounds. A cloth-only surface gate
-also rejects crossing endpoints. Body exclusion is observed rather than used
-to roll back the animation clock. Inside cloth receives bounded outward relief;
-an impossible pinch or refused update retains finite cloth and continues.
+Each substep carries cloth before solving. A closest body triangle supplies a
+barycentric surface displacement and rotates the point's offset in its local
+frame. Within the contact band plus a query radius this transfer is exact.
+A smooth 100 mm transition releases the local constraint; Jacobi diffusion over
+cloth edges and seam links extends its nonrigid part. A weighted proper rigid
+fit supplies the rest of each connected garment's motion. Disconnected cloth
+more than 250 mm from the body receives no carry. Shared rigid body motion has
+a separate common-transform path: it preserves the whole contacting garment,
+including its distant hem and other layers, without a transport refusal.
+No body axes, anatomy or rig information enter these rules.
+
+Velocity stays in world space. Before the ordinary VBD solve, subtract the
+carried displacement divided by the substep duration. The inertial target is
+therefore still the old world position plus world velocity times duration.
+Publication adds the carried velocity back before applying the existing
+velocity retention. Animation scales the chosen retention by elapsed time,
+using its 120 Hz value to avoid multiplying drag when a frame needs extra
+body steps. With settling damping disabled in the native test, one full step
+and two half steps both retain 0.985 of a free panel's velocity; previously the
+half steps retained 0.970225. Static damping keeps its original calculation.
+Contacts start from the carried surface while free hems can lag and swing.
+The native free-fall test compares distant moving and still
+bodies bitwise for 120 steps; a nearby receding body agrees within 1 nm.
+Ordinary static simulation does not enter any of these branches.
+
+Nonrigid carry checks cloth endpoints, swept vertex/face and edge/edge paths,
+and element bounds. On refusal it tries 32 more diffusion passes, up to three
+levels of smaller pose steps, then the nearby body's proper rigid fit for the
+connected garment. A common rigid fit also handles conflicting component
+endpoints. Timed body poses always advance; a refused solve retains the carried
+cloth, rather than the old world pose. Prescribed intersecting shells can
+still enclose cloth. Bounded outward relief remains capped at half a query
+radius per substep, with four smoothing passes and swept, element and endpoint
+checks on the relief. Patches of at most three points or 2% of a connected
+garment aim for clearance outside every shell. Broad pinches keep local relief.
+Relief is a position correction; inertia compensation does not cancel it.
+
+Both diffusion attempts keep contact rows exact; extra smoothing extends the
+motion through the rest of the garment.
 
 Held bands and body pin patches bind barycentrically to evaluated triangles,
-with offsets in the triangle's tangent frame. Space pins and frozen cloth use
+with offsets in the triangle's tangent frame. Animated held bands add fabric
+thickness plus 1.5 mm for each lower layer, so upper waistbands are not pulled
+through lower ones toward the same skin target. Space pins and frozen cloth use
 the evaluated Empty's relative transform. Buttons, elastic, shrinkage and the
 saved fitted rest size still use their original force and rest-data paths.
 
@@ -51,41 +87,116 @@ clearance copy is never treated as an animated collider.
 
 ## Measurements
 
-Blender 5.3.1, Apple Clang 17, 14-core Mac, one solver thread, December 11, 2026.
-`tests/measure_moving_body.py` writes every sampled frame's inside-point count,
-crossing-pair count, depth, refused-update count and timings to
-`build/moving-body.json`. Preparation and diagnostic checks are outside the
-per-frame simulation timings. Samples start from a 240-step static drape.
+Measured with Blender 5.3.1, Apple Clang 17, macOS arm64, automatic solver
+threads on the 14-core Apple M4 Max, December 11, 2026. The full grid is in
+`tests/measure_moving_body.py`; it writes per-frame data and summaries to
+`build/moving-body.json`. Preparation and independent diagnostics are outside
+the simulation timings. Each case starts from a 240-step static drape, then
+uses gravity. The normal ranges last 1.5 seconds; pinch and jerk ranges include
+half a second of recovery. Both 24/60 fps and 10/20/40 mm spacing are measured.
 
-| Case | Points | Frames, including start | Inside points, maximum → final | Crossing pairs, maximum |
-| --- | ---: | ---: | ---: | ---: |
-| Moving, turning, bending tube; 24 / 60 fps | 210 | 19 each | 0 → 0 / 0 → 0 | 0 / 0 |
-| Held skirt, walking shells; 24 / 60 fps | 316 | 19 each | 0 → 0 / 0 → 0 | 0 / 0 |
-| Four-legged blanket; 24 / 60 fps | 148 | 19 each | 0 → 0 / 0 → 0 | 0 / 0 |
-| Arm pressed into side and released; 24 / 60 fps | 96 | 19 each | 39 → 0 / 39 → 0 | 0 / 0 |
-| 45 cm jerk in one frame; 24 / 60 fps | 134 | 79 each | 22 → 15 / 27 → 9 | 0 / 0 |
+The generated runner has five real Blender bones, smooth knee weights,
+a two-step run cycle and a complete 360-degree turn. A separate two-bone rig
+bends 90 degrees in half a second. Walking tests use a held skirt and two sewn
+trouser legs; the legs reach about 3.25 m/s including 1.5 m/s whole-body travel.
+The trot blanket has two body pins. Pinches and jerks use each requested spacing.
 
-The arm pinch reports inside points on frames 3–15 and recovers on frame 16 at
-both frame rates. The jerk reports frames 4–78, including after 60 recovery
-frames: it survives but is **not a usable drape**. Its speeds are 10.8 and
-27 m/s. It refuses 374 / 58 cloth updates instead of creating crossings.
+The 90-case grid covers 5,670 animated frames, followed by two timing cases.
+All cases finish with finite cloth. There are zero independently measured
+transverse crossings on every frame. Row maxima can come from different
+spacings or frame rates.
 
-| Smooth tube, 24 fps | Mean wall seconds/frame | Mean CPU seconds/frame | Inside / crossing findings |
-| --- | ---: | ---: | --- |
-| 1,534 points | 0.305 | 0.303 | 0 / 0 |
-| 9,932 points | 3.918 | 3.746 | 0 / 1 pair on frames 1 and 3 |
+| Case | Runs | Input points | Inside, maximum → maximum final | Pair warnings, maximum | Refusals, maximum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tube sway 0.5/1/2/4 m/s, walk 1/3 m/s, turn 1 Hz | 42 | 210–3,054 | 0 → 0 | 2 | 0 |
+| Held skirt over walking legs | 6 | 316–4,702 | 0 → 0 | 1 | 0 |
+| Two sewn trouser legs | 6 | 534–8,334 | 0 → 0 | 4 | 0 |
+| Pinned blanket, four-legged trot | 6 | 558–8,646 | 0 → 0 | 29 | 0 |
+| Weighted Blender runner and 360-degree turn | 6 | 316–4,702 | 7 → 7 | 1 | 181 |
+| Weighted 90-degree bend in half a second | 6 | 210–3,054 | 0 → 0 | 1 | 0 |
+| Two moving layers | 6 | 420–6,108 | 0 → 0 | 10 | 0 |
+| Pressed arm and half-second recovery | 6 | 42–571 | 555 → 1 | 5 | 1,356 |
+| 45 cm one-frame jerk and half-second recovery | 6 | 210–3,054 | 0 → 0 | 1 | 0 |
 
-Use **0.1 m/s** as the conservative starting speed for contacting surfaces:
-about 4 mm/frame at 24 fps or 1.7 mm/frame at 60 fps. The timing cases use this
-gentle motion. This is not a universal exclusion guarantee: folds, spacing,
-pinches and abrupt turns matter, and the fine case has two conservative
-crossing findings to inspect. Read the retained frame warnings. Faster motion
-can require slower keys or more frames; the 256-step cap bounds work rather
-than promising physically correct teleports.
+Reports retain the existing conservative crossing-pair warnings and also count
+independent transverse edge/triangle crossings after merging welded points.
+These are different measures: a near-coplanar warning can occur without a
+transverse crossing. Do not silently treat warnings as clean frames.
 
-Tests also cover evaluated armatures, shape keys, object motion and constraints;
-fixed caps and sheets; changed topology mid-range; fractional frame rate;
-gravity/floor; moving holds; saved Fit; buttons/elastic/shrinkage; stop; scrubbing
-while waiting; stale playback; native save/reopen and rendering; frame-to-drape
-Undo; and interactive progress/Stop/Escape/Clear. Other platforms and production
-character animations have not been measured.
+The full acceptance target is **not met**:
+
+- The weighted runner at 40 mm/60 fps has seven of 316 points inside at the
+  end, 28.27 mm deep. There are 17 affected frames, including 12 consecutive
+  frames. Its other five spacing/frame-rate combinations stay outside on
+  every frame. The runner's measured peak limb speed is 2.89/3.01 m/s at
+  24/60 fps, including its whole-body travel and turn.
+- After the arm releases, the 40 mm, 24 fps pinch still has one point 4.74 mm
+  inside after half a second. The other five pinch runs recover within that
+  interval. During the prescribed enclosure, up to 555 of 571 points are
+  inside; the maximum refusal count is 1,356. There are no transverse crossings.
+- Moving layers have no body penetration or transverse crossings. Their
+  closest-surface signed-order minimum is positive at 40 and 20 mm, but reaches
+  -0.251 mm at 10 mm/24 fps and -4.306 mm at 10 mm/60 fps. Exact layer order at
+  fine spacing is therefore not established by this implementation.
+- Conservative pair warnings reach two on fine tubes and 29 on the fine
+  trotting blanket, despite zero transverse crossings in those cases. Some
+  warnings are already present in the initial static drape; others appear
+  during motion. The zero-warning target remains unmet.
+
+For these tube fixtures, smooth 3 m/s travel, 4 m/s sway and one turn per
+second are measured usable speeds: all 42 combinations stay outside, with
+zero transverse crossings and refusals, and at most 12.9 mm horizontal drift
+from the rigidly carried reference. They use five steps at 24 fps and two at
+60 fps, independent of rigid travel. This common-transform path also avoids
+per-point frame fitting and transport validation for rigid motion.
+There is no demonstrated universal safe character speed. A 20 mm first check
+around 1.5 m/s body travel and 2–3 m/s limbs is supported by the generated
+runner; coarse running cloth, fine layers and pinches still need inspection.
+
+The standalone timing run uses 12 frames at 24 fps, reaching 3 m/s after a
+smooth start, with automatic threads. It runs after the other measurement and
+test jobs finish. The frame timer includes frame setup, surface bindings and
+all native animation steps; Blender mesh evaluation, initial draping, final
+readback and independent diagnostics are outside it.
+
+| Rigid tube | Automatic threads | Mean wall seconds/frame | Mean CPU seconds/frame |
+| --- | ---: | ---: | ---: |
+| 1,534 input points | 8 | 0.061 | 0.471 |
+| 9,932 input points | 10 | 0.407 | 3.913 |
+
+Articulated motion remains slower: the grid's 8,334-point trouser legs take
+8.36/2.90 seconds per frame at 24/60 fps, averaging 106.6/43.3 substeps.
+The 4,702-point walking skirt at 24 fps improved from 960/81 maximum/final
+inside points and 5,648 refusals before time-scaled retention to zero for all
+three measures. Its contended mean wall time changed from 47.21 to 4.73
+seconds/frame, and CPU time from 213.94 to 28.60. These runs shared host
+resources; they are not a controlled speedup guarantee. The before data is
+retained in `build/moving-original-grid-before-retention.json`.
+
+Run the full grid with Blender in the background, using one Blender thread:
+
+```sh
+Blender -b --factory-startup -t 1 --python-exit-code 1 --python tests/measure_moving_body.py
+```
+
+The solver still selects its automatic thread budget. `-- --case layers`,
+`-- --case performance` and `-- --spacing .01 --fps 60` select smaller runs.
+The optional `-- --case armature-stress` uses a faster, roughly 9 m/s limb
+cycle; it is outside the normal runner's roughly 3 m/s envelope.
+
+Validation: `scripts/test.sh` passed 1,115 tests, zero skipped and zero failed
+jobs in 189.0 seconds. `scripts/test_ui.sh` passed all 149 tests in 9 minutes
+15 seconds. Native tests cover arbitrary rigid carry, connected distant hems,
+stale cloth rows in recursive targets, world momentum and overlapping-shell
+relief, plus time-scaled animation damping and unchanged static damping.
+The small Blender regressions cover fast tubes, articulated surfaces,
+pinch recovery, loose hems and layer order. Existing PC2, save/reopen, rendering,
+Undo, evaluated-body and playback tests remain in place.
+
+Static tube and layered garments each matched the reference `main` library
+bitwise for 600 paired steps at each of 1/60, 1/120 and 1/240 second, with one
+solver thread. The comparison checks the coordinate bits, including signed
+zero. The reference native and backend sources are from `cc285c9`; they
+remained unchanged through `f682b03`. Other platforms, production character
+animations, long animation ranges and moving pressurized garments have not
+been measured. The optional fast runner is outside the reported grid.
