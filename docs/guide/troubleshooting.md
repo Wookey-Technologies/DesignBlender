@@ -51,6 +51,7 @@ or the shape before a simulation run.
 | Cloth is inside the body | Stop. Inspect from several angles. Reset the affected pieces and place them fully outside the skin. Close seams with Gravity off before turning it on if the pieces fall too far while sewing. |
 | A seam twists the cloth | Stop. Use Select Seam and F to reverse the pairing, or delete and sew again. Click near the two ends that should meet. Reset placement if the drape is already tangled. |
 | A seam will not close | Check whether it is enabled, whether a zipper leaves it open, whether the flat lengths match and whether cloth must pass through the body to reach it. Place the pieces closer together and outside the body. |
+| One side seam stays open next to an arm | Something is in the way. Leave real space between the arms and the body, or move the pieces so the seam can close. Arms that touch or merge with the body block the cloth. One blocked seam also keeps the other seams from locking together. |
 | The cloth is coarse or angular | Reduce Particle Distance (mm) and simulate again. Finished Mesh's Density smooths the visible surface but does not add simulation detail. |
 | Simulation will not settle | Read Check Garment. Look for open seams, stretched cloth and trapped folds. You may click Stop when the shape looks right; this keeps it, but does not mean it passed checks. |
 | **Stopped because the body changed** | Finish the body move or pose first, check placement, then start another run. Keep the body still during draping. |

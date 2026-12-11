@@ -50,20 +50,18 @@ if the toolbar is hidden. You can close the sidebar with N while drawing.
    its right end, type **9**, and release. On the remaining middle segment,
    press near its left end, type **9**, and release. You now have four added
    points along the top. The middle edge will become the neck opening.
-4. Choose **Edit Shape**. Select the rectangle's original top-right corner.
-   Press **G**, move the pointer downward, press **Y**, type **28**, then Enter.
-   With the same point selected, press G, move left, press **X**, type **5**,
-   then Enter. It is now the underarm point.
-5. Select the original top-left corner. Move it down **28 cm** with G, Y, and
-   a downward pointer. Then move it right **5 cm** with G, X, and a rightward
-   pointer. Keep the added top points where they are.
+4. Choose **Edit Shape**. Press **N**, open **Pattern**, and find the **Point**
+   panel. It shows where the selected point is, counted from the piece's center.
+   Click the rectangle's original top-right corner and set **X (cm)** to **22**
+   and **Y (cm)** to **5**. It is now the underarm point.
+5. Click the original top-left corner and set **X (cm)** to **-22** and
+   **Y (cm)** to **5**. Keep the added top points where they are.
 6. Choose **Select Piece** and click inside the shape. Open **Piece** and set
    **Name** to **Front**. With the pointer over the canvas, press **Shift D**.
    Move right, press X, type **72**, and press Enter. Name this copy **Back**.
 
-For typed moves, point in the direction of travel before entering the positive
-distance. The X and Y keys here refer to the flat table. The back is an
-independent copy, so its neck can differ from the front.
+For the typed move in step 6, point in the direction of travel before entering
+the distance. The back is an independent copy, so its neck can differ from the front.
 
 ![Front and Back each have a wide hem, narrower underarm points and four extra points along the top edge.](images/top-outline.jpg)
 
