@@ -473,6 +473,227 @@ class StarterHelpersTest(unittest.TestCase):
         self.assertTrue(old_piece_ids.isdisjoint(new_ids))
         self.assertEqual(len(target.seams), old_seams + len(saved.seams))
 
+    def test_around_body_properties_shared_for_all_kinds(self):
+        v, t = _make_cylinder(radius=0.14, r_top=0.09, length=0.60, n_seg=40, n_rings=16)
+        prep = starters.prepare_cross_section_mesh(v, t)
+        sec = starters.find_cross_section(prep, None, np.array([0.125, 0.0, -0.12]))
+        end_sec = starters.cross_section_at_offset(prep, None, sec, 0.24)
+        self.assertIsNotNone(end_sec)
+
+        for kind in ("tube", "skirt", "scarf", "poncho"):
+            props = starters.around_body_properties(
+                kind, sec, drag_offset=0.24, end_section=end_sec, body_scale=1.0,
+                panels=3 if kind == "tube" else None,
+            )
+            self.assertEqual(props["kind"], kind)
+            self.assertTrue(props["use_frame"])
+            self.assertFalse(props["use_guides"])
+            self.assertTrue(props["initialized"])
+            if kind == "tube":
+                self.assertEqual(props["panels"], 3)
+                self.assertLess(props["end_girth"], props["start_girth"])
+                # Chord direction aligns with the cone Z axis.
+                self.assertGreater(abs(props["frame_direction"][2]), 0.99)
+
+    def test_cross_section_axis_cone_oval_bent_end_joint_trunk(self):
+        def ang_err(a, b):
+            a = np.asarray(a, float) / np.linalg.norm(a)
+            b = np.asarray(b, float) / np.linalg.norm(b)
+            return math.degrees(math.acos(min(1.0, abs(float(a @ b)))))
+
+        mat = _rot_matrix((1, 2, -1), 0.85, (0.3, -0.2, 0.5))
+        axis = mat[:3, 2]
+
+        # 1. Tilted cone (middle and near ends).
+        v_c, t_c = _make_cylinder(radius=0.17, r_top=0.07, length=0.65, n_seg=48, n_rings=24, transform=mat)
+        prep_c = starters.prepare_cross_section_mesh(v_c, t_c)
+        for frac in (-0.28, 0.0, 0.40):
+            r_z = 0.17 + (0.07 - 0.17) * (frac + 0.5)
+            pt = mat[:3, :3] @ np.array([r_z, 0.0, frac * 0.65]) + mat[:3, 3]
+            sec = starters.find_cross_section(prep_c, None, pt)
+            self.assertLess(ang_err(sec.direction, axis), 2.0, f"Cone frac={frac}")
+
+        # 2. Tapered oval limb (aspect 0.65, tilted) at several click angles.
+        v0, t0 = _make_cylinder(radius=0.16, r_top=0.08, length=0.70, n_seg=48, n_rings=24)
+        v0[:, 1] *= 0.65
+        v_oval = v0 @ mat[:3, :3].T + mat[:3, 3]
+        prep_o = starters.prepare_cross_section_mesh(v_oval, t0)
+        for ang_p in (0.0, 0.7, 1.57):
+            pt = mat[:3, :3] @ np.array([0.12 * math.cos(ang_p), 0.65 * 0.12 * math.sin(ang_p), 0.0]) + mat[:3, 3]
+            sec = starters.find_cross_section(prep_o, None, pt)
+            self.assertLess(ang_err(sec.direction, axis), 2.0, f"Tapered oval ang={ang_p}")
+
+        # 3. Bent tube (middle and near both ends).
+        vb, tb = _make_bent_tube(bend_radius=0.35, tube_radius=0.055, sweep=math.pi, n_arc=48, n_seg=32)
+        prep_b = starters.prepare_cross_section_mesh(vb, tb)
+        for phi_deg in (15.0, 90.0, 165.0):
+            phi = math.radians(phi_deg)
+            rad = np.array([math.cos(phi), 0.0, math.sin(phi)])
+            tang = np.array([-math.sin(phi), 0.0, math.cos(phi)])
+            sec = starters.find_cross_section(prep_b, None, (0.35 + 0.055) * rad)
+            self.assertLess(ang_err(sec.direction, tang), 3.0, f"Bent tube phi={phi_deg}")
+
+        # 4. Near a Y-branch joint.
+        trunk = _make_cylinder(radius=0.10, length=0.60, n_seg=36, n_rings=16, transform=_rot_matrix((0, 0, 1), 0, (0, 0, 0.30)))
+        mat_a = _rot_matrix((0, 1, 0), math.radians(40), (0.19, 0, 0.72))
+        arm = _make_cylinder(radius=0.06, r_top=0.035, length=0.55, n_seg=36, n_rings=16, transform=mat_a)
+        vy, ty = _merge_meshes(trunk, arm)
+        pt_joint = mat_a[:3, :3] @ np.array([0.052, 0.0, -0.10]) + mat_a[:3, 3]
+        sec_j = starters.find_cross_section(vy, ty, pt_joint)
+        self.assertLess(ang_err(sec_j.direction, mat_a[:3, 2]), 2.5)
+
+        # 5. Thick oval trunk.
+        vt, tt = _make_cylinder(radius=0.22, r_top=0.19, length=0.65, n_seg=48, n_rings=24)
+        vt[:, 1] *= 0.75
+        sec_tr = starters.find_cross_section(vt, tt, np.array([0.205, 0.0, 0.0]))
+        self.assertLess(ang_err(sec_tr.direction, np.array([0.0, 0.0, 1.0])), 2.0)
+
+    def test_prepared_cross_section_mesh_matches_raw_and_culls_blocks(self):
+        v, t = _make_cylinder(radius=0.15, r_top=0.09, length=0.90, n_seg=48, n_rings=32)
+        prep = starters.prepare_cross_section_mesh(v, t)
+        self.assertGreater(prep.full_blocks, 10)
+        # A single horizontal plane should touch only a small fraction of Morton blocks.
+        n = np.array([0.0, 0.0, 1.0])
+        proj_r = prep.blk_half @ np.abs(n)
+        hit = np.flatnonzero(np.abs(prep.blk_center @ n - 0.0) <= proj_r + 1e-9)
+        self.assertLess(len(hit), prep.full_blocks // 2)
+
+        pt = np.array([0.12, 0.0, 0.0])
+        sec_raw = starters.find_cross_section(v, t, pt)
+        sec_prep = starters.find_cross_section(prep, None, pt)
+        self.assertAlmostEqual(sec_raw.girth, sec_prep.girth, places=5)
+        self.assertTrue(np.allclose(sec_raw.direction, sec_prep.direction, atol=1e-5))
+        self.assertTrue(np.allclose(sec_raw.center, sec_prep.center, atol=1e-5))
+
+    def test_bodice_hem_girth_covers_widest_lower_body(self):
+        # Default measurements use hem_girth for both sleeveless_top and tshirt.
+        for kind in ("sleeveless_top", "tshirt"):
+            dm = starters.default_measurements(kind, 1.0)
+            self.assertIn("hem_girth", dm)
+            self.assertNotIn("waist_girth", dm)
+
+        # Pear-shaped torso: narrow waist (r=0.11, girth ~0.69), wide hips/belly below (r=0.16, girth ~1.00).
+        n_seg, n_rings = 40, 24
+        angles = np.linspace(0.0, math.tau, n_seg, endpoint=False)
+        zs = np.linspace(0.80, 1.48, n_rings)
+        verts = []
+        for z in zs:
+            if z < 1.00:
+                r = 0.16 - 0.05 * ((z - 0.88) / 0.12) ** 2
+            else:
+                r = 0.11 + 0.05 * ((z - 1.00) / 0.48)
+            r = max(r, 0.10)
+            for a in angles:
+                verts.append([r * math.cos(a), r * math.sin(a), z])
+        tris = []
+        for k in range(n_rings - 1):
+            b0, b1 = k * n_seg, (k + 1) * n_seg
+            for i in range(n_seg):
+                j = (i + 1) % n_seg
+                tris.append([b0 + i, b0 + j, b1 + j])
+                tris.append([b0 + i, b1 + j, b1 + i])
+        c0 = len(verts); verts.append([0.0, 0.0, 0.80])
+        c1 = len(verts); verts.append([0.0, 0.0, 1.48])
+        last = (n_rings - 1) * n_seg
+        for i in range(n_seg):
+            j = (i + 1) % n_seg
+            tris.append([c0, j, i]); tris.append([c1, last + i, last + j])
+        bv, bt = np.asarray(verts, float), np.asarray(tris, int)
+
+        guides = self._sample_guides()
+        widest_hip = math.tau * 0.16
+        for kind in ("sleeveless_top", "tshirt"):
+            kw = starters.measurements_from_guides(kind, guides, bv, bt)
+            self.assertIn("hem_girth", kw)
+            self.assertGreaterEqual(kw["hem_girth"], widest_hip * 0.98)
+            g = starters.draft(kind, **kw)
+            front, back = g.pieces[0], g.pieces[1]
+            hem_total = (
+                curves.length(editing.edge_curve(front, front.outline[0]))
+                + curves.length(editing.edge_curve(back, back.outline[0]))
+            )
+            self.assertAlmostEqual(hem_total, kw["hem_girth"] + kw["ease"], delta=1e-4)
+            self.assertGreater(hem_total, widest_hip)
+
+    def test_clear_pieces_from_body_and_merge_guide_dedup(self):
+        # 1. Merge matching guides reuses them; differing used guides are kept distinct.
+        guides = self._sample_guides()
+        top1 = starters.draft_sleeveless_top()
+        starters.place_on_human_guides(top1, "sleeveless_top", guides, facing_y=1)
+        top2 = starters.draft_sleeveless_top()
+        starters.place_on_human_guides(top2, "sleeveless_top", guides, facing_y=1)
+        n_guides_before = len(top1.guides)
+        starters.merge_garment(top1, top2)
+        self.assertEqual(len(top1.guides), n_guides_before)
+
+        # Shifted guides should preserve top1's existing Torso guide and add a new one for top3.
+        top3 = starters.draft_sleeveless_top()
+        starters.place_on_human_guides(top3, "sleeveless_top", guides, facing_y=1)
+        starters.transform_garment_placement(top3, np.array([1.0, 0.0, 0.0]), np.eye(3))
+        starters.merge_garment(top1, top3)
+        self.assertEqual(len(top1.guides), n_guides_before + 1)
+
+        # 2. Piece-vs-body clearance on a pure-numpy triangulated mesh (wider cylinder & buried box).
+        from designblender.core import meshing
+
+        def rect_mesh(garment, nx=4, ny=4):
+            rest_all, vp_all, tris_all, tp_all = [], [], [], []
+            v_off = 0
+            for pi, piece in enumerate(garment.pieces):
+                pts = np.array(list(piece.points.values()), dtype=float)
+                lo, hi = pts.min(axis=0), pts.max(axis=0)
+                xs = np.linspace(lo[0], hi[0], nx + 1)
+                ys = np.linspace(lo[1], hi[1], ny + 1)
+                gx, gy = np.meshgrid(xs, ys, indexing="xy")
+                verts = np.column_stack([gx.ravel(), gy.ravel()])
+                tris = []
+                w = nx + 1
+                for j in range(ny):
+                    for i in range(nx):
+                        a = v_off + j * w + i
+                        b, c, d = a + 1, a + w + 1, a + w
+                        tris.append([a, b, c])
+                        tris.append([a, c, d])
+                rest_all.append(verts)
+                vp_all.append(np.full(len(verts), pi, dtype=int))
+                tris_all.append(np.array(tris, dtype=int))
+                tp_all.append(np.full(len(tris), pi, dtype=int))
+                v_off += len(verts)
+            return meshing.GarmentMesh(
+                pieces=[p.id for p in garment.pieces],
+                rest=np.vstack(rest_all),
+                vertex_piece=np.concatenate(vp_all),
+                triangles=np.vstack(tris_all),
+                triangle_piece=np.concatenate(tp_all),
+                chains=[],
+                edge_vertices={},
+            )
+
+        g_tube = starters.draft_tube(panels=4, start_girth=0.60, end_girth=0.60, length=0.30, ease=0.02)
+        # Body cylinder wider than tube placement (r=0.14 > r_tube=0.10) forces outward clearance.
+        bv, bt = _make_cylinder(radius=0.14, length=0.60, n_seg=32, n_rings=10)
+        mesh = rect_mesh(g_tube)
+        unclear, moved = starters.clear_pieces_from_body(g_tube, mesh, bv, bt)
+        self.assertEqual(unclear, [])
+        self.assertEqual(len(moved), 4)
+        # Verify zero vertices inside body after clearance.
+        from designblender.core import placement as core_placement
+        pos = np.empty((len(mesh.rest), 3))
+        for i, pid in enumerate(mesh.pieces):
+            own = mesh.vertex_piece == i
+            pos[own] = core_placement.positions(g_tube, g_tube.piece(pid), mesh.rest[own])
+        self.assertEqual(checks.check_body_penetration(bv, bt, pos).count, 0)
+
+        # Buried inside a massive solid cylinder (r=2.0) -> cannot clear, reports piece names without throwing them away.
+        big_v, big_t = _make_cylinder(radius=2.0, length=4.0, n_seg=24, n_rings=6)
+        g_buried = starters.draft_tube(panels=2, start_girth=0.30, end_girth=0.30, length=0.25)
+        m_buried = rect_mesh(g_buried)
+        orig_locs = [p.placement.location for p in g_buried.pieces]
+        unclear_b, moved_b = starters.clear_pieces_from_body(g_buried, m_buried, big_v, big_t)
+        self.assertEqual(len(unclear_b), 2)
+        self.assertEqual(moved_b, {})
+        self.assertEqual([p.placement.location for p in g_buried.pieces], orig_locs)
+
 
 if __name__ == "__main__":
     unittest.main()

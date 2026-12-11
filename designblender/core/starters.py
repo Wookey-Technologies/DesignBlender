@@ -184,12 +184,15 @@ def _set_garment_defaults(garment, preset="Cotton Poplin", color=None):
     if color is not None:
         fabrics.set_fabric(garment, garment.default_fabric, color=color)
     spans = []
+    total_area = 0.0
     for piece in garment.pieces:
         lo, hi = picking.piece_bounds(piece)
-        spans.append(float(np.max(hi - lo)))
+        ext = hi - lo
+        spans.append(float(np.max(ext)))
+        total_area += float(ext[0] * ext[1])
     typical = float(max(spans)) if spans else 0.5
-    # Target ~30 subdivisions along the largest piece so toys and giants both simulate fast.
-    spacing = min(max(typical / 30.0, 0.002), 0.25)
+    # Target ~1000-1800 vertices regardless of scale or panel count so every starter simulates smoothly.
+    spacing = min(max(max(typical / 30.0, math.sqrt(max(total_area, 1e-8)) / 36.0), 0.002), 0.25)
     garment.particle_distance = round(spacing, 4)
 
 
@@ -241,6 +244,31 @@ def _bisect_scalar(func, target, lo, hi, steps=28):
 # --- Cross-section finder ("Around Body Part") --------------------------------
 
 
+_BLOCK_SIZE = 64
+
+
+@dataclass
+class CrossSectionMesh:
+    """Welded mesh with Morton-ordered triangle blocks for fast repeated slicing."""
+
+    verts: np.ndarray        # (nv, 3) welded vertices
+    tris: np.ndarray         # (nt, 3) spatially sorted valid triangles
+    scale: float             # bounding-box diagonal
+    block_size: int          # triangles per full block
+    full_blocks: int         # number of full blocks
+    tris_blocks: np.ndarray  # (full_blocks, block_size, 3) view of full blocks
+    blk_min: np.ndarray      # (nb, 3) block AABB mins
+    blk_max: np.ndarray      # (nb, 3) block AABB maxs
+    blk_center: np.ndarray   # (nb, 3) block AABB centers
+    blk_half: np.ndarray     # (nb, 3) block AABB half-extents
+
+    def find_cross_section(self, point, surface_normal=None):
+        return find_cross_section(self, None, point, surface_normal=surface_normal)
+
+    def cross_section_at_offset(self, section, offset):
+        return cross_section_at_offset(self, None, section, offset)
+
+
 def _weld_mesh(vertices, triangles):
     """Weld coincident vertices and discard degenerate triangles."""
     verts = np.asarray(vertices, dtype=float)
@@ -267,87 +295,280 @@ def _weld_mesh(vertices, triangles):
     return w_verts, w_tris, scale
 
 
-def _nearest_surface_point(verts, tris, point):
-    """Closest point on triangles to `point`, returning (snapped, normal, distance)."""
+def _morton_order(points):
+    """Sort 3D points along a 10-bit Morton Z-order curve for spatial locality."""
+    lo = points.min(axis=0)
+    span = np.maximum(points.max(axis=0) - lo, 1e-12)
+    q = np.clip(((points - lo) / span) * 1023.0, 0.0, 1023.0).astype(np.uint32)
+
+    def _expand(v):
+        v = (v | (v << 16)) & np.uint32(0x030000FF)
+        v = (v | (v << 8)) & np.uint32(0x0300F00F)
+        v = (v | (v << 4)) & np.uint32(0x030C30C3)
+        v = (v | (v << 2)) & np.uint32(0x09249249)
+        return v
+
+    codes = _expand(q[:, 0]) | (_expand(q[:, 1]) << np.uint32(1)) | (_expand(q[:, 2]) << np.uint32(2))
+    return np.argsort(codes, kind="mergesort")
+
+
+def prepare_cross_section_mesh(vertices, triangles, block_size=_BLOCK_SIZE):
+    """Weld and spatially block a mesh once so repeated cross-section queries stay fast."""
+    if isinstance(vertices, CrossSectionMesh):
+        return vertices
+    w_verts, w_tris, scale = _weld_mesh(vertices, triangles)
+    p0, p1, p2 = w_verts[w_tris[:, 0]], w_verts[w_tris[:, 1]], w_verts[w_tris[:, 2]]
+    centers = (p0 + p1 + p2) * (1.0 / 3.0)
+    order = _morton_order(centers)
+    w_tris = np.ascontiguousarray(w_tris[order])
+    p0, p1, p2 = p0[order], p1[order], p2[order]
+    t_min = np.minimum(np.minimum(p0, p1), p2)
+    t_max = np.maximum(np.maximum(p0, p1), p2)
+
+    nt = len(w_tris)
+    b = max(int(block_size), 8)
+    starts = np.arange(0, nt, b, dtype=int)
+    blk_min = np.minimum.reduceat(t_min, starts, axis=0)
+    blk_max = np.maximum.reduceat(t_max, starts, axis=0)
+    full_blocks = nt // b
+    tris_blocks = w_tris[: full_blocks * b].reshape(full_blocks, b, 3)
+    return CrossSectionMesh(
+        verts=w_verts,
+        tris=w_tris,
+        scale=scale,
+        block_size=b,
+        full_blocks=full_blocks,
+        tris_blocks=tris_blocks,
+        blk_min=blk_min,
+        blk_max=blk_max,
+        blk_center=0.5 * (blk_min + blk_max),
+        blk_half=0.5 * (blk_max - blk_min),
+    )
+
+
+def _block_triangles(mesh, block_indices):
+    """Extract all triangles belonging to `block_indices` without Python loops."""
+    if len(block_indices) == 0:
+        return np.empty((0, 3), dtype=int)
+    full = block_indices[block_indices < mesh.full_blocks]
+    has_tail = len(block_indices) > len(full)
+    if len(full) and not has_tail:
+        return mesh.tris_blocks[full].reshape(-1, 3)
+    if not len(full):
+        return mesh.tris[mesh.full_blocks * mesh.block_size:]
+    return np.vstack([
+        mesh.tris_blocks[full].reshape(-1, 3),
+        mesh.tris[mesh.full_blocks * mesh.block_size:],
+    ])
+
+
+def _nearest_surface_point(mesh, point):
+    """Closest point on `mesh` triangles to `point`, returning (snapped, normal, distance)."""
     from . import measure
-    ta, tb, tc = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
+
+    delta = np.maximum(0.0, np.maximum(mesh.blk_min - point, point - mesh.blk_max))
+    blk_d2 = np.sum(delta * delta, axis=1)
+    first_blk = int(np.argmin(blk_d2))
+    first_tris = _block_triangles(mesh, np.array([first_blk], dtype=int))
+    verts = mesh.verts
+    ta, tb, tc = verts[first_tris[:, 0]], verts[first_tris[:, 1]], verts[first_tris[:, 2]]
     q, _ = measure.tri_closest_features(point, ta, tb, tc)
     d2 = np.sum((q - point) ** 2, axis=1)
-    idx = int(np.argmin(d2))
-    n = np.cross(tb[idx] - ta[idx], tc[idx] - ta[idx])
+    best_i = int(np.argmin(d2))
+    best_d2 = float(d2[best_i])
+    best_q = q[best_i]
+    best_tri = first_tris[best_i]
+
+    cand_blks = np.flatnonzero(blk_d2 <= best_d2 + 1e-18)
+    cand_blks = cand_blks[cand_blks != first_blk]
+    if len(cand_blks):
+        tris = _block_triangles(mesh, cand_blks)
+        ta, tb, tc = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
+        q2, _ = measure.tri_closest_features(point, ta, tb, tc)
+        d2_2 = np.sum((q2 - point) ** 2, axis=1)
+        idx2 = int(np.argmin(d2_2))
+        if float(d2_2[idx2]) < best_d2:
+            best_d2 = float(d2_2[idx2])
+            best_q = q2[idx2]
+            best_tri = tris[idx2]
+
+    a, b, c = verts[best_tri[0]], verts[best_tri[1]], verts[best_tri[2]]
+    n = np.cross(b - a, c - a)
     nl = float(np.linalg.norm(n))
     normal = n / nl if nl > 1e-18 else np.array([0.0, 0.0, 1.0])
-    return q[idx], normal, float(math.sqrt(d2[idx]))
+    return best_q, normal, float(math.sqrt(best_d2))
 
 
-def _slice_closed_loops(verts, tris, normal, offset, eps):
-    """Cut the mesh with dot(p, normal) = offset and return closed 3D loops only."""
-    d = verts @ normal - offset
-    c = np.where(np.abs(d) <= eps, eps, d)
-    above = c[tris] > 0.0
-    count = above.sum(axis=1)
-    mask = (count == 1) | (count == 2)
-    if not np.any(mask):
-        return []
-
-    tri, ab = tris[mask], above[mask]
-    lone = np.where((ab.sum(axis=1) == 1)[:, None], ab, ~ab).argmax(axis=1)
+def _chain_slice_loops(verts, tri, above, c):
+    """Build closed 3D loops from triangles already known to straddle the plane."""
+    lone = np.where((above.sum(axis=1) == 1)[:, None], above, ~above).argmax(axis=1)
     ar = np.arange(len(tri))
     i0, i1, i2 = tri[ar, lone], tri[ar, (lone + 1) % 3], tri[ar, (lone + 2) % 3]
 
-    c0 = c[i0]
-    p1 = verts[i0] + (c0 / (c0 - c[i1]))[:, None] * (verts[i1] - verts[i0])
-    p2 = verts[i0] + (c0 / (c0 - c[i2]))[:, None] * (verts[i2] - verts[i0])
+    c0 = c[ar, lone]
+    c1 = c[ar, (lone + 1) % 3]
+    c2 = c[ar, (lone + 2) % 3]
+    v0, v1, v2 = verts[i0], verts[i1], verts[i2]
+    p1 = v0 + (c0 / (c0 - c1))[:, None] * (v1 - v0)
+    p2 = v0 + (c0 / (c0 - c2))[:, None] * (v2 - v0)
 
     nv = len(verts)
     e1 = np.minimum(i0, i1).astype(np.int64) * nv + np.maximum(i0, i1)
     e2 = np.minimum(i0, i2).astype(np.int64) * nv + np.maximum(i0, i2)
 
-    adj = {}
-    pts = {}
-    for a, b, pa, pb in zip(e1.tolist(), e2.tolist(), p1, p2):
+    m = len(e1)
+    p_all = np.empty((2 * m, 3), dtype=float)
+    p_all[0::2] = p1
+    p_all[1::2] = p2
+
+    # Fast 2-slot adjacency for the 99.9% manifold degree-2 case; spill to `extra` for degree > 2.
+    g0 = {}
+    g1 = {}
+    extra = {}
+    pt_idx = {}
+
+    e1_list = e1.tolist()
+    e2_list = e2.tolist()
+    for seg_i in range(m):
+        a = e1_list[seg_i]
+        b = e2_list[seg_i]
         if a == b:
             continue
-        adj.setdefault(a, []).append(b)
-        adj.setdefault(b, []).append(a)
-        pts[a] = pa
-        pts[b] = pb
+        pt_idx[a] = 2 * seg_i
+        pt_idx[b] = 2 * seg_i + 1
+        if a not in g0:
+            g0[a] = b
+        elif a not in g1:
+            g1[a] = b
+        else:
+            extra.setdefault(a, [g0[a], g1[a]]).append(b)
+        if b not in g0:
+            g0[b] = a
+        elif b not in g1:
+            g1[b] = a
+        else:
+            extra.setdefault(b, [g0[b], g1[b]]).append(a)
 
-    # Walk edge chains; discard any open chain (degree 1 endpoint = mesh boundary).
-    visited_edges = set()
     loops = []
-    for start in list(adj):
-        for nxt0 in adj[start]:
-            ekey = (start, nxt0) if start < nxt0 else (nxt0, start)
-            if ekey in visited_edges:
+    if not extra:
+        # Pure manifold fast path: every interior vertex has degree <= 2.
+        visited = set()
+        for start, nxt0 in g0.items():
+            if start in visited or start not in g1:
                 continue
-            loop = [pts[start]]
+            loop_idx = [pt_idx[start]]
+            visited.add(start)
             prev, cur = start, nxt0
-            visited_edges.add(ekey)
             closed = False
             while True:
                 if cur == start:
                     closed = True
                     break
-                loop.append(pts[cur])
-                nbrs = adj.get(cur, ())
+                if cur in visited or cur not in g1:
+                    break
+                visited.add(cur)
+                loop_idx.append(pt_idx[cur])
+                nb0 = g0[cur]
+                nxt = g1[cur] if nb0 == prev else nb0
+                prev, cur = cur, nxt
+            if closed and len(loop_idx) >= 3:
+                loops.append(p_all[loop_idx])
+        return loops
+
+    # Non-manifold / overlapping-mesh path: continue straightest at degree > 2 junctions.
+    visited_edges = set()
+
+    def neighbors(node):
+        if node in extra:
+            return extra[node]
+        if node in g1:
+            return (g0[node], g1[node])
+        if node in g0:
+            return (g0[node],)
+        return ()
+
+    for start in g0:
+        for nxt0 in neighbors(start):
+            ekey = (start, nxt0) if start < nxt0 else (nxt0, start)
+            if ekey in visited_edges:
+                continue
+            visited_edges.add(ekey)
+            loop_idx = [pt_idx[start]]
+            prev, cur = start, nxt0
+            closed = False
+            while True:
+                if cur == start:
+                    closed = True
+                    break
+                loop_idx.append(pt_idx[cur])
+                nbrs = neighbors(cur)
                 if len(nbrs) < 2:
                     break
-                chosen = None
+                if len(nbrs) == 2:
+                    cand = nbrs[1] if nbrs[0] == prev else nbrs[0]
+                    ck = (cur, cand) if cur < cand else (cand, cur)
+                    if ck in visited_edges:
+                        break
+                    visited_edges.add(ck)
+                    prev, cur = cur, cand
+                    continue
+                # Pick the unvisited outgoing edge most aligned with incoming direction.
+                in_vec = p_all[pt_idx[cur]] - p_all[pt_idx[prev]]
+                in_len = float(np.linalg.norm(in_vec))
+                best_cand = None
+                best_dot = -2.0
                 for cand in nbrs:
                     if cand == prev:
                         continue
                     ck = (cur, cand) if cur < cand else (cand, cur)
-                    if ck not in visited_edges:
-                        chosen = cand
-                        visited_edges.add(ck)
-                        break
-                if chosen is None:
+                    if ck in visited_edges:
+                        continue
+                    out_vec = p_all[pt_idx[cand]] - p_all[pt_idx[cur]]
+                    out_len = float(np.linalg.norm(out_vec))
+                    dot = float(in_vec @ out_vec) / (in_len * out_len) if (in_len > 1e-12 and out_len > 1e-12) else 0.0
+                    if dot > best_dot:
+                        best_dot = dot
+                        best_cand = cand
+                if best_cand is None:
                     break
-                prev, cur = cur, chosen
-            if closed and len(loop) >= 3:
-                loops.append(np.asarray(loop, dtype=float))
+                ck = (cur, best_cand) if cur < best_cand else (best_cand, cur)
+                visited_edges.add(ck)
+                prev, cur = cur, best_cand
+            if closed and len(loop_idx) >= 3:
+                loops.append(p_all[loop_idx])
     return loops
+
+
+def _slice_closed_loops(verts, tris, normal, offset, eps):
+    """Cut a raw mesh with dot(p, normal) = offset and return closed 3D loops only."""
+    d = verts @ normal - offset
+    c = np.where(np.abs(d) <= eps, eps, d)
+    c_tri = c[tris]
+    above = c_tri > 0.0
+    count = above.sum(axis=1)
+    mask = (count == 1) | (count == 2)
+    if not np.any(mask):
+        return []
+    return _chain_slice_loops(verts, tris[mask], above[mask], c_tri[mask])
+
+
+def _slice_closed_loops_prepared(mesh, normal, offset, eps):
+    """Cut only blocks intersecting dot(p, normal) = offset and return closed 3D loops."""
+    proj_r = mesh.blk_half @ np.abs(normal)
+    hit_blks = np.flatnonzero(np.abs(mesh.blk_center @ normal - offset) <= proj_r + eps)
+    if len(hit_blks) == 0:
+        return []
+    hit_tris = _block_triangles(mesh, hit_blks)
+    verts = mesh.verts
+    pts = verts[hit_tris]
+    d = (pts[..., 0] * normal[0] + pts[..., 1] * normal[1] + pts[..., 2] * normal[2]) - offset
+    c = np.where(np.abs(d) <= eps, eps, d)
+    above = c > 0.0
+    count = above.sum(axis=1)
+    mask = (count == 1) | (count == 2)
+    if not np.any(mask):
+        return []
+    return _chain_slice_loops(verts, hit_tris[mask], above[mask], c[mask])
 
 
 def _loop_point_distance(loop, point):
@@ -510,19 +731,132 @@ def _loop_metrics(loop, e1, e2):
     return perim, area, center, max_r
 
 
-def find_cross_section(vertices, triangles, point, surface_normal=None):
-    """Find the shortest closed cross-section loop containing `point`.
+def _neighbor_section(mesh, center, axis, offset, ref_girth, ref_max_r, eps):
+    """Slice parallel to `axis` at signed `offset` from `center` on the same limb."""
+    scale = mesh.scale
+    min_perim = 1e-3 * scale
+    min_area = 1e-7 * scale * scale
+    e1, e2 = body_guides._plane_basis(axis)
+    target = center + float(offset) * axis
+    loops = _slice_closed_loops_prepared(mesh, axis, float(target @ axis), eps)
+    if not loops:
+        return None
+    best = None
+    for idx, lp in enumerate(loops):
+        perim, area, c_lp, max_r = _loop_metrics(lp, e1, e2)
+        if perim < min_perim or area < min_area:
+            continue
+        dist = float(np.linalg.norm(c_lp - target))
+        if best is None or dist < best[0]:
+            best = (dist, idx)
+    if best is None:
+        return None
+    abs_off = abs(float(offset))
+    if best[0] > max(2.0 * ref_max_r, 1.5 * abs_off):
+        return None
+    loop = _outer_union_loop(loops, e1, e2, best[1], target, axis)
+    perim, area, c_lp, max_r = _loop_metrics(loop, e1, e2)
+    if perim < min_perim or area < min_area:
+        return None
+    # Reject jumps into a trunk, head, joint or tiny end cap.
+    if perim < 0.35 * ref_girth or perim > 1.85 * ref_girth:
+        return None
+    r_ref = ref_girth / math.tau
+    r_lp = perim / math.tau
+    if abs(r_lp - r_ref) > 0.90 * abs_off + 0.08 * r_ref:
+        return None
+    diff = c_lp - target
+    lat = float(np.linalg.norm(diff - float(diff @ axis) * axis))
+    if lat > max(0.95 * abs_off, 0.35 * ref_max_r):
+        return None
+    return c_lp, perim, max_r
 
-    Cuts the mesh with planes through `point` and chooses the plane direction
-    that gives the shortest closed loop containing `point`. Raises StarterError
-    when no closed loop exists there (for example on an open sheet).
+
+def _refine_limb_axis(mesh, initial, evaluate_normal, eps):
+    """Align the cross-section plane square to the limb's local centerline.
+
+    Starting from the shortest-loop candidate (which isolates the limb even on
+    branches, but leans toward the narrow end of a cone), iteratively estimates
+    the limb's axis from the centers of parallel neighbor sections on both
+    sides and re-slices through the clicked point square to that axis.
     """
-    w_verts, w_tris, scale = _weld_mesh(vertices, triangles)
+    cur = initial
+    perim0, n0 = initial[0], initial[1]
+    scale = mesh.scale
+
+    for _ in range(7):
+        perim, axis, _, center, max_r = cur
+        r_eq = perim / math.tau
+        s_base = min(max(0.45 * r_eq, 0.015 * scale), 0.18 * scale)
+
+        # Prefer a symmetric pair (+s, -s) so curvature on bent tubes cancels out.
+        c_pos = c_neg = None
+        s_pos = s_neg = None
+        for frac in (1.0, 0.5, 0.25):
+            s = frac * s_base
+            rp = _neighbor_section(mesh, center, axis, s, perim, max_r, eps)
+            rm = _neighbor_section(mesh, center, axis, -s, perim, max_r, eps)
+            if rp is not None and rm is not None:
+                c_pos, s_pos = rp[0], s
+                c_neg, s_neg = rm[0], s
+                break
+            if rp is not None and c_pos is None:
+                c_pos, s_pos = rp[0], s
+            if rm is not None and c_neg is None:
+                c_neg, s_neg = rm[0], s
+
+        if c_pos is not None and c_neg is not None:
+            if abs(s_pos - s_neg) < 1e-12:
+                tangent = c_pos - c_neg
+            else:
+                # Quadratic-accurate tangent at 0 for uneven valid offsets.
+                denom = s_pos + s_neg
+                tangent = (
+                    (s_neg / (s_pos * denom)) * (c_pos - center)
+                    + (s_pos / (s_neg * denom)) * (center - c_neg)
+                )
+        elif c_pos is not None:
+            tangent = c_pos - center
+        elif c_neg is not None:
+            tangent = center - c_neg
+        else:
+            break
+
+        if float(np.linalg.norm(tangent)) <= 1e-9:
+            break
+        new_axis = _unit(tangent)
+        if float(new_axis @ axis) < 0.0:
+            new_axis = -new_axis
+        if abs(float(new_axis @ n0)) < 0.55:
+            break
+
+        ang_diff = math.acos(min(1.0, abs(float(new_axis @ axis))))
+        trial = evaluate_normal(new_axis, max_dot=0.86)
+        if trial is None or trial[0] > 1.45 * perim0:
+            break
+        cur = trial
+        if ang_diff < math.radians(0.2):
+            break
+
+    return cur
+
+
+def find_cross_section(vertices, triangles, point, surface_normal=None):
+    """Find the closed cross-section loop containing `point`, square to the limb axis.
+
+    Accepts either raw `(vertices, triangles)` or a pre-built `CrossSectionMesh`
+    (with `triangles=None`). Uses the shortest loop through `point` to isolate
+    the limb, then settles on the plane through `point` square to the local
+    axis from neighboring section centers. Raises StarterError when no closed
+    loop exists there (for example on an open sheet).
+    """
+    mesh = vertices if isinstance(vertices, CrossSectionMesh) else prepare_cross_section_mesh(vertices, triangles)
+    scale = mesh.scale
     pt = np.asarray(point, dtype=float)
     if pt.shape != (3,) or not np.isfinite(pt).all():
         raise StarterError("Clicked point must be a 3D coordinate")
 
-    snapped, tri_normal, snap_dist = _nearest_surface_point(w_verts, w_tris, pt)
+    snapped, tri_normal, snap_dist = _nearest_surface_point(mesh, pt)
     if snap_dist > max(0.05 * scale, 1e-3):
         raise StarterError("Point is not on the body surface")
     s_norm = _unit(surface_normal) if surface_normal is not None and np.linalg.norm(surface_normal) > 1e-9 else tri_normal
@@ -531,15 +865,15 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
     hit_tol = max(2e-3 * scale, 2e-4)
     min_perim = 1e-3 * scale
     min_area = 1e-7 * scale * scale
-    max_dot_s = 0.72  # exclude grazing/tangent planes that clip a tiny cap
+    max_dot_s = 0.45  # keep initial search away from grazing/end-cap bites (~27 deg max tilt)
 
-    def evaluate_normal(normal):
+    def evaluate_normal(normal, max_dot=max_dot_s):
         n = normal / float(np.linalg.norm(normal))
-        if abs(float(n @ s_norm)) > max_dot_s:
+        if abs(float(n @ s_norm)) > max_dot:
             return None
         e1, e2 = body_guides._plane_basis(n)
         offset = float(snapped @ n)
-        loops = _slice_closed_loops(w_verts, w_tris, n, offset, eps)
+        loops = _slice_closed_loops_prepared(mesh, n, offset, eps)
         if not loops:
             return None
         best_hit = None
@@ -557,18 +891,12 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
             return None
         return perim, n, loop, center, max_r
 
-    # Stage 1: coarse search around the tangent plane and tilted cones.
+    # Stage 1: coarse search perpendicular to the surface normal so end caps are not clipped.
     t1, t2 = body_guides._plane_basis(s_norm)
-    candidates = []
-    for i in range(24):
-        ang = math.pi * i / 24.0
-        candidates.append(math.cos(ang) * t1 + math.sin(ang) * t2)
-    for tilt_deg, count in ((18.0, 12), (-18.0, 12), (36.0, 10), (-36.0, 10)):
-        rad = math.radians(tilt_deg)
-        ct, st = math.cos(rad), math.sin(rad)
-        for i in range(count):
-            ang = math.tau * i / count
-            candidates.append(ct * (math.cos(ang) * t1 + math.sin(ang) * t2) + st * s_norm)
+    candidates = [
+        math.cos(math.pi * i / 16.0) * t1 + math.sin(math.pi * i / 16.0) * t2
+        for i in range(16)
+    ]
 
     scored = []
     for cand in candidates:
@@ -576,34 +904,53 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
         if res is not None:
             scored.append(res)
     if not scored:
+        # Fallback to tilted planes only when no tangent-plane closed loop exists.
+        for tilt_deg in (20.0, 38.0):
+            rad = math.radians(tilt_deg)
+            ct, st = math.cos(rad), math.sin(rad)
+            for i in range(8):
+                ang = math.tau * i / 8
+                res = evaluate_normal(ct * (math.cos(ang) * t1 + math.sin(ang) * t2) + st * s_norm, max_dot=0.72)
+                if res is not None:
+                    scored.append(res)
+            if scored:
+                break
+    if not scored:
         raise StarterError("No closed loop around this point")
 
     scored.sort(key=lambda item: item[0])
-    # Refine top 2 well-separated coarse directions with local spherical search.
+    # Stage 2: quick 1D angular refinement in the tangent plane to isolate the limb.
     seeds = [scored[0]]
     for item in scored[1:]:
-        if abs(float(item[1] @ seeds[0][1])) < 0.85:
+        if item[0] <= 1.25 * scored[0][0] and abs(float(item[1] @ seeds[0][1])) < 0.85:
             seeds.append(item)
             break
 
     best = scored[0]
     for seed in seeds:
         cur = seed
-        for step_deg in (7.0, 3.5, 1.5, 0.6, 0.25):
+        for step_deg in (5.0, 2.0):
             step = math.radians(step_deg)
-            improved = True
-            while improved:
+            for _ in range(3):
                 improved = False
-                u1, u2 = body_guides._plane_basis(cur[1])
-                for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)):
-                    trial = cur[1] + step * (du * u1 + dv * u2)
+                # Rotate around s_norm first (stays clear of caps), then allow small tilt only if needed.
+                tang_perp = np.cross(s_norm, cur[1])
+                tp_len = float(np.linalg.norm(tang_perp))
+                dirs = (tang_perp / tp_len, -tang_perp / tp_len) if tp_len > 1e-6 else ()
+                for dvec in dirs:
+                    trial = cur[1] + step * dvec
                     res = evaluate_normal(trial)
-                    if res is not None and res[0] < cur[0] - 1e-6 * cur[0]:
+                    if res is not None and res[0] < cur[0] - 1e-4 * cur[0]:
                         cur = res
                         improved = True
                         break
+                if not improved:
+                    break
         if cur[0] < best[0]:
             best = cur
+
+    # Stage 3: align square to the limb's local axis from neighboring section centers.
+    best = _refine_limb_axis(mesh, best, evaluate_normal, eps)
 
     perim, direction, loop, center, max_r = best
     # Canonical hemisphere orientation: prefer pointing toward +Z, then +X, then +Y.
@@ -633,14 +980,16 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
 def cross_section_at_offset(vertices, triangles, section, offset):
     """Slice parallel to `section` at signed distance `offset` along its direction.
 
+    Accepts either raw `(vertices, triangles)` or a `CrossSectionMesh`.
     Returns (girth, center, max_radius, loop) for the loop nearest the shifted
     axis, or None if no closed loop exists there.
     """
-    w_verts, w_tris, scale = _weld_mesh(vertices, triangles)
+    mesh = vertices if isinstance(vertices, CrossSectionMesh) else prepare_cross_section_mesh(vertices, triangles)
+    scale = mesh.scale
     n = _unit(section.direction)
     e1, e2 = body_guides._plane_basis(n)
     target = section.center + float(offset) * n
-    loops = _slice_closed_loops(w_verts, w_tris, n, float(target @ n), 1e-11 * scale)
+    loops = _slice_closed_loops_prepared(mesh, n, float(target @ n), 1e-11 * scale)
     if not loops:
         return None
     best = None
@@ -976,14 +1325,14 @@ def draft_poncho(
     sewing.add_seam(garment, [Span(front.outline[i_shl].id, 0.0, 1.0)], [Span(back.outline[i_shr].id, 1.0, 0.0)])
 
     # Free placement: pitched tent-style over the shoulders at z = 0 (shoulder line).
-    clear = _check_positive(clearance, "Clearance", 1e-5) if clearance is not None else max(0.025 * length, 1e-3)
-    pitch = math.radians(38.0)  # angle below horizontal
+    clear = _check_positive(clearance, "Clearance", 1e-5) if clearance is not None else max(0.03 * length, 1e-3)
+    pitch = math.radians(24.0)  # angle below horizontal so chest & arms clear without pushing seams apart
     cp, sp = math.cos(pitch), math.sin(pitch)
-    # Front pitched toward +Y and down (-Z); shoulder edge (y_local = -shift_f[1]) sits at (0, gap, clear).
+    # Front pitched toward +Y and down (-Z); shoulder edge (y_local = -shift_f[1]) sits close to centerline.
     y_f = np.array([0.0, -cp, sp])
     x_f = np.array([-1.0, 0.0, 0.0])
     n_f = np.cross(x_f, y_f)
-    gap = 0.5 * clear
+    gap = 0.18 * clear
     origin_f = np.array([0.0, gap, clear]) - (-shift_f[1]) * y_f
     front.placement = _panel_placement(origin_f, x_f, y_f, n_f)
 
@@ -1180,21 +1529,22 @@ def draft_skirt(
     sewing.add_seam(garment, [Span(front_band.outline[0].id, 0.0, 1.0)], f_waist_spans)
     sewing.add_seam(garment, [Span(back_band.outline[0].id, 0.0, 1.0)], b_waist_spans)
 
-    # Free placement around local +Z, waist top at z = 0, skirt hanging toward -Z.
+    # Free placement around local +Z, waist top near z = 0, skirt hanging toward -Z.
+    # Start close to the cross-section radius (clearance pushes panels out only as needed)
+    # so waistband side seams close rapidly before gravity can drop the skirt past the hips.
     r_w = waist / math.tau
-    clear = _check_positive(clearance, "Clearance", 1e-5) if clearance is not None else max(0.015 * max(r_w, length), 1e-3)
-    r_place = max(r_w, max_radius or r_w) + clear
-    # Flare panels outward by ~18 degrees so they clear wider hips below the waist,
-    # leaving a small vertical gap below the waistband so curved waist corners never overlap.
-    pitch = math.radians(18.0)
+    clear = _check_positive(clearance, "Clearance", 1e-5) if clearance is not None else max(0.012 * max(r_w, length), 1e-3)
+    r_place = 0.78 * r_w + clear
+    pitch = math.radians(14.0)
     cp, sp = math.cos(pitch), math.sin(pitch)
     _, skirt_hi = picking.piece_bounds(front)
     waist_y_top = float(skirt_hi[1]) - front.layout.position[1]
-    band_gap = max(0.015 * length, 1e-3)
+    band_gap = max(0.008 * length, 1e-3)
+    z_band_top = band_h
 
     # Front waistband & Front skirt at +Y.
     front_band.placement = _panel_placement(
-        np.array([0.0, r_place, -0.5 * band_h]),
+        np.array([0.0, r_place, z_band_top - 0.5 * band_h]),
         np.array([-1.0, 0.0, 0.0]),
         np.array([0.0, 0.0, 1.0]),
         np.array([0.0, 1.0, 0.0]),
@@ -1202,13 +1552,13 @@ def draft_skirt(
     yf = np.array([0.0, -sp, cp])
     nf = np.array([0.0, cp, sp])
     front.placement = _panel_placement(
-        np.array([0.0, r_place, -band_h - band_gap]) - waist_y_top * yf,
+        np.array([0.0, r_place, z_band_top - band_h - band_gap]) - waist_y_top * yf,
         np.array([-1.0, 0.0, 0.0]), yf, nf,
     )
 
     # Back waistband & Back skirt at -Y.
     back_band.placement = _panel_placement(
-        np.array([0.0, -r_place, -0.5 * band_h]),
+        np.array([0.0, -r_place, z_band_top - 0.5 * band_h]),
         np.array([1.0, 0.0, 0.0]),
         np.array([0.0, 0.0, 1.0]),
         np.array([0.0, -1.0, 0.0]),
@@ -1216,7 +1566,7 @@ def draft_skirt(
     yb = np.array([0.0, sp, cp])
     nb = np.array([0.0, -cp, sp])
     back.placement = _panel_placement(
-        np.array([0.0, -r_place, -band_h - band_gap]) - waist_y_top * yb,
+        np.array([0.0, -r_place, z_band_top - band_h - band_gap]) - waist_y_top * yb,
         np.array([1.0, 0.0, 0.0]), yb, nb,
     )
 
@@ -1230,12 +1580,12 @@ def draft_skirt(
 
 
 def _bodice_curves(
-    chest_girth, waist_girth, length, shoulder_width, neck_width, armhole_depth, ease,
+    chest_girth, hem_girth, length, shoulder_width, neck_width, armhole_depth, ease,
     front_neck_factor=0.52, back_neck_factor=0.18,
 ):
-    """Return (front_curves, back_curves, edge_indices, metrics) for a shaped bodice."""
+    """Return (front_curves, back_curves, metrics) for a shaped bodice."""
     chest_girth = _check_positive(chest_girth, "Chest girth")
-    waist_girth = _check_positive(waist_girth, "Waist girth")
+    hem_girth = _check_positive(hem_girth, "Hem girth")
     length = _check_positive(length, "Length")
     shoulder_width = _check_positive(shoulder_width, "Shoulder width")
     neck_width = _check_positive(neck_width, "Neck width")
@@ -1243,7 +1593,7 @@ def _bodice_curves(
     ease = _check_nonnegative(ease, "Ease")
 
     hc = 0.25 * (chest_girth + ease)
-    hw = 0.25 * (waist_girth + ease)
+    hw = 0.25 * (hem_girth + ease)
     hs = 0.5 * shoulder_width
     hn = 0.5 * neck_width
     sh_drop = min(0.032 * length, 0.22 * max(hs - hn, 1e-4))
@@ -1345,17 +1695,20 @@ def _place_bodice_free(front, back, metrics, clearance=None):
 
 def draft_sleeveless_top(
     chest_girth=0.92,
-    waist_girth=0.84,
+    hem_girth=0.98,
     length=0.58,
     shoulder_width=0.36,
     neck_width=0.17,
     armhole_depth=0.22,
     ease=0.06,
     clearance=None,
+    waist_girth=None,
 ):
     """Draft a two-piece shaped sleeveless top (Front and Back)."""
+    if waist_girth is not None:
+        hem_girth = waist_girth
     front_c, back_c, metrics = _bodice_curves(
-        chest_girth, waist_girth, length, shoulder_width, neck_width, armhole_depth, ease,
+        chest_girth, hem_girth, length, shoulder_width, neck_width, armhole_depth, ease,
         front_neck_factor=0.55, back_neck_factor=0.20,
     )
     garment = document.new_garment("Sleeveless Top")
@@ -1387,7 +1740,7 @@ def draft_sleeveless_top(
 
 def draft_tshirt(
     chest_girth=0.96,
-    waist_girth=0.92,
+    hem_girth=0.98,
     length=0.64,
     shoulder_width=0.42,
     neck_width=0.17,
@@ -1396,17 +1749,20 @@ def draft_tshirt(
     cuff_girth=0.34,
     ease=0.08,
     clearance=None,
+    waist_girth=None,
 ):
     """Draft a T-shirt with Front, Back and matched two-piece sleeves.
 
     Two-piece sleeves (Front Sleeve + Back Sleeve, mirrored left/right) enclose
     the arms cleanly under both fitted guides and free placement.
     """
+    if waist_girth is not None:
+        hem_girth = waist_girth
     sleeve_length = _check_positive(sleeve_length, "Sleeve length")
     cuff_girth = _check_positive(cuff_girth, "Cuff girth")
 
     front_c, back_c, metrics = _bodice_curves(
-        chest_girth, waist_girth, length, shoulder_width, neck_width, armhole_depth, ease,
+        chest_girth, hem_girth, length, shoulder_width, neck_width, armhole_depth, ease,
         front_neck_factor=0.48, back_neck_factor=0.16,
     )
 
@@ -1882,8 +2238,6 @@ def draft_trousers(
 
     _arrange_layout(garment, [[fl, fr, br, bl]])
     _set_garment_defaults(garment, "Wool Suiting", color=(0.12, 0.17, 0.26))
-    # Give trousers slightly finer meshing so crotch curves and ankles drape smoothly.
-    garment.particle_distance = round(min(max(outseam / 40.0, 0.002), 0.25), 4)
     document.validate(garment)
     return garment
 
@@ -1906,12 +2260,12 @@ def default_measurements(kind, scale=1.0):
         return {"waist_girth": 0.72 * s, "length": 0.55 * s, "flare": 2.0, "ease": 0.02 * s}
     if kind == "sleeveless_top":
         return {
-            "chest_girth": 0.92 * s, "waist_girth": 0.84 * s, "length": 0.58 * s,
+            "chest_girth": 0.92 * s, "hem_girth": 0.98 * s, "length": 0.58 * s,
             "shoulder_width": 0.36 * s, "neck_width": 0.17 * s, "armhole_depth": 0.22 * s, "ease": 0.06 * s,
         }
     if kind == "tshirt":
         return {
-            "chest_girth": 0.96 * s, "waist_girth": 0.92 * s, "length": 0.64 * s,
+            "chest_girth": 0.96 * s, "hem_girth": 0.98 * s, "length": 0.64 * s,
             "shoulder_width": 0.42 * s, "neck_width": 0.17 * s, "armhole_depth": 0.23 * s,
             "sleeve_length": 0.22 * s, "cuff_girth": 0.34 * s, "ease": 0.08 * s,
         }
@@ -1965,6 +2319,18 @@ def _slice_girth_z(verts, tris, z, cx=None, half_x=None):
     return float(np.linalg.norm(nxt - lp, axis=1).sum())
 
 
+def _max_torso_girth(verts, tris, z_lo, z_hi, cx, half_x, samples=7):
+    """Widest horizontal torso girth across [z_lo, z_hi], ignoring separate limbs."""
+    if verts is None or tris is None:
+        return None
+    best = None
+    for z in np.linspace(float(z_lo), float(z_hi), max(int(samples), 2)):
+        g = _slice_girth_z(verts, tris, float(z), cx=cx, half_x=half_x)
+        if g is not None and (best is None or g > best):
+            best = g
+    return best
+
+
 def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=None):
     """Derive starter measurements in meters from fitted human body guides."""
     by_name = _guide_by_name(guides)
@@ -2001,7 +2367,10 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
     # so attached arms at the armpits cannot inflate the torso measurement.
     g_chest = _slice_girth_z(body_vertices, body_triangles, z_chest, cx=cx, half_x=r_chest * 1.02)
     g_waist = _slice_girth_z(body_vertices, body_triangles, z_waist, cx=cx, half_x=r_waist * 1.05)
-    g_hip = _slice_girth_z(body_vertices, body_triangles, z_hip, cx=cx, half_x=r_hip * 1.05)
+    g_hip = _max_torso_girth(
+        body_vertices, body_triangles, z_crotch + 0.02 * torso.length, z_crotch + 0.22 * torso.length,
+        cx=cx, half_x=max(r_hip, r_chest) * 1.15, samples=5,
+    )
     g_neck = _slice_girth_z(body_vertices, body_triangles, neck.location[2] + 0.3 * neck.length, cx=cx) if neck else None
 
     def _bounded_girth(measured, radius, default_factor, min_factor):
@@ -2027,20 +2396,34 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
     armhole_d = max(0.36 * torso.length, 2.6 * arm_r)
 
     if kind == "sleeveless_top":
+        top_len = 0.92 * torso.length
+        z_hem = max(z_crotch, z_crotch + torso.length - top_len - 0.04 * torso.length)
+        widest_below = _max_torso_girth(
+            body_vertices, body_triangles, z_hem, z_crotch + 0.50 * torso.length,
+            cx=cx, half_x=max(r_hip, r_chest) * 1.25, samples=7,
+        )
+        hem_girth = max(waist_girth, hip_girth, widest_below or 0.0)
         return {
             "chest_girth": chest_girth,
-            "waist_girth": waist_girth,
-            "length": 0.92 * torso.length,
+            "hem_girth": hem_girth,
+            "length": top_len,
             "shoulder_width": min(shoulder_w * 0.92, chest_girth * 0.48),
             "neck_width": neck_w,
             "armhole_depth": min(armhole_d, 0.52 * torso.length),
             "ease": 0.06 * scale,
         }
     if kind == "tshirt":
+        tee_len = 0.98 * torso.length
+        z_hem = max(z_crotch, z_crotch + torso.length - tee_len - 0.04 * torso.length)
+        widest_below = _max_torso_girth(
+            body_vertices, body_triangles, z_hem, z_crotch + 0.55 * torso.length,
+            cx=cx, half_x=max(r_hip, r_chest) * 1.25, samples=7,
+        )
+        hem_girth = max(waist_girth, hip_girth, 0.92 * chest_girth, widest_below or 0.0)
         return {
             "chest_girth": chest_girth,
-            "waist_girth": max(waist_girth, 0.92 * chest_girth),
-            "length": 0.98 * torso.length,
+            "hem_girth": hem_girth,
+            "length": tee_len,
             "shoulder_width": min(shoulder_w, chest_girth * 0.52),
             "neck_width": neck_w,
             "armhole_depth": min(armhole_d * 1.05, 0.55 * torso.length),
@@ -2050,12 +2433,12 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
         }
     if kind == "trousers":
         if l_leg is not None and r_leg is not None:
-            inseam = 0.5 * (l_leg.length + r_leg.length) * 0.96
+            inseam = 0.5 * (l_leg.length + r_leg.length) * 0.94
             ankle_r = max(0.5 * (l_leg.end_radius + r_leg.end_radius) - clear, 0.025 * height)
         else:
-            inseam = 0.44 * height
+            inseam = 0.43 * height
             ankle_r = 0.03 * height
-        rise = 0.34 * torso.length
+        rise = 0.42 * torso.length
         return {
             "waist_girth": waist_girth,
             "hip_girth": max(hip_girth, waist_girth * 1.08),
@@ -2145,16 +2528,24 @@ def place_on_human_guides(garment, kind, guides, facing_y=1):
     if kind in ("sleeveless_top", "tshirt"):
         front = piece_by("Front")
         back = piece_by("Back")
-        top_clear = max(0.04 * torso.length, 1e-3)
+        if kind == "sleeveless_top":
+            # Keep sleeveless panels close to chest depth so shoulder seams zip before gravity drops them.
+            offset_d = -0.32 * torso.end_radius
+            wrap_val = 0.72
+            sh_lift = 0.04 * torso.length
+        else:
+            # T-shirt bodice stays slightly wider/flatter so sleeve caps never touch the bodice at start.
+            offset_d = max(0.04 * torso.length, 1e-3)
+            wrap_val = 0.58
+            sh_lift = 0.055 * torso.length
         for piece, around in ((front, front_around), (back, back_around)):
             if piece is None:
                 continue
             y_lo, y_hi = piece_y_bounds(piece)
-            # Put shoulder top slightly above torso top so shoulder seams clear wide or square shoulders.
-            height = torso.length + 0.055 * torso.length - y_hi
+            height = torso.length + sh_lift - y_hi
             piece.placement = Placement(
-                guide=torso.id, around=around, height=height, tilt=0.0, wrap=0.58,
-                location=tuple(float(v) for v in (top_clear * (front_dir if piece is front else back_dir))),
+                guide=torso.id, around=around, height=height, tilt=0.0, wrap=wrap_val,
+                location=tuple(float(v) for v in (offset_d * (front_dir if piece is front else back_dir))),
             )
 
         if kind == "tshirt" and l_arm is not None and r_arm is not None:
@@ -2195,7 +2586,9 @@ def place_on_human_guides(garment, kind, guides, facing_y=1):
             leg_l = l_leg if facing_y >= 0 else r_leg
             leg_r = r_leg if facing_y >= 0 else l_leg
             y_crotch_local = fl.points[fl.outline[1].end][1]
-            out_pad = max(0.0, 0.82 * torso.start_radius - leg_l.start_radius) + 1.5 * clear
+            # Place crotch just below leg_g start (pelvis base) so inseams & crotch close unobstructed,
+            # while the full rise puts the waistband above the hips where it catches cleanly under gravity.
+            out_pad = max(0.02 * torso.length, 1e-3)
             gap_x = max(0.012 * torso.length, 1e-3)
             for face_vec, lp, rp in ((front_dir, fl, fr), (back_dir, bl, br)):
                 for side_sign, leg_g, piece in ((float(facing_y), leg_l, lp), (-float(facing_y), leg_r, rp)):
@@ -2204,7 +2597,7 @@ def place_on_human_guides(garment, kind, guides, facing_y=1):
                     around_g = math.atan2(float(local_d[1]), float(local_d[0]))
                     h_leg = y_crotch_local + 0.025 * torso.length
                     piece.placement = Placement(
-                        guide=leg_g.id, around=around_g, height=h_leg, tilt=math.pi, wrap=0.58,
+                        guide=leg_g.id, around=around_g, height=h_leg, tilt=math.pi, wrap=0.52,
                         location=tuple(float(v) for v in (out_pad * face_vec)),
                     )
                     # Check exact wrapped outline against x = cx and nudge outward only if needed.
@@ -2306,6 +2699,518 @@ def place_on_human_guides(garment, kind, guides, facing_y=1):
         return
 
 
+# --- Piece-vs-body starting clearance -----------------------------------------
+
+
+@dataclass
+class BodyClearanceSurface:
+    """Prepared body surface for fast repeated piece-vs-body clearance checks."""
+
+    verts: np.ndarray        # (nbv, 3)
+    tris: np.ndarray         # (nbt, 3)
+    ta: np.ndarray           # (nbt, 3)
+    tb: np.ndarray           # (nbt, 3)
+    tc: np.ndarray           # (nbt, 3)
+    t_min: np.ndarray        # (nbt, 3)
+    t_max: np.ndarray        # (nbt, 3)
+    b_min: np.ndarray        # (3,)
+    b_max: np.ndarray        # (3,)
+    fn_u: np.ndarray         # (nbt, 3)
+    edge_n: np.ndarray       # (ne, 3)
+    vert_n: np.ndarray       # (nbv, 3)
+    tri_edges: np.ndarray    # (nbt, 3)
+    edge_b: np.ndarray       # (ne,) bool
+    vert_b: np.ndarray       # (nbv,) bool
+    closed: bool
+    h: float
+    origin: np.ndarray
+    cells: dict
+    large: np.ndarray
+
+
+def prepare_body_clearance(body_vertices, body_triangles):
+    """Precompute body pseudonormals and spatial grid for clearance checks."""
+    if isinstance(body_vertices, BodyClearanceSurface):
+        return body_vertices
+    from . import checks
+
+    b_verts = np.asarray(body_vertices, dtype=float)
+    b_tris = np.asarray(body_triangles, dtype=int)
+    if b_verts.ndim != 2 or b_verts.shape[1] != 3 or len(b_verts) < 3 or len(b_tris) < 1:
+        return None
+    fn_u, edge_n, vert_n, tri_edges, edge_b, vert_b, closed = checks._body_normals(b_verts, b_tris)
+    ta, tb, tc = b_verts[b_tris[:, 0]], b_verts[b_tris[:, 1]], b_verts[b_tris[:, 2]]
+    t_min = np.minimum(np.minimum(ta, tb), tc)
+    t_max = np.maximum(np.maximum(ta, tb), tc)
+    b_min = t_min.min(axis=0)
+    b_max = t_max.max(axis=0)
+    h = max(float(np.median(t_max - t_min)) * 2.0, float((b_max - b_min).max()) / 24.0, 1e-3)
+    origin, cx, cy, cz, rep, large = checks._grid_entries(t_min, t_max, h)
+    cells = {}
+    for x, y, z, ti in zip(cx.tolist(), cy.tolist(), cz.tolist(), rep.tolist()):
+        cells.setdefault((x, y, z), []).append(ti)
+    cells = {k: np.array(v, dtype=int) for k, v in cells.items()}
+    return BodyClearanceSurface(
+        verts=b_verts, tris=b_tris, ta=ta, tb=tb, tc=tc,
+        t_min=t_min, t_max=t_max, b_min=b_min, b_max=b_max,
+        fn_u=fn_u, edge_n=edge_n, vert_n=vert_n, tri_edges=tri_edges,
+        edge_b=edge_b, vert_b=vert_b, closed=closed,
+        h=h, origin=origin, cells=cells, large=large,
+    )
+
+
+def _body_nearest_point(bsurf, point):
+    """Exact closest point on `bsurf` to `point`: (dist, q, pseudonormal, tri_idx, boundary)."""
+    from . import measure
+
+    def nearest_in(idx):
+        q, feat = measure.tri_closest_features(point, bsurf.ta[idx], bsurf.tb[idx], bsurf.tc[idx])
+        d2 = np.sum((q - point) ** 2, axis=1)
+        k = int(np.argmin(d2))
+        return float(math.sqrt(d2[k])), q[k], int(feat[k]), int(idx[k])
+
+    gx, gy, gz = np.floor((point - bsurf.origin) / bsurf.h).astype(np.int64).tolist()
+    buckets = [
+        bsurf.cells[(gx + dx, gy + dy, gz + dz)]
+        for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
+        if (gx + dx, gy + dy, gz + dz) in bsurf.cells
+    ]
+    if len(bsurf.large):
+        buckets.append(bsurf.large)
+    cands = np.unique(np.concatenate(buckets)) if buckets else np.empty(0, dtype=int)
+    dist = float("inf")
+    best_q = point
+    best_f = 6
+    best_t = 0
+    if len(cands):
+        dist, best_q, best_f, best_t = nearest_in(cands)
+    if dist > bsurf.h:
+        r = float(math.sqrt(float(np.sum((bsurf.verts - point) ** 2, axis=1).min()))) + 1e-9
+        hit = np.flatnonzero(((bsurf.t_min <= point + r) & (bsurf.t_max >= point - r)).all(axis=1))
+        if len(hit):
+            dist, best_q, best_f, best_t = nearest_in(hit)
+    if not np.isfinite(dist):
+        return dist, best_q, np.array([0.0, 0.0, 1.0]), best_t, True
+    if best_f < 3:
+        vid = int(bsurf.tris[best_t, best_f])
+        if not bsurf.closed and bsurf.vert_b[vid]:
+            return dist, best_q, bsurf.vert_n[vid], best_t, True
+        return dist, best_q, bsurf.vert_n[vid], best_t, False
+    if best_f < 6:
+        eid = int(bsurf.tri_edges[best_t, best_f - 3])
+        if not bsurf.closed and bsurf.edge_b[eid]:
+            return dist, best_q, bsurf.edge_n[eid], best_t, True
+        return dist, best_q, bsurf.edge_n[eid], best_t, False
+    return dist, best_q, bsurf.fn_u[best_t], best_t, False
+
+
+def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_normals=False):
+    """Return `(collides, normals_list)` testing real piece triangles against `bsurf`."""
+    from . import checks, measure
+
+    p_lo = p_verts.min(axis=0)
+    p_hi = p_verts.max(axis=0)
+    if (p_hi + margin < bsurf.b_min).any() or (p_lo - margin > bsurf.b_max).any():
+        return False, []
+
+    normals = []
+    collides = False
+
+    # 1. Exact triangle-triangle intersection against local AABB-overlapping body triangles.
+    if len(sub_b_idx):
+        sub_min = bsurf.t_min[sub_b_idx]
+        sub_max = bsurf.t_max[sub_b_idx]
+        in_box = ((sub_min <= p_hi + 1e-7) & (sub_max >= p_lo - 1e-7)).all(axis=1)
+        act_b = sub_b_idx[in_box]
+    else:
+        act_b = np.empty(0, dtype=int)
+
+    p_tri_pts = p_verts[p_tris]
+    pt_min = p_tri_pts.min(axis=1)
+    pt_max = p_tri_pts.max(axis=1)
+
+    if len(act_b):
+        bt_min = bsurf.t_min[act_b]
+        bt_max = bsurf.t_max[act_b]
+        # Vectorized AABB pair filter (chunked if large).
+        ia_parts, ib_parts = [], []
+        chunk = max(1, 60000 // max(len(act_b), 1))
+        for start in range(0, len(p_tris), chunk):
+            end = min(start + chunk, len(p_tris))
+            ov = (
+                (pt_min[start:end, None, 0] <= bt_max[None, :, 0] + 1e-7)
+                & (bt_min[None, :, 0] <= pt_max[start:end, None, 0] + 1e-7)
+                & (pt_min[start:end, None, 1] <= bt_max[None, :, 1] + 1e-7)
+                & (bt_min[None, :, 1] <= pt_max[start:end, None, 1] + 1e-7)
+                & (pt_min[start:end, None, 2] <= bt_max[None, :, 2] + 1e-7)
+                & (bt_min[None, :, 2] <= pt_max[start:end, None, 2] + 1e-7)
+            )
+            li, lj = np.nonzero(ov)
+            if len(li):
+                ia_parts.append(li + start)
+                ib_parts.append(lj)
+        if ia_parts:
+            ia = np.concatenate(ia_parts)
+            ib_local = np.concatenate(ib_parts)
+            b_sub_tris = bsurf.tris[act_b]
+            u_bv, inv_bv = np.unique(b_sub_tris, return_inverse=True)
+            b_remapped = inv_bv.reshape(-1, 3) + len(p_verts)
+            comb_pos = np.vstack([p_verts, bsurf.verts[u_bv]])
+            comb_tris = np.vstack([p_tris, b_remapped])
+            hit = checks._triangles_intersect(comb_pos, comb_tris, ia, ib_local + len(p_tris))
+            if np.any(hit):
+                if not collect_normals:
+                    return True, []
+                collides = True
+                hit_bt = np.unique(act_b[ib_local[hit]])
+                normals.append(bsurf.fn_u[hit_bt])
+
+    # 2. Piece vertices strictly inside body OR within `margin` of body surface.
+    # For a connected piece with zero triangle-triangle intersections on a closed body,
+    # either every vertex is inside or every vertex is outside, so testing one vertex
+    # catches a completely buried piece while only near-surface vertices need margin tests.
+    near_b = (
+        sub_b_idx[((bsurf.t_min[sub_b_idx] <= p_hi + margin) & (bsurf.t_max[sub_b_idx] >= p_lo - margin)).all(axis=1)]
+        if len(sub_b_idx) else np.empty(0, dtype=int)
+    )
+    if not collides and bsurf.closed and len(p_verts):
+        dist0, q0, nrm0, _, is_bnd0 = _body_nearest_point(bsurf, p_verts[0])
+        if not is_bnd0 and (float(np.dot(p_verts[0] - q0, nrm0)) < -1e-6 or dist0 < margin):
+            if not collect_normals:
+                return True, []
+            collides = True
+            normals.append(nrm0[None, :])
+
+    if len(near_b):
+        nb_min = bsurf.t_min[near_b]
+        nb_max = bsurf.t_max[near_b]
+        nb_lo = nb_min.min(axis=0)
+        nb_hi = nb_max.max(axis=0)
+        cand_v = np.flatnonzero(
+            ((p_verts >= nb_lo - margin) & (p_verts <= nb_hi + margin)).all(axis=1)
+        )
+        if len(cand_v):
+            m2 = margin * margin
+            v_norms = []
+            for vi in cand_v.tolist():
+                pv = p_verts[vi]
+                t_mask = ((nb_min <= pv + margin) & (nb_max >= pv - margin)).all(axis=1)
+                if not np.any(t_mask):
+                    continue
+                t_idx = near_b[t_mask]
+                q, feat = measure.tri_closest_features(pv, bsurf.ta[t_idx], bsurf.tb[t_idx], bsurf.tc[t_idx])
+                d2 = np.sum((q - pv) ** 2, axis=1)
+                k = int(np.argmin(d2))
+                if float(d2[k]) < m2:
+                    if not collect_normals:
+                        return True, []
+                    collides = True
+                    bt = int(t_idx[k])
+                    fcode = int(feat[k])
+                    if fcode < 3:
+                        v_norms.append(bsurf.vert_n[int(bsurf.tris[bt, fcode])])
+                    elif fcode < 6:
+                        v_norms.append(bsurf.edge_n[int(bsurf.tri_edges[bt, fcode - 3])])
+                    else:
+                        v_norms.append(bsurf.fn_u[bt])
+            if v_norms:
+                normals.append(np.asarray(v_norms, dtype=float))
+
+    # 3. Body vertices closer than `margin` to any piece triangle interior/edge.
+    if len(near_b):
+        b_vids = np.unique(bsurf.tris[near_b])
+        b_pts = bsurf.verts[b_vids]
+        in_m = ((b_pts >= p_lo - margin) & (b_pts <= p_hi + margin)).all(axis=1)
+        b_vids = b_vids[in_m]
+        b_pts = b_pts[in_m]
+        if len(b_vids):
+            m2 = margin * margin
+            pa, pb, pc = p_tri_pts[:, 0], p_tri_pts[:, 1], p_tri_pts[:, 2]
+            bv_norms = []
+            for idx_k, bp in enumerate(b_pts):
+                t_mask = ((pt_min <= bp + margin) & (pt_max >= bp - margin)).all(axis=1)
+                if not np.any(t_mask):
+                    continue
+                q, _ = measure.tri_closest_features(bp, pa[t_mask], pb[t_mask], pc[t_mask])
+                if float(np.min(np.sum((q - bp) ** 2, axis=1))) < m2:
+                    if not collect_normals:
+                        return True, []
+                    collides = True
+                    bv_norms.append(bsurf.vert_n[int(b_vids[idx_k])])
+            if bv_norms:
+                normals.append(np.asarray(bv_norms, dtype=float))
+
+    return collides, normals
+
+
+def _piece_outward_direction(garment, piece, p_verts, p_tris, root_matrix):
+    """Primary world-space outward unit normal of a placed cloth piece."""
+    pts = p_verts[p_tris]
+    fn = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
+    mean_n = fn.sum(axis=0)
+    nlen = float(np.linalg.norm(mean_n))
+    if nlen > 1e-12:
+        return mean_n / nlen
+    place = piece.placement
+    if place.guide is not None:
+        guide = next((g for g in garment.guides if g.id == place.guide), None)
+        if guide is not None:
+            _, _, _, norm = placement.guide_frame(guide, place.around, place.height)
+            return _unit(norm)
+    rot_p = placement.rotation_matrix(place.rotation)
+    world_n = root_matrix[:3, :3] @ rot_p[:, 2]
+    return _unit(world_n) if float(np.linalg.norm(world_n)) > 1e-12 else np.array([0.0, 0.0, 1.0])
+
+
+def clear_pieces_from_body(
+    garment,
+    mesh,
+    body_vertices,
+    body_triangles=None,
+    root_matrix=None,
+    piece_ids=None,
+    margin=None,
+):
+    """Move each overlapping piece outward by the least amount that clears the body.
+
+    Tests every piece's real meshed triangles against the body surface (both
+    guide and free placements). Returns `(unclear_names, moved_distances)`
+    where `unclear_names` lists pieces that could not be cleared within a
+    reasonable garment-scaled travel limit (left untouched rather than thrown
+    far away).
+    """
+    bsurf = prepare_body_clearance(body_vertices, body_triangles)
+    if bsurf is None or not mesh.pieces:
+        return [], {}
+
+    world = np.eye(4, dtype=float) if root_matrix is None else np.asarray(root_matrix, dtype=float)
+    inv_world = np.linalg.inv(world)
+
+    spans = []
+    for piece in garment.pieces:
+        lo, hi = picking.piece_bounds(piece)
+        spans.append(float(np.linalg.norm(hi - lo)))
+    garment_size = max(spans) if spans else 0.5
+    if margin is None:
+        margin = max(0.008 * garment_size, 1e-4)
+    max_push = max(0.35 * garment_size, 1e-3)
+    step = max(0.75 * margin, max_push / 32.0)
+
+    target_ids = None if piece_ids is None else set(piece_ids)
+    unclear = []
+    moved = {}
+
+    for p_idx, pid in enumerate(mesh.pieces):
+        if target_ids is not None and pid not in target_ids:
+            continue
+        piece = garment.piece(pid)
+        if piece.placement is None:
+            continue
+        own_v = np.flatnonzero(mesh.vertex_piece == p_idx)
+        if len(own_v) < 3:
+            continue
+        v_remap = np.full(len(mesh.rest), -1, dtype=int)
+        v_remap[own_v] = np.arange(len(own_v), dtype=int)
+        tri_mask = mesh.vertex_piece[mesh.triangles[:, 0]] == p_idx
+        p_tris = v_remap[mesh.triangles[tri_mask]]
+        if len(p_tris) == 0:
+            continue
+
+        pos = placement.positions(garment, piece, mesh.rest[own_v])
+        if piece.placement.guide is None:
+            pos = pos @ world[:3, :3].T + world[:3, 3]
+
+        # Pre-filter body triangles in a generous radius around this piece.
+        p_lo0, p_hi0 = pos.min(axis=0), pos.max(axis=0)
+        pad = max_push + margin + 1e-4
+        sub_b = np.flatnonzero(
+            ((bsurf.t_min <= p_hi0 + pad) & (bsurf.t_max >= p_lo0 - pad)).all(axis=1)
+        )
+
+        collides, hit_normals = _piece_body_overlap_info(
+            pos, p_tris, bsurf, sub_b, margin, collect_normals=True,
+        )
+        if not collides:
+            continue
+
+        out_dir = _piece_outward_direction(garment, piece, pos, p_tris, world)
+        cand_dirs = [out_dir]
+        if hit_normals:
+            all_n = np.vstack(hit_normals)
+            avg_n = all_n.mean(axis=0)
+            if float(np.linalg.norm(avg_n)) > 1e-6:
+                body_n = _unit(avg_n)
+                if float(body_n @ out_dir) > 0.25 and abs(float(body_n @ out_dir)) < 0.99:
+                    cand_dirs.append(body_n)
+
+        best_t = None
+        best_dir = None
+        for d_vec in cand_dirs:
+            limit = max_push if best_t is None else min(max_push, best_t)
+            if limit <= 1e-9:
+                break
+            # Scan upward from 0 so we always pick the nearest gap (e.g. off shoulders without hitting chin).
+            t_prev = 0.0
+            t_clear = None
+            n_steps = max(1, int(math.ceil(limit / step)))
+            for k in range(1, n_steps + 1):
+                t_cur = min(k * step, limit)
+                ov, _ = _piece_body_overlap_info(
+                    pos + t_cur * d_vec[None, :], p_tris, bsurf, sub_b, margin, collect_normals=False,
+                )
+                if not ov:
+                    t_clear = t_cur
+                    break
+                t_prev = t_cur
+            if t_clear is None:
+                continue
+            lo_t, hi_t = t_prev, t_clear
+            for _ in range(7):
+                mid = 0.5 * (lo_t + hi_t)
+                ov, _ = _piece_body_overlap_info(
+                    pos + mid * d_vec[None, :], p_tris, bsurf, sub_b, margin, collect_normals=False,
+                )
+                if ov:
+                    lo_t = mid
+                else:
+                    hi_t = mid
+            if best_t is None or hi_t < best_t:
+                best_t = hi_t
+                best_dir = d_vec
+
+        if best_t is None:
+            unclear.append(piece.name)
+            continue
+
+        delta_w = best_t * best_dir
+        if piece.placement.guide is not None:
+            loc = np.asarray(piece.placement.location, dtype=float) + delta_w
+        else:
+            loc = np.asarray(piece.placement.location, dtype=float) + (inv_world[:3, :3] @ delta_w)
+        piece.placement.location = tuple(float(v) for v in loc)
+        moved[piece.id] = float(best_t)
+
+    return unclear, moved
+
+
+def around_body_properties(kind, section, drag_offset=0.0, end_section=None, body_scale=1.0, panels=None):
+    """Return operator property dict for Around Body placement from a CrossSection.
+
+    Shared by the interactive modal tool and tests/scripts so both produce
+    identical measurements, ease and placement frames.
+    """
+    drag_offset = float(drag_offset)
+    drag_dist = abs(drag_offset)
+    default_len = max(0.75 * section.girth, 0.04)
+    has_drag = drag_dist > max(0.15 * section.radius, 0.01)
+    length = drag_dist if has_drag else default_len
+    if has_drag:
+        drag_dir = section.direction if drag_offset >= 0.0 else -section.direction
+    else:
+        # Without a drag, Tubes extend along +direction while Skirts/Scarves hang along -direction.
+        drag_dir = section.direction if kind == "tube" else -section.direction
+
+    end_girth = end_section[0] if end_section is not None else None
+    end_max_r = end_section[2] if end_section is not None else None
+
+    props = {
+        "kind": kind,
+        "use_guides": False,
+        "use_frame": True,
+        "start_max_radius": float(section.max_radius),
+        "end_max_radius": float(end_max_r or section.max_radius),
+        "initialized": True,
+    }
+    if kind == "tube":
+        g0 = float(section.girth)
+        g1 = float(end_girth or section.girth)
+        tube_dir = drag_dir
+        tube_len = float(length)
+        if end_section is not None and end_section[1] is not None:
+            chord = np.asarray(end_section[1], dtype=float) - np.asarray(section.center, dtype=float)
+            chord_len = float(np.linalg.norm(chord))
+            if chord_len > max(0.15 * section.radius, 0.01):
+                tube_dir = chord / chord_len
+                tube_len = chord_len
+        if panels is not None:
+            props["panels"] = int(panels)
+        props.update({
+            "start_girth": g0,
+            "end_girth": g1,
+            "length": tube_len,
+            "ease": float(max(0.10 * min(g0, g1), 0.005)),
+            "frame_center": tuple(float(v) for v in section.center),
+            "frame_direction": tuple(float(v) for v in tube_dir),
+            "frame_radial": tuple(float(v) for v in section.radial),
+        })
+    elif kind == "skirt":
+        props.update({
+            "waist_girth": float(section.girth),
+            "length": float(length),
+            "flare": 2.0,
+            "ease": float(max(0.015 * section.girth, 0.004)),
+            # Skirt hangs toward local -Z, so align local +Z with -drag_dir.
+            "frame_center": tuple(float(v) for v in section.center),
+            "frame_direction": tuple(float(v) for v in (-drag_dir)),
+            "frame_radial": tuple(float(v) for v in section.radial),
+        })
+    elif kind == "scarf":
+        props.update({
+            "neck_girth": float(section.girth),
+            "length": float(length),
+            "width": float(min(0.40 * section.girth, 0.65 * length)),
+            "ease": float(max(0.24 * section.girth, 0.01)),
+            # Scarf tails hang toward local -Z, so align local +Z with -drag_dir.
+            "frame_center": tuple(float(v) for v in section.center),
+            "frame_direction": tuple(float(v) for v in (-drag_dir)),
+            "frame_radial": tuple(float(v) for v in section.radial),
+        })
+    else:
+        for key, val in default_measurements(kind, body_scale).items():
+            props["poncho_style" if key == "style" else key] = val
+        props.update({
+            "frame_center": tuple(float(v) for v in section.point),
+            "frame_direction": (0.0, 0.0, 1.0),
+            "frame_radial": tuple(float(v) for v in section.radial),
+        })
+    return props
+
+
+def scale_guides(guides, factor):
+    """Return copies of `guides` uniformly scaled about the origin by `factor`."""
+    s = _check_positive(factor, "Scale", minimum=1e-4)
+    return [
+        document.Guide(
+            g.id, g.name,
+            tuple(float(v) * s for v in g.location),
+            tuple(float(v) for v in g.rotation),
+            float(g.length) * s,
+            float(g.start_radius) * s,
+            float(g.end_radius) * s,
+        )
+        for g in guides
+    ]
+
+
+def transform_garment_placement(garment, translation, rotation_matrix):
+    """Apply rigid transform `(translation, rotation_matrix)` to all guides and placements."""
+    t = np.asarray(translation, dtype=float)
+    r = np.asarray(rotation_matrix, dtype=float)
+    for g in garment.guides:
+        g.location = tuple(float(v) for v in (r @ np.asarray(g.location, dtype=float) + t))
+        g.rotation = body_guides.matrix_to_quat(r @ placement.rotation_matrix(g.rotation))
+    for p in garment.pieces:
+        if p.placement is None:
+            continue
+        if p.placement.guide is not None:
+            # Guide placement `location` is a world-space offset vector added to guide_frame.
+            p.placement.location = tuple(float(v) for v in (r @ np.asarray(p.placement.location, dtype=float)))
+        else:
+            p.placement.location = tuple(float(v) for v in (r @ np.asarray(p.placement.location, dtype=float) + t))
+            p.placement.rotation = body_guides.matrix_to_quat(r @ placement.rotation_matrix(p.placement.rotation))
+    document.validate(garment)
+
+
 # --- Saved starter ID renewal and garment merging -----------------------------
 
 
@@ -2398,9 +3303,59 @@ def merge_garment(target, source, replace_default_fabric=False):
     if replace_default_fabric:
         target.default_fabric = src_default_fab
 
-    # Guides
+    # Guides: reuse identical existing guides, update unused same-name guides,
+    # and add used differing guides with fresh IDs so existing pieces never jump.
+    def _guides_match(a, b):
+        if a.name != b.name:
+            return False
+        if not (
+            np.allclose(a.location, b.location, rtol=1e-5, atol=1e-5)
+            and math.isclose(a.length, b.length, rel_tol=1e-5, abs_tol=1e-5)
+            and math.isclose(a.start_radius, b.start_radius, rel_tol=1e-5, abs_tol=1e-5)
+            and math.isclose(a.end_radius, b.end_radius, rel_tol=1e-5, abs_tol=1e-5)
+        ):
+            return False
+        qa = np.asarray(a.rotation, dtype=float)
+        qb = np.asarray(b.rotation, dtype=float)
+        return abs(float(qa @ qb)) >= 1.0 - 1e-5
+
+    target_used_guides = {
+        p.placement.guide for p in target.pieces
+        if p.placement is not None and p.placement.guide is not None
+    }
+    src_used_guides = {
+        p.placement.guide for p in src.pieces
+        if p.placement is not None and p.placement.guide is not None
+    }
+    target_had_guides = bool(target.guides)
+    existing_guide_names = {g.name for g in target.guides}
     for g in src.guides:
-        g.id = renew(g.id)
+        old_id = g.id
+        matched = next((eg for eg in target.guides if _guides_match(eg, g)), None)
+        if matched is not None:
+            id_map[old_id] = matched.id
+            continue
+        if target_had_guides and old_id not in src_used_guides:
+            continue
+        reusable = next(
+            (eg for eg in target.guides if eg.name == g.name and eg.id not in target_used_guides),
+            None,
+        )
+        if reusable is not None:
+            reusable.location = g.location
+            reusable.rotation = g.rotation
+            reusable.length = g.length
+            reusable.start_radius = g.start_radius
+            reusable.end_radius = g.end_radius
+            id_map[old_id] = reusable.id
+            continue
+        g.id = renew(old_id)
+        if g.name in existing_guide_names:
+            base, n = g.name, 2
+            while f"{base} {n}" in existing_guide_names:
+                n += 1
+            g.name = f"{base} {n}"
+        existing_guide_names.add(g.name)
         target.guides.append(g)
 
     # Shift incoming pieces to the right of existing pieces on the pattern table.

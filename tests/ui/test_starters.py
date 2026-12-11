@@ -67,6 +67,10 @@ def test_starters_panel_add_save_and_undo(ui):
         try:
             yield from _setup_3d_view(ui, target=(0.0, 0.0, 0.4), distance=1.8)
             sidebar = next(r for r in ui.area.regions if r.type == "UI")
+            # Body field is drawn at the top of the Starters panel.
+            import inspect
+            src = inspect.getsource(starter_tools.DESIGNBLENDER_PT_starters.draw)
+            assert src.index('"body"') < src.index('"starter"'), "Body field must appear above Starter dropdown"
             bpy.context.scene.designblender_starters.starter = "poncho"
             yield
             ui.screenshot("starters_panel_before")

@@ -5,9 +5,14 @@ Around Body Part click-and-drag placement, and user-saved starters.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import re
+import tempfile
+import unicodedata
+from collections import OrderedDict
 from pathlib import Path
 
 import bpy
@@ -24,6 +29,7 @@ from ..core import body_guides, document, meshing, placement, starters
 from ..core.editing import EditError
 from ..core.starters import AROUND_BODY_KINDS, HUMAN_GUIDE_KINDS, STARTER_IDS, STARTER_KINDS, StarterError
 from . import body, graphic_look, shape_object, state, store
+from .delaunay import cdt
 
 _SAVED_PREFIX = "saved:"
 _RING_COLOR = (0.15, 0.85, 1.0, 0.95)
@@ -32,6 +38,9 @@ _AXIS_COLOR = (1.0, 0.85, 0.25, 0.85)
 _MAX_STARTER_BYTES = 8 * 1024 * 1024
 
 _starter_items_cache = []
+_saved_list_cache = None     # (folder_str, sig_tuple, [(display, Path), ...])
+_saved_name_cache = {}       # (path_str, ino, mtime_ns, size) -> display_name
+_clearance_cache = OrderedDict()  # (id_v, shape_v, id_t, shape_t) -> BodyClearanceSurface
 _custom_starters_dir = None  # optional override for tests
 
 
@@ -61,12 +70,23 @@ def starters_dir(create=False):
     return folder
 
 
-def _safe_stem(name):
-    cleaned = re.sub(r"[^A-Za-z0-9._ -]+", "_", name.strip()).strip(" .")
-    cleaned = re.sub(r"\s+", "_", cleaned)
-    if not cleaned or cleaned in {".", ".."}:
+def _normalize_starter_name(name):
+    if not isinstance(name, str):
+        raise StarterError("Enter a name for the starter")
+    display = unicodedata.normalize("NFC", name.strip())
+    if not display or not any(ch.isalnum() for ch in display):
         raise StarterError("Starter name must include letters or numbers")
-    return cleaned[:80]
+    return display
+
+
+def _safe_stem(name):
+    """Portable, collision-free ASCII filename stem for any Unicode starter name."""
+    display = _normalize_starter_name(name)
+    slug = re.sub(r"[^A-Za-z0-9-]+", "_", display).strip("_")[:48]
+    if not slug:
+        slug = "starter"
+    digest = hashlib.sha256(display.encode("utf-8")).hexdigest()[:12]
+    return f"{slug}-{digest}"
 
 
 def _starter_path(name, create_dir=False):
@@ -74,39 +94,81 @@ def _starter_path(name, create_dir=False):
     return folder / (_safe_stem(name) + ".json")
 
 
+def _read_starter_display_name(path):
+    """Read `starter_name` from a saved starter JSON file, regardless of key order."""
+    fallback = path.stem.replace("_", " ")
+    try:
+        if path.stat().st_size > _MAX_STARTER_BYTES:
+            return fallback
+        data = json.loads(path.read_bytes().decode("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return fallback
+    if isinstance(data, dict) and isinstance(data.get("starter_name"), str) and data["starter_name"].strip():
+        return data["starter_name"].strip()
+    return fallback
+
+
 def list_saved_starters():
-    """Return sorted list of (display_name, Path) for saved starter files."""
+    """Return sorted list of (display_name, Path) for saved starter files, cached by stat."""
+    global _saved_list_cache
     folder = starters_dir(create=False)
+    folder_str = str(folder)
     if not folder.is_dir():
+        _saved_list_cache = None
         return []
+
+    raw_entries = []
+    try:
+        with os.scandir(folder) as it:
+            for entry in it:
+                if not entry.name.endswith(".json") or entry.name.startswith("."):
+                    continue
+                try:
+                    st = entry.stat()
+                except OSError:
+                    continue
+                if not entry.is_file():
+                    continue
+                raw_entries.append((entry.name, st.st_ino, st.st_mtime_ns, st.st_size, Path(entry.path)))
+    except OSError:
+        return []
+
+    raw_entries.sort(key=lambda item: item[0])
+    sig = tuple((name, ino, mtime_ns, size) for name, ino, mtime_ns, size, _ in raw_entries)
+    if _saved_list_cache is not None and _saved_list_cache[0] == folder_str and _saved_list_cache[1] == sig:
+        return list(_saved_list_cache[2])
+
     entries = []
-    for path in sorted(folder.glob("*.json")):
-        display = path.stem.replace("_", " ")
-        try:
-            with path.open("r", encoding="utf-8") as fh:
-                head = fh.read(4096)
-            match = re.search(r'"starter_name"\s*:\s*"([^"]+)"', head)
-            if match:
-                display = match.group(1)
-        except OSError:
-            pass
+    live_keys = set()
+    for name, ino, mtime_ns, size, path in raw_entries:
+        fkey = (str(path), ino, mtime_ns, size)
+        live_keys.add(fkey)
+        display = _saved_name_cache.get(fkey)
+        if display is None:
+            display = _read_starter_display_name(path)
+            _saved_name_cache[fkey] = display
         entries.append((display, path))
+
+    # Drop stale per-file cache entries from this folder.
+    for old_key in [k for k in _saved_name_cache if k[0].startswith(folder_str) and k not in live_keys]:
+        _saved_name_cache.pop(old_key, None)
+
+    entries.sort(key=lambda item: (item[0].casefold(), item[0], str(item[1])))
+    _saved_list_cache = (folder_str, sig, tuple(entries))
     return entries
 
 
 def save_starter_file(root, name, overwrite=False):
-    """Serialize `root`'s garment (without draped shape) to the starters folder."""
-    if not name or not name.strip():
-        raise StarterError("Enter a name for the starter")
-    display_name = name.strip()
+    """Serialize `root`'s garment (without draped shape) atomically to the starters folder."""
+    display_name = _normalize_starter_name(name)
     path = _starter_path(display_name, create_dir=True)
     if path.exists() and not overwrite:
         raise FileExistsError(f"A starter named '{display_name}' already exists")
 
     garment = store.load(root)
     clean = starters.prepare_for_save(garment, root_matrix=np.array(root.matrix_world, dtype=float))
-    payload = json.loads(document.dumps(clean))
-    payload["starter_name"] = display_name
+    payload = {"starter_name": display_name}
+    payload.update(json.loads(document.dumps(clean)))
 
     images_meta = {}
     links = root.get(graphic_look.IMAGES, {})
@@ -123,11 +185,32 @@ def save_starter_file(root, name, overwrite=False):
     if images_meta:
         payload["images"] = images_meta
 
-    text = json.dumps(payload, sort_keys=True, indent=1, ensure_ascii=False, allow_nan=False)
+    text = json.dumps(payload, indent=1, ensure_ascii=False, allow_nan=False)
+    tmp_path = None
     try:
-        path.write_text(text, encoding="utf-8", newline="\n")
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=".tmp-starter-",
+            suffix=".json",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
     except OSError as error:
         raise StarterError(f"Could not save starter: {error}") from error
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
     return path
 
 
@@ -243,58 +326,102 @@ def _body_scale(context):
     return max(size / 1.70, 0.05) if size > 1e-4 else 1.0
 
 
-def _try_human_guides(context):
-    """Return (guides, facing_y, body_surface) if human guides are fitted or fit the body."""
+def _clearance_surface(context):
+    """Return cached BodyClearanceSurface for the scene's chosen Body, or None."""
     target = context.scene.designblender.body
-    cur_root = state.root(context)
-    existing = []
-    if cur_root is not None:
-        try:
-            g = store.load(cur_root)
-            if g.guides and any(item.name == "Torso" for item in g.guides):
-                existing = list(g.guides)
-        except document.DocumentError:
-            pass
-
+    if target is None:
+        return None
     surface = None
-    if target is not None:
+    try:
+        surface = body.read(context, target, require_closed=True)
+    except body.BodyError:
         try:
-            surface = body.read(context, target, require_closed=True)
+            surface = body.read(context, target, require_closed=False)
         except body.BodyError:
-            surface = None
+            return None
+    key = (id(surface.positions), surface.positions.shape, id(surface.triangles), surface.triangles.shape)
+    cached = _clearance_cache.get(key)
+    if cached is not None:
+        _clearance_cache.move_to_end(key)
+        return cached
+    bsurf = starters.prepare_body_clearance(surface.positions, surface.triangles)
+    if bsurf is not None:
+        _clearance_cache[key] = bsurf
+        while len(_clearance_cache) > 4:
+            _clearance_cache.popitem(last=False)
+    return bsurf
 
+
+def _clear_garment_against_body(context, garment, root_matrix=None):
+    """Push any overlapping pieces outward from the chosen Body by the least margin."""
+    bsurf = _clearance_surface(context)
+    if bsurf is None:
+        return []
+    mesh = meshing.build(garment, cdt)
+    world = np.eye(4, dtype=float) if root_matrix is None else np.array(root_matrix, dtype=float)
+    unclear, _ = starters.clear_pieces_from_body(garment, mesh, bsurf, root_matrix=world)
+    return unclear
+
+
+def _try_human_guides(context):
+    """Return `(guides, facing_y, body_surface, rigid_transform)`.
+
+    When a Body is chosen, always fits the Body afresh (never reusing guides
+    from another garment). Reuses the current garment's guides only when no
+    Body is chosen, accounting for the current garment Empty's move, rotation
+    and uniform scale.
+    """
+    target = context.scene.designblender.body
     facing_setting = context.scene.designblender_placement.facing if hasattr(context.scene, "designblender_placement") else "AUTO"
     facing_y = 1
     if facing_setting == "PLUS_Y":
         facing_y = 1
     elif facing_setting == "MINUS_Y":
         facing_y = -1
-    elif surface is not None:
+
+    if target is not None:
         try:
-            facing_y = body.facing(surface.positions, surface.triangles)
+            surface = body.read(context, target, require_closed=True)
         except body.BodyError:
-            facing_y = 1
+            return None, facing_y, None, None
+        if facing_setting == "AUTO":
+            try:
+                facing_y = body.facing(surface.positions, surface.triangles)
+            except body.BodyError:
+                facing_y = 1
+        try:
+            fitted = body_guides.fit(surface.positions, surface.triangles)
+        except body_guides.GuideError:
+            return None, facing_y, surface, None
+        guides = [
+            document.Guide(
+                f"guide-{idx}", name,
+                tuple(float(v) for v in loc), tuple(float(v) for v in rot),
+                float(length), float(r0), float(r1),
+            )
+            for idx, (name, loc, rot, length, r0, r1) in enumerate(fitted, 1)
+        ]
+        return guides, facing_y, surface, None
 
-    if existing:
-        return existing, facing_y, surface
-
-    if surface is None:
-        return None, facing_y, None
-
+    # No body chosen: reuse the current garment's human guides with its Empty transform.
+    cur_root = state.root(context)
+    if cur_root is None:
+        return None, facing_y, None, None
     try:
-        fitted = body_guides.fit(surface.positions, surface.triangles)
-    except body_guides.GuideError:
-        return None, facing_y, surface
+        g = store.load(cur_root)
+        if not g.guides or not any(item.name == "Torso" for item in g.guides):
+            return None, facing_y, None, None
+        scale = shape_object.size_factor(cur_root)
+    except (document.DocumentError, placement.PlacementError):
+        return None, facing_y, None, None
 
-    guides = [
-        document.Guide(
-            f"guide-{idx}", name,
-            tuple(float(v) for v in loc), tuple(float(v) for v in rot),
-            float(length), float(r0), float(r1),
-        )
-        for idx, (name, loc, rot, length, r0, r1) in enumerate(fitted, 1)
-    ]
-    return guides, facing_y, surface
+    world = np.array(shape_object.world_matrix(cur_root), dtype=float)
+    rot_m = world[:3, :3] / scale
+    trans = world[:3, 3]
+    scaled_guides = starters.scale_guides(g.guides, scale) if abs(scale - 1.0) > 1e-6 else list(g.guides)
+    is_identity = np.allclose(rot_m, np.eye(3), atol=1e-6) and np.allclose(trans, 0.0, atol=1e-6)
+    rigid = None if is_identity else (trans, rot_m)
+    return scaled_guides, facing_y, None, rigid
 
 
 def _frame_matrix(center, direction, radial=None):
@@ -327,11 +454,14 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
     missing_images = []
 
     if add_to_current and cur_root is not None:
+        # Bake any uniform Empty scale first so world-sized incoming pieces merge accurately.
+        if abs(shape_object.size_factor(cur_root) - 1.0) > 1e-6:
+            shape_object.apply_size(cur_root)
         target = store.load(cur_root)
         incoming = garment
-        if root_matrix is not None:
-            # Convert incoming free placements from incoming root frame into target root frame.
-            rel = np.array(cur_root.matrix_world.inverted() @ root_matrix, dtype=float)
+        src_matrix = Matrix.Identity(4) if root_matrix is None else root_matrix
+        rel = np.array(shape_object.world_matrix(cur_root).inverted() @ src_matrix, dtype=float)
+        if not np.allclose(rel, np.eye(4), atol=1e-6):
             rot_rel = rel[:3, :3]
             u_s, _, vt_s = np.linalg.svd(rot_rel)
             rot_ortho = u_s @ vt_s
@@ -455,6 +585,7 @@ class _MeasurementProps:
     frame_radial: FloatVectorProperty(size=3, default=(0.0, 1.0, 0.0), options={"HIDDEN", "SKIP_SAVE"})
     start_max_radius: FloatProperty(default=0.0, options={"HIDDEN", "SKIP_SAVE"})
     end_max_radius: FloatProperty(default=0.0, options={"HIDDEN", "SKIP_SAVE"})
+    at_cursor: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
     initialized: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
 
     def _apply_defaults(self, values):
@@ -516,7 +647,7 @@ class _MeasurementProps:
         if k == "sleeveless_top":
             return {
                 "chest_girth": self.chest_girth,
-                "waist_girth": self.waist_girth,
+                "hem_girth": self.hem_girth,
                 "length": self.length,
                 "shoulder_width": self.shoulder_width,
                 "neck_width": self.neck_width,
@@ -526,7 +657,7 @@ class _MeasurementProps:
         if k == "tshirt":
             return {
                 "chest_girth": self.chest_girth,
-                "waist_girth": self.waist_girth,
+                "hem_girth": self.hem_girth,
                 "length": self.length,
                 "shoulder_width": self.shoulder_width,
                 "neck_width": self.neck_width,
@@ -577,7 +708,7 @@ class _MeasurementProps:
             layout.prop(self, "ease")
         elif k == "sleeveless_top":
             layout.prop(self, "chest_girth")
-            layout.prop(self, "waist_girth")
+            layout.prop(self, "hem_girth")
             layout.prop(self, "length")
             layout.prop(self, "shoulder_width")
             layout.prop(self, "neck_width")
@@ -585,7 +716,7 @@ class _MeasurementProps:
             layout.prop(self, "ease")
         elif k == "tshirt":
             layout.prop(self, "chest_girth")
-            layout.prop(self, "waist_girth")
+            layout.prop(self, "hem_girth")
             layout.prop(self, "length")
             layout.prop(self, "shoulder_width")
             layout.prop(self, "neck_width")
@@ -606,21 +737,59 @@ class _MeasurementProps:
         try:
             garment = starters.draft(self.kind, **self._collect_measurements())
             root_mat = None
+            placed_at_cursor = bool(self.at_cursor)
             if self.use_guides and self.kind in HUMAN_GUIDE_KINDS:
-                guides, facing_y, _ = _try_human_guides(context)
+                guides, facing_y, _, rigid = _try_human_guides(context)
                 if guides is not None:
                     starters.place_on_human_guides(garment, self.kind, guides, facing_y=facing_y)
+                    if rigid is not None:
+                        starters.transform_garment_placement(garment, rigid[0], rigid[1])
+                    placed_at_cursor = False
                 else:
                     root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
+                    placed_at_cursor = True
             elif self.use_frame:
                 root_mat = _frame_matrix(self.frame_center, self.frame_direction, self.frame_radial)
             else:
                 root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
+                placed_at_cursor = True
+            unclear = _clear_garment_against_body(context, garment, root_matrix=root_mat)
             _install_garment(context, garment, root_matrix=root_mat, add_to_current=self.add_to_current)
         except (StarterError, EditError, document.DocumentError, placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        level, msg = _placement_report(
+            self.kind,
+            has_body=context.scene.designblender.body is not None,
+            at_cursor=placed_at_cursor,
+            unclear=unclear,
+        )
+        if msg:
+            self.report({level}, msg)
         return {"FINISHED"}
+
+
+def _placement_report(kind, has_body, at_cursor, unclear):
+    """Return `(report_level, message)` for starter placement feedback."""
+    cursor_note = ""
+    if has_body and at_cursor:
+        if kind in HUMAN_GUIDE_KINDS:
+            cursor_note = (
+                "Human guides did not fit this body; added at the 3D cursor. "
+                "Move, rotate and scale the garment around the body."
+            )
+        else:
+            cursor_note = (
+                "Added at the 3D cursor. Move, rotate and scale the garment around the body, "
+                "or use Around Body."
+            )
+    if unclear:
+        names = ", ".join(unclear)
+        clear_note = f"Could not clear {names} from the body; move outward before simulating."
+        return "WARNING", f"{cursor_note} {clear_note}".strip()
+    if cursor_note:
+        return "INFO", cursor_note
+    return "", ""
 
 
 # --- Add Starter operator -----------------------------------------------------
@@ -634,12 +803,17 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def _init_from_scene(self, context, respect_set=False):
+        force_free = respect_set and (
+            (self.properties.is_property_set("use_guides") and not self.use_guides)
+            or (self.properties.is_property_set("use_frame") and self.use_frame)
+        )
         self.use_guides = False
         self.use_frame = False
+        self.at_cursor = False
         self.start_max_radius = 0.0
         self.end_max_radius = 0.0
 
-        guides, _, surface = _try_human_guides(context)
+        guides, _, surface, _ = (None, 1, None, None) if force_free else _try_human_guides(context)
         if guides is not None and self.kind in HUMAN_GUIDE_KINDS:
             verts = surface.positions if surface is not None else None
             tris = surface.triangles if surface is not None else None
@@ -649,9 +823,12 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
             defaults = starters.default_measurements(self.kind, _body_scale(context))
             if not respect_set or not self.properties.is_property_set("frame_center"):
                 self.frame_center = tuple(float(v) for v in context.scene.cursor.location)
-            self.frame_direction = (0.0, 0.0, 1.0)
-            self.frame_radial = (0.0, 1.0, 0.0)
+            if not respect_set or not self.properties.is_property_set("frame_direction"):
+                self.frame_direction = (0.0, 0.0, 1.0)
+            if not respect_set or not self.properties.is_property_set("frame_radial"):
+                self.frame_radial = (0.0, 1.0, 0.0)
             self.use_frame = True
+            self.at_cursor = True
 
         for key, val in defaults.items():
             prop = "poncho_style" if key == "style" else key
@@ -742,6 +919,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     _collision = None
+    _section_mesh = None
     _bvh = None
     _handler = None
     _preview_loop = None
@@ -758,11 +936,11 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
 
     @classmethod
     def poll(cls, context):
-        if context.area is None or context.area.type != "VIEW_3D":
+        if context.area is not None and context.area.type != "VIEW_3D":
             cls.poll_message_set("Use Around Body Part in the 3D View")
             return False
         if context.scene.designblender.body is None:
-            cls.poll_message_set("Choose a Body in the Simulation panel first")
+            cls.poll_message_set("Choose a Body first")
             return False
         return True
 
@@ -773,6 +951,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
         if context.area is not None:
             context.area.header_text_set(None)
             context.area.tag_redraw()
+        self._section_mesh = None
         self._preview_loop = None
         self._preview_section = None
         self._dragging = False
@@ -817,7 +996,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
             return
         try:
             section = starters.find_cross_section(
-                self._collision.positions, self._collision.triangles,
+                self._section_mesh, None,
                 pt, np.array(norm, dtype=float),
             )
             self._preview_section = section
@@ -845,7 +1024,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
 
         if abs(self._drag_offset) > max(0.05 * sec.radius, 0.005):
             sampled = starters.cross_section_at_offset(
-                self._collision.positions, self._collision.triangles, sec, self._drag_offset,
+                self._section_mesh, None, sec, self._drag_offset,
             )
             if sampled is not None:
                 self._drag_end_girth, end_c, self._drag_end_max_r, self._drag_end_loop = sampled
@@ -861,54 +1040,24 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
 
     def _commit_around(self, context):
         sec = self._locked_section
-        drag_dist = abs(self._drag_offset)
-        default_len = max(0.75 * sec.girth, 0.04)
-        length = drag_dist if drag_dist > max(0.15 * sec.radius, 0.01) else default_len
-        drag_dir = sec.direction if self._drag_offset >= 0.0 else -sec.direction
-        if drag_dist <= max(0.15 * sec.radius, 0.01):
-            # Without a drag, Tubes extend along +direction while Skirts/Scarves hang along -direction (down).
-            drag_dir = sec.direction if self.kind == "tube" else -sec.direction
-
-        self.use_guides = False
-        self.use_frame = True
-        self.start_max_radius = float(sec.max_radius)
-        self.end_max_radius = float(self._drag_end_max_r or sec.max_radius)
-
-        if self.kind == "tube":
-            self.start_girth = float(sec.girth)
-            self.end_girth = float(self._drag_end_girth or sec.girth)
-            self.length = float(length)
-            self.ease = float(max(0.10 * min(self.start_girth, self.end_girth), 0.005))
-            self.frame_center = tuple(float(v) for v in sec.center)
-            self.frame_direction = tuple(float(v) for v in drag_dir)
-            self.frame_radial = tuple(float(v) for v in sec.radial)
-        elif self.kind == "skirt":
-            self.waist_girth = float(sec.girth)
-            self.length = float(length)
-            self.flare = 2.0
-            self.ease = float(max(0.04 * sec.girth, 0.005))
-            # Skirt hangs toward local -Z, so align local +Z with -drag_dir.
-            self.frame_center = tuple(float(v) for v in sec.center)
-            self.frame_direction = tuple(float(v) for v in (-drag_dir))
-            self.frame_radial = tuple(float(v) for v in sec.radial)
-        elif self.kind == "scarf":
-            self.neck_girth = float(sec.girth)
-            self.length = float(length)
-            self.width = float(min(0.40 * sec.girth, 0.65 * length))
-            self.ease = float(max(0.24 * sec.girth, 0.01))
-            # Scarf tails hang toward local -Z, so align local +Z with -drag_dir.
-            self.frame_center = tuple(float(v) for v in sec.center)
-            self.frame_direction = tuple(float(v) for v in (-drag_dir))
-            self.frame_radial = tuple(float(v) for v in sec.radial)
-        else:
-            scale = _body_scale(context)
-            self._apply_defaults(starters.default_measurements(self.kind, scale))
-            self.frame_center = tuple(float(v) for v in sec.point)
-            self.frame_direction = (0.0, 0.0, 1.0)
-            self.frame_radial = tuple(float(v) for v in sec.radial)
-        self.initialized = True
+        end_sec = (
+            (self._drag_end_girth, self._drag_end_center, self._drag_end_max_r, self._drag_end_loop)
+            if self._drag_end_girth is not None else None
+        )
+        props = starters.around_body_properties(
+            self.kind,
+            sec,
+            drag_offset=self._drag_offset,
+            end_section=end_sec,
+            body_scale=_body_scale(context),
+        )
+        self.at_cursor = False
+        self._apply_defaults(props)
 
     def invoke(self, context, event):
+        if context.area is None or context.area.type != "VIEW_3D":
+            self.report({"ERROR"}, "Use Around Body Part in the 3D View")
+            return {"CANCELLED"}
         if not self.properties.is_property_set("kind"):
             choice = context.scene.designblender_starters.starter
             if choice in STARTER_IDS:
@@ -918,7 +1067,10 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
         target = context.scene.designblender.body
         try:
             self._collision = body.read(context, target, require_closed=True)
-        except body.BodyError as error:
+            self._section_mesh = starters.prepare_cross_section_mesh(
+                self._collision.positions, self._collision.triangles,
+            )
+        except (body.BodyError, StarterError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         self._bvh = BVHTree.FromPolygons(
@@ -1054,6 +1206,7 @@ class DESIGNBLENDER_OT_load_saved_starter(Operator):
             garment, images_meta, display_name = load_starter_file(self.filepath)
             garment.name = display_name
             root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
+            unclear = _clear_garment_against_body(context, garment, root_matrix=root_mat)
             _, missing = _install_garment(
                 context, garment, root_matrix=root_mat,
                 add_to_current=self.add_to_current, images_meta=images_meta,
@@ -1061,8 +1214,13 @@ class DESIGNBLENDER_OT_load_saved_starter(Operator):
         except (StarterError, EditError, document.DocumentError, placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        warnings = []
         if missing:
-            self.report({"WARNING"}, f"Loaded '{display_name}', missing image(s): {', '.join(missing)}")
+            warnings.append(f"missing image(s): {', '.join(missing)}")
+        if unclear:
+            warnings.append(f"could not clear {', '.join(unclear)} from the body")
+        if warnings:
+            self.report({"WARNING"}, f"Loaded '{display_name}' ({'; '.join(warnings)})")
         else:
             self.report({"INFO"}, f"Loaded starter '{display_name}'")
         return {"FINISHED"}
@@ -1136,10 +1294,17 @@ class DESIGNBLENDER_PT_starters(Panel):
     bl_label = "Starters"
 
     def draw(self, context):
+        from . import simulate
+
         layout = self.layout
+        main = context.scene.designblender
         settings = context.scene.designblender_starters
         choice = settings.starter
         is_saved = choice.startswith(_SAVED_PREFIX)
+
+        body_row = layout.row()
+        body_row.enabled = not simulate.running()
+        body_row.prop(main, "body")
 
         layout.prop(settings, "starter", text="")
         row = layout.row(align=True)

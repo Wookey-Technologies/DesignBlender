@@ -273,6 +273,254 @@ class StarterBlenderTest(unittest.TestCase):
         for f in findings:
             self.assertEqual(f.count, 0, f"{f.label}: {f.message}")
 
+    def test_real_operator_and_runner_with_default_gravity(self):
+        # Around Body operator + shared sizing + Runner with default gravity ON from step 1.
+        import time
+        from mathutils.bvhtree import BVHTree
+        from designblender.solver.runner import Runner
+
+        cone = _make_cylinder_obj("Limb", r0=0.11, r1=0.075, length=0.55, rot=(0.3, -0.25, 0.5), loc=(0.1, -0.1, 0.5))
+        bpy.context.scene.designblender.body = cone
+        surf = collision_body.read(bpy.context, cone, require_closed=True)
+        prep = starters.prepare_cross_section_mesh(surf.positions, surf.triangles)
+        w0 = cone.matrix_world @ Vector((0.098, 0.0, -0.10))
+        w1 = cone.matrix_world @ Vector((0.084, 0.0, 0.14))
+        sec = starters.find_cross_section(prep, None, np.array(w0, float))
+        drag_offset = float(np.array(w1 - w0, float) @ sec.direction)
+        end_sec = starters.cross_section_at_offset(prep, None, sec, drag_offset)
+        props = starters.around_body_properties("tube", sec, drag_offset=drag_offset, end_section=end_sec, panels=4)
+        self.assertEqual(bpy.ops.designblender.starter_around_body("EXEC_DEFAULT", **props), {"FINISHED"})
+
+        root = state.root(bpy.context)
+        g = store.load(root)
+        g.particle_distance = 0.025
+        store.save(root, g)
+        mesh, start_pos, _ = shape_object.starting_shape(root, g)
+        # Zero starting triangle overlap with the body.
+        bvh_b = BVHTree.FromPolygons(surf.positions.tolist(), surf.triangles.tolist(), all_triangles=True)
+        bvh_s = BVHTree.FromPolygons(start_pos.tolist(), mesh.triangles.tolist(), all_triangles=True)
+        self.assertEqual(len(bvh_b.overlap(bvh_s)), 0)
+
+        cloth, _ = solver.cloth_input(g, mesh, start_pos, pin_matrix=np.array(root.matrix_world))
+        runner = Runner(solver.backend(), cloth, [surf], gravity=-9.81, floor=None)
+        latest = start_pos
+        try:
+            while runner.state not in {"settled", "failed", "stopped"} and runner.steps < 320:
+                p = runner.take_positions()
+                if p is not None:
+                    latest = p
+                time.sleep(0.01)
+        finally:
+            runner.stop(wait=True)
+            p = runner.take_positions()
+            if p is not None:
+                latest = p
+        self.assertNotEqual(runner.state, "failed", runner.error)
+        findings = checks.run_all(g, mesh, latest, surf.positions, surf.triangles)
+        for f in findings:
+            self.assertEqual(f.count, 0, f"{f.label}: {f.message}")
+
+    def test_piece_clearance_belly_redo_poncho_and_unclearable(self):
+        from mathutils.bvhtree import BVHTree
+
+        # 1. Body with narrow waist (z=0.5) and wide belly below (z=0.34).
+        bm = bmesh.new()
+        n_seg, n_rings = 32, 16
+        ring_verts = []
+        for k, z in enumerate(np.linspace(0.0, 0.75, n_rings)):
+            r = 0.10 + 0.065 * math.exp(-((z - 0.34) / 0.11) ** 2)
+            ring = [bm.verts.new((r * math.cos(math.tau * i / n_seg), r * math.sin(math.tau * i / n_seg), z)) for i in range(n_seg)]
+            ring_verts.append(ring)
+        for k in range(n_rings - 1):
+            for i in range(n_seg):
+                j = (i + 1) % n_seg
+                bm.faces.new((ring_verts[k][i], ring_verts[k][j], ring_verts[k + 1][j], ring_verts[k + 1][i]))
+        bm.faces.new(list(reversed(ring_verts[0])))
+        bm.faces.new(ring_verts[-1])
+        bmesh.ops.triangulate(bm, faces=bm.faces)
+        mesh_data = bpy.data.meshes.new("Belly")
+        bm.to_mesh(mesh_data)
+        bm.free()
+        belly = bpy.data.objects.new("Belly", mesh_data)
+        bpy.context.collection.objects.link(belly)
+        bpy.context.view_layer.update()
+        bpy.context.scene.designblender.body = belly
+
+        surf = collision_body.read(bpy.context, belly, require_closed=True)
+        prep = starters.prepare_cross_section_mesh(surf.positions, surf.triangles)
+        sec = starters.find_cross_section(prep, None, np.array([0.10, 0.0, 0.50]))
+        props = starters.around_body_properties("skirt", sec, drag_offset=-0.42)
+        self.assertEqual(bpy.ops.designblender.starter_around_body("EXEC_DEFAULT", **props), {"FINISHED"})
+        root = state.root(bpy.context)
+        g = store.load(root)
+        mesh, pos, _ = shape_object.starting_shape(root, g)
+        bvh_b = BVHTree.FromPolygons(surf.positions.tolist(), surf.triangles.tolist(), all_triangles=True)
+        bvh_c = BVHTree.FromPolygons(pos.tolist(), mesh.triangles.tolist(), all_triangles=True)
+        self.assertEqual(len(bvh_b.overlap(bvh_c)), 0)
+        self.assertEqual(checks.check_body_penetration(surf.positions, surf.triangles, pos).count, 0)
+
+        # Redo-panel tweak (tighter waist & smaller flare) still clears the belly.
+        props2 = dict(props)
+        props2["flare"] = 1.2
+        props2["ease"] = 0.005
+        self.assertEqual(bpy.ops.designblender.starter_around_body("EXEC_DEFAULT", **props2), {"FINISHED"})
+        root2 = state.root(bpy.context)
+        g2 = store.load(root2)
+        mesh2, pos2, _ = shape_object.starting_shape(root2, g2)
+        bvh_c2 = BVHTree.FromPolygons(pos2.tolist(), mesh2.triangles.tolist(), all_triangles=True)
+        self.assertEqual(len(bvh_b.overlap(bvh_c2)), 0)
+
+        # 2. Poncho on standing human clears neck/shoulders without throwing pieces far away.
+        human = make_standing_body("Human", facing_y=-1)
+        bpy.context.scene.designblender.body = human
+        bpy.context.scene.designblender.garment = None
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="poncho"), {"FINISHED"})
+        p_root = state.root(bpy.context)
+        p_g = store.load(p_root)
+        p_mesh, p_pos, _ = shape_object.starting_shape(p_root, p_g)
+        h_surf = collision_body.read(bpy.context, human, require_closed=True)
+        bvh_h = BVHTree.FromPolygons(h_surf.positions.tolist(), h_surf.triangles.tolist(), all_triangles=True)
+        bvh_p = BVHTree.FromPolygons(p_pos.tolist(), p_mesh.triangles.tolist(), all_triangles=True)
+        self.assertEqual(len(bvh_h.overlap(bvh_p)), 0)
+        self.assertLess(float(p_pos[:, 2].max()), float(h_surf.positions[:, 2].max()) + 0.15)
+
+        # 3. Buried starter inside a giant solid block is still added and reports plainly.
+        block = _make_cylinder_obj("Block", r0=2.5, r1=2.5, length=5.0, loc=(0.0, 0.0, 0.0))
+        bpy.context.scene.designblender.body = block
+        bpy.context.scene.designblender.garment = None
+        bpy.context.scene.cursor.location = Vector((0.0, 0.0, 0.0))
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="tube", start_girth=0.30, end_girth=0.30, length=0.25), {"FINISHED"})
+        self.assertIsNotNone(state.root(bpy.context))
+        level, msg = starter_tools._placement_report("tube", has_body=True, at_cursor=True, unclear=["Panel 1"])
+        self.assertEqual(level, "WARNING")
+        self.assertIn("Panel 1", msg)
+        self.assertIn("3D cursor", msg)
+
+    def test_saved_starters_full_read_cache_unicode_and_atomic_write(self):
+        # 1. Real multi-piece garment (> 4096 bytes JSON) with starter_name at the end is always found.
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="tshirt"), {"FINISHED"})
+        root = state.root(bpy.context)
+        path_real = starter_tools.save_starter_file(root, "Large T-Shirt Starter")
+        raw_data = json.loads(path_real.read_text(encoding="utf-8"))
+        # Rewrite with sort_keys=True so starter_name is well past byte 4096!
+        sorted_text = json.dumps(raw_data, sort_keys=True, indent=1)
+        self.assertGreater(sorted_text.find('"starter_name"'), 4096)
+        path_real.write_text(sorted_text, encoding="utf-8")
+        starter_tools._saved_list_cache = None
+        starter_tools._saved_name_cache.clear()
+        found = dict((p, d) for d, p in starter_tools.list_saved_starters())
+        self.assertEqual(found[path_real], "Large T-Shirt Starter")
+
+        # 2. Cache avoids re-reading disk when folder & file stats are unchanged.
+        calls = []
+        orig_reader = starter_tools._read_starter_display_name
+
+        def counting_reader(p):
+            calls.append(p)
+            return orig_reader(p)
+
+        starter_tools._read_starter_display_name = counting_reader
+        try:
+            starter_tools.list_saved_starters()
+            starter_tools.list_saved_starters()
+            self.assertEqual(len(calls), 0)
+        finally:
+            starter_tools._read_starter_display_name = orig_reader
+
+        # 3. Non-Latin scripts, accents and punctuation never collide on disk.
+        names = ["着物", "قميص", "café", "cafe", "My Top", "My_Top"]
+        paths = []
+        for nm in names:
+            paths.append(starter_tools.save_starter_file(root, nm))
+        self.assertEqual(len(set(paths)), len(names))
+        listed_names = {d for d, _ in starter_tools.list_saved_starters()}
+        for nm in names:
+            self.assertIn(nm, listed_names)
+
+        # 4. Atomic save: if os.replace fails, the existing file stays intact and no temp file remains.
+        target_path = starter_tools.save_starter_file(root, "Keep Safe")
+        before_bytes = target_path.read_bytes()
+        orig_replace = os.replace
+
+        def failing_replace(src, dst):
+            raise OSError("Simulated disk failure")
+
+        os.replace = failing_replace
+        try:
+            with self.assertRaises(starters.StarterError):
+                starter_tools.save_starter_file(root, "Keep Safe", overwrite=True)
+        finally:
+            os.replace = orig_replace
+        self.assertEqual(target_path.read_bytes(), before_bytes)
+        leftover_tmps = list(target_path.parent.glob(".tmp-starter-*"))
+        self.assertEqual(leftover_tmps, [])
+
+    def test_guides_prefer_body_respect_empty_transform_and_add_to_current(self):
+        # 1. Fit garment 1 to Human A at origin, then switch Body to Human B at x=+2.0.
+        human_a = make_standing_body("HumanA", facing_y=1)
+        bpy.context.scene.designblender.body = human_a
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="sleeveless_top"), {"FINISHED"})
+        root_a = state.root(bpy.context)
+
+        human_b = make_standing_body("HumanB", facing_y=1)
+        human_b.location = Vector((2.0, 0.0, 0.0))
+        bpy.context.view_layer.update()
+        bpy.context.scene.designblender.body = human_b
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="sleeveless_top"), {"FINISHED"})
+        root_b = state.root(bpy.context)
+        pos_b = shape_object.read(shape_object.find(root_b)).positions
+        # Must fit Human B at x ~ 2.0, NOT reuse Human A's guides at x ~ 0.0!
+        self.assertAlmostEqual(float(pos_b[:, 0].mean()), 2.0, delta=0.15)
+
+        # Switching Body to a non-human limb must NOT reuse Human B's guides (falls back to cursor + INFO).
+        limb = _make_cylinder_obj("Alien", r0=0.15, r1=0.10, length=0.70, rot=(0.5, 0.3, 0.8), loc=(0.0, 0.0, 0.5))
+        bpy.context.scene.designblender.body = limb
+        bpy.context.scene.cursor.location = Vector((-1.5, 0.5, 0.3))
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="sleeveless_top"), {"FINISHED"})
+        root_alien = state.root(bpy.context)
+        self.assertEqual(store.load(root_alien).guides, [])
+        self.assertTrue(np.allclose(root_alien.location, (-1.5, 0.5, 0.3), atol=1e-4))
+        level, msg = starter_tools._placement_report("sleeveless_top", has_body=True, at_cursor=True, unclear=[])
+        self.assertEqual(level, "INFO")
+        self.assertIn("3D cursor", msg)
+        self.assertIn("around the body", msg)
+
+        # 2. No body chosen: reuse current garment's guides taking Empty move, rotation and scale into account.
+        bpy.context.scene.designblender.body = None
+        bpy.context.scene.designblender.garment = root_a
+        root_a.location = Vector((3.0, -1.0, 0.2))
+        root_a.rotation_euler = Euler((0.0, 0.0, math.radians(45.0)), "XYZ")
+        root_a.scale = (1.5, 1.5, 1.5)
+        bpy.context.view_layer.update()
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="sleeveless_top"), {"FINISHED"})
+        root_reused = state.root(bpy.context)
+        pos_reused = shape_object.read(shape_object.find(root_reused)).positions
+        self.assertAlmostEqual(float(pos_reused[:, 0].mean()), 3.0, delta=0.25)
+        self.assertAlmostEqual(float(pos_reused[:, 1].mean()), -1.0, delta=0.25)
+        # Height of reused 1.5x top is ~1.5x larger than unscaled root_a.
+        orig_h = float(np.ptp(shape_object.read(shape_object.find(root_b)).positions[:, 2]))
+        reused_h = float(np.ptp(pos_reused[:, 2]))
+        self.assertAlmostEqual(reused_h / orig_h, 1.5, delta=0.15)
+
+        # 3. Add to Current Garment with guides when current Empty is moved, rotated & scaled
+        #    and already has guides of its own!
+        bpy.context.scene.designblender.garment = root_a
+        bpy.context.scene.designblender.body = human_b
+        old_piece_ids = {p.id for p in store.load(root_a).pieces}
+        old_pos = shape_object.read(shape_object.find(root_a)).positions.copy()
+        # Add both a guide-placed starter (trousers) and a guide-fitted free-placed starter (poncho).
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="poncho", add_to_current=True), {"FINISHED"})
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="trousers", add_to_current=True), {"FINISHED"})
+        merged = store.load(root_a)
+        sh_merged = shape_object.read(shape_object.find(root_a))
+        # Old pieces stayed right at root_a's transformed world location (~x=3.0).
+        old_mask = np.array([sh_merged.pieces[int(pi)] in old_piece_ids for pi in sh_merged.vertex_piece])
+        self.assertAlmostEqual(float(sh_merged.positions[old_mask, 0].mean()), float(old_pos[:, 0].mean()), delta=0.05)
+        # Newly added poncho and trousers landed accurately on Human B at x ~ 2.0 (NOT double-transformed!).
+        new_mask = ~old_mask
+        self.assertAlmostEqual(float(sh_merged.positions[new_mask, 0].mean()), 2.0, delta=0.25)
+        document.validate(merged)
+
 
 if __name__ == "__main__":
     unittest.main()
