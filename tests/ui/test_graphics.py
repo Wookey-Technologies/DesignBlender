@@ -10,7 +10,7 @@ import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
 from designblender.blender import fabric_look, fabric_panels, graphic_look, graphic_tools, pattern_editor, shape_object, state, store
-from designblender.core import editing, graphics
+from designblender.core import editing, fabrics, graphics
 from graphic_samples import arrow_image, fixture
 from test_fabric_panels import _drag_slider, _find_slider, _open_sidebar
 
@@ -123,6 +123,11 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
     yield
     graphic_id = next(iter(state.selection))
     assert _current(graphic_id)[1].image
+    root = state.root(bpy.context)
+    work = store.load(root)
+    for _ in range(4):
+        fabrics.add_fabric(work)
+    store.save(root, work, undo_message='Ready graphic fields')
     sidebar = yield from _open_sidebar(ui)
     ui.at = sidebar.x + sidebar.width // 2, sidebar.y + sidebar.height // 2
     for _ in range(30):
@@ -130,8 +135,8 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         yield
     read_x = lambda: bpy.context.scene.designblender_graphic.x
     open_x = None
-    # With Attachment open the last header is at the bottom; otherwise it fits above.
-    for header_y in (93, 42):
+    # Extra fabric rows keep the collapsed Graphics header above Topstitching.
+    for header_y in (42,):
         if open_x is not None:
             break
         ui.at = sidebar.x + 35, sidebar.y + header_y
@@ -144,7 +149,7 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         for _ in range(20):
             ui.send('WHEELDOWNMOUSE', 'PRESS')
             yield
-        open_x = yield from _find_slider(ui, sidebar, read_x, sidebar.y + 175, sidebar.y + 165, dx=40)
+        open_x = yield from _find_slider(ui, sidebar, read_x, sidebar.y + 185, sidebar.y + 150, dx=40, x_fraction=.55)
     ui.screenshot('graphics_panel')
     assert state.selection == {graphic_id}, 'Sidebar click changed graphic selection'
     assert open_x is not None, 'Could not open Graphics panel'
@@ -153,7 +158,7 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         read = lambda: getattr(bpy.context.scene.designblender_graphic, field)
         original = read()
         text = state.root(bpy.context)[store.PROPERTY]
-        pos = yield from _find_slider(ui, sidebar, read, sidebar.y + 186, sidebar.y + 53, dx=40)
+        pos = yield from _find_slider(ui, sidebar, read, sidebar.y + 186, sidebar.y + 53, dx=40, x_fraction=.55)
         assert pos is not None, f'Could not locate graphic {field}'
         assert state.root(bpy.context)[store.PROPERTY] == text
         yield from _drag_slider(ui, *pos, dx=40)
@@ -196,6 +201,20 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         linked = graphic_look.image_for_graphic(state.root(bpy.context), replaced)
         assert linked.source == 'FILE' and not linked.packed_file
     ui.screenshot('graphics_panel')
+    state.selection.clear()
+    yield
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(35):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    # With no selection, Graphics has one label below its header.
+    ui.at = sidebar.x + 22, sidebar.y + 70
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    ui.send('LEFTMOUSE', 'PRESS')
+    yield
+    ui.send('LEFTMOUSE', 'RELEASE')
+    yield
     ui.at = sidebar.x + 80, sidebar.y + 80
     for _ in range(35):
         ui.send('WHEELUPMOUSE', 'PRESS')

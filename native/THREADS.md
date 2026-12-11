@@ -19,7 +19,7 @@ The original library at `dfe1c82` chose 14 participants, including the calling t
 Clamp that budget to `max(1, reported hardware concurrency - 2)`. Unknown concurrency
 uses one. Thus 1- and 2-core machines use one thread; 4-core machines use at most two.
 This Mac uses at most ten, leaving four cores for Blender and other work.
-Explicit nonzero counts remain available through the existing C API. ABI version stays 9.
+Explicit nonzero counts remain available through the existing C API.
 
 The executor stays in place to preserve the original scene alignment; automatic construction waits for the garment.
 
@@ -34,9 +34,8 @@ only one measurement runs at once. Medians and p90s below pool the individual st
 
 A background VM used about one core throughout; a fully idle machine was unavailable.
 The quieter table uses the first two complete rounds (60 samples per cell). Another agent's
-Blender tests began during the third; that entire round remains as `baseline_extra` in the
-[series results](THREADS.csv), rather than mixing load conditions in the quieter comparison.
-The CSV records all three load averages before every series; raw step samples are in `build/threads-*.json`.
+Blender tests began during the third, so that round is left out. The script records all three
+load averages before every series and writes the raw step samples to `build/threads-*.json`.
 
 All cells are **median/p90 milliseconds per step**. Old auto is 14; new auto uses the rule above.
 
@@ -99,7 +98,7 @@ with 12 warm-up and 120 measured steps per count, three rounds. These locate the
 The same 72-, 132-, 250-, 514- and 4,982-point cloth and prepared drapes were also measured
 with 252 and 4,032 body faces. Subdivision preserves the skin surface. Smaller skirts favored eight
 threads with either body; the larger skirt's useful range stayed at eight to ten. Body size therefore
-does not enter the rule. Per-count sewing and draped results for both bodies are in the CSV.
+does not enter the rule.
 
 ## Mixed-core scheduling
 
@@ -111,13 +110,13 @@ Other platforms use no scheduling hint; actual core placement stays with the OS.
 Three interleaved before/after rounds at 514, 4,982 and 15,072 points, with 4, 8 and 10 threads,
 reduced the geometric mean of 27 median comparisons by 6.1%. At 4,982 points and ten threads,
 draped median/p90 changed from 23.68/36.68 to 20.77/27.04 ms. Some medians regressed under
-changing external load; this does not promise every scene becomes faster. All paired results are in the CSV.
+changing external load; this does not promise every scene becomes faster.
 
 The pool's spin, wake and batch behavior stays intact, including its 2,048-spin wait and broadcast
 wakeups. The 59-point coupon's old automatic pool costs much more than four threads. Budgeting
 removes that excess dispatch work. Parking and CPU affinity changes were not benchmarked.
 A twelve-thread follow-up saw load averages above 40 and did not justify another size band.
-Discarded overlapping validation remains labeled in the CSV; reported validation was rerun sequentially.
+Reported validation was rerun sequentially.
 
 ## Reproduce and verify
 

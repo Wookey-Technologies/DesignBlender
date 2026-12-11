@@ -28,7 +28,8 @@ class StitchesTest(unittest.TestCase):
         for version in range(1, 5):
             old = copy.deepcopy(data)
             old['schema_version'] = version
-            del old['garment']['stitches']
+            if version < 5:
+                del old['garment']['stitches']
             if version == 1:
                 del old['garment']['attachments']
             for p in old['garment']['pieces']:
@@ -36,7 +37,7 @@ class StitchesTest(unittest.TestCase):
                     del p['symmetry']
                 if version < 4:
                     del p['graphics']
-            self.assertEqual(doc.loads(json.dumps(old)).stitches, [])
+            self.assertEqual(doc.loads(json.dumps(old)).stitches, [] if version < 5 else self.g.stitches)
         data['schema_version'] = doc.SCHEMA_VERSION + 1
         with self.assertRaises(doc.DocumentError):
             doc.loads(json.dumps(data))

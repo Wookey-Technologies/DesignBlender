@@ -7,11 +7,11 @@ import re
 
 import numpy as np
 
-from . import curves, document, editing, polylines, symmetry
+from . import curves, document, editing, polylines, seam_allowance, symmetry
 from .shaping import _curve_signed_area as curves_area
 from .pattern_files import (MAX_ITEMS, MAX_PATH, MAX_PIECES, TOLERANCE, Path, PatternError, Result, arc,
                             build_piece, check_text, chosen, classify, fit_points, number,
-                            polyline, samples, transform)
+                            polyline, recover_allowance, samples, transform)
 
 # Leave room for curve reconstruction within the 0.15 mm round-trip budget.
 _FLATTEN_TOLERANCE = TOLERANCE / 2
@@ -59,10 +59,10 @@ def dumps(garment, piece_ids=None):
     def line(layer, a, b):
         point("LINE", layer, a)
         put((11, b[0]), (21, b[1]), (31, 0))
-    def path(piece, edges, layer, closed):
+    def path(piece, edges, layer, closed, shape=None):
         put((0, "POLYLINE"), (8, layer), (66, 1), (10, 0), (20, 0), (30, 0), (70, int(closed)))
-        for e in edges:
-            c = editing.edge_curve(piece, e)
+        shape = [editing.edge_curve(piece, e) for e in edges] if shape is None else shape
+        for c in shape:
             for p in curves.flatten(c, _FLATTEN_TOLERANCE)[:-1] * 1000:
                 point("VERTEX", layer, p)
                 put((70, 0))
@@ -79,20 +79,33 @@ def dumps(garment, piece_ids=None):
     for index, p in enumerate(pieces):
         name = f"PATTERN_{index + 1}"
         put((0, "BLOCK"), (8, 0), (2, name), (70, 0), (10, 0), (20, 0), (30, 0), (3, name), (1, ""))
-        # There is no seam allowance in the document. A future sew path belongs on SEW_LINE.
-        path(p, p.outline, BOUNDARY, True)
+        cutting = None
+        if seam_allowance.has_allowance(p):
+            try:
+                cutting = seam_allowance.cutting_line(p)
+            except editing.EditError as error:
+                raise PatternError(f'{p.name}: {error}') from error
+            path(p, [], BOUNDARY, True, [cutting[i:i + 2] for i in range(len(cutting) - 1)])
+            path(p, p.outline, SEW_LINE, True)
+        else:
+            path(p, p.outline, BOUNDARY, True)
+        values = ' '.join('default' if e.seam_allowance is None else f'{e.seam_allowance:.15g}' for e in p.outline)
+        put((999, f'DBALLOW {p.seam_allowance:.15g} {values}'))
         for e in p.outline:
             point("POINT", TURN_POINTS, np.array(p.points[e.start]) * 1000)
             for v in curves.flatten(editing.edge_curve(p, e), _FLATTEN_TOLERANCE)[1:-1] * 1000:
                 point("POINT", CURVE_POINTS, v)
         for l in p.lines:
             path(p, l.edges, CUTOUT if l.hole else INTERNAL, l.closed)
-        # Extra R12 comments preserve edge breaks, folds and notch fractions in our files.
+        # R12 comments preserve exact curves, allowances, folds and notch fractions.
         # Other software can read the ordinary geometry without these comments.
         for pi, edges in enumerate([p.outline, *(l.edges for l in p.lines)]):
             for ei, e in enumerate(edges):
                 v = np.array(p.points[e.start]) * 1000
                 put((999, f"DBTURN {pi} {ei} {v[0]:.15g} {v[1]:.15g}"))
+                c = editing.edge_curve(p, e) * 1000
+                coordinates = ' '.join(f'{x:.15g}' for x in c.ravel())
+                put((999, f'DBEDGE {pi} {ei} {len(c)} {coordinates}'))
         for i, l in enumerate(p.lines):
             put((999, f"DBFOLD {i} {l.fold.angle:.15g} {l.fold.direction}"))
         owners = {e.id: (pi, ei, e) for pi, path_edges in enumerate([p.outline, *(l.edges for l in p.lines)])
@@ -102,7 +115,9 @@ def dumps(garment, piece_ids=None):
             c = editing.edge_curve(p, e)
             t = float(curves.fraction_to_t(c, n.position))
             v, tangent = curves.evaluate(c, t) * 1000, curves.tangent(c, t)
-            # A short tick starts exactly on the seam line.
+            if cutting is not None and pi == 0:
+                v = seam_allowance.notch_position(p, e, n.position, cutting) * 1000
+            # A short tick starts on the cutting line.
             line(NOTCHES, v, v + 3 * np.array([-tangent[1], tangent[0]]))
             put((999, f"DBNOTCH {pi} {ei} {n.position:.15g}"))
         low, high = np.min(list(p.points.values()), axis=0), np.max(list(p.points.values()), axis=0)
@@ -572,17 +587,29 @@ def _loads(text, unit=.001):
                 layers.setdefault(layer, []).append(path)
         joined = {layer: _join(paths) for layer, paths in layers.items()}
         use_sew = any(p.closed for p in joined.get(SEW_LINE, []))
-        if use_sew:
-            result.warnings.append(f"{name}: used sew line; dropped seam allowance")
-            joined.pop(BOUNDARY, None)
+        cutting_paths = joined.pop(BOUNDARY, []) if use_sew else []
         paths = []
-        path_turns, exact_notches, folds = {}, [], {}
+        path_turns, exact_notches, folds, exact_edges = {}, [], {}, {}
+        exact_allowance = None
         for comment, matrix in comments:
             parts = comment.split()
             if not parts or not parts[0].startswith("DB"):
                 continue
             try:
-                if parts[0] == "DBTURN" and len(parts) == 5:
+                if parts[0] == 'DBALLOW' and len(parts) >= 3:
+                    basis = matrix[:2, :2]
+                    scale = np.linalg.norm(basis[:, 0]) * 1000
+                    if np.allclose(basis.T @ basis, np.eye(2) * (scale / 1000) ** 2, rtol=1e-8, atol=1e-20):
+                        base = number(parts[1]) * scale
+                        values = [None if v == 'default' else number(v) * scale for v in parts[2:]]
+                        exact_allowance = base, values
+                elif parts[0] == 'DBEDGE' and len(parts) in (8, 12):
+                    pi, ei, count = map(int, parts[1:4])
+                    if count not in (2, 4) or len(parts) != 4 + count * 2:
+                        raise PatternError('Invalid DXF edge comment')
+                    c = np.array([number(x) for x in parts[4:]]).reshape(count, 2)
+                    exact_edges.setdefault(pi, {})[ei] = transform([c], matrix)[0]
+                elif parts[0] == "DBTURN" and len(parts) == 5:
                     pi, ei = int(parts[1]), int(parts[2])
                     p = transform([np.array([[number(parts[3]), number(parts[4])]] * 2)], matrix)[0][0]
                     path_turns.setdefault(pi, []).append((ei, p))
@@ -619,7 +646,14 @@ def _loads(text, unit=.001):
                         if distance < 2e-6 and 1e-8 < t < 1 - 1e-8:
                             p.curves[i:i + 1] = list(curves.split(c, t))
                             break
-            p.curves = fit_points(samples(p.curves), marks, p.closed, analytic_ends)
+            own_edges = exact_edges.get(pi)
+            exact = [own_edges[i] for i in range(len(own_edges))] if own_edges and sorted(own_edges) == list(range(len(own_edges))) else None
+            if exact:
+                a, b = samples(exact), samples(p.curves)
+                if (polylines.distance_to_segments(a, b[:-1], b[1:]).max() > TOLERANCE
+                        or polylines.distance_to_segments(b, a[:-1], a[1:]).max() > TOLERANCE):
+                    exact = None
+            p.curves = exact if exact else fit_points(samples(p.curves), marks, p.closed, analytic_ends)
             paths.append(p)
         candidates = classify(paths)
         assigned_notches = {id(boundary): [] for boundary, _ in candidates}
@@ -652,11 +686,27 @@ def _loads(text, unit=.001):
                 raise PatternError("DXF has too many pieces")
             try:
                 piece = build_piece(garment, name, boundary.curves, inside, grain, exact_notches)
+                cut = min((p for p in cutting_paths if p.closed),
+                          key=lambda p: np.linalg.norm(samples(p.curves).mean(axis=0) - samples(boundary.curves).mean(axis=0)), default=None)
+                recover_allowance(piece, cut.curves if cut else None, result.warnings, exact_allowance)
                 if not exact_notches:
                     edges = list(document.piece_edges(piece))
                     missed = 0
                     for ends in assigned_notches[id(boundary)]:
                         hits = [(curves.nearest(editing.edge_curve(piece, e), point), e) for e in edges for point in ends]
+                        if cut is not None:
+                            projected = []
+                            for e in piece.outline:
+                                c = editing.edge_curve(piece, e)
+                                for point in ends:
+                                    t = curves.nearest(c, point)[0]
+                                    fraction = float(curves.t_to_fraction(c, t))
+                                    try:
+                                        mark = seam_allowance.notch_position(piece, e, fraction)
+                                        projected.append(((t, mark, float(np.linalg.norm(mark - point))), e))
+                                    except editing.EditError:
+                                        pass
+                            hits += projected
                         (t, _, distance), edge = min(hits, key=lambda hit: hit[0][2])
                         if distance > (_ALLOWANCE_REACH if use_sew else _NOTCH_REACH):
                             missed += 1

@@ -79,6 +79,10 @@ repository, branch `codex/blender-clothing`, commit
   welds combine velocity by incident mass to conserve momentum at the join.
 - Left out: the importer for Sansar garment files (`V1Conversion`), which needs
   a file outside the library, `DynamicReplay.h`, and the project files.
+- `VbdScene` includes tension-only elastic in its vertex blocks and energy
+  checks, rebuilding neighbors through seam welding. Changed triangle metrics
+  supply bending corner rest too; Fit scales elastic and those corners. See
+  `ELASTIC.md` for the force law and measurements.
 
 Make changes in `capi.cpp` where possible, so the copy stays easy to update.
 When a C function signature or public struct layout in `capi.cpp` changes, raise `dbs_version()` there

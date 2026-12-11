@@ -7,8 +7,9 @@
 #include "SansarClothFit/CpuExecutor.h"
 #include "SansarClothFit/VbdScene.h"
 #include "body_holds.h"
-#include "threads.h"
+#include "point_holds.h"
 #include "thread_priority.h"
+#include "threads.h"
 
 #include <algorithm>
 #include <cmath>
@@ -37,10 +38,12 @@ struct dbs_session
     cf::VbdScene scene;
     cf::MeshInput cloth;
     std::vector<uint8_t> locked;
+    std::vector<DesignBlender::ElasticSegment> elastics;
     std::string message;
     uint32_t clothMesh = cf::invalidId;
     std::vector<uint32_t> held; // cloth vertices, not solver particles
     DesignBlender::BodyHolds holds;
+    DesignBlender::PointHolds points;
     std::vector<std::vector<double>> holdStiffness;
     double motion = 0;
     double restScale = 1;
@@ -135,8 +138,8 @@ static bool done(const cf::VbdScene& scene)
            scene.diagnostic.status != cf::FitStatus::TargetReached;
 }
 
-// Increase when a C function signature or public struct layout changes.
-DBS_API uint32_t dbs_version() { return 9; }
+// Increase whenever a function or struct here changes.
+DBS_API uint32_t dbs_version() { return 11; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -220,6 +223,36 @@ DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest,
         cloth.bodySkinOffset = cloth.fabric.bodySkinOffset;
         s->locked.assign(locked, locked + vertices);
         s->cloth = std::move(cloth);
+    });
+}
+
+DBS_API int dbs_set_metric_rest(dbs_session* s)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "Set piece shrinkage before simulating.");
+        s->cloth.cornerRest.clear();
+        for (const auto& chart : s->cloth.charts)
+            s->cloth.cornerRest.push_back(chart.metric);
+    });
+}
+
+DBS_API int dbs_set_elastics(dbs_session* s, const uint32_t* ids, const double* values, uint32_t count)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "Add elastic before simulating.");
+        const auto edges = clothEdges(s->cloth);
+        std::vector<DesignBlender::ElasticSegment> springs;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto a = ids[2*i], b = ids[2*i+1];
+            require(edges.count(std::minmax(a,b)), "Elastic must follow an edge or internal line.");
+            const double relaxed = values[2*i], stiffness = values[2*i+1];
+            require(std::isfinite(relaxed) && relaxed > 0 && std::isfinite(stiffness) && stiffness > 0,
+                    "Elastic length and strength must be positive and finite.");
+            if (!(s->locked[a] && s->locked[b]))
+                springs.push_back({0, a, b, relaxed, stiffness});
+        }
+        s->elastics = std::move(springs);
     });
 }
 
@@ -311,6 +344,56 @@ DBS_API int dbs_add_hold(dbs_session* s, const uint32_t* vertices, const double*
     });
 }
 
+static std::vector<DesignBlender::PointSpring> readSprings(dbs_session* s, const uint32_t* ids,
+                                                         const double* stiffness, uint32_t count)
+{
+    std::vector<DesignBlender::PointSpring> result;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        require(ids[i] < s->cloth.positions.size() && std::isfinite(stiffness[i]) && stiffness[i] > 0,
+                "A pin needs a cloth patch and a positive holding force.");
+        result.push_back({ids[i], stiffness[i], {}});
+    }
+    return result;
+}
+
+DBS_API int dbs_set_pins(dbs_session* s, const uint32_t* ids, const double* stiffness,
+                         const double* xyz, uint32_t count)
+{
+    return guarded(s, [&] {
+        auto springs = readSprings(s, ids, stiffness, count);
+        const auto targets = readPoints(xyz, count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            require(cf::finite(targets[i]), "A pin's place must be finite.");
+            springs[i].target = targets[i];
+        }
+        s->points.pins = std::move(springs);
+        if (s->started)
+            s->scene.resetDynamicWarmStart();
+    });
+}
+
+DBS_API int dbs_add_button(dbs_session* s, const uint32_t* triangles, const double* weights,
+                           const uint32_t* ids, const double* stiffness, uint32_t left, uint32_t right, double gap)
+{
+    return guarded(s, [&] {
+        require(!s->started && std::isfinite(gap) && gap > 0, "Fasten buttons before starting the simulation.");
+        DesignBlender::ButtonSpring button;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            require(triangles[i] < s->cloth.positions.size() && triangles[i+3] < s->cloth.positions.size() &&
+                    std::isfinite(weights[i]) && std::isfinite(weights[i+3]), "Place the button on its cloth.");
+            button.a[i] = triangles[i]; button.b[i] = triangles[i+3];
+            button.wa[i] = weights[i]; button.wb[i] = weights[i+3];
+        }
+        button.left = readSprings(s, ids, stiffness, left);
+        button.right = readSprings(s, ids + left, stiffness + left, right);
+        button.gap = gap;
+        s->points.buttons.push_back(std::move(button));
+    });
+}
+
 // radius is how far around each point to look for collisions, in meters.
 // Moves cloth out of the bodies if needed. This can take several seconds.
 DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radius)
@@ -328,6 +411,9 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
         s->cloth.bodySkinOffset = std::min({s->cloth.bodySkinOffset, .55 * radius,
                                             radius - 2 * s->cloth.halfThickness - .0005 - 1e-6});
         s->clothMesh = scene.addMesh(s->cloth, true);
+        scene.elasticSegments = s->elastics;
+        for (auto& spring : scene.elasticSegments)
+            spring.mesh = s->clothMesh;
         scene.parallelFor = [s](uint32_t first, uint32_t last, const std::function<void(uint32_t)>& kernel) {
             s->executor->run(first, last, kernel);
         };
@@ -377,9 +463,19 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         require(s->started, "the simulation has not started");
         // Measured here because the solver's own figure restarts when seams join.
         const auto before = s->scene.expand(s->clothMesh, s->scene.positions);
+        s->points.clear(s->scene, s->clothMesh, s->held);
         const bool holding = !s->holds.bands.empty();
         if (holding)
             s->holds.apply(s->scene, s->clothMesh, s->held, seconds);
+        if (!s->points.buttons.empty())
+        {
+            s->points.base.clear();
+            for (const auto& band : s->holds.bands)
+                for (size_t i = 0; i < band.vertices.size(); ++i)
+                    s->points.base.push_back({band.vertices[i], band.stiffness[i], band.targets[i]});
+        }
+        if (!s->points.pins.empty() || !s->points.buttons.empty())
+            s->points.apply(s->scene, s->clothMesh, s->held, seconds);
         const unsigned iterations = holding && s->scene.constructionPending() ? 1 : 4;
         require(s->scene.step(seconds, iterations) && !done(s->scene), s->scene.diagnostic.message);
         const auto after = s->scene.expand(s->clothMesh, s->scene.positions);

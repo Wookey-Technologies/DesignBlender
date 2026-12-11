@@ -12,7 +12,7 @@ simulated. Use `backend()` to get one; never import a backend directly.
 """
 
 import importlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 import numpy as np
@@ -55,6 +55,10 @@ class ClothInput:
     folds: dict = field(default_factory=dict)  # (vertex, vertex) -> signed angle
     seam_angles: list = field(default_factory=list)  # signed angle for each seam; empty means flat
     holds: list = field(default_factory=list)  # BodyHold springs, independent of hand dragging
+    pins: list = field(default_factory=list)  # PinHold patches
+    buttons: list = field(default_factory=list)  # ButtonHold pairs
+    elastics: list = field(default_factory=list)  # (a, b, relaxed meters, N/m)
+    metric_rest: bool = False  # metric changes intrinsic lengths as well as grain
 
 
 class Simulation(Protocol):
@@ -78,6 +82,9 @@ class Simulation(Protocol):
         """
 
     def release(self) -> None: ...
+    def set_pins(self, pins) -> None:
+        """Replace the persistent patch holds while the cloth keeps running."""
+        ...
     def close(self) -> None: ...
 
 
@@ -108,13 +115,14 @@ def backend():
     raise SolverError("No cloth solver is available. " + " ".join(reasons))
 
 
-def cloth_input(garment, mesh, positions):
+def cloth_input(garment, mesh, positions, pin_matrix=None):
     """Combine a meshed garment and its starting shape.
 
     Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
     """
     from .holds import body_holds
     from .openings import separate
+    from .point_holds import pin_holds, button_holds
     from ..core.sewing import sewn_runs
 
     pieces = [garment.piece(p) for p in mesh.pieces]
@@ -138,6 +146,17 @@ def cloth_input(garment, mesh, positions):
     cos, sin = np.cos(grain)[:, None], np.sin(grain)[:, None]
     x, y = corners[..., 0], corners[..., 1]
     metric = np.stack([x * cos + y * sin, y * cos - x * sin], axis=-1)
+    for i, piece in enumerate(pieces):
+        if piece.shrink_weft or piece.shrink_warp:
+            metric[mesh.triangle_piece == i] *= (1 - piece.shrink_weft / 100,
+                                                1 - piece.shrink_warp / 100)
+        if piece.interfacing is not None:
+            source = fabrics[used.index(assigned[i])]
+            facing = piece.interfacing
+            triangle_fabric[mesh.triangle_piece == i] = len(fabrics)
+            fabrics.append(replace(source, stretch_weft=source.stretch_weft * facing.stretch,
+                stretch_warp=source.stretch_warp * facing.stretch, shear=source.shear * facing.stretch,
+                bend_warp=source.bend_warp * facing.bending, bend_weft=source.bend_weft * facing.bending))
 
     rest = mesh.rest.copy()
     left = 0.0
@@ -163,8 +182,38 @@ def cloth_input(garment, mesh, positions):
     chains = sewn_runs(garment, mesh)
     sewn = [(c.a, c.b) for c in chains]
     fixed = frozen[mesh.vertex_piece]
+    held, messages = pin_holds(garment, mesh, np.asarray(positions), pin_matrix)
+    warnings.extend(messages)
     return ClothInput(
         separate(positions, mesh.triangles, sewn, fixed), rest, mesh.triangles, metric, fixed,
         sewn, fabrics, triangle_fabric, folds,
         [angle(seams[c.seam].fold) for c in chains],
-        body_holds(garment, mesh, np.asarray(positions))), warnings
+        body_holds(garment, mesh, np.asarray(positions)), held, button_holds(garment, mesh),
+        _elastic_segments(garment, mesh), any(p.shrink_warp or p.shrink_weft for p in pieces)), warnings
+
+
+def _elastic_segments(garment, mesh):
+    from ..core import curves, editing
+
+    owners = garment.edge_owners()
+    segments = []
+    for elastic in garment.elastics:
+        ratio = elastic.relaxed / 100
+        for span in elastic.spans:
+            piece, edge = owners[span.edge]
+            if piece.state != 'active' or span.edge not in mesh.edge_vertices:
+                continue
+            ids = mesh.edge_vertices[span.edge]
+            pattern = mesh.rest[ids]
+            lengths = np.linalg.norm(np.diff(pattern, axis=0), axis=1)
+            curve = editing.edge_curve(piece, edge)
+            if curves.is_line(curve):
+                along = np.r_[0, np.cumsum(lengths)] / lengths.sum()
+            else:
+                along = curves.t_to_fraction(curve, [curves.nearest(curve, p)[0] for p in pattern])
+            low, high = sorted((span.start, span.end))
+            for j, length in enumerate(lengths):
+                if low - 1e-9 <= (along[j] + along[j + 1]) / 2 <= high + 1e-9:
+                    segments.append((int(ids[j]), int(ids[j + 1]), length * ratio,
+                                     elastic.strength / (length * (1 - ratio))))
+    return segments

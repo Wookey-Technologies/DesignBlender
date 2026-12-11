@@ -329,12 +329,16 @@ class DESIGNBLENDER_PT_checks(Panel):
             if _findings_stamp != _stamp(context, root):
                 box.label(text="Changed since the last check", icon="FILE_REFRESH")
             for finding in _findings:
-                row = box.row(align=True)
-                row.label(text=_finding_summary(context, finding),
+                head, sep, tail = _finding_summary(context, finding).partition(" (")
+                item = box.column(align=True)
+                row = item.row(align=True)
+                row.label(text=head,
                           icon="QUESTION" if finding.skipped else "ERROR" if finding.count else "CHECKMARK")
                 if finding.count > 0 and len(finding.vertices):
                     row.operator(DESIGNBLENDER_OT_select_check_finding.bl_idname,
                                  text="", icon="RESTRICT_SELECT_OFF").kind = finding.kind
+                if sep:
+                    item.label(text=tail.rstrip(")"), icon="BLANK1")
         layout.separator()
         layout.prop(settings, "show_stretch", toggle=True, icon="COLOR")
         sub = layout.row()

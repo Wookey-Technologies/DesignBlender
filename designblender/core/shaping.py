@@ -68,6 +68,8 @@ def _apply(garment, operation):
     work = copy.deepcopy(garment)
     try:
         operation(work, True)
+        from . import buttons
+        buttons.reconcile(work)
         validate(work)
         before = {p.id: p for p in garment.pieces}
         for piece in work.pieces:
@@ -75,7 +77,9 @@ def _apply(garment, operation):
                 _check_piece_geometry(work, piece)
     except (ValueError, np.linalg.LinAlgError) as error:
         raise EditError(str(error)) from error
-    return operation(garment, False)
+    result = operation(garment, False)
+    buttons.reconcile(garment)
+    return result
 
 
 def _curve_signed_area(curve):
@@ -195,12 +199,12 @@ def _copy_edges(garment, edges, point_map, reverse=False):
     for edge in reversed(edges) if reverse else edges:
         a, b = (edge.end, edge.start) if reverse else (edge.start, edge.end)
         h0, h1 = (edge.end_handle, edge.start_handle) if reverse else (edge.start_handle, edge.end_handle)
-        result.append(Edge(garment.new_id("edge"), point_map[a], point_map[b], h0, h1))
+        result.append(Edge(garment.new_id("edge"), point_map[a], point_map[b], h0, h1, edge.seam_allowance))
     return result
 
 
 def _reverse_edge(edge, new_id):
-    return Edge(new_id, edge.end, edge.start, edge.end_handle, edge.start_handle)
+    return Edge(new_id, edge.end, edge.start, edge.end_handle, edge.start_handle, edge.seam_allowance)
 
 
 def _remap_edges(edges, ids):
@@ -335,9 +339,9 @@ def _add_dart_one(garment, piece, index, position, width, depth, check):
     old_end = edge.end
     edge.end = p_m0
     editing._set_handles(edge, before_curve)
-    leg1 = Edge(garment.new_id("edge"), p_m0, p_tip)
-    leg2 = Edge(garment.new_id("edge"), p_tip, p_m1)
-    after_edge = Edge(garment.new_id("edge"), p_m1, old_end)
+    leg1 = Edge(garment.new_id("edge"), p_m0, p_tip, seam_allowance=edge.seam_allowance)
+    leg2 = Edge(garment.new_id("edge"), p_tip, p_m1, seam_allowance=edge.seam_allowance)
+    after_edge = Edge(garment.new_id("edge"), p_m1, old_end, seam_allowance=edge.seam_allowance)
     editing._set_handles(after_edge, after_curve)
     piece.outline[index : index + 1] = [edge, leg1, leg2, after_edge]
 
@@ -443,6 +447,7 @@ def _new_piece_like(garment, piece, points, outline, lines, notches):
     result.id, result.name = garment.new_id("piece"), f"{piece.name} 2"
     result.points, result.outline, result.lines, result.notches = points, outline, lines, notches
     result.layout, result.placement = copy.deepcopy(piece.layout), copy.deepcopy(piece.placement)
+    result.interfacing = copy.deepcopy(piece.interfacing)
     from . import graphics
     graphics.split(garment, piece, result)
     return result
@@ -529,7 +534,8 @@ def _cut_open_one(garment, piece, line, sew, check):
     cut_map = ((*a_inner, *(e.id for e in a_cut_edges)),
                (start_pt_b, end_pt_b, *b_inner, *(e.id for e in b_cut_edges)))
     moved_ids = (set(points_b) | {e.id for e in outline_b} | {l.id for l in lines_b}
-                 | {e.id for l in lines_b for e in l.edges} | {n.id for n in notches_b})
+                 | {e.id for l in lines_b for e in l.edges} | {n.id for n in notches_b}
+                 | {x.id for x in new_piece.buttons + new_piece.buttonholes})
     return new_piece, cut_map, moved_ids
 
 
@@ -593,7 +599,8 @@ def _cut_closed_one(garment, piece, line, sew, check):
         garment.seams.append(seam)
 
     cut_map = ((), (*new_pt_ids, *(e.id for e in outline_b)))
-    moved_ids = moved_pt_ids | {l.id for l in inner_lines} | inner_edge_ids | {n.id for n in notches_b}
+    moved_ids = (moved_pt_ids | {l.id for l in inner_lines} | inner_edge_ids | {n.id for n in notches_b}
+                 | {x.id for x in new_piece.buttons + new_piece.buttonholes})
     return new_piece, cut_map, moved_ids
 
 
@@ -686,6 +693,9 @@ def _join_corner(garment, piece, pid, redirects):
     before = next(e for e in piece.outline if e.end == pid)
     after = next(e for e in piece.outline if e.start == pid)
     if before is after or len(piece.outline) <= 2:
+        return
+    from .seam_allowance import amount
+    if amount(piece, before) != amount(piece, after):
         return
     a, b = edge_curve(piece, before), edge_curve(piece, after)
     length_a, length_b = curves.length(a), curves.length(b)
@@ -787,6 +797,8 @@ def _join_one(garment, seam, keep_line):
     messages = []
     if (a.fabric or garment.default_fabric) != (b.fabric or garment.default_fabric):
         messages.append(f"Fabrics differ; kept {a.name}'s fabric")
+    if (a.shrink_warp, a.shrink_weft, a.interfacing) != (b.shrink_warp, b.shrink_weft, b.interfacing):
+        messages.append(f"Piece treatments differ; kept {a.name}'s shrinkage and interfacing")
     if abs(math.remainder(a.grain - b.grain - angle, math.pi)) > 1e-8:
         messages.append(f"Grains differ after turning; kept {a.name}'s grain")
     if (a.particle_distance or garment.particle_distance) != (b.particle_distance or garment.particle_distance):
@@ -862,19 +874,30 @@ def _join_one(garment, seam, keep_line):
         mirroring._reverse_path(garment, b, rest_b)
         outline_b = rest_b
     a.points.update(b.points)
+    # Keep the moving cloth's real allowance when the piece defaults differ.
+    if a.seam_allowance != b.seam_allowance:
+        for edge in outline_b:
+            if edge.seam_allowance is None:
+                edge.seam_allowance = b.seam_allowance
     a.outline = rest_a + outline_b
     a.lines += b.lines
     a.notches += b.notches
     a.graphics = _join_graphics(a.graphics, b.graphics)
+    a.buttons += b.buttons
+    a.buttonholes += b.buttonholes
+    a.pins += b.pins
     garment.seams[:] = [s for s in garment.seams if s.id != seam.id]
     if keep_line:
         from .document import InternalLine
+        for edge in canonical:
+            edge.seam_allowance = None
         line = InternalLine(garment.new_id("line"), canonical, fold=copy.deepcopy(seam.fold))
         a.lines.append(line)
         created.append(line.id)
     dropped_notches = sum(n.edge in removed for n in a.notches) if not keep_line else 0
     dropped_spans = sum(s.edge in removed for item in garment.attachments for s in item.spans) if not keep_line else 0
     dropped_thread = sum(s.edge in removed for item in garment.stitches for s in item.spans) if not keep_line else 0
+    dropped_elastic = sum(s.edge in removed for item in garment.elastics for s in item.spans) if not keep_line else 0
     def rewrite(span):
         if span.edge not in removed:
             return [span]
@@ -903,6 +926,8 @@ def _join_one(garment, seam, keep_line):
         stitches.join_spans(garment, {s.edge for s in old_b}, rewrite, not a_on_left)
     if dropped_thread:
         messages.append("Dropped the topstitching along the joined edge")
+    if dropped_elastic:
+        messages.append("Removed elastic along the joined edge")
     if dropped_notches or dropped_spans:
         notches = "notch" if dropped_notches == 1 else "notches"
         spans = "attachment span" if dropped_spans == 1 else "attachment spans"
@@ -1024,6 +1049,7 @@ def _insert_gap_in_seams(garment, before_edge_id, after_edge_id, gap_edge_id):
     targets = [(s, side) for s in garment.seams for side in ("a", "b")]
     targets += [(a, "spans") for a in garment.attachments]
     targets += [(s, "spans") for s in garment.stitches]
+    targets += [(s, "spans") for s in garment.elastics]
     for item, side in targets:
         old = getattr(item, side)
         if len(old) < 2:
@@ -1103,6 +1129,14 @@ def _spread_one(garment, piece, line, start, end, move_part_1, check, *, bridge=
             moved_test is not None and polylines.contains(still_loop, [moved_test])[0]
         ):
             raise EditError("Opening this line would overlap cloth")
+
+    from . import buttons
+    moving_loop = loop_1 if move_part_1 else loop_2
+    for item in buttons.anchors(piece):
+        if polylines.contains(moving_loop, [item.position])[0]:
+            item.position = editing._vec(move_pt(item.position))
+            if hasattr(item, 'rotation'):
+                item.rotation = math.remainder(item.rotation + rot_angle, math.pi)
 
     moving_chain = chain_1 if move_part_1 else chain_2
     moving_lines = [other for other in piece.lines if other.id != line.id

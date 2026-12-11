@@ -1,0 +1,102 @@
+# Troubleshooting
+
+[Guide contents](README.md) · [Tool reference](reference.md)
+
+Save a copy of the Blender file before trying a large change. Stop simulation
+before changing patterns or placing pieces again. Undo can recover a bad edit
+or the shape before a simulation run.
+
+## Finding tools and selecting the right thing
+
+| Symptom or message | What to do |
+| --- | --- |
+| No DesignBlender controls | Enable the add-on. Use Pattern Editor for flat tools and **3D Viewport > N > DesignBlender** for draping. |
+| A panel is missing | Select the item it edits: a whole piece for Piece, an internal line for Line, a seam for Seam. Press N and open Pattern. Scroll the sidebar if necessary. |
+| **Create or choose a garment first** | Choose the garment in Garment, or draw a new piece in the Pattern Editor. |
+| Clicking a toolbar icon changes nothing | The icon selects a tool. Move onto its canvas and use it there. Watch the status bar for the next step. |
+| Placement moves an unexpected piece | Check the **Placing** heading at the top of Placement. Pattern Editor selection overrides the Piece list; clear it with Alt A under Select Piece, or select the pieces you want. |
+| Undo restored the shape but not my selection | Selection is separate. Select the required items again. |
+| A typed movement goes the wrong way | The pointer sets its direction. Move toward the intended side before typing a positive distance. X or Y constrains the pattern-table axis. |
+
+## Drawing and shaping messages
+
+| Message or problem | What to do |
+| --- | --- |
+| **A piece needs at least 3 corners** | Add another corner before Enter. Esc discards the unfinished piece. |
+| **The outline crosses itself** | Backspace removes the last corner. Continue around the outline in order without crossing an earlier edge. |
+| **Two corners are at the same place** or an edge shrinks to nothing | Separate the corners, or cancel the edit. Zoom in before placing short edges. |
+| **Both ends of the line must be attached to the piece outline** | For Cut, Slash and Spread or Pleat, draw an open internal line from one outline edge to another. Snap its ends onto those edges. |
+| A line touches or crosses another line or hole | Move or delete the conflicting detail, or use a smaller edit. Holes cannot contain other internal lines. |
+| **Reduce the particle distance…** | Decrease Particle Distance (mm), then retry. A coarse cloth mesh can miss a tight curve or a narrow gap. Smaller spacing costs more simulation time. |
+| A dart tip leaves the piece | Reduce its depth or start farther from a corner. The entire dart must fit in the cloth. |
+| Pleat refuses the line | Select one straight open internal line, with both ends on the outline. Disable Edit Symmetrically and stop simulation. |
+| Pleat asks for more spacing | Use the minimum in the message, reduce Depth or reduce Count. Spacing is the finished distance, before the extra folded cloth is added. |
+| **The folded pleat touches other cloth…** | Reduce Depth or separate the placed cloth. The edit is refused before changing the drape. |
+| Join Pieces refuses a seam | Enable it, remove any zipper, and use whole continuous outline edges on separate pieces. Their flat lengths and shapes must match closely. A ring or overlap cannot be joined. |
+| Seam allowance names a bad edge | Reduce its allowance or simplify the corner. Zero gives that edge no allowance; the arrow restores the piece value. |
+
+## Placement and simulation
+
+| Message or problem | What to do |
+| --- | --- |
+| **Switch to Object Mode first** | Leave Blender Edit Mode before Simulate or export. |
+| **Set Scene Properties > Units > Unit Scale to 1.0** | Use Unit Scale 1.0. Changing the pattern Unit only changes how flat lengths are entered and shown. Check the body's physical size too. |
+| **Place at least one piece in 3D first** | Select pieces and use Placement > Place Free, or a guide's Front/Back button. |
+| **Left out because they are not placed: …** | Place the named pieces. If the omission is intentional, read the resulting garment carefully before export. |
+| **Choose a body, turn on the floor, or turn off gravity** | Choose the collision mesh in Body. For a body-free experiment, use Floor or turn Gravity off. |
+| **No body is selected…without holding its marked bands** | Choose Body before relying on attachments. |
+| A body repair message appears | The add-on prepared a collision surface for openings, overlapping parts or sheets. It leaves the visible body alone. Inspect the result. If a named part cannot be repaired, simplify or repair that body mesh. |
+| **Preparing…** lasts a while | Body preparation and cloth setup can take time. Watch the step counter once running. Start with larger particle spacing while arranging the garment. |
+| The garment falls away | Check Body, initial placement and the supporting seams. A top needs joined shoulders; a loose tube needs a wider body part below it or another hold. You can also hold it up with [pins](reference.md#pins). |
+| Cloth is inside the body | Stop. Inspect from several angles. Reset the affected pieces and place them fully outside the skin. Close seams with Gravity off before turning it on if the pieces fall too far while sewing. |
+| A seam twists the cloth | Stop. Use Select Seam and F to reverse the pairing, or delete and sew again. Click near the two ends that should meet. Reset placement if the drape is already tangled. |
+| A seam will not close | Check whether it is enabled, whether a zipper leaves it open, whether the flat lengths match and whether cloth must pass through the body to reach it. Place the pieces closer together and outside the body. |
+| One side seam stays open next to an arm | Something is in the way. Leave real space between the arms and the body, or move the pieces so the seam can close. Arms that touch or merge with the body block the cloth. One blocked seam also keeps the other seams from locking together. |
+| **Stopped closing at …** | The named seam has stopped making measured progress. Its colored gap lines show where. Something may be in the way: move the pieces, pull the cloth by hand, or leave more space between body parts there. The message clears when sewing moves again. Changing Gravity, Fit or a pin gives it time to respond before measuring again. |
+| Gap lines disappeared after editing | Sewing feedback belongs to the shape that was simulated. Simulate again after editing or transforming it. Gaps at or below 2 mm and the open part of a zipper have no lines. |
+| The cloth is coarse or angular | Reduce Particle Distance (mm) and simulate again. Finished Mesh's Density smooths the visible surface but does not add simulation detail. |
+| Simulation will not settle | Read Check Garment. Look for open seams, stretched cloth and trapped folds. You may click Stop when the shape looks right; this keeps it, but does not mean it passed checks. |
+| **Stopped because the body changed** | Finish the body move or pose first, check placement, then start another run. Keep the body still during draping. |
+| **Stopped because the garment changed** | A pattern or garment change ended the run. Finish the edit, inspect the starting shape and restart. |
+| Garment scale is uneven, negative or has a scaled parent | Use equal positive Scale values on the garment parent object. Remove scaled parents or shear. Use Apply Size to Pattern for garment resizing. |
+| No cloth solver is available, or a library cannot load | Check that the installed package matches the platform and includes the solver. See [Building and installing](../../README.md#building-and-installing) and the linked packaging notes. |
+
+## Fit and appearance
+
+| Symptom or message | What to do |
+| --- | --- |
+| Fit is gray | Start Simulate. Disable Stop When Settled beforehand if it ends too quickly for editing. |
+| **Fit: at …, going to …** | The first size is the one reached; the second is your request. Wait while they differ. If the tight message appears, give the cloth more room or edit the pattern. |
+| Fit returns to 100% after stopping | This is expected. The reached size was saved to the pattern. The next run starts from that size. |
+| **The garment is tight at …** | Shrinking reached its stretch limit. Increase Fit for more room, or edit the affected pattern area after stopping. Do not keep shrinking to force trapped cloth through the body. |
+| A frozen piece did not move with Fit | Frozen shapes stay fixed during the run. Their patterns still resize when it stops. Use Active to simulate them. |
+| Fabric looks gray | Switch the viewport to Material Preview. Check the piece's Fabric assignment and the chosen fabric's Color. |
+| A fabric control is disabled | A replacement material may not have the nodes that control needs. Use a generated fabric material if you want the panel to control the look. |
+| Images are missing | Restore the image files or select loaded replacements. Pack images when saving a portable .blend. Export warnings identify appearance fallbacks. |
+| Thread, teeth or buttons vanish during Simulate | Surface details hide during simulation and return when it stops. |
+| Buttons do not hold the front closed | Select each button and its buttonhole and click **Fasten**, then simulate again. Both pieces must be placed and not Off. |
+| A pin does not hold | Check that its piece is Active, not Frozen. A pin cannot pull cloth through the body; move its mark to the outside. |
+| Graphics appear inside the exported garment | The current Sansar texture is opaque and shared by both faces. This is a current limit. |
+
+## Checks, finished mesh and files
+
+| Message or problem | What to do |
+| --- | --- |
+| **Changed since the last check** | Run Check Garment again. Old results do not describe the current garment. |
+| A check says **not checked** | Supply the missing input, such as Body, and check again. It is not a pass. |
+| **Inside body** or **Cloth crossings** finds vertices | Use its selection icon to inspect them. Return to Object Mode, fix the placement or pattern and simulate again. |
+| **Open seams** finds gaps | Let sewing finish. Check pairing, enabled state and zipper closure. Unsewn necklines and hems are intentional openings; this check concerns sewn paths. |
+| **Seam lengths** finds a difference | Decide whether you intended gathering. Otherwise adjust the longer or shorter flat edge before sewing. |
+| **Inside-out seams** finds a problem | Inspect the pairing and which face is outward. Reverse a wrongly paired seam and reset tangled placement. |
+| **Older than the simulated shape** | Click Update Finished Mesh after stopping. |
+| Checks pass but the finished surface shows skin through it | Choose the body used for the drape and Update Finished Mesh. Finishing makes small corrections for smoothing and thickness. If the body moved or the cloth needs a larger change, simulate again first. |
+| Finished mesh reports open seams left unwelded | Fix and close those seams in the simulated garment, then update. Smoothing is not a way to close them. |
+| **…is still open (…mm gap; maximum is 2 mm)** on Sansar export | Watch Sewing and the colored gap lines. Simulate until all seams close, check it, then export again. The panel, check and exporter share the same limit. |
+| **This garment has no 3D shape yet…** | Place and simulate it before export. |
+| Export reports too many particles or triangles | Increase particle spacing and drape again. Reducing Finished Mesh Density does not reduce the simulated export. |
+| Imported pattern has the wrong size | Check DXF Fallback Unit (m) or SVG Pixel Size (m). Measure the result before sewing. DXF files from other programs are untested. |
+| Imported pattern lost sewing or materials | DXF/SVG exchange flat geometry, not the complete garment project. Recreate those details, or open the original .blend. |
+| **The pattern file exceeds 8 MB** | Export fewer pieces or simplify the source pattern. |
+
+A checked GLB has not yet been tested in the Sansar client. Keep the Blender
+source and treat client acceptance and wearing as a separate check.

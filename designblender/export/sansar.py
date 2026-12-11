@@ -12,9 +12,9 @@ import math
 import numpy as np
 
 from . import sansar_glb, sansar_payload
-from ..core import sewing
+from ..core import editing, sewing
+from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 
-MAX_SEAM_GAP = 0.004  # meters (4 mm)
 MAX_COORDINATE = 100.0  # meters
 MAX_MATERIALS = 256
 # Matches SansarClothFit Topology::addInPlace: length(cross(p1 - p0, p2 - p0)) < 1e-10.
@@ -125,6 +125,13 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
     materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric, material_sections)
+    if garment.elastics or any(p.shrink_warp or p.shrink_weft or p.interfacing for p in pieces):
+        warnings.append('Sansar has no elastic, piece shrinkage or interfacing settings. '
+                        'The draped shape and shrunk rest size are kept; the pull and stiffness will differ there.')
+    if any(p.buttons or p.buttonholes for p in garment.pieces):
+        warnings.append('Sansar export leaves out buttons and buttonholes.')
+    if any(pin.enabled for piece in pieces if piece.state != 'off' for pin in piece.pins):
+        warnings.append('Sansar v1 leaves out pins. The draped shape is kept; it will need support when simulated there.')
     if any(s.zipper is not None for s in garment.seams):
         warnings.append('Sansar export leaves out zipper teeth and slider pulls.')
     owners = garment.edge_owners()
@@ -240,7 +247,7 @@ def finish_glb(welded, gltf, binary, fabric=DEFAULT_FABRIC, exporter_version="0.
 
 
 def _weld(pieces, mesh, positions, chains):
-    """Union-find all seam pairs, check 4 mm seam closure, return welded positions."""
+    """Union-find all seam pairs, check seam closure, return welded positions."""
     n = len(mesh.rest)
     parent = list(range(n))
 
@@ -266,19 +273,12 @@ def _weld(pieces, mesh, positions, chains):
     for v in range(n):
         groups.setdefault(find(v), []).append(v)
 
-    worst_gap = 0.0
-    worst_members = None
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        pts = positions[members]
-        diff = pts[:, None, :] - pts[None, :, :]
-        gap = float(np.linalg.norm(diff, axis=2).max())
-        if gap > MAX_SEAM_GAP and gap > worst_gap:
-            worst_gap = gap
-            worst_members = members
-
-    if worst_members is not None:
+    measure = SeamGaps(chains)
+    gaps = measure.measure(positions)
+    if gaps.open.any():
+        worst_gap = gaps.widest
+        worst_pair = measure.pairs[int(gaps.distances.argmax())]
+        worst_members = groups[find(int(worst_pair[0]))]
         involved = sorted({int(mesh.vertex_piece[v]) for v in worst_members})
         names = [pieces[i].name for i in involved]
         gap_mm = worst_gap * 1000.0
@@ -463,6 +463,17 @@ def _layout_pattern(pieces, mesh):
         )
 
     corner_rest_2d = centered_m[mesh.triangles]
+    for i, piece in enumerate(pieces):
+        if piece.shrink_warp or piece.shrink_weft:
+            own = mesh.triangle_piece == i
+            # Keep UVs on the original pattern; only the cloth rest size shrinks.
+            rotation = editing._rotation(piece.grain)
+            center = (mesh.rest[mesh.vertex_piece == i].min(axis=0)
+                      + mesh.rest[mesh.vertex_piece == i].max(axis=0)) / 2
+            local = mesh.rest[mesh.triangles[own]] - center
+            grain = local @ rotation
+            grain *= (1 - piece.shrink_weft / 100, 1 - piece.shrink_warp / 100)
+            corner_rest_2d[own] = grain @ rotation.T + center + offsets[i] - (total_w / 2, total_h / 2)
     corner_rest = np.concatenate([corner_rest_2d, np.zeros((len(mesh.triangles), 3, 1))], axis=2)
 
     # Check rest triangle degeneracy in float32 using the shared payload validator check.

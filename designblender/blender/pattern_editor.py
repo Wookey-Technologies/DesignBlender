@@ -22,7 +22,9 @@ from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
-from ..core import bands, curves, document, editing, fabrics, graphics, picking, sewing, stitches, zippers
+from ..core import (
+    bands, buttons, curves, document, editing, fabrics, graphics, picking, seam_allowance, sewing, stitches, zippers,
+)
 from ..core.document import piece_edges
 from . import fabric_look, graphic_look, state, store, stitch_draw
 
@@ -36,6 +38,7 @@ _SNAP_PIXELS = 10
 
 _FILL_OFF = (0.4, 0.4, 0.4, 0.25)
 _OUTLINE = (0.85, 0.88, 0.92, 1.0)
+_CUTTING = (0.75, 0.45, 0.9, 1.0)
 _PARTNER = (0.6, 0.75, 0.95, 1.0)
 _LINE = (0.55, 0.75, 0.85, 1.0)
 _POINT = (1.0, 1.0, 1.0, 1.0)
@@ -98,6 +101,7 @@ class Drawing:
     lines: list = field(default_factory=list)  # (polyline or (n, 2, 2) segments, width in pixels, color)
     points: list = field(default_factory=list)  # (positions, size in pixels, color)
     labels: list = field(default_factory=list)  # (position, text)
+    allowance_messages: dict = field(default_factory=dict)
 
 
 def seam_color(seam):
@@ -170,10 +174,21 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
             if len(data.positions):
                 chosen = np.isin(data.ids, list(selection | ({hover.id} if hover else set())))
                 drawing.stitches.append((editing.to_table(piece, data.positions), data.thickness, data.color, chosen))
+        if garment.elastics:
+            from ..core import elastic
+            for path in elastic.drawing(garment, piece):
+                drawing.lines.append((stitches._dashes(editing.to_table(piece, path), .004, .003),
+                                      4.0, (.7, .22, .95, 1)))
+        _build_buttons(drawing, piece, selection, hover)
         _build_bands(drawing, garment, piece, cloth, selection, hover)
         if piece.symmetry is not None:
             _build_symmetry(drawing, piece, cloth, selection, hover)
         drawing.layers.append((drawing.fills[fill_start:], drawing.textures[texture_start:], drawing.graphics[graphic_start:]))
+    for bp, position, hp, target, bid in buttons.fastened_pairs(garment):
+        button = buttons.find(garment, bid)[1]
+        if bid in selection or button.hole in selection:
+            drawing.lines.append((np.array([editing.to_table(garment.piece(bp), position),
+                                            editing.to_table(garment.piece(hp), target)]), 1, _SELECTED))
     owners = garment.edge_owners()
     for seam in garment.seams:
         chosen = seam.id in selection
@@ -224,6 +239,27 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
     return drawing
 
 
+def _build_buttons(drawing, piece, selection, hover):
+    for item in buttons.items(piece):
+        chosen = item.id in selection
+        color = _SELECTED if chosen else _HOVER if hover and hover.id == item.id else (*_fabric_fill(item.color)[:3], 1)
+        if isinstance(item, buttons.Button):
+            angle = np.linspace(0, math.tau, 49)
+            path = np.column_stack((np.cos(angle), np.sin(angle)))*item.diameter/2 + item.position
+            drawing.lines.append((editing.to_table(piece, path), 2 if chosen else 1.5, color))
+            for x, y in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                pos = np.array(item.position) + np.array([x, y])*item.diameter*.135
+                drawing.points.append((editing.to_table(piece, pos)[None], 3, color))
+        else:
+            ends = buttons.slit(item)
+            side = np.array([-math.sin(item.rotation), math.cos(item.rotation)])*.0015
+            outline = np.array([ends[0]-side, ends[1]-side, ends[1]+side, ends[0]+side, ends[0]-side])
+            drawing.lines.append((editing.to_table(piece, outline), 2 if chosen else 1.5, color))
+            drawing.lines.append((editing.to_table(piece, ends), 1, color))
+        if chosen:
+            drawing.points.append((editing.to_table(piece, item.position)[None], 5, _SELECTED))
+
+
 def _build_symmetry(drawing, piece, cloth, selection, hover):
     low, high = np.min(list(piece.points.values()), axis=0), np.max(list(piece.points.values()), axis=0)
     ys = np.arange(low[1], high[1], 0.012)
@@ -264,6 +300,12 @@ def _build_piece(drawing, piece, selection, hover, color, partner=False):
     triangles = corners[np.array(tessellate_polygon(loops), dtype=int).reshape(-1)]
     drawing.fills.append((triangles, color))
 
+    if seam_allowance.has_allowance(piece):
+        try:
+            cut = editing.to_table(piece, seam_allowance.cutting_line(piece))
+            drawing.lines.append((stitches._dashes(cut, .006, .004), 1.0, _CUTTING))
+        except editing.EditError as error:
+            drawing.allowance_messages[piece.id] = str(error)
     chosen = piece.id in selection
     hovered = hover is not None and hover.kind == "piece" and hover.id == piece.id
     color = _SELECTED if chosen else _HOVER if hovered else _PARTNER if partner else _OUTLINE
@@ -701,6 +743,62 @@ class DESIGNBLENDER_OT_new_garment(Operator):
         return {"FINISHED"}
 
 
+def _clear_rect(area, region, margin):
+    """Unoccluded pixel rect (left, bottom, right, top) inside `region`."""
+    inset_left = inset_right = inset_bottom = inset_top = 0.0
+    rx0, ry0 = region.x, region.y
+    rx1, ry1 = rx0 + region.width, ry0 + region.height
+    for other in area.regions:
+        if other == region or other.type == "WINDOW" or other.width <= 1 or other.height <= 1:
+            continue
+        ox0, ox1 = max(rx0, other.x), min(rx1, other.x + other.width)
+        oy0, oy1 = max(ry0, other.y), min(ry1, other.y + other.height)
+        if ox1 <= ox0 or oy1 <= oy0:
+            continue
+        if other.type in {"HEADER", "TOOL_HEADER", "FOOTER", "ASSET_SHELF", "ASSET_SHELF_HEADER"} or other.alignment in {"TOP", "BOTTOM"}:
+            if other.y + other.height / 2.0 >= ry0 + region.height / 2.0:
+                inset_top = max(inset_top, float(ry1 - other.y))
+            else:
+                inset_bottom = max(inset_bottom, float(other.y + other.height - ry0))
+        else:
+            if other.x + other.width / 2.0 <= rx0 + region.width / 2.0:
+                inset_left = max(inset_left, float(other.x + other.width - rx0))
+            else:
+                inset_right = max(inset_right, float(rx1 - other.x))
+    left, right = inset_left + margin, region.width - inset_right - margin
+    if right <= left:
+        left, right = inset_left, region.width - inset_right
+    if right <= left:
+        left, right = 0.0, float(region.width)
+    bottom, top = inset_bottom + margin, region.height - inset_top - margin
+    if top <= bottom:
+        bottom, top = inset_bottom, region.height - inset_top
+    if top <= bottom:
+        bottom, top = 0.0, float(region.height)
+    return left, bottom, right, top
+
+
+def _zoom_border_rect(region_width, region_height, box_pixels, clear_rect):
+    """Integer zoom_border bounds placing `box_pixels` centered inside `clear_rect`."""
+    x0, y0, x1, y1 = box_pixels
+    left, bottom, right, top = clear_rect
+    bw, bh = max(x1 - x0, 1e-6), max(y1 - y0, 1e-6)
+    avail_w, avail_h = max(right - left, 1.0), max(top - bottom, 1.0)
+    scale = min(avail_w / bw, avail_h / bh)
+    zw = max(region_width / scale, 8.0)
+    zh = max(region_height / scale, 8.0)
+    bx, by = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    cx_target, cy_target = (left + right) / 2.0, (bottom + top) / 2.0
+    zcx = bx - (cx_target - region_width / 2.0) / scale
+    zcy = by - (cy_target - region_height / 2.0) / scale
+    return (
+        math.floor(zcx - zw / 2.0),
+        math.ceil(zcx + zw / 2.0),
+        math.floor(zcy - zh / 2.0),
+        math.ceil(zcy + zh / 2.0),
+    )
+
+
 class DESIGNBLENDER_OT_frame_pattern(Operator):
     """Fit the selected pieces, or all of them, in the view"""
 
@@ -711,7 +809,10 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
 
     @classmethod
     def poll(cls, context):
-        return is_pattern_editor(context) and context.region.type == "WINDOW" and state.garment(context)
+        return (is_pattern_editor(context)
+                and context.area is not None
+                and any(r.type == "WINDOW" for r in context.area.regions)
+                and bool(state.garment(context)))
 
     def execute(self, context):
         garment = state.garment(context)
@@ -719,14 +820,37 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
         box = picking.garment_bounds(garment, chosen or None)
         if box is None:
             return {"CANCELLED"}
-        region = context.region
-        margin = 40 * context.preferences.system.ui_scale
-        (x0, y0), (x1, y1) = to_region(region, box[0]), to_region(region, box[1])
-        grow_x, grow_y = (margin * (x1 - x0) / region.width, margin * (y1 - y0) / region.height)
-        # Zooming to a rectangle given in the current view's pixels.
-        bpy.ops.view2d.zoom_border(
-            xmin=int(x0 - grow_x), xmax=int(x1 + grow_x), ymin=int(y0 - grow_y), ymax=int(y1 + grow_y),
-            wait_for_input=False, zoom_out=False)
+        boxes = [box]
+        for piece in garment.pieces:
+            if chosen and piece.id not in chosen:
+                continue
+            if seam_allowance.has_allowance(piece):
+                try:
+                    cut = editing.to_table(piece, seam_allowance.cutting_line(piece))
+                    boxes.append((cut.min(axis=0), cut.max(axis=0)))
+                except editing.EditError:
+                    pass
+        box = np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
+        region = (context.region if context.region and context.region.type == "WINDOW"
+                  else next(r for r in context.area.regions if r.type == "WINDOW"))
+        margin = 36.0 * context.preferences.system.ui_scale
+        clear = _clear_rect(context.area, region, margin)
+        # Zooming to a rectangle given in the current view's pixels. A second pass
+        # cleans up integer rounding when starting zoomed far out.
+        for _ in range(2):
+            (x0, y0), (x1, y1) = to_region(region, box[0]), to_region(region, box[1])
+            xmin, xmax, ymin, ymax = _zoom_border_rect(region.width, region.height, (x0, y0, x1, y1), clear)
+            if context.region == region:
+                bpy.ops.view2d.zoom_border(
+                    xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, wait_for_input=False, zoom_out=False)
+            else:
+                with context.temp_override(region=region):
+                    bpy.ops.view2d.zoom_border(
+                        xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, wait_for_input=False, zoom_out=False)
+            (nx0, ny0), (nx1, ny1) = to_region(region, box[0]), to_region(region, box[1])
+            left, bottom, right, top = clear
+            if nx0 >= left - 1 and nx1 <= right + 1 and ny0 >= bottom - 1 and ny1 <= top + 1 and xmax - xmin >= 100:
+                break
         context.area.tag_redraw()
         return {"FINISHED"}
 

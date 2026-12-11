@@ -206,6 +206,7 @@ uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegac
     return id;
 }
 void VbdScene::rebuildMaterial() {
+    cookElastics();
     material.resize(topology.faceA.size());
     masses.assign(positions.size(), 0);
     vertexAreas.assign(positions.size(), 0);
@@ -968,6 +969,7 @@ bool VbdScene::resumeAtTarget() {
 double VbdScene::objective(const Soa3& x,const ContactBatch& batch,const Soa3& previous,double dt) const {
     SpeedScope profile(SpeedKernel::Objective);
     double e=seams.energy(x);
+    if(!elasticSegments.empty())e+=elasticEnergy(x);
     for(uint32_t face=0;face<material.size();++face)if(topology.meshes[topology.faceMesh[face]].active){auto ids=topology.face(face);
         e+=elasticLoading*membraneEnergy(material[face],{x.get(ids[0]),x.get(ids[1]),x.get(ids[2])});}
     for(uint32_t edge=0;edge<bendWeights.size();++edge)if(bendWeights[edge]>0)
@@ -1221,6 +1223,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
 }
 void VbdScene::physicalBlock(uint32_t v,const ContactBatch& batch,const Soa3& previous,double dt,Vec3& f,Mat3& h) const {
     f.z+=masses[v]*gravity;seams.block(v,positions,f,h);
+    if(!elasticSegments.empty())elasticBlock(v,f,h);
     for(uint32_t j=topology.faces.offsets[v];j<topology.faces.offsets[v+1];++j){auto face=topology.faces.ids[j];auto ids=topology.face(face);
         Vec3 force{};Mat3 block;membraneBlock(material[face],{positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2])},ids[0]==v?0:ids[1]==v?1:2,force,block);
         f+=force*elasticLoading;for(unsigned a=0;a<3;++a)for(unsigned b=0;b<3;++b)h.a[a][b]+=block.a[a][b]*elasticLoading;}
@@ -1319,8 +1322,13 @@ bool VbdScene::weldConstructedSeams() {
         source.rest.resize(source.positions.size());
         source.pins.resize(source.positions.size());
         const auto range=topology.meshes[m];
-        for(uint32_t f=range.faceBegin;f<range.faceEnd;++f)for(unsigned k=0;k<3;++k)
-            source.rest[particleMaps[m].originalTriangles[f-range.faceBegin][k]]=panelRest[f][k];
+        if(source.cornerRest.empty()) {
+            for(uint32_t f=range.faceBegin;f<range.faceEnd;++f)for(unsigned k=0;k<3;++k)
+                source.rest[particleMaps[m].originalTriangles[f-range.faceBegin][k]]=panelRest[f][k];
+        } else {
+            source.cornerRest.assign(panelRest.begin()+range.faceBegin,panelRest.begin()+range.faceEnd);
+            if(range.active)for(auto& point:source.rest)point=point*elasticRestScale;
+        }
         for(uint32_t i=0;i<source.pins.size();++i)if(particle(m,i)!=invalidId)source.pins[i]=pinStrength[particle(m,i)];
         if(!source.charts.empty()&&!topology.arbitraryCollider(m))source.charts.assign(faceCharts.begin()+range.faceBegin,faceCharts.begin()+range.faceEnd);
         next.addMesh(source,range.active!=0);
@@ -2077,6 +2085,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 continue;
             }
             for (uint32_t c = 0; c + 1 < topology.colors.offsets.size(); ++c) {
+                if(updateSoftPins)updateSoftPins();
                 SpeedScope colorsProfile(SpeedKernel::StepColors);
                 ContactBatch legacyBatch;
                 if(lean){if(!epochReady)refresh();}else legacyBatch=epoch();
@@ -2107,6 +2116,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     if(blockObserver)components[0]=f;
                     Vec3 prior=f;
                     seams.block(v,positions,f,h);
+                    if(!elasticSegments.empty())elasticBlock(v,f,h);
                     if(blockObserver)components[1]=f-prior;
                     std::vector<RecoveryGuideBudget> coloredBudget;
                     if(guideReady)coloredBudget.resize(1);
@@ -2293,6 +2303,10 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                         if(settleDamp&&length(d)>1e-6) {
                             auto localEnergy=[&](Vec3 xv) {
                                 double e=.5*inertia*dot(xv-guess.get(v),xv-guess.get(v));
+                                if(!elasticNeighbors.empty())for(const auto& spring:elasticNeighbors[v]) {
+                                    const double extension=std::max(0.,length(xv-positions.get(spring.vertex))-spring.relaxed);
+                                    e+=.5*spring.stiffness*extension*extension;
+                                }
                                 for(uint32_t lsJ=topology.faces.offsets[v];lsJ<topology.faces.offsets[v+1];++lsJ) {
                                     const uint32_t lsFace=topology.faces.ids[lsJ];
                                     const auto lsIds=topology.face(lsFace);
@@ -2447,7 +2461,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
         }
         const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&gravity!=0;
-        if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation)){
+        if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation||!elasticSegments.empty())){
             auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
             bool moving=false;
             for(auto v:topology.colors.ids)moving|=length(dx.get(v))>1e-12;
@@ -2679,6 +2693,7 @@ double VbdScene::energy() const {
         double d=std::remainder(angle-restAngles[edge],2*3.14159265358979323846);
         e+=.5*bendWeights[edge]*d*d;
     }
+    if(!elasticSegments.empty())e+=elasticEnergy(positions);
     return e+seams.energy(positions);
 }
 } // namespace SansarClothFit

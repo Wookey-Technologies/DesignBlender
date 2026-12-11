@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Changed for DesignBlender: triangle fabrics and rest-area support; see native/README.md.
 #pragma once
+#include "../elastic.h"
 #include "BodyContactField.h"
 #include "BodyTrajectory.h"
 #include "FabricModel.h"
@@ -213,6 +214,10 @@ class VbdScene {
     bool constructionPending() const { return constructionPending_; }
     std::function<bool()> constructionWeldAllowed; // Adapter keeps active grab IDs stable until release.
     std::function<void()> constructionWeldObserver; // Harness observation before normal body admission.
+    std::function<void()> updateSoftPins; // Refresh coupled soft targets before each parallel color.
+    std::vector<std::pair<uint32_t, uint32_t>> coupledPinGroups;
+    std::vector<double> coupledPinStrength; // Internal springs do not resist shared cloth translation.
+    std::vector<Vec3> uncoupledPinTargets;
     std::function<void(const ContactBatch&,const Soa3&)> constructionWeldBlockedObserver;
     uint32_t constructionSteps = 0;
     double constructionSeconds = 0;
@@ -221,6 +226,12 @@ class VbdScene {
     SeamModel seams;
     Soa3 positions, rest, velocity, pinTargets;
     std::vector<double> masses, pinStrength;
+    std::vector<DesignBlender::ElasticSegment> elasticSegments;
+    std::vector<std::vector<DesignBlender::ElasticNeighbor>> elasticNeighbors;
+    double elasticRestScale = 1;
+    void cookElastics();
+    void elasticBlock(uint32_t, Vec3&, Mat3&) const;
+    double elasticEnergy(const Soa3&) const;
     std::vector<PinFrame> pinFrames;
     std::vector<uint8_t> pinBuyerHard;
     std::vector<BodyAttachment> attachments;

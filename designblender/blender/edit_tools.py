@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty
 from bpy.types import Operator, WorkSpaceTool
 
-from ..core import attachments, curves, drafting, editing, graphics, lines, picking, sewing, stitches
+from ..core import attachments, buttons, curves, drafting, editing, graphics, lines, picking, sewing, stitches
 from ..core.document import piece_edges
 from . import pattern_editor, state, store
 from .pattern_tool import PatternTool
@@ -24,10 +24,17 @@ _LEVEL = EnumProperty(items=(
     ("NOTCH", "Notches", "Edges and notches"),
     ("ATTACHMENT", "Attachments", "Held bands inside the cloth"),
     ("STITCH", "Topstitching", "Thread rows"),
+    ("BUTTON", "Buttons", "Buttons and buttonholes"),
 ))
 
 
 def _pick(garment, pointer, reach, level):
+    if level == "BUTTON":
+        return buttons.pick(garment, pointer, reach)
+    if level == "SHAPE":
+        part = buttons.pick(garment, pointer, reach)
+        if part:
+            return part
     if level == "STITCH":
         return stitches.pick(garment, pointer, reach)
     if level == "ATTACHMENT":
@@ -71,6 +78,8 @@ class Transform:
         self.axis = None  # 0 or 1 when locked to X or Y
         self.label = ""
         self.pieces = [p.id for p in garment.pieces if p.id in state.selection]
+        self.parts = [x.id for p in garment.pieces if p.id not in self.pieces
+                      for x in buttons.items(p) if x.id in state.selection]
         self.points = _selected_points(garment)
         for piece_id in self.pieces:
             self.points -= set(garment.piece(piece_id).points)
@@ -83,8 +92,9 @@ class Transform:
         for piece in garment.pieces:
             places = dict(zip(piece.points, editing.to_table(piece, list(piece.points.values()))))
             own = set(piece.points) if piece.id in self.pieces else self.points & set(piece.points)
-            moving += [places[i] for i in places if i in own]
-            if own:
+            part_positions = [editing.to_table(piece, x.position) for x in buttons.items(piece) if x.id in self.parts]
+            moving += [places[i] for i in places if i in own] + part_positions
+            if own or part_positions:
                 self.touched.append(piece.id)
             link = editing.linked_partner(garment, piece)
             if link and not self.points.isdisjoint(link[1].points):
@@ -127,7 +137,14 @@ class Transform:
             editing.scale_pieces(garment, self.pieces, scale, self.pivot)
         if self.points:
             editing.transform_points(garment, self.ordered, offset, matrix, self.pivot)
+        if self.parts:
+            self.omitted = buttons.transform_selected(garment, self.parts, matrix, self.pivot, offset, angle)
         return garment
+
+    def finish_changes(self, garment, tool):
+        if getattr(self, 'omitted', None):
+            bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
+                message='Parts that would leave the cloth stayed in place: ' + ', '.join(self.omitted))
 
     def _offset(self, context, tool):
         offset = tool.pointer - self.start
@@ -320,7 +337,11 @@ class DESIGNBLENDER_OT_transform(_EditTool, Operator):
             state.selection.add(graphic_id)
             self.action = GraphicDrag(garment, graphic_id, self.pointer, self.mode)
             return None
-        if self.duplicate:
+        if self.duplicate and any(x.id in state.selection for p in garment.pieces for x in buttons.items(p)):
+            copied = buttons.duplicate(garment, state.selection)
+            state.selection.clear()
+            state.selection.update(copied)
+        elif self.duplicate:
             chosen = [p.id for p in garment.pieces if p.id in state.selection]
             if not chosen:
                 self.report({"WARNING"}, "Select the pieces to duplicate")
@@ -397,6 +418,11 @@ class DESIGNBLENDER_OT_edit(_EditTool, Operator):
             found = picking.pick_box(
                 state.garment(context), self.start, self.pointer,
                 ("piece",) if self.level == "PIECE" else ("point", "edge"))
+            if self.level == 'BUTTON':
+                low, high = np.minimum(self.start, self.pointer), np.maximum(self.start, self.pointer)
+                found = [x.id for p in state.garment(context).pieces for x in buttons.items(p)
+                         if np.all(editing.to_table(p, x.position) >= low)
+                         and np.all(editing.to_table(p, x.position) <= high)]
             if not self.extend:
                 state.selection.clear()
             state.selection.update(found)
@@ -583,6 +609,8 @@ class DESIGNBLENDER_OT_delete(Command, Operator):
     bl_label = "Delete"
 
     def change(self, garment):
+        parts = [x.id for p in garment.pieces for x in buttons.items(p) if x.id in state.selection]
+        buttons.delete(garment, parts)
         artwork = [g.id for p in garment.pieces for g in p.graphics if g.id in state.selection]
         for graphic_id in artwork:
             graphics.delete_graphic(garment, graphic_id)
@@ -606,7 +634,7 @@ class DESIGNBLENDER_OT_delete(Command, Operator):
             if any(item in p.points for p in garment.pieces):
                 editing.delete_point(garment, item)
                 points += 1
-        if not (artwork or seams or held or thread or pieces or removed_lines or notches or points):
+        if not (parts or artwork or seams or held or thread or pieces or removed_lines or notches or points):
             raise editing.EditError("Select pieces, points, internal lines, notches, seams, attachments or topstitching to delete")
 
 
@@ -643,7 +671,10 @@ class DESIGNBLENDER_OT_select_all(Operator):
             tool = context.workspace.tools.from_space_node()
             shape = tool is not None and tool.idname == EditShapeTool.bl_idname
             for piece in state.garment(context).pieces:
-                state.selection.update(piece.points if shape else [piece.id])
+                if tool is not None and tool.idname == 'designblender.buttons_tool':
+                    state.selection.update(x.id for x in buttons.items(piece))
+                else:
+                    state.selection.update(piece.points if shape else [piece.id])
         state.redraw(context)
         return {"CANCELLED"}  # selection is not part of undo
 

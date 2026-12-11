@@ -21,7 +21,11 @@ def keep(root, factor):
         relative = np.array(obj.matrix_parent_inverse @ obj.matrix_basis)
         own = local.reshape(-1, 3) @ relative[:3, :3].T + relative[:3, 3]
     center = (own.min(0) + own.max(0)) / 2
+    targets = {pin.id: pin.target for piece in garment.pieces for pin in piece.pins}
     editing.scale_garment(garment, factor, center)
+    for piece in garment.pieces:
+        for pin in piece.pins:
+            pin.target = targets[pin.id]
     mesh = meshing.build(garment, cdt, shape.pieces)
     store.save(root, garment)
     if (shape.pieces == mesh.pieces and np.array_equal(shape.triangles, mesh.triangles)

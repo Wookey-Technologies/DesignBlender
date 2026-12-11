@@ -58,10 +58,15 @@ def mirror_copy(garment, piece_ids, gap=0.05):
         target.layout.rotation = -source.layout.rotation
         target.grain = -source.grain
         parts = [*source.points, *(e.id for e in piece_edges(source)),
-                 *(l.id for l in source.lines), *(n.id for n in source.notches)]
+                 *(l.id for l in source.lines), *(n.id for n in source.notches),
+                 *(x.id for x in source.buttons + source.buttonholes)]
         garment.pairs.append(Pair(garment.new_id("pair"), source.id, target.id,
                                   match={i: ids[i] for i in parts}))
         editing._mirror_geometry(garment, source)
+    for source, target in zip(pieces, copies):
+        for original, button in zip(source.buttons, target.buttons):
+            button.hole = ids.get(original.hole)
+            button.fastened = original.fastened and button.hole is not None
     from . import stitches
     stitches.flip_offsets(garment, {e.id for p in copies for l in p.lines for e in l.edges})
     return copies
@@ -246,6 +251,14 @@ def _pair_pieces(garment, source_id, target_id):
     for line in source.lines:
         other = next(l for l in target.lines if l.id == ids[line.id])
         other.fold = copy.deepcopy(line.fold)
+    for name in ('buttons', 'buttonholes'):
+        ours, theirs = getattr(source, name), list(getattr(target, name))
+        _count(source, target, len(ours), len(theirs), name)
+        for item in ours:
+            expected = rotation @ (np.array(item.position) * (-1, 1)) + translation
+            other = min(theirs, key=lambda x: np.linalg.norm(np.array(x.position) - expected))
+            ids[item.id] = other.id
+            theirs.remove(other)
     target.grain = -source.grain
     if pair is None:
         # Nothing moves in 3D here, so placement isn't mirrored until asked for.

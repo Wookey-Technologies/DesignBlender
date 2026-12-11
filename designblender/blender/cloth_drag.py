@@ -37,19 +37,46 @@ def visible_hit(obj, matrix, viewport, depsgraph):
                for instance in depsgraph.object_instances)
 
 
-def patch(mesh, locked, triangle, positions, point):
-    """Points within 2 cm in this piece's pattern, and their starting offsets."""
+def flat_point(mesh, triangle, positions, point):
     corners = mesh.triangles[triangle]
     pattern = geometry.barycentric_transform(
         Vector(point), *(Vector(p) for p in positions[corners]),
         *(Vector((p[0], p[1], 0)) for p in mesh.rest[corners]))
-    distance = np.linalg.norm(mesh.rest - np.array(pattern)[:2], axis=1)
+    return np.array(pattern)[:2]
+
+
+def patch(mesh, locked, triangle, positions, point):
+    """Points within 2 cm in this piece's pattern, and their starting offsets."""
+    corners = mesh.triangles[triangle]
+    pattern = flat_point(mesh, triangle, positions, point)
+    distance = np.linalg.norm(mesh.rest - pattern, axis=1)
     own = (mesh.vertex_piece == mesh.vertex_piece[corners[0]]) & ~locked
     vertices = np.flatnonzero(own & (distance <= 0.02))
     if not len(vertices) and own[corners].any():  # coarse cloth can have no point inside
         available = corners[own[corners]]
         vertices = available[[np.argmin(distance[available])]]
     return vertices, positions[vertices] - np.array(point)
+
+
+def hit(context, event, obj):
+    view = view_at(context, event.mouse_x, event.mouse_y)
+    if view is None or not obj.visible_get() or not obj.visible_in_viewport_get(view[0].spaces.active):
+        return None
+    area, region, space = view
+    origin, direction = ray(region, space, event.mouse_x, event.mouse_y)
+    depsgraph = context.evaluated_depsgraph_get()
+    while True:
+        hit, point, _, face, found, matrix = context.scene.ray_cast(depsgraph, origin, direction)
+        if not hit or visible_hit(found, matrix, area.spaces.active, depsgraph):
+            break
+        # Scene rays also hit objects excluded from this view.
+        following = point + direction * 1e-5
+        if following == origin:
+            return None
+        origin = following
+    if not hit or found != obj or face < 0:
+        return None
+    return view, point, face
 
 
 class Drag:
@@ -59,28 +86,20 @@ class Drag:
         self.held = False
 
     def press(self, context, event, obj):
-        view = view_at(context, event.mouse_x, event.mouse_y)
-        if view is None or not obj.visible_get() or not obj.visible_in_viewport_get(view[0].spaces.active):
+        found = hit(context, event, obj)
+        if found is None:
             return False
-        area, region, space = view
-        origin, direction = ray(region, space, event.mouse_x, event.mouse_y)
-        depsgraph = context.evaluated_depsgraph_get()
-        while True:
-            hit, point, _, face, found, matrix = context.scene.ray_cast(depsgraph, origin, direction)
-            if not hit or visible_hit(found, matrix, area.spaces.active, depsgraph):
-                break
-            # Scene rays also hit objects excluded from this view.
-            following = point + direction * 1e-5
-            if following == origin:
-                return False
-            origin = following
-        if not hit or found != obj or face < 0 or face >= len(self.mesh.triangles):
+        (area, region, space), point, face = found
+        if face >= len(self.mesh.triangles):
             return False
         vertices, offsets = patch(self.mesh, self.locked, face, self.positions, point)
         if not len(vertices):
             return False
         self.area, self.region, self.view = area, region, space
         self.point = point
+        self.target = np.array(point)
+        self.pattern = flat_point(self.mesh, face, self.positions, point)
+        self.piece = self.mesh.pieces[self.mesh.vertex_piece[self.mesh.triangles[face, 0]]]
         self.normal = space.view_rotation @ Vector((0, 0, 1))
         self.vertices, self.offsets = vertices, offsets
         self.held = True
@@ -97,6 +116,7 @@ class Drag:
         origin, direction = ray(self.region, self.view, event.mouse_x, event.mouse_y)
         point = geometry.intersect_line_plane(origin, origin + direction, self.point, self.normal)
         if point is not None:
+            self.target = np.array(point)
             self.runner.grab(self.vertices, self.offsets + np.array(point))
 
     def release(self):

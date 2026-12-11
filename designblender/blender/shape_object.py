@@ -92,6 +92,7 @@ def apply_size(root):
         return
     if obj is not None:
         old_mesh = meshing.build(garment, cdt, piece_ids(root))
+    targets = {pin.id: pin.target for piece in garment.pieces for pin in piece.pins if pin.target is not None}
     editing.scale_garment(garment, factor)
     if obj is not None:
         mesh = meshing.build(garment, cdt, piece_ids(root))
@@ -114,6 +115,11 @@ def apply_size(root):
     root.scale = (1, 1, 1)
     bpy.context.view_layer.update()
     compensation = root.matrix_world.inverted() @ old_world
+    frame = np.array(compensation)
+    for piece in garment.pieces:
+        for pin in piece.pins:
+            if pin.id in targets:
+                pin.target = tuple(float(v) for v in frame[:3, :3] @ targets[pin.id] + frame[:3, 3])
     for child, inverse in zip(children, inverses):
         child.matrix_parent_inverse = compensation @ inverse
     result = finished_mesh.find(root)
@@ -236,10 +242,8 @@ def show(root, mesh, positions):
     fabric_look.make_local(root)
     garment = store.load(root)
     fabric_look.refresh(root, garment)
-    from . import stitch_mesh, zipper_mesh
-    if garment.stitches:
-        stitch_mesh.refresh(root, garment)
-    zipper_mesh.refresh(root, garment)
+    from . import surface_parts
+    surface_parts.refresh(root, garment)
     return obj
 
 
@@ -266,9 +270,8 @@ def move(obj, positions):
     local = positions @ world[:3, :3].T + world[:3, 3]
     obj.data.vertices.foreach_set("co", local.ravel().astype(np.float32))
     obj.data.update()
-    from . import stitch_mesh, zipper_mesh
-    stitch_mesh.moved(obj.parent)
-    zipper_mesh.moved(obj.parent)
+    from . import surface_parts
+    surface_parts.moved(obj.parent)
 
 
 def piece_ids(root):
@@ -284,9 +287,8 @@ def clear(root):
     obj = find(root)
     if obj is None:
         return
-    from . import stitch_mesh
-    if root.get(stitch_mesh._HAS):
-        stitch_mesh._remove(root)
+    from . import surface_parts
+    surface_parts.clear(root)
     data = obj.data
     bpy.data.objects.remove(obj, do_unlink=True)
     if data.users == 0:

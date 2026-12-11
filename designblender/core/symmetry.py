@@ -152,6 +152,8 @@ def rematch(piece, garment, tolerance=1e-7):
         best[notch.id], best[other.id] = other.id, notch.id
         done.update((notch.id, other.id))
     piece.notches = [n for n in notches if n.id in best]
+    from . import buttons
+    buttons.symmetrize(garment, piece, best)
     piece.symmetry = best
     exact(piece)
 
@@ -173,6 +175,8 @@ def exact(piece):
         if edge.id in done:
             continue
         other = edges[ids[edge.id]]
+        if edge.seam_allowance != other.seam_allowance:
+            raise EditError(f"The halves have different seam allowances on {edge.id} and {other.id}")
         forward = edge.id == other.id and ids[edge.start] == edge.start
         if edge.start_handle is not None or other.start_handle is not None:
             a = edge_curve(piece, edge)
@@ -268,6 +272,8 @@ def _make_symmetric(garment, piece_id):
     for line in piece.lines:
         if line.id in reversals:
             mirroring._reverse_path(garment, piece, line.edges)
+    from . import buttons
+    buttons.symmetrize(garment, piece, ids)
     piece.symmetry = ids
     exact(piece)
 
@@ -320,7 +326,8 @@ def _unfold(garment, piece_id, edge_id):
         for e in reversed(edges):
             new = Edge(garment.new_id("edge"), ids[e.end], ids[e.start],
                        None if e.end_handle is None else _vec(np.array(e.end_handle) * _FLIP),
-                       None if e.start_handle is None else _vec(np.array(e.start_handle) * _FLIP))
+                       None if e.start_handle is None else _vec(np.array(e.start_handle) * _FLIP),
+                       e.seam_allowance)
             ids[e.id] = new.id
             result.append(new)
         return result
@@ -357,12 +364,14 @@ def _unfold(garment, piece_id, edge_id):
         other = Notch(garment.new_id("notch"), ids[notch.edge], 1 - notch.position)
         ids[notch.id] = other.id
         piece.notches.append(other)
-    for attachment in garment.attachments:
+    for attachment in [*garment.attachments, *garment.elastics]:
         attachment.spans += [Span(ids[s.edge], 1 - s.end, 1 - s.start)
                              for s in reversed(attachment.spans) if s.edge in ids]
     for stitch in garment.stitches:
         stitch.spans += [Span(ids[s.edge], 1 - s.end, 1 - s.start)
                          for s in reversed(stitch.spans) if s.edge in ids]
+    from . import buttons
+    buttons.symmetrize(garment, piece, ids)
     piece.symmetry = {**ids, **{b: a for a, b in ids.items()}}
     exact(piece)
     return piece.id

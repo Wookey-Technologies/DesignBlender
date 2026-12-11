@@ -121,27 +121,36 @@ def _forget_missing_matches(garment, pair):
     piece = garment.piece(pair.a)
     parts = set(piece.points) | {e.id for e in piece_edges(piece)}
     parts |= {line.id for line in piece.lines} | {n.id for n in piece.notches}
+    parts |= {item.id for item in piece.buttons + piece.buttonholes}
     pair.match = {a: b for a, b in pair.match.items() if a in parts}
 
 
 def _mirror_geometry(garment, piece, point_ids=None, edge_ids=None, handle=None):
     """Repeat point and handle edits on a partner or on images in this piece."""
+    from . import buttons
     if piece.symmetry is not None:
         _mirror_within(piece, point_ids, edge_ids, handle)
+        buttons.reconcile(garment)
         return
     link = linked_partner(garment, piece)
     if link is None:
+        buttons.reconcile(garment)
         return
     pair, partner = link
     ids = _partner_ids(pair, piece)
     for point_id, (x, y) in piece.points.items():
         partner.points[ids[point_id]] = (-x, y)
+    partner.seam_allowance = piece.seam_allowance
     partner_edges = {e.id: e for e in piece_edges(partner)}
     for edge in piece_edges(piece):
         other = partner_edges[ids[edge.id]]
+        other.seam_allowance = edge.seam_allowance
         for name in ("start_handle", "end_handle"):
             handle = getattr(edge, name)
             setattr(other, name, None if handle is None else (-handle[0], handle[1]))
+
+    buttons.mirror(garment, piece)
+    buttons.reconcile(garment)
 
 
 def _mirror_within(piece, point_ids=None, edge_ids=None, handle=None):
@@ -165,6 +174,7 @@ def _mirror_within(piece, point_ids=None, edge_ids=None, handle=None):
         if eid in done:
             continue
         edge, other = edges[eid], edges[ids[eid]]
+        other.seam_allowance = edge.seam_allowance
         if edge.id == other.id:
             if edge.start_handle is not None:
                 if ids[edge.start] == edge.start:
@@ -190,6 +200,8 @@ def copy_pieces(garment, piece_ids):
     Only those pieces and their shape-linked partners are copied. Everything
     else is shared with the original, so do not add or remove anything.
     """
+    if any(p.buttons or p.buttonholes or p.pins for p in garment.pieces):
+        return copy.deepcopy(garment)
     touched = set(piece_ids)
     for piece_id in piece_ids:
         link = linked_partner(garment, garment.piece(piece_id))
@@ -217,7 +229,7 @@ def _rewrite_spans(garment, rewrite):
     a whole side and marks that lose all spans are removed.
     """
     for collection, sides in ((garment.seams, ("a", "b")), (garment.attachments, ("spans",)),
-                              (garment.stitches, ("spans",))):
+                              (garment.stitches, ("spans",)), (garment.elastics, ("spans",))):
         kept = []
         for item in collection:
             for side in sides:
@@ -315,6 +327,8 @@ def delete_pieces(garment, piece_ids):
         _drop_edges(garment, piece, {e.id for e in piece_edges(piece)})
     garment.pairs[:] = [p for p in garment.pairs if not {p.a, p.b} & piece_ids]
     garment.pieces[:] = [p for p in garment.pieces if p.id not in piece_ids]
+    from . import buttons
+    buttons.reconcile(garment)
 
 
 def _copy_pieces(garment, piece_ids):
@@ -338,10 +352,15 @@ def _copy_pieces(garment, piece_ids):
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
         for graphic in piece.graphics:
             graphic.id = renew(graphic.id)
+        for item in piece.buttons + piece.buttonholes:
+            item.id = renew(item.id)
+        piece.pins = []
         piece.placement = None
         if piece.symmetry is not None:
             piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
         copies.append(piece)
+    from . import buttons
+    buttons.remap_copies(copies, new)
     garment.pieces.extend(copies)
 
     for seam in list(garment.seams):
@@ -351,13 +370,14 @@ def _copy_pieces(garment, piece_ids):
             for span in seam.a + seam.b:
                 span.edge = new[span.edge]
             garment.seams.append(seam)
-    for attachment in list(garment.attachments):
-        if all(span.edge in new for span in attachment.spans):
-            attachment = copy.deepcopy(attachment)
-            attachment.id = garment.new_id("attachment")
-            for span in attachment.spans:
-                span.edge = new[span.edge]
-            garment.attachments.append(attachment)
+    for collection, kind in ((garment.attachments, 'attachment'), (garment.elastics, 'elastic')):
+        for item in list(collection):
+            spans = [s for s in item.spans if s.edge in new]
+            if spans and (kind == 'elastic' or len(spans) == len(item.spans)):
+                other = copy.deepcopy(item)
+                other.id = garment.new_id(kind)
+                other.spans = [Span(new[s.edge], s.start, s.end) for s in spans]
+                collection.append(other)
     for stitch in list(garment.stitches):
         if all(span.edge in new for span in stitch.spans):
             other = copy.deepcopy(stitch)
@@ -390,6 +410,7 @@ def duplicate_pieces(garment, piece_ids, offset):
 def scale_garment(garment, factor, center=(0, 0, 0)):
     """Resize the pattern, spacing and free placements. Body and fabric stay put."""
     from .document import DocumentError, validate
+    from . import buttons
     try:
         if np.ndim(factor) != 0 or isinstance(factor, (bool, str)):
             raise ValueError
@@ -409,6 +430,11 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
             if edge.start_handle is not None:
                 edge.start_handle = _vec(np.multiply(edge.start_handle, factor))
                 edge.end_handle = _vec(np.multiply(edge.end_handle, factor))
+        for item in buttons.anchors(piece):
+            item.position = _vec(np.multiply(item.position, factor))
+        for pin in piece.pins:
+            if pin.target is not None:
+                pin.target = tuple(float(v) for v in center + (np.array(pin.target) - center) * factor)
         piece.layout.position = _vec(np.multiply(piece.layout.position, factor))
         if piece.particle_distance is not None:
             piece.particle_distance *= factor
@@ -431,12 +457,23 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
     for pair in work.pairs:
         if pair.shape:
             _mirror_geometry(work, work.piece(pair.a))
+    buttons.reconcile(work)
     try:
         validate(work)
     except DocumentError as error:
         raise EditError(str(error)) from error
     garment.particle_distance = work.particle_distance
+    # One within rounding of an edge can be lost, like in any other edit.
+    places = {item.id: item.position for piece in work.pieces for item in buttons.anchors(piece)}
+    lost = [item.id for piece in garment.pieces for item in buttons.items(piece) if item.id not in places]
+    if lost:
+        buttons.delete(garment, lost)
     for piece, scaled in zip(garment.pieces, work.pieces):
+        piece.pins[:] = [pin for pin in piece.pins if pin.id in places]
+        for item in buttons.anchors(piece):
+            item.position = places[item.id]
+        for pin, other in zip(piece.pins, scaled.pins):
+            pin.target = other.target
         piece.points = scaled.points
         piece.layout.position = scaled.layout.position
         piece.particle_distance = scaled.particle_distance
@@ -547,6 +584,76 @@ def transform_points(garment, point_ids, offset=(0.0, 0.0), matrix=((1.0, 0.0), 
             done.add(link[1].id)
 
 
+def set_point_position(garment, point_id, position):
+    """Move one point to a local position (meters from the piece's local origin)."""
+    pos = np.asarray(position, dtype=float)
+    if pos.shape != (2,) or not np.isfinite(pos).all():
+        raise EditError("Point position must be two finite numbers")
+    piece = _find_point(garment, point_id)
+    link = linked_partner(garment, piece)
+    touched = [piece.id, link[1].id] if link else [piece.id]
+    table_offset = to_table(piece, pos) - to_table(piece, piece.points[point_id])
+
+    def apply(doc):
+        transform_points(doc, [point_id], offset=table_offset)
+        check_edges(doc, touched)
+
+    apply(copy_pieces(garment, [piece.id]))
+    apply(garment)
+
+
+def set_edge_length(garment, edge_id, length):
+    """Set one edge's length in meters, keeping its start point and direction.
+
+    Moves the end point and, for a curved edge, scales its handles along. On a
+    symmetric piece, a self-symmetric edge scales around the symmetry axis and
+    an edge ending on the axis moves its free start point instead.
+    """
+    if not isinstance(length, (int, float, np.floating, np.integer)) or isinstance(length, bool):
+        raise EditError("Edge length must be a number")
+    length = float(length)
+    if not math.isfinite(length) or length < MIN_LENGTH:
+        raise EditError("Two corners would be at the same place")
+    piece, path, i = _find_edge(garment, edge_id)
+    edge = path[i]
+    current = curves.length(edge_curve(piece, edge))
+    if current < MIN_LENGTH:
+        raise EditError("Two corners would be at the same place")
+    ratio = length / current
+    start = np.array(piece.points[edge.start], dtype=float)
+    end = np.array(piece.points[edge.end], dtype=float)
+    if (piece.symmetry is not None and piece.symmetry[edge_id] == edge_id
+            and piece.symmetry[edge.start] == edge.end):
+        move_id = edge.end
+        target = np.array([end[0] * ratio, end[1]], dtype=float)
+    elif (piece.symmetry is not None and piece.symmetry[edge.end] == edge.end
+            and piece.symmetry[edge.start] != edge.start):
+        move_id = edge.start
+        target = end + (start - end) * ratio
+    else:
+        move_id = edge.end
+        target = start + (end - start) * ratio
+    link = linked_partner(garment, piece)
+    touched = [piece.id, link[1].id] if link else [piece.id]
+
+    def apply(doc):
+        p = doc.piece(piece.id)
+        e = next(x for x in piece_edges(p) if x.id == edge_id)
+        table_offset = to_table(p, target) - to_table(p, p.points[move_id])
+        if e.start_handle is None:
+            transform_points(doc, [move_id], offset=table_offset)
+        else:
+            local_offset = table_offset @ _rotation(p.layout.rotation)
+            _transform_locally(doc, p, [move_id], np.eye(2), np.zeros(2), local_offset)
+            e.start_handle = _vec(np.multiply(e.start_handle, ratio))
+            e.end_handle = _vec(np.multiply(e.end_handle, ratio))
+            _mirror_geometry(doc, p, [move_id], [edge_id])
+        check_edges(doc, touched)
+
+    apply(copy_pieces(garment, [piece.id]))
+    apply(garment)
+
+
 def set_curved(garment, edge_id, curved):
     """Switch an edge between straight and curved. A new curve starts straight."""
     piece, path, i = _find_edge(garment, edge_id)
@@ -654,7 +761,7 @@ def _split_edge(garment, piece, path, i, fraction):
     first, second = curves.split(curve, float(curves.fraction_to_t(curve, fraction)))
     point_id = garment.new_id("point")
     piece.points[point_id] = _vec(second[0])
-    added = Edge(garment.new_id("edge"), point_id, edge.end)
+    added = Edge(garment.new_id("edge"), point_id, edge.end, seam_allowance=edge.seam_allowance)
     edge.end = point_id
     _set_handles(edge, first)
     _set_handles(added, second)
@@ -715,6 +822,12 @@ def delete_point(garment, point_id):
     elif len(path) == 1:
         raise EditError("This is the line's last edge. Delete the line instead")
 
+    before = next((e for e in path if e.end == point_id), None)
+    after = next((e for e in path if e.start == point_id), None)
+    if before and after:
+        from .seam_allowance import amount
+        if amount(piece, before) != amount(piece, after):
+            raise EditError("Cannot merge edges with different seam allowances; set them alike first")
     link = linked_partner(garment, piece)
     _delete_point(garment, piece, point_id)
     if link:
@@ -722,6 +835,8 @@ def delete_point(garment, point_id):
         _delete_point(garment, partner, _partner_ids(pair, piece)[point_id])
         _forget_missing_matches(garment, pair)
         _mirror_geometry(garment, piece)
+    from . import buttons
+    buttons.reconcile(garment)
 
 
 def _delete_point(garment, piece, point_id):

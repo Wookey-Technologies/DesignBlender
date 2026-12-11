@@ -221,6 +221,47 @@ class CheckToolsTest(unittest.TestCase):
         self.assertIsNone(check_tools._measurement)
         self.assertEqual(set(bpy.data.objects.keys()), objects_before)
 
+    def test_checks_panel_splits_parenthetical_details(self):
+        root, _, _ = _make_draped_tube()
+        self.assertEqual(bpy.ops.designblender.check_garment(), {"FINISHED"})
+
+        class _FakeLayout:
+            def __init__(self):
+                self.labels = []
+                self.enabled = True
+
+            def label(self, text="", icon="NONE", **_kwargs):
+                self.labels.append((text, icon))
+
+            def prop(self, *_args, **_kwargs):
+                pass
+
+            def operator(self, *_args, **_kwargs):
+                return type("_Op", (), {})()
+
+            def separator(self):
+                pass
+
+            def box(self):
+                return self
+
+            def column(self, **_kwargs):
+                return self
+
+            def row(self, **_kwargs):
+                return self
+
+        fake = _FakeLayout()
+        check_tools.DESIGNBLENDER_PT_checks.draw(type("_P", (), {"layout": fake})(), bpy.context)
+        self.assertIn(("Inside body: not checked", "QUESTION"), fake.labels)
+        self.assertIn(("no body chosen", "BLANK1"), fake.labels)
+
+    def test_other_length_and_angle_field_precisions(self):
+        from designblender.blender import line_tools, shape_tools
+        self.assertGreaterEqual(shape_tools.ShapeSettings.bl_rna.properties["pleat_depth"].precision, 4)
+        self.assertGreaterEqual(shape_tools.ShapeSettings.bl_rna.properties["pleat_spacing"].precision, 4)
+        self.assertGreaterEqual(line_tools.LineSettings.bl_rna.properties["fold_angle"].precision, 4)
+
 
 if __name__ == "__main__":
     unittest.main()

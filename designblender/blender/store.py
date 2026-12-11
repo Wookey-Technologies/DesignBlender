@@ -6,6 +6,8 @@ root object. Blender then handles saving, undo and redo like any other object
 data. Always call `load` again after an undo; do not keep documents around.
 """
 
+import re
+
 import bpy
 
 from ..core import document
@@ -19,9 +21,8 @@ def create(context, garment):
     root = bpy.data.objects.new(garment.name, None)
     root[PROPERTY] = text
     context.collection.objects.link(root)
-    if garment.stitches:
-        from . import stitch_mesh
-        stitch_mesh.refresh(root, garment)
+    from . import surface_parts
+    surface_parts.refresh(root, garment)
     return root
 
 
@@ -40,15 +41,28 @@ def save(root, garment, undo_message=None):
     `undo_message` adds a named undo step. Leave it out in operators that use
     the UNDO option, because Blender adds their step when they finish.
     """
-    from . import fabric_look, stitch_mesh, zipper_mesh
+    from . import fabric_look, surface_parts
 
     text = document.dumps(garment)
+    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin)-\d', root[PROPERTY]):
+        from ..core import buttons
+        before = document.loads(root[PROPERTY])
+        for label, collection in (('buttons and buttonholes', buttons.items), ('pins', lambda p: p.pins)):
+            current_ids = {item.id for p in garment.pieces for item in collection(p)}
+            removed = [item.id for p in before.pieces for item in collection(p) if item.id not in current_ids]
+            if removed:
+                bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
+                    message=f'Removed {label}: ' + ', '.join(removed))
+        current = {b.id: b for p in garment.pieces for b in p.buttons}
+        released = [b.id for p in before.pieces for b in p.buttons if b.fastened
+                    and b.id in current and not current[b.id].fastened]
+        if released:
+            bpy.ops.designblender._fabric_report('EXEC_DEFAULT', message='Unfastened buttons: ' + ', '.join(released))
     if root[PROPERTY] != text:
         fabric_look.make_local(root)
         root[PROPERTY] = text
     fabric_look.refresh(root, garment)
-    stitch_mesh.refresh(root, garment)
-    zipper_mesh.refresh(root, garment)
+    surface_parts.refresh(root, garment)
     if undo_message is not None:
         bpy.ops.ed.undo_push(message=undo_message)
 

@@ -28,15 +28,19 @@ class Runner:
         self.state = "starting"
         self.error = ""
         self.steps = 0
+        self.revision = self.shown_revision = self.shown_steps = 0
+        self.shown_busy = False
         self.fit_target = self.rest_scale = self.shown_scale = 1.0
         self.tight = False
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._gravity = None  # a change the thread has not applied yet
         self._grab = None
+        self._pins = None
         self._held = False
         self._latest = None
         self._latest_scale = 1.0
+        self._latest_progress = (0, 0, False)
         self._fit = None
         self._thread = threading.Thread(
             target=self._run, args=(backend, data, bodies, gravity, floor), daemon=True)
@@ -48,6 +52,7 @@ class Runner:
             latest, self._latest = self._latest, None
             if latest is not None:
                 self.shown_scale = self._latest_scale
+                self.shown_steps, self.shown_revision, self.shown_busy = self._latest_progress
         return latest
 
     def set_fit(self, scale):
@@ -57,6 +62,7 @@ class Runner:
             if self._stopping.is_set() or self.state in {"failed", "stopped"}:
                 return
             if scale != self.fit_target:
+                self.revision += 1
                 self._fit = self.fit_target = scale
                 self.tight = False
                 if self.state == "settled":
@@ -64,6 +70,7 @@ class Runner:
 
     def set_gravity(self, gravity):
         with self._lock:
+            self.revision += 1
             self._gravity = gravity
             if self.state == "settled":
                 self.state = "running"
@@ -74,6 +81,7 @@ class Runner:
             if self._stopping.is_set() or self.state in {"failed", "stopped"}:
                 return
             self._grab = (np.array(vertices, copy=True), np.array(targets, copy=True))
+            self.revision += 1
             self._held = True
             if self.state == "settled":
                 self.state = "running"
@@ -81,9 +89,18 @@ class Runner:
     def release(self):
         """Let go, including a grab the thread has not applied yet."""
         with self._lock:
+            self.revision += 1
             if self.state not in {"failed", "stopped"}:
                 self._grab = (None, None)
             self._held = False
+
+    def set_pins(self, pins):
+        """Replace persistent holds at the next step, including an empty list."""
+        with self._lock:
+            self.revision += 1
+            self._pins = list(pins)
+            if self.state == "settled":
+                self.state = "running"
 
     def stop(self, wait=True):
         """Stop after the current step. Starting can take seconds to stop."""
@@ -106,9 +123,11 @@ class Runner:
             target = scale = 1.0
             while not self._stopping.is_set():
                 with self._lock:
+                    revision, held = self.revision, self._held
                     gravity, self._gravity = self._gravity, None
                     grab, self._grab = self._grab, None
                     fit, self._fit = self._fit, None
+                    pins, self._pins = self._pins, None
                     if grab is not None:
                         vertices, targets = grab
                         if vertices is None:
@@ -116,6 +135,9 @@ class Runner:
                         else:
                             simulation.grab(vertices, targets)
                         before = None
+                if pins is not None:
+                    simulation.set_pins(pins)
+                    before = None
                 if gravity is not None:
                     simulation.set_gravity(gravity)
                     before = None
@@ -137,6 +159,7 @@ class Runner:
                 with self._lock:
                     self._latest = positions
                     self._latest_scale = self.rest_scale = scale
+                    self._latest_progress = (self.steps, revision, held or fitting)
                 since += 1
                 if before is None:
                     before, since = positions, 0
@@ -147,6 +170,7 @@ class Runner:
                     with self._lock:
                         resting = (resting and self._gravity is None
                                    and self._grab is None and not self._held
+                                   and self._pins is None
                                    and self._fit is None and not fitting)
                         self.state = "settled" if resting else "running"
                     before, since = positions, 0

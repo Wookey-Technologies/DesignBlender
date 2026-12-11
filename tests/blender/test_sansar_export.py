@@ -432,3 +432,24 @@ class SansarExportBlenderTest(unittest.TestCase):
         finally:
             if bpy.context.mode != "OBJECT":
                 bpy.ops.object.mode_set(mode="OBJECT")
+
+    def test_sansar_panel_uses_property_split(self):
+        class _Layout:
+            def __init__(self):
+                self.use_property_split = False
+                self.use_property_decorate = True
+                self.props = []
+
+            def prop(self, _data, name, **_kwargs):
+                self.props.append((name, self.use_property_split))
+
+            def operator(self, *_args, **_kwargs):
+                pass
+
+        layout = _Layout()
+        sansar_export.DESIGNBLENDER_PT_sansar_export.draw(type("_P", (), {"layout": layout})(), bpy.context)
+        self.assertTrue(layout.use_property_split)
+        self.assertFalse(layout.use_property_decorate)
+        self.assertIn(("garment", False), layout.props)
+        self.assertIn(("facing", True), layout.props)
+        self.assertIn(("fabric", True), layout.props)

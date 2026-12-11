@@ -263,13 +263,13 @@ class ShapeSettings(PropertyGroup):
     sew_cut: BoolProperty(name="Sew the cut", default=True)
     keep_join_line: BoolProperty(name="Keep join line", description="Keep the old edge as an internal line with its fold")
     move_outline: BoolProperty(name="Move outline", description="Move the outline instead of adding an internal line")
-    pleat_depth: FloatProperty(name="Depth", subtype="DISTANCE", unit="LENGTH", default=.02, min=.0001)
+    pleat_depth: FloatProperty(name="Depth", subtype="DISTANCE", unit="LENGTH", default=.02, min=.0001, step=0.5, precision=5)
     pleat_kind: EnumProperty(name="Kind", items=(("knife", "Knife", "One facing fold"),
                                               ("box", "Box", "Two folds facing away from each other")))
     pleat_flip: BoolProperty(name="Flip", description="Face left instead of right; invert a box pleat")
     pleat_count: IntProperty(name="Count", default=1, min=1, max=100)
     pleat_spacing: FloatProperty(name="Spacing", description="Finished distance; at least depth + 3 mm for knives, twice depth + 3 mm for boxes",
-                                subtype="DISTANCE", unit="LENGTH", default=0, min=0)
+                                subtype="DISTANCE", unit="LENGTH", default=0, min=0, step=0.5, precision=5)
     pleat_sew: BoolProperty(name="Sew pleat ends", default=True)
     pleat_close: EnumProperty(name="Close", items=(("start", "Start", "Close where the line starts"),
                                                 ("end", "End", "Close where the line ends"),

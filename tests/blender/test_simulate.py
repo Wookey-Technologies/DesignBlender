@@ -30,6 +30,7 @@ class FakeSimulation:
         self.gravity, self.count, self.fail_at, self.closed = [], 0, fail_at, False
         self.grabs, self.releases, self.threads = [], 0, []
         self.fits = []
+        self.pins = []
 
     def start(self, *arguments):
         return self
@@ -62,6 +63,10 @@ class FakeSimulation:
         self.threads.append(threading.get_ident())
         return scale
 
+    def set_pins(self, pins):
+        self.pins.append(pins)
+        self.threads.append(threading.get_ident())
+
     def close(self):
         self.closed = True
 
@@ -75,6 +80,50 @@ def wait(condition):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_displayed_progress_belongs_to_the_positions_and_handles_changes(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        try:
+            wait(lambda: runner.steps > 5)
+            positions = runner.take_positions()
+            self.assertEqual(positions[0, 0], .01 * min(runner.shown_steps, 20))
+            revision = runner.revision
+            runner.set_gravity(0)
+            runner.set_fit(.99)
+            runner.set_pins([])
+            runner.grab([0], [[0, 0, 1]])
+            self.assertEqual(runner.revision, revision + 4)
+            def shown():
+                runner.take_positions()
+                return runner.shown_revision == runner.revision
+            wait(shown)
+            self.assertTrue(runner.shown_busy)
+            runner.release()
+            wait(lambda: shown() and not runner.shown_busy)
+            self.assertEqual(runner.shown_scale, .99)
+        finally:
+            runner.stop()
+
+    def test_live_pins_replace_pending_requests_and_wake_settled_cloth(self):
+        fake, ready = FakeSimulation(), threading.Event()
+        fake.start = lambda *args: (ready.wait(5), fake)[1]
+        runner = Runner(fake, DATA)
+        try:
+            runner.set_pins(['old'])
+            runner.set_pins(['new'])
+            ready.set()
+            wait(lambda: fake.pins)
+            self.assertEqual(fake.pins, [['new']])
+            wait(lambda: runner.state == 'settled')
+            runner.set_pins([])
+            self.assertEqual(runner.state, 'running')
+            wait(lambda: len(fake.pins) == 2)
+            self.assertEqual(fake.pins[-1], [])
+            self.assertEqual(set(fake.threads), {runner._thread.ident})
+        finally:
+            ready.set()
+            runner.stop()
+
     def test_fit_is_rate_limited_on_solver_thread_and_reactivates_settled_cloth(self):
         fake = FakeSimulation()
         runner = Runner(fake, DATA)
