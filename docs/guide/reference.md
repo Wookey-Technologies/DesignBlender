@@ -229,6 +229,27 @@ Placed pieces retain their drape as pleats are added. The extra cloth starts
 folded with small gaps between its layers. Contacts with other cloth can block
 the edit. Undo restores the pattern and its prior 3D shape together.
 
+## Everyday drafting
+
+**Right-click > Drafting** has these everyday edits. Round Corner, Extend Line
+and Trim Line also have toolbar tools. **Esc** cancels a preview or dialog;
+Blender's **Undo** restores a completed edit. Shape edits repeat in every named
+size and on symmetric halves and shape-linked partners.
+
+| Tool | Use | Result |
+|---|---|---|
+| **Round Corner** | Drag from a corner or type a radius. Select several corner points with Edit Shape first to round them together. | Straight and curved edges meet the new arc smoothly. The radius stops at what fits in the smallest size, with a message. A button, pin or other detail in the cloth being removed can require a smaller radius. |
+| **Divide Edge** | Select edges with Edit Shape, then choose the number of **Equal Parts**. | Divides by length along the curve. Sewing, notches and allowance follow the new edges. |
+| **Extend Line** | Click near the end of an open internal line. | Continues straight from its end to the nearest outline or internal line and joins it there. A curved end keeps its curve and gets a straight continuation. |
+| **Trim Line** | Click near the end to shorten. Another line must already end on this line. | Removes the end back to that junction. Sewing and details on the remaining run stay; move a detail first if trimming would remove it entirely. |
+| **Flip Horizontally / Vertically** | Select pieces, stop simulation and choose a direction. | Flips each piece about its center on the table, or its symmetry axis. Grain and print direction turn with it; image lettering stays readable. Linked partners flip too. A sewn selection mirrors together across the body's middle in 3D; select its sewn neighbors if requested. Existing drapes and pin targets follow the flip. Both directions keep the cloth upright in 3D; Vertical turns its view on the table. |
+| **Align Left / Center / Right / Bottom / Middle / Top** | Select two or more pieces. | Lines up their bounds or centers inside the selection's overall bounds. |
+| **Distribute Horizontally / Vertically** | Select three or more pieces. | Makes the gaps equal and keeps the outer two pieces in place. |
+
+Align and Distribute only arrange the pattern table. They leave the cloth's
+shape, placement and drape in 3D unchanged. Negative gaps mean the pieces
+overlap; spread the outer pieces farther apart before distributing to add room.
+
 ## Sewing
 
 A seam joins two paths in cloth. Sewing brings them together during simulation;
