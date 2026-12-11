@@ -14,11 +14,30 @@ from ..core.fabric_metric import rest_metric
 from ..core.sewing import sewn_runs
 from ..core.steam_brush import Surface
 from .delaunay import cdt
-from . import cloth_drag, fit_map, shape_object, simulate, state, store
+from . import cloth_drag, fit_map, seam_view, shape_object, simulate, state, store
+
+
+_EDITED = 'Simulate the edited pattern before steaming it'
+_checked = None, False  # the last garment and cloth, and whether they differ
 
 
 def live(context, root=None):
     return simulate.member(root if root is not None else state.root(context))
+
+
+def edited(context):
+    """Whether stopped cloth is too old for Steam. Panels ask on every draw."""
+    global _checked
+    root = state.root(context)
+    obj = shape_object.find(root) if root else None
+    if obj is None or obj.mode != 'OBJECT' or simulate.running():
+        return False
+    key = root[store.PROPERTY], obj.data.session_uid, len(obj.data.vertices), len(obj.data.polygons)
+    if _checked[0] != key:
+        garment, shape = store.load(root), shape_object.read(obj)
+        pieces = [p.id for p in garment.pieces if p.state != 'off']
+        _checked = key, drape.mapped_rest(shape, pieces, drape.pattern(garment)) is None
+    return _checked[1]
 
 
 def displayed(context):
@@ -31,7 +50,7 @@ def displayed(context):
     generated = meshing.build(garment, cdt)
     mesh = drape.reuse(shape, generated)
     if mesh is None:
-        raise ValueError('Simulate the edited pattern before steaming it')
+        raise ValueError(_EDITED)
     return garment, mesh, shape.positions, obj
 
 
@@ -246,6 +265,8 @@ class DESIGNBLENDER_PT_steam(Panel):
     def draw(self, context):
         settings = context.scene.designblender_steam
         self.layout.operator('wm.tool_set_by_id', text='Steam', icon='BRUSH_DATA').name = SteamTool.bl_idname
+        if edited(context):
+            seam_view.labels(self.layout, context, _EDITED + '.')
         self.layout.prop(settings, 'radius')
         if settings.radius == 0 and state.root(context):
             garment = live(context).garment if live(context) else store.load(state.root(context))
@@ -260,6 +281,13 @@ class DESIGNBLENDER_PT_steam(Panel):
         self.layout.prop(context.scene.designblender_fit_map, 'mode', text='Fit Map')
 
 
+def draw_status(self, context):
+    """Say why a stroke will be refused while the Steam tool is in hand."""
+    tool = context.workspace.tools.from_space_view3d_mode('OBJECT', create=False)
+    if tool is not None and tool.idname == SteamTool.bl_idname and edited(context):
+        self.layout.label(text=_EDITED, icon='INFO')
+
+
 _CLASSES = (SteamSettings, DESIGNBLENDER_OT_steam, DESIGNBLENDER_OT_clear_steam, DESIGNBLENDER_PT_steam)
 
 
@@ -268,9 +296,11 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_steam = PointerProperty(type=SteamSettings)
     bpy.utils.register_tool(SteamTool, separator=True)
+    bpy.types.STATUSBAR_HT_header.prepend(draw_status)
 
 
 def unregister():
+    bpy.types.STATUSBAR_HT_header.remove(draw_status)
     bpy.utils.unregister_tool(SteamTool)
     del bpy.types.Scene.designblender_steam
     for cls in reversed(_CLASSES):

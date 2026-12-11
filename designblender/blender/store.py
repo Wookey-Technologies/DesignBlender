@@ -106,6 +106,16 @@ def save(root, garment, undo_message=None):
         bpy.ops.ed.undo_push(message=undo_message)
 
 
+def restore(root, text):
+    """Put back an earlier document without reporting or recording a change."""
+    from . import fabric_look, surface_parts
+
+    root[PROPERTY] = text
+    garment = load(root)
+    fabric_look.refresh(root, garment)
+    surface_parts.refresh(root, garment)
+
+
 def roots(scene):
     return [obj for obj in scene.objects if is_root(obj)]
 

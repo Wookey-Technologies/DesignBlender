@@ -277,3 +277,29 @@ def test_shape_panel_cut_button(ui):
     bpy.context.scene.designblender_shape.keep_join_line = False
     # Leave Shape closed for tests with fixed sidebar positions.
     yield from click_panel(60, 208)
+
+
+def test_shape_cut_gap_lets_a_dart_pick_either_new_edge(ui):
+    create(ui)
+    lid = slash(ui)
+    ui.tool('edit_piece')
+    yield
+    yield from ui.click((-.06, .025))
+    assert state.selection == {lid}
+    before = saved()
+    yield from ui.key('RIGHTMOUSE')
+    yield from ui.key('RET')
+    yield
+    garment = ui.garment()
+    seam = garment.seams[-1]
+    owners = garment.edge_owners()
+    ui.tool('dart')
+    for number, span in enumerate(seam.a + seam.b):
+        piece, edge = owners[span.edge]
+        curve = editing.edge_curve(piece, edge)
+        ui.move(editing.to_table(piece, (curve[0] + curve[-1]) / 2))
+        yield
+        assert state.hover is not None and state.hover.kind == 'dart_place'
+        assert state.hover.id == span.edge, 'the dart chose the other side of the cut'
+        ui.screenshot(f'cut-gap-edge-{number + 1}')
+    yield from undo_redo(ui, before)

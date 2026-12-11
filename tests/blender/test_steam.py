@@ -3,6 +3,7 @@ import copy
 from pathlib import Path
 import time
 import unittest
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -11,7 +12,7 @@ import designblender
 from designblender import solver
 from designblender.blender import fit_map, shape_object, store
 from designblender.blender.delaunay import cdt
-from designblender.core import document, fit_map as measure, meshing, pins, steam
+from designblender.core import document, drape, editing, fit_map as measure, meshing, pins, steam
 from designblender.core.steam_brush import Surface
 from designblender.export import sansar
 from held_bands import skirt, cuff
@@ -253,6 +254,35 @@ class SteamMapTest(unittest.TestCase):
         items = bpy.context.scene.designblender_fit_map.bl_rna.properties['mode'].enum_items
         self.assertEqual({item.identifier: item.value for item in items},
                          dict(OFF=0, STRETCH=1, ALONG=2, ACROSS=3, DISTANCE=4, STEAM=5))
+
+    def test_warning_checks_mapped_triangles_once_per_pattern_without_remeshing(self):
+        from designblender.blender import steam as brush
+        g = document.new_garment('Steam readiness')
+        piece = editing.add_rectangle(g, 'Panel', (0, 0), (.4, .6))
+        g.particle_distance = .05
+        mesh = meshing.build(g, cdt)
+        root = store.create(bpy.context, g)
+        bpy.context.scene.designblender.garment = root
+        obj = shape_object.show(root, mesh, np.column_stack((mesh.rest, np.zeros(len(mesh.rest)))))
+        shape = shape_object.read(obj)
+        corner = next(iter(piece.points))
+        for point, ready in (((-.21, -.3), True), ((.05, -.15), False), ((-.2, -.3), True)):
+            with self.subTest(point=point):
+                editing.set_point_position(g, corner, point)
+                document.validate(g)
+                generated = meshing.build(g, cdt)  # The edited outline still meshes.
+                self.assertEqual(drape.reuse(shape, generated) is not None, ready)
+                store.save(root, g)
+                with patch.object(drape, 'mapped_rest', wraps=drape.mapped_rest) as mapped:
+                    with patch.object(meshing, 'build', side_effect=AssertionError('redraw remeshed cloth')):
+                        for _ in range(5):
+                            self.assertEqual(brush.edited(bpy.context), not ready)
+                    self.assertEqual(mapped.call_count, 1)
+                if ready:
+                    self.assertIsNotNone(brush.displayed(bpy.context)[1])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'Simulate the edited pattern before steaming it'):
+                        brush.displayed(bpy.context)
 
     def test_clear_selected_keeps_the_other_piece(self):
         from designblender.blender import state

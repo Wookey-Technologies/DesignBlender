@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
+from types import SimpleNamespace
+
 import bpy
 import numpy as np
 
-from designblender.blender import fit_map, outfit, shape_object, simulate, store
+from designblender.blender import fit_map, outfit, shape_object, simulate, steam, store
+from designblender.blender.delaunay import cdt
+from designblender.core import document, editing, lines, meshing
 from test_cloth_drag import move, prepare, stop
 from test_simulate import start, until
 
@@ -191,4 +195,90 @@ def test_steam_kept_outer_cloth_blocks_the_moving_inner_cloth(ui):
     with ui.context():
         bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
     bpy.context.scene.designblender_fit_map.mode = 'OFF'
+    yield
+
+
+def test_steam_says_to_simulate_after_an_edit_before_the_stroke(ui):
+    prepare(ui)
+    ui.tool('steam')
+    bpy.context.scene.designblender_steam.radius = .07
+    root = bpy.context.scene.designblender.garment
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    sidebar.active_panel_category = 'DesignBlender'
+    yield
+    assert not steam.edited(bpy.context)
+
+    # Moving a corner already leaves the cloth usable.
+    g = store.load(root)
+    editing.transform_points(g, [next(iter(g.pieces[0].points))], (-.01, 0))
+    store.save(root, g, undo_message='Move a corner')
+    yield
+    assert not steam.edited(bpy.context)
+    yield from stroke(ui)
+    assert amount() > 0, 'Steam refused cloth that still fits the pattern'
+
+    # A crease changes the mesh.
+    g = store.load(root)
+    sheet = g.pieces[0]
+    before = amount()
+    lines.add_line(g, sheet.id, [(sheet.outline[0].id, .5), (sheet.outline[2].id, .5)])
+    store.save(root, g, undo_message='Add a crease')
+    yield
+    assert steam.edited(bpy.context)
+    labels = []
+    status = SimpleNamespace(layout=SimpleNamespace(label=lambda text, icon: labels.append(text)))
+    with ui.context():
+        steam.draw_status(status, bpy.context)
+    assert labels == ['Simulate the edited pattern before steaming it']
+    ui.screenshot('steam-after-edit')
+    yield from stroke(ui)
+    assert amount() == before, 'Steam changed an edited pattern'
+    start(ui)
+    runner = simulate._runner
+    yield from until(lambda: runner.steps > 3, 'simulating the edited pattern')
+    assert not steam.edited(bpy.context)
+    yield from stop(ui)
+    assert not steam.edited(bpy.context)
+    yield from stroke(ui, x=-.1)
+    assert amount() > before
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
+        steam.draw_status(status, bpy.context)
+    assert len(labels) == 1, 'the status bar speaks without the Steam tool'
+    yield
+
+
+def test_steam_warns_before_a_stroke_when_a_valid_corner_move_inverts_the_mapping(ui):
+    prepare(ui)
+    root = bpy.context.scene.designblender.garment
+    g = document.new_garment('Steam after moving a corner')
+    piece = editing.add_rectangle(g, 'Panel', (0, 0), (.4, .6))
+    g.particle_distance = .05
+    mesh = meshing.build(g, cdt)
+    store.save(root, g)
+    shape_object.show(root, mesh, np.column_stack((mesh.rest, np.ones(len(mesh.rest)))))
+    ui.tool('steam')
+    yield
+    assert not steam.edited(bpy.context)
+    editing.set_point_position(g, next(iter(piece.points)), (.05, -.15))
+    meshing.build(g, cdt)
+    store.save(root, g, undo_message='Move a corner')
+    yield
+    assert steam.edited(bpy.context)
+    labels = []
+    status = SimpleNamespace(layout=SimpleNamespace(label=lambda text, icon: labels.append(text)))
+    with ui.context():
+        steam.draw_status(status, bpy.context)
+    assert labels == ['Simulate the edited pattern before steaming it']
+    ui.screenshot('steam-invalid-mapping-before-stroke')
+    yield from stroke(ui)
+    assert amount() == 0, 'Steam accepted an inverted mapping'
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert not steam.edited(bpy.context)
+    yield from stroke(ui)
+    assert amount() > 0, 'Steam stayed blocked after undoing the corner move'
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
     yield

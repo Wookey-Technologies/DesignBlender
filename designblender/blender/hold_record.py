@@ -37,6 +37,11 @@ def read(obj, signature, data):
         start = end
 
 
+def clear(mesh):
+    if _PROPERTY in mesh:
+        del mesh[_PROPERTY]
+
+
 def write(mesh, signature, data, positions):
     if data.holds and signature is not None:
         mesh[_PROPERTY] = dict(key=signature, positions=np.asarray(positions).ravel().tolist(),
