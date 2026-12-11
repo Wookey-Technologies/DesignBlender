@@ -6,9 +6,11 @@ the attribute names are private to this module.
 """
 
 import hashlib
+import math
 
 import bpy
 import numpy as np
+from mathutils.bvhtree import BVHTree
 
 from ..core import document, drape, editing, meshing, placement
 from . import drape_record
@@ -405,3 +407,84 @@ def join_shape(root, garment, moves):
         result = drape.Shape(result.pieces, result.vertex_piece[own], result.rest[own],
                              mapping[faces], result.positions[own])
     return result, result.positions
+
+
+def _pleat_coordinates(rest, moves):
+    """Map new pattern positions onto the folded cloth, leaving air between layers."""
+    query, height = rest.copy(), np.zeros(len(rest))
+    for move in reversed(moves):
+        depth, width = move['depth'], move['width']
+        normal, origin = move['normal'], move['origin']
+        x = (query - origin) @ normal
+        # CDT returns float32 coordinates; keep each crease on one branch.
+        for knot in np.arange(round(width / depth) + 1) * depth:
+            x[np.abs(x - knot) < 1e-7] = knot
+        angle = math.pi - math.asin(min(.003 / depth, .2))
+        turn, across, back = 0.0, [0.0], [0.0]
+        folds = dict(zip(move['positions'], move['directions']))
+        for i in range(round(width / depth)):
+            if i in folds:
+                turn += -angle if folds[i] == 'mountain' else angle
+            across.append(across[-1] + depth * math.cos(turn))
+            back.append(back[-1] + depth * math.sin(turn))
+        knots = np.arange(len(across)) * depth
+        folded = np.interp(x, knots, across)
+        z = np.interp(x, knots, back)
+        # Seams pull the separated layers together. Keep the gap at both ends.
+        folded[x < 0] = x[x < 0]
+        # Only the joining crease moves with the pleat; keep the old front cloth.
+        outside = x > width
+        folded[outside] = x[outside] - width
+        z[outside] = 0
+        query += (folded - x)[:, None] * normal
+        height += z
+    return query, height
+
+
+def pleat_shape(root, before, garment, moves):
+    """Prepare the mesh and folded starting shape before saving either change."""
+    obj = find(root)
+    if obj is not None and obj.mode != "OBJECT":
+        raise placement.PlacementError("Leave Edit Mode before pleating the cloth")
+    saved = _as_saved(garment)
+    # Check every piece, even when it has not been placed yet.
+    mesh = meshing.build(saved, cdt)
+    old, positions, _ = starting_shape(root, before)
+    if not old.pieces:
+        return None
+    source = drape.Shape(old.pieces, old.vertex_piece, old.rest, old.triangles, positions)
+    if set(mesh.pieces) != set(old.pieces):
+        mesh = meshing.build(saved, cdt, old.pieces)
+    result, folded = np.empty((len(mesh.rest), 3)), np.zeros(len(mesh.rest), bool)
+    for i, piece in enumerate(mesh.pieces):
+        own = mesh.vertex_piece == i
+        operations = [move for move in moves if move['piece'] == piece]
+        query, height = _pleat_coordinates(mesh.rest[own], operations)
+        triangles = source.triangles[source.vertex_piece[source.triangles[:, 0]] == source.pieces.index(piece)]
+        carried = drape._carry(source, triangles, query)
+        lifted = np.abs(height) > 1e-12
+        if lifted.any():
+            corners = source.positions[triangles]
+            face_normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            vertex_normals = np.zeros_like(source.positions)
+            for k in range(3):
+                np.add.at(vertex_normals, triangles[:, k], face_normals)
+            normal_shape = drape.Shape(source.pieces, source.vertex_piece, source.rest,
+                                       source.triangles, vertex_normals)
+            normals = drape._carry(normal_shape, triangles, query[lifted])
+            normals /= np.maximum(np.linalg.norm(normals, axis=1)[:, None], 1e-30)
+            carried[lifted] += height[lifted, None] * normals
+        result[own], folded[own] = carried, lifted
+    # Refuse contacts of the folded cloth before changing the pattern or the old drape.
+    identity = np.arange(len(result))
+    for chain in mesh.chains:
+        for a, b in zip(chain.a, chain.b):
+            identity[identity == identity[b]] = identity[a]
+    tree = BVHTree.FromPolygons(result.tolist(), mesh.triangles.tolist())
+    faces = [set(face) for face in identity[mesh.triangles]]
+    new = folded[mesh.triangles].any(axis=1)
+    for a, b in tree.overlap(tree):
+        if a < b and (new[a] or new[b]) and faces[a].isdisjoint(faces[b]):
+            raise placement.PlacementError(
+                "The folded pleat touches other cloth. Move the cloth apart or use a smaller depth")
+    return mesh, result
