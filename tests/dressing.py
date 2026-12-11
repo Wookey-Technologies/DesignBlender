@@ -19,7 +19,7 @@ from mathutils.bvhtree import BVHTree
 
 from designblender.blender import body, finish_rebuild, finished_mesh, shape_object, starter_tools, state, store
 from designblender.blender import simulate as simulation
-from designblender.core import attachments, checks, starters
+from designblender.core import attachments, body_guides, checks, starters
 
 
 @dataclass
@@ -78,16 +78,26 @@ def _run(operator, *args, **values):
 
 
 def around(context, avatar, kind, part):
-    """What Around Body measures between a click and the release of a drag."""
+    """Use the interactive click for tops, or click and drag for section starters."""
     surface = body.read(context, avatar.object)
     tree = BVHTree.FromPolygons(surface.positions.tolist(), surface.triangles.tolist(), all_triangles=True)
     (point, normal, _, _), (end, _, _, _) = (tree.find_nearest(Vector(p)) for p in avatar.parts[part])
+    scale = starter_tools._body_scale(context)
+    if kind not in starters.AROUND_BODY_KINDS:
+        # These starters commit on the click, using the surface marker's frame.
+        point = np.array(point)
+        e1, e2 = body_guides._plane_basis(np.array(normal))
+        radius = .025 * scale
+        angles = np.linspace(0., 2 * np.pi, 24, endpoint=False)
+        loop = point + radius * (np.cos(angles)[:, None] * e1 + np.sin(angles)[:, None] * e2)
+        section = starters.CrossSection(point, point, np.array([0., 0., 1.]), 0., radius, radius, loop, e1)
+        return starters.around_body_properties(kind, section, body_scale=scale)
     mesh = starters.prepare_cross_section_mesh(surface.positions, surface.triangles)
     section = starters.find_cross_section(mesh, None, np.array(point), np.array(normal))
     offset = float(np.array(end - point) @ section.direction)
     sampled = starters.cross_section_at_offset(mesh, None, section, offset)
     return starters.around_body_properties(kind, section, drag_offset=offset, end_section=sampled,
-                                           body_scale=starter_tools._body_scale(context))
+                                           body_scale=scale)
 
 
 def coarsen(root, factor=3.2):

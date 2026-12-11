@@ -122,7 +122,8 @@ def _usable_union(bm):
     points = np.array([[corner.vert.co for corner in triangle]
                        for triangle in bm.calc_loop_triangles()], dtype=float)
     areas = np.linalg.norm(np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]), axis=1)
-    return bool((areas > size**2 * 1e-10).all())
+    # The solver's minimum triangle double area is in square meters.
+    return bool(np.isfinite(areas).all() and (areas >= 1e-10).all())
 
 
 def _voxel(context, bm, size):

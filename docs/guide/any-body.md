@@ -14,6 +14,10 @@ horizontal neck or tail. A short skirt on a wide section starts with less
 flare so the flat pieces can be cut; use **F9** to adjust it. Give a smooth
 limb tube support with a pin or **Attach to Body** if it slides off.
 
+For tops, trousers, capes and ponchos, **Around Body** places a default-sized
+starter at the clicked skin point. Adjust its size, openings and placement
+before simulating.
+
 Small starter measurements are kept at their requested size, with thinner
 default fabric for very small garments. The solver still uses physical
 clearance in meters, so drafting a garment for a 3 cm body does not guarantee

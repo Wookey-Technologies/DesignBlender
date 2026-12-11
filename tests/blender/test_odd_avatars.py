@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Small workflow regression; the larger rendered trial is measure_odd_avatars.py."""
 import unittest
+from types import SimpleNamespace
 
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 import designblender
 from designblender import solver
-from designblender.blender import body, shape_object, store
+from designblender.blender import body, shape_object, starter_tools, store
+from designblender.core import starters
 import dressing
 import odd_avatars
 
@@ -47,6 +50,37 @@ class OddAvatarTest(unittest.TestCase):
                     self.assertTrue(np.isfinite(simulation.positions()).all())
                 finally:
                     simulation.close()
+
+    def test_sweep_human_starters_match_the_interactive_click(self):
+        for name, kind, part in (("short and wide", "tshirt", "chest"),
+                                 ("blob", "poncho", "waist"),
+                                 ("no neck", "cape", "neck")):
+            with self.subTest(avatar=name, kind=kind):
+                avatar = odd_avatars.build(name)
+                surface = body.read(bpy.context, avatar.object)
+                tree = BVHTree.FromPolygons(surface.positions.tolist(), surface.triangles.tolist(),
+                                            all_triangles=True)
+                point, normal, _, _ = tree.find_nearest(Vector(avatar.parts[part][0]))
+                hover = SimpleNamespace(kind=kind, _last_hover_co=None,
+                                        _raycast_body=lambda context, event: (None, None, point, normal))
+                context = SimpleNamespace(scene=bpy.context.scene,
+                                          evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get,
+                                          area=SimpleNamespace(header_text_set=lambda text: None,
+                                                               tag_redraw=lambda: None))
+                starter_tools.DESIGNBLENDER_OT_starter_around_body._update_hover(hover, context, None)
+                interactive = starters.around_body_properties(
+                    kind, hover._preview_section, body_scale=starter_tools._body_scale(bpy.context))
+                scripted = dressing.around(bpy.context, avatar, kind, part)
+                self.assertEqual(scripted, interactive)
+                shapes = []
+                for props in (interactive, scripted):
+                    bpy.context.scene.designblender.garment = None
+                    self.assertEqual(bpy.ops.designblender.starter_around_body('EXEC_DEFAULT', **props),
+                                     {'FINISHED'})
+                    root = bpy.context.scene.designblender.garment
+                    shapes.append(shape_object.read(shape_object.find(root)).positions)
+                    dressing._remove(root)
+                np.testing.assert_allclose(shapes[0], shapes[1], atol=1e-7)
 
     def test_turned_snake_can_be_dressed_finished_rebuilt_and_exported(self):
         avatar = odd_avatars.build('snake')
