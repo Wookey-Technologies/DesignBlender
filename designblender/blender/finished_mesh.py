@@ -147,6 +147,10 @@ class FinishSettings(PropertyGroup):
 
 def create(root, garment):
     """Replace only the finished object's geometry. Return it and the open seam count."""
+    from . import animation_cache
+    saved = animation_cache.record(shape_object.find(root))
+    if saved is not None and not saved['stale']:
+        raise placement.PlacementError('Use Frame as Drape before creating a finished mesh for this pose.')
     mesh, positions, _ = shape_object.starting_shape(root, garment)
     if not mesh.pieces:
         raise placement.PlacementError("Place at least one piece in 3D first")

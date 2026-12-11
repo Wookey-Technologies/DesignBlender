@@ -222,6 +222,56 @@ for the next run. Frozen cloth stays fixed while running, but its pattern also
 resizes when stopping. Fit is a global size change; use Edit Shape to change
 only a neckline, armhole or other local fit.
 
+## Moving bodies
+
+Animate the **Body** with Blender's usual tools: an armature, shape keys,
+object keys or constraints. Animals, robots and bodies made of several shells
+work the same way. First use **Simulate** to sew and drape the garment.
+
+In **Simulation**, choose **Start Frame** and **End Frame**, then click
+**Simulate Animation**. The current drape starts at Start Frame. Gravity and
+Floor use the settings at the start of the run. Progress shows the frame being
+worked on and how many frames are kept. **Stop** or **Esc** keeps complete
+frames and leaves the unfinished frame out. Blender stays available while
+the cloth is calculated.
+
+Play and scrub with Blender's timeline, or render the animation normally.
+Save the .blend file to keep it. Playback uses a standard Mesh Cache modifier
+and a `.pc2` file in a folder beside the .blend. Keep that folder when moving
+the project. Before the first Save, the cache is temporary; saving copies it
+beside the .blend. **Save As** copies it beside the new file too.
+
+**Clear Animation** shows the saved drape again. Pattern edits, hand edits to
+the cloth and another drape mark playback **out of date** and disable it.
+Simulate the animation again after those changes, or after editing body motion.
+Old cache files remain available for Undo; Clear does not delete them from disk.
+
+To move the garment to another pose, go to a completed animation frame and
+click **Use Frame as Drape**. One Undo restores playback and the previous drape.
+The chosen shape is ready for simulation, finishing or export. To continue an
+animation there, set Start Frame to that frame and simulate a new range.
+**Finished Mesh shows the drape**, not animated playback. Choose a drape frame
+before creating a finished mesh for another pose; its body-clearance copy
+belongs to that pose only.
+
+Held bands and body pins follow the body surface. Space pins and frozen cloth
+follow the garment's Empty when it is animated. Fastened buttons, elastic,
+shrinkage and the size saved by Fit continue to work.
+
+Keep the body's evaluated points and faces the same throughout the range.
+A modifier that changes their number or order stops at that frame and keeps
+earlier frames. Openings keep the same closing triangles throughout the run;
+intersecting shells are not joined together for animation.
+
+Start with smooth contacting-surface motion no faster than **0.1 m/s**:
+about **4 mm per frame at 24 fps**, or **1.7 mm at 60 fps**. This is a cautious
+starting speed, not a guarantee for every fold or spacing. Fast jerks and an
+arm pressed into the side can trap cloth inside the body. The range still
+finishes and reports the affected frames; it also reports cloth crossings and
+limited movement. Inspect those frames. Slow the motion or release the pinch
+and simulate again before using a damaged drape. Very fast motion can remain
+inside even after the body stops.
+
 ## Pins
 
 A pin holds a small spot of cloth, as a dressmaker's pin does on a dress form.

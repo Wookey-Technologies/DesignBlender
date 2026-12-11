@@ -10,7 +10,7 @@ BLENDER="${BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}"
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 "$BLENDER" --factory-startup --enable-event-simulate --no-window-focus -p 50 50 1400 900 \
-  --python tests/ui/run.py 2>&1 | tee "$LOG"
+  --python tests/ui/run.py -- -ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO 2>&1 | tee "$LOG"
 # Blender only prints errors from panels and drawing code, so look for them.
 if grep -q "^Traceback" "$LOG"; then
   echo "UI TESTS LOGGED ERRORS"

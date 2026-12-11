@@ -59,6 +59,8 @@ def save(root, garment, undo_message=None):
         if released:
             bpy.ops.designblender._fabric_report('EXEC_DEFAULT', message='Unfastened buttons: ' + ', '.join(released))
     if root[PROPERTY] != text:
+        from . import animation_cache
+        animation_cache.invalidate(root)
         fabric_look.make_local(root)
         root[PROPERTY] = text
     fabric_look.refresh(root, garment)

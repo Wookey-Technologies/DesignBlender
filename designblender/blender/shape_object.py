@@ -256,7 +256,8 @@ def _replace_mesh(obj, data):
 
 def move(obj, positions):
     """Set the world position of every vertex."""
-    from . import finished_mesh, simulate, placement_tools
+    from . import animation_cache, finished_mesh, simulate, placement_tools
+    animation_cache.invalidate(obj.parent)
     try:
         check_transform(obj)
     except placement.PlacementError as error:

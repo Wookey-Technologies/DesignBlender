@@ -39,6 +39,7 @@ struct dbs_session
     std::vector<std::vector<double>> holdStiffness;
     double motion = 0;
     double restScale = 1;
+    uint32_t animationRefusals = 0;
     bool started = false;
 };
 
@@ -130,7 +131,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 11; }
+DBS_API uint32_t dbs_version() { return 12; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -430,7 +431,10 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
                 scene.pinFrames[v] = cf::PinFrame::WorldLocked;
                 scene.pinTargets.set(v, scene.positions.get(v));
             }
-        require(scene.recover(), scene.diagnostic.message);
+        if (scene.animatedBody)
+            scene.acceptAnimationPose(scene.positions);
+        else
+            require(scene.recover(), scene.diagnostic.message);
         if (!s->holds.bands.empty())
         {
             // Keep every spring soft, even for an unusually large authored value.
@@ -442,6 +446,60 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
             s->holds.prepare(scene);
         }
         s->started = true;
+    });
+}
+
+DBS_API int dbs_start_animation(dbs_session* s, double gravity, double floor, double radius)
+{
+    s->scene.animatedBody = true;
+    return dbs_start(s, gravity, floor, radius);
+}
+
+DBS_API int dbs_animation_pose(dbs_session* s, const double* xyz, uint32_t count, const double* frozen)
+{
+    return guarded(s, [&] {
+        require(s->started && s->scene.animatedBody, "Start animation before moving the body.");
+        auto next = s->scene.positions;
+        uint32_t i = 0;
+        for (const auto& mesh : s->scene.topology.meshes)
+            if (!mesh.active)
+                for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
+                {
+                    require(i < count, "The body changed its number of points.");
+                    const cf::Vec3 p{xyz[3*i], xyz[3*i+1], xyz[3*i+2]};
+                    require(cf::finite(p), "The animated body has invalid coordinates.");
+                    next.set(v, p);
+                    ++i;
+                }
+        require(i == count, "The body changed its number of points.");
+        s->scene.acceptAnimationPose(next);
+        for (uint32_t v = 0; v < s->locked.size(); ++v)
+            if (s->locked[v])
+            {
+                const cf::Vec3 p{frozen[3*v], frozen[3*v+1], frozen[3*v+2]};
+                require(cf::finite(p), "The garment has invalid coordinates.");
+                const auto particle = s->scene.particle(s->clothMesh, v);
+                s->scene.positions.set(particle, p);
+                s->scene.pinTargets.set(particle, p);
+            }
+        if (!s->holds.bands.empty())
+            s->holds.prepare(s->scene);
+    });
+}
+
+DBS_API int dbs_animation_holds(dbs_session* s, const double* xyz, uint32_t count)
+{
+    return guarded(s, [&] {
+        uint32_t i = 0;
+        for (auto& band : s->holds.bands)
+            for (size_t k = 0; k < band.vertices.size(); ++k)
+            {
+                require(i < count, "The held band changed its number of points.");
+                band.targets[k] = {xyz[3*i], xyz[3*i+1], xyz[3*i+2]};
+                band.anchored[k] = 1;
+                ++i;
+            }
+        require(i == count, "The held band changed its number of points.");
     });
 }
 
@@ -465,12 +523,33 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         if (!s->points.pins.empty() || !s->points.buttons.empty())
             s->points.apply(s->scene, s->clothMesh, s->held, seconds);
         const unsigned iterations = holding && s->scene.constructionPending() ? 1 : 4;
-        require(s->scene.step(seconds, iterations) && !done(s->scene), s->scene.diagnostic.message);
+        const auto animationBefore = s->scene.animatedBody ? s->scene.positions : cf::Soa3{};
+        const bool advanced = s->scene.step(seconds, iterations) && !done(s->scene);
+        std::string reason;
+        const bool crossed = advanced && s->scene.animatedBody &&
+            !cf::validateSeed(s->scene.topology, s->scene.positions, reason, 1, s->scene.parallelFor);
+        if ((!advanced || crossed) && s->scene.animatedBody)
+        {
+            // Timed poses continue after a refused cloth update. The scene
+            // restored its finite endpoint; later poses can release the pinch.
+            ++s->animationRefusals;
+            s->scene.positions = animationBefore;
+            s->scene.acceptAnimationPose(s->scene.positions);
+            for (auto v : s->scene.topology.colors.ids)
+                s->scene.velocity.set(v, {});
+        }
+        else
+            require(advanced, s->scene.diagnostic.message);
         const auto after = s->scene.expand(s->clothMesh, s->scene.positions);
         s->motion = 0;
         for (size_t i = 0; i < before.size(); ++i)
             s->motion = std::max(s->motion, cf::length(after[i] - before[i]));
     });
+}
+
+DBS_API uint32_t dbs_animation_refusals(const dbs_session* s)
+{
+    return s->animationRefusals + s->scene.animationRefusals;
 }
 
 DBS_API int dbs_set_gravity(dbs_session* s, double gravity)

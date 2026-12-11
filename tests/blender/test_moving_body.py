@@ -1,0 +1,432 @@
+# SPDX-License-Identifier: Apache-2.0
+import time
+import unittest
+from pathlib import Path
+import tempfile
+
+import bpy
+import numpy as np
+
+import designblender
+from designblender import solver
+from designblender.blender import animation, animation_cache, body, finished_mesh, shape_object, state, store
+from designblender.solver.moving import Binding, diagnostics
+from held_bands import skirt
+
+
+def advance(sim, bodies, matrix=None, seconds=1/24):
+    steps = sim.begin_frame(bodies, np.eye(4) if matrix is None else matrix, seconds)
+    for step in range(steps):
+        sim.animation_step((step+1)/steps, seconds/steps)
+    return sim.positions()
+
+
+class MovingBodyTest(unittest.TestCase):
+    def test_frozen_cloth_and_space_pins_follow_the_animated_empty(self):
+        from test_pin_solver import sheet
+        from designblender.core import pins
+        for frozen in (True, False):
+            g, piece, mesh, positions = sheet(.025)
+            if frozen:
+                piece.state = 'frozen'
+            else:
+                pins.add(g, piece.id, (.06, .125), radius=.03)
+            data = solver.cloth_input(g, mesh, positions)[0]
+            sim = solver.backend().start_animation(data, gravity=0)
+            try:
+                for frame in range(1, 25):
+                    matrix = np.eye(4)
+                    matrix[:3, 3] = (.06*frame/24, 0, .02*frame/24)
+                    after = advance(sim, [], matrix)
+                if frozen:
+                    np.testing.assert_allclose(after, positions+(.06, 0, .02), atol=1e-12)
+                else:
+                    self.assertGreater(after[:, 0].mean()-positions[:, 0].mean(), .05)
+            finally:
+                sim.close()
+
+    def test_animation_keeps_gravity_and_floor(self):
+        from test_pin_solver import sheet
+        g, _, mesh, positions = sheet(.04)
+        data = solver.cloth_input(g, mesh, positions)[0]
+        sim = solver.backend().start_animation(data, gravity=-9.81, floor=0)
+        try:
+            for _ in range(30):
+                after = advance(sim, [], seconds=1/24)
+            self.assertLess(after[:, 2].mean(), positions[:, 2].mean()-.4)
+            self.assertGreaterEqual(after[:, 2].min(), -.000001)
+        finally:
+            sim.close()
+
+    def test_buttons_elastic_shrinkage_and_saved_fit_keep_their_forces(self):
+        from designblender.blender.delaunay import cdt
+        from designblender.core import buttons, elastic, meshing, document
+        from samples import add_rectangle
+        g = document.new_garment('Treated panels')
+        g.particle_distance = .03
+        a, b = [add_rectangle(g, name, .12, .12) for name in ('Left', 'Right')]
+        a.shrink_warp = 5
+        elastic.set_edges(g, [a.outline[0].id], 80, 4)
+        button = buttons.add(g, a.id, (.11, .06))
+        hole = buttons.add(g, b.id, (.01, .06), buttonhole=True)
+        buttons.fasten(g, [button.id], [hole.id])
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        positions[:, 0] += np.where(mesh.vertex_piece == 0, -.12, .003)
+        data = solver.cloth_input(g, mesh, positions)[0]
+        self.assertTrue(data.buttons and data.elastics and data.metric_rest)
+        sim = solver.backend().start_animation(data, gravity=0)
+        try:
+            gap_before = np.linalg.norm(data.buttons[0].a.center(positions)-data.buttons[0].b.center(positions))
+            for _ in range(12):
+                after = advance(sim, [])
+            gap_after = np.linalg.norm(data.buttons[0].a.center(after)-data.buttons[0].b.center(after))
+            self.assertLess(gap_after, gap_before*.75)
+            self.assertTrue(np.isfinite(after).all())
+        finally:
+            sim.close()
+
+    def test_animated_shell_cases_are_finite_and_release_the_pinch(self):
+        from moving_body import blanket, jerk, pinch, run, tube, walking
+        for case in (tube, walking, blanket, pinch, jerk):
+            for fps in (24, 60):
+                with self.subTest(case=case.__name__, fps=fps):
+                    result, _ = run(case(), frames=18, fps=fps, recovery=60 if case == jerk else 0)
+                    reports = result['frames']
+                    self.assertEqual(reports[0]['inside'], 0)
+                    if case != jerk:
+                        self.assertEqual(reports[-1]['inside'], 0)
+                    else:
+                        # A teleport is outside the documented motion budget.
+                        # Keep the range and its exact penetration report.
+                        self.assertTrue(any(r['inside'] for r in reports))
+                    if case in (tube, walking):
+                        self.assertFalse(any(r['inside'] or r['crossings'] for r in reports))
+                    if case == pinch:
+                        self.assertTrue(any(r['inside'] for r in reports))
+                    self.assertFalse(any(r['crossings'] for r in reports))
+
+    def test_tube_follows_a_translating_body(self):
+        _, mesh, data, collider = skirt(distance=.04, height=.18, flare=0)
+        sim = solver.backend().start_animation(data, [collider], gravity=0)
+        try:
+            before = sim.positions()
+            for frame in range(1, 9):
+                posed = solver.Body(collider.positions + (frame*.003, 0, 0), collider.triangles)
+                after = advance(sim, [posed])
+                report = diagnostics(data, [posed], after)
+                print('moving tube', frame, report, flush=True)
+                self.assertTrue(np.isfinite(after).all())
+            self.assertGreater(after[:, 0].mean() - before[:, 0].mean(), .01)
+        finally:
+            sim.close()
+
+    def test_surface_binding_follows_deformation_and_rotation_without_an_axis(self):
+        _, _, _, collider = skirt(distance=.06)
+        points = collider.positions[:8] + (0, 0, .03)
+        binding = Binding(points, [collider])
+        turn = np.array(((0, 0, 1), (0, 1, 0), (-1, 0, 0)))
+        posed = solver.Body(collider.positions @ turn.T + (1, 2, 3), collider.triangles)
+        np.testing.assert_allclose(binding.positions([posed]), points @ turn.T + (1, 2, 3), atol=1e-12)
+
+
+class AnimationBodyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        designblender.register()
+
+    @classmethod
+    def tearDownClass(cls):
+        designblender.unregister()
+
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    def job(self, start=3, end=5):
+        garment, mesh, data, _ = skirt(distance=.06, height=.18, flare=0)
+        root = store.create(bpy.context, garment)
+        bpy.context.scene.designblender.garment = root
+        shape_object.show(root, mesh, data.positions)
+        settings = bpy.context.scene.designblender_simulation
+        settings.gravity = False
+        settings.start_frame, settings.end_frame = start, end
+        return animation.Job(bpy.context)
+
+    def finish(self, job, stop_at=None):
+        deadline = time.monotonic()+30
+        while time.monotonic() < deadline:
+            message = job.tick(bpy.context)
+            if stop_at is not None and job.completed >= stop_at:
+                job.runner.stop()
+                return job.close('Stopped')
+            if message:
+                return job.close(message)
+            time.sleep(.002)
+        job.close('Timed out')
+        self.fail('Animation timed out')
+
+    def test_stop_keeps_complete_frames_and_clear_restores_the_drape(self):
+        job = self.job(end=30)
+        before = shape_object.read(job.obj).positions
+        message = self.finish(job, stop_at=5)
+        self.assertIn('Kept frames 3–5', message)
+        self.assertFalse(job.runner.alive())
+        self.assertEqual(animation_cache.record(job.obj)['end'], 5)
+        self.assertEqual(bpy.ops.designblender.clear_animation(), {'FINISHED'})
+        self.assertIsNone(animation_cache.record(job.obj))
+        np.testing.assert_array_equal(shape_object.read(job.obj).positions, before)
+
+    def test_save_reopen_keeps_standard_playback_beside_the_blend(self):
+        job = self.job()
+        self.finish(job)
+        bpy.context.scene.frame_set(4)
+        expected = animation_cache.positions(job.obj, 4)
+        with tempfile.TemporaryDirectory() as folder:
+            blend = str(Path(folder)/'moving.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=blend)
+            modifier = job.obj.modifiers[animation_cache.MODIFIER]
+            self.assertTrue(modifier.filepath.startswith('//moving_cache/'), modifier.filepath)
+            self.assertTrue(Path(bpy.path.abspath(modifier.filepath)).is_file())
+            bpy.ops.wm.open_mainfile(filepath=blend)
+            obj = shape_object.find(state.root(bpy.context))
+            np.testing.assert_allclose(animation_cache.positions(obj, 4), expected, atol=1e-6)
+            evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            np.testing.assert_allclose([v.co for v in evaluated.data.vertices], expected, atol=1e-6)
+            scene = bpy.context.scene
+            camera = bpy.data.objects.new('Render camera', bpy.data.cameras.new('Render camera'))
+            scene.collection.objects.link(camera)
+            camera.location = (0, 0, 3)
+            scene.camera = camera
+            scene.render.engine = 'CYCLES'
+            scene.cycles.device, scene.cycles.samples = 'CPU', 1
+            scene.render.resolution_x = scene.render.resolution_y = 16
+            scene.render.resolution_percentage = 100
+            scene.render.image_settings.file_format = 'PNG'
+            output = str(Path(folder)/'animation.png')
+            scene.render.filepath = output
+            self.assertTrue(obj.modifiers[animation_cache.MODIFIER].show_render)
+            self.assertEqual(bpy.ops.render.render(write_still=True), {'FINISHED'})
+            rendered = bpy.data.images.load(output)
+            self.assertEqual(tuple(rendered.size), (16, 16))
+
+    def test_pattern_drape_and_hand_edits_disable_old_playback(self):
+        for edit in ('pattern', 'drape', 'hand', 'faces'):
+            with self.subTest(edit=edit):
+                job = self.job()
+                self.finish(job)
+                if edit == 'pattern':
+                    g = store.load(job.root)
+                    g.pieces[0].name = 'Changed'
+                    store.save(job.root, g)
+                elif edit == 'drape':
+                    shape_object.move(job.obj, shape_object.read(job.obj).positions+(0, 0, .01))
+                elif edit == 'hand':
+                    job.obj.data.vertices[0].co.z += .01
+                    job.obj.data.update()
+                    bpy.context.view_layer.update()
+                else:
+                    import bmesh
+                    bm = bmesh.new()
+                    bm.from_mesh(job.obj.data)
+                    bm.faces.ensure_lookup_table()
+                    bmesh.ops.delete(bm, geom=[bm.faces[0]], context='FACES_ONLY')
+                    bm.to_mesh(job.obj.data)
+                    bm.free()
+                    job.obj.data.update()
+                    bpy.context.view_layer.update()
+                self.assertTrue(animation_cache.record(job.obj)['stale'])
+                modifier = job.obj.modifiers[animation_cache.MODIFIER]
+                self.assertFalse(modifier.show_viewport or modifier.show_render)
+
+    def test_finish_requires_a_drape_in_this_pose(self):
+        job = self.job()
+        self.finish(job)
+        with self.assertRaisesRegex(ValueError, 'Use Frame as Drape'):
+            finished_mesh.create(job.root, store.load(job.root))
+
+    def test_saved_fit_and_the_current_drape_survive_starting_animation(self):
+        from designblender.blender import fit
+        job = self.job()
+        self.finish(job)
+        bpy.ops.designblender.clear_animation()
+        obj, g, mesh = fit.keep(job.root, .9)
+        before = shape_object.read(obj)
+        fitted = job.root[store.PROPERTY]
+        again = animation.Job(bpy.context)
+        self.finish(again)
+        self.assertEqual(again.root[store.PROPERTY], fitted)
+        np.testing.assert_array_equal(shape_object.read(again.obj).rest, before.rest)
+        np.testing.assert_allclose(animation_cache.positions(again.obj, again.start), before.positions, atol=1e-6)
+
+    def test_scrubbing_while_waiting_keeps_the_submitted_empty_transform(self):
+        job = self.job(start=1, end=2)
+        before = shape_object.read(job.obj).positions
+        job.root.keyframe_insert('location', frame=1)
+        job.root.location.x = .1
+        job.root.keyframe_insert('location', frame=2)
+        bpy.context.scene.frame_set(2)
+        self.finish(job)
+        bpy.context.scene.frame_set(1)
+        np.testing.assert_allclose(animation_cache.positions(job.obj, 1), before, atol=1e-6)
+
+    def test_frame_rate_uses_fps_base_and_the_body_is_read_on_the_main_thread(self):
+        import threading
+        from unittest import mock
+        bpy.context.scene.render.fps = 60
+        bpy.context.scene.render.fps_base = 1.25
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=.05, location=(5, 0, 0))
+        bpy.context.scene.designblender.body = bpy.context.object
+        job = self.job()
+        self.assertAlmostEqual(job.seconds, 1.25/60)
+        native = job.runner
+        original = job.reader.read
+        threads = []
+        def read(*args):
+            threads.append(threading.get_ident())
+            return original(*args)
+        with mock.patch.object(job.reader, 'read', read):
+            self.finish(job)
+        self.assertEqual(threads, [threading.get_ident()]*2)
+        self.assertGreater(native.steps, 0)
+
+    def test_sheets_and_overlapping_shells_keep_their_recipe(self):
+        bpy.ops.mesh.primitive_plane_add()
+        sheet = bpy.context.object
+        reader = body.AnimationBody(bpy.context, sheet)
+        first = reader.initial
+        sheet.data.vertices[0].co.z = .2
+        sheet.data.update()
+        bpy.context.view_layer.update()
+        after = reader.read(bpy.context, sheet)
+        np.testing.assert_array_equal(after.triangles, first.triangles)
+        self.assertEqual(len(after.positions), 8)
+        bpy.ops.mesh.primitive_cube_add(location=(4, 0, 0))
+        left = bpy.context.object
+        bpy.ops.mesh.primitive_cube_add(location=(7, 0, 0))
+        right = bpy.context.object
+        left.select_set(True)
+        bpy.ops.object.join()
+        reader = body.AnimationBody(bpy.context, right)
+        first = reader.initial
+        for v in right.data.vertices:
+            if v.co.x < -1:
+                v.co.x += 2
+        right.data.update()
+        bpy.context.view_layer.update()
+        after = reader.read(bpy.context, right)
+        np.testing.assert_array_equal(after.triangles, first.triangles)
+        self.assertEqual(len(after.positions), 16)
+
+    def test_caps_and_separate_shells_keep_their_topology_when_they_overlap(self):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=12, end_fill_type='NOTHING')
+        target = bpy.context.object
+        reader = body.AnimationBody(bpy.context, target)
+        first = reader.initial
+        self.assertEqual(len(first.triangles), 44)
+        for v in target.data.vertices:
+            v.co.x += .3*v.co.z*v.co.z
+        target.data.update()
+        bpy.context.view_layer.update()
+        after = reader.read(bpy.context, target)
+        np.testing.assert_array_equal(first.triangles, after.triangles)
+        self.assertFalse(np.array_equal(first.positions, after.positions))
+
+    def test_changed_topology_names_the_frame(self):
+        bpy.ops.mesh.primitive_cube_add()
+        target = bpy.context.object
+        reader = body.AnimationBody(bpy.context, target)
+        target.modifiers.new('More points', 'SUBSURF')
+        bpy.context.scene.frame_set(7)
+        with self.assertRaisesRegex(body.BodyError, 'topology at frame 7'):
+            reader.read(bpy.context, target)
+
+    def test_armature_shape_keys_constraints_and_object_motion_are_evaluated(self):
+        bpy.ops.mesh.primitive_cube_add()
+        target = bpy.context.object
+        target.shape_key_add(name='Basis')
+        key = target.shape_key_add(name='Longer')
+        for v in key.data:
+            v.co.z *= 1.25
+        key.value = 0
+        key.keyframe_insert('value', frame=1)
+        key.value = 1
+        key.keyframe_insert('value', frame=2)
+        target.location = (0, 0, 0)
+        target.keyframe_insert('location', frame=1)
+        target.location = (.2, .1, 0)
+        target.keyframe_insert('location', frame=2)
+        bpy.ops.object.armature_add()
+        rig = bpy.context.object
+        group = target.vertex_groups.new(name=rig.data.bones[0].name)
+        group.add(list(range(8)), 1, 'REPLACE')
+        target.modifiers.new('Pose', 'ARMATURE').object = rig
+        bone = rig.pose.bones[0]
+        bone.location = (0, 0, 0)
+        bone.keyframe_insert('location', frame=1)
+        bone.location = (.1, 0, 0)
+        bone.keyframe_insert('location', frame=2)
+        empty = bpy.data.objects.new('Motion', None)
+        bpy.context.collection.objects.link(empty)
+        empty.keyframe_insert('location', frame=1)
+        empty.location.y = .3
+        empty.keyframe_insert('location', frame=2)
+        constraint = target.constraints.new('COPY_LOCATION')
+        constraint.target, constraint.use_offset = empty, True
+        bpy.context.scene.frame_set(1)
+        reader = body.AnimationBody(bpy.context, target)
+        bpy.context.scene.frame_set(2)
+        after = reader.read(bpy.context, target)
+        self.assertGreater(after.positions[:, 0].mean(), .25)
+        self.assertGreater(after.positions[:, 1].mean(), .3)
+        self.assertGreater(np.ptp(after.positions[:, 2]), np.ptp(reader.initial.positions[:, 2])+.4)
+
+    def test_topology_change_during_a_range_keeps_the_earlier_frames(self):
+        bpy.ops.mesh.primitive_cube_add(size=.1, location=(4, 0, 0))
+        target = bpy.context.object
+        bpy.context.scene.designblender.body = target
+        job = self.job(end=8)
+        deadline = time.monotonic()+10
+        while job.completed < 4 and time.monotonic() < deadline:
+            job.tick(bpy.context)
+            time.sleep(.002)
+        self.assertEqual(job.pending, 5)
+        target.modifiers.new('Changing topology', 'SUBSURF')
+        error = None
+        while time.monotonic() < deadline:
+            try:
+                job.tick(bpy.context)
+            except body.BodyError as caught:
+                error = str(caught)
+                break
+            time.sleep(.002)
+        message = job.close(error or 'Timed out')
+        self.assertIn('topology at frame 6', message)
+        self.assertEqual(animation_cache.record(job.obj)['end'], 5)
+
+    def test_animation_cache_matches_playback_and_can_become_a_drape(self):
+        garment, mesh, data, collider = skirt(distance=.06, height=.18, flare=0)
+        root = store.create(bpy.context, garment)
+        bpy.context.scene.designblender.garment = root
+        obj = shape_object.show(root, mesh, data.positions)
+        settings = bpy.context.scene.designblender_simulation
+        settings.gravity = False
+        settings.start_frame, settings.end_frame = 3, 5
+        job = animation.Job(bpy.context)
+        try:
+            deadline = time.monotonic() + 30
+            message = None
+            while message is None and time.monotonic() < deadline:
+                message = job.tick(bpy.context)
+                time.sleep(.005)
+            self.assertEqual(message, 'Animation complete')
+            self.assertEqual(job.completed, 5)
+        finally:
+            job.close('Done')
+        bpy.context.scene.frame_set(4)
+        expected = animation_cache.positions(job.obj, 4)
+        evaluated = job.obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        actual = np.array([v.co for v in evaluated.data.vertices])
+        np.testing.assert_allclose(actual, expected, atol=1e-6)
+        self.assertEqual(bpy.ops.designblender.animation_drape(), {'FINISHED'})
+        np.testing.assert_allclose(shape_object.read(job.obj).positions, expected, atol=1e-6)
+        self.assertTrue(animation_cache.record(job.obj)['stale'])

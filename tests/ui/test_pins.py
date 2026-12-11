@@ -50,6 +50,7 @@ def drag_pin(ui, delta):
 def remove_pin(ui):
     move(ui, marks(ui)[0][1], alt=True)
     yield
+    move(ui, marks(ui)[0][1], alt=True)  # the running cloth can move between events
     ui.send('LEFTMOUSE', 'PRESS', alt=True)
     yield
     ui.send('LEFTMOUSE', 'RELEASE', alt=True)

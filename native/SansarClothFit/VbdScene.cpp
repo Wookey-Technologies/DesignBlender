@@ -884,6 +884,9 @@ bool VbdScene::beginSettle() {
     return true;
 }
 bool VbdScene::safetyCheckpoint(bool exactHandoff) {
+    // Animation permits intersecting prescribed shells. Cloth contacts and
+    // finite/element bounds still run; frame diagnostics report penetration.
+    if(animatedBody){hasValidatedSnapshot=true;return true;}
     SpeedScope profile(SpeedKernel::SafetyCheckpoint);
     ++metrics.safetyCheckpoints;
     std::string reason;
@@ -2636,7 +2639,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         else dynamicEndpoint={};
         if(reuseDetection&&epochReady)++dynamicEpochSteps;
         else dynamicEpochValid=false;
-        if(constructionPending_&&seams.progress==1)return weldConstructedSeams();
+        if(constructionPending_&&seams.progress==1&&!animatedBody)return weldConstructedSeams();
         if(!trajectory.exact()&&!recoveryBudgetAvailable(recoveryWork.elapsed()))return false;
         return true;
     } catch (const std::exception& e) {

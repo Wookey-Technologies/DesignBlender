@@ -237,6 +237,9 @@ class VbdScene {
     std::vector<BodyAttachment> attachments;
     BodyTrajectory trajectory;
     SurfaceValidator validator;
+    bool animatedBody = false;
+    uint32_t animationRefusals = 0;
+    void acceptAnimationPose(const Soa3&);
     // Harness-only observer receives every actual publication chord. Never gates.
     SurfaceValidator updateObserver;
     std::function<void(const BlockTrace&)> blockObserver; // serial, diagnostic only

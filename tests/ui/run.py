@@ -96,12 +96,12 @@ class UI:
         return self.garment()
 
     def screenshot(self, name):
-        """Save a picture if DESIGNBLENDER_SHOTS names a folder."""
+        """Draw the view, and save it if DESIGNBLENDER_SHOTS names a folder."""
         folder = os.environ.get("DESIGNBLENDER_SHOTS")
-        if folder:
-            with self.context():
-                # The screenshot may otherwise read a buffer from some frames ago.
-                bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=4)
+        with self.context():
+            # Overlay checks also need a current draw when no pictures are saved.
+            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=4)
+            if folder:
                 bpy.ops.screen.screenshot(filepath=os.path.join(folder, name + ".png"))
 
 

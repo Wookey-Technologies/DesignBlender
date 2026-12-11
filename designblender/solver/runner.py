@@ -24,7 +24,7 @@ class Runner:
     running, and goes back to "running" if something moves it again.
     """
 
-    def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None):
+    def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None, animation=False):
         self.state = "starting"
         self.error = ""
         self.steps = 0
@@ -42,8 +42,13 @@ class Runner:
         self._latest_scale = 1.0
         self._latest_progress = (0, 0, False)
         self._fit = None
+        self._frame = self._completed_frame = None
+        self._frame_busy = False
+        self._frame_ready = threading.Event()
+        self._bodies = bodies
         self._thread = threading.Thread(
-            target=self._run, args=(backend, data, bodies, gravity, floor), daemon=True)
+            target=self._run_frames if animation else self._run,
+            args=(backend, data, bodies, gravity, floor), daemon=True)
         self._thread.start()
 
     def take_positions(self):
@@ -105,11 +110,73 @@ class Runner:
     def stop(self, wait=True):
         """Stop after the current step. Starting can take seconds to stop."""
         self._stopping.set()
+        self._frame_ready.set()
         if wait:
             self._thread.join()
 
     def alive(self):
         return self._thread.is_alive()
+
+    def submit_frame(self, frame, bodies, matrix, seconds):
+        """One evaluated pose from the main thread; no Blender data is retained."""
+        from . import Body
+        from .moving import same_topology
+        same_topology(self._bodies, bodies)
+        copied = [Body(np.array(b.positions, copy=True), np.array(b.triangles, copy=True)) for b in bodies]
+        with self._lock:
+            if self._stopping.is_set() or self.state in {'failed', 'stopped'}:
+                raise SolverError('The animation has stopped. Simulate it again.')
+            if self._frame_busy or self._frame is not None or self._completed_frame is not None:
+                raise SolverError("Keep the completed frame before simulating the next one.")
+            self.revision += 1
+            self._frame_busy = True
+            self._frame = (frame, copied, np.array(matrix, copy=True), seconds)
+            self._frame_ready.set()
+
+    def take_frame(self):
+        with self._lock:
+            frame, self._completed_frame = self._completed_frame, None
+            return frame
+
+    def _run_frames(self, backend, data, bodies, gravity, floor):
+        simulation = None
+        try:
+            simulation = backend.start_animation(data, bodies, gravity, floor)
+            refusals = 0
+            self.state = 'running'
+            while not self._stopping.is_set():
+                self._frame_ready.wait()
+                if self._stopping.is_set():
+                    break
+                with self._lock:
+                    frame, bodies, matrix, seconds = self._frame
+                    self._frame = None
+                    self._frame_ready.clear()
+                steps = simulation.begin_frame(bodies, matrix, seconds) if seconds else 0
+                for step in range(steps):
+                    if self._stopping.is_set():
+                        break
+                    simulation.animation_step((step + 1) / steps, seconds / steps)
+                    self.steps += 1
+                else:
+                    positions = simulation.positions() if seconds else np.array(data.positions, copy=True)
+                    if not np.isfinite(positions).all():
+                        raise SolverError(f"Frame {frame}: the cloth has invalid coordinates.")
+                    from .moving import diagnostics
+                    report = diagnostics(data, bodies, positions)
+                    limited = simulation.animation_refusals()
+                    report['limited'] = limited - refusals
+                    refusals = limited
+                    with self._lock:
+                        self._completed_frame = frame, positions, report
+                        self._frame_busy = False
+            self.state = 'stopped'
+        except Exception as error:
+            self.error = str(error)
+            self.state = 'failed'
+        finally:
+            if simulation is not None:
+                simulation.close()
 
     def _run(self, backend, data, bodies, gravity, floor):
         simulation = None
