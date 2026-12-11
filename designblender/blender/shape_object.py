@@ -86,6 +86,9 @@ def apply_size(root):
     obj = find(root)
     if obj is not None:
         check_transform(obj)
+    if factor == 1:
+        return
+    if obj is not None:
         old_mesh = meshing.build(garment, cdt, piece_ids(root))
     editing.scale_garment(garment, factor)
     if obj is not None:

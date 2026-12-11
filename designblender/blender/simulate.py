@@ -96,6 +96,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         bodies = [] if target is None else [body.read(context, target)]
 
         root = state.root(context)
+        self.size = shape_object.size_factor(root)
         garment = store.load(root)
         mesh, positions, left_out = shape_object.starting_shape(root, garment)
         if not mesh.pieces:
@@ -119,6 +120,15 @@ class DESIGNBLENDER_OT_simulate(Operator):
                             + ", ".join(p.name for p in left_out))
         for warning in warnings:
             self.report({"WARNING"}, warning)
+
+        shape_object.apply_size(root)
+        if self.size != 1:
+            garment = store.load(root)
+            mesh, positions, _ = shape_object.starting_shape(root, garment)
+            self.data = data = solver.cloth_input(garment, mesh, positions)[0]
+            if bodies and data.holds:
+                self.hold_key = hold_record.key(garment, mesh, bodies[0])
+                hold_record.read(shape_object.find(root), self.hold_key, data)
 
         # Names, not objects: undo and file loading replace every object.
         self.root, self.saved = root.name, root[store.PROPERTY]
@@ -203,6 +213,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
             drape_record.write(obj.data, self.simulated_body, positions, self.settled)
             hold_record.write(obj.data, self.hold_key, self.data, positions)
         _message = f"{message} after {steps} steps" if steps else message
+        if abs(self.size - 1) > 1e-6:
+            _message += f". Pattern resized to {self.size:.0%}"
         state.redraw(context)
         return {"FINISHED"}
 
@@ -283,6 +295,8 @@ class DESIGNBLENDER_PT_simulate(Panel):
             row.operator(DESIGNBLENDER_OT_simulate.bl_idname, text="Stop", icon="PAUSE", depress=True)
             layout.label(text="Preparing..." if _runner.state == "starting"
                          else f"Running, step {_runner.steps}")
+            if abs(_operator.size - 1) > 1e-6:
+                layout.label(text=f"Pattern resized to {_operator.size:.0%}")
         else:
             row.operator(DESIGNBLENDER_OT_simulate.bl_idname, icon="PLAY")
             if _message:
