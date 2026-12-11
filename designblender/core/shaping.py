@@ -749,6 +749,8 @@ def _join_graphics(first, second):
 
 def _join_one(garment, seam, keep_line):
     from . import graphics, mirroring, stitches, symmetry
+    if seam.zipper is not None:
+        raise EditError("Turn the zipper into a plain seam before joining pieces")
     if not seam.enabled:
         raise EditError("Enable the seam before joining pieces")
     a, run_a = _join_run(garment, seam.a)

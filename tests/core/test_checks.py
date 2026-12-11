@@ -163,6 +163,8 @@ class SeamChecksTest(unittest.TestCase):
 
         body_v, body_t = make_cylinder(radius=0.18, height=1.0, segs=32, rings=10)
         pos, tris, chains = make_two_piece_tube(radius=0.22, height=0.50, segs=12, rings=8)
+        for chain, seam in zip(chains, g.seams):
+            chain.seam = seam.id
 
         class _FakeMesh:
             triangles = tris

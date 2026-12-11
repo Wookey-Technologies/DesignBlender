@@ -36,6 +36,7 @@ class SeamChain:
     seam: str
     a: np.ndarray
     b: np.ndarray
+    fractions: np.ndarray | None = None  # position along the whole seam, including breaks
 
 
 @dataclass
@@ -355,17 +356,19 @@ def _pair(seam_id, a, b, edges, counts, edge_vertices):
     chains = []
     for ours, theirs in _matched_stretches(seam_id, a, b, edges):
         x, y = vertices(ours), vertices(theirs)
+        fractions = np.linspace(ours[3], ours[4], len(x))
         if chains and chains[-1][0][-1] == x[0] and chains[-1][1][-1] == y[0]:
             chains[-1][0].extend(x[1:])
             chains[-1][1].extend(y[1:])
+            chains[-1][2].extend(fractions[1:])
         else:
-            chains.append((list(x), list(y)))
+            chains.append((list(x), list(y), list(fractions)))
     result = []
-    for x, y in chains:
+    for x, y, fractions in chains:
         x, y = np.array(x), np.array(y)
         apart = x != y  # the tip of a dart is one vertex on both sides
         if apart.any():
-            result.append(SeamChain(seam_id, x[apart], y[apart]))
+            result.append(SeamChain(seam_id, x[apart], y[apart], np.array(fractions)[apart]))
     return result
 
 
