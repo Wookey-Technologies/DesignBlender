@@ -25,7 +25,7 @@ class TrimTest(unittest.TestCase):
         self.assertEqual(d.loads(d.dumps(self.g)), self.g)
         data = json.loads(d.dumps(self.g))
         self.assertEqual(data['schema_version'], d.SCHEMA_VERSION)
-        for version in range(1, d.SCHEMA_VERSION):
+        for version in range(1, 12):
             old = copy.deepcopy(data)
             old['schema_version'] = version
             del old['garment']['trims']

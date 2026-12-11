@@ -477,6 +477,61 @@ unfastens its buttons. Parts of one color share a material. Select the separate
 parts object in the Outliner to replace it in Material Properties. Sansar
 export omits buttons and buttonholes and reports this.
 
+## Hardware
+
+Hardware is any mesh you modeled: a buckle, badge, stud, D-ring or charm.
+Piping and binding remain **Trims**. Hardware is visual and rigid; it adds no
+weight or collision to the cloth in this version.
+
+In the Pattern Editor, select the **Hardware** tool to show its panel. In 3D,
+open **Hardware** in the DesignBlender sidebar. Choose the source **Mesh**, then **Place on Cloth**
+and click the garment in the 3D view or a piece in the Pattern Editor. The
+source object's local XY plane is its mounting face; local +Z points away
+from the cloth. Its origin is the fastening point. Its object scale is kept;
+its location, object rotation and modifiers are not copied. Orient the mesh
+in Edit Mode when choosing a different mounting face. The original object is
+left untouched.
+
+Use **Select Hardware** in the Pattern Editor, or **Select / Move** in 3D.
+Drag to move, Shift drag to turn, or Ctrl drag to scale. **Rotate** and **Scale**
+also start mouse tools: press away from the fastening point and drag around
+it or toward it. The panel has precise X, Y, Rotation and Lift fields, Larger
+and Smaller buttons, **Flip Side**, **Duplicate**, and **Delete**. Lift is the
+gap from the selected cloth face. Esc cancels a drag. Undo and redo include
+placement, edits, rows and deletion. A small turned square marks each anchor
+in the Pattern Editor.
+
+Set **Copies** and **Offset**, then choose **Row Between Two Picks** and click
+two positions on the hardware's piece. The new copies include both picked
+positions. For **Row Along Selected Edge / Line**, first select one outline
+edge or internal line, then select the hardware in its panel list. Offset is
+to the left as you walk the path. Open paths leave half a spacing at each end;
+closed paths go around once. The original hardware stays in place. A row that
+would put an anchor outside the cloth or in a hole is refused as a whole.
+
+Each copy shares the source mesh datablock, including its materials, UVs and
+custom normals. Mesh edits appear on every copy. Renaming the source is safe;
+deleting its object keeps the mesh used by the garment. If the mesh datablock
+itself is deleted, a message names the missing hardware and it is skipped.
+Choose a replacement Mesh and **Use Mesh for Selected** to restore it. Save
+the .blend file to keep the mesh links. A saved JSON starter keeps the anchors
+but does not package mesh assets; choose their meshes again after loading it.
+
+Hardware follows the displayed cloth during simulation and the finished
+Triangles or Quads mesh, including density and thickness. Each fastening uses
+a surface point and a frame in the piece's flat directions; the mesh never
+bends with the cloth. On an attached armature, four frame points share one
+blended bone weight set. Only the frame's rotation and position are used, so
+the hardware keeps its size without shearing. Animation frames and renders
+update it too.
+
+Pattern shape edits carry the anchor. Resizing a piece keeps the modeled
+hardware size; resizing the whole garment scales its hardware and lift too.
+Mirror pairs and symmetry reflect the mesh and its placement. Cuts transfer
+each anchor to its remaining cloth; joins keep it. Cutting a hole under an
+anchor removes it and reports its ID. DXF and SVG omit hardware, and Sansar's
+current cloth format omits it and lists each name in the export report.
+
 ## Seam allowance
 
 Seam allowance is extra cloth outside the line you sew along, used when cutting real

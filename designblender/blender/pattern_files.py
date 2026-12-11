@@ -117,6 +117,9 @@ class _Export:
             return {"CANCELLED"}
         if state.garment(context).trims:
             self.report({"WARNING"}, "Pattern files leave out piping and binding; save the garment to keep them")
+        names = [item.name for piece in state.garment(context).pieces for item in piece.hardware]
+        if names:
+            self.report({'WARNING'}, 'Pattern files leave out hardware: '+', '.join(names))
         self.report({"INFO"}, "Exported pattern")
         return {"FINISHED"}
 

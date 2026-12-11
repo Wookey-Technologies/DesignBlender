@@ -59,7 +59,7 @@ def mirror_copy(garment, piece_ids, gap=0.05):
         target.grain = -source.grain
         parts = [*source.points, *(e.id for e in piece_edges(source)),
                  *(l.id for l in source.lines), *(n.id for n in source.notches),
-                 *(x.id for x in source.buttons + source.buttonholes)]
+                 *(x.id for x in source.buttons + source.buttonholes + source.hardware)]
         garment.pairs.append(Pair(garment.new_id("pair"), source.id, target.id,
                                   match={i: ids[i] for i in parts}))
         editing._mirror_geometry(garment, source)
@@ -251,7 +251,7 @@ def _pair_pieces(garment, source_id, target_id):
     for line in source.lines:
         other = next(l for l in target.lines if l.id == ids[line.id])
         other.fold = copy.deepcopy(line.fold)
-    for name in ('buttons', 'buttonholes'):
+    for name in ('buttons', 'buttonholes', 'hardware'):
         ours, theirs = getattr(source, name), list(getattr(target, name))
         _count(source, target, len(ours), len(theirs), name)
         for item in ours:

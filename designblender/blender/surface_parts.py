@@ -15,8 +15,8 @@ _cache = {}
 
 
 def kinds():
-    from . import stitch_mesh, zipper_mesh, button_mesh, trim_mesh
-    return stitch_mesh, zipper_mesh, button_mesh, trim_mesh
+    from . import stitch_mesh, zipper_mesh, button_mesh, trim_mesh, hardware_mesh
+    return stitch_mesh, zipper_mesh, button_mesh, trim_mesh, hardware_mesh
 
 
 def find(root, mark):
@@ -24,6 +24,8 @@ def find(root, mark):
 
 
 def remove(root, kind):
+    if hasattr(kind, 'remove'):
+        kind.remove(root)
     obj = find(root, kind.MARK)
     if obj:
         mesh = obj.data
@@ -117,6 +119,8 @@ def _surface(source, depsgraph, both=False, cache=None):
             world = np.array(shape_object.world_matrix(source))
             positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
             result = Surface((*cache['front'], positions[cache['front_vertices']]))
+            result.vertices = cache['front_vertices']
+            result.back_vertices = cache['back_vertices'] if both else None
             result.back = (*cache['back'], positions[cache['back_vertices']]) if both else None
             result.mid_surface = cache['mid_surface']
             return result
@@ -146,6 +150,8 @@ def _surface(source, depsgraph, both=False, cache=None):
         corners = positions[vertices.reshape(-1, 3)]
         pieces = list(source.data.get(shape_object._MARK, source.data.get(finished_mesh._PIECES, ())))
         result = Surface((pieces, owner[front], flat[front].astype(float), corners[front]))
+        result.vertices = vertices.reshape(-1, 3)[front]
+        result.back_vertices = vertices.reshape(-1, 3)[area < -1e-20] if both else None
         result.back = (owner[area < -1e-20], flat[area < -1e-20].astype(float), corners[area < -1e-20]) if both else None
         result.mid_surface = shape_object._MARK in source.data
         if cache is not None:
@@ -196,9 +202,10 @@ def refresh(root, garment=None, live=False):
     source = _source(root)
     if source is None or source.mode == 'EDIT':
         for kind, _ in present:
-            obj = find(root, kind.MARK)
-            if obj:
-                obj.hide_viewport = obj.hide_render = True
+            objects = kind.instances(root) if hasattr(kind, 'instances') else [find(root, kind.MARK)]
+            for obj in objects:
+                if obj:
+                    obj.hide_viewport = obj.hide_render = True
         _dirty.discard(root.name)
         _busy.discard(root.name)
         return
@@ -210,6 +217,9 @@ def refresh(root, garment=None, live=False):
         for kind, items in present:
             obj = find(root, kind.MARK)
             cache = _cache.setdefault((root.name, kind.MARK), {})
+            if hasattr(kind, 'refresh') and hasattr(kind, 'instances'):
+                kind.refresh(root, garment, surface, source, cache, live=live)
+                continue
             positions, faces, indices = kind.geometry(garment, surface, cache)
             if hasattr(kind, 'clearance'):
                 positions = kind.clearance(root, source, positions, cache)
@@ -303,9 +313,10 @@ def _tick():
         else:
             source = _source(root)
             for kind in kinds():
-                obj = find(root, kind.MARK)
-                if obj:
-                    _visibility(obj, source if source and source.mode != 'EDIT' else None)
+                objects = kind.instances(root) if hasattr(kind, 'instances') else [find(root, kind.MARK)]
+                for obj in objects:
+                    if obj:
+                        _visibility(obj, source if source and source.mode != 'EDIT' else None)
     return .05
 
 
@@ -322,7 +333,9 @@ def _changed(scene, depsgraph):
             continue
         _active.add(root.name)
         source = finished_mesh.find(root) if root.get(finished_mesh._SHOW) else shape_object.find(root)
-        if (root.session_uid in updated or (source and
+        from . import finish_armature
+        rig = source.get(finish_armature._RIG) if source else None
+        if (root.session_uid in updated or (rig and rig.session_uid in updated) or (source and
                 (source.session_uid in updated or source.data.session_uid in updated))):
             moved(root)
 
