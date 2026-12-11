@@ -22,8 +22,9 @@ def _piece(piece, edges, counts, cdt):
     flat = points @ rotation
     borders = [loop @ rotation for loop in loops]
     low, high = borders[0].min(axis=0), borders[0].max(axis=0)
-    columns = np.arange(low[0] + spacing / 2, high[0], spacing)
-    rows = np.arange(low[1] + spacing / 2, high[1], spacing)
+    # Fit whole cells into the piece, so straight edges continue the grid.
+    columns, rows = [np.linspace(low[k], high[k], max(2, round((high[k]-low[k]) / spacing) + 1))[1:-1]
+                     for k in (0, 1)]
     x, y = np.meshgrid(columns, rows)
     grid = np.column_stack((x.ravel(), y.ravel()))
     keep = meshing._inside(borders, grid)
@@ -165,7 +166,9 @@ def pair(triangles, rest, positions, own, garment, pieces, protected):
         uv = fabrics.pattern_uv(flat, grains[pieces[own[i]]])
         arms = np.roll(uv, -1, axis=0)-uv
         turn = arms[:, 0]*np.roll(arms, -1, axis=0)[:, 1]-arms[:, 1]*np.roll(arms, -1, axis=0)[:, 0]
-        if (turn <= 1e-16).any():
+        length = np.linalg.norm(arms, axis=1)
+        # Corners between about 15 and 165 degrees; two triangles are better than a sliver.
+        if (turn <= .25 * length * np.roll(length, -1)).any():
             continue
         solid = positions[quad]
         front = np.cross(np.roll(solid, -1, axis=0)-solid, np.roll(solid, -2, axis=0)-solid)

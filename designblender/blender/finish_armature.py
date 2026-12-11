@@ -99,14 +99,18 @@ def _weights(obj, target, rig, names):
     for i, point in enumerate(cloth):
         nearest = tree.find_nearest(point)
         reach = max(nearest[3]*1.5, radius)
+        limit = 16 * reach
         candidates = tree.find_nearest_range(point, reach) or [nearest]
-        for _ in range(4):
-            if any(normals[h[2]] @ normal[i] > .2 for h in candidates):
+        while True:
+            faces = np.fromiter((h[2] for h in candidates), int, len(candidates))
+            facing = normals[faces] @ normal[i]
+            if (facing > .2).any() or reach >= limit:
                 break
             reach *= 2
             candidates = tree.find_nearest_range(point, reach) or candidates
         # Prefer the outward surface facing this cloth, even beside another shell.
-        hit, _, face, _ = min(candidates, key=lambda h: h[3]/(.15 + max(0, normals[h[2]] @ normal[i]))**2)
+        distance = np.fromiter((h[3] for h in candidates), float, len(candidates))
+        hit, _, face, _ = candidates[int(np.argmin(distance / (.15 + np.maximum(0, facing))**2))]
         a, b, c = corners[face]
         u, v, d = b-a, c-a, np.array(hit)-a
         uu, uv, vv = u@u, u@v, v@v

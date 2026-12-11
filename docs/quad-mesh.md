@@ -5,11 +5,13 @@ Triangles remain the default. Selecting Quads starts at Density 0 unless the
 designer has already set Density. Sansar export still reads the simulation mesh.
 
 `core/quads.py` reuses `meshing.py`'s curve samples, shared seam cuts and segment
-counts, including several-to-one seams. A square grain grid stops half a cell
-from constraints. CDT fills that band. After the existing conservative seam
+counts, including several-to-one seams. A grain grid, sized to fit
+whole cells into the piece's bounds so straight edges continue it, stops half a
+cell from constraints. CDT fills that band. After the existing conservative seam
 weld, convex neighboring triangles pair in grain order. Outline and internal
 edges cannot disappear; folds receive subdivision creases. Triangles remain
-where pairing would reverse a corner or cross a sharp draped fold.
+where pairing would reverse a corner, make one sharper than about 15 or wider
+than about 165 degrees, or cross a sharp draped fold.
 
 New positions use barycentric lookup in each piece's simulated triangles.
 Samples outside a curved border's old chords extend the nearest triangle.
@@ -41,8 +43,8 @@ displacement is stored in rest space while attached, so pose changes do not
 subtract a displacement pointing in an old direction. New drapes recopy weights.
 
 Initial Blender 5.3 measurements: 9,892 points in 1.7 s for the planar quad
-benchmark (100% quads); 10,100 points in 14.7 s for attachment, including surface
-search and inverse verification. Two-bone 45-degree motion measured maximum
+benchmark (100% quads); for attachment, the surface search over 10,000 points and
+a 50,880-triangle body takes 3.1 s, most of the total. Two-bone 45-degree motion measured maximum
 edge stretch ratios of 1.086 with linear skinning and 1.109 with Preserve Volume;
 drape errors rounded below 0.0001 mm. These are fixtures, not quality guarantees
 for arbitrary garments. `tests/render_quads.py` writes the before/after

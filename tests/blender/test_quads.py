@@ -80,6 +80,20 @@ class QuadTest(unittest.TestCase):
             add_rectangle(g, 'Tab', .001, .002)
             self.check(g, size)
 
+    def test_rectangle_of_any_size_is_all_square_quads(self):
+        for width, height, size in ((.5, .7, .02), (.4963, .7071, .02), (.2, .31, .035)):
+            with self.subTest(width=width, height=height, size=size):
+                g = new_garment('Square')
+                add_rectangle(g, 'Panel', width, height)
+                _, result, share = self.check(g, size)
+                self.assertGreater(share, .98)
+                for face, rest in zip(result.faces, result.rest):
+                    if len(face) == 4:
+                        arms = np.roll(rest, -1, axis=0)-rest
+                        length = np.linalg.norm(arms, axis=1)
+                        sine = np.cross(arms, np.roll(arms, -1, axis=0))/(length*np.roll(length, -1))
+                        self.assertGreater(sine.min(), .9)
+
     def test_grain_grid_and_barycentric_detail(self):
         for angle in (0, .4, 1.2):
             g = pattern('plain', .01)
