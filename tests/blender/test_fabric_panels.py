@@ -62,13 +62,16 @@ class _FakeLayout:
     def label(self, text="", **_kwargs):
         self.labels.append(text)
 
+    def menu(self, _name, text="", **_kwargs):
+        self.labels.append(text)
+
     def prop(self, *_args, **_kwargs):
         pass
 
     def operator(self, *_args, **_kwargs):
         return type("_Op", (), {})()
 
-    def menu(self, *_args, **_kwargs):
+    def popover(self, *_args, **_kwargs):
         pass
 
     def row(self, **_kwargs):

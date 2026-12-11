@@ -69,7 +69,7 @@ _HELPERS = {
 _SETTINGS = {
     'draft_edits': 'align_pieces distribute_pieces',
     'editing': 'move_pieces rotate_pieces',
-    'fabrics': 'add_fabric duplicate_fabric apply_preset delete_fabric set_default_fabric set_fabric set_garment_particle_distance set_piece',
+    'fabrics': 'add_fabric add_saved_fabric duplicate_fabric apply_preset delete_fabric set_default_fabric set_fabric set_garment_particle_distance set_piece',
     'graphics': 'reorder_graphic',
     'seam_allowance': 'set_pieces set_edges',
     'starters': 'place_on_human_guides clear_pieces_from_body transform_garment_placement',

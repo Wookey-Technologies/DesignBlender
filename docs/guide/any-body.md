@@ -83,7 +83,8 @@ world axes. Leave that object scale in place. Set **Simulation > Body** to
 4. Choose **Sew Edges**. Join A's right edge to B's left, B's right to C's left,
    C's right to D's left, and D's right to A's left. Click near the bottom of
    both edges for every seam. Keep the horizontal edges open.
-5. Use **Fabric > Apply Preset > Cotton Poplin** and choose an orange Color.
+5. In **Fabric**, open **Fabric Library**, click the picture, choose **Cotton
+   Poplin** and click **Replace**. Choose an orange Color.
    Set the garment's **Particle Distance (mm)** to **10** and the fabric's
    **Thickness (mm)** to **1**.
 
