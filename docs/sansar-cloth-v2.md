@@ -1,7 +1,7 @@
 # SANSAR_cloth v2: garment file format (draft)
 
-Status: **draft for review.** DesignBlender has no v2 exporter and Sansar has
-no v2 importer yet. The fixture generator is not a production exporter.
+Status: **draft, exporter implemented.** DesignBlender exports and validates v2.
+Sansar has no v2 importer yet. The fixture generator is separate from the exporter.
 Field names and rules may change until both sides implement v2.
 
 This document is the single source of truth for the format. The exporter, the
