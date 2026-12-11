@@ -156,6 +156,20 @@ def _check_garment_geometry(testcase, garment):
 
 
 class StarterDraftingTest(unittest.TestCase):
+    def test_starters_for_a_three_centimeter_body(self):
+        for kind in starters.STARTER_IDS:
+            with self.subTest(kind=kind):
+                garment = starters.draft(kind, **starters.default_measurements(kind, .03 / 1.70))
+                _check_garment_geometry(self, garment)
+                self.assertLess(garment.particle_distance, .002)
+                self.assertTrue(all(f.thickness < .0001 for f in garment.fabrics))
+
+    def test_one_small_measurement_keeps_the_other_defaults(self):
+        garment = starters.draft("tube", length=.01)
+        direct = starters.draft_tube(length=.01)
+        for piece, expected in zip(garment.pieces, direct.pieces):
+            np.testing.assert_allclose(list(piece.points.values()), list(expected.points.values()))
+
     def test_all_starters_across_scales_from_toy_to_giant(self):
         for scale in (0.18, 0.5, 1.0, 2.0, 3.5):  # 0.3 m toy up to 6 m giant
             for kind in starters.STARTER_IDS:
@@ -495,6 +509,24 @@ class StarterHelpersTest(unittest.TestCase):
                 self.assertLess(props["end_girth"], props["start_girth"])
                 # Chord direction aligns with the cone Z axis.
                 self.assertGreater(abs(props["frame_direction"][2]), 0.99)
+
+    def test_tiny_drag_measures_a_tube_instead_of_using_the_click_length(self):
+        vertices, triangles = _make_cylinder(radius=.0014, length=.006, n_seg=24, n_rings=8)
+        section = starters.find_cross_section(vertices, triangles, [.0014, 0, 0])
+        props = starters.around_body_properties("tube", section, drag_offset=.002, panels=4)
+        self.assertAlmostEqual(props["length"], .002)
+        garment = starters.draft("tube", **{k: props[k] for k in
+            ("panels", "start_girth", "end_girth", "length", "ease")})
+        _check_garment_geometry(self, garment)
+
+    def test_short_wide_skirt_starts_with_a_possible_flare(self):
+        vertices, triangles = _make_cylinder(radius=.4, length=.6, n_seg=24, n_rings=8)
+        section = starters.find_cross_section(vertices, triangles, [.4, 0, 0])
+        props = starters.around_body_properties("skirt", section, drag_offset=-.07)
+        self.assertGreater(props["flare"], 1.)
+        self.assertLess(props["flare"], 2.)
+        garment = starters.draft("skirt", **{k: props[k] for k in ("waist_girth", "length", "flare", "ease")})
+        _check_garment_geometry(self, garment)
 
     def test_cross_section_axis_cone_oval_bent_end_joint_trunk(self):
         def ang_err(a, b):

@@ -236,7 +236,7 @@ def _body_scale(context):
         return 1.0
     extent = np.ptp(surface.positions, axis=0)
     size = float(extent.max())
-    return max(size / 1.70, 0.05) if size > 1e-4 else 1.0
+    return max(size / 1.70, 1e-3) if size > 1e-4 else 1.0
 
 
 def _clearance_surface(context):
@@ -477,22 +477,22 @@ class _MeasurementProps:
                ("square", "Square", "Square or rectangular poncho")),
         default="round",
     )
-    start_girth: FloatProperty(name="Start Girth", subtype="DISTANCE", default=0.36, min=0.005, max=50.0)
-    end_girth: FloatProperty(name="End Girth", subtype="DISTANCE", default=0.36, min=0.005, max=50.0)
-    neck_girth: FloatProperty(name="Neck Girth", subtype="DISTANCE", default=0.36, min=0.005, max=50.0)
-    chest_girth: FloatProperty(name="Chest Girth", subtype="DISTANCE", default=0.92, min=0.01, max=50.0)
-    waist_girth: FloatProperty(name="Waist Girth", subtype="DISTANCE", default=0.78, min=0.01, max=50.0)
-    hip_girth: FloatProperty(name="Hip Girth", subtype="DISTANCE", default=0.98, min=0.01, max=50.0)
-    length: FloatProperty(name="Length", subtype="DISTANCE", default=0.58, min=0.005, max=50.0)
-    width: FloatProperty(name="Width", subtype="DISTANCE", default=0.14, min=0.005, max=50.0)
-    shoulder_width: FloatProperty(name="Shoulder Width", subtype="DISTANCE", default=0.38, min=0.005, max=50.0)
-    neck_width: FloatProperty(name="Neck Width", subtype="DISTANCE", default=0.17, min=0.005, max=25.0)
-    armhole_depth: FloatProperty(name="Armhole Depth", subtype="DISTANCE", default=0.22, min=0.005, max=25.0)
-    sleeve_length: FloatProperty(name="Sleeve Length", subtype="DISTANCE", default=0.22, min=0.005, max=25.0)
-    cuff_girth: FloatProperty(name="Cuff Girth", subtype="DISTANCE", default=0.34, min=0.005, max=25.0)
-    outseam: FloatProperty(name="Outseam", subtype="DISTANCE", default=1.00, min=0.01, max=50.0)
-    inseam: FloatProperty(name="Inseam", subtype="DISTANCE", default=0.76, min=0.005, max=50.0)
-    hem_girth: FloatProperty(name="Hem Girth", subtype="DISTANCE", default=0.38, min=0.005, max=50.0)
+    start_girth: FloatProperty(name="Start Girth", subtype="DISTANCE", default=0.36, min=0.0001, max=50.0)
+    end_girth: FloatProperty(name="End Girth", subtype="DISTANCE", default=0.36, min=0.0001, max=50.0)
+    neck_girth: FloatProperty(name="Neck Girth", subtype="DISTANCE", default=0.36, min=0.0001, max=50.0)
+    chest_girth: FloatProperty(name="Chest Girth", subtype="DISTANCE", default=0.92, min=0.0001, max=50.0)
+    waist_girth: FloatProperty(name="Waist Girth", subtype="DISTANCE", default=0.78, min=0.0001, max=50.0)
+    hip_girth: FloatProperty(name="Hip Girth", subtype="DISTANCE", default=0.98, min=0.0001, max=50.0)
+    length: FloatProperty(name="Length", subtype="DISTANCE", default=0.58, min=0.0001, max=50.0)
+    width: FloatProperty(name="Width", subtype="DISTANCE", default=0.14, min=0.0001, max=50.0)
+    shoulder_width: FloatProperty(name="Shoulder Width", subtype="DISTANCE", default=0.38, min=0.0001, max=50.0)
+    neck_width: FloatProperty(name="Neck Width", subtype="DISTANCE", default=0.17, min=0.0001, max=25.0)
+    armhole_depth: FloatProperty(name="Armhole Depth", subtype="DISTANCE", default=0.22, min=0.0001, max=25.0)
+    sleeve_length: FloatProperty(name="Sleeve Length", subtype="DISTANCE", default=0.22, min=0.0001, max=25.0)
+    cuff_girth: FloatProperty(name="Cuff Girth", subtype="DISTANCE", default=0.34, min=0.0001, max=25.0)
+    outseam: FloatProperty(name="Outseam", subtype="DISTANCE", default=1.00, min=0.0001, max=50.0)
+    inseam: FloatProperty(name="Inseam", subtype="DISTANCE", default=0.76, min=0.0001, max=50.0)
+    hem_girth: FloatProperty(name="Hem Girth", subtype="DISTANCE", default=0.38, min=0.0001, max=50.0)
     flare: FloatProperty(name="Flare", default=2.0, min=1.0, max=6.0, precision=2)
     sweep: FloatProperty(name="Sweep", default=1.35, min=0.6, max=1.85, precision=2)
     ease: FloatProperty(name="Ease", subtype="DISTANCE", default=0.04, min=0.0, max=20.0)
@@ -942,7 +942,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
         self._drag_end_max_r = None
         self._drag_end_loop = None
 
-        if abs(self._drag_offset) > max(0.05 * sec.radius, 0.005):
+        if abs(self._drag_offset) > max(0.05 * sec.radius, min(0.005, 0.1 * sec.radius)):
             sampled = starters.cross_section_at_offset(
                 self._section_mesh, None, sec, self._drag_offset,
             )
