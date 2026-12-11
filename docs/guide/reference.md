@@ -222,6 +222,37 @@ for the next run. Frozen cloth stays fixed while running, but its pattern also
 resizes when stopping. Fit is a global size change; use Edit Shape to change
 only a neckline, armhole or other local fit.
 
+Open **Simulation > Fit Map** to color the draped cloth. Choose **Off**,
+**Stretch**, **Along Grain**, **Across Grain** or **Distance to Body**.
+Each map remembers one **Range**, initially **20%** for stretch or **20 mm**
+for distance. The legend shows the units and the ends of that range; values
+beyond it keep the end color. Point at visible cloth to read its value in the
+legend. Viewport Overlays must be on.
+
+**Stretch** shows the largest extension in any direction. **Along Grain** and
+**Across Grain** follow each piece's grain. Blue means no extension or
+compression; green through yellow means increasing extension. Folds and ease
+are not colored as tightness. Measurements use the simulation's fabric rest
+size, including shrinkage and the reached Fit size. Elastic pulls the cloth
+with its own relaxed length; gathered fabric can remain neutral while its
+stretched neighbors light up. Values are averaged by rest area within each
+piece, keeping the two sides of a sewn join separate. These are fabric
+extension measurements, not pressure readings.
+
+**Distance to Body** measures to the collision surface used for this drape,
+including any openings closed or sheets thickened for collision. Purple is
+negative distance inside a closed surface, pale is zero, and orange is a
+positive gap in millimeters. Open or inconsistently wound surfaces have an
+unsigned gap: the legend says that the side is unknown. This works with
+nonhuman shapes and separate body parts too.
+
+Maps update during Simulate and remain on the stopped drape. Distance may
+briefly say **Updating fit map…** while its measurement finishes; colors
+appear only on the matching cloth shape. **Off** stops measurements. Editing
+the pattern or mesh, transforming the stopped shape or body, Undo, Redo, or
+loading a file clears the result. Simulate again to measure the new shape.
+Maps change only the view, leaving the garment's materials and colors intact.
+
 ## Pins
 
 A pin holds a small spot of cloth, as a dressmaker's pin does on a dress form.
