@@ -52,6 +52,16 @@ def topology(mesh):
                         for c in mesh.chains])
 
 
+def same_structure(shape, pieces, pattern):
+    """Whether only outlines moved since this cloth was made: same pieces, lines and seams."""
+    return bool(shape.pattern and pattern and shape.topology and shape.pieces == pieces
+                and np.array_equal(shape.triangles, shape.topology['triangles'])
+                and shape.pattern.get('_seams') == pattern.get('_seams')
+                and all(a and b and a['points'].keys() == b['points'].keys()
+                        and a.get('structure') == b.get('structure')
+                        for a, b in ((shape.pattern.get(p), pattern.get(p)) for p in pieces)))
+
+
 def reuse(shape, mesh):
     """Keep existing folds when new diagonals would cut through the old cloth.
 
@@ -60,17 +70,11 @@ def reuse(shape, mesh):
     Hand-edited connectivity and structural edits use ordinary transfer instead.
     """
     from .meshing import SeamChain
-    if (not shape.pattern or not mesh.pattern or not shape.topology
-            or shape.pieces != mesh.pieces
-            or not np.array_equal(shape.triangles, shape.topology['triangles'])
-            or shape.pattern.get('_seams') != mesh.pattern.get('_seams')):
+    if not same_structure(shape, mesh.pieces, mesh.pattern):
         return None
     rest = shape.rest.copy()
     for i, piece in enumerate(mesh.pieces):
-        a, b = shape.pattern.get(piece), mesh.pattern.get(piece)
-        if (not a or not b or a['points'].keys() != b['points'].keys()
-                or a.get('structure') != b.get('structure')):
-            return None
+        a, b = shape.pattern[piece], mesh.pattern[piece]
         own = shape.vertex_piece == i
         rest[own] = _material_points(b, a, shape.rest[own])
     points = rest[shape.triangles]

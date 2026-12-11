@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
+from types import SimpleNamespace
+
 import bpy
 import numpy as np
 
-from designblender.blender import fit_map, outfit, shape_object, simulate, store
+from designblender.blender import fit_map, outfit, shape_object, simulate, steam, store
+from designblender.core import editing, lines
 from test_cloth_drag import move, prepare, stop
 from test_simulate import start, until
 
@@ -191,4 +194,54 @@ def test_steam_kept_outer_cloth_blocks_the_moving_inner_cloth(ui):
     with ui.context():
         bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
     bpy.context.scene.designblender_fit_map.mode = 'OFF'
+    yield
+
+
+def test_steam_says_to_simulate_after_an_edit_before_the_stroke(ui):
+    prepare(ui)
+    ui.tool('steam')
+    bpy.context.scene.designblender_steam.radius = .07
+    root = bpy.context.scene.designblender.garment
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    sidebar.active_panel_category = 'DesignBlender'
+    yield
+    assert not steam.edited(bpy.context)
+
+    # Moving a corner already leaves the cloth usable.
+    g = store.load(root)
+    editing.transform_points(g, [next(iter(g.pieces[0].points))], (-.01, 0))
+    store.save(root, g, undo_message='Move a corner')
+    yield
+    assert not steam.edited(bpy.context)
+    yield from stroke(ui)
+    assert amount() > 0, 'Steam refused cloth that still fits the pattern'
+
+    # A crease changes the mesh.
+    g = store.load(root)
+    sheet = g.pieces[0]
+    before = amount()
+    lines.add_line(g, sheet.id, [(sheet.outline[0].id, .5), (sheet.outline[2].id, .5)])
+    store.save(root, g, undo_message='Add a crease')
+    yield
+    assert steam.edited(bpy.context)
+    labels = []
+    status = SimpleNamespace(layout=SimpleNamespace(label=lambda text, icon: labels.append(text)))
+    with ui.context():
+        steam.draw_status(status, bpy.context)
+    assert labels == ['Simulate the edited pattern before steaming it']
+    ui.screenshot('steam-after-edit')
+    yield from stroke(ui)
+    assert amount() == before, 'Steam changed an edited pattern'
+    start(ui)
+    runner = simulate._runner
+    yield from until(lambda: runner.steps > 3, 'simulating the edited pattern')
+    assert not steam.edited(bpy.context)
+    yield from stop(ui)
+    assert not steam.edited(bpy.context)
+    yield from stroke(ui, x=-.1)
+    assert amount() > before
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
+        steam.draw_status(status, bpy.context)
+    assert len(labels) == 1, 'the status bar speaks without the Steam tool'
     yield

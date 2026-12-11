@@ -743,6 +743,12 @@ drape the stroke is saved immediately, and the cloth responds at the next
 shrink and negative values stretch. Fit Map's stretch measurements use the
 steamed rest size, including Shrinkage and Fit.
 
+Adding or removing a line, dart, point or seam leaves the stopped cloth on the
+old pattern. **Simulate** once before steaming it. Until then the Steam panel
+says **Simulate the edited pattern before steaming it**, and so does the status
+bar while you hold the Steam tool. Moving points or bending edges can keep using
+the old cloth if its triangles remain valid.
+
 One **Undo** removes one stroke. Undo during Simulate also stops the simulation.
 **Clear Selected** clears the pieces selected in the Pattern Editor; **Clear All**
 clears the active garment, including when several garments are running.
