@@ -9,7 +9,7 @@ import numpy as np
 from .. import solver
 from ..core import colorways, steam
 from ..core.meshing import SeamChain
-from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, store, tack_body
+from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
 
 
 def obstacle(root):
@@ -100,6 +100,11 @@ def resize(run):
 
 
 def begin(run, bodies):
+    if hasattr(run, 'entries'):
+        # The primary run now has every resized member and Keep Still surface.
+        start_clearance.prepare(run.entries, bodies)
+        if len(run.entries) > 1:
+            run.combined.positions = np.concatenate([data.positions for _, data, _ in run.entries])
     root = bpy.data.objects[run.root]
     obj = shape_object.show(root, run.mesh_data, run.positions)
     run.shape, run.mesh, run.count = obj.name, obj.data.session_uid, len(run.positions)
