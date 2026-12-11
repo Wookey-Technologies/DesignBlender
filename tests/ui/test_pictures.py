@@ -211,6 +211,54 @@ def test_pictures_tool_moves_turns_resizes_and_removes(ui):
     assert state.root(bpy.context)[store.PROPERTY] == document
 
 
+def test_picture_keys_near_the_middle_change_nothing_until_the_mouse_moves(ui):
+    _add(ui)
+    yield
+    ui.tool("pictures")
+    yield
+    before = pictures.placement(_item())
+    middle, pixel = np.array(before.position), pattern_editor.pixel_size(ui.region)
+
+    def shown():
+        return pictures.visible(state.root(bpy.context))[0][1]
+
+    for key in ("S", "R"):
+        for away in (0.0, 3.0, 60.0):
+            ui.move(middle + (0.0, away * pixel))
+            yield
+            yield from ui.key(key)
+            assert shown() == before, (key, away, shown())
+            yield from ui.key("RET")
+            np.testing.assert_allclose((_item().width, _item().rotation), (before.width, before.rotation), atol=1e-7)
+            np.testing.assert_allclose(_item().position, before.position, atol=1e-6)
+        # From the middle outward there is no jump, and then it follows the pointer.
+        ui.move(middle)
+        yield
+        yield from ui.key(key)
+        last = shown()
+        for away in range(2, 42, 2):
+            ui.move(middle + (0.0, away * pixel))
+            yield
+            now = shown()
+            assert abs(now.width / last.width - 1.0) < 0.35 and abs(now.rotation - last.rotation) < 0.2, (key, away)
+            last = now
+        if key == "S":
+            assert last.width > before.width * 2.0
+        else:
+            ui.move(middle + (-40.0 * pixel, 0.0))
+            yield
+            assert abs(shown().rotation - math.pi / 2) < 0.1, shown().rotation
+        yield from ui.key("ESC")
+        assert shown() == before
+    # A typed factor works from the middle too.
+    ui.move(middle)
+    yield
+    yield from ui.key("S")
+    yield from ui.type("2")
+    yield from ui.key("RET")
+    assert abs(_item().width / before.width - 2.0) < 1e-6
+
+
 def test_picture_correct_perspective(ui):
     place = _add(ui, samples.seen_at_an_angle)
     yield

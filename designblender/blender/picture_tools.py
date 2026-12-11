@@ -399,6 +399,13 @@ class DESIGNBLENDER_OT_edit_picture(PatternTool, Operator):
         self.base = pictures.placement(root.designblender_pictures[self.index])
         self.middle = core.box(self.base).mean(axis=0)
         self.fixed = None if corner is None else core.box(self.base)[(corner + 2) % 4]
+        self.centered = corner is None and math.dist(self.start, self.middle) < self.reach
+
+    def move(self, context):
+        # At the middle there is no direction or distance to compare with. Start from where the pointer leaves it.
+        if self.change in {"ROTATE", "SCALE"} and self.centered:
+            self.start = self.pointer
+            self.centered = math.dist(self.start, self.middle) < self.reach
 
     def press(self, context):
         if self.mode != "DRAG":
@@ -466,7 +473,8 @@ class DESIGNBLENDER_OT_edit_picture(PatternTool, Operator):
         pivot = self.middle if self.fixed is None or self.ctrl else self.fixed
         before, after = self.start - pivot, self.pointer - pivot
         if self.change == "ROTATE":
-            angle = math.remainder(math.atan2(*after[::-1]) - math.atan2(*before[::-1]), math.tau)
+            angle = 0.0 if self.centered else math.remainder(
+                math.atan2(*after[::-1]) - math.atan2(*before[::-1]), math.tau)
             if number is not None:
                 angle = math.copysign(math.radians(number), angle)
             elif self.shift:
@@ -478,7 +486,7 @@ class DESIGNBLENDER_OT_edit_picture(PatternTool, Operator):
         elif self.fixed is not None:
             factor = float(np.dot(after, before) / max(np.dot(before, before), 1e-12))
         else:
-            factor = np.hypot(*after) / max(np.hypot(*before), self.reach)
+            factor = 1.0 if self.centered else np.hypot(*after) / np.hypot(*before)
         return core.resized(self.base, max(factor, 0.01), pivot)
 
     def preview(self, context):
