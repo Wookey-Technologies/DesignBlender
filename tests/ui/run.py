@@ -152,6 +152,10 @@ def run_all():
             traceback.print_exc()
             results.append(False)
             yield from ui.key("ESC")
+            # Leave Edit Mode, or every later test fails as well.
+            if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
+                with ui.context():
+                    bpy.ops.object.mode_set(mode="OBJECT")
         sys.stdout.flush()
     passed = bool(results) and all(results)
     print("UI TESTS PASSED" if passed else "UI TESTS FAILED")

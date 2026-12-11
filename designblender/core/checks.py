@@ -152,16 +152,18 @@ def check_body_penetration(body_vertices, body_triangles, cloth_positions):
 
 
 def _plane_interval(proj, dist):
-    d = np.where(np.abs(dist) < 1e-12, 0.0, dist)
-    pos, neg = d > 0.0, d < 0.0
-    side = np.where(((pos.sum(1) == 1) | (pos.sum(1) == 2))[:, None], pos, neg)
-    lone = np.where((side.sum(1) == 1)[:, None], side, ~side).argmax(1)
-    ar = np.arange(len(proj))
-    i0, i1, i2 = lone, (lone + 1) % 3, (lone + 2) % 3
-    d0, p0 = d[ar, i0], proj[ar, i0]
-    t1 = p0 + (proj[ar, i1] - p0) * (d0 / (d0 - d[ar, i1]))
-    t2 = p0 + (proj[ar, i2] - p0) * (d0 / (d0 - d[ar, i2]))
-    return np.minimum(t1, t2), np.maximum(t1, t2)
+    d = np.where(np.abs(dist) <= 1e-12, 0.0, dist)
+    # Include vertices on the plane as well as edges crossing it. Choosing a
+    # lone signed vertex fails when an edge, or only a tip, lies on the plane.
+    lo = np.min(np.where(d == 0, proj, np.inf), axis=1)
+    hi = np.max(np.where(d == 0, proj, -np.inf), axis=1)
+    for i, j in ((0, 1), (1, 2), (2, 0)):
+        crosses = d[:, i] * d[:, j] < 0
+        t = np.divide(d[:, i], d[:, i] - d[:, j], out=np.zeros(len(d)), where=crosses)
+        at = proj[:, i] + t * (proj[:, j] - proj[:, i])
+        lo = np.minimum(lo, np.where(crosses, at, np.inf))
+        hi = np.maximum(hi, np.where(crosses, at, -np.inf))
+    return lo, hi
 
 
 def _coplanar_overlap(a, b, normal):
@@ -180,7 +182,9 @@ def _coplanar_overlap(a, b, normal):
         for tri, pts in ((p, q), (q, p)):
             u, v = tri[1] - tri[0], tri[2] - tri[0]
             if abs(det := u[0] * v[1] - u[1] * v[0]) > 1e-15:
-                d = pts - tri[0]
+                # Identical triangles have no corner strictly inside the other.
+                samples = np.vstack([pts, pts.mean(axis=0)])
+                d = samples - tri[0]
                 s2, t2 = (d[:, 0] * v[1] - d[:, 1] * v[0]) / det, (u[0] * d[:, 1] - u[1] * d[:, 0]) / det
                 if ((s2 > 1e-7) & (t2 > 1e-7) & (s2 + t2 < 1 - 1e-7)).any():
                     out[k] = True
@@ -209,13 +213,16 @@ def _triangles_intersect(pos, tris, idx_a, idx_b):
     active, a, b, n1, n2, da, db = active[keep], a[keep], b[keep], n1[keep], n2[keep], da[keep], db[keep]
     axis = np.cross(n1, n2)
     alen = np.linalg.norm(axis, axis=1)
-    non_cop = alen > 1e-8
+    # Float32 cloth on a flat body face has slightly different normals on
+    # neighboring triangles. Use plane distances as well as their angle.
+    cop = (np.abs(da).max(1) <= eps) & (np.abs(db).max(1) <= eps)
+    non_cop = (alen > 1e-8) & ~cop
     if np.any(non_cop):
         dd = axis[non_cop] / alen[non_cop, None]
         lo1, hi1 = _plane_interval(np.einsum("kij,kj->ki", a[non_cop], dd), da[non_cop])
         lo2, hi2 = _plane_interval(np.einsum("kij,kj->ki", b[non_cop], dd), db[non_cop])
         result[active[non_cop]] = np.minimum(hi1, hi2) > np.maximum(lo1, lo2) + eps
-    cop = ~non_cop & (np.abs(da).max(1) <= 1e-6)
+    cop |= ~non_cop & (np.abs(da).max(1) <= 1e-6)
     if np.any(cop):
         result[active[cop]] = _coplanar_overlap(a[cop], b[cop], n1[cop])
     return result

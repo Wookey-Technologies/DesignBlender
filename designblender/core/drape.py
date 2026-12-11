@@ -70,6 +70,9 @@ def _locate(rest, triangles, points):
     doubled = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
     low, high = np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
     size = (high - low).max() * 1.01
+    # Meshing stores float32 coordinates. A rounded boundary point can fall
+    # just across a cell edge; keep its triangle among the candidates.
+    low, high = low - size * 1e-6, high + size * 1e-6
     origin = low.min(axis=0) - size
     # No triangle is wider than a cell, so it touches at most two each way.
     width = int((high[:, 0].max() - origin[0]) / size) + 3
