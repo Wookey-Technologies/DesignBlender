@@ -8,9 +8,10 @@ import numpy as np
 from . import SolverError, components
 
 STEP = 1 / 120  # seconds of cloth time
-# A piece is at rest when 95% of it moves less than this, in meters, over this
-# many steps. A few points keep twitching, so a limit for all would never hold.
-_STILL = 1e-3
+# The garment is at rest when 95% of every piece moves less than this fraction of
+# the largest piece's diagonal, over this many steps: about 1 mm for a skirt.
+# A few points keep twitching, so a limit for all would never hold.
+_STILL = 1.5e-3
 _STILL_STEPS = 60
 
 
@@ -81,6 +82,7 @@ class Runner:
             self.state = "running"
             labels = np.where(data.locked, -1, components(len(data.locked), data.triangles))
             moving = [np.flatnonzero(labels == k) for k in np.unique(labels[labels >= 0])]
+            still = _STILL * max((np.linalg.norm(np.ptp(data.rest[piece], axis=0)) for piece in moving), default=0)
             before, since = None, 0
             while not self._stopping.is_set():
                 with self._lock:
@@ -107,7 +109,7 @@ class Runner:
                 elif since == _STILL_STEPS:
                     moved = np.linalg.norm(positions - before, axis=1)
                     resting = simulation.sewn() and all(
-                        np.percentile(moved[piece], 95) < _STILL for piece in moving)
+                        np.percentile(moved[piece], 95) < still for piece in moving)
                     with self._lock:
                         resting = (resting and self._gravity is None
                                    and self._grab is None and not self._held)

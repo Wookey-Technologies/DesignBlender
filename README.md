@@ -6,6 +6,9 @@ result to Sansar.
 
 **Status: early development. Apple Silicon packages are available to build.**
 
+Simulate accepts open and multi-part avatars in any pose. See
+[dressing any avatar](docs/any-avatar.md) for collision repairs and sheet handling.
+
 ## Building and installing
 
 On an Apple Silicon Mac, with Blender 5.3+, CMake 3.24+ and Apple's C++ tools,

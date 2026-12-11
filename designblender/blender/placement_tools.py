@@ -319,7 +319,7 @@ def _resolve_facing(context):
         return -1
     target = context.scene.designblender.body
     if target is not None:
-        body_mesh = body.read(context, target)
+        body_mesh = body.read(context, target, require_closed=False)
         sign = body.facing(body_mesh.positions, body_mesh.triangles)
         settings.detected_facing = "POS_Y" if sign > 0 else "NEG_Y"
         return sign
@@ -749,7 +749,7 @@ class DESIGNBLENDER_OT_fit_guides(Operator):
         root = state.root(context)
         garment = store.load(root)
         try:
-            body_mesh = body.read(context, target)
+            body_mesh = body.read(context, target, require_closed=False)
             fitted = body_guides.fit(body_mesh.positions, body_mesh.triangles)
             facing_sign = body.facing(body_mesh.positions, body_mesh.triangles)
             affected = fit_guides(garment, fitted)

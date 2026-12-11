@@ -93,7 +93,7 @@ void BodyHolds::apply(cf::VbdScene& scene, uint32_t mesh, const std::vector<uint
     const auto& cloth = scene.topology.meshes[mesh];
     const double skin = cloth.bodySkinOffset + cloth.halfThickness + .0005;
     // Leave room for the seam's joining chord before bringing the band in.
-    const double clearance = scene.constructionPending() ? std::max(skin, .0095) : skin;
+    const double clearance = scene.constructionPending() ? std::max(skin, 1.6 * scene.queryRadius) : skin;
     for (auto& band : bands)
     {
         for (size_t i = 0; i < band.vertices.size(); ++i)
@@ -105,8 +105,8 @@ void BodyHolds::apply(cf::VbdScene& scene, uint32_t mesh, const std::vector<uint
             {
                 band.targets[i] = surface(scene, scene.positions.get(v), band.reference[i], band.across[i], clearance);
                 band.anchored[i] = !scene.constructionPending() &&
-                        cf::length(scene.positions.get(v) - band.targets[i]) < .003 &&
-                        cf::length(scene.velocity.get(v)) < .01 && !grabbed[v];
+                        cf::length(scene.positions.get(v) - band.targets[i]) < .5 * scene.queryRadius &&
+                        cf::length(scene.velocity.get(v)) < (5./3) * scene.queryRadius && !grabbed[v];
             }
             stiffness[v] += band.stiffness[i];
             weighted[v] += band.targets[i] * band.stiffness[i];

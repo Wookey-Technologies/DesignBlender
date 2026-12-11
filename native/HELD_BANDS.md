@@ -16,11 +16,12 @@ direction; clearance remains in that plane. A missing section uses the nearest
 surface. Gravity and body orientation do not choose the direction.
 
 Marked garments use one sewing pass and four draping passes. Open seams keep
-at least 9.5 mm clearance for their joining chord, then use ordinary skin
-clearance. A point anchors within 3 mm of its target below 10 mm/s. Springs
+at least 1.6 times the collision search radius clear for their joining chord,
+then use ordinary skin clearance. A point anchors within half the radius of
+its target below 5/3 times the radius per second. Springs
 damp transverse motion while sewing and all motion once anchored. Frozen
-cloth and hand dragging take priority. Marked collision searches are capped
-at 6 mm, retaining the fabric's required clearance and smaller fine-mesh radii;
+cloth and hand dragging take priority. Marked collision searches use half
+the unmarked radius, retaining the fabric's required clearance;
 this avoids unnecessary nearby-cloth bounds. All movement checks remain.
 
 Finished meshes save starting positions and directions, keyed by garment,

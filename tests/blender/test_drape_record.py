@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import bpy
+import bmesh
 import numpy as np
 from mathutils import Matrix
 
@@ -86,6 +87,27 @@ class DrapeRecordTest(unittest.TestCase):
         self.target.data.update()
         bpy.context.view_layer.update()
         self.assertNotEqual(digest(), before)
+
+    def test_simulation_records_its_prepared_caps_and_reports_once(self):
+        bm = bmesh.new()
+        bm.from_mesh(self.target.data)
+        top = max(bm.faces, key=lambda f: f.calc_center_median().z)
+        bmesh.ops.delete(bm, geom=[top], context="FACES_ONLY")
+        bm.to_mesh(self.target.data)
+        bm.free()
+        visible = body.read(bpy.context, self.target, require_closed=False)
+        prepared = body.read(bpy.context, self.target)
+        expected = body_record.mesh_sha256(prepared.positions, prepared.triangles)
+        self.assertNotEqual(expected, body_record.mesh_sha256(visible.positions, visible.triangles))
+        operator, runner = self.start()
+        operator.report.assert_called_once()
+        runner.state = "stopped"
+        self.tick(operator)
+        self.assertEqual(drape_record.read(self.obj.data)["meshSha256"], expected)
+        operator, runner = self.start()
+        operator.report.assert_not_called()
+        runner.state = "stopped"
+        self.tick(operator)
 
     def test_signed_clearance_on_faces_edges_vertices_and_contact(self):
         for points, expected in (([[0, 0, 1.2], [0, 0, 1.4]], 0.2),
