@@ -39,6 +39,26 @@ class ButtonMeshTest(unittest.TestCase):
     def context(self):
         return bpy.context.temp_override(area=self.area, region=next(r for r in self.area.regions if r.type == 'WINDOW'))
 
+    def test_parts_of_one_color_share_a_replaced_material(self):
+        piece = self.g.pieces[0]
+        first = next(b for p in self.g.pieces for b in p.buttons)
+        more = [buttons.add(self.g, piece.id, (x, -.04)) for x in (-.03, 0, .03)]
+        store.save(self.root, self.g)
+        obj = button_mesh.find(self.root)
+        count = len(obj.data.materials)
+        self.assertEqual([m.name.partition('.')[0] for m in obj.data.materials].count('Button'), 1)
+        custom = bpy.data.materials.new('Brass')
+        obj.data.materials[0] = custom
+        buttons.set_parts(self.g, [more[0].id], color=(1, 0, 0))
+        store.save(self.root, self.g)
+        self.assertEqual(len(obj.data.materials), count + 3)
+        self.assertIn(custom, list(obj.data.materials))
+        # Deleting the button the material was kept under leaves it on the others.
+        buttons.delete(self.g, [first.id])
+        store.save(self.root, self.g)
+        self.assertEqual(len(obj.data.materials), count + 3)
+        self.assertIn(custom, list(obj.data.materials))
+
     def test_mesh_materials_follow_front_and_stay_separate(self):
         obj = button_mesh.find(self.root)
         self.assertTrue(obj.hide_select)

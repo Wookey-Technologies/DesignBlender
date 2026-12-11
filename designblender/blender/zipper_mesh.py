@@ -11,6 +11,7 @@ _COLORS = 'designblender_zipper_colors'
 _SLOTS = 'designblender_zipper_slots'
 NAME = 'Zippers'
 ROUGHNESS = .3
+SHARED = False
 
 from .surface_parts import refresh, moved, _surface, _tick, _restore, _dirty, _active
 

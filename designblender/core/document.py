@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 7
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
@@ -780,7 +780,7 @@ def loads(text: str) -> Garment:
             for seam in seams:
                 if isinstance(seam, dict):
                     seam.setdefault("zipper", None)
-    if version < 8 and isinstance(data.get("garment"), dict):
+    if version < 7 and isinstance(data.get("garment"), dict):
         pieces = data["garment"].get("pieces")
         if isinstance(pieces, list):
             for piece in pieces:

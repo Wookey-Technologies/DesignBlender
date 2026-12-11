@@ -11,6 +11,7 @@ _COLORS = 'designblender_thread_colors'
 _SLOTS = 'designblender_thread_slots'
 NAME = 'Topstitching'
 ROUGHNESS = .7
+SHARED = False
 
 from .surface_parts import refresh, moved, _surface, _tick, _restore, _dirty, _active
 

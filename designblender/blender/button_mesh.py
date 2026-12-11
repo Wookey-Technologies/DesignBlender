@@ -10,6 +10,7 @@ _COLORS = 'designblender_button_colors'
 _SLOTS = 'designblender_button_slots'
 NAME = 'Buttons'
 ROUGHNESS = .4
+SHARED = True  # parts of one color use one material
 
 
 def items(garment):

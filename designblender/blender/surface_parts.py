@@ -63,7 +63,16 @@ def _materials(root, items, obj, kind):
         links = root[kind._MATERIALS]
     colors = root[kind._COLORS]
     result = []
+    present = {sid for sid, _, _ in items}
     for sid, color, name in items:
+        if sid not in links and kind.SHARED:
+            # The part this material was kept under is gone, but others like it remain.
+            part = sid.partition('.')[2]
+            old = next((key for key in links.keys() if key not in present and key.partition('.')[2] == part
+                        and tuple(colors.get(key, ())) == tuple(color)), None)
+            if old is not None:
+                links[sid], colors[sid] = links[old], color
+                del links[old], colors[old]
         mat = links.get(sid)
         if mat is None:
             mat = bpy.data.materials.new(name)

@@ -398,16 +398,29 @@ def space_evenly(garment, item_ids):
         set_parts(garment, [item.id], position=find(work, item.id)[1].position)
 
 
-def material_items(garment):
-    result = []
+def material_keys(garment):
+    """The first part of each kind and color stands for all that look the same."""
+    first, keys = {}, {}
     for piece in garment.pieces:
-        for button in piece.buttons:
-            result += [(button.id, button.color, 'Button'),
-                       (button.id + '.holes', tuple(c * .06 for c in button.color), 'Button dimples'),
-                       (button.id + '.thread', (.32, .24, .16), 'Button thread')]
-        for hole in piece.buttonholes:
-            result += [(hole.id, hole.color, 'Buttonhole thread'),
-                       (hole.id + '.slit', (.015, .012, .01), 'Buttonhole slit')]
+        for item in items(piece):
+            keys[item.id] = first.setdefault((type(item), tuple(item.color)), item.id)
+    return keys
+
+
+def material_items(garment):
+    """(key, color, name) of each material; parts of one color share theirs."""
+    keys, result = material_keys(garment), []
+    for piece in garment.pieces:
+        for item in items(piece):
+            if keys[item.id] != item.id:
+                continue
+            if isinstance(item, Button):
+                result += [(item.id, item.color, 'Button'),
+                           (item.id + '.holes', tuple(c * .06 for c in item.color), 'Button dimples'),
+                           (item.id + '.thread', (.32, .24, .16), 'Button thread')]
+            else:
+                result += [(item.id, item.color, 'Buttonhole thread'),
+                           (item.id + '.slit', (.015, .012, .01), 'Buttonhole slit')]
     return result
 
 
@@ -440,6 +453,7 @@ def hardware(garment, surface):
     """Disks, dimples, thread and surface slits, in world meters."""
     vertices, faces, materials = [], [], []
     slots = {sid: i for i, (sid, _, _) in enumerate(material_items(garment))}
+    keys = material_keys(garment)
     holes = {h.id: (p, h) for p in garment.pieces if p.state != 'off' for h in p.buttonholes}
 
     def face(indices, material):
@@ -490,24 +504,24 @@ def hardware(garment, surface):
             vertices.append(center+normal*diameter*.115)
             vertices.extend(center+xy[:, :1]*x+xy[:, 1:]*y+height[:, None]*normal)
             for k in range(count):
-                face([base, base+1+k, base+1+(k+1)%count], slots[button.id])
+                face([base, base+1+k, base+1+(k+1)%count], slots[keys[button.id]])
             for ring in range(rings-1):
                 for k in range(count):
                     indices = [ring*count+k, ring*count+(k+1)%count,
                                (ring+1)*count+(k+1)%count, (ring+1)*count+k]
                     mid = xy[indices].mean(axis=0)
                     dark = np.linalg.norm(mid-wells, axis=1).min() < radius*.75
-                    face([base+1+i for i in indices], slots[button.id+'.holes' if dark else button.id])
+                    face([base+1+i for i in indices], slots[keys[button.id]+('.holes' if dark else '')])
             bottom = len(vertices)
             vertices.extend(center+(unit*diameter*.5) @ np.stack((x, y)))
             for k in range(count):
                 top = base+1+(rings-1)*count
-                face([top+k, bottom+k, bottom+(k+1)%count, top+(k+1)%count], slots[button.id])
-            face([bottom+k for k in reversed(range(count))], slots[button.id])
+                face([top+k, bottom+k, bottom+(k+1)%count, top+(k+1)%count], slots[keys[button.id]])
+            face([bottom+k for k in reversed(range(count))], slots[keys[button.id]])
             for a, b in ((0, 3), (1, 2)):
                 xy_thread = np.linspace(wells[a], wells[b], 8)
                 points = center+xy_thread[:, :1]*x+xy_thread[:, 1:]*y+normal*diameter*.135
-                tube(points, np.tile(normal, (len(points), 1)), min(.00022, diameter*.018), slots[button.id+'.thread'])
+                tube(points, np.tile(normal, (len(points), 1)), min(.00022, diameter*.018), slots[keys[button.id]+'.thread'])
         for hole in piece.buttonholes:
             # A rounded stitched border and short bars sit just above the cloth.
             width = min(.0012, hole.length/4)
@@ -525,10 +539,10 @@ def hardware(garment, surface):
                 flat = path @ _rotation(hole.rotation).T + hole.position
                 frame = _frames(surface, piece.id, flat, hole.rotation)
                 if frame is not None:
-                    tube(frame[0]+frame[3]*.00025, frame[3], .00022, slots[hole.id])
+                    tube(frame[0]+frame[3]*.00025, frame[3], .00022, slots[keys[hole.id]])
             frame = _frames(surface, piece.id, np.linspace(*slit(hole), max(2, int(hole.length/.001)+1)), hole.rotation)
             if frame is not None:
-                tube(frame[0]+frame[3]*.00008, frame[3], .0001, slots[hole.id+'.slit'])
+                tube(frame[0]+frame[3]*.00008, frame[3], .0001, slots[keys[hole.id]+'.slit'])
     return np.array(vertices).reshape(-1, 3), faces, materials
 
 

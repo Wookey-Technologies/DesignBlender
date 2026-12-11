@@ -61,10 +61,11 @@ inside a piece. **Select Buttons** supports click, Shift click, box selection,
 drag, G, R for buttonholes, Shift D and Delete. The **Buttons and Buttonholes**
 panel edits position, diameter, length, turn and color; lengths are millimeters.
 Select buttons and buttonholes and choose **Fasten** or **Unfasten**. Fasten pairs
-in piece order, then from low Y to high Y, and lists parts left out. Three or
+in piece order, then from bottom to top of each piece, and lists parts left out. Three or
 more parts on one piece can be spaced evenly.
 
-Parts follow pattern edits and the simulated or finished cloth. Their sizes
+Parts follow pattern edits and the simulated or finished cloth. Buttons of one
+color share a material, which can be replaced. Their sizes
 stay in real meters when resizing. Copies keep a fastening when both parts
 are copied. Outline edits remove parts left outside cloth; deleting or turning
 off their supporting pieces releases fastenings. A fastened button uses its

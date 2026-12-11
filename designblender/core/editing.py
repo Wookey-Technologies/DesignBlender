@@ -448,14 +448,21 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
     for pair in work.pairs:
         if pair.shape:
             _mirror_geometry(work, work.piece(pair.a))
+    from . import buttons
+    buttons.reconcile(work)
     try:
         validate(work)
     except DocumentError as error:
         raise EditError(str(error)) from error
     garment.particle_distance = work.particle_distance
+    # One within rounding of an edge can be lost, like in any other edit.
+    places = {item.id: item.position for piece in work.pieces for item in buttons.items(piece)}
+    lost = [item.id for piece in garment.pieces for item in buttons.items(piece) if item.id not in places]
+    if lost:
+        buttons.delete(garment, lost)
     for piece, scaled in zip(garment.pieces, work.pieces):
-        for item, other in zip(piece.buttons + piece.buttonholes, scaled.buttons + scaled.buttonholes):
-            item.position = other.position
+        for item in buttons.items(piece):
+            item.position = places[item.id]
         piece.points = scaled.points
         piece.layout.position = scaled.layout.position
         piece.particle_distance = scaled.particle_distance

@@ -28,15 +28,25 @@ class ButtonsTest(unittest.TestCase):
         self.assertEqual(self.hole.length, .017)
         self.fasten()
         text = doc.dumps(self.g)
-        self.assertEqual(json.loads(text)['schema_version'], 8)
+        self.assertEqual(json.loads(text)['schema_version'], doc.SCHEMA_VERSION)
         self.assertEqual(doc.loads(text), self.g)
-        for version in range(1, 8):
+        for version in range(1, 7):
             old = json.loads(text)
             old['schema_version'] = version
             for piece in old['garment']['pieces']:
                 del piece['buttons']; del piece['buttonholes']
             loaded = doc.loads(json.dumps(old))
             self.assertFalse(any(buttons.items(p) for p in loaded.pieces))
+
+    def test_resizing_linked_pieces_keeps_each_part_in_its_place(self):
+        edge = buttons.add(self.g, self.a.id, (.2 - 2e-9, 0))
+        inner = buttons.add(self.g, self.a.id, (.1, .1))
+        copy_piece = mirroring.mirror_copy(self.g, [self.a.id])[0]
+        editing.scale_garment(self.g, .1)
+        doc.validate(self.g)
+        self.assertNotIn(edge.id, [b.id for b in self.a.buttons])
+        np.testing.assert_allclose(inner.position, (.01, .01))
+        self.assertEqual(len(copy_piece.buttons), len(self.a.buttons))
 
     def test_rejected_fields_are_atomic(self):
         for item, field, value in ((self.button, 'diameter', 0), (self.button, 'diameter', math.inf),
