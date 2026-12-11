@@ -4,10 +4,11 @@
 import bpy
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty, StringProperty
-from bpy.types import Menu, Operator, Panel, PropertyGroup
+from bpy.types import Operator, Panel, PropertyGroup
 
 from ..core import curves, document, editing, fabrics
-from . import fabric_look, pattern_editor, state, store
+from ..core.fabric_presets import ROUGHNESS
+from . import colorway_look, fabric_library, fabric_look, pattern_editor, state, store
 from .field_edit import FieldEdit, normalized
 
 _STATE_ITEMS = (("active", "Active", "Simulated cloth"),
@@ -508,40 +509,86 @@ class _GarmentCommand:
         return {"FINISHED"}
 
 
-def _fabric_operator(action, label, tooltip, *, preset=False, select=False, nondefault=False):
+def _fabric_operator(action, label, tooltip, *, select=False, nondefault=False):
     """Adapt a core fabric operation to Blender's save/undo command."""
     def change(self, context, garment):
-        args = [garment]
-        if action != "add_fabric":
-            args.append(active_fabric(context, garment).id)
-        if preset:
-            args.append(self.preset)
-        source = active_fabric(context, garment) if action == "duplicate_fabric" else None
-        result = getattr(fabrics, action)(*args)
-        if source is not None:
+        source = active_fabric(context, garment)
+        result = getattr(fabrics, action)(garment, source.id)
+        if action == "duplicate_fabric":
             fabric_look.duplicate(state.root(context), source, result)
         if select:
             _set_active_fabric(context, result.id if result else garment.default_fabric)
 
-    operator = {"apply_preset": "apply_fabric_preset", "set_default_fabric": "make_default_fabric"}.get(action, action)
+    operator = {"set_default_fabric": "make_default_fabric"}.get(action, action)
     return type(f"DESIGNBLENDER_OT_{operator}", (_GarmentCommand, Operator), {
         "__module__": __name__, "bl_idname": f"designblender.{operator}", "bl_label": label,
         "bl_description": tooltip, "change": change, "nondefault": nondefault,
-        "__annotations__": {"preset": StringProperty(default="Cotton Poplin")} if preset else {},
     })
 
 
 _FABRIC_OPERATORS = (
-    _fabric_operator("add_fabric", "Add Fabric", "Add a new fabric from a preset", preset=True, select=True),
     _fabric_operator("duplicate_fabric", "Duplicate Fabric", "Copy the chosen fabric", select=True),
-    _fabric_operator("apply_preset", "Apply Fabric Preset",
-                     "Replace the chosen fabric's values and color with a preset's", preset=True),
     _fabric_operator("delete_fabric", "Delete Fabric",
                      "Delete the chosen fabric. Pieces using it return to the default fabric",
                      select=True, nondefault=True),
     _fabric_operator("set_default_fabric", "Make Default Fabric",
                      "Use the chosen fabric for every piece without its own", nondefault=True),
 )
+
+
+class _LibraryCommand(_GarmentCommand):
+    """Bring a built-in or saved fabric into the garment."""
+    preset: StringProperty(default="Cotton Poplin")
+    saved: StringProperty(description="File of a fabric in My Fabrics, used instead of a preset",
+                          options={"SKIP_SAVE"})
+
+    def change(self, context, garment):
+        root = state.root(context)
+        if not self.saved:
+            fabric = self.bring_preset(context, garment)
+            fabric_look.set_roughness(fabric_look.ensure(root, fabric), ROUGHNESS[self.preset])
+            return
+        try:
+            name, values, mat, warnings = fabric_library.load(self.saved)
+        except fabric_library.FabricFileError as error:
+            raise editing.EditError(str(error)) from error
+        fabric = self.bring_saved(context, garment, name, values)
+        colorway_look.replace_material(root, fabric, mat or fabric_look._new(fabric))
+        if warnings:
+            self.report({"WARNING"}, f"{name}: " + "; ".join(warnings))
+
+
+class DESIGNBLENDER_OT_add_fabric(_LibraryCommand, Operator):
+    bl_idname = "designblender.add_fabric"
+    bl_label = "Add Fabric"
+    bl_description = "Add the pictured fabric to the garment"
+
+    def bring_preset(self, context, garment):
+        fabric = fabrics.add_fabric(garment, self.preset)
+        _set_active_fabric(context, fabric.id)
+        return fabric
+
+    def bring_saved(self, context, garment, name, values):
+        fabric = fabrics.add_saved_fabric(garment, name, values)
+        _set_active_fabric(context, fabric.id)
+        return fabric
+
+
+class DESIGNBLENDER_OT_apply_fabric_preset(_LibraryCommand, Operator):
+    bl_idname = "designblender.apply_fabric_preset"
+    bl_label = "Replace Fabric"
+    bl_description = ("Turn the chosen fabric into the pictured one. Its name and its pieces stay. "
+                      "A built-in fabric also keeps the texture you chose")
+
+    def bring_preset(self, context, garment):
+        fabric = active_fabric(context, garment)
+        fabrics.apply_preset(garment, fabric.id, self.preset)
+        return fabric
+
+    def bring_saved(self, context, garment, name, values):
+        fabric = active_fabric(context, garment)
+        fabrics.set_fabric(garment, fabric.id, **values)
+        return fabric
 
 
 class DESIGNBLENDER_OT_reset_piece_particle_distance(_GarmentCommand, Operator):
@@ -559,24 +606,6 @@ class DESIGNBLENDER_OT_reset_piece_particle_distance(_GarmentCommand, Operator):
         if not ids:
             raise editing.EditError("Select a piece first")
         fabrics.set_piece(garment, ids, particle_distance=None)
-
-
-class _PresetMenu:
-    def draw(self, context):
-        for name in fabrics.PRESETS:
-            self.layout.operator(self.command, text=name).preset = name
-
-
-class DESIGNBLENDER_MT_add_fabric_preset(_PresetMenu, Menu):
-    bl_idname = "DESIGNBLENDER_MT_add_fabric_preset"
-    bl_label = "Add Fabric from Preset"
-    command = "designblender.add_fabric"
-
-
-class DESIGNBLENDER_MT_apply_fabric_preset(_PresetMenu, Menu):
-    bl_idname = "DESIGNBLENDER_MT_apply_fabric_preset"
-    bl_label = "Apply Preset"
-    command = "designblender.apply_fabric_preset"
 
 
 class DESIGNBLENDER_PT_point(Panel):
@@ -682,14 +711,11 @@ class DESIGNBLENDER_PT_fabric(Panel):
                          icon="SOLO_ON" if is_default else "BLANK1",
                          depress=fab.id == active.id).fabric_id = fab.id
 
+        layout.popover("DESIGNBLENDER_PT_fabric_library", icon="ASSET_MANAGER")
         row = layout.row(align=True)
-        row.menu(DESIGNBLENDER_MT_add_fabric_preset.bl_idname, text="Add Preset", icon="ADD")
+        row.operator("designblender.make_default_fabric", text="Make Default", icon="SOLO_ON")
         row.operator("designblender.duplicate_fabric", text="", icon="DUPLICATE")
         row.operator("designblender.delete_fabric", text="", icon="TRASH")
-
-        row = layout.row(align=True)
-        row.menu(DESIGNBLENDER_MT_apply_fabric_preset.bl_idname, text="Apply Preset", icon="PRESET")
-        row.operator("designblender.make_default_fabric", text="Make Default", icon="SOLO_ON")
 
         from ..core import colorways
         layout.label(text="Editing: " + colorways.find(garment, garment.current_colorway).name)
@@ -731,9 +757,9 @@ _CLASSES = (
     DESIGNBLENDER_OT_open_fabric_texture,
     DESIGNBLENDER_OT_clear_fabric_texture,
     *_FABRIC_OPERATORS,
+    DESIGNBLENDER_OT_add_fabric,
+    DESIGNBLENDER_OT_apply_fabric_preset,
     DESIGNBLENDER_OT_reset_piece_particle_distance,
-    DESIGNBLENDER_MT_add_fabric_preset,
-    DESIGNBLENDER_MT_apply_fabric_preset,
     DESIGNBLENDER_PT_point,
     DESIGNBLENDER_PT_edge,
     DESIGNBLENDER_PT_piece,

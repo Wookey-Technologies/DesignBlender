@@ -102,13 +102,30 @@ def isolate(root, fabric_id):
         current = current.copy()
         graphic_look.make_local(current)
         root[fabric_look.MATERIALS][fabric_id] = current
-        obj = shape_object.find(root)
-        if obj:
-            for index, fid in enumerate(obj.data.get(fabric_look.SLOTS, ())):
-                if fid == fabric_id and index < len(obj.material_slots):
-                    obj.material_slots[index].material = current
+        _fill_slot(root, fabric_id, current)
         track(root)
     return current
+
+
+def _fill_slot(root, fabric_id, mat):
+    from . import fabric_look
+    obj = shape_object.find(root)
+    if obj:
+        for index, fid in enumerate(obj.data.get(fabric_look.SLOTS, ())):
+            if fid == fabric_id and index < len(obj.material_slots):
+                obj.material_slots[index].material = mat
+
+
+def replace_material(root, fabric, mat):
+    """Give a fabric another material in the current look only."""
+    from . import fabric_look
+    old = fabric_look.ensure(root, fabric)
+    root[fabric_look.MATERIALS][fabric.id] = mat
+    root[fabric_look._COLORS][fabric.id] = fabric.color
+    _fill_slot(root, fabric.id, mat)
+    track(root)
+    if old != mat and old.users == 0:
+        bpy.data.materials.remove(old)
 
 
 def make_local(root):

@@ -3,18 +3,28 @@ import copy
 import math
 import unittest
 
-from designblender.core import document, fabrics
+from designblender.core import document, fabric_presets, fabrics
 from designblender.core.editing import EditError
 from samples import add_rectangle, pair_up, two_panels
 
 
+# The fabrics of the first release. Garments and the guide rely on them.
+_FIRST = {
+    "Cotton Poplin": (0.12, 3000, 3000, 25, 6e-6, 5e-6, 0.30, 0.0004, (0.82, 0.80, 0.76)),
+    "Linen": (0.16, 4000, 3500, 25, 1.2e-5, 1e-5, 0.35, 0.0005, (0.64, 0.56, 0.42)),
+    "Silk Satin": (0.09, 2500, 2000, 12, 3e-6, 2e-6, 0.20, 0.0003, (0.76, 0.66, 0.58)),
+    "Chiffon": (0.04, 1500, 1500, 6, 1e-6, 1e-6, 0.25, 0.0003, (0.70, 0.65, 0.78)),
+    "Wool Suiting": (0.26, 3000, 2500, 30, 1.2e-5, 9e-6, 0.35, 0.0006, (0.10, 0.11, 0.13)),
+    "Denim": (0.40, 6000, 4500, 80, 4.5e-5, 3e-5, 0.40, 0.0010, (0.06, 0.11, 0.26)),
+    "Jersey Knit": (0.18, 400, 250, 60, 3e-6, 2.5e-6, 0.35, 0.0006, (0.28, 0.36, 0.42)),
+    "Leather": (0.70, 8000, 8000, 2000, 1.5e-4, 1.5e-4, 0.50, 0.0012, (0.18, 0.08, 0.04)),
+}
+_FIELDS = ("density", "stretch_warp", "stretch_weft", "shear", "bend_warp", "bend_weft",
+           "friction", "thickness", "color")
+
+
 class PresetsTest(unittest.TestCase):
     def test_all_presets_produce_valid_fabrics(self):
-        expected = {
-            "Cotton Poplin", "Linen", "Silk Satin", "Chiffon",
-            "Wool Suiting", "Denim", "Jersey Knit", "Leather",
-        }
-        self.assertEqual(set(fabrics.PRESETS), expected)
         g = document.new_garment("Presets")
         for name in fabrics.PRESETS:
             fab = fabrics.add_fabric(g, name)
@@ -24,8 +34,32 @@ class PresetsTest(unittest.TestCase):
         document.validate(g)
         self.assertEqual(document.loads(document.dumps(g)), g)
 
+    def test_first_fabrics_keep_their_values(self):
+        for name, values in _FIRST.items():
+            self.assertEqual(fabrics.PRESETS[name], dict(zip(_FIELDS, values)), name)
+
+    def test_every_preset_is_in_one_group_and_has_a_shine(self):
+        grouped = [name for names in fabric_presets.GROUPS.values() for name in names]
+        self.assertEqual(grouped, list(fabrics.PRESETS))
+        self.assertEqual(len(grouped), 30)
+        self.assertEqual(set(fabric_presets.ROUGHNESS), set(grouped))
+        self.assertTrue(all(0 < r <= 1 for r in fabric_presets.ROUGHNESS.values()))
+
 
 class FabricOperationsTest(unittest.TestCase):
+    def test_saved_values_are_checked_before_the_garment_changes(self):
+        g = document.new_garment("Saved fabric")
+        for values in ({"density": -1}, {"friction": math.nan}, {"color": (2, 0, 0)}):
+            before = copy.deepcopy(g)
+            with self.subTest(values), self.assertRaises(EditError):
+                fabrics.add_saved_fabric(g, "Mine", values)
+            self.assertEqual(g, before)
+        fabric = fabrics.add_saved_fabric(g, "Mine", fabrics.PRESETS["Suede"])
+        self.assertEqual(fabric.density, .38)
+        self.assertEqual(fabric.color, fabrics.PRESETS["Suede"]["color"])
+        self.assertEqual(fabrics.add_saved_fabric(g, "Mine", {}).name, "Mine 2")
+        document.validate(g)
+
     def test_add_duplicate_and_unused_names(self):
         g = document.new_garment("Names")
         first = fabrics.add_fabric(g, "Denim")

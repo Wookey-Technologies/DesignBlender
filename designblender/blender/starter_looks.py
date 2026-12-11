@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Saved starters keep editable shader trees in a small Blender library."""
 from pathlib import Path
-import hashlib
-import os
-import tempfile
 
 import bpy
 
-from . import colorway_look, fabric_look, graphic_look
+from . import colorway_look, fabric_look, graphic_look, saved_files
 
 META = '__colorway_library__'
+ENDING = '.looks.blend'
+TEMPORARY = '.tmp-starter-'
 
 
 def save(root, path):
@@ -23,20 +22,10 @@ def save(root, path):
         holder[colorway_look.MATERIALS][current] = {
             fid: fabric_look.material(root, fid) for fid in root.get(fabric_look.MATERIALS, {})}
     holder[graphic_look.IMAGES] = dict(root.get(graphic_look.IMAGES, {}).items())
-    target = Path(path).with_suffix('.looks.blend')
-    temporary = None
     try:
-        with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.tmp-starter-', suffix='.blend', delete=False) as stream:
-            temporary = Path(stream.name)
-        bpy.data.libraries.write(str(temporary), {holder}, path_remap='ABSOLUTE', fake_user=True)
-        digest = hashlib.sha256(temporary.read_bytes()).hexdigest()[:16]
-        target = target.with_name(f'{Path(path).stem}.{digest}.looks.blend')
-        os.replace(temporary, target)
-        return target.name
+        return saved_files.write_library(Path(path), {holder}, ENDING, TEMPORARY)
     finally:
         bpy.data.objects.remove(holder)
-        if temporary:
-            temporary.unlink(missing_ok=True)
 
 
 def install(root, garment, mapping, meta):
