@@ -18,11 +18,12 @@ class ZipperTest(unittest.TestCase):
         self.assertEqual(doc.loads(doc.dumps(g)), g)
         self.assertEqual(json.loads(doc.dumps(g))['schema_version'], doc.SCHEMA_VERSION)
         plain = two_panels()
-        for version in range(1, 6):
+        for version in range(1, doc.SCHEMA_VERSION):
             data = json.loads(doc.dumps(plain))
             data['schema_version'] = version
-            for seam in data['garment']['seams']:
-                del seam['zipper']
+            if version < 6:
+                for seam in data['garment']['seams']:
+                    del seam['zipper']
             self.assertEqual(doc.loads(json.dumps(data)), plain)
 
     def test_validation_and_atomic_refusals(self):

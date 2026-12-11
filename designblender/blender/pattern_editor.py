@@ -22,7 +22,7 @@ from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
-from ..core import bands, curves, document, editing, fabrics, graphics, picking, sewing, stitches, zippers
+from ..core import bands, buttons, curves, document, editing, fabrics, graphics, picking, sewing, stitches, zippers
 from ..core.document import piece_edges
 from . import fabric_look, graphic_look, state, store, stitch_draw
 
@@ -170,10 +170,16 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
             if len(data.positions):
                 chosen = np.isin(data.ids, list(selection | ({hover.id} if hover else set())))
                 drawing.stitches.append((editing.to_table(piece, data.positions), data.thickness, data.color, chosen))
+        _build_buttons(drawing, piece, selection, hover)
         _build_bands(drawing, garment, piece, cloth, selection, hover)
         if piece.symmetry is not None:
             _build_symmetry(drawing, piece, cloth, selection, hover)
         drawing.layers.append((drawing.fills[fill_start:], drawing.textures[texture_start:], drawing.graphics[graphic_start:]))
+    for bp, position, hp, target, bid in buttons.fastened_pairs(garment):
+        button = buttons.find(garment, bid)[1]
+        if bid in selection or button.hole in selection:
+            drawing.lines.append((np.array([editing.to_table(garment.piece(bp), position),
+                                            editing.to_table(garment.piece(hp), target)]), 1, _SELECTED))
     owners = garment.edge_owners()
     for seam in garment.seams:
         chosen = seam.id in selection
@@ -222,6 +228,27 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
             middle = curves.evaluate(curve, float(curves.fraction_to_t(curve, 0.5)))
             drawing.labels.append((editing.to_table(piece, middle), format_length(curves.length(curve))))
     return drawing
+
+
+def _build_buttons(drawing, piece, selection, hover):
+    for item in buttons.items(piece):
+        chosen = item.id in selection
+        color = _SELECTED if chosen else _HOVER if hover and hover.id == item.id else (*_fabric_fill(item.color)[:3], 1)
+        if isinstance(item, buttons.Button):
+            angle = np.linspace(0, math.tau, 49)
+            path = np.column_stack((np.cos(angle), np.sin(angle)))*item.diameter/2 + item.position
+            drawing.lines.append((editing.to_table(piece, path), 2 if chosen else 1.5, color))
+            for x, y in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                pos = np.array(item.position) + np.array([x, y])*item.diameter*.135
+                drawing.points.append((editing.to_table(piece, pos)[None], 3, color))
+        else:
+            ends = buttons.slit(item)
+            side = np.array([-math.sin(item.rotation), math.cos(item.rotation)])*.0015
+            outline = np.array([ends[0]-side, ends[1]-side, ends[1]+side, ends[0]+side, ends[0]-side])
+            drawing.lines.append((editing.to_table(piece, outline), 2 if chosen else 1.5, color))
+            drawing.lines.append((editing.to_table(piece, ends), 1, color))
+        if chosen:
+            drawing.points.append((editing.to_table(piece, item.position)[None], 5, _SELECTED))
 
 
 def _build_symmetry(drawing, piece, cloth, selection, hover):

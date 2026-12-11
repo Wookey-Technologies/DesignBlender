@@ -322,6 +322,8 @@ def set_hole(garment, line_ids, hole):
         line.hole = bool(hole)
         if hole:
             line.fold = Fold()
+    from . import buttons
+    buttons.reconcile(garment)
 
 
 def set_fold(garment, line_ids, angle, direction="mountain"):

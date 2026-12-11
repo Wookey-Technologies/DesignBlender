@@ -121,16 +121,20 @@ def _forget_missing_matches(garment, pair):
     piece = garment.piece(pair.a)
     parts = set(piece.points) | {e.id for e in piece_edges(piece)}
     parts |= {line.id for line in piece.lines} | {n.id for n in piece.notches}
+    parts |= {item.id for item in piece.buttons + piece.buttonholes}
     pair.match = {a: b for a, b in pair.match.items() if a in parts}
 
 
 def _mirror_geometry(garment, piece, point_ids=None, edge_ids=None, handle=None):
     """Repeat point and handle edits on a partner or on images in this piece."""
+    from . import buttons
     if piece.symmetry is not None:
         _mirror_within(piece, point_ids, edge_ids, handle)
+        buttons.reconcile(garment)
         return
     link = linked_partner(garment, piece)
     if link is None:
+        buttons.reconcile(garment)
         return
     pair, partner = link
     ids = _partner_ids(pair, piece)
@@ -142,6 +146,9 @@ def _mirror_geometry(garment, piece, point_ids=None, edge_ids=None, handle=None)
         for name in ("start_handle", "end_handle"):
             handle = getattr(edge, name)
             setattr(other, name, None if handle is None else (-handle[0], handle[1]))
+
+    buttons.mirror(garment, piece)
+    buttons.reconcile(garment)
 
 
 def _mirror_within(piece, point_ids=None, edge_ids=None, handle=None):
@@ -190,6 +197,8 @@ def copy_pieces(garment, piece_ids):
     Only those pieces and their shape-linked partners are copied. Everything
     else is shared with the original, so do not add or remove anything.
     """
+    if any(p.buttons or p.buttonholes for p in garment.pieces):
+        return copy.deepcopy(garment)
     touched = set(piece_ids)
     for piece_id in piece_ids:
         link = linked_partner(garment, garment.piece(piece_id))
@@ -315,6 +324,8 @@ def delete_pieces(garment, piece_ids):
         _drop_edges(garment, piece, {e.id for e in piece_edges(piece)})
     garment.pairs[:] = [p for p in garment.pairs if not {p.a, p.b} & piece_ids]
     garment.pieces[:] = [p for p in garment.pieces if p.id not in piece_ids]
+    from . import buttons
+    buttons.reconcile(garment)
 
 
 def _copy_pieces(garment, piece_ids):
@@ -338,10 +349,14 @@ def _copy_pieces(garment, piece_ids):
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
         for graphic in piece.graphics:
             graphic.id = renew(graphic.id)
+        for item in piece.buttons + piece.buttonholes:
+            item.id = renew(item.id)
         piece.placement = None
         if piece.symmetry is not None:
             piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
         copies.append(piece)
+    from . import buttons
+    buttons.remap_copies(copies, new)
     garment.pieces.extend(copies)
 
     for seam in list(garment.seams):
@@ -409,6 +424,8 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
             if edge.start_handle is not None:
                 edge.start_handle = _vec(np.multiply(edge.start_handle, factor))
                 edge.end_handle = _vec(np.multiply(edge.end_handle, factor))
+        for item in piece.buttons + piece.buttonholes:
+            item.position = _vec(np.multiply(item.position, factor))
         piece.layout.position = _vec(np.multiply(piece.layout.position, factor))
         if piece.particle_distance is not None:
             piece.particle_distance *= factor
@@ -431,12 +448,21 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
     for pair in work.pairs:
         if pair.shape:
             _mirror_geometry(work, work.piece(pair.a))
+    from . import buttons
+    buttons.reconcile(work)
     try:
         validate(work)
     except DocumentError as error:
         raise EditError(str(error)) from error
     garment.particle_distance = work.particle_distance
+    # One within rounding of an edge can be lost, like in any other edit.
+    places = {item.id: item.position for piece in work.pieces for item in buttons.items(piece)}
+    lost = [item.id for piece in garment.pieces for item in buttons.items(piece) if item.id not in places]
+    if lost:
+        buttons.delete(garment, lost)
     for piece, scaled in zip(garment.pieces, work.pieces):
+        for item in buttons.items(piece):
+            item.position = places[item.id]
         piece.points = scaled.points
         piece.layout.position = scaled.layout.position
         piece.particle_distance = scaled.particle_distance
@@ -722,6 +748,8 @@ def delete_point(garment, point_id):
         _delete_point(garment, partner, _partner_ids(pair, piece)[point_id])
         _forget_missing_matches(garment, pair)
         _mirror_geometry(garment, piece)
+    from . import buttons
+    buttons.reconcile(garment)
 
 
 def _delete_point(garment, piece, point_id):

@@ -152,6 +152,8 @@ def rematch(piece, garment, tolerance=1e-7):
         best[notch.id], best[other.id] = other.id, notch.id
         done.update((notch.id, other.id))
     piece.notches = [n for n in notches if n.id in best]
+    from . import buttons
+    buttons.symmetrize(garment, piece, best)
     piece.symmetry = best
     exact(piece)
 
@@ -268,6 +270,8 @@ def _make_symmetric(garment, piece_id):
     for line in piece.lines:
         if line.id in reversals:
             mirroring._reverse_path(garment, piece, line.edges)
+    from . import buttons
+    buttons.symmetrize(garment, piece, ids)
     piece.symmetry = ids
     exact(piece)
 
@@ -363,6 +367,8 @@ def _unfold(garment, piece_id, edge_id):
     for stitch in garment.stitches:
         stitch.spans += [Span(ids[s.edge], 1 - s.end, 1 - s.start)
                          for s in reversed(stitch.spans) if s.edge in ids]
+    from . import buttons
+    buttons.symmetrize(garment, piece, ids)
     piece.symmetry = {**ids, **{b: a for a, b in ids.items()}}
     exact(piece)
     return piece.id
