@@ -796,6 +796,10 @@ in every colorway. A saved fabric holds its own copy of each image, so you can
 move or delete the image file. If an image was already missing, the fabric still
 loads and says so. Lace, mesh and sheer fabrics are drawn solid.
 
+Saving includes unsaved texture paint and every UDIM tile. The original image
+and its files stay as they were. Rename and Delete keep the fabric named in
+their dialog, even if another window changes the library selection.
+
 | Fabric control | Meaning |
 | --- | --- |
 | **Name**, **Color**, **Roughness** | Name, tint and surface shine. Use Material Preview to inspect the look. |

@@ -8,6 +8,7 @@ its material and images, and a small picture. Only the JSON is required.
 import hashlib
 import json
 from pathlib import Path
+import tempfile
 
 import bpy
 import numpy as np
@@ -120,6 +121,7 @@ def save(root, garment, fabric, name, replace=False):
     made, warnings = [], []
     try:
         material = _portable_material(root, garment, fabric, made, warnings)
+        data["material"] = material.name
         data["look"] = saved_files.write_library(path, {material}, _LOOK, _TEMPORARY)
         try:
             data["picture"] = _save_picture(fabric, material, path)
@@ -177,7 +179,9 @@ def _pack(tree, copies, made, warnings):
 
 def _packed(image, warnings):
     """A copy with its pixels inside, so the saved fabric needs no other file."""
-    if image.source == "GENERATED" or image.is_dirty:
+    if image.source == "TILED" and image.is_dirty:
+        copy = _painted_tiles(image)
+    elif image.source == "GENERATED" or image.is_dirty:
         copy = bpy.data.images.new(image.name, *image.size, alpha=True, float_buffer=image.is_float)
         copy.colorspace_settings.name = image.colorspace_settings.name
         copy.alpha_mode = image.alpha_mode
@@ -193,10 +197,48 @@ def _packed(image, warnings):
             pass
     copy[_NAME] = image.name
     if copy.packed_file:
-        copy[_DIGEST] = hashlib.sha256(copy.packed_file.data).hexdigest()
+        copy[_DIGEST] = _image_digest(copy)
     else:
         warnings.append(f"image '{image.name}' is missing")
     return copy
+
+
+def _painted_tiles(image):
+    """Save all current tile buffers without changing the user's image."""
+    filepath, file_format = image.filepath_raw, image.file_format
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            extension = "exr" if image.is_float else "png"
+            image.file_format = "OPEN_EXR" if image.is_float else "PNG"
+            path = Path(directory) / f"fabric.<UDIM>.{extension}"
+            with bpy.context.temp_override(edit_image=image):
+                bpy.ops.image.save_as(filepath=str(path), copy=True)
+            first = next(iter(image.tiles)).number
+            copy = bpy.data.images.load(str(path).replace("<UDIM>", str(first)))
+            copy.source, copy.filepath = "TILED", str(path)
+            for tile in image.tiles:
+                if copy.tiles.get(tile.number) is None:
+                    copy.tiles.new(tile.number)
+            copy.reload()
+            copy.colorspace_settings.name = image.colorspace_settings.name
+            copy.alpha_mode = image.alpha_mode
+            copy.pack()
+            return copy
+    finally:
+        image.filepath_raw, image.file_format = filepath, file_format
+
+
+def _image_digest(image):
+    """Identify the complete packed image, including every tile and its layout."""
+    structure = (image.source, tuple(image.size), image.channels, image.is_float,
+                 image.use_multiview, image.views_format,
+                 [(tile.number, tuple(tile.size), tile.channels) for tile in image.tiles])
+    digest = hashlib.sha256(json.dumps(structure).encode())
+    for packed in sorted(image.packed_files, key=lambda item: (item.tile_number, item.view)):
+        payload = packed.packed_file.data
+        digest.update(f"{packed.tile_number}:{packed.view}:{len(payload)}:".encode())
+        digest.update(payload)
+    return digest.hexdigest()
 
 
 # --- Loading ------------------------------------------------------------------
@@ -209,12 +251,17 @@ def load(path):
     """
     path = Path(path)
     name, wanted = values(path)
-    look = _beside(path, _read(path), "look", _LOOK)
+    data = _read(path)
+    look = _beside(path, data, "look", _LOOK)
     material = None
     if look:
         try:
             with bpy.data.libraries.load(str(look), link=False) as (source, target):
-                target.materials = source.materials[:1]
+                wanted_material = data.get("material")
+                if wanted_material in source.materials:
+                    target.materials = [wanted_material]
+                elif wanted_material is None and len(source.materials) == 1:
+                    target.materials = source.materials
             material = target.materials[0] if target.materials else None
         except (OSError, RuntimeError):
             pass
@@ -244,13 +291,14 @@ def _settle_images(material):
 
 def _reuse(image):
     """Loading a fabric twice should not store its images twice."""
-    digest = image.get(_DIGEST)
+    digest = _image_digest(image)
+    image[_DIGEST] = digest
     for other in bpy.data.images:
         if (digest and other != image and other.get(_DIGEST) == digest and other.library is None
                 and other.packed_file and not other.is_dirty
                 and other.colorspace_settings.name == image.colorspace_settings.name
                 and other.alpha_mode == image.alpha_mode
-                and hashlib.sha256(other.packed_file.data).hexdigest() == digest):
+                and _image_digest(other) == digest):
             image.user_remap(other)
             bpy.data.images.remove(image)
             return

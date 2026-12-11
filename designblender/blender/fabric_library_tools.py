@@ -174,14 +174,16 @@ class DESIGNBLENDER_OT_rename_saved_fabric(_SavedCommand, Operator):
     bl_description = "Rename this fabric in My Fabrics. Garments keep their own fabric names"
 
     name: StringProperty(name="Name")
+    target: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
     def invoke(self, context, event):
-        self.name = chosen()[0]
+        name, _, path = chosen()
+        self.name, self.target = name, str(path)
         return context.window_manager.invoke_props_dialog(self, confirm_text="Rename")
 
     def execute(self, context):
         try:
-            path = fabric_library.rename(chosen()[2], self.name)
+            path = fabric_library.rename(self.target or chosen()[2], self.name)
         except fabric_library.FabricFileError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -194,14 +196,18 @@ class DESIGNBLENDER_OT_delete_saved_fabric(_SavedCommand, Operator):
     bl_label = "Delete Saved Fabric"
     bl_description = "Delete this fabric from My Fabrics. Garments that use it keep it"
 
+    target: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
     def invoke(self, context, event):
+        name, _, path = chosen()
+        self.target = str(path)
         return context.window_manager.invoke_confirm(
-            self, event, message=f"Delete '{chosen()[0]}' from My Fabrics? This cannot be undone.",
+            self, event, message=f"Delete '{name}' from My Fabrics? This cannot be undone.",
             confirm_text="Delete")
 
     def execute(self, context):
         try:
-            fabric_library.delete(chosen()[2])
+            fabric_library.delete(self.target or chosen()[2])
         except fabric_library.FabricFileError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

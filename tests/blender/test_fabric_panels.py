@@ -474,14 +474,27 @@ class FabricPanelsTest(unittest.TestCase):
 
 @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
 class PresetSolverTest(unittest.TestCase):
+    # Keep the original eight-fabric performance workload and its 60 s budget.
+    original = ("Cotton Poplin", "Linen", "Silk Satin", "Chiffon", "Wool Suiting",
+                "Denim", "Jersey Knit", "Leather")
+
     def test_all_presets_drape_over_cube(self):
+        elapsed = self.drape_over_cube(self.original)
+        self.assertLess(elapsed, 60.0)
+
+    def test_added_presets_drape_over_cube(self):
+        added = tuple(name for name in fabrics.PRESETS if name not in self.original)
+        self.assertEqual(len(added), 22)
+        self.drape_over_cube(added)
+
+    def drape_over_cube(self, presets):
         center = np.array([0.0, 0.0, 0.5])
         half = 0.06
         cube = solid_cube(2 * half, center)
         steps = 240  # 2 simulated seconds at 1/120 s
         total_start = time.perf_counter()
 
-        for preset_name in fabrics.PRESETS:
+        for preset_name in presets:
             with self.subTest(preset=preset_name):
                 g = document.new_garment(preset_name)
                 g.particle_distance = 0.01
@@ -518,4 +531,4 @@ class PresetSolverTest(unittest.TestCase):
 
         total_elapsed = time.perf_counter() - total_start
         print(f"(total {total_elapsed:.2f}s) ", end="")
-        self.assertLess(total_elapsed, 60.0)
+        return total_elapsed

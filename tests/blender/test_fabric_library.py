@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -231,6 +232,126 @@ class FabricLibraryTest(unittest.TestCase):
         self.assertEqual(ops.delete_saved_fabric(), {"FINISHED"})
         self.assertEqual(list(self.folder.iterdir()), [])
         self.assertFalse(ops.rename_saved_fabric.poll())
+
+    def pending_command(self, command):
+        ops.save_fabric(name="Keep A")
+        ops.save_fabric(name="Keep B")
+        self.settings.choice = "saved:" + library.path_for("Keep A").stem
+        operator = SimpleNamespace(target="", name="", report=lambda *_: None)
+        dialog = SimpleNamespace(invoke_confirm=lambda *_a, **_k: {"RUNNING_MODAL"},
+                                 invoke_props_dialog=lambda *_a, **_k: {"RUNNING_MODAL"})
+        self.assertEqual(command.invoke(operator, SimpleNamespace(window_manager=dialog), None),
+                         {"RUNNING_MODAL"})
+        self.settings.choice = "saved:" + library.path_for("Keep B").stem
+        operator.name = "Renamed A"
+        return operator
+
+    def test_dialog_commands_keep_the_fabric_the_user_saw(self):
+        for command in (tools.DESIGNBLENDER_OT_rename_saved_fabric,
+                        tools.DESIGNBLENDER_OT_delete_saved_fabric):
+            with self.subTest(command=command.bl_idname):
+                operator = self.pending_command(command)
+                self.assertEqual(command.execute(operator, bpy.context), {"FINISHED"})
+                names = {name for name, _ in library.saved()}
+                self.assertIn("Keep B", names)
+                self.assertNotIn("Keep A", names)
+                for _, path in library.saved():
+                    library.delete(path)
+
+    def test_dialog_commands_fail_if_the_confirmed_fabric_disappears(self):
+        for command in (tools.DESIGNBLENDER_OT_rename_saved_fabric,
+                        tools.DESIGNBLENDER_OT_delete_saved_fabric):
+            with self.subTest(command=command.bl_idname):
+                operator = self.pending_command(command)
+                library.delete(library.path_for("Keep A"))
+                self.assertEqual(command.execute(operator, bpy.context), {"CANCELLED"})
+                self.assertEqual([name for name, _ in library.saved()], ["Keep B"])
+                library.delete(library.path_for("Keep B"))
+
+    def tiled_image(self, name, second):
+        for number, color in ((1001, (.2, .4, .6, 1)), (1002, second)):
+            image = bpy.data.images.new(name, 8, 4)
+            image.pixels[:] = list(color) * 32
+            image.filepath_raw, image.file_format = str(self.temporary / f"{name}.{number}.png"), "PNG"
+            image.save()
+            bpy.data.images.remove(image)
+        image = bpy.data.images.load(str(self.temporary / f"{name}.1001.png"))
+        image.source, image.filepath = "TILED", str(self.temporary / f"{name}.<UDIM>.png")
+        image.tiles.new(1002)
+        image.reload()
+        image.pack()
+        return image
+
+    def test_painted_udim_keeps_every_tile_without_changing_the_source(self):
+        mat = self.make_flowered()
+        image = self.tiled_image("Painted", (0, 1, 0, 1))
+        original = {p.tile_number: (p.filepath, bytes(p.packed_file.data)) for p in image.packed_files}
+        image.tiles.active_index = 1
+        settings = lambda: (image.filepath, image.file_format, image.tiles.active_index,
+                            image.colorspace_settings.name, image.alpha_mode)
+        before = settings()
+        image.pixels[:] = [.6, .1, .1, 1] * 32
+        look.set_image(mat, image)
+        path, _ = library.save(self.root, self.garment, self.active, "Painted")
+        self.assertTrue(image.is_dirty)
+        self.assertEqual(settings(), before)
+        self.assertEqual({p.tile_number: (p.filepath, bytes(p.packed_file.data))
+                          for p in image.packed_files}, original)
+        np.testing.assert_allclose(image.pixels[:4], [.6, .1, .1, 1], atol=.005)
+        for file in self.temporary.glob("Painted.*.png"):
+            file.unlink()
+        self.new_file()
+        _, _, mat, warnings = library.load(path)
+        self.assertEqual(warnings, [])
+        loaded = look.node(mat, look.TEXTURE).image
+        self.assertEqual(loaded.source, "TILED")
+        self.assertEqual([tile.number for tile in loaded.tiles], [1001, 1002])
+        np.testing.assert_allclose(loaded.pixels[:4], [.6, .1, .1, 1], atol=.005)
+        # Tile 1002 keeps its green artwork rather than becoming a copy of 1001.
+        packed = next(p for p in loaded.packed_files if p.tile_number == 1002)
+        file = self.temporary / "green.png"
+        file.write_bytes(packed.packed_file.data)
+        green = bpy.data.images.load(str(file))
+        np.testing.assert_allclose(green.pixels[:4], [0, 1, 0, 1], atol=.005)
+
+    def test_udim_reuse_checks_all_tiles_and_reuses_identical_images(self):
+        mat = self.make_flowered()
+        paths = []
+        for name, color in (("Red", (1, 0, 0, 1)), ("Green", (0, 1, 0, 1))):
+            image = self.tiled_image(name, color)
+            look.set_image(mat, image)
+            paths.append(library.save(self.root, self.garment, self.active, name)[0])
+        self.new_file()
+        images = []
+        for path in paths + paths:
+            _, _, mat, warnings = library.load(path)
+            self.assertEqual(warnings, [])
+            images.append(look.node(mat, look.TEXTURE).image)
+        self.assertNotEqual(images[0], images[1])
+        self.assertEqual(images[0], images[2])
+        self.assertEqual(images[1], images[3])
+        payload = lambda image, tile: next(bytes(p.packed_file.data) for p in image.packed_files
+                                          if p.tile_number == tile)
+        self.assertEqual(payload(images[0], 1001), payload(images[1], 1001))
+        self.assertNotEqual(payload(images[0], 1002), payload(images[1], 1002))
+
+    def test_load_uses_the_saved_material_with_other_dependency_materials(self):
+        mat = self.make_flowered()
+        mat.name, mat["marker"] = "AAA actual fabric", "fabric"
+        mesh = bpy.data.meshes.new("Coordinate mesh")
+        dependency = bpy.data.materials.new("ZZ coordinate material")
+        dependency["marker"] = "dependency"
+        mesh.materials.append(dependency)
+        obj = bpy.data.objects.new("Coordinates", mesh)
+        mat.node_tree.nodes.new("ShaderNodeTexCoord").object = obj
+        path, _ = library.save(self.root, self.garment, self.active, "Referenced")
+        with bpy.data.libraries.load(str(path.with_name(json.loads(path.read_text())["look"]))) as (source, _):
+            self.assertEqual(len(source.materials), 2)
+        self.new_file()
+        _, wanted, loaded, warnings = library.load(path)
+        self.assertEqual(warnings, [])
+        self.assertEqual(loaded["marker"], "fabric")
+        self.check_flowered(SimpleNamespace(**wanted), loaded)
 
     def test_failed_save_keeps_the_old_fabric(self):
         ops.save_fabric(name="Kept")
