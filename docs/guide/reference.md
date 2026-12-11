@@ -7,6 +7,26 @@ sidebar is on the right: press **N**, then choose **Pattern**. In the 3D View,
 press **N** and choose **DesignBlender**. Some panels appear only when their
 kind of item is selected. Expand a panel by clicking its heading.
 
+## Starter garments
+
+The quickest way to start a garment is from a built-in or saved starter. Open
+**Starters** in the 3D sidebar (**DesignBlender** tab), use the **Starter**
+menu in the Pattern Editor's **Garment** panel, or open **Add > Garment
+Starter** in the 3D View (**Shift A**). Adding a starter makes it the active
+garment in one undo step, with its measurements available in the **Adjust Last
+Operation** redo panel right afterward.
+
+Built-in starters: **Tube** (2 to 6 panels, straight or tapered, for a neck,
+leg, arm, tail or trunk), **Scarf**, **Poncho** (round or square with a neck
+opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
+**T-shirt** and **Trousers**.
+
+| Control | Use and steps | Keys and limits |
+| --- | --- | --- |
+| **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho** and **Cape**, measurements and placements are taken from fitted human body guides when available. Otherwise measurements scale to the body's size and pieces use free placement around the 3D cursor so you can move, rotate and scale the garment Empty as a group. |
+| **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the limb or trunk to set the length. | Shows the shortest closed cross-section ring while hovering, or reports when no closed loop exists there. **Tube**, **Scarf** and **Skirt** take their girth, center and direction from that cross-section plus ease; a tapered **Tube** also measures the dragged end. **Esc** or right-click cancels. |
+| **Save as Starter** | Saves the active garment's pattern, seams, fabrics, graphic image references and free placements (without the draped shape) under a name in the extension data folder. | Saved starters appear in the same starter menu and dropdown. Loading validates the file, assigns fresh IDs, and can either start a new garment or **Add to Current Garment**. Replacing an existing name or deleting a saved starter asks for confirmation. |
+
 ## Drawing
 
 A pattern piece is a flat shape cut from cloth. Its outline is the outside
@@ -16,7 +36,7 @@ length. Keep **Scene Properties > Units > Unit Scale** at **1.0** for simulation
 
 | Tool or panel | Use and steps | Keys and limits |
 | --- | --- | --- |
-| **Garment** | Choose the garment to edit, or click **New Garment**. This starts an empty garment. Drawing without one also creates it. Set the garment's **Particle Distance (mm)** here. | Save the Blender file to keep the garment, its placement and its drape. Selection is not saved by Undo. |
+| **Garment** | Choose the garment to edit, click **New Garment** for an empty garment, or open **Starter** to add a built-in or saved starter. Drawing without one also creates it. Set the garment's **Particle Distance (mm)** here. | Save the Blender file to keep the garment, its placement and its drape. Selection is not saved by Undo. |
 | **Draw Piece** | Click each corner. Click the first corner again, or press **Enter**, to close the shape. | Type the next edge's length. **Shift** uses 15° directions. **Ctrl** disables snapping. **Backspace** removes typed text, then the last corner. **Esc** cancels. Needs at least three corners and an outline that does not cross itself. |
 | **Rectangle Piece** | Drag between opposite corners, or click the first corner and then the opposite one. | Type `width x height`, then **Enter**, in the chosen Unit. **Shift** makes equal sides. **Alt** draws from the center. **Ctrl** disables snapping. **Esc** cancels. |
 | **Ellipse Piece** | Draw between corners of the box that will contain the ellipse. | Same controls as Rectangle Piece. **Shift** makes a circle. **Alt** draws from the center. |
