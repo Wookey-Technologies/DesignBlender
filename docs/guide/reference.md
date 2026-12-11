@@ -312,6 +312,29 @@ that allowance or simplify the corner. A narrow dart may have a straight
 cutting line across its opening. Allowance keeps its physical width on resizing.
 It affects cutting patterns only, not draping, Finished Mesh or Sansar export.
 
+## Elastic, shrinkage and interfacing
+
+In the Pattern Editor's **Cloth** sidebar tab, select sewing edges or internal
+lines and turn on **Elastic**. Purple dashes mark the elastic. **Relaxed Length
+(%)** is a percentage of the pattern length, initially 80%. **Strength (N)** is
+the pull when stretched to that pattern length, initially 5 N. Change either
+field or turn Elastic off to remove it. Elastic only pulls along its line;
+it can gather a waistband or tighten a cuff around the chosen body's shape.
+Both sides of a sewn elastic edge pull. Frozen pieces supply no elastic pull.
+
+Select whole pieces for **Warp Shrinkage (%)** and **Weft Shrinkage (%)**.
+Positive values shorten the cloth along or across its grain; negative values
+stretch it. The drawn outline stays the same. Sewn points still match, so a
+shrunk piece gathers its neighbor. These settings work together with Fit.
+
+Turn on **Interfacing** to stiffen selected pieces using their current fabric.
+**Stretch Stiffness** and **Bending Stiffness** are multipliers, initially 2 and
+10. Mirror-linked pieces follow these edits. Copies and cuts keep treatments;
+joining different treatments keeps the first piece's settings with a message.
+
+Sansar export keeps the draped shape and shrunk rest size, and warns once that
+elastic pull and per-piece stiffness will differ when simulated there.
+
 ## Checks and measuring
 
 In **3D View > DesignBlender > Checks**, click **Check Garment** after draping.

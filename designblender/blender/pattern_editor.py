@@ -174,6 +174,11 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
             if len(data.positions):
                 chosen = np.isin(data.ids, list(selection | ({hover.id} if hover else set())))
                 drawing.stitches.append((editing.to_table(piece, data.positions), data.thickness, data.color, chosen))
+        if garment.elastics:
+            from ..core import elastic
+            for path in elastic.drawing(garment, piece):
+                drawing.lines.append((stitches._dashes(editing.to_table(piece, path), .004, .003),
+                                      4.0, (.7, .22, .95, 1)))
         _build_buttons(drawing, piece, selection, hover)
         _build_bands(drawing, garment, piece, cloth, selection, hover)
         if piece.symmetry is not None:

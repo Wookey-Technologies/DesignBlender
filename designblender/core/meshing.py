@@ -64,6 +64,11 @@ def build(garment, cdt, pieces=None):
     ]
     sides = [(s.id, _Side(s.a, outlines), _Side(s.b, outlines)) for s in seams]
     _cut_where_lines_touch(pieces, outlines)
+    for elastic in garment.elastics:
+        for span in elastic.spans:
+            if span.edge in outlines.cuts:
+                outlines.cut(span.edge, span.start)
+                outlines.cut(span.edge, span.end)
     _share_cuts(sides, outlines)
     counts = _segment_counts(sides, outlines)
 

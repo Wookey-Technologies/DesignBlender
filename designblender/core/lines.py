@@ -6,6 +6,7 @@ clear of boundaries and lines by MIN_LENGTH. Open lines may share an attachment.
 Refused edits leave the document unchanged; line_to_piece creates one piece.
 """
 
+import copy
 import math
 from functools import lru_cache
 
@@ -359,6 +360,14 @@ def line_to_piece(garment, line_id):
     new_piece.layout.rotation = piece.layout.rotation
     new_piece.grain, new_piece.fabric = piece.grain, piece.fabric
     new_piece.particle_distance = piece.particle_distance
+    new_piece.shrink_warp, new_piece.shrink_weft = piece.shrink_warp, piece.shrink_weft
+    new_piece.interfacing = copy.deepcopy(piece.interfacing)
+    from .document import Elastic, Span
+    mapped = dict(zip((e.id for e in line.edges), (e.id for e in new_piece.outline)))
+    for item in list(garment.elastics):
+        spans = [Span(mapped[s.edge], s.start, s.end) for s in item.spans if s.edge in mapped]
+        if spans:
+            garment.elastics.append(Elastic(garment.new_id('elastic'), spans, item.relaxed, item.strength))
     return new_piece.id
 
 

@@ -447,6 +447,7 @@ def _new_piece_like(garment, piece, points, outline, lines, notches):
     result.id, result.name = garment.new_id("piece"), f"{piece.name} 2"
     result.points, result.outline, result.lines, result.notches = points, outline, lines, notches
     result.layout, result.placement = copy.deepcopy(piece.layout), copy.deepcopy(piece.placement)
+    result.interfacing = copy.deepcopy(piece.interfacing)
     from . import graphics
     graphics.split(garment, piece, result)
     return result
@@ -796,6 +797,8 @@ def _join_one(garment, seam, keep_line):
     messages = []
     if (a.fabric or garment.default_fabric) != (b.fabric or garment.default_fabric):
         messages.append(f"Fabrics differ; kept {a.name}'s fabric")
+    if (a.shrink_warp, a.shrink_weft, a.interfacing) != (b.shrink_warp, b.shrink_weft, b.interfacing):
+        messages.append(f"Piece treatments differ; kept {a.name}'s shrinkage and interfacing")
     if abs(math.remainder(a.grain - b.grain - angle, math.pi)) > 1e-8:
         messages.append(f"Grains differ after turning; kept {a.name}'s grain")
     if (a.particle_distance or garment.particle_distance) != (b.particle_distance or garment.particle_distance):
@@ -894,6 +897,7 @@ def _join_one(garment, seam, keep_line):
     dropped_notches = sum(n.edge in removed for n in a.notches) if not keep_line else 0
     dropped_spans = sum(s.edge in removed for item in garment.attachments for s in item.spans) if not keep_line else 0
     dropped_thread = sum(s.edge in removed for item in garment.stitches for s in item.spans) if not keep_line else 0
+    dropped_elastic = sum(s.edge in removed for item in garment.elastics for s in item.spans) if not keep_line else 0
     def rewrite(span):
         if span.edge not in removed:
             return [span]
@@ -922,6 +926,8 @@ def _join_one(garment, seam, keep_line):
         stitches.join_spans(garment, {s.edge for s in old_b}, rewrite, not a_on_left)
     if dropped_thread:
         messages.append("Dropped the topstitching along the joined edge")
+    if dropped_elastic:
+        messages.append("Removed elastic along the joined edge")
     if dropped_notches or dropped_spans:
         notches = "notch" if dropped_notches == 1 else "notches"
         spans = "attachment span" if dropped_spans == 1 else "attachment spans"
@@ -1043,6 +1049,7 @@ def _insert_gap_in_seams(garment, before_edge_id, after_edge_id, gap_edge_id):
     targets = [(s, side) for s in garment.seams for side in ("a", "b")]
     targets += [(a, "spans") for a in garment.attachments]
     targets += [(s, "spans") for s in garment.stitches]
+    targets += [(s, "spans") for s in garment.elastics]
     for item, side in targets:
         old = getattr(item, side)
         if len(old) < 2:
