@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Cutting lines derived from the sew outline. All distances are meters."""
 
+import dataclasses
 import math
 
 import numpy as np
@@ -10,6 +11,8 @@ from .editing import EditError, edge_curve
 
 TOLERANCE = .00001
 _MAX_SAMPLES = 16384
+_KEPT = 256
+_recent = {}  # piece shape: cutting line or the reason there is none, oldest first
 
 
 def amount(piece, edge):
@@ -149,7 +152,26 @@ def cutting_line(piece):
     Corners use tangent miters, capped at four times the larger allowance.
     Parallel offsets step across the corner. Unsafe offsets name an edge and
     leave the document unchanged. The sew outline remains the cloth boundary.
+    Drawing asks for the same lines again and again, so recent ones are kept.
     """
+    key = (piece.name, piece.seam_allowance, tuple(dataclasses.astuple(e) for e in piece.outline),
+           tuple((e.start, tuple(piece.points[e.start])) for e in piece.outline))
+    result = _recent.pop(key, None)
+    if result is None:
+        try:
+            result = _cutting_line(piece)
+            result.flags.writeable = False
+        except EditError as error:
+            result = str(error)
+    _recent[key] = result
+    while len(_recent) > _KEPT:
+        del _recent[next(iter(_recent))]
+    if isinstance(result, str):
+        raise EditError(result)
+    return result
+
+
+def _cutting_line(piece):
     _value(piece.seam_allowance)
     edges = piece.outline
     distances = [_value(amount(piece, e)) for e in edges]

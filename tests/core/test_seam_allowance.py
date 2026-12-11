@@ -74,6 +74,20 @@ class AllowanceTest(unittest.TestCase):
                     sa.set_edges(g, [p.outline[0].id, line.edges[0].id], value)
                 self.assertEqual(d.dumps(g), before)
 
+    def test_repeated_lines_follow_every_change(self):
+        g, p = self.rectangle()
+        p.seam_allowance = .01
+        first = sa.cutting_line(p)
+        self.assertIs(sa.cutting_line(p), first)
+        p.outline[0].seam_allowance = .03
+        self.assertAlmostEqual(float(np.ptp(sa.cutting_line(p)[:, 1])), .64)
+        editing.transform_points(g, [p.outline[0].start], offset=(-.1, 0))
+        self.assertGreater(float(np.ptp(sa.cutting_line(p)[:, 0])), .5)
+        p.seam_allowance, p.outline[0].seam_allowance = .01, None
+        for k in range(sa._KEPT + 1):
+            sa.cutting_line(editing.add_rectangle(g, f'P{k}', (0, 0), (.1, .1)))
+        self.assertEqual(len(sa._recent), sa._KEPT)
+
     def test_mixed_miters_zero_and_parallel_step_both_windings(self):
         for reverse in (False, True):
             g, p = self.rectangle()
