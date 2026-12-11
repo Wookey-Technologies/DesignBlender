@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+from pathlib import Path
 import unittest
 
 import numpy as np
@@ -44,7 +45,8 @@ class GraphicsTest(unittest.TestCase):
                         document.loads(json.dumps(data))
 
     def test_validation_and_failed_edits_leave_values(self):
-        for field, value in [('width', 0), ('height', -1), ('rotation', math.inf), ('position', (math.nan, 0)), ('image', '/tmp/image.png')]:
+        for field, value in [('width', 0), ('height', -1), ('rotation', math.inf),
+                             ('position', (math.nan, 0)), ('image', str(Path('image.png').resolve()))]:
             before = copy.deepcopy(self.a)
             with self.assertRaises(editing.EditError):
                 graphics.set_graphic(self.g, self.a.id, **{field: value})

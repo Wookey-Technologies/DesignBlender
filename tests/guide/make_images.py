@@ -23,15 +23,16 @@ import bpy
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(Path(__file__).parent)]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests'), str(Path(__file__).parent)]
 
 import designblender
-from designblender.blender import body as collision_body, check_tools, shape_object, simulate, state
+from designblender.blender import body as collision_body, check_tools, pictures, shape_object, simulate, state
+import picture_samples
 from ui import UI, wait_for
 
 args = argparse.ArgumentParser()
 args.add_argument('--scratch', required=True, type=Path)
-args.add_argument('--only', choices=('both', 'top', 'animal'), default='both', help='Regenerate one tutorial while editing the guide')
+args.add_argument('--only', choices=('all', 'top', 'animal', 'trace'), default='all', help='Regenerate one tutorial while editing the guide')
 options = args.parse_args(sys.argv[sys.argv.index('--')+1:])
 SCRATCH = options.scratch.resolve()
 SCRATCH.mkdir(parents=True, exist_ok=True)
@@ -399,12 +400,99 @@ def animal(ui):
     print('ANIMAL COMPLETE', flush=True)
 
 
+def trace(ui):
+    """Follow docs/guide/trace-a-picture.md with photographs of a known pattern."""
+    from designblender.core import curves, editing, pictures as core
+
+    def add(name, seen):
+        clear()
+        picture_samples.photograph(SCRATCH / name, seen)
+        yield from ui.pattern()
+        assert ui.op('add_picture', filepath=str(SCRATCH / name)) == {'FINISHED'}
+        yield
+
+    def places(points, seen=picture_samples.seen_from_above):
+        item = pictures.active(state.root(bpy.context))
+        return core.project(core.matrix(pictures.placement(item)), seen(points))
+
+    def zoom(point, key, steps):
+        ui.move(point)
+        yield
+        for _ in range(steps):
+            ui.send(key, 'PRESS')
+            yield
+
+    yield from add('front.jpg', picture_samples.seen_from_above)
+    ui.op('size_picture', 'INVOKE_DEFAULT')
+    a, b = places(picture_samples.SQUARE[:2])
+    yield from ui.click(a)
+    yield from ui.click(b)
+    for mark in (a, b):
+        yield from zoom(mark, 'WHEELUPMOUSE', 16)
+        yield from ui.click(mark)
+        if mark is a:
+            yield from zoom(mark, 'WHEELDOWNMOUSE', 16)
+    yield from ui.type('10')
+    yield from photo(ui, 'trace-size')
+    yield from ui.key('RET')
+    ui.op('straighten_picture', 'INVOKE_DEFAULT')
+    for end in places(picture_samples.GRAIN):
+        yield from ui.click(end)
+    yield from ui.key('RET')
+    pictures.active(state.root(bpy.context)).locked = True
+    ui.op('frame_pattern', everything=True)
+    yield
+    ui.tool('draw_piece')
+    yield
+    corners = places(picture_samples.FRONT)
+    for corner in corners:
+        yield from ui.click(corner)
+    ui.move(corners[0] + (-.03, .1))
+    yield
+    yield from photo(ui, 'trace-outline')
+    yield from ui.click(corners[0])
+    ui.tool('edit_curve')
+    yield
+    piece = state.garment(bpy.context).pieces[0]
+    for edge, curve in ((piece.outline[2].id, picture_samples.ARMHOLE), (piece.outline[4].id, picture_samples.NECK)):
+        goal = places(curve)
+        yield from ui.drag((goal[0] + goal[3]) / 2, places(picture_samples.along(curve, 3))[1], ctrl=True)
+        for index in (1, 2, 1, 2):
+            owner, current = state.garment(bpy.context).edge_owners()[edge]
+            now = editing.to_table(owner, editing.edge_curve(owner, current))
+            yield from ui.drag(now[index], goal[index], ctrl=True)
+    yield from photo(ui, 'trace-curves')
+    piece = state.garment(bpy.context).pieces[0]
+    for number, edge in enumerate(piece.outline):
+        path = {2: picture_samples.along(picture_samples.ARMHOLE), 4: picture_samples.along(picture_samples.NECK)}.get(
+            number, picture_samples.FRONT[[number, (number + 1) % 6]])
+        paper = np.hypot(*np.diff(path, axis=0).T).sum()
+        drawn = curves.length(editing.edge_curve(piece, edge))
+        print('TRACED EDGE', number, f'{drawn * 1000:.1f} mm, on paper {paper * 1000:.1f} mm', flush=True)
+        assert abs(drawn - paper) < .003
+    bpy.ops.wm.save_as_mainfile(filepath=str(SCRATCH / 'traced-front.blend'))
+
+    yield from add('angle.jpg', picture_samples.seen_at_an_angle)
+    ui.op('flatten_picture', 'INVOKE_DEFAULT')
+    for corner in places(picture_samples.CORNERS, picture_samples.seen_at_an_angle):
+        yield from ui.click(corner)
+    yield from ui.type('42x59.4')
+    yield from photo(ui, 'trace-angle')
+    yield from ui.key('RET')
+    yield from photo(ui, 'trace-corrected')
+    square = places(picture_samples.SQUARE, picture_samples.seen_at_an_angle)
+    print('CORRECTED SQUARE', np.hypot(*(square - np.roll(square, 1, axis=0)).T) * 1000, flush=True)
+    print('TRACE COMPLETE', flush=True)
+
+
 def run():
     ui = UI()
-    if options.only in ('both', 'top'):
+    if options.only in ('all', 'top'):
         yield from top(ui)
-    if options.only in ('both', 'animal'):
+    if options.only in ('all', 'animal'):
         yield from animal(ui)
+    if options.only in ('all', 'trace'):
+        yield from trace(ui)
     assert sum(p.stat().st_size for p in IMAGES.glob('*.jpg')) <= 4_000_000
     print('GUIDE COMPLETE', flush=True)
 
