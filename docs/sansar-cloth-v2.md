@@ -501,7 +501,7 @@ use once the format is implemented; they are not promises of current support.
 | `POSITION`, indices, `_SANSAR_PARTICLE` | Starting drape and welded simulation topology. | Fitted shape and topology for skinning and simulation. | Used. Particle IDs preserve authored welding; no proximity weld is needed. |
 | `body` | Optional hint for a starting drape on another wearer. | Provenance. | Read but ignored; Sansar refits on the wearer anyway. Body matching is not an import requirement. |
 | `_SANSAR_PIECE`, `pieces[].fabric` | Piece membership and materials. | Same. | Used to assign fabrics before conversion; current API has one garment material, so different fabrics are averaged by scaled rest area. |
-| `_SANSAR_REST` | Per-corner rest metrics and rest areas. | Same. | Used; per-corner metrics have been supported since SK2. Charts at a welded particle are kept separate. |
+| `_SANSAR_REST` | Per-corner rest metrics and rest areas. | Same. | Used; per-corner metrics are supported. Charts at a welded particle are kept separate. |
 | `triangleRestScale` | Local uniform rest scaling. | Same. | Rest scaling is representable through per-face metrics. The current builder requires shared-edge agreement within 1 µm + 1e-4 relative; arbitrary neighboring scales need that restriction removed and hinge lengths averaged before they work. Do not silently ignore the field. |
 | `pieces[].grain` | Warp/weft orientation. | Same. | Read but ignored by the isotropic solver. |
 | Welded seams | Sewing provenance and fold locations. | Same. | Welding is already used through particle IDs. Seam fold angles are read but ignored; rest bending is flat. |
@@ -521,9 +521,8 @@ use once the format is implemented; they are not promises of current support.
 | `pieces[].pressure` | Pressure loads. | Same. | Read but ignored. |
 | Names, IDs, `preset`, `exporter` | Labels and diagnostics. | Same. | Read as metadata; no solver force. |
 
-SK1 identified the need for per-corner rest metrics; SK2 demonstrated them
-on a welded garment. Those checks did not implement v2. They also did not
-establish an importer for arbitrary avatars or calibrate the new fabric
+Per-corner rest metrics have been tested on one welded garment, in v1 form.
+That did not test v2, an importer for arbitrary avatars or the new fabric
 conversion. The current prepared fitting path uses selected body profiles;
 the avatar-independent import workflow specified here still needs work.
 
@@ -543,5 +542,5 @@ glTF data, but does not know the `SANSAR_cloth` rules.
 
 The structural checks passed with normal Python and Blender's bundled
 Python. Both valid files also loaded in Blender's glTF importer with the
-expected triangle counts. Khronos glTF validation was not available on the
-machine used to generate these fixtures.
+expected triangle counts. The Khronos glTF validator reports no errors or
+warnings for any of the five files.

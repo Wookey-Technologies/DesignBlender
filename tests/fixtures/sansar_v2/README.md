@@ -47,11 +47,10 @@ not be run through one. The current neural mesh builder also needs its
 shared-edge agreement restriction relaxed to accept the full example's
 different neighboring rest scales; the spec permits them.
 
-Khronos glTF validation was not run: no validator executable or local/global
-`gltf-validator` Node package was available in the checked installation paths.
-A general glTF validator would check core glTF and GLB structure, and would
-not validate the unknown `SANSAR_cloth` extension or reject these three
-extension-specific errors.
+The Khronos glTF validator (npm `gltf-validator`) reports no errors or warnings
+for any of the five files. It checks core glTF and GLB structure only: it does
+not know the `SANSAR_cloth` extension, so it cannot reject the three invalid
+files.
 
 Both valid files also passed a Blender 5.3 glTF import smoke check, with two
 and four triangles respectively. That checks ordinary viewer loading, not
