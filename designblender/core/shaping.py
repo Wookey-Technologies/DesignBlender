@@ -882,6 +882,7 @@ def _join_one(garment, seam, keep_line):
     a.graphics = _join_graphics(a.graphics, b.graphics)
     a.buttons += b.buttons
     a.buttonholes += b.buttonholes
+    a.pins += b.pins
     garment.seams[:] = [s for s in garment.seams if s.id != seam.id]
     if keep_line:
         from .document import InternalLine
@@ -1124,7 +1125,7 @@ def _spread_one(garment, piece, line, start, end, move_part_1, check, *, bridge=
 
     from . import buttons
     moving_loop = loop_1 if move_part_1 else loop_2
-    for item in buttons.items(piece):
+    for item in buttons.anchors(piece):
         if polylines.contains(moving_loop, [item.position])[0]:
             item.position = editing._vec(move_pt(item.position))
             if hasattr(item, 'rotation'):

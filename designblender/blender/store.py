@@ -6,6 +6,8 @@ root object. Blender then handles saving, undo and redo like any other object
 data. Always call `load` again after an undo; do not keep documents around.
 """
 
+import re
+
 import bpy
 
 from ..core import document
@@ -42,8 +44,15 @@ def save(root, garment, undo_message=None):
     from . import fabric_look, surface_parts
 
     text = document.dumps(garment)
-    before = document.loads(root[PROPERTY]) if '"fastened": true' in root[PROPERTY] else None
-    if before:
+    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin)-\d', root[PROPERTY]):
+        from ..core import buttons
+        before = document.loads(root[PROPERTY])
+        for label, collection in (('buttons and buttonholes', buttons.items), ('pins', lambda p: p.pins)):
+            current_ids = {item.id for p in garment.pieces for item in collection(p)}
+            removed = [item.id for p in before.pieces for item in collection(p) if item.id not in current_ids]
+            if removed:
+                bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
+                    message=f'Removed {label}: ' + ', '.join(removed))
         current = {b.id: b for p in garment.pieces for b in p.buttons}
         released = [b.id for p in before.pieces for b in p.buttons if b.fastened
                     and b.id in current and not current[b.id].fastened]

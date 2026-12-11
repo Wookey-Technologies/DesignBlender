@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
@@ -186,6 +186,23 @@ class Buttonhole:
 
 
 @dataclass
+class Pin:
+    """A held patch centered at position in the piece's flat frame.
+
+    Radius and target are in meters. A missing target uses the cloth's position
+    when simulation starts. Targets are relative to the garment Empty; body
+    pins use them only as a starting point.
+    """
+
+    id: str
+    position: Vec2
+    radius: float = 0.01
+    hold: Literal["space", "body"] = "space"
+    target: Optional[Vec3] = None
+    enabled: bool = True
+
+
+@dataclass
 class Piece:
     id: str
     name: str
@@ -208,6 +225,7 @@ class Piece:
     buttons: list[Button] = field(default_factory=list)
     buttonholes: list[Buttonhole] = field(default_factory=list)
     seam_allowance: float = 0.0  # m, outside the sew outline; never part of the cloth mesh
+    pins: list[Pin] = field(default_factory=list)
 
 
 @dataclass
@@ -473,6 +491,13 @@ def validate(garment: Garment) -> None:
                     say(f'{item.id} position must be a finite 2D point')
                 elif not buttons.on_cloth(piece, item.position):
                     say(f'{item.id} must lie inside its piece and outside its holes')
+        for pin in piece.pins:
+            claim(pin.id, f'a pin of {piece.id}')
+            if not pin.id.startswith('pin-'):
+                say(f'{pin.id} must be a pin ID')
+            from . import pins
+            for problem in pins.problems(piece, pin):
+                say(f'{pin.id} {problem}')
         if piece.symmetry is not None:
             _check_symmetry(piece, say)
         if piece.fabric is not None and piece.fabric not in fabrics:
@@ -819,6 +844,11 @@ def loads(text: str) -> Garment:
                     for edge in path if isinstance(path, list) else []:
                         if isinstance(edge, dict):
                             edge.setdefault("seam_allowance", None)
+    if version < 9 and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault("pins", [])
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment
