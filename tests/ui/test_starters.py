@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: Apache-2.0
+import math
+import tempfile
+from pathlib import Path
+
+import bmesh
+import bpy
+import numpy as np
+from bpy_extras.view3d_utils import location_3d_to_region_2d
+from mathutils import Euler, Vector
+
+from designblender.blender import shape_object, starter_tools, state, store
+from designblender.core import document
+
+
+def _setup_3d_view(ui, target=(0.0, 0.0, 0.45), distance=1.6):
+    ui.area.ui_type = "VIEW_3D"
+    ui.area.spaces.active.show_region_toolbar = False
+    ui.area.spaces.active.show_region_ui = True
+    yield
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    sidebar.active_panel_category = "DesignBlender"
+    for obj in bpy.context.scene.objects:
+        if obj.name in {"Cube", "Light", "Camera"}:
+            obj.hide_set(True)
+    rv3d = ui.region.data
+    rv3d.view_perspective = "PERSP"
+    rv3d.view_location = Vector(target)
+    rv3d.view_rotation = Euler((math.pi / 2.0, 0.0, 0.0), "XYZ").to_quaternion()
+    rv3d.view_distance = distance
+    yield
+    yield
+
+
+def _screen_of(ui, point3d):
+    pt = location_3d_to_region_2d(ui.region, ui.region.data, Vector(point3d))
+    assert pt is not None, f"Point {point3d} did not project into the 3D region"
+    return round(ui.region.x + pt.x), round(ui.region.y + pt.y)
+
+
+def _clear_extra_objects():
+    for obj in list(bpy.context.scene.objects):
+        if obj.name not in {"Cube", "Light", "Camera"}:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.context.scene.designblender.garment = None
+    bpy.context.scene.designblender.body = None
+    state.selection.clear()
+
+
+def _make_tapered_limb():
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=True, segments=32, radius1=0.11, radius2=0.075, depth=0.65)
+    mesh = bpy.data.meshes.new("Limb")
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new("Limb", mesh)
+    obj.location = Vector((0.0, 0.0, 0.45))
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    return obj
+
+
+def test_starters_panel_add_save_and_undo(ui):
+    _clear_extra_objects()
+    with tempfile.TemporaryDirectory() as tmp:
+        starter_tools._custom_starters_dir = Path(tmp)
+        try:
+            yield from _setup_3d_view(ui, target=(0.0, 0.0, 0.4), distance=1.8)
+            sidebar = next(r for r in ui.area.regions if r.type == "UI")
+            # Body field is drawn at the top of the Starters panel.
+            import inspect
+            src = inspect.getsource(starter_tools.DESIGNBLENDER_PT_starters.draw)
+            assert src.index('"body"') < src.index('"starter"'), "Body field must appear above Starter dropdown"
+            bpy.context.scene.designblender_starters.starter = "poncho"
+            yield
+            ui.screenshot("starters_panel_before")
+
+            with ui.context():
+                bpy.ops.ed.undo_push(message="Before starter")
+                assert bpy.ops.designblender.add_starter("INVOKE_DEFAULT", True, kind="poncho") == {"FINISHED"}
+            yield
+            root = state.root(bpy.context)
+            assert root is not None
+            assert bpy.context.scene.designblender.garment == root
+            g = ui.garment()
+            assert len(g.pieces) == 2 and len(g.seams) == 2
+            assert shape_object.find(root) is not None
+            ui.screenshot("starters_panel_added")
+
+            # Save as a reusable starter and confirm it appears in saved list.
+            with ui.context():
+                assert bpy.ops.designblender.save_starter(name="Quick Poncho") == {"FINISHED"}
+            yield
+            saved = starter_tools.list_saved_starters()
+            assert len(saved) == 1 and saved[0][0] == "Quick Poncho"
+
+            # One undo step removes the added starter.
+            with ui.context():
+                bpy.ops.ed.undo()
+            yield
+            assert state.root(bpy.context) is None
+        finally:
+            starter_tools._custom_starters_dir = None
+            ui.area.spaces.active.show_region_ui = False
+
+
+def test_starters_around_body_click_drag_and_escape(ui):
+    _clear_extra_objects()
+    limb = _make_tapered_limb()
+    bpy.context.scene.designblender.body = limb
+    yield from _setup_3d_view(ui, target=(0.0, 0.0, 0.45), distance=1.5)
+    ui.area.spaces.active.show_region_ui = False
+    yield
+
+    p_start = _screen_of(ui, (0.0, -0.098, 0.30))
+    p_mid = _screen_of(ui, (0.0, -0.090, 0.45))
+    p_end = _screen_of(ui, (0.0, -0.082, 0.60))
+
+    # 1. Start Around Body Part, hover over limb, then ESC cancels cleanly.
+    with ui.context():
+        assert bpy.ops.designblender.starter_around_body("INVOKE_DEFAULT", kind="tube") == {"RUNNING_MODAL"}
+    yield
+    ui.at = p_start
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.screenshot("starters_around_hover")
+    yield from ui.key("ESC")
+    yield
+    assert state.root(bpy.context) is None
+
+    # 2. Click and drag along the tapered limb to create a tapered tube in one undo step.
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Before around drag")
+        assert bpy.ops.designblender.starter_around_body("INVOKE_DEFAULT", kind="tube") == {"RUNNING_MODAL"}
+    yield
+    ui.at = p_start
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    for pt in (p_mid, p_end):
+        ui.at = pt
+        ui.send("MOUSEMOVE", "NOTHING")
+        yield
+    ui.screenshot("starters_around_drag")
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    yield
+
+    root = state.root(bpy.context)
+    assert root is not None, "Around Body Part did not create a starter garment"
+    g = ui.garment()
+    assert len(g.pieces) == 4 and len(g.seams) == 4
+    shape = shape_object.read(shape_object.find(root))
+    # Tube wraps around the limb between z ~ 0.30 and z ~ 0.60.
+    assert shape.positions[:, 2].min() < 0.35 and shape.positions[:, 2].max() > 0.55
+    ui.screenshot("starters_around_created")
+
+    # One undo step removes the whole starter.
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context) is None

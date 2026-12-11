@@ -868,7 +868,9 @@ class DESIGNBLENDER_PT_garment(Panel):
     def draw(self, context):
         layout = self.layout
         layout.prop(context.scene.designblender, "garment", text="")
-        layout.operator(DESIGNBLENDER_OT_new_garment.bl_idname, icon="ADD")
+        row = layout.row(align=True)
+        row.operator(DESIGNBLENDER_OT_new_garment.bl_idname, icon="ADD")
+        row.menu("DESIGNBLENDER_MT_starters", text="Starter", icon="MOD_CLOTH")
         garment = state.garment(context)
         if garment is not None:
             from .placement_tools import draw_size

@@ -1,8 +1,11 @@
 # DesignBlender user guide
 
-DesignBlender is an Apache-2.0 garment design add-on for Blender. Draw flat cloth
-pieces, sew their edges, arrange them around a body and simulate the cloth so
-it drapes, or hangs over the body.
+DesignBlender is an Apache-2.0 garment design add-on for Blender. The quickest
+way to begin is with **Starter garments**: choose a **Body**, pick a garment
+such as a T-shirt, skirt, cape or tube in the **Starters** panel, and click
+**Add** to get a sewn pattern placed in 3D ready to simulate. You can also draw
+flat cloth pieces from scratch, sew their edges, arrange them around a body and
+simulate the cloth so it drapes, or hangs over the body.
 Then add surface details and make a finished mesh. You can also exchange flat
 patterns and export a garment GLB for Sansar.
 
@@ -30,9 +33,11 @@ appear only after selecting the right kind of item. **Pattern Files** is in the
 editor header.
 
 Return another area to **3D Viewport**. Press **N** and choose **DesignBlender**
-for **Placement**, **Simulation**, **Checks**, **Sansar Export** and **Finished
-Mesh**. Expand a heading to open a panel. Drag the sidebar's left edge to make
-long labels readable. Placement, Measure and cloth handling use the 3D View;
+for **Placement**, **Starters**, **Simulation**, **Checks**, **Sansar Export**
+and **Finished Mesh**. Expand a heading to open a panel. Drag the sidebar's left
+edge to make long labels readable. Starters are also available from the Pattern
+Editor's **Garment** panel and the 3D View **Add > Garment Starter** menu.
+Placement, Starters, Measure and cloth handling use the 3D View;
 drawing and sewing use the Pattern Editor.
 
 Keep the **Garment** field set to the garment you are editing. Set **Body** to
