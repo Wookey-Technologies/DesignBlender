@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
+from pathlib import Path
+import tempfile
 import time
 import unittest
 
@@ -56,6 +58,24 @@ class WindFieldTest(unittest.TestCase):
         field.hide_set(False)
         self.settings.wind = False
         self.assertEqual(wind.read(bpy.context), [])
+
+    def test_blend_reopen_keeps_wind_switch_fields_and_animation(self):
+        bpy.ops.designblender.add_wind()
+        field = wind.sources(bpy.context)[0].field
+        field.strength, field.noise, field.seed = 4., .7, 19
+        field.keyframe_insert('strength', frame=1)
+        field.strength = 8.
+        field.keyframe_insert('strength', frame=12)
+        bpy.context.scene.frame_set(12)
+        before = wind.read(bpy.context)
+        with tempfile.TemporaryDirectory(dir='.') as folder:
+            path = str(Path(folder, 'wind.blend').resolve())
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        self.assertTrue(bpy.context.scene.designblender_simulation.wind)
+        self.assertEqual(wind.read(bpy.context), before)
+        bpy.context.scene.frame_set(1)
+        self.assertAlmostEqual(np.linalg.norm(wind.read(bpy.context)[0][0]), 4.)
 
     def animate(self, end=10):
         self.settings.start_frame, self.settings.end_frame = 1, end
