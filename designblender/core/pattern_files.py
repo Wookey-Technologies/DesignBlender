@@ -345,3 +345,67 @@ def arc(center, rx, ry, rotation, start, sweep):
                       q - k * np.array([-math.sin(u), math.cos(u)]), q])
         result.append(c @ basis.T + center)
     return result
+
+
+def recover_allowance(piece, cutting, warnings, exact=None):
+    """Recover constant normal distances, or the explicit values in our files."""
+    from . import seam_allowance
+    if exact is not None:
+        base, values = exact
+        if len(values) != len(piece.outline):
+            raise PatternError(f'{piece.name}: seam allowance edge count does not match the sew line')
+        piece.seam_allowance = seam_allowance._value(base)
+        for edge, value in zip(piece.outline, values):
+            edge.seam_allowance = seam_allowance._value(value, True)
+        if not cutting:
+            return
+        actual = samples(cutting, seam_allowance.TOLERANCE)
+        matches = False
+        if max(seam_allowance.amount(piece, e) for e in piece.outline) <= max(1, np.ptp(actual, axis=0).max() * 2):
+            try:
+                expected = seam_allowance.cutting_line(piece)
+                matches = (polylines.distance_to_segments(actual, expected[:-1], expected[1:]).max() <= TOLERANCE
+                           and polylines.distance_to_segments(expected, actual[:-1], actual[1:]).max() <= TOLERANCE)
+            except editing.EditError:
+                pass
+        if matches:
+            return
+        warnings.append(f'{piece.name}: saved allowance does not match the cutting line; measured the lines instead')
+        piece.seam_allowance = 0.
+        for edge in piece.outline:
+            edge.seam_allowance = None
+    if not cutting:
+        return
+    path = samples(cutting, seam_allowance.TOLERANCE)
+    if polylines.self_intersects(path[:-1], True):
+        warnings.append(f'{piece.name}: cutting line crosses itself; seam allowance was not imported')
+        return
+    winding = 1 if shaping._path_signed_area(piece, piece.outline) > 0 else -1
+    values = []
+    incomplete = False
+    for edge in piece.outline:
+        c = editing.edge_curve(piece, edge)
+        ts = curves.fraction_to_t(c, np.linspace(.1, .9, 17))
+        positions = curves.evaluate(c, ts)
+        tangents = np.array([curves.tangent(c, float(t)) for t in ts])
+        normals = winding * np.column_stack([tangents[:, 1], -tangents[:, 0]])
+        distances = []
+        a, v = path[:-1], np.diff(path, axis=0)
+        for p, normal in zip(positions, normals):
+            denom = polylines._cross(normal, v)
+            safe = np.where(np.abs(denom) > 1e-15, denom, 1)
+            d = polylines._cross(a - p, v) / safe
+            u = polylines._cross(a - p, normal) / safe
+            valid = (np.abs(denom) > 1e-15) & (d >= -TOLERANCE) & (u >= -1e-8) & (u <= 1 + 1e-8)
+            distances.append(max(0, float(d[valid].min())) if valid.any() else math.inf)
+        if not np.isfinite(distances).all() or np.ptp(distances) > TOLERANCE:
+            warnings.append(f'{piece.name}: {edge.id} cutting line is not a constant distance from the sew line; allowance left at zero')
+            values.append(0.)
+            incomplete = True
+        else:
+            values.append(float(np.mean(distances)))
+    if not incomplete and np.ptp(values) <= TOLERANCE:
+        piece.seam_allowance = float(np.mean(values))
+    else:
+        for edge, value in zip(piece.outline, values):
+            edge.seam_allowance = value

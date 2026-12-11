@@ -22,9 +22,9 @@ def _open_sidebar(ui):
     return sidebar
 
 
-def _find_slider(ui, sidebar, read_value, y_top, y_bottom, dx=70):
+def _find_slider(ui, sidebar, read_value, y_top, y_bottom, dx=70, x_fraction=.30):
     """Probe down the sidebar for a slider that changes `read_value()`, cancelling each probe with Esc."""
-    x_start = sidebar.x + int(sidebar.width * 0.30)
+    x_start = sidebar.x + int(sidebar.width * x_fraction)
     before = read_value()
     for y in range(y_top, y_bottom, -14):
         ui.at = (x_start, y)

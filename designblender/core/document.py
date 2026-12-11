@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
@@ -65,6 +65,7 @@ class Edge:
     end: str  # point ID
     start_handle: Optional[Vec2] = None
     end_handle: Optional[Vec2] = None
+    seam_allowance: Optional[float] = None  # None: use the piece; 0: no allowance
 
 
 @dataclass
@@ -206,6 +207,7 @@ class Piece:
     graphics: list[Graphic] = field(default_factory=list)
     buttons: list[Button] = field(default_factory=list)
     buttonholes: list[Buttonhole] = field(default_factory=list)
+    seam_allowance: float = 0.0  # m, outside the sew outline; never part of the cloth mesh
 
 
 @dataclass
@@ -407,10 +409,13 @@ def validate(garment: Garment) -> None:
 
     for piece in garment.pieces:
         claim(piece.id, "a piece")
+        _check_allowance(piece.seam_allowance, piece.id, say)
         for point_id in piece.points:
             claim(point_id, f"a point of {piece.id}")
         for edge in piece_edges(piece):
             claim(edge.id, f"an edge of {piece.id}")
+            if edge.seam_allowance is not None:
+                _check_allowance(edge.seam_allowance, edge.id, say)
             if (edge.start_handle is None) != (edge.end_handle is None):
                 say(f"{edge.id} must have both handles or neither")
             for point_id in (edge.start, edge.end):
@@ -425,6 +430,9 @@ def validate(garment: Garment) -> None:
         for line in piece.lines:
             claim(line.id, f"an internal line of {piece.id}")
             _check_path(line.edges, line.closed, line.id, say)
+            for edge in line.edges:
+                if edge.seam_allowance is not None:
+                    say(f"{edge.id} seam allowance is only allowed on outline edges")
             if line.hole and not line.closed:
                 say(f"{line.id} is a hole but is not closed")
             _check_fold(line.fold, line.id, say)
@@ -619,6 +627,8 @@ def _check_symmetry(piece, say):
         if not axis and ends != (other.end, other.start):
             say(f"{piece.id} symmetry edge ends do not match for {edge.id}")
             continue
+        if edge.seam_allowance != other.seam_allowance:
+            say(f"{piece.id} symmetry seam allowances do not match for {edge.id}")
         images = (other.start_handle, other.end_handle) if axis else (other.end_handle, other.start_handle)
         for handle, image in zip((edge.start_handle, edge.end_handle), images):
             if (handle is None) != (image is None) or (handle and not mirrored(handle, image)):
@@ -668,9 +678,13 @@ def _check_match(pair, a, b, say):
         say(f"{pair.id} does not match every part of {a.id} to one of the same kind in {b.id}")
         return
 
+    if a.seam_allowance != b.seam_allowance:
+        say(f"{pair.id} linked piece seam allowances do not match")
     b_edges = {e.id: e for e in piece_edges(b)}
     for edge in piece_edges(a):
         other = b_edges[match[edge.id]]
+        if edge.seam_allowance != other.seam_allowance:
+            say(f"{pair.id} linked edge seam allowances do not match for {edge.id}")
         if (match.get(edge.start), match.get(edge.end)) != (other.start, other.end):
             say(f"{pair.id} matches {edge.id} to {other.id}, but their end points do not match")
     b_lines = {line.id: line for line in b.lines}
@@ -683,6 +697,11 @@ def _check_match(pair, a, b, say):
         other = b_notches[match[notch.id]]
         if match.get(notch.edge) != other.edge:
             say(f"{pair.id} matches {notch.id} to {other.id}, but their edges do not match")
+
+
+def _check_allowance(value, what, say):
+    if (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+        say(f"{what} seam allowance must be a finite nonnegative number")
 
 
 def _check_path(edges, closed, what, say):
@@ -787,6 +806,19 @@ def loads(text: str) -> Garment:
                 if isinstance(piece, dict):
                     piece.setdefault("buttons", [])
                     piece.setdefault("buttonholes", [])
+    if version < 8 and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault("seam_allowance", 0.0)
+                paths = [piece.get("outline", [])]
+                lines = piece.get("lines")
+                if isinstance(lines, list):
+                    paths += [line.get("edges") for line in lines if isinstance(line, dict)]
+                for path in paths:
+                    for edge in path if isinstance(path, list) else []:
+                        if isinstance(edge, dict):
+                            edge.setdefault("seam_allowance", None)
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment
