@@ -16,6 +16,7 @@ _READERS = {
     'buttons': 'on_cloth items anchors find image_ids fastened_pairs pick material_keys material_items hardware',
     'checks': 'check_seam_lengths run_all',
     'document': 'piece_edges validate piece_treatment_problems dumps',
+    'draft_edits': 'largest_radius extension trimming flip_plan',
     'editing': 'edge_curve to_table to_local linked_partner copy_pieces check_edges',
     'elastic': 'related_edges drawing',
     'fabric_layout': 'layout_garment',
@@ -62,6 +63,7 @@ _HELPERS = {
     'symmetry': 'rematch exact',
 }
 _SETTINGS = {
+    'draft_edits': 'align_pieces distribute_pieces',
     'editing': 'move_pieces rotate_pieces',
     'fabrics': 'add_fabric duplicate_fabric apply_preset delete_fabric set_default_fabric set_fabric set_garment_particle_distance set_piece',
     'graphics': 'reorder_graphic',
@@ -79,6 +81,7 @@ EXEMPT.update((f'sizes.{name}', 'Size manager: explicitly records and validates 
               'switch add rename reorder set_base remove validate set_changes copy_changes from_percent change_length even_seam merge'.split())
 
 
+EXEMPT['draft_edits.extend_line'] = 'Checks that every size meets the same edge, then makes one shared edit.'
 EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to colorways.merge and sizes.merge.'
 EXEMPT.update((f'colorways.{name}', 'Look-only edit: never writes geometry or size records.') for name in
               'sync switch add duplicate rename reorder remove use_fabric_in_all validate copy_looks'.split())
