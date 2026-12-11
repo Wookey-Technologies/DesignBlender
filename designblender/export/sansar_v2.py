@@ -172,11 +172,6 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             for path in _runs(zip(a[:-1], a[1:])):
                 seams.append(dict(item, kind='welded', particles=listing(path)))
         else:
-            if a[0] == b[0] and a[-1] == b[-1]:
-                raise ExportError(f'{seam.id}: this open dart has two shared tips. Close the dart before exporting version 2.')
-            # A shared dart tip belongs at the end of the ordered pairs.
-            if a[0] == b[0] and a[-1] != b[-1]:
-                a, b = a[::-1], b[::-1]
             seams.append(dict(item, kind='stitched', pairs=listing(np.column_stack((a, b)), 'VEC2')))
     folds = []
     for piece in pieces:
