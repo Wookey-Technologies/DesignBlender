@@ -411,3 +411,20 @@ def test_fit_map_real_sleeveless_top_all_maps_and_undo(ui):
     maps.mode = 'OFF'
     settings = bpy.context.scene.designblender_simulation
     settings.stop_when_settled = True
+
+
+def test_fit_map_pointer_lets_the_next_key_through_when_it_ends(ui):
+    ui.create(((0, 0), (.2, .2)))
+    root = bpy.context.scene.designblender.garment
+    saved = root[store.PROPERTY]
+    with ui.context():
+        bpy.ops.designblender.fit_map_pointer('INVOKE_DEFAULT')
+        pointer = fit_map._pointer
+        assert pointer is not None
+        garment = ui.garment()
+        garment.pieces[0].name = 'Renamed'
+        store.save(root, garment)
+        bpy.ops.ed.undo_push(message='rename')
+    pointer.cancel(bpy.context)
+    yield from ui.key('Z', ctrl=True)
+    assert bpy.context.scene.designblender.garment[store.PROPERTY] == saved, 'the first undo was lost'
