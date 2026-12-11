@@ -6,7 +6,7 @@ import numpy as np
 
 from ..core import stitches
 from ..export import texture_bake
-from . import fabric_look, graphic_look
+from . import colorway_look, fabric_look, graphic_look
 
 SIZE_ITEMS = [(str(size), str(size), f"{size} × {size} pixels") for size in texture_bake.SIZES]
 
@@ -19,11 +19,11 @@ def matters(root, garment):
             continue
         if len(stitches.segments(garment, piece.id).positions):
             return True
-        mat = fabric_look.material(root, piece.fabric or garment.default_fabric)
+        mat = colorway_look.material(root, piece.fabric or garment.default_fabric, garment.current_colorway)
         tex = fabric_look.node(mat, fabric_look.TEXTURE)
         if mat is not None and (tex is None or fabric_look.node(mat, fabric_look.SURFACE) is None):
             continue
-        if (tex and tex.image) or any(graphic_look.image_for_graphic(root, g) for g in piece.graphics):
+        if (tex and tex.image) or any(graphic_look.image_for_graphic(root, g) for g in piece.graphics if g.visible):
             return True
     return False
 
@@ -87,7 +87,7 @@ def read(root, garment, piece_ids):
         look = texture_bake.Look(fabric.color)
         look.thread = stitches.segments(garment, pid)
         looks.append(look)
-        mat = fabric_look.material(root, fabric.id)
+        mat = colorway_look.material(root, fabric.id, garment.current_colorway)
         surface = fabric_look.node(mat, fabric_look.SURFACE)
         tex = fabric_look.node(mat, fabric_look.TEXTURE)
         if mat is not None and (surface is None or tex is None):
@@ -111,6 +111,8 @@ def read(root, garment, piece_ids):
                 if message not in warnings:
                     warnings.append(message)
         for graphic in piece.graphics:
+            if not graphic.visible:
+                continue
             image = graphic_look.image_for_graphic(root, graphic)
             if image is None:
                 warnings.append(f'{piece.name} — {graphic.name}: the graphic image is missing; exported without it.')

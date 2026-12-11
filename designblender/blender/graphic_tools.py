@@ -85,6 +85,7 @@ class GraphicSettings(PropertyGroup):
     keep_proportions: BoolProperty(name='Keep Proportions', default=True)
     existing_image: EnumProperty(name='Image', items=fabric_panels._image_items)
     image: EnumProperty(name='Image', items=fabric_panels._image_items, get=_get_image, set=_set_image)
+    visible: _property('visible', BoolProperty, name='Show in this Colorway', default=True)
     name: _property('name', StringProperty, name='Name')
     x: _property('x', FloatProperty, 1000, name='X (mm)', precision=2)
     y: _property('y', FloatProperty, 1000, name='Y (mm)', precision=2)
@@ -326,7 +327,10 @@ class DESIGNBLENDER_PT_graphics(Panel):
         for action, icon in (('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN'), ('DUPLICATE', 'DUPLICATE'), ('DELETE', 'TRASH')):
             op = row.operator('designblender.graphic_command', text='', icon=icon)
             op.action, op.graphic_id = action, graphic.id
+        from ..core import colorways
+        layout.label(text='Editing: ' + colorways.find(g, g.current_colorway).name)
         layout.prop(settings, 'name')
+        layout.prop(settings, 'visible')
         row = layout.row(align=True)
         row.prop(settings, 'image')
         row.operator('designblender.add_graphic', text='', icon='FILE_FOLDER').replace = True

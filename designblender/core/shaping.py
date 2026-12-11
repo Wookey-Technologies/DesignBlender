@@ -68,8 +68,9 @@ def _apply(garment, operation):
     work = copy.deepcopy(garment)
     try:
         operation(work, True)
-        from . import buttons
+        from . import buttons, colorways
         buttons.reconcile(work)
+        colorways.sync(work)
         validate(work)
         before = {p.id: p for p in garment.pieces}
         for piece in work.pieces:

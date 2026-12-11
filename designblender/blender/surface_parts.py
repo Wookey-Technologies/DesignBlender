@@ -176,6 +176,14 @@ def refresh(root, garment=None, live=False, depsgraph=None):
     if garment is None:
         saved = live_cache.get('document') if live_cache is not None else None
         garment = saved[1] if saved and saved[0] == root[store.PROPERTY] else store.load(root)
+    finished = finished_mesh.find(root)
+    if root.get(finished_mesh._SHOW) and finished and finished.get(finished_mesh._COLORWAY):
+        from ..core import colorways
+        chosen = finished[finished_mesh._COLORWAY]
+        if any(c.id == chosen for c in garment.colorways):
+            garment = colorways.at_colorway(garment, chosen)
+        else:
+            garment = document.loads(finished[finished_mesh._DOCUMENT])
     if live_cache is not None:
         live_cache['document'] = root[store.PROPERTY], garment
     else:

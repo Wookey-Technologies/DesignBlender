@@ -285,6 +285,8 @@ def pair_pieces(garment, source_id, target_id):
     """Match two pieces and keep the source's shape, leaving the target in place."""
     work = copy.deepcopy(garment)
     _pair_pieces(work, source_id, target_id)
+    from . import colorways
+    colorways.sync(work)
     validate(work)
     return _pair_pieces(garment, source_id, target_id)
 

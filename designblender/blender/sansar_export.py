@@ -13,10 +13,10 @@ from bpy.types import Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ExportHelper
 import numpy as np
 
-from ..core import document, meshing, placement
+from ..core import colorways, document, meshing, placement
 from ..export import sansar, sansar_glb, texture_bake
 from ..export.sansar import ExportError
-from . import drape_record, sansar_textures, shape_object, state, store
+from . import colorway_tools, drape_record, sansar_textures, shape_object, state, store
 
 
 def read_body_record(root):
@@ -190,7 +190,7 @@ def _write_atomic(filepath, data):
 
 
 def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.DEFAULT_FABRIC,
-           texture_size=2048, report=None):
+           texture_size=2048, report=None, colorway=None):
     """Export the garment under `root` to `filepath` as a verified Sansar GLB.
 
     Returns a list of user-facing warnings. Raises ExportError on any failure.
@@ -229,6 +229,8 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
 
     try:
         garment = store.load(root)
+        if colorway and colorway != 'CURRENT':
+            garment = colorways.at_colorway(garment, colorway)
         mesh, positions, left_out = shape_object.starting_shape(root, garment)
     except (document.DocumentError, meshing.MeshError, placement.PlacementError) as error:
         raise ExportError(str(error)) from error
@@ -268,10 +270,35 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
     return warnings
 
 
+def colorway_paths(garment, filepath):
+    """Numbered names remain distinct on case-insensitive filesystems."""
+    import re
+    path = Path(filepath)
+    def part(text, limit):
+        value = re.sub(r'[^\w-]+', '_', text, flags=re.UNICODE).strip('_-')
+        return value.encode('utf-8')[:limit].decode('utf-8', errors='ignore').rstrip('_-') or 'Colorway'
+    result = []
+    for index, look in enumerate(garment.colorways, 1):
+        name = part(look.name, 96)
+        result.append((look.id, path.with_name(f'{part(path.stem, 72)}_{index:02d}_{name}.glb')))
+    return result
+
+
+def export_colorways(context, root, filepath, colorway='CURRENT', facing=sansar.DEFAULT_FACING,
+                     fabric=sansar.DEFAULT_FABRIC, texture_size=2048, report=None):
+    if colorway != 'ALL':
+        return export(context, root, filepath, facing, fabric, texture_size, report, colorway)
+    warnings = []
+    for cid, path in colorway_paths(store.load(root), filepath):
+        warnings.extend(export(context, root, str(path), facing, fabric, texture_size, report, cid))
+    return warnings
+
+
 # --- Blender UI ---------------------------------------------------------------
 
 
 class SansarExportSettings(PropertyGroup):
+    colorway: EnumProperty(name='Colorway', items=colorway_tools.export_items)
     facing: EnumProperty(
         name="Garment Faces",
         description="Direction the front of the garment faces in Blender",
@@ -299,6 +326,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
     bl_label = "Export Sansar Garment"
     filename_ext = ".glb"
     filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
+    colorway: EnumProperty(name='Colorway', items=colorway_tools.export_items)
 
     facing: EnumProperty(
         name="Garment Faces",
@@ -328,6 +356,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         self.facing = settings.facing
         self.fabric = settings.fabric
         self.texture_size = settings.texture_size
+        self.colorway = settings.colorway
         garment = state.garment(context)
         if garment is not None and garment.name:
             self.filepath = bpy.path.clean_name(garment.name) + self.filename_ext
@@ -339,6 +368,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         layout.use_property_decorate = False
         layout.prop(self, "facing")
         layout.prop(self, "fabric")
+        layout.prop(self, "colorway")
         if sansar_textures.matters(state.root(context), state.garment(context)):
             layout.prop(self, "texture_size")
 
@@ -347,9 +377,10 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         settings.facing = self.facing
         settings.fabric = self.fabric
         settings.texture_size = self.texture_size
+        settings.colorway = self.colorway
         try:
-            warnings = export(context, state.root(context), self.filepath, self.facing, self.fabric,
-                              int(self.texture_size), lambda message: self.report({"INFO"}, message))
+            warnings = export_colorways(context, state.root(context), self.filepath, self.colorway,
+                self.facing, self.fabric, int(self.texture_size), lambda message: self.report({'INFO'}, message))
         except ExportError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -373,6 +404,7 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
         settings = context.scene.designblender_sansar
         layout.prop(settings, "facing")
         layout.prop(settings, "fabric")
+        layout.prop(settings, "colorway")
         if sansar_textures.matters(state.root(context), state.garment(context)):
             layout.prop(settings, "texture_size")
         layout.operator(DESIGNBLENDER_OT_export_sansar.bl_idname, text="Sansar Garment (.glb)", icon="EXPORT")

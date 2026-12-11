@@ -2,6 +2,7 @@
 """A separate, welded garment surface with editable density and thickness."""
 
 import hashlib
+from functools import lru_cache
 
 import bpy
 import numpy as np
@@ -9,10 +10,12 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from ..core import drape, fabrics, finish, meshing, placement, quads, sewing
-from . import fabric_look, graphic_look, shape_object, simulate, state, store
+from ..core import colorways, document, drape, fabrics, finish, meshing, placement, quads, sewing
+from . import colorway_look, colorway_tools, fabric_look, graphic_look, shape_object, simulate, state, store
 
 MARK = "designblender_finished"
+_COLORWAY = "designblender_finish_colorway"
+_MATERIALS = "designblender_finish_materials"
 _SOURCE = "designblender_finish_source"
 _DOCUMENT = "designblender_finish_document"
 _SHOW = "designblender_show_finished"
@@ -27,6 +30,28 @@ _stamps = {}  # current cloth fingerprints, None while it changes; never calcula
 
 def find(root):
     return next((o for o in root.children if o.type == "MESH" and o.get(MARK)), None)
+
+
+def refresh_looks(root, garment):
+    """Follow the chosen look's links while keeping hand replacements."""
+    obj = find(root)
+    if obj is None or not obj.get(_COLORWAY):
+        return
+    chosen = obj[_COLORWAY]
+    if not any(c.id == chosen for c in garment.colorways):
+        return
+    previous = obj.get(_MATERIALS, {})
+    wanted = {}
+    for index, fid in enumerate(obj.data.get(fabric_look.SLOTS, ())):
+        mat = colorway_look.material(root, fid, chosen)
+        if not mat or index >= len(obj.material_slots):
+            continue
+        slot = obj.material_slots[index]
+        if fid in previous and slot.material == previous[fid] and slot.material != mat:
+            slot.material = mat
+        wanted[fid] = mat
+    if dict(previous.items()) != wanted:
+        obj[_MATERIALS] = wanted
 
 
 def _modifier(obj, kind):
@@ -91,9 +116,15 @@ def _stamp(obj):
     return digest.hexdigest()
 
 
+@lru_cache(maxsize=32)
+def _physical(text):
+    return colorways.physical_key(document.loads(text))
+
+
 def stale(root):
     obj, cloth = find(root), shape_object.find(root)
-    return obj is not None and (cloth is None or obj.get(_DOCUMENT) != root[store.PROPERTY]
+    return obj is not None and (cloth is None or not obj.get(_DOCUMENT)
+                               or _physical(obj[_DOCUMENT]) != _physical(root[store.PROPERTY])
                                or obj.get(_SOURCE) != _stamps.get(cloth.session_uid))
 
 
@@ -154,6 +185,7 @@ def _topology_changed(self, context):
 
 
 class FinishSettings(PropertyGroup):
+    colorway: EnumProperty(name="Colorway", items=colorway_tools.items)
     topology: EnumProperty(name="Faces", items=(("TRIANGLES", "Triangles", "Use the simulated triangles"),
                                                ("QUADS", "Quads", "Follow the grain and outline")),
                            update=_topology_changed)
@@ -166,7 +198,7 @@ class FinishSettings(PropertyGroup):
                               ("FINISHED", "Finished", "Show the finished mesh", 1)))
 
 
-def create(root, garment):
+def create(root, garment, colorway=None):
     """Keep the last attached result if a changed pose cannot be inverted."""
     from . import finish_armature, finish_clearance
     obj = find(root)
@@ -175,6 +207,13 @@ def create(root, garment):
         backup.parent = None
     visible = bool(root.get(_SHOW))
     try:
+        current = store.load(root)
+        if any(colorway_look.material(root, f.id, c.id) is None
+               for c in current.colorways for f in current.fabrics):
+            fabric_look.refresh(root, current)
+        chosen = colorway or root.designblender_finish.colorway
+        if chosen != 'CURRENT':
+            garment = colorways.at_colorway(garment, chosen)
         return _create(root, garment)
     except ValueError as error:
         if backup:
@@ -244,6 +283,7 @@ def _create(root, garment):
         shape_object.check_transform(obj)
     thickness, density = settings.thickness, settings.density
     data = bpy.data.meshes.new(root.name + " Finished")
+    same_colorway = obj is None or obj.get(_COLORWAY, garment.current_colorway) == garment.current_colorway
     if obj is None:
         obj = bpy.data.objects.new(data.name, data)
         obj[MARK] = True
@@ -265,10 +305,14 @@ def _create(root, garment):
         solid.vertex_group = _GROUP
         solid.thickness_vertex_group = 0
         solid.show_viewport = solid.show_render = thickness
-        materials = [fabric_look.material(root, fid) or fabric_look.ensure(root, fabrics.find_fabric(garment, fid))
+        materials = [colorway_look.material(root, fid, garment.current_colorway) or fabric_look.ensure(root, fabrics.find_fabric(garment, fid))
                      for fid in result.fabrics]
     else:
         materials = [slot.material for slot in obj.material_slots]
+        if not same_colorway:
+            for index, fid in enumerate(obj.data.get(fabric_look.SLOTS, ())):
+                if index < len(materials) and fid:
+                    materials[index] = colorway_look.material(root, fid, garment.current_colorway) or materials[index]
         old_ids = list(obj.data.get(fabric_look.SLOTS, ()))[:len(materials)]
         old_ids += [""] * (len(materials) - len(old_ids))
         # Keep hand replacements in their slots, and append newly used fabrics.
@@ -276,7 +320,7 @@ def _create(root, garment):
         slots = old_ids + new_ids
         indices = np.array([slots.index(fid) for fid in result.fabrics], np.int32)
         result.face_fabric = indices[result.face_fabric]
-        materials += [fabric_look.material(root, fid) or fabric_look.ensure(root, fabrics.find_fabric(garment, fid))
+        materials += [colorway_look.material(root, fid, garment.current_colorway) or fabric_look.ensure(root, fabrics.find_fabric(garment, fid))
                       for fid in new_ids]
         # Slot IDs include user-added slots so future fabrics cannot claim them.
         result.fabrics = slots
@@ -419,7 +463,10 @@ def _create(root, garment):
     stamp = _stamp(cloth) if cloth else ""
     if cloth:
         _stamps[cloth.session_uid] = stamp
-    obj[_SOURCE], obj[_DOCUMENT] = stamp, root[store.PROPERTY]
+    obj[_SOURCE], obj[_DOCUMENT] = stamp, document.dumps(garment)
+    obj[_COLORWAY] = garment.current_colorway
+    obj[_MATERIALS] = {fid: colorway_look.material(root, fid, garment.current_colorway)
+                       for fid in result.fabrics if colorway_look.material(root, fid, garment.current_colorway)}
     show(root, True)
     data.update()
     armature = _modifier(obj, 'ARMATURE')
@@ -503,6 +550,8 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
             self.layout.label(text="Choose a garment first")
             return
         settings, obj = root.designblender_finish, find(root)
+        self.layout.prop(settings, "colorway")
+        self.layout.label(text="Keeps this choice when the current look changes")
         self.layout.prop(settings, "topology", expand=True)
         if settings.topology == 'QUADS':
             self.layout.prop(settings, "quad_size")

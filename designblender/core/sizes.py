@@ -470,10 +470,15 @@ def edit(function=None, *, shared=False):
     """Make an existing core edit atomic across sizes, with normal return values."""
     if function is None:
         return lambda fn: edit(fn, shared=shared)
+    def call(garment, *args, **kwargs):
+        from . import colorways
+        result = function(garment, *args, **kwargs)
+        colorways.sync(garment)
+        return result
     @wraps(function)
     def wrapped(garment, *args, **kwargs):
         if garment.size_base is None or _preview.get():
-            return function(garment, *args, **kwargs)
+            return call(garment, *args, **kwargs)
         from .editing import EditError
         try:
             if shared:
@@ -483,7 +488,7 @@ def edit(function=None, *, shared=False):
                     view = at_size(garment, size.name)
                     own_args, own_kwargs = _mapped_arguments(function, args, kwargs, source, view)
                     try:
-                        value = function(view, *own_args, **own_kwargs)
+                        value = call(view, *own_args, **own_kwargs)
                         _check_view(view, size.name)
                     except (ValueError, KeyError, np.linalg.LinAlgError) as error:
                         raise DocumentError(f'Size {size.name!r}: {error}') from error
@@ -498,7 +503,7 @@ def edit(function=None, *, shared=False):
                 return result
             view = at_size(garment, garment.current_size)
             before = capture(view)
-            result = function(view, *args, **kwargs)
+            result = call(view, *args, **kwargs)
             if before.handles.keys() != capture(view).handles.keys():
                 # Bending a straight edge adds a shared cubic representation,
                 # but only the selected size receives the bend.

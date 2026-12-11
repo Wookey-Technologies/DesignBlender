@@ -43,11 +43,13 @@ def add_graphic(garment, piece_id, image=None, name="Graphic", aspect=1.0):
 def set_graphic(garment, graphic_id, **values):
     """Set artwork fields without changing its piece's linked partner."""
     _, graphic = find(garment, graphic_id)
-    allowed = {"name", "image", "position", "rotation", "width", "height"}
+    allowed = {"name", "image", "visible", "position", "rotation", "width", "height"}
     if values.keys() - allowed:
         raise EditError("Unknown graphic field")
     if "image" in values:
         _check_image(values["image"])
+    if 'visible' in values and type(values['visible']) is not bool:
+        raise EditError('Graphic visibility must be true or false')
     for key in ("width", "height", "rotation"):
         if key in values and (not math.isfinite(values[key]) or (key != "rotation" and values[key] <= 0)):
             raise EditError(f"Graphic {key} must be {'finite' if key == 'rotation' else 'positive'}")

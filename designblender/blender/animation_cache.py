@@ -91,6 +91,15 @@ def invalidate(root):
         modifier.show_viewport = modifier.show_render = False
 
 
+def accept(root, before, after):
+    """Keep a recording valid after a save that changed only colors."""
+    obj = shape_object.find(root)
+    saved = record(obj)
+    if saved is not None and not saved['stale'] and saved['document'] == before:
+        saved['document'] = after
+        obj[PROPERTY] = json.dumps(saved)
+
+
 def positions(obj, frame):
     saved = record(obj)
     modifier = obj.modifiers.get(MODIFIER)
