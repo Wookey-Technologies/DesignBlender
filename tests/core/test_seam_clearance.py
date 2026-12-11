@@ -67,6 +67,17 @@ class SeamClearanceTest(unittest.TestCase):
         body = np.array([[.9999, -.1, -.1], [.9999, 1.1, -.1], [.9999, .5, .1]])
         self.assertIs(seam_clearance.separate(p, rest, triangles, seams, obstacles=[(body, np.array([[0, 1, 2]]))]), p)
 
+    def test_thin_cloth_cannot_clear_a_crossing_by_turning_its_face_over(self):
+        p = np.array([[0, 0, 0], [1, 0, 0], [-1, .0001, 0],
+                      [-.01, .00004, -.01], [.01, .00004, -.01], [0, .00004, .01]])
+        rest = np.vstack([p[:3, :2], [[2, 0], [2.02, 0], [2.01, .02]]])
+        triangles = np.array([[0, 1, 2], [3, 4, 5]])
+        seams = [(np.array([0, 1]), np.array([3, 4]))]
+        self.assertTrue(crossings(p, triangles))
+        result = seam_clearance.separate(p, rest, triangles, seams,
+                                         locked=np.array([False]*3 + [True]*3))
+        self.assertIs(result, p)
+
 
 if __name__ == '__main__':
     unittest.main()

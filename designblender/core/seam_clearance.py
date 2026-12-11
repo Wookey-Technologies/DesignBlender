@@ -75,12 +75,13 @@ def _inward(vertex, pos, rest, tris):
         if abs(np.linalg.det(flat)) < 1e-20:
             continue
         weights = np.linalg.solve(flat, direction)
-        if weights.min() >= -1e-9:
+        if weights.min() >= -1e-9 and weights.sum() > 0:
             step = weights @ (pos[[b, c]] - pos[vertex])
             length = np.linalg.norm(step)
             if length > 0:
                 shortest = min(np.linalg.norm(pos[f[k]] - pos[vertex]) for f in around for k in (1, 2))
-                return step * (REACH * shortest / length)
+                # Stay inside this face, including on very thin triangles.
+                return step * min(REACH * shortest / length, .5 / weights.sum())
     return None
 
 
