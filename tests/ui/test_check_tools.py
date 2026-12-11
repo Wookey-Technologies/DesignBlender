@@ -41,7 +41,7 @@ def _screen_of(ui, point3d):
 
 def _clear_scene():
     check_tools.clear_state()
-    bpy.context.scene.designblender_checks.show_stretch = False
+    bpy.context.scene.designblender_fit_map.mode = 'OFF'
     bpy.context.scene.designblender_checks.measure_mode = "GIRTH"
     bpy.context.scene.designblender_placement.show_guides = False
     for obj in list(bpy.context.scene.objects):
@@ -159,7 +159,7 @@ def test_check_panel_findings_select_and_undo(ui):
     assert by_kind["open_seam"].count > 0
     assert by_kind["seam_length"].count > 0
     assert by_kind["flipped_seam"].count == 0
-    # Scroll the sidebar down so all 5 check rows and the Show Stretch controls are visible.
+    # Scroll the sidebar down so all 5 check rows are visible.
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
     ui.at = (sidebar.x + sidebar.width // 2, sidebar.y + sidebar.height // 2)
     ui.send("MOUSEMOVE", "NOTHING")
@@ -182,9 +182,9 @@ def test_check_panel_findings_select_and_undo(ui):
     assert bpy.context.mode == "OBJECT"
 
 
-def test_check_stretch_map_live_simulation_and_clean_off(ui):
+def test_check_fit_map_live_simulation_and_clean_off(ui):
     _clear_scene()
-    # Two panels draped around an egg body (tight enough to show visible blue-green-red stretch).
+    # Two panels draped around an egg body (tight enough to show visible blue-green-yellow stretch).
     g = document.new_garment("StretchDress")
     g.particle_distance = 0.025
     front = add_rectangle(g, "Front", 0.45, 0.55)
@@ -209,10 +209,10 @@ def test_check_stretch_map_live_simulation_and_clean_off(ui):
     mats_before = list(obj.data.materials)
     attrs_before = set(obj.data.attributes.keys())
 
-    # Turn on Show Stretch BEFORE starting Simulate so it updates live while simulating.
-    settings = bpy.context.scene.designblender_checks
-    settings.stretch_limit = 10.0
-    settings.show_stretch = True
+    # Turn on Fit Map BEFORE starting Simulate so it updates live while simulating.
+    settings = bpy.context.scene.designblender_fit_map
+    settings.stretch = 10.0
+    settings.mode = 'STRETCH'
     yield
     with ui.context():
         assert bpy.ops.designblender.simulate("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
@@ -233,8 +233,8 @@ def test_check_stretch_map_live_simulation_and_clean_off(ui):
     yield
     ui.screenshot("stretch_map")
 
-    # Turn off Show Stretch and confirm the scene and mesh are completely untouched.
-    settings.show_stretch = False
+    # Turn off Fit Map and confirm the scene and mesh are completely untouched.
+    settings.mode = 'OFF'
     yield
     assert set(bpy.data.objects.keys()) == objects_before
     assert list(obj.data.materials) == mats_before

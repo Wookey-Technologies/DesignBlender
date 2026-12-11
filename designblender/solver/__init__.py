@@ -18,6 +18,7 @@ from typing import Protocol
 import numpy as np
 
 from ..core.document import Fabric
+from ..core.fabric_metric import rest_metric
 
 _BACKENDS = ("sansar_clothfit",)  # best first
 
@@ -130,7 +131,6 @@ def cloth_input(garment, mesh, positions, pin_matrix=None):
     pieces = [garment.piece(p) for p in mesh.pieces]
     if not pieces:
         raise SolverError("There are no pieces to simulate.")
-    corners = mesh.rest[mesh.triangles]
     assigned = [p.fabric or garment.default_fabric for p in pieces]
     used = list(dict.fromkeys(assigned))
     fabrics = [next(f for f in garment.fabrics if f.id == key) for key in used]
@@ -143,15 +143,8 @@ def cloth_input(garment, mesh, positions, pin_matrix=None):
         warnings.append(f"Collision thickness is {max(f.thickness for f in fabrics) * 1000:g} mm "
                         "for every piece (the thickest assigned fabric).")
 
-    # The warp runs along local +Y turned by the grain angle, the weft along +X.
-    grain = np.array([p.grain for p in pieces])[mesh.triangle_piece]
-    cos, sin = np.cos(grain)[:, None], np.sin(grain)[:, None]
-    x, y = corners[..., 0], corners[..., 1]
-    metric = np.stack([x * cos + y * sin, y * cos - x * sin], axis=-1)
+    metric = rest_metric(garment, mesh)
     for i, piece in enumerate(pieces):
-        if piece.shrink_weft or piece.shrink_warp:
-            metric[mesh.triangle_piece == i] *= (1 - piece.shrink_weft / 100,
-                                                1 - piece.shrink_warp / 100)
         if piece.interfacing is not None:
             source = fabrics[used.index(assigned[i])]
             facing = piece.interfacing

@@ -10,7 +10,7 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, cloth_drag, drape_record, fit, hold_record, seam_view, shape_object, state, store
+from . import body, cloth_drag, drape_record, fit, fit_map, hold_record, seam_view, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -148,6 +148,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         self.gravity = settings.gravity
         self.settled = False
         seam_view.begin(root, bpy.data.objects[self.shape], garment, mesh, positions)
+        fit_map.begin(root, bpy.data.objects[self.shape], data, mesh, positions, bodies)
         self.sewing = seam_view._display
         self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
                          0.0 if settings.floor else None)
@@ -197,6 +198,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if positions is not None:
             shape_object.move(bpy.data.objects[self.shape], positions)
             self.drag.positions = positions
+            fit_map.update(bpy.data.objects[self.shape], positions, _runner.shown_scale)
             self.sewing.update(bpy.data.objects[self.shape], positions, _runner.shown_steps,
                                _runner.shown_revision,
                                _runner.shown_busy or _runner.shown_revision != _runner.revision)
@@ -252,9 +254,11 @@ class DESIGNBLENDER_OT_simulate(Operator):
                     bpy.ops.object.mode_set(mode="EDIT")
             if unchanged and mode == "OBJECT" and abs(obj.matrix_world.determinant()) > 1e-12:
                 self.sewing.freeze(root, obj)
+                fit_map.freeze(root, obj)
                 kept_sewing = True
         if not kept_sewing:
             seam_view.clear()
+            fit_map.clear()
         _message = f"{message} after {steps} steps" if steps else message
         if abs(self.size - 1) > 1e-6:
             _message += f". Pattern resized to {self.size:.0%}"
