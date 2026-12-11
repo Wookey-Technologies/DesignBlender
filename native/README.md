@@ -14,6 +14,7 @@ See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.
 See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grabs.
 See [held-band measurements](HELD_BANDS.md) for body support, spacing and restart behavior.
 See [live Fit](FIT.md) for rest-size updates, stretch limits and reference measurements.
+See [thread measurements](THREADS.md) for automatic thread counts and Blender's core budget.
 
 ## Fast cloth motion
 
@@ -45,6 +46,10 @@ repository, branch `codex/blender-clothing`, commit
 `c3eb8222540e635ba8d0b68fdf264d3b262ef64d`. Differences:
 
 - `VbdScene.cpp` includes Eigen as `<Eigen/...>` instead of by relative path.
+- `CpuExecutor.h` exposes its participant count for native regression checks.
+- `CpuExecutor.cpp` scopes macOS workers to user-initiated priority through
+  `thread_priority.h`. C API calls use the same scope. Previous priorities
+  return afterward, and higher drawing priorities stay unchanged.
 - `SeamModel.cpp` and `VbdScene.cpp` no longer average the rest positions of
   two panels at their seam. That gave wrong fold stiffness for most layouts and
   refused seams between mirrored edges, such as shoulders. Lengths and areas
@@ -76,7 +81,7 @@ repository, branch `codex/blender-clothing`, commit
   a file outside the library, `DynamicReplay.h`, and the project files.
 
 Make changes in `capi.cpp` where possible, so the copy stays easy to update.
-When a function or struct in `capi.cpp` changes, raise `dbs_version()` there
+When a C function signature or public struct layout in `capi.cpp` changes, raise `dbs_version()` there
 and `_VERSION` in the Python backend.
 
 ## Mixed fabrics
