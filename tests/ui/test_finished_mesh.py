@@ -155,6 +155,65 @@ def _click(ui, x, y):
     yield
 
 
+def test_finished_mesh_hand_edits_keys_backup_and_update_undo(ui):
+    from blender.test_finish_edits import sculpt, keys
+    from designblender.blender import finish_clearance, finish_edits
+    root, cloth, _ = _make_draped_tube()
+    with ui.context():
+        bpy.ops.designblender.create_finished_mesh('EXEC_DEFAULT', True)
+    obj = finished_mesh.find(root)
+    sculpt(obj)
+    keys(obj)
+    name, root_name = obj.name, root.name
+    before = finish_clearance.shape(obj.data).copy()
+    shape_object.move(cloth, shape_object.read(cloth).positions + (0, 0, .025))
+    yield from _view(ui)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before updating hand edits')
+        assert bpy.ops.designblender.create_finished_mesh('EXEC_DEFAULT', True) == {'FINISHED'}
+    yield
+    copy = finish_edits.copy(root)
+    assert copy is not None and copy.hide_viewport and copy.hide_render
+    np.testing.assert_array_equal(finish_clearance.shape(copy.data), before)
+    assert len(obj.data.shape_keys.key_blocks) == 3
+    assert len(obj.data.shape_keys.animation_data.drivers) == 1
+    after = finish_clearance.shape(obj.data).copy()
+    assert np.max(abs(after - before)) > .02
+    for _ in range(12):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    ui.screenshot('finished_hand_edits_with_backup')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    root, obj = bpy.data.objects[root_name], bpy.data.objects[name]
+    assert finish_edits.copy(root) is None
+    np.testing.assert_array_equal(finish_clearance.shape(obj.data), before)
+    assert len(obj.data.shape_keys.key_blocks) == 3
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    root, obj = bpy.data.objects[root_name], bpy.data.objects[name]
+    assert finish_edits.copy(root) is not None
+    np.testing.assert_array_equal(finish_clearance.shape(obj.data), after)
+    bpy.data.objects['Cuff Control'].location.x = .45
+    bpy.context.view_layer.update()
+    assert abs(obj.data.shape_keys.key_blocks['Driven cuff'].value - .45) < 1e-6
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    ui.screenshot('finished_hand_edits_after_redo')
+    obj.data.attributes['crease_edge'].data[0].value = .4
+    root.designblender_finish.topology = 'QUADS'
+    root.designblender_finish.quad_size = .04
+    with ui.context():
+        assert bpy.ops.designblender.create_finished_mesh('EXEC_DEFAULT', True) == {'FINISHED'}
+    assert obj.get(finish_edits.NOTES)
+    for _ in range(12):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    ui.screenshot('finished_hand_edits_transfer_warning')
+
+
 def test_finished_mesh_body_clearance_panel_undo(ui):
     from blender.test_finish_clearance import ring, cylinder, create, surface, tree
     from designblender.blender import body, finish_clearance

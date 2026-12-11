@@ -1256,7 +1256,8 @@ Armature modifier. Separate body meshes and shells using that armature are
 included. The body's current shape keys and
 Preserve Volume setting are respected. Restore collapsed bone scales if
 attachment is refused. Attachment and mesh creation each undo in one step.
-After a new drape, updating the finished mesh copies weights again. Changing
+After a new drape, updating copies the body's weights again, keeping weights
+you painted on the garment. Changing
 the body's shape keys calls for another drape and update.
 
 To fit another body, choose it under **Simulation > Body**, place and drape the
@@ -1282,6 +1283,42 @@ returns to Simulated. After changing the drape or pattern, click **Update
 Finished Mesh**. **Older than the simulated shape** means the existing result
 needs that update. Updates retain material replacements where possible. Keep
 the simulated garment so you can continue editing and draping.
+
+Updates keep sculpted or moved vertices and shape keys, including their values,
+relative keys, drivers and animation. On the same mesh layout, each change turns
+with its point's own surface direction so it follows the new drape. When mesh
+density, face choice or the pattern changes, updates fit the changes by pattern
+piece and flat position. Welded seams stay joined. Fine details can soften on
+a coarser mesh; inspect the result before continuing.
+
+Extra vertex groups, painted bone and thickness weights, UV maps, color
+attributes and face material choices also carry over where the pattern still
+has matching cloth. Material replacements and your modifier stack keep their
+settings and order. On the same layout, UV cuts and sharp or creased edges stay
+exactly as you set them. With another layout, edge marks, custom normals,
+Multiresolution sculpting, UV cuts inside a piece and modifier bindings stay
+only in the copy; those modifiers are disabled. Bind them again before use.
+Shape key NLA action strips transfer; transition and meta strips stay in the
+copy when the layout changes.
+Faces added or deleted by hand
+stay only in the copy. Changes on removed pattern pieces cannot transfer.
+Modifiers that refer to particular face or vertex numbers may need adjusting
+after a layout change. Shape keys do not guarantee clearance from the body
+at every value.
+
+An update with hand changes keeps one hidden **Before Update** copy of the
+mesh as you last edited it, with its keys and other mesh data. Updates without
+new hand work reuse that copy. The next hand edit replaces it on update;
+rename or edit the copy to keep it as a separate object. The Finished Mesh
+panel can reveal the copy and lists anything left there. Both the update and
+its copy undo in one step. A failed update keeps the old result.
+
+An untouched mesh needs no copy. For a mesh made before change tracking was
+added, the first update keeps a copy: its old sculpting and edge marks cannot
+be distinguished safely from the automatic drape. Shape keys and other known
+layers can still transfer. Return to Object Mode before updating.
+Material or modifier changes alone need no copy when the mesh layout stays
+the same: they remain on the existing object.
 
 When a body is chosen, finishing uses the same closed collision surface as
 simulation to keep smoothing and thickness clear of it. Small corrections are
