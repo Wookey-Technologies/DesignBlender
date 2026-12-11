@@ -46,7 +46,7 @@ def resolve(context, root, garment, obj):
     """({tack ID: place in the scene}, {tack ID: new BodyPoint}, warnings).
 
     A posed or moved body keeps every tack. On another mesh, each goes to the
-    nearest place to where it was, or is left out if that is too far away.
+    nearest place to where it was, or is removed if that is too far away.
     """
     held = [tack for tack in garment.tacks if tack.b is None
             and tacks.ends(garment, tack)[0][0].state == 'active']
@@ -71,8 +71,9 @@ def resolve(context, root, garment, obj):
         distance = np.linalg.norm(feet - before, axis=1)
         face = int(np.argmin(distance))
         if distance[face] > NEAR * size:
-            warnings.append(f'{name}: a tack to the body was left out, because {obj.name} is too far from its place. '
-                            'Delete it, or place it again on this body.')
+            moved[tack.id] = None
+            warnings.append(f'{name}: a tack to the body was removed, because {obj.name} is too far from its place. '
+                            'Place it again on this body.')
             continue
         tri = corners[face]
         uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
@@ -88,6 +89,9 @@ def keep(root, places, moved):
         return
     garment = store.load(root)
     for tack_id, point in moved.items():
+        if point is None:
+            tacks.delete(garment, [tack_id])
+            continue
         # Applying the garment's size can have changed its Empty since.
         tacks.set_body(garment, tack_id, make(root, point.mesh, point.vertices, point.weights, places[tack_id]))
     store.save(root, garment)

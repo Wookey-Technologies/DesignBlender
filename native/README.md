@@ -19,6 +19,7 @@ See [hardware weight](HARDWARE_WEIGHT.md) for added mass, limits and measurement
 See [thread measurements](THREADS.md) for automatic thread counts and Blender's core budget.
 See [outfit measurements](OUTFITS.md) for kept cloth, moving layers and worn examples.
 See [interior sewing](POCKETS.md) for patch pockets, lining joins, side selection and measurements.
+See [wind and tacks](WIND_AND_TACKS.md) for air forces, closing threads and checks.
 
 ## Fast cloth motion
 

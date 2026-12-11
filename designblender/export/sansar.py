@@ -12,7 +12,7 @@ import math
 import numpy as np
 
 from . import sansar_glb, sansar_payload
-from ..core import editing, sewing
+from ..core import editing, sewing, tacks
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 
 MAX_COORDINATE = 100.0  # meters

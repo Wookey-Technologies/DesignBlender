@@ -12,6 +12,7 @@ from designblender.solver import outfit
 from designblender.solver.holds import BodyHold
 from designblender.solver.point_holds import ButtonHold, Patch, PinHold
 from designblender.solver.moving import Motion
+from designblender.solver.tacks import TackHold
 
 
 def cloth():
@@ -27,6 +28,23 @@ def cloth():
 
 
 class OutfitInputTest(unittest.TestCase):
+    def test_tack_grips_keep_their_own_garment_and_kept_garments_have_no_tack_force(self):
+        a, b = cloth(), cloth()
+        grip = a.buttons[0].a
+        for data in (a, b):
+            data.tacks = [TackHold('tack-1', grip, grip, None, .02, 1),
+                          TackHold('tack-2', grip, None, np.array((1., 2., 3.)), 0)]
+        combined, _ = outfit.combine([('Front', a, False), ('Back', b, False)])
+        self.assertEqual(len({t.id for t in combined.tacks}), 4)
+        for tack in combined.tacks[2:]:
+            np.testing.assert_array_equal(tack.a.triangle, np.arange(3) + 3)
+            np.testing.assert_array_equal(tack.a.vertices, np.arange(3) + 3)
+        np.testing.assert_array_equal(combined.tacks[-1].target, (1., 2., 3.))
+        np.testing.assert_array_equal(combined.tacks[2].b.vertices, np.arange(3) + 3)
+        still, _ = outfit.combine([('Front', a, True), ('Back', b, False)])
+        self.assertEqual(len(still.tacks), 2)
+        np.testing.assert_array_equal(a.tacks[0].a.vertices, np.arange(3))
+
     def test_single_garment_has_the_same_input_and_arrays(self):
         source = cloth()
         combined, regions = outfit.combine([('Shirt', source, False)])

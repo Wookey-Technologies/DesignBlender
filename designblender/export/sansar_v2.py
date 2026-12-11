@@ -7,7 +7,8 @@ import math
 
 import numpy as np
 
-from ..core import buttons, curves, editing, measure, sewing
+from ..core import buttons, curves, editing, measure, sewing, tacks
+from ..solver import tacks as tack_hold
 from ..core.seam_gaps import MAX_SEAM_GAP
 from . import sansar, sansar_glb as glb, sansar_v2_bands, sansar_v2_check
 from .sansar import ExportError

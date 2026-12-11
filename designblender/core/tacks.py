@@ -39,7 +39,8 @@ def problems(tack):
         if not isinstance(body, BodyPoint) or not isinstance(body.mesh, str) or not body.mesh:
             yield 'needs the body it was placed on'
         elif (len(body.vertices) != 3 or any(type(v) is not int or v < 0 for v in body.vertices)
-                or not _finite(body.weights, 3) or abs(sum(body.weights) - 1) > 1e-6
+                or not _finite(body.weights, 3) or min(body.weights) < -1e-6
+                or max(body.weights) > 1 + 1e-6 or abs(sum(body.weights) - 1) > 1e-6
                 or not _finite(body.position, 3)):
             yield 'has an invalid place on the body'
 
@@ -70,6 +71,8 @@ def ends(garment, tack):
 
 
 def _length(value):
+    if isinstance(value, bool):
+        raise EditError('Tack length must be zero or more')
     try:
         value = float(value)
     except (TypeError, ValueError):
@@ -141,6 +144,11 @@ def set_body(garment, tack_id, body):
     tack = find(garment, tack_id)
     if tack.body is None:
         raise EditError('This tack holds two points of cloth')
+    work = copy.copy(tack)
+    work.body = body
+    errors = list(problems(work))
+    if errors:
+        raise EditError('; '.join(errors))
     tack.body = copy.deepcopy(body)
 
 
