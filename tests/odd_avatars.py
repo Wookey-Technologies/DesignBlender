@@ -3,7 +3,8 @@
 
 `build(name)` links one into the current scene and returns an Avatar. Its
 `garments` say what a person would dress it in and where they would click.
-Bodies are made of round limbs in meters, standing on Z = 0 and facing -Y.
+Base shapes use round limbs in meters, Z up and facing -Y. Variants turn,
+pose and transform them.
 Points in `parts` are world points near the skin, after the object's transform.
 """
 from dataclasses import dataclass, field
@@ -232,7 +233,7 @@ def _hole(bm, center, radius):
 # --- The set ------------------------------------------------------------------
 
 TOP, BOTTOM = ("tshirt", None), ("skirt", "waist")
-PERSON = [TOP, BOTTOM, ("tube", "left arm")]
+PERSON = [TOP, BOTTOM, ("tube", "left arm"), ("trousers", None)]
 _SHAPES = {
     "person": (lambda: person(), PERSON, True),
     "short and wide": (lambda: person(leg=.34, trunk=.50, wide=.34, deep=.24, neck=.05, neck_r=.09, head=.15,
@@ -356,7 +357,9 @@ def _crowded():
 def _dense():
     s = person()
     obj = skin(s, voxel=.009)
-    return _evaluated(obj, ("SUBSURF", dict(levels=1, subdivision_type="SIMPLE"))), s
+    _evaluated(obj, ("SUBSURF", dict(levels=1, subdivision_type="SIMPLE")))
+    _edit(obj, lambda bm: bmesh.ops.triangulate(bm, faces=list(bm.faces)))
+    return obj, s
 
 
 def _coarse():

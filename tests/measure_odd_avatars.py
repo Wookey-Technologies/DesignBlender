@@ -18,6 +18,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(ROOT / "tests/blender")]
 
 import designblender
 from designblender.blender import body, finished_mesh, shape_object, store
+from designblender.core import checks
 import dressing
 import odd_avatars
 from render_hardware import aim
@@ -57,21 +58,28 @@ def picture(path, target, root=None):
     return images
 
 
-def dress(name, kind, part, folder):
+def dress(name, kind, part, folder, *, start_only=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.edit.use_global_undo = False
     row = dict(avatar=name, garment=kind, part=part)
     began = time.perf_counter()
-    avatar = odd_avatars.build(name)
     context = bpy.context
-    row["build"] = round(time.perf_counter() - began, 1)
-    began = time.perf_counter()
+    avatar, root = None, None
     messages = []
+    def stage(label):
+        print(f"STAGE {name} / {kind} / {part}: {label}", flush=True)
     try:
+        stage("build")
+        avatar = odd_avatars.build(name)
+        row["build"] = round(time.perf_counter() - began, 1)
+        row["faces"] = len(avatar.object.data.polygons)
+        began = time.perf_counter()
+        stage("body")
         body.read(context, avatar.object, report=messages.append)
         row["read"] = round(time.perf_counter() - began, 1)
         row["repair"] = " ".join(messages)
         began = time.perf_counter()
+        stage("start")
         try:
             root, said = dressing.start(context, avatar, kind, part)
         except Exception as error:
@@ -87,25 +95,43 @@ def dress(name, kind, part, folder):
             dressing.hold_top(root)
         garment = store.load(root)
         row["distance"] = round(garment.particle_distance, 5)
+        _, mesh, positions = dressing.drape(root)
+        surface = body.read(context, avatar.object)
+        row["start_checks"] = {f.kind: f.count for f in checks.run_all(
+            garment, mesh, positions, surface.positions, surface.triangles)}
+        if start_only:
+            return row
+        stage("simulate and Fit")
         result = dressing.simulate(context, fit=1.03)
         row.update(refused=result.refused, steps=result.steps, simulate=round(result.seconds, 1),
-                   warned=" ".join(result.messages))
+                   warned=" ".join(result.messages), fit=result.fit, motion=result.motion)
         if not result.refused:
+            stage("check, finish and export")
             dressing.inspect(context, root, result, ring)
             row.update(problems=result.problems, worn=result.worn)
             row["finish"] = dressing.finish(context, root)
             row["v1"], row["v2"] = (dressing.export(context, root, f) for f in ("V1", "V2"))
+            stage("render")
+            stem = f"{name}-{kind}-{part or 'add'}".replace(" ", "_")
+            row["images"] = picture(folder / stem, avatar.object, root)
+            stage("rebuild for a smaller body")
             other = avatar.object.copy()
             other.data = avatar.object.data.copy()
+            from mathutils import Matrix
+            other.data.transform(Matrix.Scale(.98, 4))
             context.scene.collection.objects.link(other)
             context.view_layer.update()
             row["rebuild"] = dressing.rebuild(context, root, other)
             bpy.data.objects.remove(other, do_unlink=True)
             context.scene.designblender.body = avatar.object
-        stem = f"{name}-{kind}-{part or 'add'}".replace(" ", "_")
-        picture(folder / stem, avatar.object, root)
+    except body.BodyError as error:
+        row["refused"] = "body: " + str(error)
     except Exception:
         row["crash"] = traceback.format_exc()[-1500:]
+    finally:
+        if avatar is not None and not row.get("images"):
+            stem = f"{name}-{kind}-{part or 'add'}".replace(" ", "_")
+            row["images"] = picture(folder / stem, avatar.object, root)
     return row
 
 
@@ -114,6 +140,8 @@ def main():
     parser.add_argument("--out", default=str(ROOT / "build/odd-avatars"))
     parser.add_argument("--bodies", action="store_true")
     parser.add_argument("--garment")
+    parser.add_argument("--start-only", action="store_true", help="measure placement before a full drape")
+    parser.add_argument("--shard", default="0/1", help="avatar group, zero-based index/count")
     parser.add_argument("--threads", default="1", help="solver threads, or auto")
     parser.add_argument("names", nargs="*")
     options = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
@@ -126,7 +154,9 @@ def sweep(options):
     folder = Path(options.out)
     folder.mkdir(parents=True, exist_ok=True)
     designblender.register()
-    for name in options.names or odd_avatars.NAMES:
+    index, count = (int(v) for v in options.shard.split("/"))
+    names = options.names or odd_avatars.NAMES
+    for name in names[index::count]:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         if options.bodies:
             began = time.perf_counter()
@@ -134,10 +164,11 @@ def sweep(options):
             print("BODY", name, len(avatar.object.data.polygons), round(time.perf_counter() - began, 1), flush=True)
             picture(folder / ("body-" + name.replace(" ", "_")), avatar.object)
             continue
-        for kind, part in odd_avatars.build(name).garments:
+        garments = odd_avatars.build(name).garments
+        for kind, part in garments:
             if options.garment and options.garment != kind:
                 continue
-            row = dress(name, kind, part, folder)
+            row = dress(name, kind, part, folder, start_only=options.start_only)
             print("ROW " + json.dumps(row), flush=True)
             with open(folder / "rows.jsonl", "a") as out:
                 out.write(json.dumps(row) + "\n")

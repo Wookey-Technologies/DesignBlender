@@ -30,6 +30,8 @@ class Result:
     refused: str = ""  # why it could not go on
     worn: str = ""  # empty when it is still on the body
     seconds: float = 0.
+    motion: float = 0.
+    fit: float = 1.
 
 
 def start(context, avatar, kind, part=None):
@@ -88,7 +90,7 @@ def around(context, avatar, kind, part):
                                            body_scale=starter_tools._body_scale(context))
 
 
-def coarsen(root, factor=1.6):
+def coarsen(root, factor=3.2):
     """Fewer cloth points than the starter asks for, to save time."""
     garment = store.load(root)
     garment.particle_distance *= factor
@@ -109,7 +111,7 @@ def hold_top(root, region="other"):
     store.save(root, garment)
 
 
-def simulate(context, close=240, hang=300, fit=None, limit=100):
+def simulate(context, close=150, hang=180, fit=None):
     """Close the seams without gravity, then hang and Fit. Returns a Result."""
     result = Result()
     operator = type("Simulate", (), dict(vars(simulation.DESIGNBLENDER_OT_simulate)))
@@ -119,6 +121,7 @@ def simulate(context, close=240, hang=300, fit=None, limit=100):
         setattr(me, name, function.__get__(me))
     settings = context.scene.designblender_simulation
     settings.gravity, settings.stop_when_settled = False, False
+    initial = drape(state.root(context))[2]
     began = time.perf_counter()
     try:
         me._start(context)
@@ -128,20 +131,29 @@ def simulate(context, close=240, hang=300, fit=None, limit=100):
     simulation._operator = me
     timer = SimpleNamespace(type='TIMER', value='NOTHING', ctrl=False, oskey=False)
     runner, hung = me.runner, None
-    while True:
-        ended = me.modal(context, timer)
-        if 'FINISHED' in ended or 'CANCELLED' in ended:
-            break
-        if hung is None and (runner.steps >= close or me.sewing.gaps is not None and runner.steps > 60 and runner.state == 'settled'):
-            settings.gravity, hung = True, runner.steps
-            if fit:
-                runner.set_fit(fit)
-        if hung is not None and runner.steps >= hung + hang or time.perf_counter() - began > limit:
-            runner.stop(wait=False)
-        time.sleep(1 / 30)
+    try:
+        while True:
+            ended = me.modal(context, timer)
+            if 'FINISHED' in ended or 'CANCELLED' in ended:
+                break
+            if hung is None and (runner.steps >= close or me.sewing.gaps is not None and runner.steps > 60 and runner.state == 'settled'):
+                settings.gravity, hung = True, runner.steps
+                if fit:
+                    context.window_manager.designblender_fit = fit * 100
+            if hung is not None and runner.steps >= hung + hang:
+                result.fit = runner.shown_scale
+                runner.stop(wait=False)
+            time.sleep(1 / 30)
+    finally:
+        if simulation._runner is runner:
+            runner.stop(wait=True)
+            me._finish(context, "Stopped trial")
     result.steps, result.seconds = runner.steps, time.perf_counter() - began
+    result.messages.extend(me.sewing.stall_text())
     if simulation._message.startswith('Failed'):
         result.refused = simulation._message
+    final = drape(state.root(context))[2]
+    result.motion = float(np.linalg.norm(final - initial, axis=1).max())
     return result
 
 
@@ -218,6 +230,9 @@ def buried(context, obj):
 def rebuild(context, root, target):
     """Make the finish again for another body, with the button the panel offers."""
     context.scene.designblender.body = target
+    refit = simulate(context, close=30, hang=90)
+    if refit.refused:
+        return "Refit for the new body: " + refit.refused
     if not finish_rebuild.needed(root, target):
         return finish(context, root)
     try:
