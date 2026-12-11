@@ -54,6 +54,27 @@ mesh, and hides while Simulate runs. Its material can be replaced. Sansar export
 leaves the teeth and pull out. To join two pieces across a zipper, choose
 **Remove Zipper** first.
 
+## Buttons and buttonholes
+
+Choose **Add Button** or **Add Buttonhole** in the Pattern Editor toolbar and
+click inside a piece. **Select Buttons** selects with a click, Shift click or a
+box. Drag to move, press R to turn a buttonhole, Shift D to duplicate and Delete
+to remove. The **Buttons and Buttonholes** panel edits position, size, turn and
+color, with lengths in millimeters, and spaces three or more parts on one piece
+evenly.
+
+Select buttons and buttonholes and choose **Fasten**. They are paired in piece
+order, then from the bottom of each piece to the top, and the result lists parts
+that were left out. A fastened button is drawn on its buttonhole when the two are
+within 3 cm of each other, and otherwise on its own piece. Fastening only changes
+the look so far; it does not hold the cloth together in a simulation yet.
+
+Buttons and buttonholes move with pattern edits and keep their size when the
+garment is resized. One that ends up outside its piece is removed. Deleting a
+piece or turning it off unfastens its buttons. Parts of one color share a
+material, which can be replaced. Sansar export leaves buttons and buttonholes
+out and says so.
+
 ## Exporting to Sansar
 
 Once a garment has a draped 3D shape with closed seams (within 4 mm), choose

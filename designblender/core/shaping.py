@@ -68,6 +68,8 @@ def _apply(garment, operation):
     work = copy.deepcopy(garment)
     try:
         operation(work, True)
+        from . import buttons
+        buttons.reconcile(work)
         validate(work)
         before = {p.id: p for p in garment.pieces}
         for piece in work.pieces:
@@ -75,7 +77,9 @@ def _apply(garment, operation):
                 _check_piece_geometry(work, piece)
     except (ValueError, np.linalg.LinAlgError) as error:
         raise EditError(str(error)) from error
-    return operation(garment, False)
+    result = operation(garment, False)
+    buttons.reconcile(garment)
+    return result
 
 
 def _curve_signed_area(curve):
@@ -529,7 +533,8 @@ def _cut_open_one(garment, piece, line, sew, check):
     cut_map = ((*a_inner, *(e.id for e in a_cut_edges)),
                (start_pt_b, end_pt_b, *b_inner, *(e.id for e in b_cut_edges)))
     moved_ids = (set(points_b) | {e.id for e in outline_b} | {l.id for l in lines_b}
-                 | {e.id for l in lines_b for e in l.edges} | {n.id for n in notches_b})
+                 | {e.id for l in lines_b for e in l.edges} | {n.id for n in notches_b}
+                 | {x.id for x in new_piece.buttons + new_piece.buttonholes})
     return new_piece, cut_map, moved_ids
 
 
@@ -593,7 +598,8 @@ def _cut_closed_one(garment, piece, line, sew, check):
         garment.seams.append(seam)
 
     cut_map = ((), (*new_pt_ids, *(e.id for e in outline_b)))
-    moved_ids = moved_pt_ids | {l.id for l in inner_lines} | inner_edge_ids | {n.id for n in notches_b}
+    moved_ids = (moved_pt_ids | {l.id for l in inner_lines} | inner_edge_ids | {n.id for n in notches_b}
+                 | {x.id for x in new_piece.buttons + new_piece.buttonholes})
     return new_piece, cut_map, moved_ids
 
 
@@ -866,6 +872,8 @@ def _join_one(garment, seam, keep_line):
     a.lines += b.lines
     a.notches += b.notches
     a.graphics = _join_graphics(a.graphics, b.graphics)
+    a.buttons += b.buttons
+    a.buttonholes += b.buttonholes
     garment.seams[:] = [s for s in garment.seams if s.id != seam.id]
     if keep_line:
         from .document import InternalLine
@@ -1103,6 +1111,14 @@ def _spread_one(garment, piece, line, start, end, move_part_1, check, *, bridge=
             moved_test is not None and polylines.contains(still_loop, [moved_test])[0]
         ):
             raise EditError("Opening this line would overlap cloth")
+
+    from . import buttons
+    moving_loop = loop_1 if move_part_1 else loop_2
+    for item in buttons.items(piece):
+        if polylines.contains(moving_loop, [item.position])[0]:
+            item.position = editing._vec(move_pt(item.position))
+            if hasattr(item, 'rotation'):
+                item.rotation = math.remainder(item.rotation + rot_angle, math.pi)
 
     moving_chain = chain_1 if move_part_1 else chain_2
     moving_lines = [other for other in piece.lines if other.id != line.id

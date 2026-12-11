@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
@@ -166,6 +166,25 @@ class Graphic:
 
 
 @dataclass
+class Button:
+    id: str
+    position: Vec2
+    diameter: float = 0.015
+    color: Vec3 = (0.8, 0.8, 0.8)
+    hole: Optional[str] = None
+    fastened: bool = False
+
+
+@dataclass
+class Buttonhole:
+    id: str
+    position: Vec2
+    rotation: float = 0.0
+    length: float = 0.017
+    color: Vec3 = (0.65, 0.5, 0.3)
+
+
+@dataclass
 class Piece:
     id: str
     name: str
@@ -185,6 +204,8 @@ class Piece:
     # f on it is 1 - f there, except an internal edge along the axis.
     symmetry: Optional[dict[str, str]] = None
     graphics: list[Graphic] = field(default_factory=list)
+    buttons: list[Button] = field(default_factory=list)
+    buttonholes: list[Buttonhole] = field(default_factory=list)
 
 
 @dataclass
@@ -424,6 +445,26 @@ def validate(garment: Garment) -> None:
             if graphic.image is not None and (not isinstance(graphic.image, str)
                     or not re.fullmatch(r"image-[1-9][0-9]*", graphic.image)):
                 say(f"{graphic.id} image must be an image key")
+        for collection, label, size in ((piece.buttons, 'button', 'diameter'),
+                                        (piece.buttonholes, 'buttonhole', 'length')):
+            for item in collection:
+                claim(item.id, f'a {label} of {piece.id}')
+                if not item.id.startswith(label + '-'):
+                    say(f'{item.id} must be a {label} ID')
+                value = getattr(item, size)
+                if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
+                    say(f'{item.id} {size} must be positive and finite')
+                if (not isinstance(item.color, (list, tuple)) or len(item.color) != 3
+                        or any(type(c) not in (float, int) or not math.isfinite(c) or not 0 <= c <= 1 for c in item.color)):
+                    say(f'{item.id} color must be linear RGB from 0 to 1')
+                if isinstance(item, Buttonhole) and (type(item.rotation) not in (float, int) or not math.isfinite(item.rotation)):
+                    say(f'{item.id} rotation must be finite')
+                from . import buttons
+                if (not isinstance(item.position, (list, tuple)) or len(item.position) != 2
+                        or any(type(v) not in (float, int) or not math.isfinite(v) for v in item.position)):
+                    say(f'{item.id} position must be a finite 2D point')
+                elif not buttons.on_cloth(piece, item.position):
+                    say(f'{item.id} must lie inside its piece and outside its holes')
         if piece.symmetry is not None:
             _check_symmetry(piece, say)
         if piece.fabric is not None and piece.fabric not in fabrics:
@@ -436,6 +477,26 @@ def validate(garment: Garment) -> None:
             if not 0 <= piece.placement.wrap <= 1:
                 say(f"{piece.id} wrap must be from 0 to 1")
             _check_rotation(piece.placement.rotation, f"{piece.id} placement", say)
+
+    holes = {h.id: (p, h) for p in garment.pieces for h in p.buttonholes}
+    occupied = set()
+    for piece in garment.pieces:
+        for button in piece.buttons:
+            if type(button.fastened) is not bool:
+                say(f'{button.id} fastened must be on or off')
+            if button.hole is not None and not isinstance(button.hole, str):
+                say(f'{button.id} hole must be a buttonhole ID or none')
+                continue
+            if button.hole is not None and button.hole not in holes:
+                say(f'{button.id} uses missing buttonhole {button.hole}')
+            if button.fastened:
+                if button.hole is None:
+                    say(f'{button.id} needs a buttonhole to fasten')
+                elif button.hole in holes and holes[button.hole][0].state == 'off':
+                    say(f'{button.id} cannot fasten to a piece that is off')
+                if button.hole in occupied:
+                    say(f'{button.hole} holds more than one fastened button')
+                occupied.add(button.hole)
 
     edges = garment.edge_owners()
     for seam in garment.seams:
@@ -531,6 +592,8 @@ def _part_kinds(piece):
         "internal edges": {e.id for line in piece.lines for e in line.edges},
         "internal lines": {line.id for line in piece.lines},
         "notches": {n.id for n in piece.notches},
+        "buttons": {b.id for b in piece.buttons},
+        "buttonholes": {h.id for h in piece.buttonholes},
     }
 
 
@@ -578,6 +641,19 @@ def _check_symmetry(piece, say):
         along = edge.id == other.edge and ids.get(edge.start) == edge.start
         if abs(other.position - (notch.position if along else 1 - notch.position)) > SYMMETRY_TOLERANCE:
             say(f"{piece.id} symmetry notches do not mirror each other for {notch.id}")
+
+    for collection in (piece.buttons, piece.buttonholes):
+        parts = {item.id: item for item in collection}
+        for item in collection:
+            other = parts[ids[item.id]]
+            if not mirrored(item.position, other.position) or item.color != other.color:
+                say(f'{piece.id} symmetry parts do not mirror each other for {item.id}')
+            if isinstance(item, Button):
+                if item.diameter != other.diameter:
+                    say(f'{piece.id} symmetry button sizes do not match for {item.id}')
+            elif (item.length != other.length or
+                  abs(math.remainder(item.rotation + other.rotation, math.pi)) > SYMMETRY_TOLERANCE):
+                say(f'{piece.id} symmetry buttonholes do not mirror each other for {item.id}')
 
 
 def _check_match(pair, a, b, say):
@@ -704,6 +780,13 @@ def loads(text: str) -> Garment:
             for seam in seams:
                 if isinstance(seam, dict):
                     seam.setdefault("zipper", None)
+    if version < 7 and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        if isinstance(pieces, list):
+            for piece in pieces:
+                if isinstance(piece, dict):
+                    piece.setdefault("buttons", [])
+                    piece.setdefault("buttonholes", [])
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment

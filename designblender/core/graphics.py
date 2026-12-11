@@ -112,6 +112,8 @@ def pick(garment, pointer):
 
 def reframe(piece, origin, angle):
     """Convert artwork to a new local frame without moving it on the cloth."""
+    from . import buttons
+    buttons.reframe(piece, origin, angle)
     for graphic in piece.graphics:
         graphic.position = _vec((np.array(graphic.position) - origin) @ _rotation(angle))
         graphic.rotation = math.remainder(graphic.rotation - angle, math.tau)
@@ -123,6 +125,8 @@ def transform(piece, matrix, pivot=(0.0, 0.0), offset=(0.0, 0.0), *, side=None):
     A rectangle cannot represent shear: its width and height use the lengths
     of the transformed side vectors; its turn follows the width direction.
     """
+    from . import buttons
+    buttons.transform(piece, matrix, pivot, offset, side=side)
     for graphic in piece.graphics:
         own_matrix, own_pivot, own_offset = matrix, pivot, offset
         if side is not None and graphic.position[0] * side < 0:
@@ -169,6 +173,8 @@ def overlaps(piece, graphic):
 
 def split(garment, source, target):
     """Keep the complete image on each cut half that overlaps it."""
+    from . import buttons
+    buttons.split(source, target)
     originals = source.graphics
     target.graphics = []
     source.graphics = []

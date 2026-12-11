@@ -1,0 +1,307 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Surface parts share one evaluated cloth read, timer and restoration handler."""
+import bpy
+import numpy as np
+from bpy.app.handlers import persistent
+
+from ..core import document, polylines
+from . import finished_mesh, shape_object, simulate, store
+
+_dirty = set()
+_busy = set()
+_active = set()
+_refreshing = False
+_cache = {}
+
+
+def kinds():
+    from . import stitch_mesh, zipper_mesh, button_mesh
+    return stitch_mesh, zipper_mesh, button_mesh
+
+
+def find(root, mark):
+    return next((obj for obj in root.children if obj.type == 'MESH' and obj.get(mark)), None)
+
+
+def remove(root, kind):
+    obj = find(root, kind.MARK)
+    if obj:
+        mesh = obj.data
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+    if kind._HAS in root:
+        del root[kind._HAS]
+    _cache.pop((root.name, kind.MARK), None)
+    if not any(root.get(k._HAS) for k in kinds()):
+        _dirty.discard(root.name)
+        _busy.discard(root.name)
+        _active.discard(root.name)
+    if not _active and bpy.app.timers.is_registered(_tick):
+        bpy.app.timers.unregister(_tick)
+
+
+def clear(root):
+    for kind in kinds():
+        remove(root, kind)
+
+
+def _materials(root, items, obj, kind):
+    if kind._MATERIALS not in root:
+        root[kind._MATERIALS], root[kind._COLORS] = {}, {}
+    links = root[kind._MATERIALS]
+    # Keep replaced materials and edited shaders until the document color changes.
+    if obj:
+        for sid, slot in zip(obj.data.get(kind._SLOTS, ()), obj.material_slots):
+            if slot.material and links.get(sid) != slot.material:
+                links[sid] = slot.material
+    shared = any(other != root and kind._MATERIALS in other
+                 and any(mat in other[kind._MATERIALS].values() for mat in links.values())
+                 for other in bpy.data.objects if store.is_root(other))
+    if shared:
+        root[kind._MATERIALS] = {key: mat.copy() for key, mat in links.items()}
+        links = root[kind._MATERIALS]
+    colors = root[kind._COLORS]
+    result = []
+    present = {sid for sid, _, _ in items}
+    for sid, color, name in items:
+        if sid not in links and kind.SHARED:
+            # The part this material was kept under is gone, but others like it remain.
+            part = sid.partition('.')[2]
+            old = next((key for key in links.keys() if key not in present and key.partition('.')[2] == part
+                        and tuple(colors.get(key, ())) == tuple(color)), None)
+            if old is not None:
+                links[sid], colors[sid] = links[old], color
+                del links[old], colors[old]
+        mat = links.get(sid)
+        if mat is None:
+            mat = bpy.data.materials.new(name)
+            mat.use_nodes = True
+            mat.node_tree.nodes.get('Principled BSDF').inputs['Roughness'].default_value = kind.ROUGHNESS
+            links[sid] = mat
+        if sid not in colors or tuple(colors[sid]) != tuple(color):
+            mat.diffuse_color = (*color, 1)
+            surface = mat.node_tree.nodes.get('Principled BSDF') if mat.use_nodes else None
+            if surface:
+                surface.inputs['Base Color'].default_value = (*color, 1)
+            colors[sid] = color
+        result.append(mat)
+    return result
+
+
+def _surface(source, depsgraph):
+    """Evaluated front triangles, after subdivision and thickness.
+
+    Fronts have positive rest area, backs negative, and rims no rest area.
+    This works for mirrored outlines too: the cloth mesh always winds toward
+    its front. Corner rest coordinates keep the two sides of a weld separate.
+    """
+    evaluated = source.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    try:
+        rest_attr = mesh.attributes.get(shape_object._REST)
+        own_attr = mesh.attributes.get(shape_object._PIECE)
+        if rest_attr is None or own_attr is None:
+            return None
+        mesh.calc_loop_triangles()
+        count = len(mesh.loop_triangles)
+        vertices, loops = np.empty(count * 3, np.int32), np.empty(count * 3, np.int32)
+        faces = np.empty(count, np.int32)
+        mesh.loop_triangles.foreach_get('vertices', vertices)
+        mesh.loop_triangles.foreach_get('loops', loops)
+        mesh.loop_triangles.foreach_get('polygon_index', faces)
+        rest = np.empty(len(rest_attr.data) * 2, np.float32)
+        rest_attr.data.foreach_get('vector', rest)
+        flat = rest.reshape(-1, 2)[loops if rest_attr.domain == 'CORNER' else vertices].reshape(-1, 3, 2)
+        own = np.empty(len(own_attr.data), np.int32)
+        own_attr.data.foreach_get('value', own)
+        owner = own[faces] if own_attr.domain == 'FACE' else own[vertices.reshape(-1, 3)[:, 0]]
+        area = polylines._cross(flat[:, 1]-flat[:, 0], flat[:, 2]-flat[:, 0])
+        front = area > 1e-20
+        local = np.empty(len(mesh.vertices) * 3, np.float32)
+        mesh.vertices.foreach_get('co', local)
+        world = np.array(shape_object.world_matrix(source))
+        positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
+        corners = positions[vertices.reshape(-1, 3)]
+        pieces = list(source.data.get(shape_object._MARK, source.data.get(finished_mesh._PIECES, ())))
+        return pieces, owner[front], flat[front].astype(float), corners[front]
+    finally:
+        evaluated.to_mesh_clear()
+
+
+def _source(root):
+    return finished_mesh.find(root) if root.get(finished_mesh._SHOW) else shape_object.find(root)
+
+
+def refresh(root, garment=None):
+    global _refreshing
+    if _refreshing:
+        return
+    garment = garment if garment is not None else store.load(root)
+    present = []
+    for kind in kinds():
+        items = list(kind.items(garment))
+        if items:
+            present.append((kind, items))
+            if not root.get(kind._HAS):
+                root[kind._HAS] = True
+        elif root.get(kind._HAS) or find(root, kind.MARK):
+            remove(root, kind)
+    if not present:
+        return
+    _active.add(root.name)
+    _watch()
+    if simulate.running():
+        moved(root)
+        return
+    source = _source(root)
+    if source is None or source.mode == 'EDIT':
+        for kind, _ in present:
+            obj = find(root, kind.MARK)
+            if obj:
+                obj.hide_viewport = obj.hide_render = True
+        _dirty.discard(root.name)
+        _busy.discard(root.name)
+        return
+    _refreshing = True
+    try:
+        surface = _surface(source, bpy.context.evaluated_depsgraph_get())
+        if surface is None:
+            return
+        for kind, items in present:
+            obj = find(root, kind.MARK)
+            cache = _cache.setdefault((root.name, kind.MARK), {})
+            positions, faces, indices = kind.geometry(garment, surface, cache)
+            materials = _materials(root, items, obj, kind)
+            if obj is None:
+                data = bpy.data.meshes.new(root.name + ' ' + kind.NAME)
+                obj = bpy.data.objects.new(data.name, data)
+                obj[kind.MARK] = True
+                obj.parent = root
+                obj.hide_select = True
+                for collection in root.users_collection:
+                    collection.objects.link(obj)
+            elif obj.data.users > 1:
+                obj.data = obj.data.copy()
+            data = obj.data
+            world = np.array(shape_object.world_matrix(obj).inverted())
+            local = positions @ world[:3, :3].T + world[:3, 3]
+            # Stable mesh IDs keep undo snapshots and user material slots intact.
+            data.clear_geometry()
+            data.from_pydata(local.tolist(), [], faces)
+            if list(data.materials) != materials:
+                data.materials.clear()
+                for mat in materials:
+                    data.materials.append(mat)
+            data[kind._SLOTS] = [sid for sid, _, _ in items]
+            data.polygons.foreach_set('material_index', np.array(indices, np.int32))
+            data.polygons.foreach_set('use_smooth', np.ones(len(faces), bool))
+            _visibility(obj, source)
+            data.update()
+        _dirty.discard(root.name)
+        _busy.discard(root.name)
+    finally:
+        _refreshing = False
+
+
+def moved(root):
+    if root is None or not any(root.get(k._HAS) for k in kinds()):
+        return
+    if simulate.running():
+        for kind in kinds():
+            obj = find(root, kind.MARK)
+            if obj and not obj.hide_viewport:
+                obj.hide_viewport = obj.hide_render = True
+        _busy.add(root.name)
+    else:
+        _dirty.add(root.name)
+    _watch()
+
+
+def _watch():
+    if not bpy.app.timers.is_registered(_tick):
+        bpy.app.timers.register(_tick, first_interval=.05)
+
+
+def _visibility(obj, source):
+    for field in ('hide_viewport', 'hide_render'):
+        value = getattr(source, field) if source else True
+        if getattr(obj, field) != value:
+            setattr(obj, field, value)
+    if source and obj.name in bpy.context.view_layer.objects and source.name in bpy.context.view_layer.objects:
+        if obj.hide_get() != source.hide_get():
+            obj.hide_set(source.hide_get())
+
+
+def _tick():
+    roots = [bpy.context.scene.objects.get(name) for name in _active]
+    roots = [root for root in roots if store.is_root(root)]
+    _active.intersection_update(root.name for root in roots)
+    if not roots:
+        _dirty.clear(); _busy.clear(); _active.clear(); _cache.clear()
+        return None
+    for root in roots:
+        if simulate.running():
+            moved(root)
+        elif root.name in _dirty or root.name in _busy:
+            refresh(root)
+        else:
+            source = _source(root)
+            for kind in kinds():
+                obj = find(root, kind.MARK)
+                if obj:
+                    _visibility(obj, source if source and source.mode != 'EDIT' else None)
+    return .05
+
+
+@persistent
+def _changed(scene, depsgraph):
+    if _refreshing or not _active:
+        return
+    updated = {u.id.original.session_uid for u in depsgraph.updates
+               if u.is_updated_geometry or u.is_updated_transform}
+    if not updated:
+        return
+    for root in store.roots(scene):
+        if not any(root.get(k._HAS) for k in kinds()):
+            continue
+        _active.add(root.name)
+        source = finished_mesh.find(root) if root.get(finished_mesh._SHOW) else shape_object.find(root)
+        if (root.session_uid in updated or (source and
+                (source.session_uid in updated or source.data.session_uid in updated))):
+            moved(root)
+
+
+@persistent
+def _restore(*_):
+    _dirty.clear(); _busy.clear(); _active.clear(); _cache.clear()
+    for root in store.roots(bpy.context.scene):
+        if root.is_editable:
+            try:
+                garment = store.load(root)
+            except document.DocumentError:
+                continue  # the panels report damaged documents
+            if any(list(k.items(garment)) or root.get(k._HAS) or find(root, k.MARK) for k in kinds()):
+                _active.add(root.name)
+                _dirty.add(root.name)
+    # Undo is still restoring object links here. Evaluate only after it finishes.
+    if _active:
+        _watch()
+
+
+_HANDLERS = (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
+
+
+def register():
+    bpy.app.handlers.depsgraph_update_post.append(_changed)
+    for handlers in _HANDLERS:
+        handlers.append(_restore)
+
+
+def unregister():
+    if bpy.app.timers.is_registered(_tick):
+        bpy.app.timers.unregister(_tick)
+    bpy.app.handlers.depsgraph_update_post.remove(_changed)
+    for handlers in _HANDLERS:
+        handlers.remove(_restore)
+    _dirty.clear(); _busy.clear(); _active.clear(); _cache.clear()

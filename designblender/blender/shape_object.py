@@ -236,10 +236,8 @@ def show(root, mesh, positions):
     fabric_look.make_local(root)
     garment = store.load(root)
     fabric_look.refresh(root, garment)
-    from . import stitch_mesh, zipper_mesh
-    if garment.stitches:
-        stitch_mesh.refresh(root, garment)
-    zipper_mesh.refresh(root, garment)
+    from . import surface_parts
+    surface_parts.refresh(root, garment)
     return obj
 
 
@@ -266,9 +264,8 @@ def move(obj, positions):
     local = positions @ world[:3, :3].T + world[:3, 3]
     obj.data.vertices.foreach_set("co", local.ravel().astype(np.float32))
     obj.data.update()
-    from . import stitch_mesh, zipper_mesh
-    stitch_mesh.moved(obj.parent)
-    zipper_mesh.moved(obj.parent)
+    from . import surface_parts
+    surface_parts.moved(obj.parent)
 
 
 def piece_ids(root):
@@ -284,9 +281,8 @@ def clear(root):
     obj = find(root)
     if obj is None:
         return
-    from . import stitch_mesh
-    if root.get(stitch_mesh._HAS):
-        stitch_mesh._remove(root)
+    from . import surface_parts
+    surface_parts.clear(root)
     data = obj.data
     bpy.data.objects.remove(obj, do_unlink=True)
     if data.users == 0:
