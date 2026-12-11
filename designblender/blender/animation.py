@@ -13,7 +13,7 @@ from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
 from ..solver import outfit as cloth_scene
-from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store, tack_body, wind
+from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, start_clearance, state, store, tack_body, wind
 
 _job = None
 _message = ''
@@ -89,6 +89,7 @@ class Job:
             member.data, member.mesh_data, member.positions = data, mesh, positions
             self.members.append(member)
             entries.append((root.name, data, False))
+        start_clearance.prepare(entries, bodies)
         data, ranges = cloth_scene.combine(entries)
         outfit.remember(self.root, choices)
         for member, region in zip(self.members, ranges):

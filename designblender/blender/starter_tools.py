@@ -390,9 +390,9 @@ def _try_human_guides(context):
     target = context.scene.designblender.body
     facing_setting = context.scene.designblender_placement.facing if hasattr(context.scene, "designblender_placement") else "AUTO"
     facing_y = 1
-    if facing_setting == "PLUS_Y":
+    if facing_setting == "POS_Y":
         facing_y = 1
-    elif facing_setting == "MINUS_Y":
+    elif facing_setting == "NEG_Y":
         facing_y = -1
 
     if target is not None:
