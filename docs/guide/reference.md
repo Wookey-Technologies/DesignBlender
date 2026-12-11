@@ -631,8 +631,8 @@ export omits buttons and buttonholes and reports this.
 ## Hardware
 
 Hardware is any mesh you modeled: a buckle, badge, stud, D-ring or charm.
-Piping and binding remain **Trims**. Hardware is visual and rigid; it adds no
-weight or collision to the cloth in this version.
+Piping and binding remain **Trims**. Hardware stays rigid and can weigh the
+cloth down. It has no separate collision shape.
 
 In the Pattern Editor, select the **Hardware** tool to show its panel. In 3D,
 open **Hardware** in the DesignBlender sidebar. Choose the source **Mesh**, then **Place on Cloth**
@@ -655,6 +655,18 @@ in the Pattern Editor.
 Clicking the visible inside of the garment places hardware on that side.
 **Duplicate** places the copy about one part width away, finding room on the
 cloth if an edge, hole or another part blocks that position.
+
+Set **Weight (g)** to the weight of one part in grams. Zero adds none. Copies,
+rows and mirror images keep that weight. Simulation spreads the load under
+the part's projected mesh footprint, keeping its center at the fastening;
+a small or missing mesh loads at least the triangle holding the fastening.
+Weight changes inertia and gravity without stiffening the fabric. Very heavy
+parts on light cloth are limited for stability: a warning gives the weight
+actually used for that piece. Lighter parts or a wider fastening footprint
+allow more weight. The entered weights remain saved. Overlapping parts on
+one piece are reduced together, keeping their relative weights and centers.
+Restart simulation after editing the source mesh to refresh the weight
+footprint.
 
 Set **Copies** and **Offset**, then choose **Row Between Two Picks** and click
 two positions on the hardware's piece. The new copies include both picked
@@ -688,12 +700,14 @@ Pattern shape edits carry the anchor. Resizing a piece keeps the modeled
 hardware size; resizing the whole garment scales its hardware and lift too.
 Named garment sizes keep separate fastening positions and the same modeled
 part size. Moving a part changes its position in the selected size; mesh,
-rotation, scale, side and lift changes apply to every size.
+rotation, scale, side, lift and weight changes apply to every size. Resizing
+cloth or hardware keeps the weight in grams; change it explicitly when needed.
 Mirror pairs and symmetry reflect the mesh and its placement. Cuts transfer
 each anchor to its remaining cloth; joins keep it. Cutting a hole under an
 anchor removes it and reports its ID. Printed PDF patterns mark each fastening
 with a small cross and its name, including on-fold patterns. DXF and SVG omit hardware, and Sansar's
-current cloth format omits it and lists each name in the export report.
+current cloth format omits it and lists each name in the export report. If any
+part has weight, that report also warns once that Sansar v1 cannot carry it.
 
 ## Seam allowance
 

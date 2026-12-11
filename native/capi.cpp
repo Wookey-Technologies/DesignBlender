@@ -143,7 +143,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 13; }
+DBS_API uint32_t dbs_version() { return 14; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -227,6 +227,28 @@ DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest,
         cloth.bodySkinOffset = cloth.fabric.bodySkinOffset;
         s->locked.assign(locked, locked + vertices);
         s->cloth = std::move(cloth);
+    });
+}
+
+// Additional kg per original cloth point, before starting. Calls add together.
+DBS_API int dbs_add_point_masses(dbs_session* s, const double* masses, uint32_t count)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "Set hardware weight before starting the cloth.");
+        require(count == s->cloth.positions.size(), "Hardware weight needs one mass for each cloth point.");
+        auto added = s->cloth.pointMasses;
+        if (added.empty())
+            added.assign(count, 0);
+        bool positive = false;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            require(std::isfinite(masses[i]) && masses[i] >= 0, "Hardware weight must be finite and at least zero.");
+            added[i] += masses[i];
+            require(std::isfinite(added[i]), "Hardware weight is too large.");
+            positive |= added[i] > 0;
+        }
+        if (positive)
+            s->cloth.pointMasses = std::move(added);
     });
 }
 

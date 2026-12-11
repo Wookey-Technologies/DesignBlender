@@ -15,6 +15,7 @@ See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grab
 See [held-band measurements](HELD_BANDS.md) for body support, spacing and restart behavior.
 See [live Fit](FIT.md) for rest-size updates, stretch limits and reference measurements.
 See [layers and pressure](LAYERS.md) for outside selection, recovery and inflation measurements.
+See [hardware weight](HARDWARE_WEIGHT.md) for added mass, limits and measurements.
 See [thread measurements](THREADS.md) for automatic thread counts and Blender's core budget.
 
 ## Fast cloth motion
@@ -78,6 +79,11 @@ repository, branch `codex/blender-clothing`, commit
   calculations cannot divide mixed mass by one mesh density. `FabricModel.h`
   adds the shared harmonic-mean rule for hinges between fabrics. Mixed-cloth
   welds combine velocity by incident mass to conserve momentum at the join.
+- `MeshInput::pointMasses` adds kilograms at original cloth points. The
+  DesignBlender `hardware_weight.cpp` accumulates them after fabric areas are
+  cooked; Fit and welds retain the original point mapping. Weighted seam welds
+  conserve momentum. The existing moving-body carry and contact certificates
+  stay unchanged; the subsequent solve uses full mass. See `HARDWARE_WEIGHT.md`.
 - Left out: the importer for Sansar garment files (`V1Conversion`), which needs
   a file outside the library, `DynamicReplay.h`, and the project files.
 - `VbdScene` includes tension-only elastic in its vertex blocks and energy

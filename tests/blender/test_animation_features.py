@@ -13,7 +13,7 @@ from designblender.blender import (
     animation, animation_cache, body, fabric_look, fit_map, graphic_look,
     shape_object, store, surface_parts,
 )
-from designblender.core import colorways, drape, sizes
+from designblender.core import colorways, drape, hardware, sizes
 from animation_samples import garment, playback, points, transform
 
 
@@ -396,3 +396,14 @@ class AnimationFeaturesTest(unittest.TestCase):
             for obj in other_root.children:
                 if obj.name in other_parts:
                     np.testing.assert_array_equal(points(obj), other_parts[obj.name])
+
+    def test_animation_keeps_hardware_weight_and_reports_a_stability_limit(self):
+        g = store.load(self.root)
+        item = next(x for p in g.pieces for x in p.hardware)
+        hardware.set_part(g, item.id, weight=1000000)
+        store.save(self.root, g)
+        settings = bpy.context.scene.designblender_simulation
+        settings.gravity, settings.start_frame, settings.end_frame = False, 1, 2
+        job = animation.Job(bpy.context)
+        self.assertTrue(any('for stability' in w for w in job.warnings))
+        self.finish(job)

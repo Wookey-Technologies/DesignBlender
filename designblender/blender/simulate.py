@@ -10,7 +10,7 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, cloth_drag, drape_record, fit, fit_map, hold_record, seam_view, shape_object, state, store
+from . import body, cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -108,7 +108,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
         mesh, positions, left_out = shape_object.starting_shape(root, garment)
         if not mesh.pieces:
             raise solver.SolverError("Place at least one piece in 3D first")
-        data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))
+        data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root), hardware_footprints=hardware_mesh.footprints(root, garment))
+        input_warning_count = len(warnings)
         self.hold_key = None
         self.data = data
         self.frozen = bool(data.locked.any())
@@ -128,17 +129,19 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if left_out:
             warnings.append("Left out because they are not placed: "
                             + ", ".join(p.name for p in left_out))
-        for warning in warnings:
-            self.report({"WARNING"}, warning)
-
         shape_object.apply_size(root)
         if self.size != 1:
             garment = store.load(root)
             mesh, positions, _ = shape_object.starting_shape(root, garment)
-            self.data = data = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))[0]
+            data, prepared = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root), hardware_footprints=hardware_mesh.footprints(root, garment))
+            self.data = data
+            warnings[:input_warning_count] = prepared
             if bodies and data.holds:
                 self.hold_key = hold_record.key(garment, mesh, bodies[0])
                 hold_record.read(shape_object.find(root), self.hold_key, data)
+
+        for warning in warnings:
+            self.report({"WARNING"}, warning)
 
         # Names, not objects: undo and file loading replace every object.
         self.root, self.saved = root.name, root[store.PROPERTY]

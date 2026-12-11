@@ -39,10 +39,12 @@ def problems(piece, item):
         yield 'Choose the front or back of the cloth'
     if not document._finite(item.lift) or item.lift < 0:
         yield 'Lift must be finite and at least zero'
+    if not document._finite(item.weight) or item.weight < 0:
+        yield 'Weight must be finite and at least zero grams'
 
 
 def _checked(piece, item, values):
-    if values.keys() - {'name', 'mesh', 'position', 'rotation', 'scale', 'side', 'lift'}:
+    if values.keys() - {'name', 'mesh', 'position', 'rotation', 'scale', 'side', 'lift', 'weight'}:
         raise EditError('Unknown hardware field')
     value = replace(item, **values)
     errors = list(problems(piece, value))
@@ -63,8 +65,8 @@ def is_image(source, target):
     reflect(source, expected)
     return (np.allclose(expected.position, target.position, atol=document.SYMMETRY_TOLERANCE, rtol=0)
             and abs(math.remainder(expected.rotation-target.rotation, math.tau)) < 1e-6
-            and (expected.mesh, expected.scale, expected.side, expected.lift) ==
-                (target.mesh, target.scale, target.side, target.lift))
+            and (expected.mesh, expected.scale, expected.side, expected.lift, expected.weight) ==
+                (target.mesh, target.scale, target.side, target.lift, target.weight))
 
 
 def mirror(garment, piece):
@@ -177,7 +179,7 @@ def duplicate(garment, item_id, width=.01):
                 if any(np.linalg.norm(image-x.position) < spacing for x in image_piece.hardware):
                     continue
             return add(garment, piece.id, item.mesh, _vec(position), item.name, rotation=item.rotation,
-                       scale=item.scale, side=item.side, lift=item.lift)
+                       scale=item.scale, side=item.side, lift=item.lift, weight=item.weight)
     raise EditError('There is no room for another hardware part on this piece')
 
 
@@ -221,7 +223,7 @@ def copy_along(garment, item_id, count, start=None, end=None, path_id=None, offs
     positions += offset*np.column_stack((-tangent[:, 1], tangent[:, 0]))
     candidates = [_checked(piece, item, {'position': _vec(p)}) for p in positions]
     return [add(garment, piece.id, x.mesh, x.position, x.name, rotation=x.rotation,
-                scale=x.scale, side=x.side, lift=x.lift) for x in candidates]
+                scale=x.scale, side=x.side, lift=x.lift, weight=x.weight) for x in candidates]
 
 
 def frames(garment, surface, cache):

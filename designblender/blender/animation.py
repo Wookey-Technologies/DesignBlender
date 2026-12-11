@@ -10,7 +10,7 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import animation_cache, body, drape_record, finished_mesh, seam_view, shape_object, state, store
+from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, seam_view, shape_object, state, store
 
 _job = None
 _message = ''
@@ -61,9 +61,11 @@ class Job:
             raise solver.SolverError('Place at least one piece in 3D first')
         if left_out:
             raise solver.SolverError('Place every active piece before simulating an animation.')
-        data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(self.root))
-        if warnings:
-            raise solver.SolverError(' '.join(warnings))
+        data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(self.root),
+                                          hardware_footprints=hardware_mesh.footprints(self.root, garment))
+        self.warnings = [w for w in warnings if w.startswith('Hardware ')]
+        if len(self.warnings) != len(warnings):
+            raise solver.SolverError(' '.join(w for w in warnings if w not in self.warnings))
         if not bodies and settings.gravity and not settings.floor and not data.pins:
             raise solver.SolverError('Choose a body, turn on the floor, or turn off gravity')
         self.cache = animation_cache.writer(len(positions))
@@ -177,6 +179,8 @@ class DESIGNBLENDER_OT_simulate_animation(Operator):
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
         _message = ''
+        for warning in _job.warnings:
+            self.report({'WARNING'}, warning)
         self.job = _job
         self.timer = context.window_manager.event_timer_add(1/30, window=context.window)
         self.job.timer, self.job.manager = self.timer, context.window_manager

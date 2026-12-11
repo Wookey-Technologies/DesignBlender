@@ -62,6 +62,8 @@ class HardwareSettings(PropertyGroup):
     y: _property('y', 1000, name='Y (mm)', precision=2)
     rotation: _property('rotation', 180/math.pi, name='Rotation (°)', precision=2)
     lift: _property('lift', 1000, name='Lift (mm)', min=0, precision=3)
+    weight: _property('weight', name='Weight (g)', min=0, precision=3,
+                      description='Weight carried by the cloth; zero adds none')
 
 
 def cloth_point(context, event):
@@ -344,7 +346,7 @@ class _HardwarePanel:
         if selected(g) is None:
             return
         layout.operator('designblender.hardware_command', text='Use Mesh for Selected').action = 'REPLACE'
-        for field in ('x', 'y', 'rotation', 'lift'):
+        for field in ('x', 'y', 'rotation', 'lift', 'weight'):
             layout.prop(settings, field)
         layout.label(text='Shift drag: turn   Ctrl drag: scale')
         row = layout.row(align=True)

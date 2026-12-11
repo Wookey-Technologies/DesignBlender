@@ -62,6 +62,7 @@ class ClothInput:
     metric_rest: bool = False  # metric changes intrinsic lengths as well as grain
     layers: list = field(default_factory=list)  # one integer per triangle; empty: same layer
     pressures: list = field(default_factory=list)  # Pa per triangle toward its current front
+    point_masses: list = field(default_factory=list)  # optional added kg per point, independent of fabric
 
 
 class Simulation(Protocol):
@@ -118,7 +119,7 @@ def backend():
     raise SolverError("No cloth solver is available. " + " ".join(reasons))
 
 
-def cloth_input(garment, mesh, positions, pin_matrix=None):
+def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprints=None):
     """Combine a meshed garment and its starting shape.
 
     Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
@@ -126,6 +127,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None):
     from .holds import body_holds
     from .openings import separate
     from .point_holds import pin_holds, button_holds
+    from .hardware_weight import point_masses
     from ..core.sewing import sewn_runs
 
     pieces = [garment.piece(p) for p in mesh.pieces]
@@ -179,6 +181,8 @@ def cloth_input(garment, mesh, positions, pin_matrix=None):
     fixed = frozen[mesh.vertex_piece]
     held, messages = pin_holds(garment, mesh, np.asarray(positions), pin_matrix)
     warnings.extend(messages)
+    masses, messages = point_masses(garment, mesh, metric, fabrics, triangle_fabric, hardware_footprints)
+    warnings.extend(messages)
     return ClothInput(
         separate(positions, mesh.triangles, sewn, fixed), rest, mesh.triangles, metric, fixed,
         sewn, fabrics, triangle_fabric, folds,
@@ -187,7 +191,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None):
         _elastic_segments(garment, mesh), any(p.shrink_warp or p.shrink_weft for p in pieces),
         [pieces[i].layer for i in mesh.triangle_piece] if len({p.layer for p in pieces}) > 1 else [],
         [pieces[i].pressure if pieces[i].state == 'active' else 0 for i in mesh.triangle_piece]
-        if any(p.pressure and p.state == 'active' for p in pieces) else []), warnings
+        if any(p.pressure and p.state == 'active' for p in pieces) else [], masses), warnings
 
 
 def _elastic_segments(garment, mesh):
