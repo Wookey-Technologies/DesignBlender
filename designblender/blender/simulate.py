@@ -10,7 +10,7 @@ from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, cloth_drag, drape_record, fit, hold_record, shape_object, state, store
+from . import body, cloth_drag, drape_record, fit, hold_record, seam_view, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -18,6 +18,7 @@ _operator = None
 _timer = None  # wakes its operator
 _message = ""  # how the last one ended
 _keymaps = []
+_draw_handler = None
 
 
 def running():
@@ -146,6 +147,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
         self.count = len(positions)
         self.gravity = settings.gravity
         self.settled = False
+        seam_view.begin(root, bpy.data.objects[self.shape], garment, mesh, positions)
+        self.sewing = seam_view._display
         self.runner = _runner = Runner(backend, data, bodies, _GRAVITY if settings.gravity else 0.0,
                          0.0 if settings.floor else None)
         self.drag = cloth_drag.Drag(self.runner, mesh, data.locked, positions)
@@ -189,9 +192,14 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if current != "stopped":  # stopping keeps the shape as it was
             self.settled = current == "settled"
         positions = _runner.take_positions()
+        if self.sewing.history._revision != _runner.revision:
+            self.sewing.history.reset()
         if positions is not None:
             shape_object.move(bpy.data.objects[self.shape], positions)
             self.drag.positions = positions
+            self.sewing.update(bpy.data.objects[self.shape], positions, _runner.shown_steps,
+                               _runner.shown_revision,
+                               _runner.shown_busy or _runner.shown_revision != _runner.revision)
         state.redraw(context)
         if current == "failed":
             self.report({"ERROR"}, _runner.error)
@@ -212,6 +220,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         steps = _runner.steps
         factor, tight = _runner.shown_scale, _runner.tight
         _stop()
+        kept_sewing = False
         root = bpy.data.objects.get(self.root)
         obj = bpy.data.objects.get(self.shape)
         if (root is not None and store.is_root(root)
@@ -241,6 +250,11 @@ class DESIGNBLENDER_OT_simulate(Operator):
             if mode == "EDIT":
                 with context.temp_override(object=obj, active_object=obj):
                     bpy.ops.object.mode_set(mode="EDIT")
+            if unchanged and mode == "OBJECT" and abs(obj.matrix_world.determinant()) > 1e-12:
+                self.sewing.freeze(root, obj)
+                kept_sewing = True
+        if not kept_sewing:
+            seam_view.clear()
         _message = f"{message} after {steps} steps" if steps else message
         if abs(self.size - 1) > 1e-6:
             _message += f". Pattern resized to {self.size:.0%}"
@@ -337,6 +351,9 @@ class DESIGNBLENDER_PT_simulate(Panel):
                          else f"Running, step {_runner.steps}")
             if abs(_operator.size - 1) > 1e-6:
                 layout.label(text=f"Pattern resized to {_operator.size:.0%}")
+            reached, requested = _runner.shown_scale, _runner.fit_target
+            if abs(reached - requested) > 1e-8:
+                layout.label(text=f"Fit: {reached:.0%} of {requested:.0%} reached")
             if _runner.tight:
                 layout.label(text=f"The garment is tight at {_runner.rest_scale:.0%}")
             if _operator.frozen:
@@ -346,7 +363,8 @@ class DESIGNBLENDER_PT_simulate(Panel):
             row.operator(DESIGNBLENDER_OT_simulate.bl_idname, icon="PLAY")
             if _message:
                 for line in _message.split(". "):
-                    layout.label(text=line)
+                    seam_view.labels(layout, context, line)
+        seam_view.panel(layout, context)
         control = row.row()
         control.enabled = running()
         control.prop(context.window_manager, "designblender_fit", slider=True)
@@ -361,6 +379,12 @@ def _before_replacing_data(*_):
     if running():
         _stop()
         _message = "Stopped"
+    seam_view.clear()
+
+
+@persistent
+def _after_geometry(scene, depsgraph):
+    seam_view.changed(scene, depsgraph)
 
 
 _HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
@@ -371,6 +395,7 @@ _CLASSES = (SimulationSettings, DESIGNBLENDER_OT_simulate, DESIGNBLENDER_OT_grab
 
 
 def register():
+    global _draw_handler
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_simulation = PointerProperty(type=SimulationSettings)
@@ -384,6 +409,8 @@ def register():
                     "but their patterns resize when you stop")
     for handlers in _HANDLERS:
         handlers.append(_before_replacing_data)
+    bpy.app.handlers.depsgraph_update_post.append(_after_geometry)
+    _draw_handler = bpy.types.SpaceView3D.draw_handler_add(seam_view.draw, (), 'WINDOW', 'POST_VIEW')
     keyconfig = bpy.context.window_manager.keyconfigs.addon
     if keyconfig is not None:
         keymap = keyconfig.keymaps.new(name="3D View", space_type="VIEW_3D")
@@ -394,6 +421,7 @@ def register():
 
 
 def unregister():
+    global _draw_handler
     if _operator is not None:
         _operator.cancel(bpy.context)
     else:
@@ -403,6 +431,10 @@ def unregister():
     _keymaps.clear()
     for handlers in _HANDLERS:
         handlers.remove(_before_replacing_data)
+    bpy.app.handlers.depsgraph_update_post.remove(_after_geometry)
+    bpy.types.SpaceView3D.draw_handler_remove(_draw_handler, 'WINDOW')
+    _draw_handler = None
+    seam_view.clear()
     del bpy.types.Scene.designblender_simulation
     del bpy.types.WindowManager.designblender_fit
     for cls in reversed(_CLASSES):

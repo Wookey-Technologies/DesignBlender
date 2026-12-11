@@ -52,6 +52,8 @@ or the shape before a simulation run.
 | A seam twists the cloth | Stop. Use Select Seam and F to reverse the pairing, or delete and sew again. Click near the two ends that should meet. Reset placement if the drape is already tangled. |
 | A seam will not close | Check whether it is enabled, whether a zipper leaves it open, whether the flat lengths match and whether cloth must pass through the body to reach it. Place the pieces closer together and outside the body. |
 | One side seam stays open next to an arm | Something is in the way. Leave real space between the arms and the body, or move the pieces so the seam can close. Arms that touch or merge with the body block the cloth. One blocked seam also keeps the other seams from locking together. |
+| **Stopped closing at …** | The named seam has stopped making measured progress. Its colored gap lines show where. Something may be in the way: move the pieces, pull the cloth by hand, or leave more space between body parts there. The message clears when sewing moves again. Changing Gravity, Fit or a pin gives it time to respond before measuring again. |
+| Gap lines disappeared after editing | Sewing feedback belongs to the shape that was simulated. Simulate again after editing or transforming it. Gaps at or below 2 mm and the open part of a zipper have no lines. |
 | The cloth is coarse or angular | Reduce Particle Distance (mm) and simulate again. Finished Mesh's Density smooths the visible surface but does not add simulation detail. |
 | Simulation will not settle | Read Check Garment. Look for open seams, stretched cloth and trapped folds. You may click Stop when the shape looks right; this keeps it, but does not mean it passed checks. |
 | **Stopped because the body changed** | Finish the body move or pose first, check placement, then start another run. Keep the body still during draping. |
@@ -64,6 +66,7 @@ or the shape before a simulation run.
 | Symptom or message | What to do |
 | --- | --- |
 | Fit is gray | Start Simulate. Disable Stop When Settled beforehand if it ends too quickly for editing. |
+| **Fit: … of … reached** | The first size is the one reached; the second is your request. Wait while they differ. If the tight message appears, give the cloth more room or edit the pattern. |
 | Fit returns to 100% after stopping | This is expected. The reached size was saved to the pattern. The next run starts from that size. |
 | **The garment is tight at …** | Shrinking reached its stretch limit. Increase Fit for more room, or edit the affected pattern area after stopping. Do not keep shrinking to force trapped cloth through the body. |
 | A frozen piece did not move with Fit | Frozen shapes stay fixed during the run. Their patterns still resize when it stops. Use Active to simulate them. |
@@ -88,7 +91,7 @@ or the shape before a simulation run.
 | **Older than the simulated shape** | Click Update Finished Mesh after stopping. |
 | Checks pass but the finished surface shows skin through it | Choose the body used for the drape and Update Finished Mesh. Finishing makes small corrections for smoothing and thickness. If the body moved or the cloth needs a larger change, simulate again first. |
 | Finished mesh reports open seams left unwelded | Fix and close those seams in the simulated garment, then update. Smoothing is not a way to close them. |
-| **…is still open (…mm gap; maximum is 4 mm)** on Sansar export | Simulate until the seam closes, check it, then export again. |
+| **…is still open (…mm gap; maximum is 2 mm)** on Sansar export | Watch Sewing and the colored gap lines. Simulate until all seams close, check it, then export again. The panel, check and exporter share the same limit. |
 | **This garment has no 3D shape yet…** | Place and simulate it before export. |
 | Export reports too many particles or triangles | Increase particle spacing and drape again. Reducing Finished Mesh Density does not reduce the simulated export. |
 | Imported pattern has the wrong size | Check DXF Fallback Unit (m) or SVG Pixel Size (m). Measure the result before sewing. DXF files from other programs are untested. |

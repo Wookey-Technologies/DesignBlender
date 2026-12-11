@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Measure the points that sewing joins, including joins of several layers."""
+
+from dataclasses import dataclass
+from itertools import combinations
+
+import numpy as np
+
+MAX_SEAM_GAP = .002  # meters (2 mm), also used by checks and export
+CLOSED_MESSAGE = "All seams are closed"
+
+
+@dataclass
+class Gaps:
+    maxima: np.ndarray
+    means: np.ndarray
+    distances: np.ndarray
+    open: np.ndarray
+    widest: float
+
+
+class SeamGaps:
+    """Compile sewn runs once; measure only their vertices on each update.
+
+    All vertices in a sewing group must meet. In a three-layer join, checking
+    only adjacent layers could hide a gap between the two outside layers.
+    Attribute such gaps to each seam joining that group.
+    """
+
+    def __init__(self, chains):
+        chains = list(chains)
+        self.seams = list(dict.fromkeys(c.seam for c in chains if len(c.a)))
+        indices = {sid: i for i, sid in enumerate(self.seams)}
+        parent, links, direct = {}, [], {}
+
+        def find(v):
+            parent.setdefault(v, v)
+            while parent[v] != v:
+                parent[v] = parent[parent[v]]
+                v = parent[v]
+            return v
+
+        for chain in chains:
+            for a, b in zip(chain.a.tolist(), chain.b.tolist()):
+                ra, rb = find(a), find(b)
+                parent[rb] = ra
+                links.append((a, b, indices[chain.seam]))
+                pair = tuple(sorted((a, b)))
+                direct[pair] = min(direct.get(pair, indices[chain.seam]), indices[chain.seam])
+        groups, owners = {}, {}
+        for v in parent:
+            groups.setdefault(find(v), []).append(v)
+        for a, _, seam in links:
+            owners.setdefault(find(a), set()).add(seam)
+        pairs, memberships, drawing = [], [], []
+        for root, vertices in groups.items():
+            for pair in combinations(sorted(vertices), 2):
+                index = len(pairs)
+                pairs.append(pair)
+                # Direct pairs keep their own seam's color. An outside-layer
+                # gap blends the colors of the joins that bring it together.
+                drawing.append((direct[pair], direct[pair]) if pair in direct
+                               else (min(owners[root]), max(owners[root])))
+                memberships.extend((seam, index) for seam in sorted(owners[root]))
+        self.pairs = np.array(pairs, dtype=int).reshape(-1, 2)
+        self.drawing = np.array(drawing, dtype=int).reshape(-1, 2)
+        members = np.array(memberships, dtype=int).reshape(-1, 2)
+        self._seam, self._pair = members.T
+        self._counts = np.bincount(self._seam, minlength=len(self.seams))
+        order = np.argsort(self._seam, kind='stable')
+        self._pair = self._pair[order]
+        ordered = self._seam[order]
+        self._starts = np.flatnonzero(np.r_[True, np.diff(ordered) != 0]) if len(ordered) else np.empty(0, int)
+        self._active = ordered[self._starts]
+
+    def measure(self, positions, max_gap=MAX_SEAM_GAP):
+        pos = np.asarray(positions)
+        delta = pos[self.pairs[:, 0]] - pos[self.pairs[:, 1]]
+        distances = np.sqrt(np.einsum('ij,ij->i', delta, delta))
+        maxima = np.zeros(len(self.seams))
+        means = np.zeros(len(self.seams))
+        if len(self._pair):
+            members = distances[self._pair]
+            maxima[self._active] = np.maximum.reduceat(members, self._starts)
+            means[self._active] = np.add.reduceat(members, self._starts) / self._counts[self._active]
+        return Gaps(maxima, means, distances, maxima > max_gap,
+                    float(distances.max(initial=0)))
+
+    def open_seams(self, gaps):
+        return {sid: float(gap) for sid, gap, opened in zip(self.seams, gaps.maxima, gaps.open) if opened}
+
+    def summary(self, gaps):
+        if not gaps.open.any():
+            return CLOSED_MESSAGE if self.seams else "No seams to sew"
+        count = int(gaps.open.sum())
+        return f"Sewing: {count} of {len(self.seams)} seams open, {gaps.widest * 1000:.1f} mm"
+
+
+class StallHistory:
+    """Report lack of closure over cloth steps, independent of redraw speed.
+
+    Allow two seconds after starting or handling, then observe three seconds.
+    Compare both the widest and mean gap: a stuck point must not hide progress
+    elsewhere. Losing less than 2% of the gap in two seconds counts as stopped,
+    because blocked cloth keeps creeping by tiny amounts.
+    """
+
+    WARMUP = 240
+    WINDOW = 360
+    SAMPLE = 15
+    MOTION = .02  # of the gap
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._revision = None
+        self._start = None
+        self._history = []
+        self.stalled = np.empty(0, dtype=bool)
+        self._resume_until = np.empty(0, dtype=int)
+
+    def update(self, step, gaps, revision=0, busy=False):
+        values = np.column_stack((gaps.maxima, gaps.means))
+        if (self._revision != revision or busy or self._start is None
+                or (self._history and step < self._history[-1][0])):
+            self._revision, self._start, self._history = revision, step, []
+            self.stalled = np.zeros(len(values), dtype=bool)
+            self._resume_until = np.zeros(len(values), dtype=int)
+        if busy or step - self._start < self.WARMUP:
+            return self.stalled
+        if self._history and step <= self._history[-1][0]:
+            return self.stalled
+        # Clear immediately when a warned seam leaves its recent range.
+        changed = np.zeros(len(values), dtype=bool)
+        recovering = self.stalled | (step < self._resume_until)
+        if self._history and recovering.any():
+            recent = np.array([v for s, v in self._history if s >= step - self.WINDOW // 3])
+            if len(recent):
+                changed = ((values < recent.min(0) * (1 - self.MOTION))
+                           | (values > recent.max(0) * (1 + self.MOTION))).any(1)
+                self._resume_until[changed & recovering] = step + self.WINDOW
+        self.stalled &= gaps.open & (step >= self._resume_until)
+        if self._history and step - self._history[-1][0] < self.SAMPLE:
+            return self.stalled
+        self._history.append((step, values))
+        while len(self._history) > 6 and self._history[1][0] <= step - self.WINDOW:
+            self._history.pop(0)
+        if step - self._history[0][0] < self.WINDOW:
+            return self.stalled
+        # Sparse polls cannot establish that nothing happened between them.
+        if len(self._history) < 6:
+            self.stalled[:] = False
+            return self.stalled
+        first = np.array([v for s, v in self._history if s <= step - 2 * self.WINDOW // 3])
+        last = np.array([v for s, v in self._history if s >= step - self.WINDOW // 3])
+        closing = (last.mean(0) < first.mean(0) * (1 - self.MOTION)).any(1)
+        self.stalled = gaps.open & ~closing & (step >= self._resume_until)
+        return self.stalled

@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: Apache-2.0
+from types import SimpleNamespace
+import unittest
+
+import numpy as np
+
+from designblender.core import checks, sewing
+from designblender.core.meshing import SeamChain
+from designblender.core.seam_gaps import MAX_SEAM_GAP, SeamGaps, StallHistory
+from designblender.export import sansar
+from samples import two_panels
+
+
+def chain(sid, a, b, fractions=None):
+    return SeamChain(sid, np.array(a), np.array(b), np.array(fractions) if fractions is not None else None)
+
+
+class SeamGapsTest(unittest.TestCase):
+    def test_count_runs_once_and_share_the_exact_limit_with_checks_and_export(self):
+        measure = SeamGaps([chain('seam-1', [0], [1]), chain('seam-1', [2], [3]),
+                            chain('seam-2', [4], [5])])
+        positions = np.zeros((6, 3))
+        positions[1, 0], positions[3, 0], positions[5, 0] = .032, .001, MAX_SEAM_GAP
+        gaps = measure.measure(positions)
+        self.assertEqual(measure.summary(gaps), 'Sewing: 1 of 2 seams open, 32.0 mm')
+        self.assertEqual(measure.open_seams(gaps), {'seam-1': .032})
+        self.assertEqual(checks.MAX_SEAM_GAP, sansar.MAX_SEAM_GAP)
+        self.assertFalse(gaps.open[1], 'A gap exactly at the limit is closed')
+        positions[1, 0] = MAX_SEAM_GAP
+        self.assertEqual(measure.summary(measure.measure(positions)), 'All seams are closed')
+        positions[5, 0] = np.nextafter(MAX_SEAM_GAP, np.inf)
+        self.assertTrue(measure.measure(positions).open[1])
+        self.assertEqual(SeamGaps([]).summary(SeamGaps([]).measure(positions)), 'No seams to sew')
+
+    def test_sewn_runs_exclude_disabled_unplaced_and_open_zipper_parts(self):
+        garment = two_panels()
+        first, second = garment.seams
+        first.zipper = sewing.Zipper(closed=.3)
+        second.enabled = False
+        mesh = SimpleNamespace(chains=[chain(first.id, [0, 1, 2, 3], [4, 5, 6, 7], [0, .3, .6, 1]),
+                                       chain(second.id, [8, 9], [10, 11])])
+        # A seam with no meshed/placed pieces has no chain.
+        garment.seams.append(type(first)('seam-999', first.a, first.b))
+        measure = SeamGaps(sewing.sewn_runs(garment, mesh))
+        positions = np.zeros((12, 3))
+        positions[6:, 0] = 1
+        self.assertEqual(measure.seams, [first.id])
+        self.assertEqual(measure.summary(measure.measure(positions)), 'All seams are closed')
+        first.zipper.closed = 0
+        self.assertEqual(SeamGaps(sewing.sewn_runs(garment, mesh)).seams, [])
+
+    def test_partial_and_gathered_runs_measure_pairs_instead_of_whole_edges(self):
+        # Unequal sampling can pair several vertices to one on the short side.
+        chains = [chain('seam-1', [1, 2, 3], [5, 5, 6]), chain('seam-1', [3, 4], [6, 7])]
+        measure = SeamGaps(chains)
+        positions = np.zeros((9, 3))
+        positions[[0, 8], 0] = 10  # the unsewn ends do not count
+        self.assertFalse(measure.measure(positions).open.any())
+        positions[2, 1] = .004
+        gaps = measure.measure(positions)
+        finding = checks.check_open_seams(positions, chains)
+        self.assertEqual(finding.count, 1)
+        self.assertEqual(finding.detail['seams'], measure.open_seams(gaps))
+        self.assertAlmostEqual(gaps.widest, .004)
+        self.assertTrue(any(set(pair) == {1, 2} for pair in measure.pairs), 'Gathered points meet as one group')
+
+    def test_three_layers_check_the_outside_pair_and_attribute_both_seams(self):
+        chains = [chain('seam-1', [0], [1]), chain('seam-2', [1], [2])]
+        positions = np.array([[0, 0, 0], [.0015, 0, 0], [.003, 0, 0]])
+        measure = SeamGaps(chains)
+        gaps = measure.measure(positions)
+        self.assertEqual(measure.open_seams(gaps), {'seam-1': .003, 'seam-2': .003})
+        self.assertEqual(measure.pairs[gaps.distances > MAX_SEAM_GAP].tolist(), [[0, 2]])
+        self.assertEqual(measure.drawing.tolist(), [[0, 0], [0, 1], [1, 1]])
+        finding = checks.check_open_seams(positions, chains)
+        self.assertEqual(finding.detail['seams'], measure.open_seams(gaps))
+        self.assertEqual(finding.vertices.tolist(), [0, 2])
+        self.assertEqual(checks.check_open_seams(positions, chains, max_gap=.003).count, 0)
+
+
+class StallTest(unittest.TestCase):
+    def setUp(self):
+        self.measure = SeamGaps([chain('seam-1', [0, 1], [2, 3])])
+        self.history = StallHistory()
+
+    def update(self, step, gap, other=None, **kwargs):
+        positions = np.zeros((4, 3))
+        positions[2, 0], positions[3, 0] = gap, gap if other is None else other
+        return bool(self.history.update(step, self.measure.measure(positions), **kwargs)[0])
+
+    def test_stopped_then_moving_again_and_closed(self):
+        for step in range(0, 601, 15):
+            warned = self.update(step, .032)
+            self.assertEqual(warned, step >= 600)
+        self.assertTrue(self.update(601, .0319), 'Creeping is not closing')
+        self.assertFalse(self.update(615, .031))
+        self.assertFalse(self.update(630, .001))
+
+    def test_slow_closing_and_a_stuck_widest_point_do_not_warn(self):
+        for step in range(0, 1501, 15):
+            self.assertFalse(self.update(step, .05 - step * 1e-5), step)
+        self.history.reset()
+        for step in range(0, 1501, 15):
+            self.assertFalse(self.update(step, .05, .04 - step * 1e-5), step)
+
+    def test_moving_apart_clears_without_flickering_then_can_warn_again(self):
+        for step in range(0, 601, 15):
+            self.update(step, .032)
+        self.assertTrue(self.history.stalled[0])
+        for step in range(615, 916, 15):
+            self.assertFalse(self.update(step, .032 + (step - 600) * 1e-4), step)
+        for step in range(930, 1501, 15):
+            self.update(step, .0635)
+        self.assertTrue(self.history.stalled[0])
+
+    def test_creeping_warns(self):
+        for step in range(0, 601, 15):
+            warned = self.update(step, .04 - step * 1e-7)
+        self.assertTrue(warned)
+
+    def test_oscillating_without_net_closure_warns(self):
+        for step in range(0, 601, 15):
+            warned = self.update(step, .032 + .0001 * np.sin(2 * np.pi * step / 120))
+        self.assertTrue(warned)
+
+    def test_drag_fit_gravity_and_pin_epochs_restart_the_observation(self):
+        for revision in range(5):
+            start = revision * 1000
+            for step in range(start, start + 601, 15):
+                warned = self.update(step, .032, revision=revision)
+                self.assertEqual(warned, step == start + 600)
+            self.assertFalse(self.update(start + 615, .032, revision=revision, busy=True))
+
+    def test_irregular_polls_use_steps_and_duplicate_polls_do_not_age_history(self):
+        for step in range(0, 1000, 31):
+            self.update(step, .032)
+        self.assertTrue(self.update(1000, .032))
+        for _ in range(50):
+            self.assertFalse(self.update(1001, .032, revision=1))
+        self.history.reset()
+        for step in (0, 300, 700, 1100):
+            self.assertFalse(self.update(step, .032), 'Too few observations')

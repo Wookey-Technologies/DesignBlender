@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Sewing feedback from the positions already shown by Simulate."""
+
+import blf
+import bpy
+import gpu
+import numpy as np
+from gpu_extras.batch import batch_for_shader
+
+from ..core import sewing
+from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps, StallHistory
+from . import pattern_editor, shape_object, state, store
+
+_display = None
+
+
+class Display:
+    def __init__(self, root, obj, garment, mesh, positions):
+        self.root, self.object = root.name, obj.name
+        self.root_uid, self.object_uid = root.session_uid, obj.session_uid
+        self.mesh_uid = obj.data.session_uid
+        self.document = root[store.PROPERTY]
+        self.measure = SeamGaps(sewing.sewn_runs(garment, mesh))
+        owners = garment.edge_owners()
+        seams = {s.id: s for s in garment.seams}
+        self.names = []
+        colors = []
+        for sid in self.measure.seams:
+            seam = seams[sid]
+            names = list(dict.fromkeys(owners[s.edge][0].name for s in seam.a + seam.b))
+            self.names.append(' and '.join(names))
+            colors.append(pattern_editor.seam_color(seam))
+        self.colors = np.array(colors, np.float32).reshape(-1, 4)
+        self.pair_colors = self.colors[self.measure.drawing]
+        self._opened = None
+        self.history = StallHistory()
+        self._name_layout = None
+        self.stopped = False
+        self._batches = None
+        self.update(obj, positions, 0, 0, False)
+
+    def update(self, obj, positions, step, revision, busy):
+        self.gaps = self.measure.measure(positions)
+        self.history.update(step, self.gaps, revision, busy)
+        opened = self.gaps.distances > MAX_SEAM_GAP
+        if not np.array_equal(opened, self._opened):
+            self._opened = opened
+            self._pairs = self.measure.pairs[opened]
+            self.line_colors = self.pair_colors[opened].reshape(-1, 4)
+        self.lines = np.asarray(positions[self._pairs].reshape(-1, 3), np.float32)
+        self._batches = None
+        self.matrix = shape_object.world_matrix(obj)
+
+    def freeze(self, root, obj):
+        self.stopped = True
+        self.document = root[store.PROPERTY]
+        self.mesh_uid = obj.data.session_uid
+        self.matrix = shape_object.world_matrix(obj)
+        self.local = np.empty(len(obj.data.vertices) * 3, np.float32)
+        obj.data.vertices.foreach_get('co', self.local)
+        self.loops = np.empty(len(obj.data.loops), np.int32)
+        obj.data.loops.foreach_get('vertex_index', self.loops)
+
+    def valid(self):
+        root, obj = bpy.data.objects.get(self.root), bpy.data.objects.get(self.object)
+        return (root is not None and root.session_uid == self.root_uid
+                and root.get(store.PROPERTY) == self.document
+                and obj is not None and obj.session_uid == self.object_uid
+                and obj.type == 'MESH' and obj.data.session_uid == self.mesh_uid
+                and obj.mode == 'OBJECT' and shape_object.world_matrix(obj) == self.matrix)
+
+    def unchanged_geometry(self, obj):
+        if len(obj.data.vertices) * 3 != len(self.local) or len(obj.data.loops) != len(self.loops):
+            return False
+        local, loops = np.empty_like(self.local), np.empty_like(self.loops)
+        obj.data.vertices.foreach_get('co', local)
+        obj.data.loops.foreach_get('vertex_index', loops)
+        return np.array_equal(local, self.local) and np.array_equal(loops, self.loops)
+
+    def stall_text(self):
+        stalled = np.flatnonzero(self.history.stalled)
+        if not len(stalled):
+            return []
+        index = max(stalled, key=lambda i: self.gaps.maxima[i])
+        lines = [f'{self.names[index]} seam',
+                 f'Stopped closing at {self.gaps.maxima[index] * 1000:.1f} mm.',
+                 'Something may be in the way. Move the pieces, pull the cloth by hand, '
+                 'or leave more space between body parts there.']
+        if len(stalled) > 1:
+            count = len(stalled) - 1
+            lines.append(f'{count} other seam{"s" if count != 1 else ""} stopped closing.')
+        return lines
+
+    def name_rows(self, context):
+        width = context.region.width, context.preferences.system.ui_scale
+        if self._name_layout is None or self._name_layout[0] != width:
+            rows = max((len(wrapped(context, name + ' seam')) for name in self.names), default=1)
+            self._name_layout = width, rows
+        return self._name_layout[1]
+
+
+def begin(root, obj, garment, mesh, positions):
+    global _display
+    _display = Display(root, obj, garment, mesh, positions)
+
+
+def clear(*_):
+    global _display
+    _display = None
+
+
+def current(context):
+    global _display
+    if _display is None:
+        return None
+    root = state.root(context)
+    if root is None or root.name != _display.root:
+        return None
+    if not _display.valid():
+        if _display.stopped:
+            clear()
+        return None
+    return _display
+
+
+def changed(scene, depsgraph):
+    """Only reread stopped geometry when Blender says it changed."""
+    if _display is None or not _display.stopped:
+        return
+    if not _display.valid():
+        clear()
+        return
+    obj = bpy.data.objects.get(_display.object)
+    for update in depsgraph.updates:
+        if (update.is_updated_geometry and update.id.original in (obj, obj.data)
+                and not _display.unchanged_geometry(obj)):
+            clear()
+            return
+
+
+def wrapped(context, text):
+    """Labels do not wrap themselves; leave room for sidebar padding."""
+    scale = context.preferences.system.ui_scale or 1
+    region = context.region
+    # Popovers draw with the window's context, but are narrower than a sidebar.
+    available = region.width / scale if getattr(region, 'type', 'UI') == 'UI' else 220
+    width = max(20, min(available, 300) - 40)
+    blf.size(0, 11)
+    result, line = [], ''
+    for word in text.split():
+        while word:
+            candidate = (line + ' ' + word).strip()
+            if blf.dimensions(0, candidate)[0] <= width:
+                line = candidate
+                break
+            if line:
+                result.append(line)
+                line = ''
+                continue
+            # A single long piece name may need splitting within a word.
+            low, high = 1, len(word)
+            while low < high:
+                middle = (low + high + 1) // 2
+                if blf.dimensions(0, word[:middle])[0] <= width:
+                    low = middle
+                else:
+                    high = middle - 1
+            result.append(word[:low])
+            word = word[low:]
+    return result + ([line] if line else []) or ['']
+
+
+def labels(layout, context, text, rows=0):
+    lines = wrapped(context, text)
+    for line in lines:
+        layout.label(text=line)
+    for _ in range(max(0, rows - len(lines))):
+        layout.label(text=' ')
+
+
+def panel(layout, context):
+    display = current(context)
+    if display is None:
+        return
+    box = layout.column(align=True)
+    gaps = display.gaps
+    if gaps.open.any():
+        box.label(text=f'Sewing: {int(gaps.open.sum())} of {len(display.measure.seams)} seams open')
+        box.label(text=f'Widest gap: {gaps.widest * 1000:.1f} mm')
+    else:
+        box.label(text=display.measure.summary(gaps))
+        box.label(text=' ')
+    for index, text in enumerate(display.stall_text()):
+        labels(box, context, text, rows=display.name_rows(context) if index == 0 else 0)
+
+
+def draw():
+    context = bpy.context
+    if context.region_data is None or not context.space_data.overlay.show_overlays:
+        return
+    display = current(context)
+    if display is None or not len(display.lines):
+        return
+    obj = bpy.data.objects.get(display.object)
+    if not obj.visible_get() or not obj.visible_in_viewport_get(context.space_data):
+        return
+    if display._batches is None:
+        outline = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+        color = gpu.shader.from_builtin('POLYLINE_SMOOTH_COLOR')
+        batch = batch_for_shader(color, 'LINES', {'pos': display.lines, 'color': display.line_colors})
+        display._batches = outline, color, batch
+    outline, color, batch = display._batches
+    depth, blend = gpu.state.depth_test_get(), gpu.state.blend_get()
+    gpu.state.depth_test_set('NONE')
+    gpu.state.blend_set('ALPHA')
+    try:
+        viewport = gpu.state.viewport_get()[2:]
+        outline.bind()
+        outline.uniform_float('viewportSize', viewport)
+        outline.uniform_float('lineWidth', 3)
+        outline.uniform_float('color', (.025, .025, .025, .8))
+        batch.draw(outline)
+        color.bind()
+        color.uniform_float('viewportSize', viewport)
+        color.uniform_float('lineWidth', 1.3)
+        batch.draw(color)
+    finally:
+        gpu.state.blend_set(blend)
+        gpu.state.depth_test_set(depth)
