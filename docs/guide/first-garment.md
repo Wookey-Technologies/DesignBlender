@@ -170,8 +170,7 @@ in the flat pattern. The next simulation starts from that new size. Save again.
 Topstitching is a row of visible thread on the face of the fabric. It is a
 surface detail, separate from the seams that hold the top together.
 
-1. Return to Pattern Editor. Press **Home** to frame the resized pattern. Zoom
-   out once if the toolbar overlaps its left edge.
+1. Return to Pattern Editor. Press **Home** to frame the resized pattern.
 2. Choose **Edit Shape**. Select the hem edge, both curved armhole edges and
    the neck edge on Front and Back. Use **Shift-click** to add each edge.
    Click edge middles, away from their points and handles.

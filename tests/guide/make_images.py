@@ -302,8 +302,6 @@ def top(ui):
     # Add a row along the open borders: hem, armholes and neckline.
     yield from ui.pattern()
     ui.op('frame_pattern', everything=True)
-    with ui.context():
-        bpy.ops.view2d.zoom_out()
     yield
     ui.tool('edit_shape')
     yield

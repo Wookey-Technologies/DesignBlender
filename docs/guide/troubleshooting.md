@@ -14,8 +14,7 @@ or the shape before a simulation run.
 | A panel is missing | Select the item it edits: a whole piece for Piece, an internal line for Line, a seam for Seam. Press N and open Pattern. Scroll the sidebar if necessary. |
 | **Create or choose a garment first** | Choose the garment in Garment, or draw a new piece in the Pattern Editor. |
 | Clicking a toolbar icon changes nothing | The icon selects a tool. Move onto its canvas and use it there. Watch the status bar for the next step. |
-| Draw Piece will not start while Ctrl is held | Start with an ordinary click. Use Ctrl to disable snapping after the first corner. |
-| Placement moves an unexpected piece | Pattern Editor selection takes priority over the Piece list. Clear it with Alt A under Select Piece, or explicitly select the piece you want. |
+| Placement moves an unexpected piece | Check the **Placing** heading at the top of Placement. Pattern Editor selection overrides the Piece list; clear it with Alt A under Select Piece, or select the pieces you want. |
 | Undo restored the shape but not my selection | Selection is separate. Select the required items again. |
 | A typed movement goes the wrong way | The pointer sets its direction. Move toward the intended side before typing a positive distance. X or Y constrains the pattern-table axis. |
 

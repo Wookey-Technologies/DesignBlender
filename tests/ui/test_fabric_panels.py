@@ -367,3 +367,78 @@ def test_fabric_committed_drag_does_not_cancel_a_later_edit(ui):
     bpy.context.scene.designblender_fabric.piece_particle_distance = 10.0
     assert ui.garment().piece(pid).particle_distance is not None
     assert math.isclose(ui.garment().piece(pid).particle_distance, 0.01, abs_tol=1e-8)
+
+
+def test_exact_drafting_point_and_edge_sidebar_undo_redo_and_esc(ui):
+    garment = ui.create(LEFT, RIGHT)
+    piece = garment.pieces[0]
+    pid = piece.outline[0].start
+    eid = piece.outline[0].id
+    sidebar = yield from _open_sidebar(ui)
+    top = sidebar.y + sidebar.height
+    with ui.context():
+        bpy.ops.designblender.frame_pattern(everything=True)
+    yield
+
+    # Select one point with Edit Shape; Point panel shows X and Y.
+    ui.tool("edit_shape")
+    yield
+    yield from ui.click((-0.25, -0.15))
+    assert state.selection == {pid}
+    with ui.context():
+        assert fabric_panels.DESIGNBLENDER_PT_point.poll(bpy.context)
+        assert not fabric_panels.DESIGNBLENDER_PT_edge.poll(bpy.context)
+    yield
+    yield
+    ui.screenshot("exact_drafting_point")
+
+    read_x = lambda: ui.garment().pieces[0].points[pid][0]
+    before = _doc_text()
+    pos_x = yield from _find_slider(ui, sidebar, read_x, top - 250, top - 330)
+    assert pos_x is not None, "Could not locate Point X slider"
+    assert _doc_text() == before
+    yield from _drag_slider(ui, *pos_x, dx=40)
+    after = _doc_text()
+    assert after != before
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert _doc_text() == before, "Dragging Point X took more than one undo step"
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert _doc_text() == after
+    yield from _drag_slider(ui, *pos_x, dx=40, cancel=True)
+    assert _doc_text() == after, "Esc on Point X failed to restore exact JSON"
+
+    # Select one edge with Edit Shape; Edge panel shows Length.
+    yield from ui.click((-0.15, -0.15))
+    assert state.selection == {eid}
+    with ui.context():
+        assert fabric_panels.DESIGNBLENDER_PT_edge.poll(bpy.context)
+        assert not fabric_panels.DESIGNBLENDER_PT_point.poll(bpy.context)
+    yield
+    yield
+    ui.screenshot("exact_drafting_edge")
+
+    from designblender.core import curves, editing
+    read_len = lambda: curves.length(editing.edge_curve(ui.garment().pieces[0], ui.garment().pieces[0].outline[0]))
+    before = _doc_text()
+    pos_len = yield from _find_slider(ui, sidebar, read_len, top - 310, top - 390)
+    assert pos_len is not None, "Could not locate Edge Length slider"
+    assert _doc_text() == before
+    yield from _drag_slider(ui, *pos_len, dx=40)
+    after = _doc_text()
+    assert after != before
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert _doc_text() == before, "Dragging Edge Length took more than one undo step"
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert _doc_text() == after
+    yield from _drag_slider(ui, *pos_len, dx=40, cancel=True)
+    assert _doc_text() == after, "Esc on Edge Length failed to restore exact JSON"
+    ui.area.spaces.active.show_region_ui = False
+    yield

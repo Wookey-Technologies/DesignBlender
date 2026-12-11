@@ -372,3 +372,51 @@ def test_placement_drag_refreshes_changed_pattern(ui):
     np.testing.assert_allclose(actual.positions[own], expected[own], atol=1e-6)
     np.testing.assert_array_equal(actual.positions[actual.vertex_piece == actual.pieces.index(back)],
                                   original.positions[original.vertex_piece == original.pieces.index(back)])
+
+
+def test_placement_sansar_and_checks_panels_at_default_width(ui):
+    from mathutils import Euler
+    from designblender.core import stitches
+
+    garment = document.new_garment("Garment")
+    front = editing.add_rectangle(garment, "Front", (-0.25, -0.3), (0.25, 0.3))
+    back = editing.add_rectangle(garment, "Back", (0.4, -0.3), (0.9, 0.3))
+    front.placement = document.Placement(
+        location=(0.0, -0.18, 1.23),
+        rotation=tuple(Euler((math.radians(90), math.radians(12.5), math.radians(45.25))).to_quaternion()),
+    )
+    back.placement = document.Placement(location=(0.0, 0.18, 1.23))
+    stitches.add_stitch(garment, [front.outline[0].id])
+    root = store.create(bpy.context, garment)
+    bpy.context.scene.designblender.garment = root
+    shape_object.sync(root, garment)
+
+    yield from _setup_3d_view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    with ui.context():
+        bpy.ops.designblender.check_garment()
+
+    # None selected: shows Placing (none selected) + Piece list + 1.23 m position.
+    state.selection.clear()
+    yield
+    yield
+    ui.screenshot("placement_panel_none_selected")
+
+    # Both selected: shows "Placing: Front, Back".
+    state.selection.update([front.id, back.id])
+    yield
+    yield
+    ui.screenshot("placement_panel_multi_selected")
+
+    # Scroll down to Checks and Sansar Export at default sidebar width.
+    ui.at = (sidebar.x + sidebar.width // 2, sidebar.y + sidebar.height // 2)
+    for _ in range(25):
+        ui.send("WHEELDOWNMOUSE", "PRESS")
+        yield
+    yield
+    ui.screenshot("sansar_and_checks_panels")
+    for _ in range(25):
+        ui.send("WHEELUPMOUSE", "PRESS")
+        yield
+    ui.area.spaces.active.show_region_ui = False
+    yield

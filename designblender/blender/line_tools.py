@@ -410,8 +410,11 @@ class LineSettings(PropertyGroup):
         name="Fold Angle",
         description="Crease angle along the selected internal lines",
         subtype="ANGLE",
+        unit="ROTATION",
         min=0.0,
         max=math.pi,
+        step=100,
+        precision=5,
         get=_get_fold_angle,
         set=_set_fold_angle,
     )

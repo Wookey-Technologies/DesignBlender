@@ -584,6 +584,76 @@ def transform_points(garment, point_ids, offset=(0.0, 0.0), matrix=((1.0, 0.0), 
             done.add(link[1].id)
 
 
+def set_point_position(garment, point_id, position):
+    """Move one point to a local position (meters from the piece's local origin)."""
+    pos = np.asarray(position, dtype=float)
+    if pos.shape != (2,) or not np.isfinite(pos).all():
+        raise EditError("Point position must be two finite numbers")
+    piece = _find_point(garment, point_id)
+    link = linked_partner(garment, piece)
+    touched = [piece.id, link[1].id] if link else [piece.id]
+    table_offset = to_table(piece, pos) - to_table(piece, piece.points[point_id])
+
+    def apply(doc):
+        transform_points(doc, [point_id], offset=table_offset)
+        check_edges(doc, touched)
+
+    apply(copy_pieces(garment, [piece.id]))
+    apply(garment)
+
+
+def set_edge_length(garment, edge_id, length):
+    """Set one edge's length in meters, keeping its start point and direction.
+
+    Moves the end point and, for a curved edge, scales its handles along. On a
+    symmetric piece, a self-symmetric edge scales around the symmetry axis and
+    an edge ending on the axis moves its free start point instead.
+    """
+    if not isinstance(length, (int, float, np.floating, np.integer)) or isinstance(length, bool):
+        raise EditError("Edge length must be a number")
+    length = float(length)
+    if not math.isfinite(length) or length < MIN_LENGTH:
+        raise EditError("Two corners would be at the same place")
+    piece, path, i = _find_edge(garment, edge_id)
+    edge = path[i]
+    current = curves.length(edge_curve(piece, edge))
+    if current < MIN_LENGTH:
+        raise EditError("Two corners would be at the same place")
+    ratio = length / current
+    start = np.array(piece.points[edge.start], dtype=float)
+    end = np.array(piece.points[edge.end], dtype=float)
+    if (piece.symmetry is not None and piece.symmetry[edge_id] == edge_id
+            and piece.symmetry[edge.start] == edge.end):
+        move_id = edge.end
+        target = np.array([end[0] * ratio, end[1]], dtype=float)
+    elif (piece.symmetry is not None and piece.symmetry[edge.end] == edge.end
+            and piece.symmetry[edge.start] != edge.start):
+        move_id = edge.start
+        target = end + (start - end) * ratio
+    else:
+        move_id = edge.end
+        target = start + (end - start) * ratio
+    link = linked_partner(garment, piece)
+    touched = [piece.id, link[1].id] if link else [piece.id]
+
+    def apply(doc):
+        p = doc.piece(piece.id)
+        e = next(x for x in piece_edges(p) if x.id == edge_id)
+        table_offset = to_table(p, target) - to_table(p, p.points[move_id])
+        if e.start_handle is None:
+            transform_points(doc, [move_id], offset=table_offset)
+        else:
+            local_offset = table_offset @ _rotation(p.layout.rotation)
+            _transform_locally(doc, p, [move_id], np.eye(2), np.zeros(2), local_offset)
+            e.start_handle = _vec(np.multiply(e.start_handle, ratio))
+            e.end_handle = _vec(np.multiply(e.end_handle, ratio))
+            _mirror_geometry(doc, p, [move_id], [edge_id])
+        check_edges(doc, touched)
+
+    apply(copy_pieces(garment, [piece.id]))
+    apply(garment)
+
+
 def set_curved(garment, edge_id, curved):
     """Switch an edge between straight and curved. A new curve starts straight."""
     piece, path, i = _find_edge(garment, edge_id)
