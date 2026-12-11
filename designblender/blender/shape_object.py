@@ -10,7 +10,7 @@ import hashlib
 import bpy
 import numpy as np
 
-from ..core import drape, editing, meshing, placement
+from ..core import document, drape, editing, meshing, placement
 from . import drape_record
 from .delaunay import cdt
 
@@ -329,3 +329,70 @@ def starting_shape(root, garment, reset=()):
         own = mesh.vertex_piece == mesh.pieces.index(piece)
         positions[own] = placed_positions(root, garment, garment.piece(piece), mesh.rest[own])
     return mesh, positions, left_out
+
+
+def _as_saved(garment):
+    """The garment as the next load reads it, whose point order decides the mesh's vertex order."""
+    return document.loads(document.dumps(garment))
+
+
+def cut_shape(root, garment, sources):
+    """Carry the old drape onto both halves, using their unchanged local frame."""
+    obj = find(root)
+    if obj is None:
+        return None
+    if obj.mode != "OBJECT":
+        raise placement.PlacementError("Leave Edit Mode before cutting the cloth")
+    check_transform(obj)
+    shape = read(obj)
+    known = set(shape.pieces)
+    ready = known | {p.id for p in garment.pieces if p.placement is not None}
+    ready |= {target for target, source in sources if source in known}
+    mesh = meshing.build(_as_saved(garment), cdt, ready)
+    positions = np.full((len(mesh.rest), 3), np.nan)
+    source_ids = dict(sources)
+    for i, piece_id in enumerate(mesh.pieces):
+        own = mesh.vertex_piece == i
+        source = source_ids.get(piece_id, piece_id)
+        if source in known:
+            index = shape.pieces.index(source)
+            triangles = shape.triangles[shape.vertex_piece[shape.triangles[:, 0]] == index]
+            positions[own] = drape._carry(shape, triangles, mesh.rest[own])
+        else:
+            positions[own] = placed_positions(root, garment, garment.piece(piece_id), mesh.rest[own])
+    return mesh, positions
+
+
+def join_shape(root, garment, moves):
+    """Prepare a join without changing Blender data.
+
+    Keeps the old cloth's vertices where both edges have the same ones, and
+    otherwise carries the drape over to a new mesh.
+    """
+    obj = find(root)
+    if obj is None:
+        # Check meshing before the document is saved, including unplaced cloth.
+        meshing.build(garment, cdt)
+        return None
+    if obj.mode != "OBJECT":
+        raise placement.PlacementError("Leave Edit Mode before joining the cloth")
+    check_transform(root)
+    check_transform(obj)
+    result, welded = drape.join(read(obj), moves)
+    ready = set(result.pieces) | {p.id for p in garment.pieces if p.placement is not None}
+    mesh = meshing.build(_as_saved(garment), cdt, ready)
+    if not welded:
+        positions, missing = drape.transfer(result, mesh)
+        for piece in missing:
+            own = mesh.vertex_piece == mesh.pieces.index(piece)
+            positions[own] = placed_positions(root, garment, garment.piece(piece), mesh.rest[own])
+        return mesh, positions
+    # Off pieces leave the 3D view, just as they do on a normal rebuild.
+    off = {p.id for p in garment.pieces if p.state == "off"}
+    if off.intersection(result.pieces):
+        own = np.array([result.pieces[int(i)] not in off for i in result.vertex_piece])
+        mapping = np.cumsum(own) - 1
+        faces = result.triangles[own[result.triangles].all(axis=1)]
+        result = drape.Shape(result.pieces, result.vertex_piece[own], result.rest[own],
+                             mapping[faces], result.positions[own])
+    return result, result.positions
