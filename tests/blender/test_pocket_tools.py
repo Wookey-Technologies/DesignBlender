@@ -7,7 +7,7 @@ from mathutils import Matrix
 
 import designblender
 from designblender.blender import button_mesh, finish_armature, finished_mesh, shape_object, state, stitch_mesh, store, surface_parts
-from designblender.core import buttons, checks, document as d, stitches
+from designblender.core import buttons, checks, document as d, stitches, surface_seams
 from pockets import coupon
 
 
@@ -34,6 +34,29 @@ class PocketToolsTest(unittest.TestCase):
         self.assertEqual(checks.check_open_seams(positions, mesh.chains).count, 0,
                          (saved.pieces[1].placement, [np.linalg.norm(positions[c.a]-positions[c.b], axis=1).tolist() for c in mesh.chains]))
         self.assertEqual(checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count, 0)
+
+    def test_scaled_garment_keeps_physical_sewing_gap(self):
+        for scale in ((3, 3, 3), (2, .7, 3)):
+            with self.subTest(scale=scale):
+                g, _, _ = coupon()
+                g.pieces[0].placement = d.Placement(location=(0, 0, 1), rotation=(float(np.cos(.2)), float(np.sin(.2)), 0, 0))
+                g.pieces[1].placement = None
+                root = store.create(bpy.context, g)
+                bpy.context.scene.designblender.garment = root
+                root.matrix_world = Matrix.Translation((.3, .4, .2)) @ Matrix.Rotation(.3, 4, 'Z')
+                root.scale = scale
+                bpy.context.view_layer.update()
+                state.selection.clear()
+                state.selection.add(g.pieces[1].id)
+                self.assertEqual(bpy.ops.designblender.place_on_sewn_lines(), {'FINISHED'})
+                mesh, positions, missing = shape_object.starting_shape(root, store.load(root))
+                self.assertFalse(missing)
+                for chain in mesh.chains:
+                    np.testing.assert_allclose(np.linalg.norm(positions[chain.a]-positions[chain.b], axis=1),
+                                               chain.gap, atol=1e-6)
+                for chain, attached, base, normal in surface_seams.supports(store.load(root), mesh, positions, mesh.chains):
+                    np.testing.assert_allclose(positions[attached]-positions[base], normal*chain.gap, atol=1e-6)
+                self.assertEqual(checks.check_open_seams(positions, mesh.chains).count, 0)
 
     def test_finished_thickness_stitches_buttons_and_armature_keep_pocket_surface(self):
         from blender.test_finish_armature import rigged_tubes

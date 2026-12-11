@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Draw and edit garment lines on the visible body, then make sewn pieces."""
 
+from copy import deepcopy
+
 import bpy
 import numpy as np
 from bpy.props import BoolProperty, FloatProperty
@@ -72,21 +74,28 @@ class DESIGNBLENDER_OT_body_line(_LinesTool, Operator):
     bl_options = {'UNDO'}
 
     def point(self, context, event):
+        before = deepcopy(self.drawing)
         at, name = view.target(context, self.obj, self.drawing, event)
         if at is None:
             return
         if self.line.points:
             last = body_lines.spots(self.drawing, self.surface, self.plane)[self.line.points[-1]]
             if np.linalg.norm(at[1] - last[1]) < self.surface.size * 1e-7:
+                self.drawing = before
+                self.line = self.drawing.lines[self.line_id]
                 return
         if name is None:
-            middle = self.mirror and abs(self.plane.height(at[1])) < self.surface.size * .005
+            middle = self.mirror and not event.ctrl and abs(self.plane.height(at[1])) < self.surface.size * .005
             name = body_lines.add_point(self.drawing, self.surface, at, self.plane, middle, event.shift)
         if self.line.points and name == self.line.points[0] and len(self.line.points) >= 3:
             self.line.closed = True
             return self.end(context, True)
         if name not in self.line.points:
+            self.steps.append(before)
             self.line.points.append(name)
+        else:
+            self.drawing = before
+            self.line = self.drawing.lines[self.line_id]
         self.show(context)
 
     def invoke(self, context, event):
@@ -94,6 +103,7 @@ class DESIGNBLENDER_OT_body_line(_LinesTool, Operator):
         self.line = body_lines.Line([], mirror=self.mirror)
         self.line_id = self.drawing.new_id()
         self.drawing.lines[self.line_id] = self.line
+        self.steps = []
         self.point(context, event)
         if not self.line.points:
             return self.end(context, False)
@@ -111,7 +121,8 @@ class DESIGNBLENDER_OT_body_line(_LinesTool, Operator):
                     return self.end(context, True)
                 return self.end(context, False)
             if (event.type == 'BACK_SPACE' or event.type == 'Z' and (event.ctrl or event.oskey)) and event.value == 'PRESS':
-                self.line.points.pop()
+                self.drawing = self.steps.pop()
+                self.line = self.drawing.lines[self.line_id]
                 if not self.line.points:
                     return self.end(context, False)
                 self.show(context)

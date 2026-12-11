@@ -154,8 +154,9 @@ Draw on Body**. Click **Draw on Body**. Click points for a smooth line on its
 visible, posed surface. Orbit with the middle mouse button to continue around
 an arm, leg, wing or tail. **Enter** finishes an open line; clicking the first
 point closes a loop. **Shift-click** makes a corner, **Backspace** or **Undo** takes back a
-point and **Esc** cancels the unfinished line. Points snap to existing points
-and curves; hold **Ctrl** to draw without snapping.
+point, including any change it made to a curve you snapped onto. **Esc** cancels
+the unfinished line. Points snap to existing points and curves; hold **Ctrl**
+to draw without snapping, including near the mirror plane.
 
 Use **Edit Body Lines** to drag points along the skin, click a curve to add a
 point, **Alt-click** a point to remove it, or **Shift-click** to change between

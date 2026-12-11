@@ -60,9 +60,10 @@ def separate(garment, mesh, positions, chains):
     return result
 
 
-def placements(garment, mesh, positions, selected):
-    """Rigid pattern frames bringing selected pieces to their sewn internal lines."""
+def placements(garment, mesh, positions, selected, world_to_local=None):
+    """Fit selected pieces to sewn lines; convert meter gaps to the positions' frame."""
     groups = {}
+    inverse = np.eye(3) if world_to_local is None else np.asarray(world_to_local, float)
     for chain, attached, base, normal in supports(garment, mesh, positions, mesh.chains):
         pid = mesh.pieces[mesh.vertex_piece[attached[0]]]
         if pid in selected and mesh.vertex_piece[attached[0]] != mesh.vertex_piece[base[0]]:
@@ -70,7 +71,10 @@ def placements(garment, mesh, positions, selected):
             p = positions[incident]
             front = np.cross(p[1]-p[0], p[2]-p[0])
             front /= max(np.linalg.norm(front), 1e-30)
-            groups.setdefault(pid, []).append((mesh.rest[attached], positions[base]+normal*chain.gap, front))
+            outside = normal @ inverse
+            outside /= np.maximum(np.linalg.norm(outside, axis=1)[:, None], 1e-30)
+            offset = outside @ inverse.T * chain.gap
+            groups.setdefault(pid, []).append((mesh.rest[attached], positions[base]+offset, front))
     result = {}
     for pid, rows in groups.items():
         flat = np.column_stack((np.concatenate([r[0] for r in rows]), np.zeros(sum(len(r[0]) for r in rows))))

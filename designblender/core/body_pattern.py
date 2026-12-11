@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import body_lines, body_mesh, body_seams, curves, document, editing, surface_pattern
+from . import body_lines, body_mesh, body_seams, curves, document, editing, surface_pattern, surface_relax
 from .body_surface import SurfaceError, cut, label_faces
 
 WHOLE = "The chosen region has no edge. Draw a line around the body part first, so that the cloth has an opening"
@@ -85,6 +85,17 @@ def make(surface, drawing, plane, cdt, room, max_stretch):
         message = message.replace('mark more seams', 'draw more dividing lines').replace('select a smaller', 'choose a smaller')
         raise SurfaceError(message) from error
     body_seams.synchronize(pattern, mesh.edges)
+    if surface_pattern._seam_error(pattern.charts) > .005:
+        surface_relax.relax(pattern.positions, pattern.charts, max_stretch)
+        if not all(surface_pattern._good_panel(chart, max_stretch) for chart in pattern.charts):
+            raise SurfaceError('The sewn regions need more room to flatten. Draw more dividing lines or lower Ease')
+        pattern.worst_stretch = max(chart.flat.stretch.max() for chart in pattern.charts)
+        areas, errors = [], []
+        for chart in pattern.charts:
+            p = pattern.positions[chart.source[chart.triangles]]
+            areas.extend(np.linalg.norm(np.cross(p[:, 1]-p[:, 0], p[:, 2]-p[:, 0]), axis=1))
+            errors.extend(chart.flat.stretch)
+        pattern.mean_stretch = float(np.average(errors, weights=areas))
     return pattern
 
 

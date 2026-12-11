@@ -850,7 +850,7 @@ class DESIGNBLENDER_OT_place_on_sewn_lines(Operator):
             mesh, positions, _ = shape_object.starting_shape(root, garment)
             inverse = np.linalg.inv(np.array(root.matrix_world))
             local = positions @ inverse[:3, :3].T + inverse[:3, 3]
-            frames = surface_seams.placements(garment, mesh, local, selected)
+            frames = surface_seams.placements(garment, mesh, local, selected, inverse[:3, :3])
             for pid, (rotation, location) in frames.items():
                 garment.piece(pid).placement = Placement(location=tuple(location), rotation=matrix_to_quat(rotation))
             _sync_and_save(context, root, garment, reset=frames)

@@ -101,8 +101,9 @@ def create(context, body):
     obj[MIRROR] = error < .01
     obj.empty_display_type = "PLAIN_AXES"
     obj.empty_display_size = on.size * .05
-    for collection in body.users_collection or (context.scene.collection,):
-        if collection.library is None:
+    collections = {context.scene.collection, *context.scene.collection.children_recursive}
+    for collection in body.users_collection:
+        if collection.library is None and collection in collections:
             collection.objects.link(obj)
             break
     else:

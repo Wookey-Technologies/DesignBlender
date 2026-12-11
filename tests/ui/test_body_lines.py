@@ -210,3 +210,51 @@ def test_body_lines_snaps_only_to_visible_points_on_a_thin_body(ui):
         _, snapped = body_line_view.target(bpy.context, drawn, drawing, event)
     assert snapped == front, 'A point hidden behind the body must not catch a visible click'
     assert snapped != back
+
+
+def test_body_lines_undo_curve_snap_and_ctrl_plane(ui):
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.ops.mesh.primitive_plane_add(size=2)
+    body = bpy.context.object
+    body.location, body.rotation_euler, body.scale = (.2, -.1, .3), (0, 0, .25), (.8, .65, 1)
+    bpy.context.view_layer.update()
+    ui.area.ui_type = 'VIEW_3D'
+    yield
+    ui.region.data.view_rotation = Quaternion((1, 0, 0, 0))
+    ui.region.data.view_perspective = 'ORTHO'
+    ui.region.data.view_location = body.location
+    ui.region.data.view_distance = 3
+    drawn = body_lines.create(bpy.context, body)
+    drawn[body_lines.MIRROR] = False
+    surface = body_lines.surface(bpy.context, body)
+    drawing = lines.Drawing()
+    ids = [lines.add_point(drawing, surface, surface.nearest(body.matrix_world @ Vector(p)))
+           for p in ((-.7, -.3, 0), (0, .4, 0), (.7, -.3, 0))]
+    drawing.lines['curve'] = lines.Line(ids.copy())
+    body_lines.save(drawn, drawing)
+    before = lines.traces(drawing, surface)['curve'][0].trace.points.copy()
+    at = body.matrix_world.inverted() @ Vector(before[3])
+    ui.tool('draw_body')
+    yield
+    for key in ('BACK_SPACE', 'Z'):
+        yield from click(ui, body, (-.6, -.7, 0))
+        yield from click(ui, body, at)
+        assert len(body_line_view.preview[1].lines['curve'].points) == 4
+        yield from ui.key(key, oskey=key == 'Z')
+        assert body_line_view.preview[1].lines['curve'].points == ids
+        yield from click(ui, body, (.6, -.7, 0))
+        yield from ui.key('RET')
+        saved = body_lines.load(drawn)
+        assert saved.lines['curve'].points == ids
+        np.testing.assert_allclose(lines.traces(saved, surface)['curve'][0].trace.points, before)
+    drawn[body_lines.MIRROR] = True
+    unchanged = drawn[body_lines.PROPERTY]
+    yield from click(ui, body, (.008, -.4, 0), ctrl=True)
+    preview = body_line_view.preview[1]
+    point = next(reversed(preview.points.values()))
+    assert not point.middle
+    assert abs(body_lines.plane(drawn).height(lines.spot(surface, point.place)[1])) > .001
+    ui.screenshot('body_lines_ctrl_plane')
+    yield from ui.key('ESC')
+    assert drawn[body_lines.PROPERTY] == unchanged
