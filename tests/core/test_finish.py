@@ -35,6 +35,36 @@ def seam(g, a, b):
 
 
 class FinishTest(unittest.TestCase):
+    def test_clearance_field_keeps_zero_and_respects_local_limits(self):
+        positions = np.array([[0., 0, 0], [.01, 0, 0], [0, .01, 0], [.02, 0, 0]])
+        faces = np.array([[0, 1, 2], [1, 3, 2]])
+        limits, edges = finish.clearance_limits(positions, faces, .001)
+        np.testing.assert_array_equal(finish.smooth_clearance(np.zeros(4), limits, edges), 0)
+        required = np.array([.001, 0, 0, 0])
+        limits[3] = 0
+        result = finish.smooth_clearance(required, limits, edges)
+        self.assertEqual(result[0], required[0])
+        self.assertEqual(result[3], 0)
+        self.assertTrue((result <= limits).all())
+        self.assertTrue((result[1:3] > 0).all())
+        bigger, _ = finish.clearance_limits(positions * 3, faces, .003)
+        np.testing.assert_allclose(bigger[:3], limits[:3] * 3)
+
+    def test_folded_seam_avoids_long_even_thickness_miters(self):
+        p = np.array([[0., 0, 0], [0, 1, 0], [1, 0, 0], [1, 0, .001]])
+        faces = np.array([[0, 2, 1], [0, 1, 3]])
+        self.assertFalse(finish.even_offset_safe(p, faces))
+        p[3] = (-1, 0, 0)
+        self.assertTrue(finish.even_offset_safe(p, faces))
+
+    def test_crossing_witness_on_long_body_edge_between_clear_corners(self):
+        cloth = np.array([[[-1., -.1, .2], [1, -.1, .2], [0, -.1, .8]]])
+        body = np.array([[[0., 0, -2], [0, 0, 2], [2, 0, 2]]])
+        points = finish.crossing_witnesses(cloth, body)
+        self.assertTrue(((abs(points[:, 0]) < 1e-10) & (points[:, 2] >= .2)
+                         & (points[:, 2] <= .8)).any())
+        np.testing.assert_allclose(points[:, 1], -.1)
+
     def assert_surface(self, result):
         self.assertEqual(finish._invalid(result.faces), set())
         self.assertTrue(all(len(set(f)) == 3 for f in result.faces.tolist()))
