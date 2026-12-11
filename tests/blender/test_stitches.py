@@ -228,7 +228,7 @@ class StitchTest(unittest.TestCase):
 
     def test_simulation_hides_thread_and_restores_it_on_stop(self):
         self.add(); thread = self.shape()
-        with patch.object(simulate, 'running', return_value=True), patch.object(stitch_mesh, '_thread') as build:
+        with patch.object(simulate, 'participates', return_value=True), patch.object(stitch_mesh, '_thread') as build:
             shape_object.move(self.cloth, shape_object.read(self.cloth).positions)
             stitch_mesh._tick()
             self.assertTrue(thread.hide_viewport)
@@ -305,7 +305,7 @@ class StitchTest(unittest.TestCase):
         start = time.perf_counter(); stitch_mesh.refresh(root); elapsed = time.perf_counter()-start
         count = len(stitch_mesh.find(root).data.vertices)
         start = time.perf_counter()
-        with patch.object(simulate, 'running', return_value=True):
+        with patch.object(simulate, 'participates', return_value=True):
             for _ in range(100):
                 stitch_mesh.moved(root)
         overhead = (time.perf_counter()-start)/100

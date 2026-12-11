@@ -20,17 +20,25 @@ so very coarse triangles give a less round brush. Cuts retain nearby support
 nodes; joins resample into the retained field. Copies, mirror pairs, symmetry,
 frame changes, starters and uniform garment scaling carry the field.
 
-Library 15 adds `dbs_set_triangle_rest_scales(session, scales, count, spacing)`.
+Library 16 includes `dbs_set_triangle_rest_scales(session, scales, count, spacing)`.
 Scales are absolute relative to the session's starting rest, which already
 includes saved Steam. The call validates the full array, caps each change at
 0.001 per cloth step, and returns the accepted values in place. Unchanged
 arrays do no scene work. The worker retains only the newest requested field.
+Fully locked triangles return scale 1 and do not trigger a rest rebuild.
 The existing rest snapshot rebuild updates membrane and bend lengths, areas,
 masses and rest gaps; its body and self-contact motion checks remain in force.
 Collision spacing follows the changed metric. Apply local scale before Fit,
 in that order, to match the rounding of a freshly loaded field. The empty
 path preserves the existing solver arithmetic. Fit Map stretch uses the scales
 published with the displayed positions. Steam colors show the authored field.
+
+Combined garments keep one triangle slice, starting field and starting metric
+per moving member. A stroke picks the visible frontmost shape, saves only its
+document, and replaces only its slice in the shared request. Keep Still slices
+stay at 1. Fit Map reads each member's displayed scales and live field; stopping
+rebuilds each map from that member's saved document. The outfit's 2q search band
+survives rest rebuilding; a changed radius or rest profile refreshes its cache.
 
 Each released stroke saves one undo snapshot. Undo during Simulate stops it
 and restores that stroke. Stopped strokes leave the drape still until Simulate.
@@ -41,6 +49,16 @@ keeps pattern UVs, and reports that Steam was included.
 Shrinkage, settled intrinsic dimensions, holds, pins, frozen cloth, animation,
 export, body safety and shaping. Core and mouse tests cover the field and edits.
 `tests/render_steam.py` writes before/after hem renders and measurements to
-`build/`. `tests/measure_steam.py` compares 600 untouched steps with a main
-library built in `build/steam-main-native`; the source and Python adapter come
-from `git archive main` into `build/steam-main-source`.
+`build/`. `tests/blender/test_outfit_steam.py` covers independent and layered
+garments, both participation modes, clearing, cancellation, undo and both maps.
+The native contact test checks the retained search band after a rest change
+and confirms that a locked-only request leaves settling state intact.
+`tests/measure_steam.py` compares plain, saved and live Steam with main for 600
+paired steps each. Build its reference in this worktree before running:
+
+```sh
+mkdir -p build/steam-main-source
+git archive origin/main native tests/native designblender/solver/sansar_clothfit.py | tar -x -C build/steam-main-source
+cmake -S build/steam-main-source/native -B build/steam-main-native -DCMAKE_BUILD_TYPE=Release
+cmake --build build/steam-main-native --target designblender_solver --parallel 4
+```

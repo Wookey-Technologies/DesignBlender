@@ -49,7 +49,12 @@ static void layerSpring()
     cloth.triangles={{0,1,2},{3,4,5}};
     cf::VbdScene scene;
     scene.pieceLoadMesh=scene.addMesh(cloth,true);
-    scene.triangleLayers={0,1};scene.cook();scene.preparePieceLoads();
+    scene.triangleLayers={0,1};scene.cook();
+    const auto queries=cf::speedCounters[size_t(cf::SpeedCounter::LayerTriangles)].load();
+    scene.preparePieceLoads();
+    if(cf::speedProfileEnabled())
+        require(cf::speedCounters[size_t(cf::SpeedCounter::LayerTriangles)].load()-queries==3,
+                "Layer queries visited triangles on the same or an outer layer");
     for(auto k:scene.layerStiffness)require(k==0,"Correct layer order must have no permanent spring.");
     for(uint32_t v=3;v<6;++v){auto p=scene.positions.get(v);p.z=.99;scene.positions.set(v,p);}
     scene.preparePieceLoads();

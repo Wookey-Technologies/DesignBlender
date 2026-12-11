@@ -94,15 +94,16 @@ uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegac
             if(a>=parent.size()||b>=parent.size())throw std::runtime_error("weld outside garment");
             auto ra=root(a),rb=root(b);if(ra!=rb){parent[std::max(ra,rb)]=std::min(ra,rb);++mapping.weldedPairs;}}
     std::vector<uint32_t> compact(parent.size(),invalidId),counts;
-    m.positions.clear();m.rest.clear();m.pins.clear();
+    m.positions.clear();m.rest.clear();m.pins.clear();m.locked.clear();
     for(uint32_t i=0;i<parent.size();++i){auto r=root(i);if(compact[r]==invalidId){compact[r]=checkedIndex(m.positions.size());
-            m.positions.push_back({});m.rest.push_back({});m.pins.push_back(0);counts.push_back(0);}
+            m.positions.push_back({});m.rest.push_back({});m.pins.push_back(0);m.locked.push_back(0);counts.push_back(0);}
         auto v=compact[r];mapping.originalToParticle.push_back(v);++counts[v];
         m.positions[v]+=source.positions[i];
         // Panels have unrelated rest charts. An average of them is no real place
         // and can collapse a whole seam, so a weld keeps its first panel's rest.
         if(counts[v]==1)m.rest[v]=source.rest.empty()?source.positions[i]:source.rest[i];
-        m.pins[v]=std::max(m.pins[v],source.pins.empty()?0:source.pins[i]);}
+        m.pins[v]=std::max(m.pins[v],source.pins.empty()?0:source.pins[i]);
+        m.locked[v]|=!source.locked.empty()&&source.locked[i];}
     for(uint32_t v=0;v<counts.size();++v)m.positions[v]=m.positions[v]/counts[v];
     for(auto& tri:m.triangles)for(auto& v:tri)v=mapping.originalToParticle[v];
     m.seams.clear();
@@ -804,13 +805,14 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     candidateCache.shareFixedQueries=shareFixedContactQueries;
     candidateCache.pruneFixedBroadphase=pruneFixedContactBroadphase;
     auto b = detectContacts(topology, positions, faceBvh, edgeBvh, queryRadius, .0005, !trajectory.exact(),parallelFor,trajectory.analytic(),cacheCandidates?&candidateCache:nullptr,recycle,
-        (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy);
+        (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy,topology.outfit&&trajectory.exact()&&!trajectory.analytic());
     b.separationReserve=1e-7; // keep runtime chords outside the observer's 10 nm coplanar band
     b.keepZeroGapReserve=dynamicStrainLimiting&&trajectory.exact()&&!quasiStatic&&seams.progress==1;
     // Rest proximity disables thickness repulsion, never geometric separation.
-    // Body-only cloth needs the same nonincident zero-gap self certificates as
-    // cloth with worn colliders; otherwise ordinary colors can cross locally.
-    if(trajectory.exact()&&!trajectory.analytic())appendRestNearSelfBounds(topology,positions,faceBvh,edgeBvh,b,parallelFor,&candidateCache);
+    // Outfits gathered these with ordinary contacts, in the same order.
+
+    if(!topology.outfit&&trajectory.exact()&&!trajectory.analytic())
+        appendRestNearSelfBounds(topology,positions,faceBvh,edgeBvh,b,parallelFor,&candidateCache);
     for(const auto& stitch:seams.stitches)if(seams.progress>0&&stitch.initialGap>1e-12){
         Vec3 d{};for(unsigned k=0;k<4;++k)if(stitch.weights[k]!=0)d+=positions.get(stitch.vertices[k])*stitch.weights[k];
         auto n=unit(d);b.sewingSupports.push_back({stitch.vertices,stitch.weights,n,dot(n,d)});}
@@ -824,10 +826,10 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     // Refining either side cannot multiply the entire penalty by feature count.
     // Symmetric active/active pairs integrate one interface, not two surfaces.
     auto& contactDegree=candidateCache.contactDegree;contactDegree.assign(positions.size(),0);
-    for(const auto& c:b.contacts)for(unsigned k=0;k<4;++k)if(topology.meshes[topology.vertexMesh[c.vertices[k]]].active)
+    for(const auto& c:b.contacts)for(unsigned k=0;k<4;++k)if(topology.movingVertex(c.vertices[k]))
         contactDegree[c.vertices[k]]+=std::abs(c.weights[k]);
     for(auto& c:b.contacts){c.supportArea=0;bool plus=false,minus=false;
-        for(unsigned k=0;k<4;++k){auto v=c.vertices[k];if(!topology.meshes[topology.vertexMesh[v]].active||c.weights[k]==0)continue;
+        for(unsigned k=0;k<4;++k){auto v=c.vertices[k];if(!topology.movingVertex(v)||c.weights[k]==0)continue;
             plus|=c.weights[k]>0;minus|=c.weights[k]<0;
             c.supportArea+=vertexAreas[v]*std::abs(c.weights[k])/contactDegree[v];}
         if(plus&&minus)c.supportArea*=.5;
@@ -1322,6 +1324,7 @@ bool VbdScene::weldConstructedSeams() {
     if(constructionWeldAllowed&&!constructionWeldAllowed())return wait("release active cloth manipulation");
     VbdScene next;
     next.topology.requireWornLayerOrder=topology.requireWornLayerOrder;
+    next.topology.outfit=topology.outfit;
     next.topology.scaledSewnRestGap=topology.scaledSewnRestGap;
     for(uint32_t m=0;m<meshSources.size();++m){auto source=meshSources[m];
         source.positions=expand(m,!topology.meshes[m].active&&trajectory.target.size()==positions.size()?trajectory.target:positions);

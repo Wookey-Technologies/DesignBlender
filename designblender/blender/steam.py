@@ -17,10 +17,8 @@ from .delaunay import cdt
 from . import cloth_drag, fit_map, shape_object, simulate, state, store
 
 
-def live(context):
-    operator = simulate._operator
-    root = state.root(context)
-    return operator if operator and root and operator.root == root.name else None
+def live(context, root=None):
+    return simulate.member(root if root is not None else state.root(context))
 
 
 def displayed(context):
@@ -37,36 +35,39 @@ def displayed(context):
     return garment, mesh, shape.positions, obj
 
 
-def radius(context, garment):
+def radius(context, garment, root=None):
     value = context.scene.designblender_steam.radius
     if value:
         return value
     diagonal = max((np.linalg.norm(np.ptp(list(p.points.values()), axis=0)) for p in garment.pieces), default=1)
-    root = state.root(context)
+    root = root if root is not None else state.root(context)
     size = max(shape_object.world_matrix(root).to_scale()) if root else 1
     return float(diagonal * .08 * size)
 
 
-def publish(context, garment, save=False):
-    root, operator = state.root(context), live(context)
-    if operator:
-        if not hasattr(operator, 'steam_start'):
-            operator.steam_start = 1 - field.triangle_values(operator.garment, operator.drag.mesh) / 100
-            operator.steam_metric = operator.data.metric.copy()
-        scales = (1 - field.triangle_values(garment, operator.drag.mesh) / 100) / operator.steam_start
-        operator.runner.set_steam(scales)
-        operator.garment = garment
-        operator.data.metric = operator.steam_metric * scales[:, None, None]
+def publish(context, garment, save=False, root=None):
+    root = root if root is not None else state.root(context)
+    member = live(context, root)
+    if member:
+        operator = simulate._operator
+        scales = (1 - field.triangle_values(garment, member.drag.mesh) / 100) / member.steam_start
+        scales[np.all(member.data.locked[member.data.triangles], axis=1)] = 1
+        operator.steam_scales[member.triangle_region] = scales
+        operator.runner.set_steam(operator.steam_scales)
+        operator.steam_changed = True
+        member.garment = garment
     if save:
         store.save(root, garment)
-        if operator:
-            operator.saved = root[store.PROPERTY]
-    display = fit_map._display
+        if member:
+            member.saved = root[store.PROPERTY]
+            member.sewing.document = member.saved
+    display = member.fit_display if member else fit_map._others.get(root.name, fit_map._display)
+    if display is not None and display.root != root.name:
+        display = None
     if display is not None:
-        if operator:
-            display.data = operator.data
-        else:
+        if member is None:
             display.data.metric = rest_metric(garment, display.mesh)
+        display.steaming = True
         display.document = root[store.PROPERTY]
         display.measure = display.key = display.batch = None
         display.revision += 1
@@ -94,12 +95,27 @@ class DESIGNBLENDER_OT_steam(Operator):
         return ready and root is not None and context.mode == 'OBJECT' and shape_object.find(root) is not None
 
     def invoke(self, context, event):
-        try:
-            garment, mesh, positions, obj = displayed(context)
-        except ValueError as error:
-            self.report({'INFO'}, str(error))
-            return {'CANCELLED'}
-        found = cloth_drag.hit(context, event, obj)
+        operator = simulate._operator
+        found, member = None, None
+        if operator:
+            for obstacle in operator.obstacles:
+                obj = bpy.data.objects.get(obstacle.shape)
+                if obj is not None and cloth_drag.hit(context, event, obj) is not None:
+                    self.report({'INFO'}, f'{obstacle.root} is being kept still. Choose Simulate Too to steam it.')
+                    return {'CANCELLED'}
+            for member in operator.members:
+                obj = bpy.data.objects.get(member.shape)
+                found = cloth_drag.hit(context, event, obj) if obj is not None else None
+                if found is not None:
+                    garment, mesh, positions = member.garment, member.drag.mesh, member.drag.positions
+                    break
+        else:
+            try:
+                garment, mesh, positions, obj = displayed(context)
+            except ValueError as error:
+                self.report({'INFO'}, str(error))
+                return {'CANCELLED'}
+            found = cloth_drag.hit(context, event, obj)
         if found is None:
             return {'CANCELLED', 'PASS_THROUGH'}
         view, point, face = found
@@ -111,7 +127,8 @@ class DESIGNBLENDER_OT_steam(Operator):
             return {'CANCELLED'}
         self.before = copy.deepcopy(garment)
         self.garment, self.mesh, self.obj = copy.deepcopy(garment), mesh, obj.name
-        self.root = state.root(context).name
+        self.root = member.root if operator else state.root(context).name
+        self.active_root = state.root(context).name
         self.runner = simulate._runner
         self.surface = Surface(garment, mesh, [(s.a, s.b) for s in sewn_runs(garment, mesh)])
         self.previous = None
@@ -130,14 +147,16 @@ class DESIGNBLENDER_OT_steam(Operator):
             self.previous = None
             return
         (area, region, view), point, face = found
-        positions = live(context).drag.positions if live(context) else shape_object.read(obj).positions
+        root = bpy.data.objects.get(self.root)
+        member = live(context, root)
+        positions = member.drag.positions if member else shape_object.read(obj).positions
         if face >= len(self.mesh.triangles):
             return
         corners = positions[self.mesh.triangles[face]]
         _, direction = cloth_drag.ray(region, view, event.mouse_x, event.mouse_y)
         if np.dot(np.cross(corners[1]-corners[0], corners[2]-corners[0]), direction) >= 0:
             return
-        r = radius(context, self.garment)
+        r = radius(context, self.garment, root)
         if self.previous is not None and np.linalg.norm(np.array(point)-self.previous) < r * .15:
             return
         settings = context.scene.designblender_steam
@@ -146,20 +165,20 @@ class DESIGNBLENDER_OT_steam(Operator):
             return
         field.paint(self.garment, stamps, -settings.strength if event.ctrl else settings.strength,
                     settings.limit, smooth=event.shift)
-        publish(context, self.garment)
+        publish(context, self.garment, root=root)
         self.changed = True
         self.previous = np.array(point)
 
     def modal(self, context, event):
         root = state.root(context)
-        if root is None or root.name != self.root or self.runner is not simulate._runner:
+        if root is None or root.name != self.active_root or self.runner is not simulate._runner:
             return {'CANCELLED'}
         if event.type in {'ESC', 'RIGHTMOUSE', 'WINDOW_DEACTIVATE'}:
             self.cancel(context)
             return {'CANCELLED'}
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             if self.changed:
-                publish(context, self.garment, save=True)
+                publish(context, self.garment, save=True, root=bpy.data.objects[self.root])
                 bpy.ops.ed.undo_push(message='Steam stroke')
             return {'FINISHED'}
         if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
@@ -174,7 +193,7 @@ class DESIGNBLENDER_OT_steam(Operator):
         return {'PASS_THROUGH'}
 
     def cancel(self, context):
-        publish(context, self.before)
+        publish(context, self.before, root=bpy.data.objects[self.root])
 
 
 class DESIGNBLENDER_OT_clear_steam(Operator):
@@ -190,6 +209,11 @@ class DESIGNBLENDER_OT_clear_steam(Operator):
         return state.root(context) is not None and (operator is None or operator.runner.state in {'running', 'settled'})
 
     def execute(self, context):
+        operator = simulate._operator
+        root = state.root(context)
+        if operator and any(o.root == root.name for o in operator.obstacles):
+            self.report({'INFO'}, f'{root.name} is being kept still. Choose Simulate Too to change its Steam.')
+            return {'CANCELLED'}
         garment = copy.deepcopy(live(context).garment if live(context) else store.load(state.root(context)))
         chosen = None if self.everything else [p.id for p in garment.pieces
             if p.id in state.selection or state.selection.intersection(p.points)]

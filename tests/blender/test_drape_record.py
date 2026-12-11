@@ -45,7 +45,7 @@ class DrapeRecordTest(unittest.TestCase):
         operator = SimpleNamespace(report=Mock())
         operator._changed = lambda context: simulate.DESIGNBLENDER_OT_simulate._changed(operator, context)
         operator._finish = lambda *args, **kwargs: simulate.DESIGNBLENDER_OT_simulate._finish(operator, *args, **kwargs)
-        runner = Mock(state="running", steps=3, shown_scale=1.0, tight=False, fit_target=1.0)
+        runner = Mock(state="running", steps=3, shown_scale=1.0, shown_steam=None, tight=False, fit_target=1.0)
         runner.take_positions.return_value = self.positions
         with patch.object(simulate, "Runner", return_value=runner), patch.object(simulate.solver, "backend"):
             simulate.DESIGNBLENDER_OT_simulate._start(operator, bpy.context)

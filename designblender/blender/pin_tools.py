@@ -18,6 +18,11 @@ _keymaps = []
 _draw = None
 
 
+def selected_member():
+    operator = simulate._operator
+    return next((m for m in operator.members if selected and m.root == selected[0]), None) if operator else None
+
+
 def selection(context):
     root = state.root(context)
     return selected[1] if root is not None and selected is not None and selected[0] == root.name else None
@@ -41,9 +46,9 @@ def display(context):
     return store.load(state.root(context)), None, None
 
 
-def save(context, garment, changed=None, undo=None):
-    root = state.root(context)
-    operator = live(context)
+def save(context, garment, changed=None, undo=None, member=None):
+    operator = member or live(context)
+    root = bpy.data.objects[operator.root] if operator else state.root(context)
     if operator:
         holds, _ = pin_holds(garment, operator.drag.mesh, operator.drag.positions,
                              shape_object.world_matrix(root))
@@ -51,19 +56,26 @@ def save(context, garment, changed=None, undo=None):
         operator.data.pins = [previous[p.id] if p.id in previous and p.id != changed else p for p in holds]
         operator.garment = garment
         operator.pins_changed = True
-        operator.runner.set_pins(operator.data.pins)
+        main = simulate._operator
+        if len(main.members) == 1 and not main.obstacles:
+            main.runner.set_pins(operator.data.pins)
+        else:
+            from ..solver.outfit import pin
+            main.runner.set_pins([pin(p, m.region.start, m.root) for m in main.members for p in m.data.pins])
     else:
         store.save(root, garment, undo)
     state.redraw(context)
 
 
 def add_drag(context, drag):
-    garment = copy.deepcopy(display(context)[0])
-    root = state.root(context)
+    member = next(m for m in simulate._operator.members if m.drag is drag)
+    garment = copy.deepcopy(member.garment)
+    root = bpy.data.objects[member.root]
     target = shape_object.world_matrix(root).inverted() @ Vector(drag.target)
     pin = pins.add(garment, drag.piece, tuple(drag.pattern), radius=.02, target=tuple(target))
-    select(context, pin.id)
-    save(context, garment, pin.id)
+    global selected
+    selected = root.name, pin.id
+    save(context, garment, pin.id, member=member)
 
 
 class DESIGNBLENDER_OT_add_pin(Operator):
@@ -97,31 +109,38 @@ class DESIGNBLENDER_OT_move_pin(Operator):
     @classmethod
     def poll(cls, context):
         return (state.root(context) is not None and context.mode == 'OBJECT'
-                and not (simulate._operator and simulate._operator.drag.held))
+                and not (simulate._operator and any(m.drag.held for m in simulate._operator.members)))
 
     def invoke(self, context, event):
         view = cloth_drag.view_at(context, event.mouse_x, event.mouse_y)
         if view is None:
             return {'CANCELLED', 'PASS_THROUGH'}
         self.area, self.region, self.view = view
-        garment, mesh, positions = display(context)
-        with context.temp_override(area=self.area, region=self.region):
-            marks = pin_view.markers(context, garment, mesh, positions)
+        members = simulate._operator.members if simulate._operator else [None]
         pointer = np.array((event.mouse_x-self.region.x, event.mouse_y-self.region.y))
-        found = [(np.linalg.norm(screen-pointer), pin, point) for pin, point, screen in marks]
+        found = []
+        with context.temp_override(area=self.area, region=self.region):
+            for member in members:
+                root = bpy.data.objects[member.root] if member else state.root(context)
+                garment, mesh, positions = ((member.garment, member.drag.mesh, member.drag.positions)
+                                            if member else display(context))
+                for pin, point, screen in pin_view.markers(context, garment, mesh, positions, root):
+                    found.append((np.linalg.norm(screen-pointer), pin, point, member, root, garment))
         if not found or min(row[0] for row in found) > 14:
             return {'CANCELLED', 'PASS_THROUGH'}
-        _, pin, point = min(found, key=lambda row: row[0])
+        _, pin, point, self.member, root, garment = min(found, key=lambda row: row[0])
         self.pin_id = pin.id
-        select(context, pin.id)
+        global selected
+        selected = root.name, pin.id
         if event.alt:
             pins.delete(garment, [pin.id])
-            save(context, garment, undo=None if live(context) else 'Remove pin')
+            save(context, garment, undo=None if self.member else 'Remove pin', member=self.member)
             return {'FINISHED'}
         self.before = copy.deepcopy(garment)
         self.garment = garment
-        self.root = state.root(context).name
-        self.saved = state.root(context)[store.PROPERTY]
+        self.root = root.name
+        self.active = state.root(context).name
+        self.saved = root[store.PROPERTY]
         self.runner = simulate._runner
         self.point = Vector(point)
         self.normal = self.view.view_rotation @ Vector((0, 0, 1))
@@ -130,17 +149,19 @@ class DESIGNBLENDER_OT_move_pin(Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
-        root = state.root(context)
-        if root is None or root.name != self.root or self.runner is not simulate._runner:
+        active = state.root(context)
+        root = bpy.data.objects.get(self.root)
+        if (root is None or active is None or active.name != self.active
+                or self.runner is not simulate._runner):
             return {'CANCELLED'}
-        if not live(context) and root[store.PROPERTY] != self.saved:
+        if self.member is None and root[store.PROPERTY] != self.saved:
             return {'CANCELLED'}
         if event.type == 'ESC' and event.value == 'PRESS':
-            save(context, self.before, self.pin_id)
+            save(context, self.before, self.pin_id, member=self.member)
             return {'CANCELLED'}
         if ((event.type == 'LEFTMOUSE' and event.value == 'RELEASE')
                 or event.type == 'WINDOW_DEACTIVATE' or event.type == 'MIDDLEMOUSE'):
-            if not live(context):
+            if self.member is None:
                 bpy.ops.ed.undo_push(message='Move pin')
             return {'FINISHED', 'PASS_THROUGH'} if event.type != 'LEFTMOUSE' else {'FINISHED'}
         if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
@@ -149,7 +170,7 @@ class DESIGNBLENDER_OT_move_pin(Operator):
             if point is not None:
                 target = shape_object.world_matrix(root).inverted() @ point
                 pins.set(self.garment, [self.pin_id], target=tuple(target))
-                save(context, self.garment, self.pin_id)
+                save(context, self.garment, self.pin_id, member=self.member)
                 self.saved = root[store.PROPERTY]
             return {'RUNNING_MODAL'}
         return {'PASS_THROUGH'}
@@ -165,14 +186,17 @@ class DESIGNBLENDER_OT_pin_hold(Operator):
     def poll(cls, context):
         if state.root(context) is None:
             return False
-        chosen = selection(context)
-        return any(pin.id == chosen for piece in display(context)[0].pieces for pin in piece.pins)
+        member = selected_member()
+        chosen = selected[1] if member else selection(context)
+        garment = member.garment if member else display(context)[0]
+        return any(pin.id == chosen for piece in garment.pieces for pin in piece.pins)
 
     def execute(self, context):
-        garment = display(context)[0]
-        pin_id = selection(context)
+        member = selected_member()
+        garment = member.garment if member else display(context)[0]
+        pin_id = selected[1] if member else selection(context)
         pins.set(garment, [pin_id], hold=self.hold)
-        save(context, garment, pin_id, None if live(context) else 'Change pin')
+        save(context, garment, pin_id, None if member else 'Change pin', member=member)
         return {'FINISHED'}
 
 
@@ -206,8 +230,12 @@ class DESIGNBLENDER_PT_pins(Panel):
         layout.label(text='Drag a pin to move it')
         layout.label(text='Alt-click a pin to remove it')
         layout.label(text='S: Stay in place   B: Stay on the body')
-        garment = display(context)[0]
-        pin = next((p for piece in garment.pieces for p in piece.pins if p.id == selection(context)), None)
+        member = selected_member()
+        garment = member.garment if member else display(context)[0]
+        chosen = selected[1] if member else selection(context)
+        if member and member.root != state.root(context).name:
+            layout.label(text=member.root)
+        pin = next((p for piece in garment.pieces for p in piece.pins if p.id == chosen), None)
         if pin:
             for hold, label in (('space', 'Stay in place'), ('body', 'Stay on the body')):
                 layout.operator('designblender.pin_hold', text=label, depress=pin.hold == hold).hold = hold

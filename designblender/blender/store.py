@@ -84,11 +84,13 @@ def save(root, garment, undo_message=None):
         # The running solver watches document text. Accept look-only saves at
         # this boundary without changing its inputs, runner or result.
         running = simulate._operator
-        if (same_cloth and running is not None and getattr(running, 'root', None) == root.name
-                and running.saved == root[PROPERTY]):
-            running.saved = text
-            colorways.copy_looks(running.garment, garment)
-            accepted.append(running)
+        if same_cloth and running is not None:
+            for member in [*getattr(running, 'members', [running]), *getattr(running, 'obstacles', [])]:
+                if member.root == root.name and member.saved == root[PROPERTY]:
+                    member.saved = text
+                    if hasattr(member, 'garment'):
+                        colorways.copy_looks(member.garment, garment)
+                    accepted.append(member)
         root[PROPERTY] = text
     fabric_look.refresh(root, garment)
     surface_parts.refresh(root, garment)
@@ -102,3 +104,10 @@ def save(root, garment, undo_message=None):
 
 def roots(scene):
     return [obj for obj in scene.objects if is_root(obj)]
+
+
+def same_cloth(before, after):
+    from ..core import colorways
+    if not before or not after:
+        return before == after
+    return before == after or colorways.physical_key(document.loads(before)) == colorways.physical_key(document.loads(after))

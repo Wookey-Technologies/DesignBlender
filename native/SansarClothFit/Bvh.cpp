@@ -91,9 +91,10 @@ void Bvh::build(const Topology& t, const Soa3& x, bool e, uint8_t kinds) {
     for (auto i : order) {
         fitScanCheckpoint(i);
         boxes.push_back(box(t, x, e, i));
-        activePrimitives.push_back(t.meshes[e ? t.edgeMesh[i] : t.faceMesh[i]].active ? 1 : 0);
+        const bool moving = e ? t.movingEdge(i) : t.movingFace(i);
+        activePrimitives.push_back(moving);
         auto mesh=t.meshes[e ? t.edgeMesh[i] : t.faceMesh[i]];
-        primitiveKinds.push_back((mesh.active?1:0)|(mesh.solid?2:0)|(!mesh.active&&!mesh.solid?4:0));
+        primitiveKinds.push_back((moving?1:0)|(mesh.solid?2:0)|(!moving&&!mesh.solid?4:0));
     }
     order.erase(std::remove_if(order.begin(),order.end(),[&](uint32_t i){return !(primitiveKinds[i]&kinds);}),order.end());
     if (!order.empty())
@@ -126,9 +127,8 @@ void Bvh::refit(const Topology& t, const Soa3& x, bool activeOnly,
     // is unchanged. Moving prescribed bodies still receive a complete refit.
     if(!activeOnly&&frozenReference.size()==x.size()) {
         bool same=true;
-        for(const auto& mesh:t.meshes)if(!mesh.active)
-            for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)
-                if(x.x[v]!=frozenReference.x[v]||x.y[v]!=frozenReference.y[v]||x.z[v]!=frozenReference.z[v]){same=false;break;}
+        for(uint32_t v=0;v<x.size();++v)if(!t.movingVertex(v))
+            if(x.x[v]!=frozenReference.x[v]||x.y[v]!=frozenReference.y[v]||x.z[v]!=frozenReference.z[v]){same=false;break;}
         if(same)activeOnly=true;
     }
     auto update=[&](size_t i){
