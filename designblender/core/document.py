@@ -27,7 +27,8 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
 Vec2 = tuple[float, float]
@@ -230,6 +231,27 @@ class Attachment:
 
 
 @dataclass
+class Stitch:
+    """Topstitching on flat cloth, with all lengths in meters.
+
+    Outline offsets go into the cloth regardless of winding. Internal offsets
+    are signed: positive is left of the edge's own direction. Further rows go
+    away from the edge on the same side (left when offset is zero).
+    """
+
+    id: str
+    name: str
+    spans: list[Span]
+    offset: float = 0.006
+    rows: int = 1
+    spacing: float = 0.003
+    length: float = 0.003
+    gap: float = 0.001
+    thickness: float = 0.0005
+    color: Vec3 = (0.65, 0.5, 0.3)
+
+
+@dataclass
 class Pair:
     """Two pieces that are mirror images of each other.
 
@@ -276,6 +298,7 @@ class Garment:
     particle_distance: float = 0.01  # m
     next_id: int = 1
     attachments: list[Attachment] = field(default_factory=list)
+    stitches: list[Stitch] = field(default_factory=list)
 
     def new_id(self, kind: str) -> str:
         """Return an unused ID such as "edge-12"."""
@@ -436,6 +459,36 @@ def validate(garment: Garment) -> None:
                 say(f"{attachment.id} must stay within 0 to 1 of {span.edge}")
             if span.start == span.end:
                 say(f"{attachment.id} has no length on {span.edge}")
+
+    outline_ids = {e.id for p in garment.pieces for e in p.outline}
+    for stitch in garment.stitches:
+        claim(stitch.id, "topstitching")
+        if not stitch.id.startswith("stitch-"):
+            say(f"{stitch.id} must be a stitch ID")
+        if not isinstance(stitch.name, str):
+            say(f"{stitch.id} name must be text")
+        if type(stitch.rows) is not int or not 1 <= stitch.rows <= MAX_STITCH_ROWS:
+            say(f"{stitch.id} rows must be from 1 to {MAX_STITCH_ROWS}")
+        for name in ("spacing", "length", "gap", "thickness"):
+            value = getattr(stitch, name)
+            if isinstance(value, bool) or not isinstance(value, (float, int)) or not value > 0:
+                say(f"{stitch.id} {name} must be positive")
+        if (not isinstance(stitch.color, (list, tuple)) or len(stitch.color) != 3
+                or any(type(c) not in (int, float) or not 0 <= c <= 1 for c in stitch.color)):
+            say(f"{stitch.id} color must be linear RGB from 0 to 1")
+        if isinstance(stitch.offset, bool) or not isinstance(stitch.offset, (float, int)):
+            say(f"{stitch.id} offset must be finite")
+        elif stitch.offset < 0 and any(s.edge in outline_ids for s in stitch.spans):
+            say(f"{stitch.id} outline offset must not be negative")
+        if not stitch.spans:
+            say(f"{stitch.id} spans are empty")
+        for span in stitch.spans:
+            if span.edge not in edges:
+                say(f"{stitch.id} uses missing edge {span.edge}")
+            if not (0 <= span.start <= 1 and 0 <= span.end <= 1):
+                say(f"{stitch.id} must stay within 0 to 1 of {span.edge}")
+            if span.start == span.end:
+                say(f"{stitch.id} has no length on {span.edge}")
 
     pieces = {p.id: p for p in garment.pieces}
     paired: set[str] = set()
@@ -602,7 +655,7 @@ def loads(text: str) -> Garment:
     if not isinstance(data, dict) or "schema_version" not in data:
         raise DocumentError("not a DesignBlender garment")
     version = data["schema_version"]
-    if type(version) is not int or version not in (1, 2, 3, SCHEMA_VERSION):
+    if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
         raise DocumentError(f"schema version {version} is not supported; expected {SCHEMA_VERSION}")
     if version == 1 and isinstance(data.get("garment"), dict):
         data["garment"].setdefault("attachments", [])
@@ -618,6 +671,8 @@ def loads(text: str) -> Garment:
             for piece in pieces:
                 if isinstance(piece, dict):
                     piece.setdefault("graphics", [])
+    if version < SCHEMA_VERSION and isinstance(data.get("garment"), dict):
+        data["garment"].setdefault("stitches", [])
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment

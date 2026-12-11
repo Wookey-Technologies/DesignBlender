@@ -62,6 +62,8 @@ def mirror_copy(garment, piece_ids, gap=0.05):
         garment.pairs.append(Pair(garment.new_id("pair"), source.id, target.id,
                                   match={i: ids[i] for i in parts}))
         editing._mirror_geometry(garment, source)
+    from . import stitches
+    stitches.flip_offsets(garment, {e.id for p in copies for l in p.lines for e in l.edges})
     return copies
 
 
@@ -169,6 +171,9 @@ def _reverse_path(garment, piece, edges):
         if notch.edge in reversed_ids:
             notch.position = 1 - notch.position
     if garment is not None:
+        from . import stitches
+        internal = {e.id for line in piece.lines for e in line.edges}
+        stitches.flip_offsets(garment, reversed_ids & internal)
         editing._rewrite_spans(garment, lambda s:
                                [Span(s.edge, 1 - s.start, 1 - s.end)] if s.edge in reversed_ids else [s])
 
