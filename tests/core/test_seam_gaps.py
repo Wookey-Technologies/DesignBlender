@@ -57,6 +57,17 @@ class SeamGapsTest(unittest.TestCase):
         positions[4:6, 2] *= -1
         self.assertTrue(measure.measure(positions).open.all(), 'The lining must stay on its chosen side')
 
+    def test_surface_join_leaves_a_corner_held_by_ordinary_sewing_closed(self):
+        for welded in (False, True):
+            with self.subTest(welded=welded):
+                c = chain('pocket', [2 if welded else 0, 1], [2, 3])
+                c.gap = .0021
+                positions = np.array([[0., 0, 0], [1, 0, c.gap], [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]])
+                triangles = np.array([[2, 3, 4], [3, 2, 5]])
+                runs = [c] if welded else [chain('corner', [0], [2]), c]
+                measure = SeamGaps(runs, triangles)
+                self.assertFalse(measure.measure(positions).open.any())
+
     def test_two_pockets_do_not_become_a_shared_line_through_the_support(self):
         a, b = chain('outside', [0, 1], [2, 3]), chain('inside', [4, 5], [2, 3])
         a.gap = b.gap = .0065

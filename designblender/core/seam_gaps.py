@@ -125,7 +125,8 @@ class SeamGaps:
                 memberships.append((seam, len(pairs)))
                 pairs.append((a, b))
                 drawing.append((seam, seam))
-                designed.append(chain.gap)
+                joined = a == b or a in parent and b in parent and find(a) == find(b)
+                designed.append(0 if joined else chain.gap)
             if frame is not None:
                 self._surface.append(_SurfaceRun(np.arange(start, len(pairs)), *frame))
         self.designed = np.array(designed)
