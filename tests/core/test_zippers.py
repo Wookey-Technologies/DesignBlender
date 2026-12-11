@@ -16,7 +16,7 @@ class ZipperTest(unittest.TestCase):
         g = two_panels()
         sewing.set_zipper(g, [g.seams[0].id], closed=.5, width=.007, color=(.2, .3, .4))
         self.assertEqual(doc.loads(doc.dumps(g)), g)
-        self.assertEqual(json.loads(doc.dumps(g))['schema_version'], 6)
+        self.assertEqual(json.loads(doc.dumps(g))['schema_version'], doc.SCHEMA_VERSION)
         plain = two_panels()
         for version in range(1, 6):
             data = json.loads(doc.dumps(plain))
