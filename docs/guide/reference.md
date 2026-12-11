@@ -747,7 +747,8 @@ Adding or removing a line, dart, point or seam leaves the stopped cloth on the
 old pattern. **Simulate** once before steaming it. Until then the Steam panel
 says **Simulate the edited pattern before steaming it**, and so does the status
 bar while you hold the Steam tool. Moving points or bending edges can keep using
-the old cloth if its triangles remain valid.
+the old cloth if its triangles remain valid. A larger move can invalidate that
+mapping even with a valid outline; the same warning then asks for **Simulate**.
 
 One **Undo** removes one stroke. Undo during Simulate also stops the simulation.
 **Clear Selected** clears the pieces selected in the Pattern Editor; **Clear All**

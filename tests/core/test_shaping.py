@@ -553,6 +553,21 @@ class CutGapTest(ShapingTest):
                 for first, second in itertools.combinations(g.pieces, 2):
                     self.assertGreater(self.distance(first, second), .0015, (first.name, second.name))
 
+    def test_linked_cut_checks_the_neighbor_only_on_the_mirrored_side(self):
+        for factor in (.05, 1, 20):
+            for cut_right in (False, True):
+                with self.subTest(factor=factor, cut_right=cut_right):
+                    g = doc.new_garment("Linked cut beside a neighbor")
+                    piece = add_rectangle(g, "Left", .4 * factor, .6 * factor)
+                    line = self.across(g, piece, .2)
+                    right = mirroring.mirror_copy(g, [piece.id], gap=.05 * factor)[0]
+                    neighbor = add_rectangle(g, "Neighbor", .2 * factor, .6 * factor)
+                    neighbor.layout.position = (.855 * factor, 0)
+                    line = right.lines[0].id if cut_right else line
+                    shaping.cut(g, line, gap=True)
+                    for first, second in itertools.combinations(g.pieces, 2):
+                        self.assertGreater(self.distance(first, second), .001 * factor, (first.name, second.name))
+
 
 class SpreadTest(ShapingTest):
     def test_parallel_and_wedge_spread_area_smaller_side_and_seams(self):

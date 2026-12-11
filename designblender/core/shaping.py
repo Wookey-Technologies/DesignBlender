@@ -446,7 +446,8 @@ def cut(garment, line_id, sew=True, gap=False):
             editing._mirror_geometry(g, piece)
             editing._mirror_geometry(g, new_piece)
         if gap:
-            moved, offset = _cut_gap(g, piece, new_piece, chord)
+            partners = {piece.id: partner, new_piece.id: p_new} if link else {}
+            moved, offset = _cut_gap(g, piece, new_piece, chord, partners)
             _move_on_table(moved, offset)
             if link:
                 _move_on_table(partner if moved is piece else p_new, offset * (-1, 1))
@@ -468,7 +469,7 @@ def _apart(first, second, margin):
                 or polylines.contains(second, first[:1])[0])
 
 
-def _cut_gap(garment, piece, new_piece, chord):
+def _cut_gap(garment, piece, new_piece, chord, partners):
     """Choose which side of a cut to slide away, and how far, in its own frame.
 
     Both new edges can then be picked. The smaller side moves straight away
@@ -494,15 +495,20 @@ def _cut_gap(garment, piece, new_piece, chord):
         found = [next(d for d in distances if _apart(a + d * way, b, step * .45)) * way for way in directions]
         return sorted(found, key=lambda offset: round(float(np.hypot(*offset)), 9))
 
-    def clear(moving, still, offset, step):
-        return all(_apart(outlines[moving.id] + offset, outline, step * .45)
-                   for pid, outline in outlines.items() if pid not in (moving.id, still.id))
+    def clear(moving, offset, step):
+        proposed = {moving.id: outlines[moving.id] + offset}
+        if moving.id in partners:
+            other = partners[moving.id]
+            mirrored = offset * (-1, 1) @ editing._rotation(other.layout.rotation - piece.layout.rotation).T
+            proposed[other.id] = outlines[other.id] + mirrored
+        return all(_apart(outline, proposed.get(pid, old), step * .45)
+                   for moved_id, outline in proposed.items() for pid, old in outlines.items() if pid != moved_id)
 
     for step in (gap, gap / 2, gap / 4):
         for moving, still in sides:
             found = slides(moving, still, step)
             for offset in found if chord is None else found[:1]:
-                if clear(moving, still, offset, step):
+                if clear(moving, offset, step):
                     return moving, offset
     return sides[0][0], slides(*sides[0], gap)[0]
 

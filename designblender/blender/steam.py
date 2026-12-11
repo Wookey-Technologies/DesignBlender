@@ -36,7 +36,7 @@ def edited(context):
     if _checked[0] != key:
         garment, shape = store.load(root), shape_object.read(obj)
         pieces = [p.id for p in garment.pieces if p.state != 'off']
-        _checked = key, not drape.same_structure(shape, pieces, drape.pattern(garment))
+        _checked = key, drape.mapped_rest(shape, pieces, drape.pattern(garment)) is None
     return _checked[1]
 
 

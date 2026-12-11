@@ -229,7 +229,7 @@ def cost(obj, display, positions, name, look=False):
     ratio = np.median(frames / drawings)
     print(f'Fit map {name}: 10,000 points, median {np.median(frames) * 1000:.2f} ms, '
           f'{ratio:.2f} times a plain drawing', flush=True)
-    return ratio
+    return ratio, float(np.median(frames))
 
 
 def test_fit_map_depth_occlusion_and_ten_thousand_point_frame_cost(ui):
@@ -307,9 +307,12 @@ def test_fit_map_depth_occlusion_and_ten_thousand_point_frame_cost(ui):
         assert fit_map._spot[2] is not None, 'the pointer missed the cloth'
         looking = cost(obj, display, positions, 'looking under the pointer', look=True)
     # These were about 1.6, 1.6 and 1.2 on a very busy machine.
-    assert frame < 2.4, frame
-    assert resting < 2.4, resting
-    assert looking < 1.6, looking
+    assert frame[0] < 2.4, frame
+    assert resting[0] < 2.4, resting
+    assert looking[0] < 1.6, looking
+    # The ratios also need an absolute budget: both paths could slow together.
+    assert frame[1] < .005, frame
+    assert resting[1] < .005, resting
     maps.mode = 'OFF'
     fit_map.clear()
 
