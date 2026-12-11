@@ -1,0 +1,57 @@
+# SANSAR_cloth v2 fixtures
+
+These are synthetic meshes written from scratch by `generate.py` using only
+Python's standard library. They contain no Sansar body meshes, source code or
+data files. The format is defined in [the draft spec](../../../docs/sansar-cloth-v2.md).
+
+Run from the repository root with normal Python 3 or Blender's bundled Python:
+
+```sh
+python tests/fixtures/sansar_v2/generate.py
+python tests/fixtures/sansar_v2/generate.py --check
+```
+
+The first command regenerates all five GLBs and checks the saved bytes. The
+second checks the existing files without writing, including byte-for-byte
+agreement with the deterministic generator. Failures exit nonzero. No package
+installation, Blender API, network access or external resources are needed.
+
+| File | Expected result |
+|---|---|
+| `minimal.glb` | Pass. One 10 cm square, four particles, two triangles, one piece and one fabric; required fields only. |
+| `full.glb` | Pass. Two adjacent 10 cm squares, eight render vertices, six particles, four triangles and two fabrics. Every optional extension field and `NORMAL` is present at least once. |
+| `invalid_unknown_field.glb` | `SANSAR_cloth: unknown field 'particleCounnt'` |
+| `invalid_fractional_particle.glb` | `_SANSAR_PARTICLE[1]: expected an exact integer` |
+| `invalid_seam_path.glb` | `seams[0].particles: 1 -> 3 is not a mesh edge` |
+
+The full example includes a welded seam with separate rest charts, folded
+boundary stitches, an unordered fastening with a final shared dart tip, an
+internal fold, body supports covering an area, user pins, a closed elastic
+path, signed pressure, piece and garment layers, physical material values,
+local rest scaling and exporter metadata. Its body ID is deliberately unknown
+(`fixture-only-not-a-sansar-body`); its hash describes a synthetic square,
+not a Sansar reference body. No body mesh is embedded.
+
+The structural self-check decodes the actual saved GLB, checks the exercised
+field sets and defaults, accessor types/counts/bounds, integer attributes,
+particle topology and welding, decoded rest/draped triangles, material ranges,
+seam/fold/elastic paths, dart tips, attachment weights and entry limits. It
+checks optional-field coverage and required-only minimal fields. Each invalid
+file has one intentional defect relative to the minimal example: an added
+unknown field, one float changed from 1 to 1.5, or a seam using the absent
+square diagonal (1, 3). Repairing only that defect must pass the same check.
+
+This is a fixture self-check, not a complete glTF validator or a production
+v2 importer. As of 2026-12-11, Sansar has no v2 importer, so these files could
+not be run through one. The current neural mesh builder also needs its
+shared-edge agreement restriction relaxed to accept the full example's
+different neighboring rest scales; the spec permits them.
+
+The Khronos glTF validator (npm `gltf-validator`) reports no errors or warnings
+for any of the five files. It checks core glTF and GLB structure only: it does
+not know the `SANSAR_cloth` extension, so it cannot reject the three invalid
+files.
+
+Both valid files also passed a Blender 5.3 glTF import smoke check, with two
+and four triangles respectively. That checks ordinary viewer loading, not
+the extension's solver semantics.
