@@ -27,7 +27,8 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
+MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
@@ -235,6 +236,8 @@ class Piece:
     shrink_warp: float = 0.0  # percent; negative stretches the rest cloth
     shrink_weft: float = 0.0
     interfacing: Optional[Interfacing] = None
+    layer: int = 0
+    pressure: float = 0.0  # Pa toward the front; negative toward the back
 
 
 @dataclass
@@ -777,6 +780,10 @@ def elastic_problems(elastic):
 
 
 def piece_treatment_problems(piece):
+    if type(piece.layer) is not int or not -1000 <= piece.layer <= 1000:
+        yield 'Layer must be a whole number between -1000 and 1000'
+    if not _finite(piece.pressure) or abs(piece.pressure) > MAX_PRESSURE:
+        yield 'Pressure must be between -100000 and 100000 Pa'
     for name in ('shrink_warp', 'shrink_weft'):
         if not _finite(getattr(piece, name)) or getattr(piece, name) >= 100:
             yield f'{name} must be finite and less than 100%'
@@ -918,6 +925,12 @@ def loads(text: str) -> Garment:
                 piece.setdefault('shrink_warp', 0.0)
                 piece.setdefault('shrink_weft', 0.0)
                 piece.setdefault('interfacing', None)
+    if version < 11 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('layer', 0)
+                piece.setdefault('pressure', 0.0)
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment
