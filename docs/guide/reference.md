@@ -422,10 +422,17 @@ Finished Mesh**. **Older than the simulated shape** means the existing result
 needs that update. Updates retain material replacements where possible. Keep
 the simulated garment so you can continue editing and draping.
 
-Inspect the finished surface against the body too. Smoothing can pull tight
-cloth inward even when the simulated cloth passes Check Garment. Try Density 0
-with Thickness off to inspect the plain finished surface, then add detail only
-while it remains clear of the body.
+When a body is chosen, finishing uses the same closed collision surface as
+simulation to keep smoothing and thickness clear of it. Small corrections are
+baked into the mesh and checked again when you change Density or Thickness in
+this panel. The saved result keeps a collision copy, so the body can be removed.
+Material, modifier and vertex group edits are kept when these controls change.
+Tight folded seams use a normal shell to avoid long thickness spikes.
+
+Corrections are limited by fabric thickness, edge size and nearby cloth layers.
+They do not repair cloth that was already inside the body, or fit a new pose.
+Simulate again after moving or reposing the body, then update the finished mesh.
+With no usable body, finishing keeps the cloth as it is.
 
 ## Sansar export
 

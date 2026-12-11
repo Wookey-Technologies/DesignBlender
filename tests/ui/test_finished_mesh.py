@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 
 import bpy
+import numpy as np
 from mathutils import Euler, Vector
 
 from designblender.blender import drape_record, fabric_look, finished_mesh, shape_object, simulate, state, store
@@ -152,3 +153,45 @@ def _click(ui, x, y):
     yield
     ui.send("LEFTMOUSE", "RELEASE")
     yield
+
+
+def test_finished_mesh_body_clearance_panel_undo(ui):
+    from blender.test_finish_clearance import ring, cylinder, create, surface, tree
+    from designblender.blender import body, finish_clearance
+    target = cylinder()
+    collision = body.read(bpy.context, target)
+    sample = ring()
+    obj = create(sample)
+    root = sample[0]
+    for other in bpy.context.scene.objects:
+        if other not in {root, sample[1], obj, target}:
+            other.hide_set(True)
+    root_name, name = root.name, obj.name
+    before = finish_clearance._positions(obj.data)
+    yield from _view(ui)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before finished clearance setting')
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    yield from _click(ui, sidebar.x + sidebar.width - 42, sidebar.y + 74)
+    assert root.designblender_finish.density == 2
+    p, t = surface(obj)
+    assert not tree(p, t).overlap(tree(collision.positions, collision.triangles))
+    after = finish_clearance._positions(obj.data)
+    assert np.max(abs(after-before)) > 1e-6
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    root, obj = bpy.data.objects[root_name], bpy.data.objects[name]
+    assert root.designblender_finish.density == 1
+    np.testing.assert_array_equal(finish_clearance._positions(obj.data), before)
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    root, obj = bpy.data.objects[root_name], bpy.data.objects[name]
+    assert root.designblender_finish.density == 2
+    np.testing.assert_array_equal(finish_clearance._positions(obj.data), after)
+    yield from _click(ui, sidebar.x + 20, sidebar.y + 100)
+    assert not root.designblender_finish.thickness
+    p, t = surface(obj)
+    assert not tree(p, t).overlap(tree(collision.positions, collision.triangles))
+    ui.screenshot('finished_clearance_after_panel_change')
