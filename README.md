@@ -35,7 +35,7 @@ scales the offset and row spacing while keeping the thread dimensions.
 Thread is a separate child mesh on the front of the simulated or finished
 cloth. Its material can be replaced in the Topstitching panel and is kept
 when geometry updates. Thread hides during simulation and returns when it
-stops. Sansar texture export does not include topstitching yet.
+stops. Sansar bakes flat topstitching color above prints and graphics; **Texture Size** sets its detail.
 
 ## Exporting to Sansar
 
