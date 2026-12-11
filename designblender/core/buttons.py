@@ -350,6 +350,8 @@ def split(source, target):
 
 def symmetrize(garment, piece, ids):
     """Match existing parts across the axis, making missing images when needed."""
+    from . import steam
+    steam.symmetrize(piece)
     from . import hardware
     hardware.symmetrize(garment, piece, ids)
     for name in ('buttons', 'buttonholes'):

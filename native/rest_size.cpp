@@ -84,7 +84,8 @@ double VbdScene::restStretch(uint32_t mesh, const std::vector<uint8_t>& locked) 
     return 0;
 }
 
-void VbdScene::resizeRest(uint32_t mesh, const MeshInput& source, double scale, double radius)
+void VbdScene::resizeRest(uint32_t mesh, const MeshInput& source, double scale, double radius,
+                          const std::vector<double>& triangleScales)
 {
     auto saved = snapshot(false);
     const auto range = topology.meshes.at(mesh);
@@ -102,15 +103,23 @@ void VbdScene::resizeRest(uint32_t mesh, const MeshInput& source, double scale, 
     for (uint32_t f = range.faceBegin; f < range.faceEnd; ++f)
     {
         const auto local = f - range.faceBegin;
+        const double localScale = triangleScales.empty() ? 1 : triangleScales[local];
         saved.charts[f] = source.charts[local];
         for (unsigned k = 0; k < 3; ++k)
         {
-            saved.charts[f].metric[k] = source.charts[local].metric[k] * scale;
-            saved.panelRest[f][k] = source.cornerRest.empty() ? pattern[mapping.originalTriangles[local][k]]
-                                                            : source.cornerRest[local][k] * scale;
+            saved.charts[f].metric[k] = (source.charts[local].metric[k] * localScale) * scale;
+            saved.panelRest[f][k] = source.cornerRest.empty()
+                ? (triangleScales.empty() ? pattern[mapping.originalTriangles[local][k]]
+                                          : (source.charts[local].metric[k] * localScale) * scale)
+                : (source.cornerRest[local][k] * localScale) * scale;
         }
     }
     auto& input = meshSources[mesh];
+    if (!triangleScales.empty())
+        input.cornerRest.assign(saved.panelRest.begin() + range.faceBegin,
+                                saved.panelRest.begin() + range.faceEnd);
+    else
+        input.cornerRest = source.cornerRest;
     input.bodySkinOffset = topology.meshes[mesh].bodySkinOffset =
         std::min({source.fabric.bodySkinOffset, .55 * radius,
                   radius - 2 * source.halfThickness - .0005 - 1e-6});

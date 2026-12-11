@@ -184,6 +184,9 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if self.runner is not _runner:  # ended by undo or loading a file
             return {"CANCELLED"}  # unlike FINISHED, adds no undo step
         undo = event.type == "Z" and (event.ctrl or event.oskey)
+        if undo and event.value == 'PRESS' and hasattr(self, 'steam_start'):
+            _stop()
+            return {'CANCELLED', 'PASS_THROUGH'}
         if event.value == "PRESS" and (event.type == "ESC" or undo):
             _runner.stop()
         elif event.type != "TIMER":
@@ -290,6 +293,9 @@ class DESIGNBLENDER_OT_grab_cloth(Operator):
                 and _runner.state in {"running", "settled"})
 
     def invoke(self, context, event):
+        tool = context.workspace.tools.from_space_view3d_mode('OBJECT', create=False)
+        if tool is not None and tool.idname == 'designblender.steam_tool':
+            return {'CANCELLED', 'PASS_THROUGH'}
         if not _operator._changed(context):
             result = bpy.ops.designblender.move_pin('INVOKE_DEFAULT')
             if 'CANCELLED' not in result:

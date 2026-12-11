@@ -116,6 +116,8 @@ def reframe(piece, origin, angle):
     """Convert artwork to a new local frame without moving it on the cloth."""
     from . import buttons
     buttons.reframe(piece, origin, angle)
+    from . import steam
+    steam.transform(piece, _rotation(-angle), offset=-np.asarray(origin) @ _rotation(angle))
     for graphic in piece.graphics:
         graphic.position = _vec((np.array(graphic.position) - origin) @ _rotation(angle))
         graphic.rotation = math.remainder(graphic.rotation - angle, math.tau)
@@ -129,6 +131,8 @@ def transform(piece, matrix, pivot=(0.0, 0.0), offset=(0.0, 0.0), *, side=None):
     """
     from . import buttons
     buttons.transform(piece, matrix, pivot, offset, side=side)
+    from . import steam
+    steam.transform(piece, matrix, pivot, offset, side=side)
     for graphic in piece.graphics:
         own_matrix, own_pivot, own_offset = matrix, pivot, offset
         if side is not None and graphic.position[0] * side < 0:

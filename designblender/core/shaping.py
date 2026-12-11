@@ -449,8 +449,12 @@ def _new_piece_like(garment, piece, points, outline, lines, notches):
     result.points, result.outline, result.lines, result.notches = points, outline, lines, notches
     result.layout, result.placement = copy.deepcopy(piece.layout), copy.deepcopy(piece.placement)
     result.interfacing = copy.deepcopy(piece.interfacing)
+    result.steam = copy.deepcopy(piece.steam)
     from . import graphics
     graphics.split(garment, piece, result)
+    from . import steam
+    steam.clip(piece)
+    steam.clip(result)
     return result
 
 
@@ -816,6 +820,8 @@ def _join_one(garment, seam, keep_line):
         if edge.start_handle is not None:
             edge.start_handle, edge.end_handle = editing._vec(rot @ edge.start_handle), editing._vec(rot @ edge.end_handle)
     graphics.reframe(b, -rot.T @ offset, -angle)
+    from . import steam
+    steam.join(a, b)
     rest_a, rest_b = _join_remaining(a, run_a), _join_remaining(b, run_b)
     a_on_left = (_path_signed_area(a, a.outline) > 0) == (seam.a[0].start == 0)  # along the joined edge
     ends = [shape_a[0][0], shape_a[-1][-1]]

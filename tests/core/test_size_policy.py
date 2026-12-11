@@ -19,6 +19,7 @@ _READERS = {
     'elastic': 'related_edges drawing',
     'fabric_layout': 'layout_garment',
     'fabric_metric': 'rest_metric',
+    'steam': 'grid base_points vertex_values triangle_values',
     'fabrics': 'find_fabric',
     'finish': 'build',
     'graphics': 'find on_cloth pick overlaps',
@@ -51,6 +52,7 @@ _READERS = {
 _HELPERS = {
     'buttons': 'mirror reconcile reframe transform symmetrize split',
     'graphics': 'reframe transform split',
+    'steam': 'transform mirror symmetrize rebase clip join',
     'hardware': 'reflect mirror symmetrize',
     'pattern_files': 'add_path build_piece recover_allowance',
     'placement': 'move_origin',
