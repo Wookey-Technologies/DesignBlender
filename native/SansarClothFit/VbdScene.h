@@ -513,6 +513,7 @@ public:
     bool recoveryBudgetAvailable(double pendingSeconds = 0);
     bool publish(const Soa3&, CheckPhase);
     void rebuildMaterial();
+    void rebuildPointMasses();
     void validateState() const;
     bool fail(FitStatus, const std::string&, uint32_t vertex = invalidId);
 };

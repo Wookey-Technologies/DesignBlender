@@ -625,8 +625,8 @@ The separate **Piping and Binding** mesh has its own material slots and can be
 selected in 3D. Include it with the finished cloth when using Blender's GLB or
 FBX exporter. Sansar's cloth export omits trim geometry and reports this beside
 its other omissions. DXF and SVG keep the pattern outlines and omit trims;
-save the garment or Blender file to keep them. Garment schema 13 stores trims and sizes;
-older documents load with none.
+save the garment or Blender file to keep them. Garment schema 14 stores trims, sizes and colorways;
+older documents load with one Base colorway, and with no trims when saved before schema 12.
 
 ## Zippers
 
@@ -671,8 +671,8 @@ export omits buttons and buttonholes and reports this.
 ## Hardware
 
 Hardware is any mesh you modeled: a buckle, badge, stud, D-ring or charm.
-Piping and binding remain **Trims**. Hardware is visual and rigid; it adds no
-weight or collision to the cloth in this version.
+Piping and binding remain **Trims**. Hardware stays rigid and can weigh the
+cloth down. It has no separate collision shape.
 
 In the Pattern Editor, select the **Hardware** tool to show its panel. In 3D,
 open **Hardware** in the DesignBlender sidebar. Choose the source **Mesh**, then **Place on Cloth**
@@ -695,6 +695,18 @@ in the Pattern Editor.
 Clicking the visible inside of the garment places hardware on that side.
 **Duplicate** places the copy about one part width away, finding room on the
 cloth if an edge, hole or another part blocks that position.
+
+Set **Weight (g)** to the weight of one part in grams. Zero adds none. Copies,
+rows and mirror images keep that weight. Simulation spreads the load under
+the part's projected mesh footprint, keeping its center at the fastening;
+a small or missing mesh loads at least the triangle holding the fastening.
+Weight changes inertia and gravity without stiffening the fabric. Very heavy
+parts on light cloth are limited for stability: a warning gives the weight
+actually used for that piece. Lighter parts or a wider fastening footprint
+allow more weight. The entered weights remain saved. Overlapping parts on
+one piece are reduced together, keeping their relative weights and centers.
+Restart simulation after editing the source mesh to refresh the weight
+footprint.
 
 Set **Copies** and **Offset**, then choose **Row Between Two Picks** and click
 two positions on the hardware's piece. The new copies include both picked
@@ -728,12 +740,14 @@ Pattern shape edits carry the anchor. Resizing a piece keeps the modeled
 hardware size; resizing the whole garment scales its hardware and lift too.
 Named garment sizes keep separate fastening positions and the same modeled
 part size. Moving a part changes its position in the selected size; mesh,
-rotation, scale, side and lift changes apply to every size.
+rotation, scale, side, lift and weight changes apply to every size. Resizing
+cloth or hardware keeps the weight in grams; change it explicitly when needed.
 Mirror pairs and symmetry reflect the mesh and its placement. Cuts transfer
 each anchor to its remaining cloth; joins keep it. Cutting a hole under an
 anchor removes it and reports its ID. Printed PDF patterns mark each fastening
 with a small cross and its name, including on-fold patterns. DXF and SVG omit hardware, and Sansar's
-current cloth format omits it and lists each name in the export report.
+current cloth format omits it and lists each name in the export report. If any
+part has weight, that report also warns once that Sansar v1 cannot carry it.
 
 ## Seam allowance
 
@@ -880,14 +894,43 @@ Add length for joins and ends; this is not a strip width or a final cutting leng
 Standard PDF fonts handle Latin text with accents; scripts outside standard PDF
 fonts are drawn as vector outlines from Blender's built-in font.
 
+## Colorways
+
+Open **Colorways** beside **Fabric** in the Pattern Editor, or in the 3D sidebar.
+The **Editing** label names the current look. Click a name to switch; the small
+swatches show its fabric colors. **New** and **Duplicate** copy the current look.
+Rename, move or remove looks with the buttons below the list. Keep at least one.
+
+Each look has its own fabric colors and editable Blender materials, including
+textures, texture widths, roughness and Shader Editor changes. Graphics keep
+their image and **Show in this Colorway** setting per look. Buttons, buttonholes,
+zippers, stitches and piping or binding keep their colors per look. Names,
+physical fabric settings, fabric assignments, graphic placement and geometry
+are shared. Switching keeps the exact drape and lets a running simulation continue.
+Sizes and colorways can be chosen independently.
+
+**Use in All Colorways** copies the active fabric's color and complete material
+to every look. Each copy remains editable on its own. New parts start with the
+same look in every colorway; deleting a part removes it from every colorway.
+Save the Blender file to keep the material and image links. Saved starters keep
+a companion `.looks.blend` file for their materials; keep it beside the JSON
+file when moving a starter. Older files open with one colorway named **Base**.
+See [Make three colorways](colorways.md) for a short example.
+
 ## Finished mesh
 
 After stopping simulation, open **Finished Mesh** in the 3D sidebar. Set
-**Thickness** and **Density**, then click **Create Finished Mesh**. Density runs
+**Thickness**, **Density** and **Colorway**, then click **Create Finished Mesh**. Density runs
 from 0 to 3 and controls smoothing detail. Thickness uses the fabrics' thickness
 and gives open borders a rim. Closed sewn borders are welded, meaning their
 duplicate points are joined into one surface. Open seams are left unwelded;
 read the count in the result message.
+
+**Colorway** defaults to the current look. A finished mesh keeps the chosen
+colorway when you switch the editing look. Edits to that colorway's material
+still appear on the finished mesh. Choose another colorway and update to change
+its look. If you remove its colorway, its existing materials remain on the mesh.
+Look changes alone do not make the mesh older than its drape.
 
 Choose **Quads** for cells that follow each piece's grain. **Quad Size** is in
 scene units and starts at the particle distance. Corners, holes, internal lines
@@ -933,6 +976,10 @@ the garment's front actually faces in Blender, then a Sansar **Fabric** preset.
 **-Y** rotates the export to Sansar's +Y forward; **+Y** keeps its facing.
 Fabric offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
 These are Sansar presets, separate from the fabric used to drape in Blender.
+Choose **Current Colorway**, a named look, or **All Colorways**. All Colorways
+writes numbered files with safe names beside the chosen path. Completed files
+remain if a later file fails. Export keeps the editing colorway, selection and
+undo history, including on failure.
 
 Export uses the simulated garment rather than the smoothed, thickened finished
 mesh. Simulate on the intended body and close seams first. Export refuses seam

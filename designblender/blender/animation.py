@@ -13,7 +13,7 @@ from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
 from ..solver import outfit as cloth_scene
-from . import animation_cache, body, drape_record, finished_mesh, outfit, seam_view, shape_object, state, store
+from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store
 
 _job = None
 _message = ''
@@ -26,6 +26,14 @@ def running():
 def stop():
     if _job is not None:
         _job.runner.stop(wait=False)
+
+
+def accept(root, before, after):
+    """Let a running job carry on after a save that changed only colors."""
+    if _job is not None and _job.root == root and _job.document == before:
+        _job.document = after
+        return _job
+    return None
 
 
 class Job:
@@ -55,7 +63,7 @@ class Job:
         scene.frame_set(self.start)
         self.reader = body.AnimationBody(context, self.target) if self.target else None
         bodies = [self.reader.initial] if self.reader else []
-        self.members, entries = [], []
+        self.members, entries, self.warnings = [], [], []
         for root, mode in rows:
             member = self if root == self.root else SimpleNamespace(root=root)
             shape_object.apply_size(root)
@@ -65,7 +73,10 @@ class Job:
                 raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
             if left_out:
                 raise solver.SolverError(f'{root.name}: Place every active piece before simulating an animation.')
-            data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))
+            data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root),
+                hardware_footprints=hardware_mesh.footprints(root, garment))
+            self.warnings.extend(w for w in warnings if w.startswith('Hardware '))
+            warnings = [w for w in warnings if not w.startswith('Hardware ')]
             if warnings:
                 raise solver.SolverError(f'{root.name}: ' + ' '.join(warnings))
             if not bodies and settings.gravity and not settings.floor and not data.pins:
@@ -203,6 +214,8 @@ class DESIGNBLENDER_OT_simulate_animation(Operator):
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
         _message = ''
+        for warning in _job.warnings:
+            self.report({'WARNING'}, warning)
         self.job = _job
         self.timer = context.window_manager.event_timer_add(1/30, window=context.window)
         self.job.timer, self.job.manager = self.timer, context.window_manager

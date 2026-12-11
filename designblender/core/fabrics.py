@@ -169,6 +169,8 @@ def add_fabric(garment, preset="Cotton Poplin"):
     values = _preset_values(preset)
     fabric = Fabric(id=garment.new_id("fabric"), name=_unused_name(garment, preset), **values)
     garment.fabrics.append(fabric)
+    from . import colorways
+    colorways.sync(garment)
     return fabric
 
 
@@ -177,6 +179,8 @@ def duplicate_fabric(garment, fabric_id):
     source = find_fabric(garment, fabric_id)
     fabric = replace(source, id=garment.new_id("fabric"), name=_unused_name(garment, source.name))
     garment.fabrics.append(fabric)
+    from . import colorways
+    colorways.sync(garment)
     return fabric
 
 
@@ -200,6 +204,8 @@ def delete_fabric(garment, fabric_id):
         if trim.fabric == fabric.id:
             trim.fabric = None
     garment.fabrics.remove(fabric)
+    from . import colorways
+    colorways.sync(garment)
 
 
 def set_default_fabric(garment, fabric_id):

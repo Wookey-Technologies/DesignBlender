@@ -152,11 +152,11 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
             drawing.textures.append((piece, cloth.reshape(-1, 2), image, width, tint))
         for graphic in piece.graphics:
             image = (images or {}).get(graphic.id)
-            if image and all(image.size):
+            if graphic.visible and image and all(image.size):
                 drawing.graphics.append((piece, cloth.reshape(-1, 2), graphic, image))
             corners = editing.to_table(piece, graphics.corners(graphic))
             loop = np.concatenate((corners, corners[:1]))
-            if image is None:
+            if graphic.visible and image is None:
                 segments = bands.clip_segments(np.stack((loop[:-1], loop[1:]), axis=1), cloth)
                 if len(segments):
                     drawing.lines.append((segments, 1.5, _OUTLINE))

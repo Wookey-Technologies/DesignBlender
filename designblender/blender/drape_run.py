@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 
 from .. import solver
-from . import cloth_drag, drape_record, fit, fit_map, hold_record, seam_view, shape_object, store
+from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, store
 
 
 def obstacle(root):
@@ -44,7 +44,8 @@ def prepare(run, root, bodies, settings, report):
     run.mesh_data, run.positions, left_out = shape_object.starting_shape(root, run.garment)
     if not run.mesh_data.pieces:
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
-    run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root))
+    run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
+        hardware_footprints=hardware_mesh.footprints(root, run.garment))
     run.hold_key = None
     run.simulated_body = bodies[0] if bodies else None
     if not bodies:
@@ -75,7 +76,8 @@ def resize(run):
     if run.size != 1:
         run.garment = store.load(root)
         run.mesh_data, run.positions, _ = shape_object.starting_shape(root, run.garment)
-        run.data = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root))[0]
+        run.data = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
+        hardware_footprints=hardware_mesh.footprints(root, run.garment))[0]
     if run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.key(run.garment, run.mesh_data, run.simulated_body)
         hold_record.read(shape_object.find(root), run.hold_key, run.data)
