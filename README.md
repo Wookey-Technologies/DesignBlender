@@ -6,6 +6,9 @@ result to Sansar.
 
 **Status: early development. Apple Silicon packages are available to build.**
 
+Simulate accepts open and multi-part bodies in any pose. Body guides are optional.
+See the [user guide](docs/guide/README.md).
+
 ## Building and installing
 
 On an Apple Silicon Mac, with Blender 5.3+, CMake 3.24+ and Apple's C++ tools,
@@ -19,14 +22,19 @@ The library has an ad hoc signature, without Apple notarization; a quarantined
 library can be blocked by Gatekeeper. See [packaging notes](native/PACKAGING.md)
 for the tested download behavior and the steps still needed for Windows/Linux.
 
-## Exporting to Sansar
+## User guide
 
-Once a garment has a draped 3D shape with closed seams (within 4 mm), choose
-**File > Export > Sansar Garment (.glb)** or use the **Sansar Export** panel in
-the 3D View sidebar's **DesignBlender** tab. The exporter welds sewn edges,
-packs pattern coordinates into non-overlapping corner rest and UVs, selects a
-Sansar fabric preset, rotates `-Y`-facing garments 180 degrees around Z to face
-Sansar's `+Y` forward axis, and verifies the resulting GLB before writing it.
+Start with the [guide contents](docs/guide/README.md), then make a
+[sleeveless top](docs/guide/first-garment.md) or dress a
+[non-human body](docs/guide/any-body.md).
+
+The [tool reference](docs/guide/reference.md) covers drawing, shaping, sewing,
+placement, simulation, Fit, fabrics, graphics, closures, cutting patterns,
+finished meshes and Sansar export. See [troubleshooting](docs/guide/troubleshooting.md)
+when a tool refuses an edit or a garment does not drape as expected.
+
+Sansar export has not been tried in the Sansar client. DXF files from other
+programs are untested.
 
 ## Development
 

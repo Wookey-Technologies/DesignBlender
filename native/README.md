@@ -8,6 +8,39 @@ C++17 compiler, and downloads Eigen 3.4.0 the first time. The library goes to
 `designblender/solver/bin/`, which is not committed. Without it, the rest of
 the add-on still works and the solver reports that it is unavailable.
 
+See [small-detail measurements](SMALL_DETAILS.md) for the measured effects of
+clipped corners, darts and other short edges on falling and settled drape.
+See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.
+See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grabs.
+See [held-band measurements](HELD_BANDS.md) for body support, spacing and restart behavior.
+See [live Fit](FIT.md) for rest-size updates, stretch limits and reference measurements.
+See [layers and pressure](LAYERS.md) for outside selection, recovery and inflation measurements.
+See [hardware weight](HARDWARE_WEIGHT.md) for added mass, limits and measurements.
+See [thread measurements](THREADS.md) for automatic thread counts and Blender's core budget.
+
+## Fast cloth motion
+
+`fast_cloth.cpp` checks swept vertex/triangle and edge/edge distances when
+cloth leaves the ordinary contact ball. It limits only the offending feature
+vertices, then rechecks every face touching a changed vertex using the actual
+new moves. After eight rounds unresolved contacts stop their two triangles;
+after sixteen rounds the proposed move stops. Shared points and rest neighbor
+exclusions remain excluded.
+
+The guess, contact color corrections and whole-step move use the same local
+check. There is no discarded trial or recursive retry. Invalid guess triangles
+also reduce only their own corners, followed by another contact check. Queries reuse the face
+tree at its gather anchor, expanded by all intervening travel, and check leaves
+against their actual swept boxes.
+
+Free points retain their larger body-safe bounds. Contact bounds refresh as
+their margin is spent; body bounds keep their original center. Frozen or held
+points cannot settle free cloth. `cloth_translation.cpp` still repairs a stalled
+hand pull or free internal fold. Free translation requires one isolated
+connected group; held groups must have a stalled center of mass. Fresh contacts,
+local swept limits and the element path check guard these corrections. No timestep,
+gravity, air drag or user speed setting changes.
+
 ## Origin of SansarClothFit
 
 Copied from `Code/Common/Libraries/SansarClothFit` in the Sansar client
@@ -15,9 +48,126 @@ repository, branch `codex/blender-clothing`, commit
 `c3eb8222540e635ba8d0b68fdf264d3b262ef64d`. Differences:
 
 - `VbdScene.cpp` includes Eigen as `<Eigen/...>` instead of by relative path.
+- `CpuExecutor.h` exposes its participant count for native regression checks.
+- `CpuExecutor.cpp` scopes macOS workers to user-initiated priority through
+  `thread_priority.h`. C API calls use the same scope. Previous priorities
+  return afterward, and higher drawing priorities stay unchanged.
+- `SeamModel.cpp` and `VbdScene.cpp` no longer average the rest positions of
+  two panels at their seam. That gave wrong fold stiffness for most layouts and
+  refused seams between mirrored edges, such as shoulders. Lengths and areas
+  are measured within each panel, and joined particles keep the rest position
+  of the first panel. A seam whose sides cross has no fold stiffness where they
+  meet; before, it stopped the simulation.
+- `SeamModel.h` and `SeamModel.cpp` add a signed rest angle to seam hinges,
+  using the existing dihedral energy and force with a wrapped angle difference.
+  The default remains zero. This small change is needed while seams are still
+  closing; the original seam model only supports flat hinges. `capi.cpp` also
+  writes the angle onto both boundary edges in `MeshInput::foldAngles`, so the
+  existing weld keeps the fold after the seam closes. It converts mountain and
+  valley signs using triangle winding, independently of edge or seam direction.
+- `FabricModel.h` defines one added stiffness per metre of nonzero authored
+  crease. `VbdScene.cpp` and `SeamModel.cpp` add it to internal, welded, and
+  open seam hinges, scaled by rest edge length. Zero-angle edges keep their
+  original stiffness. See `FOLDS.md` for the chosen value and measured limits.
+- `VbdScene.cpp` calls the DesignBlender fast-motion check for guesses and
+  color corrections, guards a stalled translation correction, and excludes
+  frozen and hand-held points from the free cloth settling estimate, as described above.
+- `Topology.h` adds optional `MeshInput::triangleFabrics`. `VbdScene.cpp`
+  cooks each triangle's membrane, mass and hinge rigidity from it. Materials
+  remain attached to source triangles through seam welding and snapshot
+  restoration. `VbdScene.h` adds derived vertex rest areas: contact and settle
+  calculations cannot divide mixed mass by one mesh density. `FabricModel.h`
+  adds the shared harmonic-mean rule for hinges between fabrics. Mixed-cloth
+  welds combine velocity by incident mass to conserve momentum at the join.
+- `MeshInput::pointMasses` adds kilograms at original cloth points. The
+  DesignBlender `hardware_weight.cpp` accumulates them after fabric areas are
+  cooked; Fit and welds retain the original point mapping. Weighted seam welds
+  conserve momentum. The existing moving-body carry and contact certificates
+  stay unchanged; the subsequent solve uses full mass. See `HARDWARE_WEIGHT.md`.
 - Left out: the importer for Sansar garment files (`V1Conversion`), which needs
   a file outside the library, `DynamicReplay.h`, and the project files.
+- `VbdScene` includes tension-only elastic in its vertex blocks and energy
+  checks, rebuilding neighbors through seam welding. Changed triangle metrics
+  supply bending corner rest too; Fit scales elastic and those corners. See
+  `ELASTIC.md` for the force law and measurements.
 
 Make changes in `capi.cpp` where possible, so the copy stays easy to update.
-When a function or struct in `capi.cpp` changes, raise `dbs_version()` there
+When a C function signature or public struct layout in `capi.cpp` changes, raise `dbs_version()` there
 and `_VERSION` in the Python backend.
+
+## Mixed fabrics
+
+Upstream grain coordinates are per triangle (`TriangleChart`); membrane
+coefficients are cooked per triangle (`RestTriangle`), mass is accumulated at
+vertices, bending is per hinge, and an open sewing chain has its own stiffness
+and bending. Upstream supplies their physical parameters per mesh. Collision
+friction, half-thickness and body clearance are mesh properties throughout
+topology, detection, recovery, floor contact and the movement certificates.
+
+The adapter passes a fabric table and one fabric index per triangle (introduced in C ABI 5).
+Every triangle selects its piece's fabric, including the garment default.
+Density, warp and weft stretch, shear, and bending use those local values.
+As before, bending is isotropic: each fabric's warp and weft bending values
+are averaged before use. A vertex shared by sewn pieces carries the sum of
+all incident triangle masses, each density times rest area divided by three.
+When an open seam closes, mixed-cloth velocities are combined by those
+masses. A light piece cannot give a heavy piece an equal share of its speed.
+
+We considered three ways to handle collision properties:
+
+| Approach | Consequence |
+| --- | --- |
+| Separate meshes for each fabric | Needs cross-mesh sewing and welding changes; the existing weld operates within one source mesh. |
+| Local collision properties in the vendor | Must change all primitive contact gaps, body recovery, floor terms and movement certificates, plus material ownership after welding. |
+| One conservative collision value | Uses the existing collision and sewing paths without changing their topology or certificates. |
+
+We use the last approach: the **largest thickness and highest friction among
+assigned triangles** apply to the whole garment. Designers receive a warning
+for each differing property. Thin cloth can stand farther from a body and
+slide less readily in a mixed garment. The shared search radius checks this
+actual thickness against every piece's spacing; even a small thick piece
+raises the requirement for the garment. Clearance, Poisson contraction
+(`nuWeftWarp = .2`), gravity, air drag and settle damping also remain shared.
+
+At a boundary between fabrics, physical bending rigidity is the harmonic mean
+`2 Da Db / (Da + Db)`, treating the two half-width supports as springs in
+series. Either zero rigidity makes the join freely bendable. Equal fabrics
+keep exactly their original rigidity. This rule applies both before sewing
+closes and after welding; the existing rest-length and area factors remain.
+Each sewing chain stays in one piece on each side. Its closing stiffness uses
+the larger of the two fabrics' geometric-mean membrane stiffnesses. Authored
+folds retain their signed angle and existing extra crease stiffness.
+
+One-fabric inputs keep the original material and area arithmetic. A saved
+pre-change reference gave exactly equal positions (maximum difference 0 m)
+for a hanging panel after 240 steps and internal/seam folds after 120 steps.
+
+`scripts/build_native.sh` also builds `test_fabrics`; `scripts/test.sh` runs it
+through the core tests. It checks triangle masses, warp/weft/shear energies,
+mixed seam rigidity before and after welding, restored material, and collision
+values, plus momentum when an open mixed seam welds. Blender tests compare
+hanging panels with their separate runs in both grain directions, clamp stiff
+and limp strips, sew a denim waistband to a light skirt on a body, and
+exercise mixed frozen cloth, grabbing and folds.
+The hanging length ratios match separate runs within 0.0001; whole-scene
+settle damping and vertex coloring can change the small sideways drift.
+After 30 simulated seconds, the stiff and limp strips' tips sag 28.4 mm and
+77.0 mm respectively. These are finite-time measurements, not an equilibrium
+calibration of the solver.
+
+Run `tests/measure_fabrics.py` with Blender for a repeatable 10,918-point sewn
+garment benchmark on an ellipsoid. It alternates one default fabric and a
+default/denim pair, with equal collision properties, for three runs of 30
+warm-up and 120 timed steps each. This includes physical sewing; differences
+in material response can change contact work. Only material cooking does
+additional work for assigning fabrics; stepping uses the prepared values.
+On an Apple M4 Max, macOS arm64, Blender 5.3.1, median step times were
+17.610 ms for one fabric and 17.570 ms for two (0.998 times the single-fabric
+cost). Preparation took 0.096–0.100 s. This short sewing benchmark does not
+establish long-run performance on deeply folded garments or other platforms.
+
+The mixed self-contact regression verifies the conservative thickness and
+frozen lower sheet. The self-impact tests also drop mixed layers from 400 mm,
+with 5 and 20 mm particle distances in both orders, frozen and released lower
+layers, and with and without a body. See `SELF_IMPACT.md` for the fast-motion
+checks and their measured limits.

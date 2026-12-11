@@ -12,7 +12,7 @@ from bpy.types import Object, PropertyGroup
 from ..core.document import piece_edges
 from . import store
 
-selection: set[str] = set()  # IDs of pieces, points, edges, lines, notches and seams
+selection: set[str] = set()  # IDs of pieces, points, edges, lines, notches, seams and attachments
 hover = None  # picking.Hit under the pointer, or None
 overlay = None  # pattern_editor.Drawing that a running tool shows on top
 
@@ -89,9 +89,14 @@ def parse_length(context, text):
 
 def _ids(garment):
     result = {seam.id for seam in garment.seams}
+    result |= {attachment.id for attachment in garment.attachments}
+    result |= {stitch.id for stitch in garment.stitches}
+    result |= {trim.id for trim in garment.trims}
     for piece in garment.pieces:
         result |= {piece.id, *piece.points}
         result |= {edge.id for edge in piece_edges(piece)}
+        result |= {g.id for g in piece.graphics}
+        result |= {x.id for x in piece.buttons + piece.buttonholes + piece.hardware}
         result |= {line.id for line in piece.lines} | {notch.id for notch in piece.notches}
     return result
 

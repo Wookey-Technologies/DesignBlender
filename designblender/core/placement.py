@@ -5,6 +5,8 @@ import math
 
 import numpy as np
 
+from .body_guides import matrix_to_quat
+
 # Radii and slant distances at or below this are treated as reaching the apex.
 MIN_RADIUS = 1e-6  # m
 
@@ -23,7 +25,7 @@ def rotation_matrix(quaternion):
 
 
 def positions(garment, piece, rest):
-    """World positions of (k, 2) points given in the piece's own frame."""
+    """Positions in world space on a guide, or in the garment's frame when free."""
     placement = piece.placement
     if placement is None:
         raise PlacementError(f"{piece.name} is not placed in 3D yet")
@@ -41,6 +43,50 @@ def positions(garment, piece, rest):
     return _place_on_guide(guide, placement, rest, piece.name)
 
 
+def move_origin(garment, piece, origin, angle):
+    """Keep placement and artwork on the cloth when its own frame changes.
+
+    `origin` and `angle` are the new frame in the old one. This is exact off a
+    guide, and for a piece wrapped around a cylinder.
+    """
+    from . import graphics
+    graphics.reframe(piece, origin, angle)
+    placement = piece.placement
+    if placement is None:
+        return
+    if placement.guide is None:
+        rotation = rotation_matrix(placement.rotation)
+        c, s = math.cos(angle), math.sin(angle)
+        placement.location = tuple(float(v) for v in rotation @ (*origin, 0.0) + placement.location)
+        placement.rotation = matrix_to_quat(rotation @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]))
+        return
+    guide = next((g for g in garment.guides if g.id == placement.guide), None)
+    if guide is None:
+        return
+    c, s = math.cos(placement.tilt), math.sin(placement.tilt)
+    u, v = origin[0] * c - origin[1] * s, origin[0] * s + origin[1] * c
+    slope = (guide.end_radius - guide.start_radius) / guide.length
+    radius = guide.start_radius + slope * placement.height
+    if radius > MIN_RADIUS:
+        placement.around = float(placement.around + u / radius)
+        placement.height = float(placement.height + v / math.hypot(1.0, slope))
+    placement.tilt = math.remainder(placement.tilt + angle, math.tau)
+
+
+def guide_frame(guide, around, height):
+    """World origin, around tangent, upward tangent and normal on a guide."""
+    slope = (guide.end_radius - guide.start_radius) / guide.length
+    radius = guide.start_radius + slope * height
+    inv_sec = 1.0 / math.hypot(1.0, slope)
+    sin_b = slope * inv_sec
+    cos_a, sin_a = math.cos(around), math.sin(around)
+    rot = rotation_matrix(guide.rotation)
+    return (rot @ np.array([radius * cos_a, radius * sin_a, height]) + guide.location,
+            rot @ np.array([-sin_a, cos_a, 0.0]),
+            rot @ np.array([sin_b * cos_a, sin_b * sin_a, inv_sec]),
+            rot @ np.array([inv_sec * cos_a, inv_sec * sin_a, -sin_b]))
+
+
 def _place_on_guide(guide, placement, rest, piece_name):
     """Roll 2D pattern points onto a cylinder or cone guide without stretching."""
     slope = (guide.end_radius - guide.start_radius) / guide.length
@@ -55,14 +101,8 @@ def _place_on_guide(guide, placement, rest, piece_name):
     u = rest[:, 0] * cos_t - rest[:, 1] * sin_t
     v = rest[:, 0] * sin_t + rest[:, 1] * cos_t
 
-    # Orthonormal frame at the piece's origin on the guide:
-    # t_x toward increasing around, t_y along the surface toward +Z, normal outward.
-    cos_a, sin_a = math.cos(placement.around), math.sin(placement.around)
-    t_x = np.array([-sin_a, cos_a, 0.0])
     inv_sec = 1.0 / math.hypot(1.0, slope)  # cos of cone half-angle
     sin_b = slope * inv_sec                 # signed sin of cone half-angle
-    t_y = np.array([sin_b * cos_a, sin_b * sin_a, inv_sec])
-    normal = np.array([inv_sec * cos_a, inv_sec * sin_a, -sin_b])
 
     # Flat-development curvature gamma (0 on a cylinder) and normal curvature
     # kappa along t_x (0 when flat). Both remain finite across the cylinder
@@ -89,11 +129,8 @@ def _place_on_guide(guide, placement, rest, piece_name):
     cy = (2.0 * v + gamma * (u * u + v * v)) / (q + 1.0) - gamma * half_bend
     cn = -kappa * half_bend
 
-    local_origin = np.array([radius * cos_a, radius * sin_a, placement.height])
-    guide_rot = rotation_matrix(guide.rotation)
-    world_origin = guide_rot @ local_origin + guide.location
-    place_rot = rotation_matrix(placement.rotation)
-    basis = np.array([t_x, t_y, normal]) @ (place_rot @ guide_rot).T
+    world_origin, *frame = guide_frame(guide, placement.around, placement.height)
+    basis = np.array(frame) @ rotation_matrix(placement.rotation).T
     return np.column_stack([cx, cy, cn]) @ basis + world_origin + placement.location
 
 

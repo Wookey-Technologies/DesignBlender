@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import curves, document as doc, editing
+from designblender.core import curves, document as doc, editing, mirroring, symmetry
 from designblender.core.editing import EditError
 from samples import pair_up, two_panels
 
@@ -55,13 +55,16 @@ class EditingTest(unittest.TestCase):
         np.testing.assert_allclose(a, b, rtol=0, atol=tolerance)
 
     def assertMirrored(self, g):
-        pair = g.pairs[0]
-        a, b = g.piece(pair.a), g.piece(pair.b)
-        self.assertEqual(len(a.outline), len(b.outline))
-        edges = {e.id: e for e in doc.piece_edges(b)}
-        for edge in doc.piece_edges(a):
-            self.assertClose(editing.edge_curve(a, edge) * (-1, 1),
-                             editing.edge_curve(b, edges[pair.match[edge.id]]))
+        self.assertTrue(g.pairs)
+        for pair in g.pairs:
+            if not pair.shape:
+                continue
+            a, b = g.piece(pair.a), g.piece(pair.b)
+            self.assertEqual(len(a.outline), len(b.outline))
+            edges = {e.id: e for e in doc.piece_edges(b)}
+            for edge in doc.piece_edges(a):
+                self.assertClose(editing.edge_curve(a, edge) * (-1, 1),
+                                 editing.edge_curve(b, edges[pair.match[edge.id]]))
 
 
 class CreateTest(EditingTest):
@@ -366,7 +369,10 @@ class RandomEditsTest(EditingTest):
         done = {}
         for seed in range(30):
             rng = random.Random(seed)
-            g = mirrored_panels() if seed % 2 else two_panels()
+            g = mirrored_panels() if seed % 3 == 1 else two_panels()
+            if seed % 3 == 2:
+                for piece in g.pieces:
+                    symmetry.make_symmetric(g, piece.id)
             for _ in range(60):
                 edges = [e for p in g.pieces for e in p.outline]
                 points = [i for p in g.pieces for i in p.points]
@@ -379,6 +385,10 @@ class RandomEditsTest(EditingTest):
                     ("points", lambda: editing.transform_points(g, rng.sample(points, 2), near(0.05))),
                     ("scale", lambda: editing.scale_pieces(g, [g.pieces[0].id], (1.1, 0.9), near(1))),
                     ("rotate", lambda: editing.rotate_pieces(g, [g.pieces[0].id], rng.random(), near(1))),
+                    ("pair", lambda: mirroring.pair_pieces(g, g.pieces[0].id, g.pieces[1].id)),
+                    ("unpair", lambda: mirroring.unpair(g, [g.pieces[0].id])),
+                    ("mirror", lambda: mirroring.mirror_copy(g, [g.pieces[0].id]) if len(g.pieces) < 6 else None),
+                    ("link", lambda: mirroring.set_link(g, g.pairs[0].id, shape=not g.pairs[0].shape) if g.pairs else None),
                 ])
                 before = doc.dumps(g)
                 try:
@@ -389,7 +399,110 @@ class RandomEditsTest(EditingTest):
                 doc.validate(g)
                 if g.pairs:
                     self.assertMirrored(g)
-        self.assertEqual(len(done), 7, done)
+                from test_symmetry import assert_symmetric
+                for piece in g.pieces:
+                    if piece.symmetry is not None:
+                        assert_symmetric(self, g, piece)
+        self.assertEqual(len(done), 11, done)
+
+
+class ExactDraftingTest(EditingTest):
+    def test_set_point_position_on_rotated_linked_and_symmetric_pieces(self):
+        g = mirrored_panels()
+        a, b = g.pieces
+        editing.rotate_pieces(g, [a.id], math.radians(35), (0.0, 0.0))
+        pid = a.outline[1].start
+        editing.set_point_position(g, pid, (0.22, -0.33))
+        np.testing.assert_allclose(a.points[pid], (0.22, -0.33), atol=1e-12)
+        self.assertMirrored(g)
+        doc.validate(g)
+
+        # Symmetry keeps the mirrored corner matched and axis points on X = 0.
+        sym_g = doc.new_garment("Sym")
+        p = editing.add_rectangle(sym_g, "Front", (-0.2, -0.3), (0.2, 0.3))
+        symmetry.make_symmetric(sym_g, p.id)
+        corner = p.outline[1].start
+        other = p.symmetry[corner]
+        editing.set_point_position(sym_g, corner, (0.28, -0.25))
+        np.testing.assert_allclose(p.points[corner], (0.28, -0.25), atol=1e-12)
+        np.testing.assert_allclose(p.points[other], (-0.28, -0.25), atol=1e-12)
+        doc.validate(sym_g)
+
+    def test_set_edge_length_straight_curved_and_symmetric(self):
+        # Straight edge on a rotated piece keeps start and direction and moves end.
+        g = two_panels()
+        piece = g.pieces[0]
+        editing.rotate_pieces(g, [piece.id], math.radians(25), (0.0, 0.0))
+        edge = piece.outline[1]  # vertical right edge
+        start_before = np.array(piece.points[edge.start])
+        end_before = np.array(piece.points[edge.end])
+        direction = (end_before - start_before) / np.hypot(*(end_before - start_before))
+        editing.set_edge_length(g, edge.id, 0.75)
+        np.testing.assert_allclose(piece.points[edge.start], start_before, atol=1e-12)
+        np.testing.assert_allclose(piece.points[edge.end], start_before + direction * 0.75, atol=1e-12)
+        self.assertAlmostEqual(curves.length(editing.edge_curve(piece, edge)), 0.75, places=9)
+        doc.validate(g)
+
+        # Curved edge scales its handles along so arc length matches exactly.
+        g2 = mirrored_panels()
+        a = g2.pieces[0]
+        edge = a.outline[0]
+        editing.bend_edge(g2, edge.id, 0.5, (0.0, -0.06))
+        old_len = curves.length(editing.edge_curve(a, edge))
+        old_start = np.array(a.points[edge.start])
+        old_h0, old_h1 = np.array(edge.start_handle), np.array(edge.end_handle)
+        target_len = old_len * 1.4
+        editing.set_edge_length(g2, edge.id, target_len)
+        np.testing.assert_allclose(a.points[edge.start], old_start, atol=1e-12)
+        np.testing.assert_allclose(edge.start_handle, old_h0 * 1.4, atol=1e-12)
+        np.testing.assert_allclose(edge.end_handle, old_h1 * 1.4, atol=1e-12)
+        self.assertAlmostEqual(curves.length(editing.edge_curve(a, edge)), target_len, places=9)
+        self.assertMirrored(g2)
+        doc.validate(g2)
+
+        # Self-symmetric curved edge straddling the axis scales symmetrically.
+        g3 = doc.new_garment("SymCurve")
+        p = editing.add_rectangle(g3, "Front", (-0.2, -0.3), (0.2, 0.3))
+        symmetry.make_symmetric(g3, p.id)
+        bottom = p.outline[0]
+        editing.bend_edge(g3, bottom.id, 0.5, (0.0, -0.05))
+        editing.set_edge_length(g3, bottom.id, 0.60)
+        self.assertAlmostEqual(curves.length(editing.edge_curve(p, bottom)), 0.60, places=9)
+        self.assertAlmostEqual(p.points[bottom.start][0], -p.points[bottom.end][0], places=9)
+        # Edge ending on the symmetry axis moves its free start point instead.
+        editing.split_edge(g3, p.outline[2].id, 0.5)
+        to_axis = next(e for e in p.outline if p.symmetry[e.end] == e.end and p.symmetry[e.start] != e.start)
+        editing.set_edge_length(g3, to_axis.id, 0.25)
+        self.assertAlmostEqual(curves.length(editing.edge_curve(p, to_axis)), 0.25, places=9)
+        self.assertAlmostEqual(p.points[to_axis.end][0], 0.0, places=12)
+        doc.validate(g3)
+
+    def test_exact_drafting_refuses_invalid_edits_and_reconciles_parts(self):
+        from designblender.core import buttons, lines
+        g = doc.new_garment("Parts")
+        p = editing.add_rectangle(g, "Front", (-0.2, -0.3), (0.2, 0.3))
+        hole_id = lines.add_rectangle(g, p.id, (-0.05, -0.05), (0.05, 0.05))
+        p.lines[0].hole = True
+        btn_in = buttons.add(g, p.id, (0.0, 0.2))
+        btn_edge = buttons.add(g, p.id, (0.18, 0.0))
+        pin_edge = doc.Pin(g.new_id("pin"), (0.18, 0.1))
+        p.pins.append(pin_edge)
+
+        # Collapsing an edge raises the same message as dragging and leaves document unchanged.
+        before = doc.dumps(g)
+        with self.assertRaisesRegex(EditError, "Two corners would be at the same place"):
+            editing.set_point_position(g, p.outline[0].end, p.points[p.outline[0].start])
+        self.assertEqual(doc.dumps(g), before)
+        with self.assertRaisesRegex(EditError, "Two corners would be at the same place"):
+            editing.set_edge_length(g, p.outline[0].id, 0.0)
+        self.assertEqual(doc.dumps(g), before)
+
+        # Shrinking the piece drops parts outside the cloth while keeping interior ones.
+        editing.set_edge_length(g, p.outline[0].id, 0.25)
+        self.assertEqual([b.id for b in p.buttons], [btn_in.id])
+        self.assertEqual(p.pins, [])
+        self.assertEqual(p.lines[0].id, hole_id)
+        doc.validate(g)
 
 
 if __name__ == "__main__":

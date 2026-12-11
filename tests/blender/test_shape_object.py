@@ -2,15 +2,17 @@
 import time
 import unittest
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix
 
 from designblender.blender import shape_object, store
 from designblender.blender.delaunay import cdt
-from designblender.core import drape, meshing
+from designblender.core import drape, meshing, placement
 from designblender.core.document import Placement
 from samples import add_rectangle, two_panels
+from small_details import pattern
 
 
 def roll(rest):
@@ -43,6 +45,16 @@ class TransferTest(unittest.TestCase):
         mesh = meshing.build(self.g, cdt)
         positions, _ = drape.transfer(self.shape, mesh)
         np.testing.assert_allclose(positions, roll(mesh.rest), atol=FLATNESS)
+
+    def test_curved_bodice_keeps_its_drape_after_remeshing(self):
+        g = pattern("curves", 0.02)
+        old = meshing.build(g, cdt)
+        shape = shape_of(old, roll(old.rest))
+        g.particle_distance = 0.01
+        mesh = meshing.build(g, cdt)
+        positions, missing = drape.transfer(shape, mesh)
+        self.assertEqual(missing, [])
+        np.testing.assert_allclose(positions, roll(mesh.rest), atol=6e-4)
 
     def test_grown_piece_continues_the_shape(self):
         front = self.g.pieces[0]
@@ -115,8 +127,32 @@ class ShapeObjectTest(unittest.TestCase):
         mesh = meshing.build(self.g, cdt)
         self.assertEqual(shape_object.show(self.root, mesh, roll(mesh.rest)), obj)
         self.assertEqual(len(obj.data.vertices), len(mesh.rest))
-        self.assertEqual(obj.data.materials[0].name, "Denim")
+        self.assertEqual([m.name for m in obj.data.materials], ["Default", "Denim"])
         self.assertEqual(len(bpy.data.meshes), before)
+
+    def test_edit_mode_reads_hand_edits_and_refuses_changes(self):
+        self.g.pieces[0].placement = Placement()
+        mesh, positions, _ = shape_object.starting_shape(self.root, self.g)
+        obj = shape_object.show(self.root, mesh, positions)
+        before, meshes = shape_object.read(obj), len(bpy.data.meshes)
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.mode_set(mode="EDIT")
+        try:
+            edit = bmesh.from_edit_mesh(obj.data)
+            edit.verts.ensure_lookup_table()
+            edit.verts[0].co.z += 0.25
+            shape = shape_object.read(obj)
+            np.testing.assert_allclose(shape.positions[0] - before.positions[0], (0, 0, 0.25), atol=1e-6)
+            np.testing.assert_array_equal(shape.positions[1:], before.positions[1:])
+            np.testing.assert_array_equal(shape.rest, before.rest)
+            np.testing.assert_array_equal(shape.vertex_piece, before.vertex_piece)
+            np.testing.assert_array_equal(shape.triangles, before.triangles)
+            with self.assertRaisesRegex(placement.PlacementError, "Leave Edit Mode"):
+                shape_object.sync(self.root, self.g, [self.g.pieces[0].id])
+        finally:
+            bpy.ops.object.mode_set(mode="OBJECT")
+        self.assertEqual(len(bpy.data.meshes), meshes)
+        np.testing.assert_array_equal(shape_object.read(obj).positions, shape.positions)
 
     def test_starting_shape(self):
         front, back = self.g.pieces

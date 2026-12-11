@@ -1,0 +1,178 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Blender's own Mesh Cache playback, with the drape kept underneath."""
+
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import uuid
+
+import bpy
+import numpy as np
+from bpy.app.handlers import persistent
+
+from ..export import point_cache
+from . import shape_object, store
+
+PROPERTY = 'designblender_animation'
+MODIFIER = 'Garment Animation'
+_saving = False
+
+
+def record(obj):
+    return json.loads(obj[PROPERTY]) if obj is not None and PROPERTY in obj else None
+
+
+def enabled(obj):
+    saved = record(obj)
+    modifier = obj.modifiers.get(MODIFIER) if obj is not None else None
+    return saved is not None and not saved['stale'] and modifier is not None
+
+
+def stamp(obj):
+    coordinates = np.empty(len(obj.data.vertices) * 3, np.float32)
+    obj.data.vertices.foreach_get('co', coordinates)
+    digest = hashlib.sha256(coordinates.tobytes())
+    for collection, attribute in ((obj.data.loops, 'vertex_index'), (obj.data.polygons, 'loop_total')):
+        values = np.empty(len(collection), np.int32)
+        collection.foreach_get(attribute, values)
+        digest.update(values.tobytes())
+    digest.update(str(obj.data.get(shape_object._TOPOLOGY)).encode())
+    return digest.hexdigest()
+
+
+def folder():
+    if bpy.data.filepath:
+        blend = Path(bpy.data.filepath)
+        return blend.parent / (blend.stem + '_cache')
+    return Path(tempfile.gettempdir()) / 'designblender-animation'
+
+
+def writer(points):
+    directory = folder()
+    directory.mkdir(parents=True, exist_ok=True)
+    return point_cache.Writer(directory / (uuid.uuid4().hex + '.pc2'), points)
+
+
+def clear(obj):
+    modifier = obj.modifiers.get(MODIFIER)
+    if modifier is not None:
+        obj.modifiers.remove(modifier)
+    if PROPERTY in obj:
+        del obj[PROPERTY]
+
+
+def attach(root, obj, cache, start, diagnostics):
+    clear(obj)
+    modifier = obj.modifiers.new(MODIFIER, 'MESH_CACHE')
+    modifier.cache_format = 'PC2'
+    modifier.filepath = bpy.path.relpath(cache.path) if bpy.data.filepath else cache.path
+    modifier.frame_start = start
+    modifier.frame_scale = 1
+    modifier.interpolation = 'LINEAR'
+    obj[PROPERTY] = json.dumps(dict(start=start, end=start + cache.count-1,
+                                   path=cache.path,
+                                   document=root[store.PROPERTY], shape=stamp(obj), stale=False,
+                                   diagnostics=diagnostics))
+
+
+def invalidate(root):
+    if root is None:
+        return
+    obj = shape_object.find(root)
+    saved = record(obj)
+    if saved is None or saved['stale']:
+        return
+    saved['stale'] = True
+    obj[PROPERTY] = json.dumps(saved)
+    modifier = obj.modifiers.get(MODIFIER)
+    if modifier is not None:
+        modifier.show_viewport = modifier.show_render = False
+
+
+def accept(root, before, after):
+    """Keep a recording valid after a save that changed only colors."""
+    obj = shape_object.find(root)
+    saved = record(obj)
+    if saved is not None and not saved['stale'] and saved['document'] == before:
+        saved['document'] = after
+        obj[PROPERTY] = json.dumps(saved)
+
+
+def positions(obj, frame):
+    saved = record(obj)
+    modifier = obj.modifiers.get(MODIFIER)
+    if saved is None or saved['stale'] or modifier is None:
+        raise ValueError('Simulate the animation again before choosing a drape frame.')
+    if not saved['start'] <= frame <= saved['end']:
+        raise ValueError('Choose a completed frame of the garment animation.')
+    local = point_cache.sample(bpy.path.abspath(modifier.filepath), frame - saved['start'])
+    matrix = np.asarray(shape_object.world_matrix(obj))
+    return local @ matrix[:3, :3].T + matrix[:3, 3]
+
+
+@persistent
+def changed(scene, depsgraph):
+    for root in store.roots(scene):
+        obj = shape_object.find(root)
+        saved = record(obj)
+        if saved is None or saved['stale']:
+            continue
+        if (root[store.PROPERTY] != saved['document'] or obj.mode != 'OBJECT'
+                or stamp(obj) != saved['shape']):
+            invalidate(root)
+
+
+@persistent
+def saved(*_):
+    if not bpy.data.filepath:
+        return
+    for obj in bpy.data.objects:
+        if PROPERTY not in obj:
+            continue
+        modifier = obj.modifiers.get(MODIFIER)
+        if modifier is None:
+            continue
+        entry = record(obj)
+        source = Path(entry['path'])
+        if not source.exists():
+            source = Path(bpy.path.abspath(modifier.filepath))
+        destination = folder() / source.name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if source.resolve() != destination.resolve() and source.exists():
+            shutil.copyfile(source, destination)
+        modifier.filepath = bpy.path.relpath(str(destination))
+        entry['path'] = str(destination)
+        obj[PROPERTY] = json.dumps(entry)
+
+
+@persistent
+def after_save(*_):
+    global _saving
+    if _saving or not bpy.data.filepath:
+        return
+    moved = any(PROPERTY in obj and obj.modifiers.get(MODIFIER) is not None
+                and Path(record(obj)['path']).parent != folder()
+                for obj in bpy.data.objects)
+    if moved:
+        # Blender assigns the destination filename after save_pre. Save once
+        # more on first Save / Save As so native playback has the portable path.
+        saved()
+        _saving = True
+        try:
+            bpy.ops.wm.save_mainfile()
+        finally:
+            _saving = False
+
+
+def register():
+    bpy.app.handlers.depsgraph_update_post.append(changed)
+    bpy.app.handlers.save_pre.append(saved)
+    bpy.app.handlers.save_post.append(after_save)
+
+
+def unregister():
+    bpy.app.handlers.depsgraph_update_post.remove(changed)
+    bpy.app.handlers.save_pre.remove(saved)
+    bpy.app.handlers.save_post.remove(after_save)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: see native/README.md.
 // Own scheduling/state/execution. Attributed kernels in FabricModel/OgcContact.
 #include "VbdScene.h"
 #include "BodyContactField.h"
@@ -7,6 +8,8 @@
 #include "SpeedProfile.h"
 #include "AnalyticCapsules.h"
 #include "PlacementSize.h"
+#include "../fast_cloth.h" // DesignBlender: guard travel beyond the cloth query ball.
+#include "../cloth_translation.h"
 #include <map>
 #define EIGEN_MPL2_ONLY
 #include <Eigen/SparseCholesky>
@@ -61,6 +64,11 @@ std::vector<Vec3> VbdScene::expand(uint32_t mesh, const Soa3& values) const {
     return result;
 }
 uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegacySeams) {
+    if(!source.triangleFabrics.empty()) {
+        if(source.triangleFabrics.size()!=source.triangles.size()||source.charts.empty()||!source.calibratedFabric)
+            throw std::runtime_error("triangle fabrics require one grain chart per triangle");
+        for(const auto& fabric:source.triangleFabrics)fabric.validate();
+    }
     // Validate the authored topology before any compaction or scene mutation.
     Topology admittedTopology;Soa3 admittedPositions,admittedRest;
     admittedTopology.add(source,active,admittedPositions,admittedRest);
@@ -90,9 +98,12 @@ uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegac
     for(uint32_t i=0;i<parent.size();++i){auto r=root(i);if(compact[r]==invalidId){compact[r]=checkedIndex(m.positions.size());
             m.positions.push_back({});m.rest.push_back({});m.pins.push_back(0);counts.push_back(0);}
         auto v=compact[r];mapping.originalToParticle.push_back(v);++counts[v];
-        m.positions[v]+=source.positions[i];m.rest[v]+=source.rest.empty()?source.positions[i]:source.rest[i];
+        m.positions[v]+=source.positions[i];
+        // Panels have unrelated rest charts. An average of them is no real place
+        // and can collapse a whole seam, so a weld keeps its first panel's rest.
+        if(counts[v]==1)m.rest[v]=source.rest.empty()?source.positions[i]:source.rest[i];
         m.pins[v]=std::max(m.pins[v],source.pins.empty()?0:source.pins[i]);}
-    for(uint32_t v=0;v<counts.size();++v){m.positions[v]=m.positions[v]/counts[v];m.rest[v]=m.rest[v]/counts[v];}
+    for(uint32_t v=0;v<counts.size();++v)m.positions[v]=m.positions[v]/counts[v];
     for(auto& tri:m.triangles)for(auto& v:tri)v=mapping.originalToParticle[v];
     m.seams.clear();
     for(auto chain:source.seams){if(fitSewnSeams&&!construct&&!source.solid&&weldable(chain))continue;
@@ -195,29 +206,56 @@ uint32_t VbdScene::addMesh(const MeshInput& source, bool active, bool closeLegac
     return id;
 }
 void VbdScene::rebuildMaterial() {
+    cookElastics();
     material.resize(topology.faceA.size());
     masses.assign(positions.size(), 0);
+    vertexAreas.assign(positions.size(), 0);
     for (uint32_t f = 0; f < topology.faceA.size(); ++f) {
         auto v = topology.face(f);
         uint32_t m = topology.faceMesh[f];
         if(topology.arbitraryCollider(m))continue; // Kinematic surfaces have no membrane or mass.
         auto rx=(particleMaps[m].weldedPairs||!meshSources[m].cornerRest.empty())?panelRest[f]:std::array<Vec3,3>{rest.get(v[0]),rest.get(v[1]),rest.get(v[2])};
-        material[f] = chartPresent[f]?restTriangle(faceCharts[f],meshFabric[m]):
+        const auto& fabrics=meshSources[m].triangleFabrics;
+        const auto& fabric=fabrics.empty()?meshFabric[m]:fabrics[f-topology.meshes[m].faceBegin];
+        material[f] = chartPresent[f]?restTriangle(faceCharts[f],fabric):
             restTriangle(rx[0],rx[1],rx[2],meshYoung[m]);
         if(experimentalCollapseBarrier)material[f].collapseStiffness=.1*std::sqrt(material[f].c00*material[f].c11);
-        for (auto i : v)
-            masses[i] += meshDensity[m] * material[f].area / 3;
+        for (auto i : v) {
+            masses[i] += (fabrics.empty()?meshDensity[m]:fabric.density) * material[f].area / 3;
+            vertexAreas[i] += material[f].area / 3;
+        }
     }
+    // Keep the uniform path's arithmetic; mixed density cannot recover area from mass.
+    for(uint32_t v=0;v<masses.size();++v)if(meshSources[topology.vertexMesh[v]].triangleFabrics.empty())
+        vertexAreas[v]=masses[v]/meshDensity[topology.vertexMesh[v]];
+    rebuildPointMasses();
     for(auto mass:masses)if(!std::isfinite(mass))throw std::runtime_error("nonfinite accumulated mass");
     restAngles.assign(topology.edgeA.size(),0);bendWeights=restAngles;
     std::vector<std::pair<uint32_t,uint32_t>> participation;
     for(uint32_t e=0;e<topology.edgeA.size();++e) {
         if(topology.edgeOpp1[e]==invalidId||!topology.meshes[topology.edgeMesh[e]].active)continue;
         std::array<uint32_t,4> ids{topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};
+        double rigidity=meshBending[topology.edgeMesh[e]];
+        const auto& fabrics=meshSources[topology.edgeMesh[e]].triangleFabrics;
+        if(!fabrics.empty()) {
+            double sides[2]{};unsigned count=0;
+            for(uint32_t k=topology.faces.offsets[ids[0]];k<topology.faces.offsets[ids[0]+1];++k) {
+                auto f=topology.faces.ids[k];auto tri=topology.face(f);
+                if(std::find(tri.begin(),tri.end(),ids[1])!=tri.end()&&count<2)
+                    sides[count++]=fabrics[f-topology.meshes[topology.edgeMesh[e]].faceBegin].bending;
+            }
+            if(count!=2)throw std::runtime_error("missing fabric at bending hinge");
+            rigidity=joinedRigidity(sides[0],sides[1]);
+        }
         std::array<Vec3,4> x{rest.get(ids[0]),rest.get(ids[1]),rest.get(ids[2]),rest.get(ids[3])};
-        restAngles[e]=std::isfinite(authoredFoldAngles[e])?authoredFoldAngles[e]:dihedral(x);
-        bendWeights[e]=bendingWeight(x,meshBending[topology.edgeMesh[e]]);
-        if(particleMaps[topology.edgeMesh[e]].weldedPairs||!meshSources[topology.edgeMesh[e]].cornerRest.empty()){
+        // Welded particles mix the rest of unrelated panels, which can make
+        // this hinge degenerate, so it is only read where that cannot happen.
+        const bool panels=particleMaps[topology.edgeMesh[e]].weldedPairs||!meshSources[topology.edgeMesh[e]].cornerRest.empty();
+        double creaseLength=panels?0:length(x[1]-x[0]);
+        if(std::isfinite(authoredFoldAngles[e]))restAngles[e]=authoredFoldAngles[e];
+        else if(!panels||!meshSources[topology.edgeMesh[e]].foldAngles.empty())restAngles[e]=dihedral(x);
+        if(!panels)bendWeights[e]=bendingWeight(x,rigidity);
+        if(panels){
             // Intrinsic edge lengths and dual areas belong to the two panels,
             // just like membrane rest. Quotient-coordinate averaging must not
             // change bending rigidity by shrinking either rest triangle.
@@ -233,10 +271,13 @@ void VbdScene::rebuildMaterial() {
                         originalEdge[count]=std::minmax(original[a],original[b]);}
                     lengthSquared+=dot(r[j]-r[(j+1)%3],r[j]-r[(j+1)%3]);++count;}}
             if(count!=2||area<=1e-16)throw std::runtime_error("invalid welded hinge panel support");
-            bendWeights[e]=meshBending[topology.edgeMesh[e]]*(lengthSquared/count)/area;
+            bendWeights[e]=rigidity*(lengthSquared/count)/area;
+            creaseLength=std::sqrt(lengthSquared/count);
             if(meshSources[topology.edgeMesh[e]].foldAngles.empty())
                 restAngles[e]=originalEdge[0]==originalEdge[1]&&length(panelHinge[0]-secondEdge[0])<1e-7&&length(panelHinge[1]-secondEdge[1])<1e-7?dihedral(panelHinge):0;
         }
+        if(std::isfinite(authoredFoldAngles[e])&&authoredFoldAngles[e]!=0)
+            bendWeights[e]+=creaseStiffness*creaseLength;
         for(auto v:ids)participation.emplace_back(v,e);
     }
     hinges=makeCsr(uint32_t(positions.size()),std::move(participation));
@@ -788,7 +829,7 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     for(auto& c:b.contacts){c.supportArea=0;bool plus=false,minus=false;
         for(unsigned k=0;k<4;++k){auto v=c.vertices[k];if(!topology.meshes[topology.vertexMesh[v]].active||c.weights[k]==0)continue;
             plus|=c.weights[k]>0;minus|=c.weights[k]<0;
-            c.supportArea+=masses[v]/meshDensity[topology.vertexMesh[v]]*std::abs(c.weights[k])/contactDegree[v];}
+            c.supportArea+=vertexAreas[v]*std::abs(c.weights[k])/contactDegree[v];}
         if(plus&&minus)c.supportArea*=.5;
         // Recovery is a construction continuation, before the physical fabric
         // objective is restored. Retain its strong contact loading so a growing
@@ -837,13 +878,16 @@ bool VbdScene::beginSettle() {
     settleMetrics.verdict=SettleVerdict::PendingWindow;lastResidual=1e100;noProgressSeconds=0;
     acceptedWork=stepWork=lastFrozenEnergy=0;energyScale=1e-9;
     double mass=0,area=0;
-    for(uint32_t v=0;v<positions.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){mass+=masses[v];area+=masses[v]/meshDensity[topology.vertexMesh[v]];}
+    for(uint32_t v=0;v<positions.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){mass+=masses[v];area+=vertexAreas[v];}
     energyScale+=mass*std::abs(gravity)*std::sqrt(area);
     for(uint32_t v=0;v<velocity.size();++v)velocity.set(v,{});
     validatedSnapshot=snapshot();hasValidatedSnapshot=true;
     return true;
 }
 bool VbdScene::safetyCheckpoint(bool exactHandoff) {
+    // Animation permits intersecting prescribed shells. Cloth contacts and
+    // finite/element bounds still run; frame diagnostics report penetration.
+    if(animatedBody){hasValidatedSnapshot=true;return true;}
     SpeedScope profile(SpeedKernel::SafetyCheckpoint);
     ++metrics.safetyCheckpoints;
     std::string reason;
@@ -929,6 +973,8 @@ bool VbdScene::resumeAtTarget() {
 double VbdScene::objective(const Soa3& x,const ContactBatch& batch,const Soa3& previous,double dt) const {
     SpeedScope profile(SpeedKernel::Objective);
     double e=seams.energy(x);
+    if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(x);
+    if(!elasticSegments.empty())e+=elasticEnergy(x);
     for(uint32_t face=0;face<material.size();++face)if(topology.meshes[topology.faceMesh[face]].active){auto ids=topology.face(face);
         e+=elasticLoading*membraneEnergy(material[face],{x.get(ids[0]),x.get(ids[1]),x.get(ids[2])});}
     for(uint32_t edge=0;edge<bendWeights.size();++edge)if(bendWeights[edge]>0)
@@ -1182,6 +1228,8 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
 }
 void VbdScene::physicalBlock(uint32_t v,const ContactBatch& batch,const Soa3& previous,double dt,Vec3& f,Mat3& h) const {
     f.z+=masses[v]*gravity;seams.block(v,positions,f,h);
+    if(!elasticSegments.empty())elasticBlock(v,f,h);
+    if(!trianglePressures.empty()||!triangleLayers.empty())pieceLoadBlock(v,f,h);
     for(uint32_t j=topology.faces.offsets[v];j<topology.faces.offsets[v+1];++j){auto face=topology.faces.ids[j];auto ids=topology.face(face);
         Vec3 force{};Mat3 block;membraneBlock(material[face],{positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2])},ids[0]==v?0:ids[1]==v?1:2,force,block);
         f+=force*elasticLoading;for(unsigned a=0;a<3;++a)for(unsigned b=0;b<3;++b)h.a[a][b]+=block.a[a][b]*elasticLoading;}
@@ -1192,7 +1240,7 @@ void VbdScene::physicalBlock(uint32_t v,const ContactBatch& batch,const Soa3& pr
         contactBlock(batch.contacts[batch.participation.ids[j]],v,positions,previous,dt,contactStiffness,f,h);
     if(std::isfinite(floorZ)){const auto vm=topology.vertexMesh[v];const auto& mesh=topology.meshes[vm];
         floorContactBlock(positions.get(v),previous.get(v),floorZ,mesh.halfThickness+.0005,
-            std::sqrt(mesh.friction*.3),masses[v]/meshDensity[vm],dt,contactStiffness,f,h);}
+            std::sqrt(mesh.friction*.3),vertexAreas[v],dt,contactStiffness,f,h);}
     if(pinStrength[v]>0&&pinStrength[v]<.999){Vec3 target=pinTargets.get(v);
         if(pinFrames[v]==PinFrame::BodyAttached)for(const auto& a:attachments)if(a.vertex==v){
                 target=bodyAttachmentTarget(a,topology,trajectory.analytic()?trajectory.target:positions);break;}
@@ -1210,7 +1258,7 @@ void VbdScene::measureSettle(double dt,const std::vector<uint8_t>& limited) {
         if(pinStrength[v]>=.999&&pinFrames[v]!=PinFrame::BodyAttached){settleMetrics.reactionMax=std::max(settleMetrics.reactionMax,length(f));continue;}
         ++settleMetrics.freeVertices;settleMetrics.datLimitedVertices+=limited[v]!=0;
         settleMetrics.forceMaxN=std::max(settleMetrics.forceMaxN,length(f));settleMetrics.forceL2N+=dot(f,f);
-        double area=masses[v]/meshDensity[topology.vertexMesh[v]];
+        double area=vertexAreas[v];
         settleMetrics.forceDensityMax=std::max(settleMetrics.forceDensityMax,length(f)/std::max(area,1e-15));
         std::array<Vec3,7> components{};Mat3 ignored;
         seams.block(v,positions,components[1],ignored);
@@ -1280,8 +1328,13 @@ bool VbdScene::weldConstructedSeams() {
         source.rest.resize(source.positions.size());
         source.pins.resize(source.positions.size());
         const auto range=topology.meshes[m];
-        for(uint32_t f=range.faceBegin;f<range.faceEnd;++f)for(unsigned k=0;k<3;++k)
-            source.rest[particleMaps[m].originalTriangles[f-range.faceBegin][k]]=panelRest[f][k];
+        if(source.cornerRest.empty()) {
+            for(uint32_t f=range.faceBegin;f<range.faceEnd;++f)for(unsigned k=0;k<3;++k)
+                source.rest[particleMaps[m].originalTriangles[f-range.faceBegin][k]]=panelRest[f][k];
+        } else {
+            source.cornerRest.assign(panelRest.begin()+range.faceBegin,panelRest.begin()+range.faceEnd);
+            if(range.active)for(auto& point:source.rest)point=point*elasticRestScale;
+        }
         for(uint32_t i=0;i<source.pins.size();++i)if(particle(m,i)!=invalidId)source.pins[i]=pinStrength[particle(m,i)];
         if(!source.charts.empty()&&!topology.arbitraryCollider(m))source.charts.assign(faceCharts.begin()+range.faceBegin,faceCharts.begin()+range.faceEnd);
         next.addMesh(source,range.active!=0);
@@ -1384,12 +1437,16 @@ bool VbdScene::weldConstructedSeams() {
     next.velocity={};next.pinTargets={};next.velocity.resize(next.positions.size());next.pinTargets.resize(next.positions.size());
     next.pinStrength.assign(next.positions.size(),0);next.pinFrames.assign(next.positions.size(),PinFrame::Adjustable);
     next.pinBuyerHard.assign(next.positions.size(),0);
+    std::vector<double> velocityWeights(next.positions.size(),0);
     for(uint32_t v=0;v<positions.size();++v){auto w=remap[v];++count[w];
-        next.velocity.set(w,next.velocity.get(w)+velocity.get(v));
+        // Mixed cloth joins conserve momentum; retain the uniform path's arithmetic.
+        const auto& source=meshSources[topology.vertexMesh[v]];
+        double weight=groupSize[w]>1&&(!source.triangleFabrics.empty()||!source.pointMasses.empty())?masses[v]:1;
+        next.velocity.set(w,next.velocity.get(w)+velocity.get(v)*weight);velocityWeights[w]+=weight;
         if(winners[w]==invalidId)next.pinTargets.set(w,next.pinTargets.get(w)+pinTargets.get(v));
     }
     for(uint32_t w=0;w<count.size();++w) {
-        next.velocity.set(w,next.velocity.get(w)/count[w]);
+        next.velocity.set(w,next.velocity.get(w)/velocityWeights[w]);
         const auto winner=winners[w];
         if(winner==invalidId)next.pinTargets.set(w,next.pinTargets.get(w)/count[w]);
         else {
@@ -1434,6 +1491,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         diagnostic.status != FitStatus::TargetReached)
         return false;
     if(!trajectory.exact()&&!recoveryBudgetAvailable())return false;
+    preparePieceLoads();
     if(constructionPending_&&!trajectory.exact())
         return fail(FitStatus::SeedFailed,"open-panel construction requires certified exact-body clearance");
     unsigned dynamicColliders=0;bool dynamicSolid=true;
@@ -1521,9 +1579,13 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             epochPinTargets.x==pinTargets.x&&epochPinTargets.y==pinTargets.y&&epochPinTargets.z==pinTargets.z;
         bool pendingPinMotion=false;
         bool hasAdjustableHardPin=false;
+        bool freeCloth=false;
+        bool pendingSoftPull=false;
         // A held tool target beyond the 1 cm interaction budget keeps fresh
         // forces/bounds. Locked pins retain their exact endpoint contract.
         for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+            freeCloth|=pinStrength[v]==0||pinFrames[v]==PinFrame::BodyAttached;
+            pendingSoftPull|=pinStrength[v]>0&&pinFrames[v]==PinFrame::Adjustable&&length(pinTargets.get(v)-positions.get(v))>.01;
             if(pinStrength[v]>=.999&&pinFrames[v]==PinFrame::Adjustable)hasAdjustableHardPin=true;
             if(reuseDetection&&pinStrength[v]>=.999&&pinFrames[v]!=PinFrame::BodyAttached&&
                length(positions.get(v)-pinTargets.get(v))>(pinFrames[v]==PinFrame::WorldLocked?1e-12:.01))
@@ -1550,6 +1612,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         for(const auto& mesh:topology.meshes)if(mesh.active)activeVertices+=mesh.vertexEnd-mesh.vertexBegin;
         uint32_t movableVertices=activeVertices+(!trajectory.exact()?uint32_t(trajectory.vertices.size()):0);
         if(dynamicIntent.size()!=positions.size())dynamicIntent.resize(positions.size());
+        bool touching=!dynamicBatch.contacts.empty()||!freeCloth;
         auto refresh=[&](){dynamicBatch=epoch(&dynamicBatch);dynamicBounds.prepare(topology,positions,dynamicBatch,.85,
                 trajectory.exact()||bodyFinished?std::vector<uint32_t>{}:trajectory.vertices,&dynamicIntent,parallelFor);
             if(std::isfinite(floorZ))dynamicBounds.floorZ=floorZ;
@@ -1576,6 +1639,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     else for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)expandFree(v);
                 }
             }
+            touching=!dynamicBatch.contacts.empty()||!freeCloth;
             metrics.currentContacts=checkedIndex(dynamicBatch.contacts.size());metrics.currentCandidates=checkedIndex(dynamicBatch.candidates.size());
             metrics.preparedPlanes=checkedIndex(dynamicBounds.planes.size());
             metrics.uncertified+=dynamicBounds.uncertified;dynamicRadius=queryRadius;epochReady=true;
@@ -1713,13 +1777,24 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             for(const auto& mesh:topology.meshes)if(mesh.active){
                 if(parallelFor&&!skinCertified&&mesh.bodySkinOffset>0)parallelFor(mesh.vertexBegin,mesh.vertexEnd,skinGuess);
                 else for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)skinGuess(v);}
-            // Worn guesses retain the same orientation certificate as body
-            // guesses before any color can preserve that certificate.
-            if(lean||recovery||cheapRecovery||cheapDynamic)for(unsigned retry=0;retry<24&&!validElementPath(topology,previous,next,true,parallelFor);++retry) {
+            if(lean&&wasExact){ // DesignBlender: lazy free-point bounds exclude distant cloth.
+                const bool limited=DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                if(limited){touching=true;epochReady=false;dynamicEpochValid=false;
+                    for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+                        next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);}}}
+            // Reduce only corners of an invalid face. Different fractions
+            // also change contact motion, so certify the revised guess again.
+            if(lean||recovery||cheapRecovery||cheapDynamic)for(unsigned retry=0;retry<48&&!validElementPath(topology,previous,next,true,parallelFor);++retry) {
                 ++metrics.guessBacktracks;
-                for(uint32_t v=0;v<positions.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){
-                    r.fractions[v]*=.5;next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);}
+                std::vector<uint8_t> invalid(positions.size());
+                for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                for(auto v:topology.colors.ids)if(invalid[v])r.fractions[v]*=retry<24?.5:0;
+                if(lean&&wasExact&&DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()))){
+                    epochReady=false;dynamicEpochValid=false;}
+                for(auto v:topology.colors.ids)next.set(v,positions.get(v)+dx.get(v)*r.fractions[v]);
             }
+            if((lean||recovery||cheapRecovery||cheapDynamic)&&!validElementPath(topology,previous,next,true,parallelFor)){
+                next=positions;epochReady=false;dynamicEpochValid=false;}
             if(lean){observe(next,CheckPhase::Guess);positions=std::move(next);}
             else if (!publish(next, CheckPhase::Guess)) {
                 auto d = diagnostic;
@@ -1730,9 +1805,20 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         }
         // Lazy startup/changed geometry reuses its just-built certificate for
         // both guess and colors; steady steps detect after the clipped guess.
+        if(lean&&wasExact){ // DesignBlender: refresh after travel outside the original ball.
+            bool translated=colliders==0&&dynamicBatch.candidates.empty()&&dynamicBounds.planes.empty();
+            Vec3 common{};bool first=true;
+            if(translated)for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+                const Vec3 move=positions.get(v)-previous.get(v);
+                if(first){common=move;first=false;}else translated&=length(move-common)<=1e-12;}
+            if(translated)dynamicBounds.reference=positions; // All cloth distances are unchanged.
+            for(const auto& mesh:topology.meshes)if(mesh.active)for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)
+                if(dynamicBounds.hasCandidate[v]&&length(positions.get(v)-dynamicBounds.reference.get(v))>.9*dynamicBounds.radius){epochReady=false;dynamicEpochValid=false;}
+        }
         refreshPressure();
         if(lean&&!(((lazyDynamicDetection&&wasExact)||cheapRecovery)&&epochReady))refresh();
         double startProgress = trajectory.acceptedProgress;
+        bool checkedCorrections=true;
         for (uint32_t iteration = 0; iteration < iterations; ++iteration) {
             if(quasiStatic){if(!quasiStaticIteration(dt,stepLimited))throw std::runtime_error("quasi-static publication refused");continue;}
             ++metrics.dynamicIterations;
@@ -2007,6 +2093,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 continue;
             }
             for (uint32_t c = 0; c + 1 < topology.colors.offsets.size(); ++c) {
+                if(updateSoftPins)updateSoftPins();
                 SpeedScope colorsProfile(SpeedKernel::StepColors);
                 ContactBatch legacyBatch;
                 if(lean){if(!epochReady)refresh();}else legacyBatch=epoch();
@@ -2037,6 +2124,8 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     if(blockObserver)components[0]=f;
                     Vec3 prior=f;
                     seams.block(v,positions,f,h);
+                    if(!elasticSegments.empty())elasticBlock(v,f,h);
+                    if(!trianglePressures.empty()||!triangleLayers.empty())pieceLoadBlock(v,f,h);
                     if(blockObserver)components[1]=f-prior;
                     std::vector<RecoveryGuideBudget> coloredBudget;
                     if(guideReady)coloredBudget.resize(1);
@@ -2130,7 +2219,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                                      contactStiffness, f, h);
                     if(std::isfinite(floorZ)){const auto vm=topology.vertexMesh[v];const auto& mesh=topology.meshes[vm];
                         floorContactBlock(positions.get(v),previous.get(v),floorZ,mesh.halfThickness+.0005,
-                            std::sqrt(mesh.friction*.3),masses[v]/meshDensity[vm],dt,contactStiffness,f,h);}
+                            std::sqrt(mesh.friction*.3),vertexAreas[v],dt,contactStiffness,f,h);}
                     if(blockObserver)components[4]=f-prior;
                     prior=f;
                     for(uint32_t j=hinges.offsets[v];j<hinges.offsets[v+1];++j) {
@@ -2223,6 +2312,11 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                         if(settleDamp&&length(d)>1e-6) {
                             auto localEnergy=[&](Vec3 xv) {
                                 double e=.5*inertia*dot(xv-guess.get(v),xv-guess.get(v));
+                                if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(v,xv);
+                                if(!elasticNeighbors.empty())for(const auto& spring:elasticNeighbors[v]) {
+                                    const double extension=std::max(0.,length(xv-positions.get(spring.vertex))-spring.relaxed);
+                                    e+=.5*spring.stiffness*extension*extension;
+                                }
                                 for(uint32_t lsJ=topology.faces.offsets[v];lsJ<topology.faces.offsets[v+1];++lsJ) {
                                     const uint32_t lsFace=topology.faces.ids[lsJ];
                                     const auto lsIds=topology.face(lsFace);
@@ -2272,7 +2366,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                                 if(std::isfinite(floorZ)) {
                                     const auto lsVm=topology.vertexMesh[v];const auto& lsMesh=topology.meshes[lsVm];
                                     const double lsBand=lsMesh.halfThickness+.0005,lsGap=std::max(xv.z-floorZ,separationEpsilon),lsTau=lsBand*.5;
-                                    const double lsKc=contactStiffness*(masses[v]/meshDensity[lsVm]);
+                                    const double lsKc=contactStiffness*vertexAreas[v];
                                     if(lsGap<lsBand) {
                                         const double lsNorm=lsKc*(lsGap>=lsTau?.5*(lsBand-lsGap)*(lsBand-lsGap):lsTau*lsTau*(.5-std::log(lsGap/lsTau)));
                                         const double lsLoad=lsKc*(lsGap>=lsTau?lsBand-lsGap:lsTau*lsTau/lsGap);
@@ -2325,6 +2419,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 }else r=truncate(topology, positions, dx, b, boundMode,.85,false,parallelFor,&datWorkspace);
                 metrics.limited += r.limited;
                 metrics.uncertified += r.uncertified;
+                touching|=r.limited>0;
                 Soa3 next;
                 if(!lean||updateObserver)next=copy(positions);
                 // Each check reads only this particle and immutable solid body
@@ -2334,6 +2429,11 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 if(!(lean&&trajectory.exact()&&dynamicBounds.bodySkinCertified)){
                     if(parallelFor)parallelFor(begin,end,skinColor);
                     else for(uint32_t k=begin;k<end;++k)skinColor(k);}
+                const bool checkCorrection=touching&&lean&&wasExact;
+                checkedCorrections&=checkCorrection;
+                if(checkCorrection){
+                    const bool limited=DesignBlender::limitFastCloth(topology,positions,dx,r.fractions,dynamicBounds.radius,dynamicBounds.reference,faceBvh,candidateCache.anchor,parallelFor,begin,end);
+                    if(limited){touching=true;epochReady=false;dynamicEpochValid=false;}}
                 for (uint32_t k = begin; k < end; ++k) {
                     uint32_t v = topology.colors.ids[k];
                     Vec3 d = dx.get(v) * r.fractions[v];
@@ -2352,6 +2452,9 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     diagnostic = d;
                     return false;
                 }
+                if(touching&&lean&&wasExact)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];
+                    if(dynamicBounds.hasCandidate[v]&&length(positions.get(v)-dynamicBounds.reference.get(v))>.9*dynamicBounds.radius){
+                        epochReady=false;dynamicEpochValid=false;}}
                 if(blockObserver)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];auto& trace=blockTraces[v];
                     if(trace.vertex==invalidId)continue;trace.datFraction=r.fractions[v];trace.accepted=dx.get(v)*r.fractions[v];
                     for(auto& move:trace.moves)move=move*r.fractions[v];
@@ -2366,6 +2469,52 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             // establish convergence. Keep at least two certified iterations.
             if(iterationObserver)iterationObserver(iteration,iterationResidual);
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
+        }
+        const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&gravity!=0;
+        if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation||!elasticSegments.empty()||!trianglePressures.empty())){
+            auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
+            bool moving=false;
+            for(auto v:topology.colors.ids)moving|=length(dx.get(v))>1e-12;
+            if(moving){
+                auto batch=epoch();
+                dx=DesignBlender::clothTranslation(*this,guess,previous,batch,dt);
+                std::vector<double> fractions(positions.size(),1);
+                if(colliders||std::isfinite(floorZ)){
+                    PreparedDat guard;guard.prepare(topology,positions,batch,.85,{},nullptr,parallelFor);guard.floorZ=floorZ;
+                    for(auto v:topology.colors.ids)if(length(dx.get(v))>1e-12)
+                        fractions[v]=guard.fraction(v,positions.get(v),dx.get(v));
+                }
+                DesignBlender::limitFastCloth(topology,positions,dx,fractions,0,positions,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                auto next=positions;
+                for(unsigned retry=0;retry<48;++retry){
+                    for(auto v:topology.colors.ids)next.set(v,positions.get(v)+dx.get(v)*fractions[v]);
+                    if(validElementPath(topology,previous,next,true,parallelFor))break;
+                    std::vector<uint8_t> invalid(positions.size());
+                    for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                    for(auto v:topology.colors.ids)if(invalid[v])fractions[v]*=retry<24?.5:0;
+                    DesignBlender::limitFastCloth(topology,positions,dx,fractions,0,positions,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                }
+                if(validElementPath(topology,previous,next,true,parallelFor))positions=std::move(next);
+                epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
+            }
+        }
+        if(!checkedCorrections&&lean&&wasExact&&!quasiStatic){
+            Soa3 dx;dx.resize(positions.size());
+            std::vector<double> fractions(positions.size(),1);
+            for(auto v:topology.colors.ids)dx.set(v,positions.get(v)-previous.get(v));
+            if(DesignBlender::limitFastCloth(topology,previous,dx,fractions,.425*queryRadius,previous,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()))){
+                auto next=positions;
+                for(unsigned retry=0;retry<48;++retry){
+                    for(auto v:topology.colors.ids)next.set(v,previous.get(v)+dx.get(v)*fractions[v]);
+                    if(validElementPath(topology,previous,next,true,parallelFor))break;
+                    std::vector<uint8_t> invalid(positions.size());
+                    for(auto v:topology.colors.ids)invalid[v]=elementPathFraction(topology,previous,next,v,{})==0;
+                    for(auto v:topology.colors.ids)if(invalid[v])fractions[v]*=retry<24?.5:0;
+                    DesignBlender::limitFastCloth(topology,previous,dx,fractions,.425*queryRadius,previous,faceBvh,candidateCache.anchor,parallelFor,0,checkedIndex(topology.colors.ids.size()));
+                }
+                positions=validElementPath(topology,previous,next,true,parallelFor)?std::move(next):previous;
+                epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
+            }
         }
         if(lean){SpeedScope publicationProfile(SpeedKernel::Publish);
             validateElements(topology,positions,cheapDynamic||trajectory.analytic(),parallelFor);
@@ -2390,7 +2539,10 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v) {
                     const Vec3 disp=positions.get(v)-previous.get(v);
                     dynamicEmaDisplacement[v]=dynamicEmaDisplacement[v]*.90+disp*.10;
-                    emaMags.push_back(length(dynamicEmaDisplacement[v]));
+                    // Held points cannot settle free cloth; an entirely held panel still damps at contact.
+                    if(!(pinStrength[v]>=.999&&pinFrames[v]==PinFrame::WorldLocked)&&
+                       (!freeCloth||pinStrength[v]==0||pinFrames[v]==PinFrame::BodyAttached))
+                        emaMags.push_back(length(dynamicEmaDisplacement[v]));
                 }
             if(!emaMags.empty()) {
                 const size_t idx=size_t((emaMags.size()-1)*.90);
@@ -2403,12 +2555,15 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 effVelRet=std::min(stepVelocityRetention,.60+(stepVelocityRetention-.60)*dynamicWarmStartScale);
             }
         }
+        if(animatedBody && dt != 1./120)effVelRet=std::pow(effVelRet,120*dt);
         lastStepMaxDisplacement=0.;
         for (uint32_t v = 0; v < positions.size(); ++v)
             if (topology.meshes[topology.vertexMesh[v]].active) {
                 const Vec3 disp = positions.get(v) - previous.get(v);
                 lastStepMaxDisplacement = std::max(lastStepMaxDisplacement, length(disp));
                 Vec3 speed = disp / dt;
+                if (animatedBody && animationDisplacement.size() == positions.size())
+                    speed += animationDisplacement.get(v) / dt;
                 velocity.set(v, quasiStatic?Vec3{}:speed * effVelRet);
                 metrics.maxSpeed = std::max(metrics.maxSpeed, length(speed));
             }
@@ -2494,7 +2649,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         else dynamicEndpoint={};
         if(reuseDetection&&epochReady)++dynamicEpochSteps;
         else dynamicEpochValid=false;
-        if(constructionPending_&&seams.progress==1)return weldConstructedSeams();
+        if(constructionPending_&&seams.progress==1&&!animatedBody)return weldConstructedSeams();
         if(!trajectory.exact()&&!recoveryBudgetAvailable(recoveryWork.elapsed()))return false;
         return true;
     } catch (const std::exception& e) {
@@ -2551,6 +2706,8 @@ double VbdScene::energy() const {
         double d=std::remainder(angle-restAngles[edge],2*3.14159265358979323846);
         e+=.5*bendWeights[edge]*d*d;
     }
+    if(!elasticSegments.empty())e+=elasticEnergy(positions);
+    if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(positions);
     return e+seams.energy(positions);
 }
 } // namespace SansarClothFit

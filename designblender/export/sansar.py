@@ -12,8 +12,9 @@ import math
 import numpy as np
 
 from . import sansar_glb, sansar_payload
+from ..core import editing, sewing
+from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 
-MAX_SEAM_GAP = 0.004  # meters (4 mm)
 MAX_COORDINATE = 100.0  # meters
 MAX_MATERIALS = 256
 # Matches SansarClothFit Topology::addInPlace: length(cross(p1 - p0, p2 - p0)) < 1e-10.
@@ -83,7 +84,7 @@ def fabric_items():
     return [(key, label, description) for key, (label, description, _) in FABRICS.items()]
 
 
-def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABRIC):
+def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABRIC, material_sections=False):
     """Weld seams, check topology and limits, and build corner rest and UVs."""
     if facing not in ("-Y", "+Y"):
         raise ExportError(f"Unknown facing {facing!r}; choose '-Y' or '+Y'.")
@@ -105,7 +106,8 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
         raise ExportError("The garment mesh has vertices that are not part of any triangle.")
 
     pieces = [garment.piece(pid) for pid in mesh.pieces]
-    vertex_to_particle, welded_pos = _weld(pieces, mesh, positions)
+    chains = sewing.sewn_runs(garment, mesh)
+    vertex_to_particle, welded_pos = _weld(pieces, mesh, positions, chains)
 
     if facing == "-Y":
         # Rotate 180 degrees around world Z (proper rotation, det = +1, preserves winding).
@@ -121,8 +123,34 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
     triangles = vertex_to_particle[mesh.triangles]
     _check_topology(pieces, mesh, welded_pos, triangles)
 
-    corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
-    materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric)
+    corner_rest, corner_uvs = _layout_pattern(garment, pieces, mesh)
+    materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric, material_sections)
+    if any((p.layer or p.pressure) and p.state != 'off' for p in pieces):
+        warnings.append('Sansar v1 has no layer or pressure settings. The draped shape is kept; '
+                        'layer order and inflation will need support when simulated there.')
+    if any((p.steam is not None and bool(p.steam.values)) for p in pieces):
+        warnings.append('Steam is included in the exported cloth rest size.')
+    if garment.elastics or any(p.shrink_warp or p.shrink_weft or p.interfacing for p in pieces):
+        warnings.append('Sansar has no elastic, piece shrinkage or interfacing settings. '
+                        'The draped shape and shrunk rest size are kept; the pull and stiffness will differ there.')
+    if any(p.buttons or p.buttonholes for p in garment.pieces):
+        warnings.append('Sansar export leaves out buttons and buttonholes.')
+    if any(pin.enabled for piece in pieces if piece.state != 'off' for pin in piece.pins):
+        warnings.append('Sansar v1 leaves out pins. The draped shape is kept; it will need support when simulated there.')
+    if any(item.weight for piece in garment.pieces for item in piece.hardware):
+        warnings.append('Sansar v1 has no hardware weight setting. The draped shape is kept; '
+                        'the cloth will carry no hardware weight when simulated there.')
+    for piece in garment.pieces:
+        for item in piece.hardware:
+            warnings.append(f'Sansar export leaves out hardware: {item.name} ({piece.name}).')
+    if garment.trims:
+        warnings.append('Sansar export leaves out piping and binding geometry.')
+    if any(s.zipper is not None for s in garment.seams):
+        warnings.append('Sansar export leaves out zipper teeth and slider pulls.')
+    owners = garment.edge_owners()
+    if any(a.enabled and any(owners[s.edge][0].state != "off" and owners[s.edge][0].id in mesh.pieces
+                             for s in a.spans) for a in garment.attachments):
+        warnings.append("Sansar v1 leaves out held bands. The garment will need support when simulated there.")
 
     return WeldedGarment(
         positions=welded_pos,
@@ -231,8 +259,8 @@ def finish_glb(welded, gltf, binary, fabric=DEFAULT_FABRIC, exporter_version="0.
 # --- Welding & validation -----------------------------------------------------
 
 
-def _weld(pieces, mesh, positions):
-    """Union-find all seam pairs, check 4 mm seam closure, return welded positions."""
+def _weld(pieces, mesh, positions, chains):
+    """Union-find all seam pairs, check seam closure, return welded positions."""
     n = len(mesh.rest)
     parent = list(range(n))
 
@@ -250,7 +278,7 @@ def _weld(pieces, mesh, positions):
             else:
                 parent[ra] = rb
 
-    for chain in mesh.chains:
+    for chain in chains:
         for a, b in zip(chain.a.tolist(), chain.b.tolist()):
             union(a, b)
 
@@ -258,19 +286,12 @@ def _weld(pieces, mesh, positions):
     for v in range(n):
         groups.setdefault(find(v), []).append(v)
 
-    worst_gap = 0.0
-    worst_members = None
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        pts = positions[members]
-        diff = pts[:, None, :] - pts[None, :, :]
-        gap = float(np.linalg.norm(diff, axis=2).max())
-        if gap > MAX_SEAM_GAP and gap > worst_gap:
-            worst_gap = gap
-            worst_members = members
-
-    if worst_members is not None:
+    measure = SeamGaps(chains)
+    gaps = measure.measure(positions)
+    if gaps.open.any():
+        worst_gap = gaps.widest
+        worst_pair = measure.pairs[int(gaps.distances.argmax())]
+        worst_members = groups[find(int(worst_pair[0]))]
         involved = sorted({int(mesh.vertex_piece[v]) for v in worst_members})
         names = [pieces[i].name for i in involved]
         gap_mm = worst_gap * 1000.0
@@ -401,7 +422,7 @@ def _piece_list_name(pieces, indices):
 # --- Pattern layout: corner rest & UVs ----------------------------------------
 
 
-def _layout_pattern(pieces, mesh):
+def _layout_pattern(garment, pieces, mesh):
     """Shelf-pack pieces without rotation or overlap; build corner_rest and corner_uvs."""
     boxes = []
     for i in range(len(pieces)):
@@ -455,6 +476,22 @@ def _layout_pattern(pieces, mesh):
         )
 
     corner_rest_2d = centered_m[mesh.triangles]
+    for i, piece in enumerate(pieces):
+        if piece.shrink_warp or piece.shrink_weft:
+            own = mesh.triangle_piece == i
+            # Keep UVs on the original pattern; only the cloth rest size shrinks.
+            rotation = editing._rotation(piece.grain)
+            center = (mesh.rest[mesh.vertex_piece == i].min(axis=0)
+                      + mesh.rest[mesh.vertex_piece == i].max(axis=0)) / 2
+            local = mesh.rest[mesh.triangles[own]] - center
+            grain = local @ rotation
+            grain *= (1 - piece.shrink_weft / 100, 1 - piece.shrink_warp / 100)
+            corner_rest_2d[own] = grain @ rotation.T + center + offsets[i] - (total_w / 2, total_h / 2)
+    if any((p.steam is not None and bool(p.steam.values)) for p in pieces):
+        from ..core.steam import triangle_values
+        scales = (1 - triangle_values(garment, mesh) / 100)[:, None, None]
+        center = corner_rest_2d.mean(axis=1, keepdims=True)
+        corner_rest_2d = center + (corner_rest_2d - center) * scales
     corner_rest = np.concatenate([corner_rest_2d, np.zeros((len(mesh.triangles), 3, 1))], axis=2)
 
     # Check rest triangle degeneracy in float32 using the shared payload validator check.
@@ -474,7 +511,7 @@ def _layout_pattern(pieces, mesh):
 # --- Materials & fabric warnings ----------------------------------------------
 
 
-def _materials(garment, pieces, mesh, chosen_fabric):
+def _materials(garment, pieces, mesh, chosen_fabric, material_sections=False):
     fabric_by_id = {f.id: f for f in garment.fabrics}
     used_fabrics = []
     materials = []
@@ -491,7 +528,7 @@ def _materials(garment, pieces, mesh, chosen_fabric):
         if fid not in used_fabrics:
             used_fabrics.append(fid)
         rgb = tuple(min(1.0, max(0.0, float(c))) for c in fab.color)
-        key = tuple(round(c, 6) for c in rgb)
+        key = fid if material_sections else tuple(round(c, 6) for c in rgb)
         if key not in color_to_index:
             name = fab.name or "Fabric"
             if name in used_names:

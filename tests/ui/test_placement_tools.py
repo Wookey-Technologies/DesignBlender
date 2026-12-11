@@ -1,0 +1,422 @@
+# SPDX-License-Identifier: Apache-2.0
+import math
+
+import bmesh
+import bpy
+import numpy as np
+from bpy_extras.view3d_utils import location_3d_to_region_2d
+from mathutils import Euler, Vector
+
+from designblender.blender import body, drape_record, placement_tools, shape_object, state, store
+from designblender.core import document, editing, placement
+from designblender.core.document import Pair
+from blender.test_placement_tools import make_standing_body
+
+
+def _setup_3d_view(ui, target=(0.0, 0.0, 1.15), distance=2.2):
+    ui.area.ui_type = "VIEW_3D"
+    ui.area.spaces.active.show_region_toolbar = True
+    ui.area.spaces.active.show_region_ui = True
+    yield
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    sidebar.active_panel_category = "DesignBlender"
+    for obj in bpy.context.scene.objects:
+        if obj.name in {"Cube", "Light", "Camera"}:
+            obj.hide_set(True)
+    rv3d = ui.region.data
+    rv3d.view_perspective = "PERSP"
+    rv3d.view_location = Vector(target)
+    # Look from +Y toward -Y so a +Y-facing body faces the camera.
+    rv3d.view_rotation = Euler((math.pi / 2.0, 0.0, math.pi), "XYZ").to_quaternion()
+    rv3d.view_distance = distance
+    yield
+    yield
+
+
+def _screen_of(ui, point3d):
+    pt = location_3d_to_region_2d(ui.region, ui.region.data, Vector(point3d))
+    assert pt is not None, f"Point {point3d} did not project into the 3D region"
+    return round(ui.region.x + pt.x), round(ui.region.y + pt.y)
+
+
+def _drag_pixels(ui, start_px, end_px, **modifiers):
+    ui.at = start_px
+    ui.send("MOUSEMOVE", "NOTHING", **modifiers)
+    yield
+    ui.send("LEFTMOUSE", "PRESS", **modifiers)
+    yield
+    for frac in (0.33, 0.67, 1.0):
+        ui.at = (
+            round(start_px[0] + (end_px[0] - start_px[0]) * frac),
+            round(start_px[1] + (end_px[1] - start_px[1]) * frac),
+        )
+        ui.send("MOUSEMOVE", "NOTHING", **modifiers)
+        yield
+    ui.send("LEFTMOUSE", "RELEASE", **modifiers)
+    yield
+
+
+def _make_scene(ui, paired=False):
+    for obj in list(bpy.context.scene.objects):
+        if obj.name not in {"Cube", "Light", "Camera"}:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    body_obj = make_standing_body("TestBody", facing_y=1)
+    bpy.context.scene.designblender.body = body_obj
+    bpy.context.scene.designblender_placement.facing = "AUTO"
+    bpy.context.scene.designblender_placement.show_guides = True
+
+    garment = document.new_garment("Garment")
+    garment.particle_distance = 0.03
+    if paired:
+        first = editing.add_rectangle(garment, "Left", (-0.10, -0.15), (0.10, 0.15))
+        second = editing.duplicate_pieces(garment, [first.id], (0.3, 0.0))[0]
+        second.name = "Right"
+        match = {a: b for a, b in zip(first.points, second.points)}
+        for a, b in zip(first.points, second.points):
+            x, y = first.points[a]
+            second.points[b] = (-x, y)
+        for ea, eb in zip(first.outline, second.outline):
+            match[ea.id] = eb.id
+        garment.pairs.append(Pair(garment.new_id("pair"), first.id, second.id, True, True, match))
+    else:
+        first = editing.add_rectangle(garment, "Front", (-0.15, -0.20), (0.15, 0.20))
+        second = editing.add_rectangle(garment, "Back", (0.25, -0.20), (0.55, 0.20))
+
+    root = store.create(bpy.context, garment)
+    bpy.context.scene.designblender.garment = root
+    state.selection.clear()
+
+    with ui.context():
+        assert bpy.ops.designblender.fit_guides() == {"FINISHED"}
+    g = store.load(root)
+    torso = next(guide for guide in g.guides if guide.name == "Torso")
+    if paired:
+        state.selection.add(first.id)
+        with ui.context():
+            assert bpy.ops.designblender.place_on_guide(guide_id=torso.id, side="FRONT") == {"FINISHED"}
+        bpy.context.scene.designblender_placement.around = math.radians(60.0)
+    else:
+        state.selection.add(first.id)
+        with ui.context():
+            assert bpy.ops.designblender.place_on_guide(guide_id=torso.id, side="FRONT") == {"FINISHED"}
+        state.selection.clear()
+        state.selection.add(second.id)
+        with ui.context():
+            assert bpy.ops.designblender.place_on_guide(guide_id=torso.id, side="BACK") == {"FINISHED"}
+        state.selection.clear()
+        state.selection.add(first.id)
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Ready")
+    return root, first.id, second.id
+
+
+def _shape():
+    return shape_object.read(shape_object.find(state.root(bpy.context)))
+
+
+def test_place_piece_drag_turn_escape_and_undo(ui):
+    _, front_id, back_id = _make_scene(ui, paired=False)
+    yield from _setup_3d_view(ui)
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name="designblender.place_piece_tool")
+    yield
+
+    g0 = ui.garment()
+    orig_around = g0.piece(front_id).placement.around
+    orig_height = g0.piece(front_id).placement.height
+    orig_tilt = g0.piece(front_id).placement.tilt
+    orig_positions = _shape().positions.copy()
+    obj = shape_object.find(state.root(bpy.context))
+    snapshot = body.read(bpy.context, bpy.context.scene.designblender.body)
+    drape_record.write(obj.data, snapshot, orig_positions, True)
+    record = drape_record.read(obj.data)
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Stored drape")
+    front_center = placement.positions(g0, g0.piece(front_id), np.array([[0.0, 0.0]]))[0]
+    start_px = _screen_of(ui, front_center)
+
+    # 1. Slide piece over guide; back piece stays untouched.
+    yield from _drag_pixels(ui, start_px, (start_px[0] + 70, start_px[1] + 55))
+    g1 = ui.garment()
+    assert state.selection == {front_id}, state.selection
+    assert abs(g1.piece(front_id).placement.around - orig_around) > 0.1
+    assert abs(g1.piece(front_id).placement.height - orig_height) > 0.03
+    assert math.isclose(g1.piece(front_id).placement.tilt, orig_tilt, abs_tol=1e-6)
+    shape1 = _shape()
+    assert drape_record.read(shape_object.find(state.root(bpy.context)).data) is None
+    back_mask = shape1.vertex_piece == shape1.pieces.index(back_id)
+    assert np.allclose(shape1.positions[back_mask], orig_positions[back_mask], atol=1e-5)
+
+    # 2. One undo step restores both document and 3D shape.
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    g_undo = ui.garment()
+    assert math.isclose(g_undo.piece(front_id).placement.around, orig_around, abs_tol=1e-6)
+    assert math.isclose(g_undo.piece(front_id).placement.height, orig_height, abs_tol=1e-6)
+    assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
+    assert drape_record.read(shape_object.find(state.root(bpy.context)).data) == record
+
+    # 3. ESC mid-drag restores both document and 3D shape.
+    ui.at = start_px
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    ui.at = (start_px[0] + 70, start_px[1] + 55)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    # Live preview updated the 3D mesh before cancelling.
+    assert np.abs(_shape().positions - orig_positions).max() > 0.01
+    shape_object.find(state.root(bpy.context)).name = "Renamed during placement"
+    yield from ui.key("ESC")
+    g_esc = ui.garment()
+    assert math.isclose(g_esc.piece(front_id).placement.around, orig_around, abs_tol=1e-6)
+    assert math.isclose(g_esc.piece(front_id).placement.height, orig_height, abs_tol=1e-6)
+    assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
+    assert drape_record.read(shape_object.find(state.root(bpy.context)).data) == record
+
+    # 4. Shift-drag turns (tilts) the piece; one undo step restores it.
+    yield from _drag_pixels(ui, start_px, (start_px[0] + 50, start_px[1]), shift=True)
+    g_turn = ui.garment()
+    assert abs(g_turn.piece(front_id).placement.tilt - orig_tilt) > 0.4
+    assert math.isclose(g_turn.piece(front_id).placement.around, orig_around, abs_tol=1e-6)
+    assert math.isclose(g_turn.piece(front_id).placement.height, orig_height, abs_tol=1e-6)
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert math.isclose(ui.garment().piece(front_id).placement.tilt, orig_tilt, abs_tol=1e-6)
+
+
+def test_paired_piece_drag_mirrors_and_toggles_guides(ui):
+    root, left_id, right_id = _make_scene(ui, paired=True)
+    yield from _setup_3d_view(ui)
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name="designblender.place_piece_tool")
+    yield
+
+    g0 = ui.garment()
+    left_center = placement.positions(g0, g0.piece(left_id), np.array([[0.0, 0.0]]))[0]
+    start_px = _screen_of(ui, left_center)
+
+    yield from _drag_pixels(ui, start_px, (start_px[0] - 40, start_px[1] + 40))
+    g1 = ui.garment()
+    assert abs(g1.piece(left_id).placement.height - g0.piece(left_id).placement.height) > 0.02
+    assert math.isclose(g1.piece(right_id).placement.height, g1.piece(left_id).placement.height, abs_tol=1e-6)
+    # Mirror across X=0: partner's center has opposite X and same Y, Z.
+    c_l = placement.positions(g1, g1.piece(left_id), np.array([[0.0, 0.0]]))[0]
+    c_r = placement.positions(g1, g1.piece(right_id), np.array([[0.0, 0.0]]))[0]
+    assert np.allclose(c_r, (-c_l[0], c_l[1], c_l[2]), atol=1e-5)
+
+    # Toggle guide drawing off and back on without errors.
+    bpy.context.scene.designblender_placement.show_guides = False
+    yield
+    bpy.context.scene.designblender_placement.show_guides = True
+    yield
+    ui.screenshot("placement_ui")
+
+
+def test_panel_slider_drag_is_one_undo_step(ui):
+    _, front_id, _ = _make_scene(ui, paired=False)
+    yield from _setup_3d_view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    orig_place = ui.garment().piece(front_id).placement
+    orig_positions = _shape().positions.copy()
+
+    # Drag across the left-center of Placement rows (top-down, skipping header/Fit Guides):
+    # hits labels and Reset harmlessly, never hits Remove or Simulation below.
+    found = False
+    x_start = sidebar.x + int(sidebar.width * 0.30)
+    for dy in range(sidebar.height - 140, max(sidebar.height - 520, 40), -16):
+        y = sidebar.y + dy
+        ui.at = (x_start, y)
+        ui.send("MOUSEMOVE", "NOTHING")
+        yield
+        ui.send("LEFTMOUSE", "PRESS")
+        yield
+        ui.at = (x_start + 35, y)
+        ui.send("MOUSEMOVE", "NOTHING")
+        yield
+        ui.at = (x_start + 70, y)
+        ui.send("MOUSEMOVE", "NOTHING")
+        yield
+        ui.send("LEFTMOUSE", "RELEASE")
+        yield
+        place = ui.garment().piece(front_id).placement
+        if place is not None and place.guide is None:  # this row was Place Free or the guide menu
+            with ui.context():
+                bpy.ops.ed.undo()
+            yield
+            yield
+            continue
+        if place != orig_place:
+            found = True
+            # Undo once must return all the way back (one undo step for the whole drag).
+            with ui.context():
+                bpy.ops.ed.undo()
+            yield
+            assert ui.garment().piece(front_id).placement == orig_place, \
+                "Dragging a placement field took more than one undo step"
+            assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
+            break
+    assert found, "Could not locate and drag a field in the Placement panel"
+
+    root = state.root(bpy.context)
+    obj = shape_object.find(root)
+    shape_object.move(obj, _shape().positions + (0, 0, 0.5))
+    original = _shape().positions.copy()
+    text = root[store.PROPERTY]
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Deformed cloth")
+    yield
+    ui.at = (x_start, y)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    ui.at = (x_start + 35, y)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.at = (x_start + 70, y)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] != text
+    yield from ui.key("ESC")
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    np.testing.assert_array_equal(_shape().positions, original)
+
+    yield from _drag_pixels(ui, (x_start, y), (x_start + 70, y))
+    committed = state.root(bpy.context)[store.PROPERTY]
+    positions = _shape().positions.copy()
+    assert committed != text
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text
+    assert placement_tools._field_edit is None
+    np.testing.assert_array_equal(_shape().positions, original)
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == committed
+    assert placement_tools._field_edit is None
+    np.testing.assert_array_equal(_shape().positions, positions)
+
+
+def test_placement_deleted_surface_is_removed_before_picking(ui):
+    root, front, _ = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    g = store.load(root)
+    start = _screen_of(ui, placement.positions(g, g.piece(front), np.array([[0, 0]]))[0])
+    editing.delete_pieces(g, [front])
+    store.save(root, g)
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name="designblender.place_piece_tool")
+    yield
+    ui.at = start
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert front not in shape_object.piece_ids(root)
+    assert front not in state.selection
+    assert state._preview is None
+
+
+def test_placement_can_drag_a_hand_edited_quad(ui):
+    root, front, _ = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    bpy.context.scene.designblender_placement.wrap = 0
+    obj = shape_object.find(root)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    # Choose two front-facing triangles near the center of the front piece.
+    edge = min((e for e in bm.edges if len(e.link_faces) == 2
+                and all(v.co.y > 0 for v in e.verts)),
+               key=lambda e: sum(v.co.x ** 2 + (v.co.z - 1.15) ** 2 for v in e.verts))
+    bmesh.ops.dissolve_edges(bm, edges=[edge], use_verts=False, use_face_split=False)
+    bm.to_mesh(obj.data)
+    bm.free()
+    poly = next(p for p in obj.data.polygons if len(p.vertices) == 4)
+    center = sum((obj.data.vertices[v].co for v in poly.vertices), Vector()) / 4
+    start = _screen_of(ui, obj.matrix_world @ center)
+    around = store.load(root).piece(front).placement.around
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name="designblender.place_piece_tool")
+    yield
+    yield from _drag_pixels(ui, start, (start[0] + 50, start[1] + 30))
+    assert abs(store.load(root).piece(front).placement.around - around) > 0.05
+    assert any(len(p.vertices) == 4 for p in obj.data.polygons)
+
+
+def test_placement_drag_refreshes_changed_pattern(ui):
+    root, front, back = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    original = _shape()
+    g = store.load(root)
+    editing.scale_pieces(g, [front], (2, 1), (0, 0))
+    store.save(root, g)
+    start = _screen_of(ui, placement.positions(g, g.piece(front), np.array([[0, 0]]))[0])
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name="designblender.place_piece_tool")
+    yield
+    yield from _drag_pixels(ui, start, (start[0] + 50, start[1] + 30))
+    mesh, expected, _ = shape_object.starting_shape(root, store.load(root), reset=[front])
+    actual = _shape()
+    np.testing.assert_allclose(actual.rest, mesh.rest, atol=1e-7)
+    own = actual.vertex_piece == actual.pieces.index(front)
+    np.testing.assert_allclose(actual.positions[own], expected[own], atol=1e-6)
+    np.testing.assert_array_equal(actual.positions[actual.vertex_piece == actual.pieces.index(back)],
+                                  original.positions[original.vertex_piece == original.pieces.index(back)])
+
+
+def test_placement_sansar_and_checks_panels_at_default_width(ui):
+    from mathutils import Euler
+    from designblender.core import stitches
+
+    garment = document.new_garment("Garment")
+    front = editing.add_rectangle(garment, "Front", (-0.25, -0.3), (0.25, 0.3))
+    back = editing.add_rectangle(garment, "Back", (0.4, -0.3), (0.9, 0.3))
+    front.placement = document.Placement(
+        location=(0.0, -0.18, 1.23),
+        rotation=tuple(Euler((math.radians(90), math.radians(12.5), math.radians(45.25))).to_quaternion()),
+    )
+    back.placement = document.Placement(location=(0.0, 0.18, 1.23))
+    stitches.add_stitch(garment, [front.outline[0].id])
+    root = store.create(bpy.context, garment)
+    bpy.context.scene.designblender.garment = root
+    shape_object.sync(root, garment)
+
+    yield from _setup_3d_view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    with ui.context():
+        bpy.ops.designblender.check_garment()
+
+    # None selected: shows Placing (none selected) + Piece list + 1.23 m position.
+    state.selection.clear()
+    yield
+    yield
+    ui.screenshot("placement_panel_none_selected")
+
+    # Both selected: shows "Placing: Front, Back".
+    state.selection.update([front.id, back.id])
+    yield
+    yield
+    ui.screenshot("placement_panel_multi_selected")
+
+    # Scroll down to Checks and Sansar Export at default sidebar width.
+    ui.at = (sidebar.x + sidebar.width // 2, sidebar.y + sidebar.height // 2)
+    for _ in range(25):
+        ui.send("WHEELDOWNMOUSE", "PRESS")
+        yield
+    yield
+    ui.screenshot("sansar_and_checks_panels")
+    for _ in range(25):
+        ui.send("WHEELUPMOUSE", "PRESS")
+        yield
+    ui.area.spaces.active.show_region_ui = False
+    yield

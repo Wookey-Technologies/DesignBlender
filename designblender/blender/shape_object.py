@@ -1,19 +1,167 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The garment in 3D: one mesh object, a child of the garment's root.
+"""The simulated garment in 3D, a child of the garment's root.
 
 Every vertex remembers its piece and pattern position. Use `read` for them;
 the attribute names are private to this module.
 """
 
+import hashlib
+import json
+import math
+
 import bpy
 import numpy as np
+from mathutils.bvhtree import BVHTree
 
-from ..core import drape, meshing, placement
+from ..core import document, drape, editing, meshing, placement
+from . import drape_record
 from .delaunay import cdt
 
 _MARK = "designblender_pieces"  # on the mesh: IDs in the order _PIECE uses
 _PIECE = "designblender_piece"
 _REST = "designblender_rest"
+_TOPOLOGY = "designblender_meshed_pattern"
+_PATTERN = "designblender_shape_pattern"
+_CONNECTIVITY = "designblender_shape_edges"
+
+
+def world_matrix(obj):
+    """Where an object is now. Blender leaves matrix_world of a hidden object out of date."""
+    if obj.parent is None or obj.parent_type != "OBJECT" or obj.constraints:
+        return obj.matrix_world.copy()
+    return obj.parent.matrix_world @ obj.matrix_parent_inverse @ obj.matrix_basis
+
+
+def check_transform(obj):
+    """Refuse singular transforms before trying to write world coordinates."""
+    matrix = np.array(world_matrix(obj))
+    if (not np.isfinite(matrix).all()
+            or np.linalg.slogdet(matrix[:3, :3])[0] == 0):
+        raise placement.PlacementError(
+            "The garment has a zero or invalid scale. Set positive Scale values "
+            "on the garment, its 3D mesh and its parents first")
+
+
+def placed_positions(root, garment, piece, rest):
+    """Free placements follow the garment; guides stay with the body."""
+    positions = placement.positions(garment, piece, rest)
+    if piece.placement.guide is None:
+        world = np.array(root.matrix_world)
+        positions = positions @ world[:3, :3].T + world[:3, 3]
+    return positions
+
+
+def size_factor(root):
+    """One positive object size, under parents that only move and turn."""
+    check_transform(root)
+    parent = root.parent
+    while parent is not None:
+        linear = np.array(parent.matrix_world)[:3, :3]
+        if (not np.allclose(parent.scale, 1, rtol=0, atol=1e-5)
+                or not np.allclose(linear.T @ linear, np.eye(3), rtol=0, atol=2e-5)
+                or np.linalg.det(linear) <= 0):
+            raise placement.PlacementError(
+                "The garment has a scaled or sheared parent. Move it to an unscaled "
+                "parent while keeping its world transform before applying size")
+        parent = parent.parent
+    values = np.array(root.scale)
+    factor = float(values.mean())
+    if factor <= 0 or (values <= 0).any() or not np.allclose(values / factor, 1, rtol=0, atol=1e-5):
+        raise placement.PlacementError(
+            "Make the three Scale values equal and positive, or edit the pattern "
+            "to change its proportions")
+    linear = np.array(root.matrix_world)[:3, :3] / factor
+    if (not np.allclose(linear.T @ linear, np.eye(3), rtol=0, atol=2e-5)
+            or np.linalg.det(linear) <= 0):
+        raise placement.PlacementError(
+            "Clear shear, Delta Scale and scaled parent inverse transforms "
+            "before applying the garment size")
+    return factor
+
+
+def apply_size(root):
+    """Bake the Empty's size into the pattern without changing visible geometry."""
+    from . import store, finished_mesh
+    bpy.context.view_layer.update()
+    factor = size_factor(root)
+    children = list(root.children)
+    if root.mode != "OBJECT" or any(child.mode != "OBJECT" for child in children):
+        raise placement.PlacementError("Leave Edit Mode before applying the garment size")
+    garment = store.load(root)
+    obj = find(root)
+    if obj is not None:
+        check_transform(obj)
+    if factor == 1:
+        return
+    if obj is not None:
+        old_mesh = meshing.build(garment, cdt, piece_ids(root))
+    targets = {pin.id: pin.target for piece in garment.pieces for pin in piece.pins if pin.target is not None}
+    editing.scale_garment(garment, factor)
+    if obj is not None:
+        mesh = meshing.build(garment, cdt, piece_ids(root))
+        shape = read(obj)
+        rest = shape.rest * factor
+        # Generated vertices use the new mesh's exact float32 rest coordinates.
+        lookup = {(old_mesh.pieces[int(p)], *r): i for i, (p, r) in
+                  enumerate(zip(old_mesh.vertex_piece, old_mesh.rest.astype(np.float32)))}
+        for i, (p, r) in enumerate(zip(shape.vertex_piece, shape.rest)):
+            j = lookup.get((shape.pieces[int(p)], *r))
+            if j is not None:
+                rest[i] = mesh.rest[j]
+        data = obj.data.copy()
+        data.attributes[_REST].data.foreach_set("vector", rest.ravel().astype(np.float32))
+        if data.get(_TOPOLOGY) == topology_stamp(old_mesh):
+            data[_TOPOLOGY] = topology_stamp(mesh)
+        if mesh.pattern is not None:
+            data[_PATTERN] = json.dumps(mesh.pattern)
+            data[_CONNECTIVITY] = json.dumps(drape.topology(mesh))
+        _replace_mesh(obj, data)
+    old_world = root.matrix_world.copy()
+    inverses = [child.matrix_parent_inverse.copy() for child in children]
+    root.scale = (1, 1, 1)
+    bpy.context.view_layer.update()
+    compensation = root.matrix_world.inverted() @ old_world
+    frame = np.array(compensation)
+    for piece in garment.pieces:
+        for pin in piece.pins:
+            if pin.id in targets:
+                pin.target = tuple(float(v) for v in frame[:3, :3] @ targets[pin.id] + frame[:3, 3])
+    for child, inverse in zip(children, inverses):
+        child.matrix_parent_inverse = compensation @ inverse
+    result = finished_mesh.find(root)
+    if result is not None:
+        data = result.data.copy()
+        if _REST in data.attributes:
+            attribute = data.attributes[_REST].data
+            rest = np.empty(len(attribute) * 2, np.float32)
+            attribute.foreach_get("vector", rest)
+            attribute.foreach_set("vector", rest * factor)
+        _replace_mesh(result, data)
+    store.save(root, garment)
+    bpy.context.view_layer.update()
+
+
+def topology_stamp(mesh):
+    """The generated pattern mesh, independent of subsequent hand edits."""
+    digest = hashlib.sha256(str(mesh.pieces).encode())
+    for array, dtype in ((mesh.rest, np.float32), (mesh.vertex_piece, np.int32),
+                         (mesh.triangles, np.int32)):
+        digest.update(array.astype(dtype).tobytes())
+    return digest.hexdigest()
+
+
+def remember_size(obj, mesh):
+    """Keep the fitted pattern coordinates without rewriting the drape."""
+    obj.data.attributes[_REST].data.foreach_set("vector", mesh.rest.ravel().astype(np.float32))
+    obj.data[_TOPOLOGY] = topology_stamp(mesh)
+    if getattr(mesh, 'pattern', None) is not None and hasattr(mesh, 'chains'):
+        obj.data[_PATTERN] = json.dumps(mesh.pattern)
+        obj.data[_CONNECTIVITY] = json.dumps(drape.topology(mesh))
+    else:
+        for key in (_PATTERN, _CONNECTIVITY):
+            if key in obj.data:
+                del obj.data[key]
+    obj.data.update()
 
 
 def find(root):
@@ -23,9 +171,17 @@ def find(root):
 
 def read(obj):
     """The object's current Shape in world space, including hand edits."""
-    mesh = obj.data
-    if obj.mode == "EDIT":
-        obj.update_from_editmode()
+    if obj.mode != "EDIT":
+        return _read(obj, obj.data)
+    # Custom attributes of a mesh in Edit Mode read as empty, so read a copy.
+    obj.update_from_editmode()
+    try:
+        return _read(obj, obj.to_mesh())
+    finally:
+        obj.to_mesh_clear()
+
+
+def _read(obj, mesh):
     mesh.calc_loop_triangles()
     n, m = len(mesh.vertices), len(mesh.loop_triangles)
     local, rest = np.empty(3 * n, np.float32), np.empty(2 * n, np.float32)
@@ -34,11 +190,20 @@ def read(obj):
     mesh.attributes[_REST].data.foreach_get("vector", rest)
     mesh.attributes[_PIECE].data.foreach_get("value", pieces)
     mesh.loop_triangles.foreach_get("vertices", triangles)
-    world = np.array(obj.matrix_world)
+    world = np.array(world_matrix(obj))
     return drape.Shape(
-        list(mesh[_MARK]), pieces.astype(int), rest.reshape(n, 2).astype(float),
+        list(obj.data[_MARK]), pieces.astype(int), rest.reshape(n, 2).astype(float),
         triangles.reshape(m, 3).astype(int),
-        local.reshape(n, 3) @ world[:3, :3].T + world[:3, 3])
+        local.reshape(n, 3) @ world[:3, :3].T + world[:3, 3],
+        json.loads(mesh[_PATTERN]) if _PATTERN in mesh else None,
+        json.loads(mesh[_CONNECTIVITY]) if _CONNECTIVITY in mesh else None)
+
+
+def piece_at_face(obj, face):
+    """Piece ID on a polygon, independent of its number of corners."""
+    mesh = obj.data
+    vertex = mesh.polygons[face].vertices[0]
+    return mesh[_MARK][mesh.attributes[_PIECE].data[vertex].value]
 
 
 def pattern_point(obj, triangle, weights):
@@ -49,14 +214,16 @@ def pattern_point(obj, triangle, weights):
     """
     mesh = obj.data
     vertices = mesh.polygons[triangle].vertices
-    piece = mesh[_MARK][mesh.attributes[_PIECE].data[vertices[0]].value]
     rest = [mesh.attributes[_REST].data[v].vector for v in vertices]
-    return piece, tuple(sum(w * r[k] for w, r in zip(weights, rest)) for k in (0, 1))
+    return piece_at_face(obj, triangle), tuple(sum(w * r[k] for w, r in zip(weights, rest)) for k in (0, 1))
 
 
 def show(root, mesh, positions):
     """Create or replace the garment's mesh object. Keeps its materials."""
+    check_transform(root)
     obj = find(root)
+    if obj is not None:
+        check_transform(obj)
     data = bpy.data.meshes.new(root.name + " 3D")
     n, m = len(mesh.rest), len(mesh.triangles)
     data.vertices.add(n)
@@ -70,6 +237,13 @@ def show(root, mesh, positions):
     data.attributes.new(_PIECE, "INT", "POINT").data.foreach_set(
         "value", mesh.vertex_piece.astype(np.int32))
     data[_MARK] = mesh.pieces
+    data[_TOPOLOGY] = topology_stamp(mesh)
+    if getattr(mesh, 'pattern', None) is not None:
+        data[_PATTERN] = json.dumps(mesh.pattern)
+        if hasattr(mesh, 'edge_vertices'):
+            data[_CONNECTIVITY] = json.dumps(drape.topology(mesh))
+        elif mesh.topology is not None:
+            data[_CONNECTIVITY] = json.dumps(mesh.topology)
     if obj is None:
         obj = bpy.data.objects.new(data.name, data)
         for collection in root.users_collection:
@@ -77,42 +251,295 @@ def show(root, mesh, positions):
         obj.parent = root
         bpy.context.view_layer.update()
     else:
-        old = obj.data
-        for material in old.materials:
+        from . import fabric_look
+        if fabric_look.SLOTS in obj.data:
+            data[fabric_look.SLOTS] = list(obj.data[fabric_look.SLOTS])
+        for material in obj.data.materials:
             data.materials.append(material)
-        obj.data = data
-        if old.users == 0:
-            bpy.data.meshes.remove(old)
+        _replace_mesh(obj, data)
     move(obj, positions)
     data.validate()
+    from . import fabric_look, store
+    fabric_look.make_local(root)
+    garment = store.load(root)
+    fabric_look.refresh(root, garment)
+    from . import surface_parts
+    surface_parts.refresh(root, garment)
     return obj
+
+
+def _replace_mesh(obj, data):
+    old = obj.data
+    obj.data = data
+    if old.users == 0:
+        bpy.data.meshes.remove(old)
 
 
 def move(obj, positions):
     """Set the world position of every vertex."""
-    world = np.array(obj.matrix_world.inverted())
+    from . import animation_cache, finished_mesh, simulate, placement_tools
+    animation_cache.invalidate(obj.parent)
+    try:
+        check_transform(obj)
+    except placement.PlacementError as error:
+        if not simulate.running():
+            raise
+        simulate._runner.stop(wait=False)
+        placement_tools._report_error(str(error))
+        return
+    finished_mesh.simulated(obj.parent)
+    world = np.array(world_matrix(obj).inverted())
     local = positions @ world[:3, :3].T + world[:3, 3]
     obj.data.vertices.foreach_set("co", local.ravel().astype(np.float32))
     obj.data.update()
+    from . import surface_parts
+    surface_parts.moved(obj.parent)
 
 
-def starting_shape(root, garment):
+def piece_ids(root):
+    """Piece IDs currently in the 3D mesh, or an empty set."""
+    obj = find(root)
+    return set(obj.data[_MARK]) if obj is not None else set()
+
+
+def clear(root):
+    """Remove the garment's 3D mesh object if it exists."""
+    from . import finished_mesh
+    finished_mesh.simulated(root)
+    obj = find(root)
+    if obj is None:
+        return
+    from . import surface_parts
+    surface_parts.clear(root)
+    data = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if data.users == 0:
+        bpy.data.meshes.remove(data)
+
+
+def sync(root, garment, reset=(), *, starting=None):
+    """Refresh pattern geometry, preserving existing cloth and hand-edited faces."""
+    reset, obj = set(reset), find(root)
+    if obj is not None and obj.mode == "EDIT":
+        raise placement.PlacementError("Leave Edit Mode before changing the garment in 3D")
+    mesh, positions, _ = starting if starting is not None else starting_shape(root, garment, reset)
+    if not mesh.pieces:
+        clear(root)
+        return None
+    if obj is not None:
+        shape = read(obj)
+        if (shape.pieces == mesh.pieces
+                and np.array_equal(shape.vertex_piece, mesh.vertex_piece)
+                and np.array_equal(shape.rest, mesh.rest.astype(np.float32))):
+            if reset.intersection(shape.pieces):
+                _replace_mesh(obj, obj.data.copy())
+                drape_record.clear(obj.data)
+            move(obj, positions)
+            stamp = topology_stamp(mesh)
+            if obj.data.get(_TOPOLOGY) != stamp:
+                obj.data[_TOPOLOGY] = stamp
+            return obj
+    return show(root, mesh, positions)
+
+
+def starting_shape(root, garment, reset=()):
     """Mesh the garment and find where it starts in 3D.
 
-    Pieces that already have a 3D shape keep it, adapted to pattern edits.
-    Others start from their placement. Returns (GarmentMesh, positions,
-    pieces left out because they are not placed).
+    Pieces that already have a 3D shape keep it, adapted to pattern edits,
+    except those in `reset`, which start from their placement again (or are
+    left out if they have none). Returns (GarmentMesh, positions, pieces left
+    out because they are not placed).
     """
+    bpy.context.view_layer.update()
+    check_transform(root)
+    reset = set(reset)
     obj = find(root)
+    if obj is not None:
+        check_transform(obj)
     shape = read(obj) if obj is not None else None
-    known = set(shape.pieces) if shape else set()
+    known = (set(shape.pieces) if shape else set()) - reset
     ready = [p.id for p in garment.pieces if p.placement is not None or p.id in known]
     left_out = [p for p in garment.pieces if p.state != "off" and p.id not in ready]
     mesh = meshing.build(garment, cdt, ready)
-    positions, missing = np.full((len(mesh.rest), 3), np.nan), mesh.pieces
-    if shape is not None:
-        positions, missing = drape.transfer(shape, mesh)
+    positions, missing = np.full((len(mesh.rest), 3), np.nan), list(mesh.pieces)
+    if shape is not None and known:
+        # An untouched placement should grow with the new pattern.
+        for piece in garment.pieces:
+            if piece.id in known and piece.placement is not None:
+                own = shape.vertex_piece == shape.pieces.index(piece.id)
+                placed = placed_positions(root, garment, piece, shape.rest[own])
+                if np.allclose(shape.positions[own], placed, rtol=0, atol=2e-7):
+                    known.remove(piece.id)
+        kept = drape.Shape(
+            [p if p in known else None for p in shape.pieces],
+            shape.vertex_piece, shape.rest, shape.triangles, shape.positions, shape.pattern, shape.topology)
+        positions, missing = drape.transfer(kept, mesh)
+        for i, piece in enumerate(mesh.pieces):
+            if piece in known:
+                old, new = shape.vertex_piece == shape.pieces.index(piece), mesh.vertex_piece == i
+                if np.array_equal(shape.rest[old], mesh.rest[new].astype(np.float32)):
+                    positions[new] = shape.positions[old]
     for piece in missing:
         own = mesh.vertex_piece == mesh.pieces.index(piece)
-        positions[own] = placement.positions(garment, garment.piece(piece), mesh.rest[own])
+        positions[own] = placed_positions(root, garment, garment.piece(piece), mesh.rest[own])
+    if shape is not None and shape.pattern and shape.pattern != mesh.pattern and not reset:
+        from ..core import checks
+        if checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count:
+            kept_mesh = drape.reuse(shape, mesh)
+            if kept_mesh is not None:
+                kept_positions = shape.positions.copy()
+                for i, piece in enumerate(kept_mesh.pieces):
+                    if piece not in known:
+                        own = kept_mesh.vertex_piece == i
+                        kept_positions[own] = placed_positions(root, garment, garment.piece(piece), kept_mesh.rest[own])
+                if not checks.check_cloth_crossings(kept_positions, kept_mesh.triangles, kept_mesh.chains).count:
+                    mesh, positions = kept_mesh, kept_positions
     return mesh, positions, left_out
+
+
+def _as_saved(garment):
+    """The garment as the next load reads it, whose point order decides the mesh's vertex order."""
+    return document.loads(document.dumps(garment))
+
+
+def cut_shape(root, garment, sources):
+    """Carry the old drape onto both halves, using their unchanged local frame."""
+    obj = find(root)
+    if obj is None:
+        return None
+    if obj.mode != "OBJECT":
+        raise placement.PlacementError("Leave Edit Mode before cutting the cloth")
+    check_transform(obj)
+    shape = read(obj)
+    known = set(shape.pieces)
+    ready = known | {p.id for p in garment.pieces if p.placement is not None}
+    ready |= {target for target, source in sources if source in known}
+    mesh = meshing.build(_as_saved(garment), cdt, ready)
+    positions = np.full((len(mesh.rest), 3), np.nan)
+    source_ids = dict(sources)
+    for i, piece_id in enumerate(mesh.pieces):
+        own = mesh.vertex_piece == i
+        source = source_ids.get(piece_id, piece_id)
+        if source in known:
+            index = shape.pieces.index(source)
+            triangles = shape.triangles[shape.vertex_piece[shape.triangles[:, 0]] == index]
+            positions[own] = drape._carry(shape, triangles, mesh.rest[own])
+        else:
+            positions[own] = placed_positions(root, garment, garment.piece(piece_id), mesh.rest[own])
+    return mesh, positions
+
+
+def join_shape(root, garment, moves):
+    """Prepare a join without changing Blender data.
+
+    Keeps the old cloth's vertices where both edges have the same ones, and
+    otherwise carries the drape over to a new mesh.
+    """
+    obj = find(root)
+    if obj is None:
+        # Check meshing before the document is saved, including unplaced cloth.
+        meshing.build(garment, cdt)
+        return None
+    if obj.mode != "OBJECT":
+        raise placement.PlacementError("Leave Edit Mode before joining the cloth")
+    check_transform(root)
+    check_transform(obj)
+    result, welded = drape.join(read(obj), moves)
+    ready = set(result.pieces) | {p.id for p in garment.pieces if p.placement is not None}
+    mesh = meshing.build(_as_saved(garment), cdt, ready)
+    if not welded:
+        positions, missing = drape.transfer(result, mesh)
+        for piece in missing:
+            own = mesh.vertex_piece == mesh.pieces.index(piece)
+            positions[own] = placed_positions(root, garment, garment.piece(piece), mesh.rest[own])
+        return mesh, positions
+    # Off pieces leave the 3D view, just as they do on a normal rebuild.
+    off = {p.id for p in garment.pieces if p.state == "off"}
+    if off.intersection(result.pieces):
+        own = np.array([result.pieces[int(i)] not in off for i in result.vertex_piece])
+        mapping = np.cumsum(own) - 1
+        faces = result.triangles[own[result.triangles].all(axis=1)]
+        result = drape.Shape(result.pieces, result.vertex_piece[own], result.rest[own],
+                             mapping[faces], result.positions[own])
+    return result, result.positions
+
+
+def _pleat_coordinates(rest, moves):
+    """Map new pattern positions onto the folded cloth, leaving air between layers."""
+    query, height = rest.copy(), np.zeros(len(rest))
+    for move in reversed(moves):
+        depth, width = move['depth'], move['width']
+        normal, origin = move['normal'], move['origin']
+        x = (query - origin) @ normal
+        # CDT returns float32 coordinates; keep each crease on one branch.
+        for knot in np.arange(round(width / depth) + 1) * depth:
+            x[np.abs(x - knot) < 1e-7] = knot
+        angle = math.pi - math.asin(min(.003 / depth, .2))
+        turn, across, back = 0.0, [0.0], [0.0]
+        folds = dict(zip(move['positions'], move['directions']))
+        for i in range(round(width / depth)):
+            if i in folds:
+                turn += -angle if folds[i] == 'mountain' else angle
+            across.append(across[-1] + depth * math.cos(turn))
+            back.append(back[-1] + depth * math.sin(turn))
+        knots = np.arange(len(across)) * depth
+        folded = np.interp(x, knots, across)
+        z = np.interp(x, knots, back)
+        # Seams pull the separated layers together. Keep the gap at both ends.
+        folded[x < 0] = x[x < 0]
+        # Only the joining crease moves with the pleat; keep the old front cloth.
+        outside = x > width
+        folded[outside] = x[outside] - width
+        z[outside] = 0
+        query += (folded - x)[:, None] * normal
+        height += z
+    return query, height
+
+
+def pleat_shape(root, before, garment, moves):
+    """Prepare the mesh and folded starting shape before saving either change."""
+    obj = find(root)
+    if obj is not None and obj.mode != "OBJECT":
+        raise placement.PlacementError("Leave Edit Mode before pleating the cloth")
+    saved = _as_saved(garment)
+    # Check every piece, even when it has not been placed yet.
+    mesh = meshing.build(saved, cdt)
+    old, positions, _ = starting_shape(root, before)
+    if not old.pieces:
+        return None
+    source = drape.Shape(old.pieces, old.vertex_piece, old.rest, old.triangles, positions)
+    if set(mesh.pieces) != set(old.pieces):
+        mesh = meshing.build(saved, cdt, old.pieces)
+    result, folded = np.empty((len(mesh.rest), 3)), np.zeros(len(mesh.rest), bool)
+    for i, piece in enumerate(mesh.pieces):
+        own = mesh.vertex_piece == i
+        operations = [move for move in moves if move['piece'] == piece]
+        query, height = _pleat_coordinates(mesh.rest[own], operations)
+        triangles = source.triangles[source.vertex_piece[source.triangles[:, 0]] == source.pieces.index(piece)]
+        carried = drape._carry(source, triangles, query)
+        lifted = np.abs(height) > 1e-12
+        if lifted.any():
+            corners = source.positions[triangles]
+            face_normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            vertex_normals = np.zeros_like(source.positions)
+            for k in range(3):
+                np.add.at(vertex_normals, triangles[:, k], face_normals)
+            normal_shape = drape.Shape(source.pieces, source.vertex_piece, source.rest,
+                                       source.triangles, vertex_normals)
+            normals = drape._carry(normal_shape, triangles, query[lifted])
+            normals /= np.maximum(np.linalg.norm(normals, axis=1)[:, None], 1e-30)
+            carried[lifted] += height[lifted, None] * normals
+        result[own], folded[own] = carried, lifted
+    # Refuse contacts of the folded cloth before changing the pattern or the old drape.
+    identity = np.arange(len(result))
+    for chain in mesh.chains:
+        for a, b in zip(chain.a, chain.b):
+            identity[identity == identity[b]] = identity[a]
+    tree = BVHTree.FromPolygons(result.tolist(), mesh.triangles.tolist())
+    faces = [set(face) for face in identity[mesh.triangles]]
+    new = folded[mesh.triangles].any(axis=1)
+    for a, b in tree.overlap(tree):
+        if a < b and (new[a] or new[b]) and faces[a].isdisjoint(faces[b]):
+            raise placement.PlacementError(
+                "The folded pleat touches other cloth. Move the cloth apart or use a smaller depth")
+    return mesh, result

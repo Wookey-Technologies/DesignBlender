@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import time
+import threading
 import unittest
 from types import SimpleNamespace
 
@@ -18,7 +19,8 @@ from designblender.blender import body
 from designblender.solver.runner import Runner
 
 
-DATA = SimpleNamespace(locked=np.zeros(3, bool), triangles=np.array([[0, 1, 2]]))
+DATA = SimpleNamespace(locked=np.zeros(3, bool), triangles=np.array([[0, 1, 2]]),
+                       rest=np.array([[0, 0], [.02, 0], [0, .02]]))
 
 
 class FakeSimulation:
@@ -26,6 +28,9 @@ class FakeSimulation:
 
     def __init__(self, fail_at=None):
         self.gravity, self.count, self.fail_at, self.closed = [], 0, fail_at, False
+        self.grabs, self.releases, self.threads = [], 0, []
+        self.fits = []
+        self.pins = []
 
     def start(self, *arguments):
         return self
@@ -45,6 +50,23 @@ class FakeSimulation:
     def set_gravity(self, gravity):
         self.gravity.append(gravity)
 
+    def grab(self, vertices, targets):
+        self.grabs.append((vertices, targets))
+        self.threads.append(threading.get_ident())
+
+    def release(self):
+        self.releases += 1
+        self.threads.append(threading.get_ident())
+
+    def set_rest_scale(self, scale):
+        self.fits.append(scale)
+        self.threads.append(threading.get_ident())
+        return scale
+
+    def set_pins(self, pins):
+        self.pins.append(pins)
+        self.threads.append(threading.get_ident())
+
     def close(self):
         self.closed = True
 
@@ -58,6 +80,218 @@ def wait(condition):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_displayed_progress_belongs_to_the_positions_and_handles_changes(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        try:
+            wait(lambda: runner.steps > 5)
+            positions = runner.take_positions()
+            self.assertEqual(positions[0, 0], .01 * min(runner.shown_steps, 20))
+            revision = runner.revision
+            runner.set_gravity(0)
+            runner.set_fit(.99)
+            runner.set_pins([])
+            runner.grab([0], [[0, 0, 1]])
+            self.assertEqual(runner.revision, revision + 4)
+            def shown():
+                runner.take_positions()
+                return runner.shown_revision == runner.revision
+            wait(shown)
+            self.assertTrue(runner.shown_busy)
+            runner.release()
+            wait(lambda: shown() and not runner.shown_busy)
+            self.assertEqual(runner.shown_scale, .99)
+        finally:
+            runner.stop()
+
+    def test_live_pins_replace_pending_requests_and_wake_settled_cloth(self):
+        fake, ready = FakeSimulation(), threading.Event()
+        fake.start = lambda *args: (ready.wait(5), fake)[1]
+        runner = Runner(fake, DATA)
+        try:
+            runner.set_pins(['old'])
+            runner.set_pins(['new'])
+            ready.set()
+            wait(lambda: fake.pins)
+            self.assertEqual(fake.pins, [['new']])
+            wait(lambda: runner.state == 'settled')
+            runner.set_pins([])
+            self.assertEqual(runner.state, 'running')
+            wait(lambda: len(fake.pins) == 2)
+            self.assertEqual(fake.pins[-1], [])
+            self.assertEqual(set(fake.threads), {runner._thread.ident})
+        finally:
+            ready.set()
+            runner.stop()
+
+    def test_fit_is_rate_limited_on_solver_thread_and_reactivates_settled_cloth(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        try:
+            wait(lambda: runner.state == 'settled')
+            self.assertEqual(fake.fits, [])
+            runner.set_fit(.7)
+            self.assertEqual(runner.state, 'running')
+            wait(lambda: runner.rest_scale <= .7)
+            np.testing.assert_array_less(np.abs(np.diff([1] + fake.fits)), .10 / 120 + 1e-12)
+            self.assertEqual(set(fake.threads), {runner._thread.ident})
+            self.assertFalse(runner.tight)
+            runner.take_positions()
+            self.assertEqual(runner.shown_scale, .7)
+            wait(lambda: runner.state == 'settled')
+            runner.set_fit(1.2)
+            self.assertEqual(runner.state, 'running')
+            wait(lambda: runner.rest_scale == 1.2)
+        finally:
+            runner.stop()
+
+    def test_tight_fit_can_settle_and_an_increased_fit_releases_the_limit(self):
+        fake = FakeSimulation()
+        fake.set_rest_scale = lambda scale: max(.91, scale)
+        runner = Runner(fake, DATA)
+        try:
+            runner.set_fit(.3)
+            wait(lambda: runner.tight and runner.state == 'settled')
+            self.assertAlmostEqual(runner.rest_scale, .91)
+            runner.set_fit(1.1)
+            wait(lambda: runner.rest_scale == 1.1)
+            self.assertFalse(runner.tight)
+        finally:
+            runner.stop()
+
+    def test_settling_follows_the_garment_size_and_not_its_particle_spacing(self):
+        for scale in (.15, 2.5):
+            rest = DATA.rest * scale
+            size = np.linalg.norm(np.ptp(rest, axis=0))
+            # How far the cloth drifts over a rest window, as a part of its size.
+            for drift, expected in ((.003, "running"), (.0005, "settled")):
+                with self.subTest(scale=scale, drift=drift):
+                    fake = FakeSimulation()
+                    fake.positions = lambda: np.full((3, 3), fake.count * size * drift / 60 / 3 ** .5)
+                    data = SimpleNamespace(locked=DATA.locked, triangles=DATA.triangles, rest=rest)
+                    runner = Runner(fake, data)
+                    try:
+                        wait(lambda: runner.steps > 130)
+                        self.assertEqual(runner.state, expected)
+                    finally:
+                        runner.stop()
+
+    def test_latest_grab_is_copied_and_applied_on_the_solver_thread(self):
+        fake, ready = FakeSimulation(), threading.Event()
+        fake.start = lambda *args: (ready.wait(5), fake)[1]
+        runner = Runner(fake, DATA)
+        try:
+            runner.grab([0], [[0, 0, 1]])
+            vertices, targets = [1, 2], [[0, 0, 2], [0, 1, 2]]
+            runner.grab(vertices, targets)
+            vertices[0], targets[0][2] = 0, 99
+            ready.set()
+            wait(lambda: fake.grabs)
+            self.assertEqual(len(fake.grabs), 1)
+            np.testing.assert_array_equal(fake.grabs[0][0], [1, 2])
+            np.testing.assert_array_equal(fake.grabs[0][1], [[0, 0, 2], [0, 1, 2]])
+            runner.release()
+            wait(lambda: fake.releases)
+        finally:
+            ready.set()
+            runner.stop()
+        self.assertEqual(set(fake.threads), {runner._thread.ident})
+        self.assertFalse(runner._held)
+
+    def test_release_replaces_a_pending_grab(self):
+        fake, ready = FakeSimulation(), threading.Event()
+        fake.start = lambda *args: (ready.wait(5), fake)[1]
+        runner = Runner(fake, DATA)
+        try:
+            runner.grab([0], [[0, 0, 1]])
+            runner.release()
+            ready.set()
+            wait(lambda: fake.releases)
+            self.assertEqual(fake.grabs, [])
+        finally:
+            ready.set()
+            runner.stop()
+
+    def test_held_cloth_cannot_settle_and_release_starts_a_full_rest_window(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        try:
+            wait(lambda: runner.state == "settled")
+            runner.grab([0], [[0, 0, 1]])
+            self.assertEqual(runner.state, "running")
+            steps = runner.steps
+            wait(lambda: runner.steps > steps + 150)
+            self.assertEqual(runner.state, "running")
+            runner.release()
+            wait(lambda: fake.releases)
+            self.assertEqual(runner.state, "running")
+            wait(lambda: runner.state == "settled")
+        finally:
+            runner.stop()
+
+    def test_stopping_or_failing_releases_before_closing(self):
+        for failure in (None, 5):
+            with self.subTest(failure=failure):
+                fake = FakeSimulation(fail_at=failure)
+                fake.close = lambda: self.assertGreater(fake.releases, 0)
+                runner = Runner(fake, DATA)
+                runner.grab([0], [[0, 0, 1]])
+                wait(lambda: runner.steps > 1)
+                if failure:
+                    wait(lambda: not runner.alive())
+                runner.stop()
+                runner.grab([0], [[0, 0, 1]])
+                self.assertFalse(runner._held)
+                self.assertEqual(fake.releases, 1)
+
+    def test_release_during_a_rest_check_starts_a_new_rest_window(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        entered, proceed = threading.Event(), threading.Event()
+        try:
+            wait(lambda: runner.state == "settled")
+            runner.grab([0], [[0, 0, 1]])
+            def sewn():
+                entered.set()
+                proceed.wait(5)
+                return True
+            fake.sewn = sewn
+            wait(entered.is_set)
+            runner.release()
+            proceed.set()
+            wait(lambda: fake.releases)
+            self.assertEqual(runner.state, "running")
+        finally:
+            proceed.set()
+            runner.stop()
+
+    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+    def test_real_solver_can_be_dragged_after_settling_then_let_go(self):
+        g = new_garment("Sheet")
+        g.particle_distance = 0.01
+        add_rectangle(g, "Sheet", 0.1, 0.1)
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack([mesh.rest, np.ones(len(mesh.rest))])
+        data = solver.cloth_input(g, mesh, positions)[0]
+        runner = Runner(solver.backend(), data, gravity=0.0)
+        try:
+            wait(lambda: runner.state == "settled")
+            patch = np.flatnonzero(np.linalg.norm(mesh.rest - (0.05, 0.05), axis=1) <= 0.02)
+            runner.grab(patch, positions[patch] + (0, 0, 0.06))
+            self.assertEqual(runner.state, "running")
+            steps = runner.steps
+            wait(lambda: runner.steps > steps + 120)
+            self.assertEqual(runner.state, "running")
+            self.assertGreater(runner.take_positions()[patch, 2].mean(), 1.04)
+            runner.release()
+            runner.set_gravity(-9.81)
+            def fallen():
+                positions = runner.take_positions()
+                return positions is not None and positions[patch, 2].max() < 0.95
+            wait(fallen)
+        finally:
+            runner.stop()
+
     def test_settles_and_stops(self):
         fake = FakeSimulation()
         runner = Runner(fake, DATA)
@@ -73,7 +307,8 @@ class RunnerTest(unittest.TestCase):
         self.assertIsNone(runner.take_positions())
 
     def test_frozen_cloth_does_not_hide_a_moving_piece(self):
-        data = SimpleNamespace(locked=np.arange(103) < 100, triangles=np.array([[0, 1, 2], [100, 101, 102]]))
+        data = SimpleNamespace(locked=np.arange(103) < 100, triangles=np.array([[0, 1, 2], [100, 101, 102]]),
+                               rest=np.arange(206).reshape(-1, 2) * .01)
         fake = FakeSimulation()
         fake.positions = lambda: np.where(np.arange(103)[:, None] < 100, 0.0, -0.01 * fake.count) * np.ones(3)
         runner = Runner(fake, data)
@@ -122,10 +357,11 @@ class BodyTest(unittest.TestCase):
         self.assertAlmostEqual(result.positions[:, 0].mean(), 1.0, places=2)
         self.assertGreater(self.volume(result), 0.8)  # outward despite the mirror
 
-    def test_open_mesh_is_refused(self):
+    def test_open_mesh_is_a_thin_solid(self):
         bpy.ops.mesh.primitive_grid_add()
-        with self.assertRaisesRegex(body.BodyError, "Grid is not a closed surface: 40 open edges"):
-            body.read(bpy.context, bpy.context.object)
+        result = body.read(bpy.context, bpy.context.object)
+        self.assertGreater(self.volume(result), 0)
+        self.assertGreater(np.ptp(result.positions[:, 2]), 0)
 
     def test_separate_parts_all_face_outward(self):
         bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0), size=1)

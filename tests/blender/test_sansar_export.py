@@ -9,10 +9,10 @@ import bpy
 import numpy as np
 
 import designblender
-from designblender.blender import sansar_export, shape_object, state, store
+from designblender.blender import body, drape_record, sansar_export, shape_object, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
-from designblender.core.document import Fabric, Placement, Seam, Span, new_garment
+from designblender.core.document import Attachment, Fabric, Placement, Seam, Span, new_garment
 from designblender.export import sansar, sansar_glb, sansar_payload
 from samples import add_rectangle
 
@@ -127,6 +127,26 @@ def _assert_corner_rest_matches_pattern(case, mesh, pg):
 
 
 class SansarExportBlenderTest(unittest.TestCase):
+    def test_v1_reader_accepts_a_garment_with_held_bands_and_no_added_pin_weights(self):
+        garment = _closed_tube_garment()
+        garment.attachments.append(Attachment(garment.new_id("attachment"), "waist",
+                                             [Span(p.outline[2].id) for p in garment.pieces]))
+        root, *_ = self._create_draped_tube(garment)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "held.glb")
+            warnings = sansar_export.export(bpy.context, root, path)
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("held bands", warnings[0])
+            with open(path, "rb") as stream:
+                data = stream.read()
+            sansar_glb.verify_garment_glb(data)
+            gltf, binary = sansar_glb.read_glb(data)
+            info = gltf["extensions"][sansar_glb.EXTENSION]
+            self.assertEqual(info["schemaVersion"], 1)
+            self.assertNotIn("attachments", info)
+            payload = sansar_payload.decode(sansar_glb.buffer_view_bytes(gltf, binary, info["payloadBufferView"]))
+            self.assertFalse(any(payload.pins))
+
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.context.scene.unit_settings.system = "METRIC"
@@ -142,6 +162,21 @@ class SansarExportBlenderTest(unittest.TestCase):
         shape_object.show(root, mesh, pos)
         bpy.context.scene.designblender.garment = root
         return root, garment, mesh, pos
+
+    def test_v1_bytes_are_identical_with_or_without_a_drape_record(self):
+        root, _, _, positions = self._create_draped_tube()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tube.glb")
+            warnings = sansar_export.export(bpy.context, root, path)
+            with open(path, "rb") as stream:
+                before = stream.read()
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.1)
+            snapshot = body.read(bpy.context, bpy.context.object)
+            drape_record.write(shape_object.find(root).data, snapshot, positions, True)
+            self.assertIsNotNone(sansar_export.read_body_record(root)[0])
+            self.assertEqual(sansar_export.export(bpy.context, root, path), warnings)
+            with open(path, "rb") as stream:
+                self.assertEqual(stream.read(), before)
 
     def test_full_export_single_color_welded_v2_and_orientations(self):
         root, garment, mesh, _ = self._create_draped_tube()
@@ -397,3 +432,24 @@ class SansarExportBlenderTest(unittest.TestCase):
         finally:
             if bpy.context.mode != "OBJECT":
                 bpy.ops.object.mode_set(mode="OBJECT")
+
+    def test_sansar_panel_uses_property_split(self):
+        class _Layout:
+            def __init__(self):
+                self.use_property_split = False
+                self.use_property_decorate = True
+                self.props = []
+
+            def prop(self, _data, name, **_kwargs):
+                self.props.append((name, self.use_property_split))
+
+            def operator(self, *_args, **_kwargs):
+                pass
+
+        layout = _Layout()
+        sansar_export.DESIGNBLENDER_PT_sansar_export.draw(type("_P", (), {"layout": layout})(), bpy.context)
+        self.assertTrue(layout.use_property_split)
+        self.assertFalse(layout.use_property_decorate)
+        self.assertIn(("garment", False), layout.props)
+        self.assertIn(("facing", True), layout.props)
+        self.assertIn(("fabric", True), layout.props)

@@ -36,6 +36,7 @@ class SeamChain:
     seam: str
     a: np.ndarray
     b: np.ndarray
+    fractions: np.ndarray | None = None  # position along the whole seam, including breaks
 
 
 @dataclass
@@ -47,9 +48,10 @@ class GarmentMesh:
     triangle_piece: np.ndarray  # (m,)
     chains: list  # SeamChain
     edge_vertices: dict  # edge ID -> vertices from its start to its end
+    pattern: dict | None = None  # material landmarks for carrying a drape
 
 
-def build(garment, cdt, pieces=None):
+def build(garment, cdt, pieces=None, *, piece_mesher=None):
     """Mesh every piece that is not off, and pair up the enabled seams.
 
     `pieces` limits this to some piece IDs. Seams to other pieces are left out.
@@ -63,6 +65,11 @@ def build(garment, cdt, pieces=None):
     ]
     sides = [(s.id, _Side(s.a, outlines), _Side(s.b, outlines)) for s in seams]
     _cut_where_lines_touch(pieces, outlines)
+    for elastic in garment.elastics:
+        for span in elastic.spans:
+            if span.edge in outlines.cuts:
+                outlines.cut(span.edge, span.start)
+                outlines.cut(span.edge, span.end)
     _share_cuts(sides, outlines)
     counts = _segment_counts(sides, outlines)
 
@@ -70,7 +77,7 @@ def build(garment, cdt, pieces=None):
     edge_vertices = {}
     total = 0
     for index, piece in enumerate(pieces):
-        points, faces, on_edges = _mesh_piece(piece, outlines, counts, cdt)
+        points, faces, on_edges = (piece_mesher or _mesh_piece)(piece, outlines, counts, cdt)
         rest.append(points)
         vertex_piece.append(np.full(len(points), index))
         triangles.append(faces + total)
@@ -81,7 +88,7 @@ def build(garment, cdt, pieces=None):
     chains = []
     for seam_id, a, b in sides:
         chains += _pair(seam_id, a, b, outlines, counts, edge_vertices)
-    return GarmentMesh(
+    mesh = GarmentMesh(
         [p.id for p in pieces],
         np.concatenate(rest) if rest else np.empty((0, 2)),
         np.concatenate(vertex_piece) if rest else np.empty(0, int),
@@ -90,6 +97,80 @@ def build(garment, cdt, pieces=None):
         chains,
         edge_vertices,
     )
+    from . import drape
+    mesh.pattern = drape.pattern(garment)
+    _separate_sewn_edges(mesh)
+    return mesh
+
+
+def _separate_sewn_edges(mesh):
+    """Keep distinct interior edges distinct when their ends are sewn together."""
+    if not any((mesh.vertex_piece[c.a] == mesh.vertex_piece[c.b]).any() for c in mesh.chains):
+        return
+    parent = np.arange(len(mesh.rest))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return int(i)
+
+    for chain in mesh.chains:
+        for a, b in zip(chain.a, chain.b):
+            parent[root(b)] = root(a)
+    owners = {}
+    sewn = np.zeros(len(parent), bool)
+    for chain in mesh.chains:
+        sewn[chain.a] = sewn[chain.b] = True
+    # Only edges with a sewn end can meet another edge.
+    for i in np.flatnonzero(sewn[mesh.triangles].any(axis=1)):
+        tri = mesh.triangles[i]
+        if len({root(v) for v in tri}) < 3:
+            continue
+        for a, b in zip(tri, np.roll(tri, -1)):
+            owners.setdefault(tuple(sorted((int(a), int(b)))), []).append(i)
+    groups = {}
+    for edge in owners:
+        groups.setdefault(tuple(sorted(root(v) for v in edge)), []).append(edge)
+    fixed = {tuple(sorted((a, b))) for ids in mesh.edge_vertices.values() for a, b in zip(ids, ids[1:])}
+    split = {}
+    rest, pieces = list(mesh.rest), list(mesh.vertex_piece)
+    for edges in groups.values():
+        total = sum(len(owners[e]) for e in edges)
+        for edge in reversed(edges):
+            if total <= 2:
+                break
+            if len(owners[edge]) != 2 or edge in fixed:
+                continue
+            split[edge] = len(rest)
+            rest.append(mesh.rest[list(edge)].mean(axis=0))
+            pieces.append(mesh.vertex_piece[edge[0]])
+            total -= 2
+    if not split:
+        return
+    # Subdivide both faces of each edge, keeping the front winding.
+    faces, face_pieces = [], []
+    for tri, piece in zip(mesh.triangles, mesh.triangle_piece):
+        parts = [list(tri)]
+        cuts = [tuple(sorted((a, b))) for a, b in zip(tri, np.roll(tri, -1))]
+        for edge in cuts:
+            if edge not in split:
+                continue
+            middle = split[edge]
+            updated = []
+            for face in parts:
+                for i in range(3):
+                    a, b, c = face[i], face[(i + 1) % 3], face[(i + 2) % 3]
+                    if tuple(sorted((a, b))) == edge:
+                        updated.extend(([a, middle, c], [middle, b, c]))
+                        break
+                else:
+                    updated.append(face)
+            parts = updated
+        faces.extend(parts)
+        face_pieces.extend([piece] * len(parts))
+    mesh.rest, mesh.vertex_piece = np.asarray(rest), np.asarray(pieces)
+    mesh.triangles, mesh.triangle_piece = np.asarray(faces, int), np.asarray(face_pieces, int)
 
 
 # --- Cutting edges ------------------------------------------------------------
@@ -99,23 +180,52 @@ class _Edges:
     """Curves, lengths and cut positions of every edge being meshed."""
 
     def __init__(self, garment, pieces):
-        self.curve, self.length, self.cuts, self.spacing = {}, {}, {}, {}
+        self.curve, self.length, self.cuts, self.spacing, self.ends = {}, {}, {}, {}, {}
+        self.piece_spacing = {}
+        self.unit = garment.particle_distance / 0.01
+        self.merge_distance = MERGE_DISTANCE * self.unit
         for piece in pieces:
+            spacing = piece.particle_distance or garment.particle_distance
+            # Resolve narrow folded strips even after the particle distance grows.
+            folds = []
+            fold_ends = set()
+            for line in piece.lines:
+                if line.fold.angle < math.pi - 1e-6 or line.hole:
+                    continue
+                a, b = (np.array(piece.points[p]) for p in (line.edges[0].start, line.edges[-1].end))
+                axis = b - a
+                length = np.linalg.norm(axis)
+                if length > self.merge_distance:
+                    folds.append((a, axis / length))
+                    fold_ends.update((line.edges[0].start, line.edges[-1].end))
+            for i, (a, axis) in enumerate(folds):
+                for b, other in folds[:i]:
+                    if abs(axis @ other) < 1 - 1e-9:
+                        continue
+                    distance = abs(np.cross(b - a, axis))
+                    if distance > self.merge_distance:
+                        spacing = min(spacing, distance)
+            self.piece_spacing[piece.id] = spacing
             for edge in piece_edges(piece):
                 curve = edge_curve(piece, edge)
                 length = curves.length(curve)
-                if length <= MERGE_DISTANCE:
+                if length <= self.merge_distance:
                     raise MeshError(f"{piece.name}: {edge.id} has no length")
                 self.curve[edge.id] = curve
                 self.length[edge.id] = length
                 self.cuts[edge.id] = [0.0, 1.0]
-                self.spacing[edge.id] = piece.particle_distance or garment.particle_distance
+                # A free folded end also needs a midpoint: a neighboring seam
+                # can join its roots before the first simulation step.
+                self.spacing[edge.id] = (min(spacing, length / 2)
+                                         if edge in piece.outline and {edge.start, edge.end} & fold_ends
+                                         else spacing)
+                self.ends[edge.id] = (edge.start, edge.end)
 
     def find(self, edge, position):
         """Index of the cut at a position, or None."""
         cuts = self.cuts[edge]
         i = min(range(len(cuts)), key=lambda k: abs(cuts[k] - position))
-        return i if abs(cuts[i] - position) * self.length[edge] <= MERGE_DISTANCE else None
+        return i if abs(cuts[i] - position) * self.length[edge] <= self.merge_distance else None
 
     def cut(self, edge, position):
         """Add a cut unless there is one already. Return whether it was new."""
@@ -136,7 +246,7 @@ class _Side:
         self.spans = spans
         lengths = [abs(s.end - s.start) * edges.length[s.edge] for s in spans]
         self.length = sum(lengths)
-        if min(lengths) <= MERGE_DISTANCE:
+        if min(lengths) <= edges.merge_distance:
             raise MeshError(f"{spans[0].edge}: a sewn section has no length")
         ends = np.cumsum(lengths) / self.length
         self.ends = [*ends[:-1].tolist(), 1.0]
@@ -148,7 +258,7 @@ class _Side:
     def cuts(self, edges):
         """Every cut on this side, as positions along the side."""
         for span, low, high in zip(self.spans, self.starts, self.ends):
-            slack = MERGE_DISTANCE / edges.length[span.edge]
+            slack = edges.merge_distance / edges.length[span.edge]
             for cut in edges.cuts[span.edge]:
                 part = (cut - span.start) / (span.end - span.start)
                 if -slack <= part <= 1 + slack:
@@ -186,7 +296,7 @@ def _cut_where_lines_touch(pieces, edges):
         for edge in piece_edges(piece):
             for point in ends - {edge.start, edge.end}:
                 t, _, distance = curves.nearest(edges.curve[edge.id], piece.points[point])
-                if distance <= MERGE_DISTANCE:
+                if distance <= edges.merge_distance:
                     edges.cut(edge.id, float(curves.t_to_fraction(edges.curve[edge.id], t)))
 
 
@@ -225,9 +335,17 @@ def _segment_counts(sides, edges):
     for edge, i in parent:
         cuts = edges.cuts[edge]
         length = (cuts[i + 1] - cuts[i]) * edges.length[edge]
-        wanted = max(1, round(length / edges.spacing[edge]))
+        wanted = max(1, round(round(length / edges.spacing[edge], 9)))
         key = root((edge, i))
         most[key] = max(most.get(key, 1), wanted)
+    # A dart or pleat tip pairs with itself and is omitted from the seam chain.
+    # Leave two other points even when the particle distance exceeds its depth.
+    for _, a, b in sides:
+        ends = [{edges.ends[s.edge][int(t)] for s in side.spans
+                 for t in (s.start, s.end) if t in (0, 1)} for side in (a, b)]
+        stretches = list(a.stretches(edges))
+        if ends[0] & ends[1] and sum(most[root(s[:2])] for s in stretches) < 2:
+            most[root(stretches[0][:2])] = 2
     return {key: most[root(key)] for key in parent}
 
 
@@ -246,24 +364,26 @@ def _pair(seam_id, a, b, edges, counts, edge_vertices):
     chains = []
     for ours, theirs in _matched_stretches(seam_id, a, b, edges):
         x, y = vertices(ours), vertices(theirs)
+        fractions = np.linspace(ours[3], ours[4], len(x))
         if chains and chains[-1][0][-1] == x[0] and chains[-1][1][-1] == y[0]:
             chains[-1][0].extend(x[1:])
             chains[-1][1].extend(y[1:])
+            chains[-1][2].extend(fractions[1:])
         else:
-            chains.append((list(x), list(y)))
+            chains.append((list(x), list(y), list(fractions)))
     result = []
-    for x, y in chains:
+    for x, y, fractions in chains:
         x, y = np.array(x), np.array(y)
         apart = x != y  # the tip of a dart is one vertex on both sides
         if apart.any():
-            result.append(SeamChain(seam_id, x[apart], y[apart]))
+            result.append(SeamChain(seam_id, x[apart], y[apart], np.array(fractions)[apart]))
     return result
 
 
 # --- Meshing one piece --------------------------------------------------------
 
 
-def _mesh_piece(piece, edges, counts, cdt):
+def _sample_piece(piece, edges, counts):
     points = [piece.points[p] for p in piece.points]
     index = {p: i for i, p in enumerate(piece.points)}
     samples = {}  # edge ID -> indices into points
@@ -278,15 +398,23 @@ def _mesh_piece(piece, edges, counts, cdt):
         ids = range(len(points), len(points) + len(inner))
         points.extend(map(tuple, inner))
         samples[edge.id] = [index[edge.start], *ids, index[edge.end]]
-    points = np.array(points, dtype=float)
+    # Work at the default particle distance, including the CDT's fixed epsilon.
+    # Rounding removes arithmetic noise from applying and undoing a size.
+    points = np.round(np.array(points, dtype=float) / edges.unit, 12)
     segments = np.array([pair for s in samples.values() for pair in zip(s, s[1:])])
 
     loops = [points[_loop(piece.outline, samples)]]
     loops += [points[_loop(line.edges, samples)] for line in piece.lines if line.hole]
-    spacing = edges.spacing[piece.outline[0].id]
+    spacing = round(edges.piece_spacing[piece.id] / edges.unit, 12)
     area = abs(_signed_area(loops[0]))
     if area / spacing**2 > MAX_PIECE_VERTICES:
         raise MeshError(f"{piece.name}: the particle distance is too small for its size")
+
+    return points, segments, samples, loops, spacing
+
+
+def _mesh_piece(piece, edges, counts, cdt):
+    points, segments, samples, loops, spacing = _sample_piece(piece, edges, counts)
 
     fixed = len(points)
     inside = _interior_points(loops, points, segments, spacing)
@@ -302,6 +430,10 @@ def _mesh_piece(piece, edges, counts, cdt):
         if step < smoothing_passes:
             inside = _smooth(out, faces)[where[fixed:]]
 
+    return _finish_piece(piece, edges, samples, where, out, faces)
+
+
+def _finish_piece(piece, edges, samples, where, out, faces):
     _check_outline(piece, samples, where, faces)
     a, b, c = out[faces[:, 0]], out[faces[:, 1]], out[faces[:, 2]]
     doubled = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
@@ -314,7 +446,7 @@ def _mesh_piece(piece, edges, counts, cdt):
     for edge, ids in on_edges.items():
         if (ids < 0).any():
             raise MeshError(f"{piece.name}: internal line edge {edge} leaves the cloth")
-    return out[used], compact[faces], on_edges
+    return out[used] * edges.unit, compact[faces], on_edges
 
 
 def _loop(path, samples):
@@ -355,7 +487,7 @@ def _interior_points(loops, points, segments, spacing):
         a, d = points[i], points[j] - points[i]
         near = keep & (np.abs(grid - (a + d / 2)).max(axis=1) < np.hypot(*d) / 2 + spacing)
         offset = grid[near] - a
-        along = np.clip(offset @ d / max(d @ d, 1e-30), 0, 1)
+        along = np.clip(offset @ d / (d @ d), 0, 1) if d @ d > 0 else np.zeros(len(offset))
         gap = offset - along[:, None] * d
         keep[near] = np.hypot(gap[:, 0], gap[:, 1]) > 0.6 * spacing
     return grid[keep]

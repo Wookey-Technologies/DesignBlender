@@ -96,12 +96,12 @@ class UI:
         return self.garment()
 
     def screenshot(self, name):
-        """Save a picture if DESIGNBLENDER_SHOTS names a folder."""
+        """Draw the view, and save it if DESIGNBLENDER_SHOTS names a folder."""
         folder = os.environ.get("DESIGNBLENDER_SHOTS")
-        if folder:
-            with self.context():
-                # The screenshot may otherwise read a buffer from some frames ago.
-                bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=4)
+        with self.context():
+            # Overlay checks also need a current draw when no pictures are saved.
+            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=4)
+            if folder:
                 bpy.ops.screen.screenshot(filepath=os.path.join(folder, name + ".png"))
 
 
@@ -119,17 +119,30 @@ def find_tests():
 def run_all():
     """Run every test as one long generator."""
     results = []
+    view_center = None
     for name, test in find_tests():
         window = bpy.context.window_manager.windows[0]
         area = max(window.screen.areas, key=lambda a: a.width * a.height)
         area.ui_type = pattern_editor.TREE_TYPE
         area.spaces.active.show_region_toolbar = True
+        area.spaces.active.show_region_ui = False
         bpy.context.scene.designblender.garment = None
         state.selection.clear()
         yield
         ui = UI(window, area)
         with ui.context():
+            # Each test starts with the same view; navigation and 3D tests change it.
+            bpy.ops.view2d.reset()
+            # Reset retains a pan after switching editors. Restore the first
+            # canvas's center so later events stay in the same view.
+            if view_center is None:
+                view_center = pattern_editor.to_table(ui.region, ui.region.width / 2, ui.region.height / 2)
+            else:
+                x, y = pattern_editor.to_region(ui.region, view_center)
+                bpy.ops.view2d.pan(deltax=round(x - ui.region.width / 2),
+                                   deltay=round(y - ui.region.height / 2))
             bpy.ops.ed.undo_push(message=name)
+        yield
         try:
             yield from test(ui)
             print(f"{name} ... ok")
@@ -139,6 +152,11 @@ def run_all():
             traceback.print_exc()
             results.append(False)
             yield from ui.key("ESC")
+            # Leave Edit Mode, or every later test fails as well.
+            if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
+                with ui.context():
+                    bpy.ops.object.mode_set(mode="OBJECT")
+        sys.stdout.flush()
     passed = bool(results) and all(results)
     print("UI TESTS PASSED" if passed else "UI TESTS FAILED")
 
@@ -160,4 +178,4 @@ def step(tests=run_all()):
 bpy.context.preferences.view.show_splash = False
 bpy.context.preferences.view.smooth_view = 0
 designblender.register()
-bpy.app.timers.register(step, first_interval=1.0)
+bpy.app.timers.register(step, first_interval=1.0, persistent=True)

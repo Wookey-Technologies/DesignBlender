@@ -11,7 +11,38 @@ _NAVIGATION = {
 }
 
 
-class PatternTool:
+class MouseTool:
+    """Navigation, drag threshold and cleanup shared by modal mouse tools."""
+
+    @staticmethod
+    def navigating(event):
+        return event.type in _NAVIGATION or event.type.startswith("TIMER")
+
+    def read_drag(self, context, event):
+        if self._pressed_at is not None:
+            moved = max(abs(event.mouse_x - self._pressed_at[0]), abs(event.mouse_y - self._pressed_at[1]))
+            self.dragged |= moved > DRAG_PIXELS * context.preferences.system.ui_scale
+
+    def finish(self, context):
+        self._clean_up(context)
+        return {"FINISHED"}
+
+    def cancelled(self, context):
+        self._clean_up(context)
+        return {"CANCELLED"}
+
+    def cancel(self, context):
+        """Blender is closing the tool, for example when loading a file."""
+        self._clean_up(context)
+
+    def _clean_up(self, context):
+        state.set_overlay(None)
+        state.set_preview(None)
+        context.workspace.status_text_set(None)
+        state.redraw(context)
+
+
+class PatternTool(MouseTool):
     """Mix into an Operator and define the steps the tool needs.
 
     The steps return None to keep going, or the result of finish() or
@@ -57,14 +88,6 @@ class PatternTool:
         """The typed text in meters, or None if it is empty or not a length."""
         return state.parse_length(context, self.typed)
 
-    def finish(self, context):
-        self._clean_up(context)
-        return {"FINISHED"}
-
-    def cancelled(self, context):
-        self._clean_up(context)
-        return {"CANCELLED"}
-
     # --- Operator methods ---
 
     @classmethod
@@ -72,23 +95,47 @@ class PatternTool:
         return pattern_editor.is_pattern_editor(context)
 
     def invoke(self, context, event):
-        self._region = context.region
+        over_ui = any(r.type != "WINDOW" and r.x <= event.mouse_x < r.x + r.width
+                      and r.y <= event.mouse_y < r.y + r.height for r in context.area.regions)
+        # Only a canvas keymap's mouse press should fall through to an overlapping panel.
+        if (context.region and context.region.type == "WINDOW" and over_ui
+                and event.type == "LEFTMOUSE" and event.value == "PRESS"):
+            return {"PASS_THROUGH"}
+        self._region = next(r for r in context.area.regions if r.type == "WINDOW")
+        self._waiting_for_canvas = over_ui
         state.hover = None
         self.typed, self.dragged, self._pressed_at = "", False, None
         self._read(context, event)
         context.workspace.status_text_set(self.status)
-        context.window_manager.modal_handler_add(self)
-        return self._guard(context, self._start, event)
+        if self._waiting_for_canvas:
+            context.window_manager.modal_handler_add(self)
+            return {"RUNNING_MODAL"}
+        result = self._guard(context, self._start, event)
+        if result == {"RUNNING_MODAL"}:
+            context.window_manager.modal_handler_add(self)
+        return result
 
     def modal(self, context, event):
-        if event.type in _NAVIGATION or event.type.startswith("TIMER"):
+        if self.navigating(event):
             return {"PASS_THROUGH"}
         self._read(context, event)
+        if self._waiting_for_canvas:
+            if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+                self._clean_up(context)
+                return {"CANCELLED"}
+            over_ui = any(r.type != "WINDOW" and r.x <= event.mouse_x < r.x + r.width
+                          and r.y <= event.mouse_y < r.y + r.height for r in context.area.regions)
+            r = self._region
+            inside = r.x <= event.mouse_x < r.x + r.width and r.y <= event.mouse_y < r.y + r.height
+            if over_ui or not inside or event.type not in {"MOUSEMOVE", "LEFTMOUSE"}:
+                return {"RUNNING_MODAL"}
+            result = self._guard(context, self._start, event)
+            if result == {"CANCELLED"}:
+                context.workspace.status_text_set(self.status)
+                return {"RUNNING_MODAL"}
+            self._waiting_for_canvas = False
+            return result
         return self._guard(context, self._handle, event)
-
-    def cancel(self, context):
-        """Blender is closing the tool, for example when loading a file."""
-        self._clean_up(context)
 
     def _start(self, context, event):
         result = self.begin(context)
@@ -118,9 +165,7 @@ class PatternTool:
 
     def _handle(self, context, event):
         if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}:
-            if self._pressed_at is not None:
-                moved = max(abs(event.mouse_x - self._pressed_at[0]), abs(event.mouse_y - self._pressed_at[1]))
-                self.dragged |= moved > DRAG_PIXELS * context.preferences.system.ui_scale
+            self.read_drag(context, event)
             return self.move(context)
         if event.type == "LEFTMOUSE":
             if event.value in {"PRESS", "DOUBLE_CLICK"}:
@@ -148,8 +193,3 @@ class PatternTool:
             self.typed += event.unicode
             return None
         return self.key(context, event)
-
-    def _clean_up(self, context):
-        state.set_overlay(None)
-        context.workspace.status_text_set(None)
-        state.redraw(context)

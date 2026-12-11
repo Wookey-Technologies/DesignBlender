@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core.document import Fabric, new_garment
+from designblender.core.document import Attachment, Fabric, Pin, Seam, Span, new_garment
 from designblender.core.meshing import GarmentMesh, SeamChain
 from designblender.export import sansar, sansar_glb, sansar_payload
 from samples import add_rectangle
@@ -57,10 +57,45 @@ def _make_two_piece_garment():
     g = new_garment("TwoQuads")
     add_rectangle(g, "Front", 0.4, 0.5)
     add_rectangle(g, "Back", 0.3, 0.5)
+    g.seams.append(Seam('seam-1', [Span(g.pieces[0].outline[1].id)],
+                        [Span(g.pieces[1].outline[3].id, 1, 0)]))
     return g
 
 
 class WeldingTest(unittest.TestCase):
+    def test_pins_warn_once_and_keep_the_draped_shape(self):
+        g = _make_two_piece_garment()
+        mesh, pos = _two_piece_mesh(g)
+        ordinary = sansar.prepare(g, mesh, pos)
+        g.pieces[0].pins = [Pin('pin-200', (.1, .1)), Pin('pin-201', (.2, .1), hold='body')]
+        pinned = sansar.prepare(g, mesh, pos)
+        self.assertEqual(len(pinned.warnings), 1)
+        self.assertIn('Sansar v1 leaves out pins', pinned.warnings[0])
+        np.testing.assert_array_equal(pinned.positions, ordinary.positions)
+        np.testing.assert_array_equal(pinned.triangles, ordinary.triangles)
+        for pin in g.pieces[0].pins:
+            pin.enabled = False
+        self.assertEqual(sansar.prepare(g, mesh, pos).warnings, [])
+        g.pieces[0].pins[0].enabled = True
+        g.pieces[0].state = 'off'
+        self.assertEqual(sansar.prepare(g, mesh, pos).warnings, [])
+
+    def test_only_enabled_bands_on_exported_pieces_warn_and_geometry_is_unchanged(self):
+        g = _make_two_piece_garment()
+        mesh, pos = _two_piece_mesh(g)
+        ordinary = sansar.prepare(g, mesh, pos)
+        hold = Attachment(g.new_id("attachment"), "waist", [Span(g.pieces[0].outline[0].id)])
+        g.attachments.append(hold)
+        held = sansar.prepare(g, mesh, pos)
+        self.assertEqual(held.warnings, ["Sansar v1 leaves out held bands. The garment will need support when simulated there."])
+        for field in ("positions", "triangles", "corner_rest", "corner_uvs", "triangle_material"):
+            np.testing.assert_array_equal(getattr(held, field), getattr(ordinary, field))
+        hold.enabled = False
+        self.assertEqual(sansar.prepare(g, mesh, pos).warnings, [])
+        hold.enabled = True
+        g.pieces[0].state = "off"
+        self.assertEqual(sansar.prepare(g, mesh, pos).warnings, [])
+
     def test_welds_seam_pairs_to_mean_and_not_by_distance(self):
         g = _make_two_piece_garment()
         mesh, pos = _two_piece_mesh(g, gap=0.002, sewn=True)
@@ -83,6 +118,9 @@ class WeldingTest(unittest.TestCase):
         g = new_garment("Three")
         for name in ("Front", "Back", "Gusset"):
             add_rectangle(g, name, 0.2, 0.2)
+        for i in (0, 1):
+            g.seams.append(Seam(f'seam-{i+1}', [Span(g.pieces[i].outline[0].id)],
+                                [Span(g.pieces[i+1].outline[0].id)]))
         r, t = _quad_piece(0.2, 0.2)
         rest = np.vstack([r, r, r])
         vp = np.repeat([0, 1, 2], 4)
@@ -111,13 +149,18 @@ class WeldingTest(unittest.TestCase):
         self.assertIn("Gusset", msg)
         self.assertIn("4.2 mm", msg)
 
-        # Bring all three within 4 mm pairwise -> welded to one particle at their mean.
+        # The shared 2 mm limit also rejects outside layers with a 2.8 mm gap.
         p1[0] = (0.002, 0.0, 0.0)
         p2[0] = (0.0, 0.002, 0.0)
+        with self.assertRaisesRegex(sansar.ExportError, 'maximum is 2 mm'):
+            sansar.prepare(g, mesh, np.vstack([p0, p1, p2]), facing="+Y")
+        # Bring all three within 2 mm pairwise -> welded to their mean.
+        p1[0] = (0.001, 0.0, 0.0)
+        p2[0] = (0.0, 0.001, 0.0)
         positions = np.vstack([p0, p1, p2])
         welded = sansar.prepare(g, mesh, positions, facing="+Y")
         self.assertEqual(len(welded.positions), 10)  # 12 - 2
-        expected_mean = np.mean([(0.0, 0.0, 0.0), (0.002, 0.0, 0.0), (0.0, 0.002, 0.0)], axis=0)
+        expected_mean = np.mean([(0.0, 0.0, 0.0), (0.001, 0.0, 0.0), (0.0, 0.001, 0.0)], axis=0)
         # Vertex 1 -> particle shared by all three pieces.
         shared = set(welded.triangles[0]) & set(welded.triangles[2]) & set(welded.triangles[4])
         self.assertEqual(len(shared), 1)
@@ -137,6 +180,7 @@ class WeldingTest(unittest.TestCase):
     def test_collapsed_triangle_after_welding_is_rejected(self):
         g = new_garment("Collapse")
         piece = add_rectangle(g, "Pocket", 0.2, 0.2)
+        g.seams.append(Seam('seam-1', [Span(piece.outline[0].id)], [Span(piece.outline[1].id)]))
         r, t = _quad_piece(0.2, 0.2)
         # Sew two vertices of the same triangle together.
         mesh = GarmentMesh(
@@ -178,12 +222,14 @@ class WeldingTest(unittest.TestCase):
         self.assertIn("inside out", str(ctx.exception))
 
     def test_welding_that_flattens_triangle_is_rejected(self):
-        # Two pieces sewn with a 2 mm gap (<= 4 mm). Before welding, Front's
+        # Two pieces sewn with a 2 mm gap (at the shared limit). Before welding, Front's
         # triangle (0, 1, 2) has positive area, but welding vertex 1 to Back's
         # vertex 3 moves it to their mean on the line between 0 and 2.
         g = new_garment("Flattened")
         add_rectangle(g, "Front", 0.2, 0.2)
         add_rectangle(g, "Back", 0.2, 0.2)
+        g.seams.append(Seam('seam-1', [Span(g.pieces[0].outline[0].id)],
+                            [Span(g.pieces[1].outline[0].id)]))
         rest = np.array([
             [0.0, 0.0], [0.05, 0.1], [0.0, 0.2],  # Front: non-degenerate in pattern
             [0.0, 0.1], [0.2, 0.0], [0.2, 0.2],   # Back

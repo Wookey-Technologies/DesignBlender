@@ -6,7 +6,7 @@ import numpy as np
 
 import designblender
 from designblender.blender import pattern_editor, state, store
-from designblender.core import editing, picking
+from designblender.core import editing, fabrics, picking
 from designblender.core.document import Edge, InternalLine
 from samples import two_panels
 
@@ -77,3 +77,50 @@ class PatternEditorTest(unittest.TestCase):
         piece.lines.append(InternalLine(garment.new_id("line"), edges, closed=True, hole=True))
         drawing = pattern_editor.build(garment, set(), None)
         self.assertAlmostEqual(area(drawing.fills[0][0]), 0.3 - 0.005, places=6)
+
+    def test_fabric_fill_converts_linear_rgb_and_resolves_default_and_off(self):
+        garment = two_panels()
+        garment.fabrics[0].color = (0.0, 0.0031308, 1.0)
+        other = fabrics.add_fabric(garment, "Denim")
+        other.color = (0.21404114, 0.21404114, 0.21404114)
+        garment.pieces[1].fabric = other.id
+        colors = [color for _, color in pattern_editor.build(garment, set(), None).fills]
+        np.testing.assert_allclose(colors[0], (0, 0.04045, 1, 0.35), atol=1e-5)
+        np.testing.assert_allclose(colors[1], (0.5, 0.5, 0.5, 0.35), atol=1e-5)
+        garment.pieces[1].state = "off"
+        self.assertEqual(pattern_editor.build(garment, set(), None).fills[1][1], pattern_editor._FILL_OFF)
+
+    def test_frame_pattern_clear_rect_and_zoom_math(self):
+        class _Region:
+            def __init__(self, rtype, alignment, x, y, w, h):
+                self.type, self.alignment = rtype, alignment
+                self.x, self.y, self.width, self.height = x, y, w, h
+
+        for scale in (1.0, 1.5, 2.0):
+            win = _Region("WINDOW", "NONE", 0, 0, 1000, 700)
+            tools = _Region("TOOLS", "LEFT", 0, 0, int(56 * scale), 700)
+            ui = _Region("UI", "RIGHT", 1000 - int(280 * scale), 0, int(280 * scale), 700)
+            header = _Region("HEADER", "TOP", 0, 700 - int(26 * scale), 1000, int(26 * scale))
+            hidden = _Region("ASSET_SHELF", "BOTTOM", 0, 0, 1, 1)
+            area = type("_Area", (), {"regions": [win, tools, ui, header, hidden]})()
+            margin = 36.0 * scale
+            left, bottom, right, top = pattern_editor._clear_rect(area, win, margin)
+            self.assertAlmostEqual(left, tools.width + margin)
+            self.assertAlmostEqual(right, win.width - ui.width - margin)
+            self.assertAlmostEqual(bottom, margin)
+            self.assertAlmostEqual(top, win.height - header.height - margin)
+
+            # Simulate Blender's uniform zoom_border transform and verify framing stays inside clear rect.
+            x0, y0, x1, y1 = 100.0, 50.0, 500.0, 350.0
+            xmin, xmax, ymin, ymax = pattern_editor._zoom_border_rect(
+                win.width, win.height, (x0, y0, x1, y1), (left, bottom, right, top))
+            zscale = min(win.width / (xmax - xmin), win.height / (ymax - ymin))
+            zcx, zcy = (xmin + xmax) / 2.0, (ymin + ymax) / 2.0
+            nx0 = win.width / 2.0 + (x0 - zcx) * zscale
+            nx1 = win.width / 2.0 + (x1 - zcx) * zscale
+            ny0 = win.height / 2.0 + (y0 - zcy) * zscale
+            ny1 = win.height / 2.0 + (y1 - zcy) * zscale
+            self.assertGreaterEqual(nx0, left - 1.0)
+            self.assertLessEqual(nx1, right + 1.0)
+            self.assertGreaterEqual(ny0, bottom - 1.0)
+            self.assertLessEqual(ny1, top + 1.0)

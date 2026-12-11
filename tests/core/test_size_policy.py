@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Every public function accepting garment data must declare its size policy."""
+import ast
+import importlib
+from pathlib import Path
+import unittest
+
+from designblender.core import sizes
+
+# Readers and builders do not mutate the supplied garment. Lists are explicit:
+# a new public function must choose a boundary or explain its exemption here.
+_READERS = {
+    'colorways': 'color_items find at_colorway image_keys physical_key',
+    'attachments': '',
+    'buttons': 'on_cloth items anchors find image_ids fastened_pairs pick material_keys material_items hardware',
+    'checks': 'check_seam_lengths run_all',
+    'document': 'piece_edges validate piece_treatment_problems dumps',
+    'editing': 'edge_curve to_table to_local linked_partner copy_pieces check_edges',
+    'elastic': 'related_edges drawing',
+    'fabric_layout': 'layout_garment',
+    'fabric_metric': 'rest_metric',
+    'steam': 'grid base_points vertex_values triangle_values',
+    'fabrics': 'find_fabric',
+    'finish': 'build',
+    'graphics': 'find on_cloth pick overlaps',
+    'held_points': 'attachment_points',
+    'hardware': 'find problems is_image frames',
+    'lines': 'check_line check_curved_line',
+    'meshing': 'build',
+    'mirroring': 'find_pair',
+    'pattern_dxf': 'dumps',
+    'pattern_files': 'chosen',
+    'pattern_sizes': 'svg dxf',
+    'pattern_svg': 'dumps',
+    'picking': 'path_polyline piece_bounds garment_bounds pick pick_box pick_attachment',
+    'pins': 'problems pins',
+    'placement': 'positions',
+    'print_pattern': 'halve_symmetric_piece collect_piece_markings prepare_printable_pieces plan_print export_pattern_pdf',
+    'quads': 'mesh build pair carry',
+    'seam_allowance': 'amount has_allowance cutting_line notch_position',
+    'sewing': 'path_spans walk_path max_walk_distance path_distance place_position nearest_on_path path_points side_path continue_side side_length sewn_runs pick_seam',
+    'starters': 'prepare_for_save renew_ids',
+    'stitches': 'find segments pick',
+    'surface_mesh': 'coarsen',
+    'surface_pattern': 'build',
+    'symmetry': 'require_asymmetric image_fraction snap_axis',
+    'trims': 'problems find check_seam paths geometry_problem pick on_surface',
+    'zippers': 'side_points hardware',
+    'sizes': 'capture at_size seam_differences',
+    'drape': 'pattern',
+}
+_HELPERS = {
+    'buttons': 'mirror reconcile reframe transform symmetrize split',
+    'graphics': 'reframe transform split',
+    'steam': 'transform mirror symmetrize rebase clip join',
+    'hardware': 'reflect mirror symmetrize',
+    'pattern_files': 'add_path build_piece recover_allowance',
+    'placement': 'move_origin',
+    'stitches': 'flip_offsets cut_spans closed_cut_spans join_spans',
+    'symmetry': 'rematch exact',
+}
+_SETTINGS = {
+    'editing': 'move_pieces rotate_pieces',
+    'fabrics': 'add_fabric duplicate_fabric apply_preset delete_fabric set_default_fabric set_fabric set_garment_particle_distance set_piece',
+    'graphics': 'reorder_graphic',
+    'seam_allowance': 'set_pieces set_edges',
+    'starters': 'place_on_human_guides clear_pieces_from_body transform_garment_placement',
+}
+EXEMPT = {}
+for modules, reason in (
+        (_READERS, 'Reads the source or builds an independent result; no source geometry changes.'),
+        (_HELPERS, 'Piece-level helper inside a wrapped edit or single-size importer; tools must use the enclosing edit.'),
+        (_SETTINGS, 'Changes common settings or placement, shared by all sizes; save validates the resulting document.')):
+    for module, names in modules.items():
+        EXEMPT.update((f'{module}.{name}', reason) for name in names.split())
+EXEMPT.update((f'sizes.{name}', 'Size manager: explicitly records and validates named geometry.') for name in
+              'switch add rename reorder set_base remove validate set_changes copy_changes from_percent change_length even_seam merge'.split())
+
+
+EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to colorways.merge and sizes.merge.'
+EXEMPT.update((f'colorways.{name}', 'Look-only edit: never writes geometry or size records.') for name in
+              'sync switch add duplicate rename reorder remove use_fabric_in_all validate copy_looks'.split())
+
+EXEMPT['colorways.merge'] = 'Combines looks around the structure and size merge boundary in starters.'
+
+
+class SizePolicyTest(unittest.TestCase):
+    def test_public_core_functions_have_a_size_policy(self):
+        folder = Path(sizes.__file__).parent
+        seen = set()
+        missing = []
+        for path in sorted(folder.glob('*.py')):
+            module = importlib.import_module('designblender.core.' + path.stem)
+            for node in ast.parse(path.read_text()).body:
+                if not isinstance(node, ast.FunctionDef) or node.name.startswith('_'):
+                    continue
+                args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+                geometry = {'pieces', 'points', 'outline', 'lines', 'position', 'spans',
+                            'start_handle', 'end_handle', 'graphics', 'buttons', 'pins', 'notches', 'buttonholes', 'hardware'}
+                writes_geometry = any(
+                    isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+                    and any(isinstance(part, ast.Attribute) and part.attr in geometry
+                            for target in (n.targets if isinstance(n, ast.Assign) else [n.target])
+                            for part in ast.walk(target))
+                    or isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr in {'append', 'extend', 'remove', 'clear', 'pop', 'update'}
+                    and isinstance(n.func.value, ast.Attribute) and n.func.value.attr in geometry
+                    for n in ast.walk(node))
+                if not writes_geometry and not any(arg.arg in {'garment', 'piece', 'target', 'source'} for arg in args):
+                    continue
+                name = f'{path.stem}.{node.name}'
+                seen.add(name)
+                function = getattr(module, node.name)
+                if not getattr(function, 'size_edit', None) and not EXEMPT.get(name, '').strip():
+                    missing.append(name)
+        self.assertEqual(missing, [], 'Choose a size policy for these public core functions: '
+            + ', '.join(missing) + '. Register them with sizes.bind(geometry=... or shared=...), '
+            'or add an explicit exemption with a reason to test_size_policy.py. See CONTRIBUTING.md.')
+        self.assertFalse(EXEMPT.keys() - seen, f'Remove stale size exemptions: {EXEMPT.keys() - seen}')

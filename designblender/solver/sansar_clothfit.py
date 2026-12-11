@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 3  # must equal dbs_version() in native/capi.cpp
+_VERSION = 15  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -34,11 +34,28 @@ def _load():
             ("message", ct.c_char_p, [session]),
             ("add_body", ct.c_int, [session, array, count, array, count]),
             ("set_cloth", ct.c_int,
-             [session, array, array, array, count, array, array, count, ct.POINTER(_Fabric)]),
-            ("add_seam", ct.c_int, [session, array, array, count]),
+             [session, array, array, array, count, array, array, count, array, ct.POINTER(_Fabric), count]),
+            ("set_folds", ct.c_int, [session, array, array, count]),
+            ("set_elastics", ct.c_int, [session, array, array, count]),
+            ("set_layers", ct.c_int, [session, array, count]),
+            ("set_pressures", ct.c_int, [session, array, count]),
+            ("add_point_masses", ct.c_int, [session, array, count]),
+            ("set_metric_rest", ct.c_int, [session]),
+            ("add_seam", ct.c_int, [session, array, array, count, real]),
+            ("add_hold", ct.c_int, [session, array, array, array, array, count]),
+            ("set_pins", ct.c_int, [session, array, array, array, count]),
+            ("add_button", ct.c_int, [session, array, array, array, array, count, count, real]),
             ("start", ct.c_int, [session, real, real, real]),
+            ("start_animation", ct.c_int, [session, real, real, real]),
+            ("animation_pose", ct.c_int, [session, array, count, array]),
+            ("animation_holds", ct.c_int, [session, array, count]),
+            ("animation_refusals", count, [session]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
+            ("set_rest_scale", ct.c_int, [session, real, real]),
+            ("rest_scale", real, [session]),
+            ("set_triangle_rest_scales", ct.c_int, [session, array, count, real]),
+            ("stretch", real, [session]),
             ("grab", ct.c_int, [session, array, array, count]),
             ("release", None, [session]),
             ("positions", ct.c_int, [session, array]),
@@ -65,14 +82,32 @@ def start(data, bodies=(), gravity=-9.81, floor=None):
     return _Simulation(data, bodies, gravity, floor)
 
 
+def start_animation(data, bodies=(), gravity=-9.81, floor=None):
+    return _Simulation(data, bodies, gravity, floor, animation=True)
+
+
 def _array(values, kind, *shape):
     """A contiguous copy that C can read, checked against the expected shape."""
     result = np.array(values, dtype=kind, order="C")
     if result.shape != shape:
         raise ValueError(f"expected an array of shape {shape}, got {result.shape}")
     if kind is np.float64 and not np.isfinite(result).all():
-        raise ValueError("positions must be finite numbers")
+        raise ValueError("cloth values must be finite numbers")
     return result
+
+
+def _rest_spacing(data):
+    """The smallest piece's fifth-percentile triangle height, in meters."""
+    if len(data.triangles) == 0:
+        raise SolverError("The garment has no cloth to simulate.")
+    # Shrinkage changes the cloth's own lengths but not the pattern in `rest`.
+    corners = data.metric if data.metric_rest else data.rest[data.triangles]
+    a, b, c = corners.transpose(1, 0, 2)
+    u, v = b - a, c - a
+    longest = np.max([np.linalg.norm(e, axis=1) for e in (u, v, c - b)], axis=0)
+    height = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / np.maximum(longest, 1e-12)
+    piece = components(len(data.rest), data.triangles)[data.triangles[:, 0]]
+    return min(np.percentile(height[piece == k], 5) for k in np.unique(piece))
 
 
 def _search_radius(data):
@@ -82,40 +117,47 @@ def _search_radius(data):
     in the same piece, the cloth crawls instead of falling, so stay below the
     height of all but the narrowest triangles of every piece.
     """
-    if len(data.triangles) == 0:
-        raise SolverError("The garment has no cloth to simulate.")
-    a, b, c = (data.rest[data.triangles[:, k]] for k in range(3))
-    u, v = b - a, c - a
-    longest = np.max([np.linalg.norm(e, axis=1) for e in (u, v, c - b)], axis=0)
-    height = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / np.maximum(longest, 1e-12)
-    piece = components(len(data.rest), data.triangles)[data.triangles[:, 0]]
-    low = min(np.percentile(height[piece == k], 5) for k in np.unique(piece))
+    low = _rest_spacing(data)
     # The cloth, the solver's clearance and the smallest useful gap to the body.
-    smallest = data.fabric.thickness + 0.0005 + 0.0005 + 2e-6
+    thickness = max(data.fabrics[i].thickness for i in np.unique(data.triangle_fabric))
+    smallest = thickness + 0.0005 + 0.0005 + 2e-6
     if smallest > 0.8 * low:
         raise SolverError(
             f"A piece has cloth points about {low * 1000:.1f} mm apart, too close for fabric "
-            f"{data.fabric.thickness * 1000:.1f} mm thick. Use a particle distance of at least "
+            f"{thickness * 1000:.1f} mm thick. Use a particle distance of at least "
             f"{np.ceil(smallest / 0.5 * 1000):.0f} mm, thinner fabric, or a wider piece.")
-    return max(min(0.6 * low, 0.012), smallest)
+    return max(0.6 * low, smallest)
 
 
 class _Simulation:
-    def __init__(self, data, bodies, gravity, floor):
+    def __init__(self, data, bodies, gravity, floor, animation=False):
+        if len(data.triangles) == 0:
+            raise SolverError("The garment has no cloth to simulate.")
+        fabric_ids = _array(data.triangle_fabric, np.uint32, len(data.triangles))
+        if not data.fabrics or np.any(fabric_ids >= len(data.fabrics)):
+            raise SolverError("A piece has no fabric assigned.")
         radius = _search_radius(data)
+        self._spacing = _rest_spacing(data)
+        self._bodies = bodies
+        thickness = max(f.thickness for f in data.fabrics)
+        hold_radius = max(thickness + .001002, .5*radius) if bodies and data.holds else radius
+        self._clearance = min(.0025, .55 * hold_radius, hold_radius - thickness - .000501) + thickness / 2 + .0005
         self._library = _load()
         self._count = n = len(data.positions)
-        m = len(data.triangles)
+        self._triangles = m = len(data.triangles)
         # Passing arrays by address: these names keep them alive during calls.
         positions = _array(data.positions, np.float64, n, 3)
         rest = _array(np.column_stack([data.rest, np.zeros(n)]), np.float64, n, 3)
         locked = _array(data.locked, np.uint8, n)
         triangles = _array(data.triangles, np.uint32, m, 3)
         metric = _array(data.metric, np.float64, m, 3, 2)
-        f = data.fabric
+        from dataclasses import replace
+        self._steam_data = replace(data, metric=metric.copy(), metric_rest=True)
+        self._steam_scales = np.ones(m)
         # The solver bends equally both ways, so use the average of the two.
-        fabric = _Fabric(f.stretch_weft, f.stretch_warp, f.shear, (f.bend_warp + f.bend_weft) / 2,
-                         f.density, f.friction, f.thickness)
+        fabrics = (_Fabric * len(data.fabrics))(*[
+            _Fabric(f.stretch_weft, f.stretch_warp, f.shear, (f.bend_warp + f.bend_weft) / 2,
+                    f.density, f.friction, f.thickness) for f in data.fabrics])
 
         self._session = self._library.dbs_create(0)
         if not self._session:
@@ -126,11 +168,62 @@ class _Simulation:
                 xyz, ids = _array(body.positions, np.float64, b, 3), _array(body.triangles, np.uint32, t, 3)
                 self._call("add_body", xyz.ctypes.data, b, ids.ctypes.data, t)
             self._call("set_cloth", positions.ctypes.data, rest.ctypes.data, locked.ctypes.data, n,
-                       triangles.ctypes.data, metric.ctypes.data, m, ct.byref(fabric))
-            for a, b in data.seams:
+                       triangles.ctypes.data, metric.ctypes.data, m, fabric_ids.ctypes.data,
+                       fabrics, len(fabrics))
+            if data.metric_rest:
+                self._call('set_metric_rest')
+            if len(data.point_masses):
+                masses = _array(data.point_masses, np.float64, n)
+                self._call('add_point_masses', masses.ctypes.data, n)
+            if len(data.layers):
+                authored = np.asarray(data.layers)
+                if authored.dtype.kind not in 'iu' or np.any(authored < -1000) or np.any(authored > 1000):
+                    raise SolverError('Layer must be a whole number between -1000 and 1000.')
+                layers = _array(authored, np.int32, m)
+                self._call('set_layers', layers.ctypes.data, m)
+            if len(data.pressures):
+                if not np.isfinite(data.pressures).all() or np.any(np.abs(data.pressures) > 100000):
+                    raise SolverError('Pressure must be between -100000 and 100000 Pa.')
+                pressures = _array(data.pressures, np.float64, m)
+                self._call('set_pressures', pressures.ctypes.data, m)
+            if data.elastics:
+                springs = np.asarray(data.elastics)
+                ids = _array(springs[:, :2], np.uint32, len(springs), 2)
+                values = _array(springs[:, 2:], np.float64, len(springs), 2)
+                self._call('set_elastics', ids.ctypes.data, values.ctypes.data, len(ids))
+            if data.folds:
+                edges = _array(list(data.folds), np.uint32, len(data.folds), 2)
+                angles = _array(list(data.folds.values()), np.float64, len(data.folds))
+                self._call("set_folds", edges.ctypes.data, angles.ctypes.data, len(edges))
+            angles = _array(data.seam_angles or [0.0] * len(data.seams), np.float64, len(data.seams))
+            for (a, b), angle in zip(data.seams, angles):
                 a, b = _array(a, np.uint32, len(a)), _array(b, np.uint32, len(a))
-                self._call("add_seam", a.ctypes.data, b.ctypes.data, len(a))
-            self._call("start", gravity, -np.inf if floor is None else floor, radius)
+                self._call("add_seam", a.ctypes.data, b.ctypes.data, len(a), angle)
+            if bodies:
+                for hold in data.holds:
+                    ids = _array(hold.vertices, np.uint32, len(hold.vertices))
+                    stiffness = _array(hold.stiffness, np.float64, len(ids))
+                    reference = _array(hold.reference, np.float64, len(ids), 3)
+                    across = _array(hold.across, np.float64, len(ids), 3)
+                    self._call("add_hold", ids.ctypes.data, stiffness.ctypes.data, reference.ctypes.data,
+                               across.ctypes.data, len(ids))
+            for button in data.buttons:
+                a, b = button.a, button.b
+                triangles = _array(np.r_[a.triangle, b.triangle], np.uint32, 6)
+                weights = _array(np.r_[a.weights, b.weights], np.float64, 6)
+                ids = _array(np.r_[a.vertices, b.vertices], np.uint32, len(a.vertices)+len(b.vertices))
+                stiffness = _array(np.r_[a.stiffness, b.stiffness], np.float64, len(ids))
+                self._call("add_button", triangles.ctypes.data, weights.ctypes.data, ids.ctypes.data,
+                           stiffness.ctypes.data, len(a.vertices), len(b.vertices), button.gap)
+            self._call("start_animation" if animation else "start", float(gravity),
+                       -np.inf if floor is None else floor, radius)
+            if data.pins:
+                self.set_pins(data.pins)
+            if animation:
+                from .moving import Motion
+                self._motion = Motion(data, bodies, self._clearance)
+                self._matrix = np.eye(4)
+                self._radius = hold_radius
         except BaseException:
             self.close()
             raise
@@ -144,6 +237,49 @@ class _Simulation:
 
     def step(self, seconds):
         self._call("step", seconds)
+
+    def begin_frame(self, bodies, matrix, seconds):
+        from . import Body
+        from .moving import PosePath, same_topology, surface
+        same_topology(self._bodies, bodies)
+        if not np.isfinite(matrix).all() or not np.isfinite(seconds) or seconds <= 0:
+            raise SolverError("The animation needs a finite pose and a positive frame rate.")
+        self._seed_bodies, self._target_bodies = self._bodies, bodies
+        self._seed_matrix, self._target_matrix = self._matrix, np.array(matrix, copy=True)
+        self._pose_paths = [PosePath(a, b) for a, b in zip(self._bodies, bodies)]
+        points = self.positions()
+        low, high = points.min(axis=0)-.25, points.max(axis=0)+.25
+        deformation = 0
+        paths = self._pose_paths
+        if len(paths) > 1:
+            paths = [PosePath(Body(*surface(self._bodies)), Body(*surface(bodies)))]
+        for path in paths:
+            near = np.all((path.before.positions >= low) & (path.before.positions <= high), axis=1)
+            deformation = max(deformation, path.deformation(near, self._radius))
+        return min(256, max(1, int(np.ceil(seconds * 120)),
+                            int(np.ceil(deformation / (.25 * self._radius)))))
+
+    def animation_step(self, fraction, seconds):
+        from .moving import surface
+        bodies = [path.body(fraction) for path in self._pose_paths]
+        matrix = self._seed_matrix * (1-fraction) + self._target_matrix * fraction
+        ids, stiffness, targets, frozen = self._motion.targets(bodies, matrix)
+        xyz = _array(surface(bodies)[0], np.float64, sum(len(b.positions) for b in bodies), 3)
+        frozen = _array(frozen, np.float64, self._count, 3)
+        self._call('animation_pose', xyz.ctypes.data, len(xyz), frozen.ctypes.data)
+        if self._motion.holds is not None:
+            holds = np.ascontiguousarray(self._motion.holds.positions(bodies), dtype=np.float64)
+            self._call('animation_holds', holds.ctypes.data, len(holds))
+        ids = _array(ids, np.uint32, len(ids))
+        stiffness = _array(stiffness, np.float64, len(ids))
+        targets = _array(targets, np.float64, len(ids), 3)
+        if len(ids):
+            self._call('set_pins', ids.ctypes.data, stiffness.ctypes.data, targets.ctypes.data, len(ids))
+        self.step(seconds)
+        self._bodies, self._matrix = bodies, matrix
+
+    def animation_refusals(self):
+        return self._library.dbs_animation_refusals(self._session)
 
     def positions(self):
         result = np.empty((self._count, 3))
@@ -159,6 +295,27 @@ class _Simulation:
     def set_gravity(self, gravity):
         self._call("set_gravity", gravity)
 
+    def set_rest_scale(self, scale):
+        self._call("set_rest_scale", scale, self._spacing)
+        return self._library.dbs_rest_scale(self._session)
+
+    def set_triangle_rest_scales(self, scales):
+        try:
+            values = _array(scales, np.float64, self._triangles).copy()
+        except ValueError as error:
+            raise SolverError(str(error)) from error
+        next_scales = self._steam_scales + np.clip(values-self._steam_scales, -.001, .001)
+        from dataclasses import replace
+        spacing = _rest_spacing(replace(self._steam_data,
+            metric=self._steam_data.metric * next_scales[:, None, None]))
+        self._call('set_triangle_rest_scales', values.ctypes.data, len(values), spacing)
+        self._spacing = spacing
+        self._steam_scales = values.copy()
+        return values
+
+    def stretch(self):
+        return self._library.dbs_stretch(self._session) if self._session else 0.0
+
     def grab(self, vertices, targets):
         ids = _array(vertices, np.uint32, len(vertices))
         xyz = _array(targets, np.float64, len(vertices), 3)
@@ -167,6 +324,20 @@ class _Simulation:
     def release(self):
         if self._session:
             self._library.dbs_release(self._session)
+
+    def set_pins(self, pins):
+        from .point_holds import body_target
+
+        vertices, coefficients, targets = [], [], []
+        for pin in pins:
+            target = body_target(pin.target, self._bodies, self._clearance) if pin.body else pin.target
+            vertices.extend(pin.patch.vertices)
+            coefficients.extend(pin.patch.stiffness)
+            targets.extend(target + pin.offsets)
+        ids = _array(vertices, np.uint32, len(vertices))
+        stiffness = _array(coefficients, np.float64, len(vertices))
+        xyz = _array(np.asarray(targets).reshape(-1, 3), np.float64, len(vertices), 3)
+        self._call("set_pins", ids.ctypes.data, stiffness.ctypes.data, xyz.ctypes.data, len(ids))
 
     def close(self):
         if self._session:

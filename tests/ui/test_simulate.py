@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
+import time
 
 import bpy
 import numpy as np
 
-from designblender.blender import shape_object, simulate, state, store
+from designblender.blender import drape_record, shape_object, simulate, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
 from samples import two_panels
@@ -32,6 +33,10 @@ def shape():
     return shape_object.read(shape_object.find(state.root(bpy.context)))
 
 
+def record():
+    return drape_record.read(shape_object.find(state.root(bpy.context)).data)
+
+
 def gap(mesh):
     p = shape().positions
     return max(np.linalg.norm(p[c.a] - p[c.b], axis=1).max() for c in mesh.chains)
@@ -42,8 +47,10 @@ def start(ui):
         assert bpy.ops.designblender.simulate("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
 
 
-def until(condition, what, ticks=2000):
-    for _ in range(ticks):
+def until(condition, what, seconds=180):
+    """Wait in real time: a busy machine simulates fewer steps per window refresh."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
         if condition():
             return
         yield
@@ -53,6 +60,7 @@ def until(condition, what, ticks=2000):
 def test_simulate_settles_and_undoes_in_one_step(ui):
     mesh = set_up()
     before = shape().positions
+    assert record() is None
     assert gap(mesh) > 0.04
     start(ui)
     yield from until(lambda: simulate._runner and simulate._runner.steps > 30, "the first steps")
@@ -60,6 +68,8 @@ def test_simulate_settles_and_undoes_in_one_step(ui):
     assert np.abs(shape().positions - before).max() > 0.001, "the view did not update"
     yield from until(lambda: not simulate.running(), "settling")
     assert simulate._message.startswith("Settled"), simulate._message
+    saved = record()
+    assert saved is not None and saved["settled"] is True, saved
     assert gap(mesh) < 1e-5
     height = shape().positions[:, 2]
     assert 0.65 < height.min() and height.max() < 1.3, "it is not resting on the body"
@@ -80,6 +90,12 @@ def test_simulate_settles_and_undoes_in_one_step(ui):
         bpy.ops.ed.undo()
     yield
     assert np.allclose(shape().positions, before, atol=1e-6)
+    assert record() is None, "undo kept the drape's body"
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert record() == saved, "redo lost the drape's body"
+    assert np.allclose(shape().positions[:, 2], height, atol=1e-6)
 
 
 def test_escape_stops_and_gravity_changes_live(ui):
@@ -93,6 +109,7 @@ def test_escape_stops_and_gravity_changes_live(ui):
     yield from ui.key("ESC")
     yield from until(lambda: not simulate.running(), "stopping", 200)
     assert simulate._message.startswith("Stopped"), simulate._message
+    assert record() is not None and record()["settled"] is False
     assert not runner.alive()
     bpy.context.scene.designblender_simulation.gravity = True
 

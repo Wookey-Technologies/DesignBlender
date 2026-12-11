@@ -6,6 +6,8 @@ root object. Blender then handles saving, undo and redo like any other object
 data. Always call `load` again after an undo; do not keep documents around.
 """
 
+import re
+
 import bpy
 
 from ..core import document
@@ -19,6 +21,8 @@ def create(context, garment):
     root = bpy.data.objects.new(garment.name, None)
     root[PROPERTY] = text
     context.collection.objects.link(root)
+    from . import surface_parts
+    surface_parts.refresh(root, garment)
     return root
 
 
@@ -37,7 +41,61 @@ def save(root, garment, undo_message=None):
     `undo_message` adds a named undo step. Leave it out in operators that use
     the UNDO option, because Blender adds their step when they finish.
     """
-    root[PROPERTY] = document.dumps(garment)
+    from . import fabric_look, surface_parts
+
+    text = document.dumps(garment)
+    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin|trim|hardware)-\d', root[PROPERTY]):
+        from ..core import buttons
+        before = document.loads(root[PROPERTY])
+        for label, collection in (('buttons and buttonholes', buttons.items), ('pins', lambda p: p.pins), ('hardware', lambda p: p.hardware)):
+            current_ids = {item.id for p in garment.pieces for item in collection(p)}
+            removed = [item.id for p in before.pieces for item in collection(p) if item.id not in current_ids]
+            if removed:
+                bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
+                    message=f'Removed {label}: ' + ', '.join(removed))
+        from ..core import trims
+        for trim in garment.trims:
+            problem = trims.geometry_problem(garment, trim)
+            if problem:
+                bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
+                    message=f'{trim.name}: {problem}. Trim is hidden until it fits')
+        present_trims = {t.id for t in garment.trims}
+        removed_trims = [t.name for t in before.trims if t.id not in present_trims]
+        if removed_trims:
+            bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
+                message='Removed piping or binding: ' + ', '.join(removed_trims))
+        current = {b.id: b for p in garment.pieces for b in p.buttons}
+        released = [b.id for p in before.pieces for b in p.buttons if b.fastened
+                    and b.id in current and not current[b.id].fastened]
+        if released:
+            bpy.ops.designblender._fabric_report('EXEC_DEFAULT', message='Unfastened buttons: ' + ', '.join(released))
+    accepted = []
+    if root[PROPERTY] != text:
+        from ..core import colorways
+        from . import animation, animation_cache, simulate
+        before = document.loads(root[PROPERTY])
+        same_cloth = colorways.physical_key(before) == colorways.physical_key(garment)
+        if same_cloth:
+            animation_cache.accept(root, root[PROPERTY], text)
+            accepted.append(animation.accept(root, root[PROPERTY], text))
+        else:
+            animation_cache.invalidate(root)
+        fabric_look.make_local(root)
+        # The running solver watches document text. Accept look-only saves at
+        # this boundary without changing its inputs, runner or result.
+        running = simulate._operator
+        if (same_cloth and running is not None and getattr(running, 'root', None) == root.name
+                and running.saved == root[PROPERTY]):
+            running.saved = text
+            colorways.copy_looks(running.garment, garment)
+            accepted.append(running)
+        root[PROPERTY] = text
+    fabric_look.refresh(root, garment)
+    surface_parts.refresh(root, garment)
+    for job in accepted:
+        if job is not None:
+            from . import shape_object
+            job.mesh = shape_object.find(root).data.session_uid
     if undo_message is not None:
         bpy.ops.ed.undo_push(message=undo_message)
 

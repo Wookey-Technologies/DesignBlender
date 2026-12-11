@@ -12,8 +12,8 @@ from ..core import document, drafting, editing
 from . import pattern_editor, state, store
 from .pattern_tool import PatternTool
 
-_PREVIEW = (1.0, 0.7, 0.3, 1.0)
-_BAD = (1.0, 0.25, 0.2, 1.0)
+PREVIEW = _PREVIEW = (1.0, 0.7, 0.3, 1.0)
+BAD = _BAD = (1.0, 0.25, 0.2, 1.0)
 
 
 def _unused_name(garment):
@@ -115,16 +115,12 @@ class DESIGNBLENDER_OT_draw_piece(_DrawTool, Operator):
         return drawing
 
 
-class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
-    """Draw a rectangular or elliptical piece by dragging or clicking two corners"""
-
-    bl_idname = "designblender.draw_shape"
-    bl_label = "Draw Shape"
-    bl_options = {"UNDO"}
+class _ShapeTool(_DrawTool):
+    """Shared by rectangle and ellipse tools for pieces and internal lines."""
 
     shape: EnumProperty(items=(
-        ("RECTANGLE", "Rectangle", "Rectangular piece"),
-        ("ELLIPSE", "Ellipse", "Elliptical piece"),
+        ("RECTANGLE", "Rectangle", "Rectangular shape"),
+        ("ELLIPSE", "Ellipse", "Elliptical shape"),
     ))
 
     status = ("Drag or click: opposite corner    Type: width x height    Shift: equal sides    "
@@ -141,7 +137,8 @@ class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
         return drafting.snap_to_points(self.pointer, self.targets, self.reach)[0]
 
     def corners(self, context):
-        size = self.snapped() - self.start
+        start = self.snapped() if self.start is None else self.start
+        size = self.snapped() - start
         signs = np.where(size < 0, -1.0, 1.0)
         if self.shift:
             size = signs * np.abs(size).max()
@@ -150,8 +147,8 @@ class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
         if typed[0] and typed[1]:
             size = signs * typed
         if self.alt:
-            return self.start - size, self.start + size
-        return self.start, self.start + size
+            return start - size, start + size
+        return start, start + size
 
     def press(self, context):
         if self.start is None:
@@ -162,16 +159,13 @@ class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
     def release(self, context):
         return self.confirm(context) if self.dragged else None
 
-    def confirm(self, context):
-        add = editing.add_rectangle if self.shape == "RECTANGLE" else editing.add_ellipse
-        try:
-            return self.add_piece(context, add, *self.corners(context))
-        except editing.EditError as error:
-            self.report({"WARNING"}, str(error))
-            return None
+    def preview_color(self, context):
+        return _PREVIEW
 
     def preview(self, context):
         drawing = pattern_editor.Drawing()
+        if self.start is None:
+            return drawing
         a, b = self.corners(context)
         low, high = np.minimum(a, b), np.maximum(a, b)
         if self.shape == "RECTANGLE":
@@ -179,10 +173,26 @@ class DESIGNBLENDER_OT_draw_shape(_DrawTool, Operator):
         else:
             angles = np.linspace(0.0, math.tau, 65)
             outline = (low + high) / 2 + np.column_stack([np.cos(angles), np.sin(angles)]) * (high - low) / 2
-        drawing.lines.append((outline, 2.0, _PREVIEW))
+        drawing.lines.append((outline, 2.0, self.preview_color(context)))
         width, height = (state.format_length(context, v) for v in high - low)
         drawing.labels.append(((low + high) / 2.0, self.typed or f"{width} x {height}"))
         return drawing
+
+
+class DESIGNBLENDER_OT_draw_shape(_ShapeTool, Operator):
+    """Draw a rectangular or elliptical piece by dragging or clicking two corners"""
+
+    bl_idname = "designblender.draw_shape"
+    bl_label = "Draw Shape"
+    bl_options = {"UNDO"}
+
+    def confirm(self, context):
+        add = editing.add_rectangle if self.shape == "RECTANGLE" else editing.add_ellipse
+        try:
+            return self.add_piece(context, add, *self.corners(context))
+        except editing.EditError as error:
+            self.report({"WARNING"}, str(error))
+            return None
 
 
 class _PieceTool:
@@ -196,7 +206,7 @@ class DrawPieceTool(_PieceTool, WorkSpaceTool):
     bl_label = "Draw Piece"
     bl_description = "Draw a piece by clicking its corners"
     bl_icon = "ops.gpencil.primitive_polyline"
-    bl_keymap = ((DESIGNBLENDER_OT_draw_piece.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS"}, None),)
+    bl_keymap = ((DESIGNBLENDER_OT_draw_piece.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True}, None),)
 
 
 class RectanglePieceTool(_PieceTool, WorkSpaceTool):

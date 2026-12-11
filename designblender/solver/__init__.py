@@ -12,12 +12,13 @@ simulated. Use `backend()` to get one; never import a backend directly.
 """
 
 import importlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 import numpy as np
 
 from ..core.document import Fabric
+from ..core.fabric_metric import rest_metric
 
 _BACKENDS = ("sansar_clothfit",)  # best first
 
@@ -36,13 +37,32 @@ class Body:
 
 @dataclass
 class ClothInput:
-    positions: np.ndarray  # (n, 3) starting shape, meters, Z up
+    """Cloth and creases, independent of a particular solver.
+
+    Fold angles are radians: 0 is flat, +pi folds mountain onto itself,
+    -pi folds valley onto itself. A mountain ridge points toward the front
+    (triangle normals); its sides bend toward the back. Vertex order does
+    not change the sign. Unlisted edges and seams have no authored fold.
+    """
+
+    positions: np.ndarray  # (n, 3) starting shape, meters
     rest: np.ndarray  # (n, 2) pattern shape, with pieces spread well apart
     triangles: np.ndarray  # (m, 3) facing the front
     metric: np.ndarray  # (m, 3, 2) pattern shape per corner, along weft and warp
     locked: np.ndarray  # (n,) True where the cloth must not move
     seams: list  # (a, b) arrays of vertex pairs, each unbroken on both sides
-    fabric: Fabric
+    fabrics: list[Fabric]
+    triangle_fabric: np.ndarray  # (m,) index into fabrics
+    folds: dict = field(default_factory=dict)  # (vertex, vertex) -> signed angle
+    seam_angles: list = field(default_factory=list)  # signed angle for each seam; empty means flat
+    holds: list = field(default_factory=list)  # BodyHold springs, independent of hand dragging
+    pins: list = field(default_factory=list)  # PinHold patches
+    buttons: list = field(default_factory=list)  # ButtonHold pairs
+    elastics: list = field(default_factory=list)  # (a, b, relaxed meters, N/m)
+    metric_rest: bool = False  # metric changes intrinsic lengths as well as grain
+    layers: list = field(default_factory=list)  # one integer per triangle; empty: same layer
+    pressures: list = field(default_factory=list)  # Pa per triangle toward its current front
+    point_masses: list = field(default_factory=list)  # optional added kg per point, independent of fabric
 
 
 class Simulation(Protocol):
@@ -52,15 +72,26 @@ class Simulation(Protocol):
     def positions(self) -> np.ndarray: ...  # (n, 3)
     def sewn(self) -> bool: ...  # every seam is closed
     def motion(self) -> float: ...  # furthest move in the last step, meters
-    def set_gravity(self, gravity: float) -> None: ...
+    def set_rest_scale(self, scale: float) -> float:
+        """Uniform rest size relative to start; return the size allowed by stretch."""
+        ...
+    def set_triangle_rest_scales(self, scales) -> np.ndarray:
+        """Triangle rest sizes relative to the simulation's starting rest."""
+        ...
+    def set_gravity(self, gravity) -> None:
+        """Acceleration in m/s²: a scalar along Z, or a three-component vector."""
+        ...
     def grab(self, vertices, targets) -> None:
         """Pull vertices toward (k, 3) targets, instead of any held before.
 
-        Hold a patch about 2 cm wide. A single vertex stretches fine cloth
+        Hold a patch about 2 cm in radius. A single vertex stretches fine cloth
         into a spike.
         """
 
     def release(self) -> None: ...
+    def set_pins(self, pins) -> None:
+        """Replace the persistent patch holds while the cloth keeps running."""
+        ...
     def close(self) -> None: ...
 
 
@@ -91,34 +122,41 @@ def backend():
     raise SolverError("No cloth solver is available. " + " ".join(reasons))
 
 
-def cloth_input(garment, mesh, positions):
+def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprints=None):
     """Combine a meshed garment and its starting shape.
 
-    Returns (ClothInput, warnings). One fabric is used for the whole garment
-    for now: the one covering the most area.
+    Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
     """
+    from .holds import body_holds
+    from .openings import separate
+    from .point_holds import pin_holds, button_holds
+    from .hardware_weight import point_masses
+    from ..core.sewing import sewn_runs
+
     pieces = [garment.piece(p) for p in mesh.pieces]
     if not pieces:
         raise SolverError("There are no pieces to simulate.")
-    corners = mesh.rest[mesh.triangles]
-    u, v = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
-    area = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / 2
-
-    used = {}
-    for i, piece in enumerate(pieces):
-        fabric = piece.fabric or garment.default_fabric
-        used[fabric] = used.get(fabric, 0.0) + area[mesh.triangle_piece == i].sum()
-    chosen = max(used, key=used.get)
-    fabric = next(f for f in garment.fabrics if f.id == chosen)
+    assigned = [p.fabric or garment.default_fabric for p in pieces]
+    used = list(dict.fromkeys(assigned))
+    fabrics = [next(f for f in garment.fabrics if f.id == key) for key in used]
+    triangle_fabric = np.array([used.index(key) for key in assigned])[mesh.triangle_piece]
     warnings = []
-    if len(used) > 1:
-        warnings.append(f"Every piece is simulated as {fabric.name}; mixed fabrics are not supported yet.")
+    if len({f.friction for f in fabrics}) > 1:
+        warnings.append(f"Collision friction is {max(f.friction for f in fabrics):g} for every piece "
+                        "(the highest assigned value).")
+    if len({f.thickness for f in fabrics}) > 1:
+        warnings.append(f"Collision thickness is {max(f.thickness for f in fabrics) * 1000:g} mm "
+                        "for every piece (the thickest assigned fabric).")
 
-    # The warp runs along local +Y turned by the grain angle, the weft along +X.
-    grain = np.array([p.grain for p in pieces])[mesh.triangle_piece]
-    cos, sin = np.cos(grain)[:, None], np.sin(grain)[:, None]
-    x, y = corners[..., 0], corners[..., 1]
-    metric = np.stack([x * cos + y * sin, y * cos - x * sin], axis=-1)
+    metric = rest_metric(garment, mesh)
+    for i, piece in enumerate(pieces):
+        if piece.interfacing is not None:
+            source = fabrics[used.index(assigned[i])]
+            facing = piece.interfacing
+            triangle_fabric[mesh.triangle_piece == i] = len(fabrics)
+            fabrics.append(replace(source, stretch_weft=source.stretch_weft * facing.stretch,
+                stretch_warp=source.stretch_warp * facing.stretch, shear=source.shear * facing.stretch,
+                bend_warp=source.bend_warp * facing.bending, bend_weft=source.bend_weft * facing.bending))
 
     rest = mesh.rest.copy()
     left = 0.0
@@ -128,6 +166,59 @@ def cloth_input(garment, mesh, positions):
         left = rest[own, 0].max() + 1.0
 
     frozen = np.array([p.state == "frozen" for p in pieces])
+
+    def angle(fold):
+        return fold.angle if fold.direction == "mountain" else -fold.angle
+
+    folds = {}
+    for piece in pieces:
+        for line in piece.lines:
+            if line.hole or line.fold.angle == 0:
+                continue
+            for edge in line.edges:
+                ids = mesh.edge_vertices[edge.id]
+                folds.update((tuple(sorted((a, b))), angle(line.fold)) for a, b in zip(ids, ids[1:]))
+    seams = {s.id: s for s in garment.seams}
+    chains = sewn_runs(garment, mesh)
+    sewn = [(c.a, c.b) for c in chains]
+    fixed = frozen[mesh.vertex_piece]
+    held, messages = pin_holds(garment, mesh, np.asarray(positions), pin_matrix)
+    warnings.extend(messages)
+    masses, messages = point_masses(garment, mesh, metric, fabrics, triangle_fabric, hardware_footprints)
+    warnings.extend(messages)
     return ClothInput(
-        np.asarray(positions, float), rest, mesh.triangles, metric, frozen[mesh.vertex_piece],
-        [(c.a, c.b) for c in mesh.chains], fabric), warnings
+        separate(positions, mesh.triangles, sewn, fixed), rest, mesh.triangles, metric, fixed,
+        sewn, fabrics, triangle_fabric, folds,
+        [angle(seams[c.seam].fold) for c in chains],
+        body_holds(garment, mesh, np.asarray(positions)), held, button_holds(garment, mesh),
+        _elastic_segments(garment, mesh), any(p.shrink_warp or p.shrink_weft or (p.steam is not None and bool(p.steam.values)) for p in pieces),
+        [pieces[i].layer for i in mesh.triangle_piece] if len({p.layer for p in pieces}) > 1 else [],
+        [pieces[i].pressure if pieces[i].state == 'active' else 0 for i in mesh.triangle_piece]
+        if any(p.pressure and p.state == 'active' for p in pieces) else [], masses), warnings
+
+
+def _elastic_segments(garment, mesh):
+    from ..core import curves, editing
+
+    owners = garment.edge_owners()
+    segments = []
+    for elastic in garment.elastics:
+        ratio = elastic.relaxed / 100
+        for span in elastic.spans:
+            piece, edge = owners[span.edge]
+            if piece.state != 'active' or span.edge not in mesh.edge_vertices:
+                continue
+            ids = mesh.edge_vertices[span.edge]
+            pattern = mesh.rest[ids]
+            lengths = np.linalg.norm(np.diff(pattern, axis=0), axis=1)
+            curve = editing.edge_curve(piece, edge)
+            if curves.is_line(curve):
+                along = np.r_[0, np.cumsum(lengths)] / lengths.sum()
+            else:
+                along = curves.t_to_fraction(curve, [curves.nearest(curve, p)[0] for p in pattern])
+            low, high = sorted((span.start, span.end))
+            for j, length in enumerate(lengths):
+                if low - 1e-9 <= (along[j] + along[j + 1]) / 2 <= high + 1e-9:
+                    segments.append((int(ids[j]), int(ids[j + 1]), length * ratio,
+                                     elastic.strength / (length * (1 - ratio))))
+    return segments

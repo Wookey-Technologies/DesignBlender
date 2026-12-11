@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: see native/README.md.
 // Gaia c229692 VBDTriMeshStVK.cpp StVK membrane equations, Apache-2.0.
 #pragma once
 #include "Numeric.h"
 #include <string>
 namespace SansarClothFit {
+// Added angular stiffness per metre of authored crease (N); see native/FOLDS.md.
+constexpr double creaseStiffness = .075;
 // Plane-stress membrane resultants (N/m), not 3D moduli (Pa).
 // nuWeftWarp is transverse warp contraction under weft loading;
 // reciprocity derives nuWarpWeft = nuWeftWarp * warp / weft.
@@ -14,6 +17,10 @@ struct FabricParameters {
     double bodySkinOffset = .0025; // m; particle/body clearance floor and OGC body-contact target inset
     void validate() const;
 };
+// Two half-width supports bend in series; equal fabrics retain their rigidity.
+inline double joinedRigidity(double a,double b) {
+    return a==b?a:(a==0||b==0?0:2*a*b/(a+b));
+}
 FabricParameters fabricPreset(const std::string&);
 struct TriangleChart {
     std::array<Vec3,3> metric{}; // meters; x=weft, y=warp, z=0

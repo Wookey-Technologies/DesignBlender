@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// Changed for DesignBlender: triangle fabrics and rest-area support; see native/README.md.
 #pragma once
+#include "../elastic.h"
 #include "BodyContactField.h"
 #include "BodyTrajectory.h"
 #include "FabricModel.h"
@@ -212,6 +214,10 @@ class VbdScene {
     bool constructionPending() const { return constructionPending_; }
     std::function<bool()> constructionWeldAllowed; // Adapter keeps active grab IDs stable until release.
     std::function<void()> constructionWeldObserver; // Harness observation before normal body admission.
+    std::function<void()> updateSoftPins; // Refresh coupled soft targets before each parallel color.
+    std::vector<std::pair<uint32_t, uint32_t>> coupledPinGroups;
+    std::vector<double> coupledPinStrength; // Internal springs do not resist shared cloth translation.
+    std::vector<Vec3> uncoupledPinTargets;
     std::function<void(const ContactBatch&,const Soa3&)> constructionWeldBlockedObserver;
     uint32_t constructionSteps = 0;
     double constructionSeconds = 0;
@@ -220,11 +226,29 @@ class VbdScene {
     SeamModel seams;
     Soa3 positions, rest, velocity, pinTargets;
     std::vector<double> masses, pinStrength;
+    std::vector<DesignBlender::ElasticSegment> elasticSegments;
+    std::vector<std::vector<DesignBlender::ElasticNeighbor>> elasticNeighbors;
+    double elasticRestScale = 1;
+    void cookElastics();
+    void elasticBlock(uint32_t, Vec3&, Mat3&) const;
+    double elasticEnergy(const Soa3&) const;
+    uint32_t pieceLoadMesh = invalidId;
+    std::vector<int32_t> triangleLayers;
+    std::vector<double> trianglePressures, layerStiffness;
+    Soa3 pressureForces, layerTargets;
+    void preparePieceLoads();
+    void pieceLoadBlock(uint32_t, Vec3&, Mat3&) const;
+    double pieceLoadEnergy(uint32_t, Vec3) const;
+    double pieceLoadEnergy(const Soa3&) const;
     std::vector<PinFrame> pinFrames;
     std::vector<uint8_t> pinBuyerHard;
     std::vector<BodyAttachment> attachments;
     BodyTrajectory trajectory;
     SurfaceValidator validator;
+    bool animatedBody = false;
+    uint32_t animationRefusals = 0;
+    Soa3 animationDisplacement;
+    void acceptAnimationPose(const Soa3&, unsigned subdivision = 0);
     // Harness-only observer receives every actual publication chord. Never gates.
     SurfaceValidator updateObserver;
     std::function<void(const BlockTrace&)> blockObserver; // serial, diagnostic only
@@ -320,6 +344,10 @@ class VbdScene {
         lastStepMaxDisplacement = 0.0;
         dynamicEmaDisplacement.clear();
     }
+    // DesignBlender live Fit; implemented in native/rest_size.cpp.
+    void resizeRest(uint32_t mesh, const MeshInput& source, double scale, double radius,
+                    const std::vector<double>& triangleScales = {});
+    double restStretch(uint32_t mesh, const std::vector<uint8_t>& locked) const;
     uint32_t addMesh(const MeshInput&, bool active, bool closeLegacySeams = false);
     void cook();
     SceneSnapshot snapshot(bool validate = true) const;
@@ -441,8 +469,8 @@ public:
             targetRevision = 0;
         }
     } targetPinContact;
-    // Joined, non-reentrant step scratch; logical scene state/snapshots do not
-    // depend on these buffers. Refill previous/guess before every outer step.
+    // Joined step scratch; a discarded trial may replace it during contact retry.
+    // Refill previous/guess before every outer step.
     Soa3 stepPrevious, stepGuess, stepColorDisplacement;
     std::vector<double> stepColorFractions;
     std::vector<uint8_t> stepColorBoundCause;
@@ -450,6 +478,7 @@ public:
     void prepareTargetTree();
     std::vector<RestTriangle> material;
     std::vector<double> meshYoung, meshDensity, meshBending, restAngles, bendWeights;
+    std::vector<double> vertexAreas;
     std::vector<FabricParameters> meshFabric;
     std::vector<TriangleChart> faceCharts;
     std::vector<uint8_t> chartPresent;
@@ -485,6 +514,7 @@ public:
     bool recoveryBudgetAvailable(double pendingSeconds = 0);
     bool publish(const Soa3&, CheckPhase);
     void rebuildMaterial();
+    void rebuildPointMasses();
     void validateState() const;
     bool fail(FitStatus, const std::string&, uint32_t vertex = invalidId);
 };

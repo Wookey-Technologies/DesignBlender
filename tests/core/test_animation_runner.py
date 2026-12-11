@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+
+import numpy as np
+
+from designblender.solver import Body, SolverError
+from designblender.solver.runner import Runner
+
+
+def wait(predicate):
+    deadline = time.monotonic()+5
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError('Animation runner timed out')
+        time.sleep(.001)
+
+
+class Simulation:
+    def __init__(self):
+        self.positions_now = np.array(((0, 0, 0), (.1, 0, 0), (0, .1, 0)))
+        self.steps, self.threads, self.seconds = 0, [], []
+        self.entered, self.proceed = threading.Event(), threading.Event()
+        self.proceed.set()
+        self.closed = False
+
+    def start_animation(self, *args):
+        self.threads.append(threading.get_ident())
+        return self
+
+    def begin_frame(self, bodies, matrix, seconds):
+        self.body = bodies[0].positions.copy() if bodies else None
+        self.matrix = matrix
+        return 4
+
+    def animation_step(self, fraction, seconds):
+        self.threads.append(threading.get_ident())
+        self.entered.set()
+        self.proceed.wait(5)
+        self.steps += 1
+        self.seconds.append(seconds)
+        self.positions_now[:, 2] += .001
+
+    def positions(self):
+        return self.positions_now.copy()
+
+    def animation_refusals(self):
+        return 0
+
+    def close(self):
+        self.closed = True
+
+
+class AnimationRunnerTest(unittest.TestCase):
+    def data(self, sim):
+        return SimpleNamespace(positions=sim.positions(), locked=np.zeros(3, bool),
+                               rest=sim.positions()[:, :2], triangles=np.array(((0, 1, 2),)), seams=[])
+
+    def test_pose_requests_are_copied_and_all_work_runs_off_the_calling_thread(self):
+        sim = Simulation()
+        sim.proceed.clear()
+        data = self.data(sim)
+        # A closed tetrahedron, away from the cloth.
+        body = Body(np.array(((4, 4, 4), (5, 4, 4), (4, 5, 4), (4, 4, 5)), float),
+                    np.array(((0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3))))
+        before = body.positions.copy()
+        matrix = np.eye(4)
+        runner = Runner(sim, data, [body], animation=True)
+        try:
+            runner.submit_frame(8, [body], matrix, 1.25/60)
+            wait(sim.entered.is_set)
+            body.positions[:] += 1
+            matrix[0, 3] = 99
+            with self.assertRaises(SolverError):
+                runner.submit_frame(9, [body], matrix, 1/60)
+            sim.proceed.set()
+            wait(lambda: runner._completed_frame is not None)
+            frame, positions, report = runner.take_frame()
+            self.assertEqual(frame, 8)
+            self.assertEqual(report['inside'], 0)
+            np.testing.assert_array_equal(sim.body, before)
+            np.testing.assert_array_equal(sim.matrix, np.eye(4))
+            self.assertAlmostEqual(sum(sim.seconds), 1.25/60)
+            self.assertEqual(runner.revision, 1)
+            self.assertEqual(set(sim.threads), {runner._thread.ident})
+            self.assertNotEqual(runner._thread.ident, threading.get_ident())
+        finally:
+            sim.proceed.set()
+            runner.stop()
+        self.assertTrue(sim.closed)
+
+    def test_stop_discards_a_partial_frame_and_wakes_an_idle_worker(self):
+        sim = Simulation()
+        sim.proceed.clear()
+        runner = Runner(sim, self.data(sim), animation=True)
+        runner.submit_frame(2, [], np.eye(4), 1/24)
+        wait(sim.entered.is_set)
+        runner.stop(wait=False)
+        sim.proceed.set()
+        runner.stop()
+        self.assertIsNone(runner.take_frame())
+        self.assertEqual(runner.steps, 1)
+        self.assertEqual(runner.state, 'stopped')
+        with self.assertRaisesRegex(SolverError, 'stopped'):
+            runner.submit_frame(3, [], np.eye(4), 1/24)
+        idle = Runner(sim, self.data(sim), animation=True)
+        idle.stop()
+        self.assertFalse(idle.alive())
+
+    def test_changed_connectivity_is_refused_before_it_reaches_the_worker(self):
+        sim = Simulation()
+        before = Body(sim.positions(), np.array(((0, 1, 2),)))
+        after = Body(before.positions.copy(), np.array(((0, 2, 1),)))
+        runner = Runner(sim, self.data(sim), [before], animation=True)
+        try:
+            with self.assertRaisesRegex(SolverError, 'topology'):
+                runner.submit_frame(2, [after], np.eye(4), 1/24)
+            self.assertEqual(sim.steps, 0)
+        finally:
+            runner.stop()

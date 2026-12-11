@@ -13,8 +13,8 @@ Conventions
   (mirrored pieces wind opposite ways); never infer the front from it.
 - Derived data (sampled curves, meshes, simulated shapes) is never stored here.
 
-`validate` checks structure only. Geometric problems, such as an outline that
-crosses itself, are reported by the code that needs the geometry.
+`validate` checks structure and every stored size. For a single drawn pattern,
+geometric problems are reported by the code that needs the geometry.
 """
 
 from __future__ import annotations
@@ -27,7 +27,10 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 18
+MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
+MAX_STITCH_ROWS = 16
+SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -35,6 +38,8 @@ Quat = tuple[float, float, float, float]  # w, x, y, z
 
 PieceState = Literal["active", "frozen", "off"]
 FoldDirection = Literal["mountain", "valley"]  # seen from the front of the cloth
+AttachmentRegion = Literal["neck", "shoulders", "chest", "waist", "hips", "wrists", "ankles", "other"]
+ATTACHMENT_REGIONS = typing.get_args(AttachmentRegion)
 
 _ID = re.compile(r"[a-z]+-([1-9][0-9]*)")
 
@@ -61,6 +66,7 @@ class Edge:
     end: str  # point ID
     start_handle: Optional[Vec2] = None
     end_handle: Optional[Vec2] = None
+    seam_allowance: Optional[float] = None  # None: use the piece; 0: no allowance
 
 
 @dataclass
@@ -131,11 +137,12 @@ class Placement:
     counterclockwise about the axis. `tilt` turns the piece about its local
     origin, counterclockwise seen from the front.
 
-    Without a guide, the piece lies in the XY plane with its front toward +Z,
-    and the guide fields are ignored.
+    Without a guide, the piece lies in the garment's XY plane with its front
+    toward +Z, and the guide fields are ignored. The Blender adapter reads
+    this frame relative to the garment Empty; guides always use world space.
 
     The result is then rotated by `rotation` about the piece's local origin and
-    moved by `location`, both in world axes.
+    moved by `location`, in world axes for a guide or garment axes otherwise.
     """
 
     guide: Optional[str] = None
@@ -145,6 +152,87 @@ class Placement:
     wrap: float = 1.0
     location: Vec3 = (0.0, 0.0, 0.0)
     rotation: Quat = (1.0, 0.0, 0.0, 0.0)
+
+
+@dataclass
+class Graphic:
+    """An image rectangle seen from the front, independent of the grain."""
+
+    id: str
+    name: str
+    image: Optional[str]
+    position: Vec2
+    rotation: float
+    width: float
+    height: float
+    visible: bool = True
+
+
+@dataclass
+class Hardware:
+    """A rigid mesh, mounted in local XY with its front toward +Z."""
+
+    id: str
+    name: str
+    mesh: str  # key into mesh datablock links on the garment root
+    position: Vec2
+    rotation: float = 0.0
+    scale: Vec3 = (1.0, 1.0, 1.0)
+    side: Literal['front', 'back'] = 'front'
+    lift: float = 0.0
+    weight: float = 0.0  # grams; zero leaves the cloth unweighted
+
+
+@dataclass
+class Button:
+    id: str
+    position: Vec2
+    diameter: float = 0.015
+    color: Vec3 = (0.8, 0.8, 0.8)
+    hole: Optional[str] = None
+    fastened: bool = False
+
+
+@dataclass
+class Buttonhole:
+    id: str
+    position: Vec2
+    rotation: float = 0.0
+    length: float = 0.017
+    color: Vec3 = (0.65, 0.5, 0.3)
+
+
+@dataclass
+class Pin:
+    """A held patch centered at position in the piece's flat frame.
+
+    Radius and target are in meters. A missing target uses the cloth's position
+    when simulation starts. Targets are relative to the garment Empty; body
+    pins use them only as a starting point.
+    """
+
+    id: str
+    position: Vec2
+    radius: float = 0.01
+    hold: Literal["space", "body"] = "space"
+    target: Optional[Vec3] = None
+    enabled: bool = True
+
+
+@dataclass
+class Interfacing:
+    stretch: float = 2.0
+    bending: float = 10.0
+
+
+@dataclass
+class Steam:
+    """Sparse node percentages in an affine flat frame, shared by all sizes."""
+
+    cell: float = 0.01
+    origin: Vec2 = (0.0, 0.0)
+    axes: tuple[Vec2, Vec2] = ((1.0, 0.0), (0.0, 1.0))
+    values: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -161,6 +249,23 @@ class Piece:
     state: PieceState = "active"
     layout: Layout = field(default_factory=Layout)
     placement: Optional[Placement] = None  # None: not placed in 3D yet
+    # None, or the piece is edited symmetrically about its own Y axis (x = 0).
+    # Maps every point, edge, line and notch to its mirror image in the piece,
+    # or to itself on the axis. An edge runs opposite to its image, so a position
+    # f on it is 1 - f there, except an internal edge along the axis.
+    symmetry: Optional[dict[str, str]] = None
+    graphics: list[Graphic] = field(default_factory=list)
+    hardware: list[Hardware] = field(default_factory=list)
+    buttons: list[Button] = field(default_factory=list)
+    buttonholes: list[Buttonhole] = field(default_factory=list)
+    seam_allowance: float = 0.0  # m, outside the sew outline; never part of the cloth mesh
+    pins: list[Pin] = field(default_factory=list)
+    shrink_warp: float = 0.0  # percent; negative stretches the rest cloth
+    shrink_weft: float = 0.0
+    interfacing: Optional[Interfacing] = None
+    layer: int = 0
+    pressure: float = 0.0  # Pa toward the front; negative toward the back
+    steam: Optional[Steam] = None
 
 
 @dataclass
@@ -170,6 +275,25 @@ class Span:
     edge: str
     start: float = 0.0
     end: float = 1.0
+
+
+@dataclass
+class Elastic:
+    """Tension along spans. Strength is N at the original pattern length."""
+
+    id: str
+    spans: list[Span]
+    relaxed: float = 80.0  # percent of pattern length
+    strength: float = 5.0
+
+
+@dataclass
+class Zipper:
+    """Hardware dimensions in meters and linear RGB; closed walks from the seam start."""
+
+    closed: float = 1.0
+    width: float = 0.005
+    color: Vec3 = (0.35, 0.35, 0.35)
 
 
 @dataclass
@@ -186,6 +310,63 @@ class Seam:
     b: list[Span]
     enabled: bool = True
     fold: Fold = field(default_factory=Fold)
+    zipper: Optional[Zipper] = None
+
+
+@dataclass
+class Attachment:
+    """A line held on the body.
+
+    Width is meters into the cloth on either side of the line, measured in
+    the flat pattern within the piece owning each span, never across a seam.
+    Stiffness is N/m^3: force per meter of displacement per square meter of
+    cloth. None lets the solver choose.
+    """
+
+    id: str
+    region: AttachmentRegion
+    spans: list[Span]
+    width: float = 0.03
+    stiffness: Optional[float] = None
+    enabled: bool = True
+
+
+@dataclass
+class Stitch:
+    """Topstitching on flat cloth, with all lengths in meters.
+
+    Outline offsets go into the cloth regardless of winding. Internal offsets
+    are signed: positive is left of the edge's own direction. Further rows go
+    away from the edge on the same side (left when offset is zero).
+    """
+
+    id: str
+    name: str
+    spans: list[Span]
+    offset: float = 0.006
+    rows: int = 1
+    spacing: float = 0.003
+    length: float = 0.003
+    gap: float = 0.001
+    thickness: float = 0.0005
+    color: Vec3 = (0.65, 0.5, 0.3)
+
+
+@dataclass
+class Trim:
+    """A cord diameter or binding coverage on each face, in meters.
+
+    Fabric None uses the owning piece's fabric. Trims decorate the cloth;
+    they add no solver particles or constraints.
+    """
+
+    id: str
+    name: str
+    spans: list[Span]
+    kind: Literal['piping', 'binding'] = 'piping'
+    width: float = 0.004
+    color: Vec3 = (0.65, 0.5, 0.3)
+    fabric: Optional[str] = None
 
 
 @dataclass
@@ -224,6 +405,38 @@ class Fabric:
 
 
 @dataclass
+class SizeGeometry:
+    """Geometry in the base frame. IDs are shared by all sizes."""
+
+    points: dict[str, Vec2] = field(default_factory=dict)
+    handles: dict[str, tuple[Vec2, Vec2]] = field(default_factory=dict)
+    positions: dict[str, Vec2] = field(default_factory=dict)
+    notches: dict[str, float] = field(default_factory=dict)
+    spans: dict[str, list[Span]] = field(default_factory=dict)
+
+
+@dataclass
+class Size:
+    name: str = "Base"
+    changes: SizeGeometry = field(default_factory=SizeGeometry)
+
+
+@dataclass
+class GraphicLook:
+    image: Optional[str] = None
+    visible: bool = True
+
+
+@dataclass
+class Colorway:
+    # The initial ID is reserved, so old documents migrate deterministically.
+    id: str = 'colorway-base'
+    name: str = 'Base'
+    colors: dict[str, Vec3] = field(default_factory=dict)
+    graphics: dict[str, GraphicLook] = field(default_factory=dict)
+
+
+@dataclass
 class Garment:
     name: str
     default_fabric: str
@@ -234,6 +447,16 @@ class Garment:
     guides: list[Guide] = field(default_factory=list)
     particle_distance: float = 0.01  # m
     next_id: int = 1
+    attachments: list[Attachment] = field(default_factory=list)
+    stitches: list[Stitch] = field(default_factory=list)
+    elastics: list[Elastic] = field(default_factory=list)
+    trims: list[Trim] = field(default_factory=list)
+    sizes: list[Size] = field(default_factory=lambda: [Size()])
+    base_size: str = "Base"
+    current_size: str = "Base"
+    size_base: Optional[SizeGeometry] = None
+    colorways: list[Colorway] = field(default_factory=lambda: [Colorway()])
+    current_colorway: str = 'colorway-base'
 
     def new_id(self, kind: str) -> str:
         """Return an unused ID such as "edge-12"."""
@@ -270,7 +493,7 @@ def piece_edges(piece: Piece):
 # --- Validation ---------------------------------------------------------------
 
 
-def validate(garment: Garment) -> None:
+def validate(garment: Garment, *, size_geometry=True) -> None:
     """Raise DocumentError listing every structural problem."""
     problems: list[str] = []
     say = problems.append
@@ -311,10 +534,18 @@ def validate(garment: Garment) -> None:
 
     for piece in garment.pieces:
         claim(piece.id, "a piece")
+        for problem in piece_treatment_problems(piece):
+            say(f"{piece.id} {problem}")
+        from . import steam
+        for problem in steam.problems(piece.steam):
+            say(f'{piece.id} {problem}')
+        _check_allowance(piece.seam_allowance, piece.id, say)
         for point_id in piece.points:
             claim(point_id, f"a point of {piece.id}")
         for edge in piece_edges(piece):
             claim(edge.id, f"an edge of {piece.id}")
+            if edge.seam_allowance is not None:
+                _check_allowance(edge.seam_allowance, edge.id, say)
             if (edge.start_handle is None) != (edge.end_handle is None):
                 say(f"{edge.id} must have both handles or neither")
             for point_id in (edge.start, edge.end):
@@ -329,6 +560,9 @@ def validate(garment: Garment) -> None:
         for line in piece.lines:
             claim(line.id, f"an internal line of {piece.id}")
             _check_path(line.edges, line.closed, line.id, say)
+            for edge in line.edges:
+                if edge.seam_allowance is not None:
+                    say(f"{edge.id} seam allowance is only allowed on outline edges")
             if line.hole and not line.closed:
                 say(f"{line.id} is a hole but is not closed")
             _check_fold(line.fold, line.id, say)
@@ -340,6 +574,53 @@ def validate(garment: Garment) -> None:
                 say(f"{notch.id} is on {notch.edge}, which is not an edge of {piece.id}")
             if not 0 <= notch.position <= 1:
                 say(f"{notch.id} position must be from 0 to 1")
+        for graphic in piece.graphics:
+            claim(graphic.id, f"a graphic of {piece.id}")
+            if not graphic.id.startswith("graphic-"):
+                say(f"{graphic.id} must be a graphic ID")
+            if type(graphic.visible) is not bool:
+                say(f"{graphic.id} visibility must be true or false")
+            if graphic.width <= 0 or graphic.height <= 0:
+                say(f"{graphic.id} width and height must be positive")
+            if graphic.image is not None and (not isinstance(graphic.image, str)
+                    or not re.fullmatch(r"image-[1-9][0-9]*", graphic.image)):
+                say(f"{graphic.id} image must be an image key")
+        for collection, label, size in ((piece.buttons, 'button', 'diameter'),
+                                        (piece.buttonholes, 'buttonhole', 'length')):
+            for item in collection:
+                claim(item.id, f'a {label} of {piece.id}')
+                if not item.id.startswith(label + '-'):
+                    say(f'{item.id} must be a {label} ID')
+                value = getattr(item, size)
+                if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
+                    say(f'{item.id} {size} must be positive and finite')
+                if (not isinstance(item.color, (list, tuple)) or len(item.color) != 3
+                        or any(type(c) not in (float, int) or not math.isfinite(c) or not 0 <= c <= 1 for c in item.color)):
+                    say(f'{item.id} color must be linear RGB from 0 to 1')
+                if isinstance(item, Buttonhole) and (type(item.rotation) not in (float, int) or not math.isfinite(item.rotation)):
+                    say(f'{item.id} rotation must be finite')
+                from . import buttons
+                if (not isinstance(item.position, (list, tuple)) or len(item.position) != 2
+                        or any(type(v) not in (float, int) or not math.isfinite(v) for v in item.position)):
+                    say(f'{item.id} position must be a finite 2D point')
+                elif not buttons.on_cloth(piece, item.position):
+                    say(f'{item.id} must lie inside its piece and outside its holes')
+        from . import hardware
+        for item in piece.hardware:
+            claim(item.id, f'hardware on {piece.id}')
+            if not item.id.startswith('hardware-'):
+                say(f'{item.id} must be a hardware ID')
+            for problem in hardware.problems(piece, item):
+                say(f'{item.id}: {problem}')
+        for pin in piece.pins:
+            claim(pin.id, f'a pin of {piece.id}')
+            if not pin.id.startswith('pin-'):
+                say(f'{pin.id} must be a pin ID')
+            from . import pins
+            for problem in pins.problems(piece, pin):
+                say(f'{pin.id} {problem}')
+        if piece.symmetry is not None:
+            _check_symmetry(piece, say)
         if piece.fabric is not None and piece.fabric not in fabrics:
             say(f"{piece.id} uses missing fabric {piece.fabric}")
         if piece.particle_distance is not None and not piece.particle_distance > 0:
@@ -351,10 +632,33 @@ def validate(garment: Garment) -> None:
                 say(f"{piece.id} wrap must be from 0 to 1")
             _check_rotation(piece.placement.rotation, f"{piece.id} placement", say)
 
+    holes = {h.id: (p, h) for p in garment.pieces for h in p.buttonholes}
+    occupied = set()
+    for piece in garment.pieces:
+        for button in piece.buttons:
+            if type(button.fastened) is not bool:
+                say(f'{button.id} fastened must be on or off')
+            if button.hole is not None and not isinstance(button.hole, str):
+                say(f'{button.id} hole must be a buttonhole ID or none')
+                continue
+            if button.hole is not None and button.hole not in holes:
+                say(f'{button.id} uses missing buttonhole {button.hole}')
+            if button.fastened:
+                if button.hole is None:
+                    say(f'{button.id} needs a buttonhole to fasten')
+                elif button.hole in holes and holes[button.hole][0].state == 'off':
+                    say(f'{button.id} cannot fasten to a piece that is off')
+                if button.hole in occupied:
+                    say(f'{button.hole} holds more than one fastened button')
+                occupied.add(button.hole)
+
     edges = garment.edge_owners()
     for seam in garment.seams:
         claim(seam.id, "a seam")
         _check_fold(seam.fold, seam.id, say)
+        if seam.zipper is not None:
+            for problem in zipper_problems(seam.zipper):
+                say(f"{seam.id} {problem}")
         for side, spans in (("a", seam.a), ("b", seam.b)):
             if not spans:
                 say(f"{seam.id} side {side} is empty")
@@ -365,6 +669,76 @@ def validate(garment: Garment) -> None:
                     say(f"{seam.id} side {side} must stay within 0 to 1 of {span.edge}")
                 if span.start == span.end:
                     say(f"{seam.id} side {side} has no length on {span.edge}")
+
+    for elastic in garment.elastics:
+        claim(elastic.id, "elastic")
+        if not elastic.id.startswith('elastic-'):
+            say(f'{elastic.id} must be an elastic ID')
+        for problem in elastic_problems(elastic):
+            say(f'{elastic.id} {problem}')
+        if not elastic.spans:
+            say(f'{elastic.id} needs an edge or internal line')
+        for span in elastic.spans:
+            if span.edge not in edges:
+                say(f'{elastic.id} uses missing edge {span.edge}')
+            if not (0 <= span.start <= 1 and 0 <= span.end <= 1) or span.start == span.end:
+                say(f'{elastic.id} must cover a length within 0 to 1 of {span.edge}')
+
+    for attachment in garment.attachments:
+        claim(attachment.id, "an attachment")
+        if attachment.region not in ATTACHMENT_REGIONS:
+            say(f"{attachment.id} region must be one of {', '.join(ATTACHMENT_REGIONS)}")
+        if not attachment.width > 0:
+            say(f"{attachment.id} width must be positive")
+        if attachment.stiffness is not None and not attachment.stiffness > 0:
+            say(f"{attachment.id} stiffness must be positive")
+        if not attachment.spans:
+            say(f"{attachment.id} spans are empty")
+        for span in attachment.spans:
+            if span.edge not in edges:
+                say(f"{attachment.id} uses missing edge {span.edge}")
+            if not (0 <= span.start <= 1 and 0 <= span.end <= 1):
+                say(f"{attachment.id} must stay within 0 to 1 of {span.edge}")
+            if span.start == span.end:
+                say(f"{attachment.id} has no length on {span.edge}")
+
+    outline_ids = {e.id for p in garment.pieces for e in p.outline}
+    for stitch in garment.stitches:
+        claim(stitch.id, "topstitching")
+        if not stitch.id.startswith("stitch-"):
+            say(f"{stitch.id} must be a stitch ID")
+        if not isinstance(stitch.name, str):
+            say(f"{stitch.id} name must be text")
+        if type(stitch.rows) is not int or not 1 <= stitch.rows <= MAX_STITCH_ROWS:
+            say(f"{stitch.id} rows must be from 1 to {MAX_STITCH_ROWS}")
+        for name in ("spacing", "length", "gap", "thickness"):
+            value = getattr(stitch, name)
+            if isinstance(value, bool) or not isinstance(value, (float, int)) or not value > 0:
+                say(f"{stitch.id} {name} must be positive")
+        if (not isinstance(stitch.color, (list, tuple)) or len(stitch.color) != 3
+                or any(type(c) not in (int, float) or not 0 <= c <= 1 for c in stitch.color)):
+            say(f"{stitch.id} color must be linear RGB from 0 to 1")
+        if isinstance(stitch.offset, bool) or not isinstance(stitch.offset, (float, int)):
+            say(f"{stitch.id} offset must be finite")
+        elif stitch.offset < 0 and any(s.edge in outline_ids for s in stitch.spans):
+            say(f"{stitch.id} outline offset must not be negative")
+        if not stitch.spans:
+            say(f"{stitch.id} spans are empty")
+        for span in stitch.spans:
+            if span.edge not in edges:
+                say(f"{stitch.id} uses missing edge {span.edge}")
+            if not (0 <= span.start <= 1 and 0 <= span.end <= 1):
+                say(f"{stitch.id} must stay within 0 to 1 of {span.edge}")
+            if span.start == span.end:
+                say(f"{stitch.id} has no length on {span.edge}")
+
+    from . import trims
+    for trim in garment.trims:
+        claim(trim.id, 'piping or binding')
+        if not trim.id.startswith('trim-'):
+            say(f'{trim.id} must be a trim ID')
+        for problem in trims.problems(garment, trim):
+            say(f'{trim.id} {problem}')
 
     pieces = {p.id: p for p in garment.pieces}
     paired: set[str] = set()
@@ -380,23 +754,112 @@ def validate(garment: Garment) -> None:
             paired.add(piece_id)
         if pair.shape and pair.a in pieces and pair.b in pieces:
             _check_match(pair, pieces[pair.a], pieces[pair.b], say)
+            if pieces[pair.a].symmetry is not None or pieces[pair.b].symmetry is not None:
+                say(f"{pair.id} shape-linked pieces must have symmetry None")
 
+    if not problems:
+        from . import colorways
+        try:
+            colorways.validate(garment)
+        except DocumentError as error:
+            problems.extend(error.problems)
+    if not problems:
+        from . import sizes
+        try:
+            if not sizes._preview.get():
+                sizes.validate(garment, check_geometry=size_geometry)
+        except DocumentError as error:
+            problems.extend(error.problems)
     if problems:
         raise DocumentError(problems)
 
 
-def _check_match(pair, a, b, say):
-    def parts(piece):
-        return {
-            "points": set(piece.points),
-            "outline edges": {e.id for e in piece.outline},
-            "internal edges": {e.id for line in piece.lines for e in line.edges},
-            "internal lines": {line.id for line in piece.lines},
-            "notches": {n.id for n in piece.notches},
-        }
+def _part_kinds(piece):
+    return {
+        "points": set(piece.points),
+        "outline edges": {e.id for e in piece.outline},
+        "internal edges": {e.id for line in piece.lines for e in line.edges},
+        "internal lines": {line.id for line in piece.lines},
+        "notches": {n.id for n in piece.notches},
+        "buttons": {b.id for b in piece.buttons},
+        "buttonholes": {h.id for h in piece.buttonholes},
+        "hardware": {h.id for h in piece.hardware},
+    }
 
+
+def _check_symmetry(piece, say):
+    ids = piece.symmetry
+    kinds = _part_kinds(piece)
+    if (set(ids) != set().union(*kinds.values())
+            or any({ids.get(i) for i in parts} != parts for parts in kinds.values())
+            or any(ids.get(b) != a for a, b in ids.items())):
+        say(f"{piece.id} symmetry must match every part to its image and be an involution")
+        return
+
+    def mirrored(a, b):
+        return abs(a[0] + b[0]) <= SYMMETRY_TOLERANCE and abs(a[1] - b[1]) <= SYMMETRY_TOLERANCE
+
+    edges = {e.id: e for e in piece_edges(piece)}
+    internal = kinds["internal edges"]
+    for edge in edges.values():
+        other = edges[ids[edge.id]]
+        ends = ids.get(edge.start), ids.get(edge.end)
+        axis = (edge.id in internal and edge.id == other.id
+                and ends == (edge.start, edge.end))
+        if not axis and ends != (other.end, other.start):
+            say(f"{piece.id} symmetry edge ends do not match for {edge.id}")
+            continue
+        if edge.seam_allowance != other.seam_allowance:
+            say(f"{piece.id} symmetry seam allowances do not match for {edge.id}")
+        images = (other.start_handle, other.end_handle) if axis else (other.end_handle, other.start_handle)
+        for handle, image in zip((edge.start_handle, edge.end_handle), images):
+            if (handle is None) != (image is None) or (handle and not mirrored(handle, image)):
+                say(f"{piece.id} symmetry curves do not mirror each other for {edge.id}")
+    for point, where in piece.points.items():
+        if not mirrored(where, piece.points[ids[point]]):
+            say(f"{piece.id} symmetry points do not mirror each other for {point}")
+    lines = {line.id: line for line in piece.lines}
+    for line in piece.lines:
+        other = lines[ids[line.id]]
+        if ({ids[e.id] for e in line.edges} != {e.id for e in other.edges}
+                or (line.closed, line.hole, line.fold) != (other.closed, other.hole, other.fold)):
+            say(f"{piece.id} symmetry line edges or flags do not match for {line.id}")
+    notches = {n.id: n for n in piece.notches}
+    for notch in piece.notches:
+        other, edge = notches[ids[notch.id]], edges.get(notch.edge)
+        if edge is None or ids[edge.id] != other.edge:
+            say(f"{piece.id} symmetry notch edges do not match for {notch.id}")
+            continue
+        along = edge.id == other.edge and ids.get(edge.start) == edge.start
+        if abs(other.position - (notch.position if along else 1 - notch.position)) > SYMMETRY_TOLERANCE:
+            say(f"{piece.id} symmetry notches do not mirror each other for {notch.id}")
+
+    for collection in (piece.buttons, piece.buttonholes):
+        parts = {item.id: item for item in collection}
+        for item in collection:
+            other = parts[ids[item.id]]
+            if not mirrored(item.position, other.position) or item.color != other.color:
+                say(f'{piece.id} symmetry parts do not mirror each other for {item.id}')
+            if isinstance(item, Button):
+                if item.diameter != other.diameter:
+                    say(f'{piece.id} symmetry button sizes do not match for {item.id}')
+            elif (item.length != other.length or
+                  abs(math.remainder(item.rotation + other.rotation, math.pi)) > SYMMETRY_TOLERANCE):
+                say(f'{piece.id} symmetry buttonholes do not mirror each other for {item.id}')
+
+    from . import hardware
+    parts = {item.id: item for item in piece.hardware}
+    for item in piece.hardware:
+        other = parts[ids[item.id]]
+        if item is not other and not hardware.is_image(item, other):
+            say(f'{piece.id} hardware does not mirror for {item.id}')
+        elif item is other and abs(item.position[0]) > SYMMETRY_TOLERANCE:
+            say(f'{piece.id} hardware must sit on the symmetry axis for {item.id}')
+
+
+def _check_match(pair, a, b, say):
     match = pair.match
-    a_parts, b_parts = parts(a), parts(b)
+    a_parts, b_parts = _part_kinds(a), _part_kinds(b)
     complete = set(match) == set().union(*a_parts.values())
     for kind, ids in a_parts.items():
         targets = [match.get(i) for i in ids]
@@ -406,9 +869,13 @@ def _check_match(pair, a, b, say):
         say(f"{pair.id} does not match every part of {a.id} to one of the same kind in {b.id}")
         return
 
+    if a.seam_allowance != b.seam_allowance:
+        say(f"{pair.id} linked piece seam allowances do not match")
     b_edges = {e.id: e for e in piece_edges(b)}
     for edge in piece_edges(a):
         other = b_edges[match[edge.id]]
+        if edge.seam_allowance != other.seam_allowance:
+            say(f"{pair.id} linked edge seam allowances do not match for {edge.id}")
         if (match.get(edge.start), match.get(edge.end)) != (other.start, other.end):
             say(f"{pair.id} matches {edge.id} to {other.id}, but their end points do not match")
     b_lines = {line.id: line for line in b.lines}
@@ -421,6 +888,40 @@ def _check_match(pair, a, b, say):
         other = b_notches[match[notch.id]]
         if match.get(notch.edge) != other.edge:
             say(f"{pair.id} matches {notch.id} to {other.id}, but their edges do not match")
+
+
+def _check_allowance(value, what, say):
+    if (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+        say(f"{what} seam allowance must be a finite nonnegative number")
+
+
+def _finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def elastic_problems(elastic):
+    if not _finite(elastic.relaxed) or not 0 < elastic.relaxed < 100:
+        yield 'Relaxed length must be greater than 0 and less than 100%'
+    if not _finite(elastic.strength) or elastic.strength <= 0:
+        yield 'Strength must be positive and finite'
+
+
+def piece_treatment_problems(piece):
+    if type(piece.layer) is not int or not -1000 <= piece.layer <= 1000:
+        yield 'Layer must be a whole number between -1000 and 1000'
+    if not _finite(piece.pressure) or abs(piece.pressure) > MAX_PRESSURE:
+        yield 'Pressure must be between -100000 and 100000 Pa'
+    for name in ('shrink_warp', 'shrink_weft'):
+        if not _finite(getattr(piece, name)) or getattr(piece, name) >= 100:
+            yield f'{name} must be finite and less than 100%'
+    if piece.interfacing is not None:
+        if not isinstance(piece.interfacing, Interfacing):
+            yield 'Interfacing must have stretch and bending multipliers'
+            return
+        for name in ('stretch', 'bending'):
+            value = getattr(piece.interfacing, name)
+            if not _finite(value) or value < 1:
+                yield f'Interfacing {name} must be finite and at least 1'
 
 
 def _check_path(edges, closed, what, say):
@@ -439,6 +940,18 @@ def _check_path(edges, closed, what, say):
 def _check_fold(fold, what, say):
     if not 0 <= fold.angle <= math.pi:
         say(f"{what} fold angle must be from 0 to pi")
+
+
+def zipper_problems(zipper):
+    def finite(value):
+        return type(value) in (int, float) and math.isfinite(value)
+    if not finite(zipper.closed) or not 0 <= zipper.closed <= 1:
+        yield "Closed must be from 0 to 1"
+    if not finite(zipper.width) or zipper.width <= 0:
+        yield "Width must be positive and finite"
+    if (not isinstance(zipper.color, (list, tuple)) or len(zipper.color) != 3
+            or any(not finite(c) or not 0 <= c <= 1 for c in zipper.color)):
+        yield "Color must be linear RGB from 0 to 1"
 
 
 def _check_rotation(rotation, what, say):
@@ -466,11 +979,21 @@ def _check_numbers(value, where, say):
 
 def dumps(garment: Garment) -> str:
     """Validate and serialize. Equal garments always give identical text."""
-    validate(garment)
+    from .sizes import _preview
+    from . import colorways
+    colorways.sync(garment)
+    token = _preview.set(False)
+    try:
+        validate(garment)
+    finally:
+        _preview.reset(token)
     # Parsing our own output checks types and turns 0 and -0.0 into 0.0.
     garment = _parse(Garment, json.loads(json.dumps(asdict(garment))), "garment")
     data = {"schema_version": SCHEMA_VERSION, "garment": asdict(garment)}
-    return json.dumps(data, sort_keys=True, indent=1, ensure_ascii=False, allow_nan=False)
+    text = json.dumps(data, sort_keys=True, indent=1, ensure_ascii=False, allow_nan=False)
+    return re.sub(r'"values": \{[^{}]*\}',
+                  lambda match: '"values": ' + json.dumps(json.loads('{' + match[0] + '}')['values'],
+                      sort_keys=True, separators=(',', ':')), text)
 
 
 def loads(text: str) -> Garment:
@@ -482,10 +1005,109 @@ def loads(text: str) -> Garment:
     if not isinstance(data, dict) or "schema_version" not in data:
         raise DocumentError("not a DesignBlender garment")
     version = data["schema_version"]
-    if version != SCHEMA_VERSION:
+    if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
         raise DocumentError(f"schema version {version} is not supported; expected {SCHEMA_VERSION}")
+    if version == 1 and isinstance(data.get("garment"), dict):
+        data["garment"].setdefault("attachments", [])
+    if version in (1, 2) and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        if isinstance(pieces, list):
+            for piece in pieces:
+                if isinstance(piece, dict):
+                    piece.setdefault("symmetry", None)
+    if version in (1, 2, 3) and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        if isinstance(pieces, list):
+            for piece in pieces:
+                if isinstance(piece, dict):
+                    piece.setdefault("graphics", [])
+    if version < 5 and isinstance(data.get("garment"), dict):
+        data["garment"].setdefault("stitches", [])
+    if version < 6 and isinstance(data.get("garment"), dict):
+        seams = data["garment"].get("seams")
+        if isinstance(seams, list):
+            for seam in seams:
+                if isinstance(seam, dict):
+                    seam.setdefault("zipper", None)
+    if version < 7 and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        if isinstance(pieces, list):
+            for piece in pieces:
+                if isinstance(piece, dict):
+                    piece.setdefault("buttons", [])
+                    piece.setdefault("buttonholes", [])
+    if version < 8 and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault("seam_allowance", 0.0)
+                paths = [piece.get("outline", [])]
+                lines = piece.get("lines")
+                if isinstance(lines, list):
+                    paths += [line.get("edges") for line in lines if isinstance(line, dict)]
+                for path in paths:
+                    for edge in path if isinstance(path, list) else []:
+                        if isinstance(edge, dict):
+                            edge.setdefault("seam_allowance", None)
+    if version < 9 and isinstance(data.get("garment"), dict):
+        pieces = data["garment"].get("pieces")
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault("pins", [])
+    if version < 10 and isinstance(data.get("garment"), dict):
+        data['garment'].setdefault('elastics', [])
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('shrink_warp', 0.0)
+                piece.setdefault('shrink_weft', 0.0)
+                piece.setdefault('interfacing', None)
+    if version < 11 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('layer', 0)
+                piece.setdefault('pressure', 0.0)
+    if version < 12 and isinstance(data.get('garment'), dict):
+        data['garment'].setdefault('trims', [])
+    if version < 13 and isinstance(data.get('garment'), dict):
+        data['garment'].update(sizes=[asdict(Size())], base_size="Base",
+                               current_size="Base", size_base=None)
+    # Schema 14 was never released.
+    if version < 15 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('hardware', [])
+    if version < 16 and isinstance(data.get('garment'), dict):
+        data['garment'].update(colorways=[asdict(Colorway())], current_colorway='colorway-base')
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if not isinstance(piece, dict):
+                continue
+            graphics = piece.get('graphics')
+            for graphic in graphics if isinstance(graphics, list) else []:
+                if isinstance(graphic, dict):
+                    graphic.setdefault('visible', True)
+    # Weight does not depend on the colorways migration in schema 16.
+    if version < 17 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict) and isinstance(piece.get('hardware'), list):
+                for item in piece['hardware']:
+                    if isinstance(item, dict):
+                        item.setdefault('weight', 0.0)
+    if version < 18 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('steam', None)
     garment = _parse(Garment, data.get("garment"), "garment")
-    validate(garment)
+    if version < 16:
+        from . import colorways
+        colorways.sync(garment)
+    # As for single-size files, allow damaged outlines to open for repair.
+    validate(garment, size_geometry=False)
     return garment
 
 
