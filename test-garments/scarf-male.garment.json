@@ -1,0 +1,433 @@
+{
+ "garment": {
+  "attachments": [],
+  "base_size": "Base",
+  "colorways": [
+   {
+    "colors": {
+     "fabric-1": [
+      0.1,
+      0.11,
+      0.13
+     ]
+    },
+    "graphics": {},
+    "id": "colorway-base",
+    "name": "Base"
+   }
+  ],
+  "current_colorway": "colorway-base",
+  "current_size": "Base",
+  "default_fabric": "fabric-1",
+  "elastics": [],
+  "fabrics": [
+   {
+    "bend_warp": 1.2e-05,
+    "bend_weft": 9e-06,
+    "color": [
+     0.1,
+     0.11,
+     0.13
+    ],
+    "density": 0.26,
+    "friction": 0.35,
+    "id": "fabric-1",
+    "name": "Default",
+    "shear": 30.0,
+    "stretch_warp": 3000.0,
+    "stretch_weft": 2500.0,
+    "thickness": 0.0006
+   }
+  ],
+  "guides": [
+   {
+    "end_radius": 0.13,
+    "id": "guide-11",
+    "length": 0.08,
+    "location": [
+     0.0,
+     0.025,
+     1.6069409322738648
+    ],
+    "name": "Neck wrap",
+    "rotation": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "start_radius": 0.13
+   }
+  ],
+  "name": "Long open wool scarf",
+  "next_id": 32,
+  "pairs": [],
+  "particle_distance": 0.0082319,
+  "pieces": [
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-10",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.37437312455278365,
+      -0.04
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Neck wrap",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-3",
+      "end_handle": null,
+      "id": "edge-6",
+      "seam_allowance": null,
+      "start": "point-2",
+      "start_handle": null
+     },
+     {
+      "end": "point-4",
+      "end_handle": null,
+      "id": "edge-7",
+      "seam_allowance": null,
+      "start": "point-3",
+      "start_handle": null
+     },
+     {
+      "end": "point-5",
+      "end_handle": null,
+      "id": "edge-8",
+      "seam_allowance": null,
+      "start": "point-4",
+      "start_handle": null
+     },
+     {
+      "end": "point-2",
+      "end_handle": null,
+      "id": "edge-9",
+      "seam_allowance": null,
+      "start": "point-5",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": -1.5707963267948966,
+     "guide": "guide-11",
+     "height": 0.0,
+     "location": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-2": [
+      -0.37437312455278365,
+      -0.04
+     ],
+     "point-3": [
+      0.37437312455278365,
+      -0.04
+     ],
+     "point-4": [
+      0.37437312455278365,
+      0.04
+     ],
+     "point-5": [
+      -0.37437312455278365,
+      0.04
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-20",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.8587462491055673,
+      -0.39999999999999997
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Free end 1",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-13",
+      "end_handle": null,
+      "id": "edge-16",
+      "seam_allowance": null,
+      "start": "point-12",
+      "start_handle": null
+     },
+     {
+      "end": "point-14",
+      "end_handle": null,
+      "id": "edge-17",
+      "seam_allowance": null,
+      "start": "point-13",
+      "start_handle": null
+     },
+     {
+      "end": "point-15",
+      "end_handle": null,
+      "id": "edge-18",
+      "seam_allowance": null,
+      "start": "point-14",
+      "start_handle": null
+     },
+     {
+      "end": "point-12",
+      "end_handle": null,
+      "id": "edge-19",
+      "seam_allowance": null,
+      "start": "point-15",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 0.0,
+     "guide": null,
+     "height": 0.0,
+     "location": [
+      0.0736464758633278,
+      -0.12557035741757888,
+      1.2469409322738647
+     ],
+     "rotation": [
+      0.0,
+      0.0,
+      0.7071067811865475,
+      0.7071067811865476
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-12": [
+      -0.04,
+      -0.39999999999999997
+     ],
+     "point-13": [
+      0.04,
+      -0.39999999999999997
+     ],
+     "point-14": [
+      0.04,
+      0.39999999999999997
+     ],
+     "point-15": [
+      -0.04,
+      0.39999999999999997
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-30",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      1.0087462491055672,
+      -0.39999999999999997
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Free end 2",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-23",
+      "end_handle": null,
+      "id": "edge-26",
+      "seam_allowance": null,
+      "start": "point-22",
+      "start_handle": null
+     },
+     {
+      "end": "point-24",
+      "end_handle": null,
+      "id": "edge-27",
+      "seam_allowance": null,
+      "start": "point-23",
+      "start_handle": null
+     },
+     {
+      "end": "point-25",
+      "end_handle": null,
+      "id": "edge-28",
+      "seam_allowance": null,
+      "start": "point-24",
+      "start_handle": null
+     },
+     {
+      "end": "point-22",
+      "end_handle": null,
+      "id": "edge-29",
+      "seam_allowance": null,
+      "start": "point-25",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 0.0,
+     "guide": null,
+     "height": 0.0,
+     "location": [
+      -0.07364647586332779,
+      -0.12557035741757888,
+      1.2469409322738647
+     ],
+     "rotation": [
+      0.0,
+      0.0,
+      0.7071067811865475,
+      0.7071067811865476
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-22": [
+      -0.04,
+      -0.39999999999999997
+     ],
+     "point-23": [
+      0.04,
+      -0.39999999999999997
+     ],
+     "point-24": [
+      0.04,
+      0.39999999999999997
+     ],
+     "point-25": [
+      -0.04,
+      0.39999999999999997
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   }
+  ],
+  "seams": [
+   {
+    "a": [
+     {
+      "edge": "edge-9",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-17",
+      "end": 0.9,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-21",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-7",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-29",
+      "end": 0.0,
+      "start": 0.1
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-31",
+    "zipper": null
+   }
+  ],
+  "size_base": null,
+  "sizes": [
+   {
+    "changes": {
+     "handles": {},
+     "notches": {},
+     "points": {},
+     "positions": {},
+     "spans": {}
+    },
+    "name": "Base"
+   }
+  ],
+  "stitches": [],
+  "trims": []
+ },
+ "schema_version": 18
+}
