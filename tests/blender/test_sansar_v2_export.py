@@ -101,6 +101,14 @@ class BlenderExportTest(unittest.TestCase):
             saved, ext, access = self.read(path)
             self.assertEqual(ext['schemaVersion'], 2)
             self.assertEqual(len(ext['pieces']), 4)
+            used = {image['bufferView'] for image in saved.get('images', [])} | {a['bufferView'] for a in saved['accessors']}
+            self.assertEqual(used, set(range(len(saved['bufferViews']))))
+            referenced = set(ext.get(k) for k in ('triangleRestScale',)) | {
+                item[k] for key in ('seams', 'folds', 'attachments') for item in ext[key]
+                for k in ('particles', 'pairs', 'weights', 'restLength') if k in item}
+            for prim in saved['meshes'][0]['primitives']:
+                referenced |= set(prim['attributes'].values()) | {prim['indices']}
+            self.assertEqual(referenced - {None}, set(range(len(saved['accessors']))), 'No unused geometry')
             self.assertEqual(len(ext['fabrics']), 3)
             self.assertEqual(ext['body'], dict(kind='custom', pose='bind', meshSha256='a' * 64, clearance=.002))
             self.assertNotIn('layer', ext)

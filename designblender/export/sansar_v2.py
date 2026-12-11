@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prepare physical garment data and finish an ordinary GLB as cloth v2."""
 
+import copy
 from dataclasses import dataclass
 import math
 
@@ -276,8 +277,18 @@ def _append(doc, binary, values, shape, component=5126, target=None, bounds=Fals
 def finish_glb(garment, doc, binary, exporter_version='0.1.0', blender_version=''):
     """Recover Blender's material order, append cloth accessors, and check saved bytes."""
     glb.check_render_content(doc, len(binary))
-    access = sansar_v2_check.Accessors(doc, binary)
-    binary = bytearray(binary)
+    original = copy.deepcopy(doc)
+    access = sansar_v2_check.Accessors(original, binary)
+    # The mesh is written again below, so keep only the images from Blender's file.
+    source, binary = binary, bytearray()
+    doc['accessors'], doc['bufferViews'] = [], []
+    for image in doc.get('images', []):
+        view = original['bufferViews'][image['bufferView']]
+        start = view.get('byteOffset', 0)
+        binary.extend(b'\0' * (-len(binary) % 4))
+        image['bufferView'] = len(doc['bufferViews'])
+        doc['bufferViews'].append(dict(buffer=0, byteOffset=len(binary), byteLength=view['byteLength']))
+        binary.extend(source[start:start + view['byteLength']])
     ext = dict(garment.extension)
     lookup = {tuple(sorted(tri)): i for i, tri in enumerate(garment.triangles.tolist())}
     scales, exported = [], set()
@@ -308,7 +319,7 @@ def finish_glb(garment, doc, binary, exporter_version='0.1.0', blender_version='
                     pieces.append(piece)
                 new_ix.append(seen[key])
         for key, values in old.items():
-            shape = doc['accessors'][attrs[key]]['type']
+            shape = original['accessors'][attrs[key]]['type']
             prim['attributes'][key] = _append(doc, binary, values[rows], shape, target=34962, bounds=key == 'POSITION')
         prim['attributes']['_SANSAR_REST'] = _append(doc, binary, rest, 'VEC2', target=34962)
         prim['attributes']['_SANSAR_PIECE'] = _append(doc, binary, pieces, 'SCALAR', target=34962)
