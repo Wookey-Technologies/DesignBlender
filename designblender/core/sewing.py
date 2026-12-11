@@ -6,11 +6,12 @@ before changing anything.
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
 from . import curves
-from .document import Seam, Span
+from .document import Seam, Span, Zipper, zipper_problems
 from .editing import EditError, edge_curve, to_table
 from .picking import Hit
 
@@ -312,6 +313,75 @@ def reverse_seam(garment, seam_id):
     """Sew the same cloth the other way around, so the opposite ends meet."""
     seam = next(s for s in garment.seams if s.id == seam_id)
     seam.b[:] = [Span(s.edge, s.end, s.start) for s in reversed(seam.b)]
+
+
+def set_zipper(garment, seam_ids, enabled=True, **values):
+    """Change selected hardware atomically. Each seam owns its own settings."""
+    wanted = set(seam_ids)
+    seams = [s for s in garment.seams if s.id in wanted]
+    if not wanted or len(seams) != len(wanted):
+        raise EditError('Select a seam first')
+    if values.keys() - {'closed', 'width', 'color'}:
+        raise EditError('Unknown zipper field')
+    checked = []
+    for seam in seams:
+        candidate = replace(seam.zipper or Zipper(), **values)
+        problems = list(zipper_problems(candidate))
+        if problems:
+            raise EditError('; '.join(problems))
+        candidate.color = tuple(candidate.color)
+        checked.append(candidate if enabled else None)
+    for seam, zipper in zip(seams, checked):
+        seam.zipper = zipper
+
+
+def flip_zipper(garment, seam_ids):
+    """Reverse both walks, keeping all pairs and starting closure at the other end."""
+    wanted = set(seam_ids)
+    seams = [s for s in garment.seams if s.id in wanted]
+    if not seams or len(seams) != len(wanted) or any(s.zipper is None for s in seams):
+        raise EditError('Select zipper seams first')
+    for seam in seams:
+        for side in ('a', 'b'):
+            setattr(seam, side, [Span(s.edge, s.end, s.start) for s in reversed(getattr(seam, side))])
+
+
+def sewn_runs(garment, mesh):
+    """The enabled, sewn part of each full pairing, in unbroken runs.
+
+    Mesh chains always describe the whole pairing. Fractions retain the seam's
+    arc-length parameter across unequal sampling, multiple spans and breaks.
+    Ties close through every pair at that same place, including shared corners.
+    A zipper's lone pair stays open: one point can't hold two edges together.
+    """
+    seams = {s.id: s for s in garment.seams}
+    stops = {}
+    for seam in garment.seams:
+        zipper = seam.zipper
+        if not seam.enabled or zipper is None or zipper.closed in (0, 1):
+            continue
+        fractions = [c.fractions for c in mesh.chains if c.seam == seam.id and len(c.a)]
+        if fractions:
+            along = np.concatenate(fractions)
+            distance = np.abs(along - zipper.closed)
+            stops[seam.id] = float(along[distance <= distance.min() + 1e-12].min())
+    result = []
+    for chain in mesh.chains:
+        seam = seams.get(chain.seam)
+        if seam is None or not seam.enabled:
+            continue
+        zipper = seam.zipper
+        if zipper is None:
+            result.append(chain)
+        elif zipper.closed == 1:
+            if len(chain.a) > 1:
+                result.append(chain)
+        elif zipper.closed > 0 and chain.seam in stops:
+            count = int(np.searchsorted(chain.fractions, stops[chain.seam] + 1e-12, side='right'))
+            if count > 1:
+                result.append(replace(chain, a=chain.a[:count], b=chain.b[:count],
+                                      fractions=chain.fractions[:count]))
+    return result
 
 
 def delete_seams(garment, seam_ids):

@@ -307,7 +307,7 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
         require(!s->started && !s->cloth.positions.empty(), "there is no garment to simulate");
         auto& scene = s->scene;
         if (!s->holds.bands.empty() && std::isfinite(radius) && radius > 0)
-            radius = std::max(2 * s->cloth.halfThickness + .001002, std::min(radius, .006));
+            radius = std::max(2 * s->cloth.halfThickness + .001002, .5 * radius);
         // The gap to the body has to fit inside the radius, together with the
         // cloth and the solver's own .5 mm clearance.
         s->cloth.bodySkinOffset = std::min({s->cloth.bodySkinOffset, .55 * radius,

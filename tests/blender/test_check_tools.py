@@ -78,12 +78,23 @@ class CheckToolsTest(unittest.TestCase):
         designblender.register()
         self.addCleanup(designblender.unregister)
 
+    def test_inside_body_uses_the_collision_caps(self):
+        cylinder = _make_cylinder_object(cap_ends=False)
+        bpy.context.scene.designblender.body = cylinder
+        _, obj, _ = _make_draped_tube()
+        positions = shape_object.read(obj).positions
+        positions[:] = (0, 0, 1.01)
+        positions[0] = (0, 0, .99)
+        shape_object.move(obj, positions)
+        self.assertEqual(bpy.ops.designblender.check_garment(), {"FINISHED"})
+        np.testing.assert_array_equal(check_tools._findings[0].vertices, [0])
+
     def test_evaluated_body_includes_shape_keys_armature_and_open_meshes(self):
         cyl = _make_cylinder_object("Avatar", radius=0.18, depth=1.0, cap_ends=False)
-        # Open mesh accepted when require_closed=False, refused when True.
-        with self.assertRaises(body.BodyError):
-            body.read(bpy.context, cyl)
+        # Collision gets caps; measurement keeps the visible openings.
+        prepared = body.read(bpy.context, cyl)
         open_body = body.read(bpy.context, cyl, require_closed=False)
+        self.assertGreater(len(prepared.triangles), len(open_body.triangles))
         g0 = measure.body_girth(open_body.positions, open_body.triangles, (0, 0, 0.5), (0, 0, 1), (0.18, 0, 0.5))
         self.assertAlmostEqual(g0.tape_length, 2 * math.pi * 0.18, delta=0.01)
 

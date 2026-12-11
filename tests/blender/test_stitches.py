@@ -15,6 +15,7 @@ from designblender.core import document, editing, graphics, lines, stitches
 from stitch_samples import tank
 
 
+
 class StitchTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)

@@ -262,7 +262,7 @@ class DESIGNBLENDER_OT_check_garment(Operator):
             if not mesh.pieces:
                 raise placement.PlacementError("Place at least one piece in 3D first")
             target = context.scene.designblender.body
-            b_mesh = body.read(context, target, require_closed=False) if target is not None else None
+            b_mesh = body.read(context, target) if target is not None else None
         except (meshing.MeshError, placement.PlacementError, body.BodyError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

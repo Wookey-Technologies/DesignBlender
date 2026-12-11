@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
@@ -197,6 +197,15 @@ class Span:
 
 
 @dataclass
+class Zipper:
+    """Hardware dimensions in meters and linear RGB; closed walks from the seam start."""
+
+    closed: float = 1.0
+    width: float = 0.005
+    color: Vec3 = (0.35, 0.35, 0.35)
+
+
+@dataclass
 class Seam:
     """Sews side `a` to side `b`, both walked from matching ends.
 
@@ -210,6 +219,7 @@ class Seam:
     b: list[Span]
     enabled: bool = True
     fold: Fold = field(default_factory=Fold)
+    zipper: Optional[Zipper] = None
 
 
 @dataclass
@@ -431,6 +441,9 @@ def validate(garment: Garment) -> None:
     for seam in garment.seams:
         claim(seam.id, "a seam")
         _check_fold(seam.fold, seam.id, say)
+        if seam.zipper is not None:
+            for problem in zipper_problems(seam.zipper):
+                say(f"{seam.id} {problem}")
         for side, spans in (("a", seam.a), ("b", seam.b)):
             if not spans:
                 say(f"{seam.id} side {side} is empty")
@@ -614,6 +627,18 @@ def _check_fold(fold, what, say):
         say(f"{what} fold angle must be from 0 to pi")
 
 
+def zipper_problems(zipper):
+    def finite(value):
+        return type(value) in (int, float) and math.isfinite(value)
+    if not finite(zipper.closed) or not 0 <= zipper.closed <= 1:
+        yield "Closed must be from 0 to 1"
+    if not finite(zipper.width) or zipper.width <= 0:
+        yield "Width must be positive and finite"
+    if (not isinstance(zipper.color, (list, tuple)) or len(zipper.color) != 3
+            or any(not finite(c) or not 0 <= c <= 1 for c in zipper.color)):
+        yield "Color must be linear RGB from 0 to 1"
+
+
 def _check_rotation(rotation, what, say):
     if abs(math.hypot(*rotation) - 1) > 1e-4:
         say(f"{what} rotation must be a unit quaternion")
@@ -671,8 +696,14 @@ def loads(text: str) -> Garment:
             for piece in pieces:
                 if isinstance(piece, dict):
                     piece.setdefault("graphics", [])
-    if version < SCHEMA_VERSION and isinstance(data.get("garment"), dict):
+    if version < 5 and isinstance(data.get("garment"), dict):
         data["garment"].setdefault("stitches", [])
+    if version < 6 and isinstance(data.get("garment"), dict):
+        seams = data["garment"].get("seams")
+        if isinstance(seams, list):
+            for seam in seams:
+                if isinstance(seam, dict):
+                    seam.setdefault("zipper", None)
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment
