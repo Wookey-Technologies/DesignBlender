@@ -346,7 +346,7 @@ legend. Viewport Overlays must be on.
 compression; green through yellow means increasing extension. Folds and ease
 are not colored as tightness. Measurements use the simulation's fabric rest
 size saved with the drape, including the reached Fit size, and the document's
-current grain and Shrinkage settings. Later pattern edits leave the saved
+current grain, Shrinkage and Steam settings. Later pattern edits leave the saved
 drape's rest coordinates in use until the cloth is rebuilt. Elastic pulls the cloth
 with its own relaxed length; gathered fabric can remain neutral while its
 stretched neighbors light up. Values are averaged by rest area within each
@@ -456,6 +456,34 @@ The range reports inside points, cloth crossing warnings and limited movement;
 inspect those frames before using the drape. The measured 45 cm jerk is a
 stress test, not a useful animation key. Release pinches and use gradual keys
 when preparing motion for a garment.
+
+## Steam small areas
+
+Open **3D View > DesignBlender > Steam** and choose **Steam**, or choose it in
+the 3D toolbar. Drag on the front of the cloth to shrink a small area. Hold
+**Ctrl** to stretch it, or **Shift** to smooth its Steam back toward none.
+Try short strokes around a flared hem, a loose neckline, collar or sleeve cap.
+The brush follows the cloth across sewn edges and leaves nearby layers alone.
+Make frozen cloth **Active** before steaming it.
+
+**Radius** is the reach along the cloth. Zero chooses a radius from the garment
+size; the panel shows that automatic radius. **Strength (%)** controls each
+brush dab. **Limit (%)** caps the result: shrinkage stops at 40% and stretching
+at −20%, or at your smaller Limit. Use a finer particle distance if a small
+brush looks uneven on coarse triangles.
+
+During **Simulate**, the cloth responds gradually as you brush. On a stopped
+drape the stroke is saved immediately, and the cloth responds at the next
+**Simulate**. Choose **Fit Map > Steam** to see the saved areas: positive values
+shrink and negative values stretch. Fit Map's stretch measurements use the
+steamed rest size, including Shrinkage and Fit.
+
+One **Undo** removes one stroke. Undo during Simulate also stops the simulation.
+**Clear Selected** clears the pieces selected in the Pattern Editor; **Clear All**
+clears the garment. Clear can be undone. Save the .blend file to keep Steam with
+the pieces. Copies, cuts, joins, mirror pairs, symmetry, starters and named
+sizes retain it; sizes share one field in the base size's frame. Animation uses
+the saved Steam, and Sansar export includes its changed cloth rest size.
 
 ## Pins
 

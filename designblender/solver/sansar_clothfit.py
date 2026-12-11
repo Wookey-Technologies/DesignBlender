@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 14  # must equal dbs_version() in native/capi.cpp
+_VERSION = 15  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -54,6 +54,7 @@ def _load():
             ("set_gravity", ct.c_int, [session, real]),
             ("set_rest_scale", ct.c_int, [session, real, real]),
             ("rest_scale", real, [session]),
+            ("set_triangle_rest_scales", ct.c_int, [session, array, count, real]),
             ("stretch", real, [session]),
             ("grab", ct.c_int, [session, array, array, count]),
             ("release", None, [session]),
@@ -143,13 +144,16 @@ class _Simulation:
         self._clearance = min(.0025, .55 * hold_radius, hold_radius - thickness - .000501) + thickness / 2 + .0005
         self._library = _load()
         self._count = n = len(data.positions)
-        m = len(data.triangles)
+        self._triangles = m = len(data.triangles)
         # Passing arrays by address: these names keep them alive during calls.
         positions = _array(data.positions, np.float64, n, 3)
         rest = _array(np.column_stack([data.rest, np.zeros(n)]), np.float64, n, 3)
         locked = _array(data.locked, np.uint8, n)
         triangles = _array(data.triangles, np.uint32, m, 3)
         metric = _array(data.metric, np.float64, m, 3, 2)
+        from dataclasses import replace
+        self._steam_data = replace(data, metric=metric.copy(), metric_rest=True)
+        self._steam_scales = np.ones(m)
         # The solver bends equally both ways, so use the average of the two.
         fabrics = (_Fabric * len(data.fabrics))(*[
             _Fabric(f.stretch_weft, f.stretch_warp, f.shear, (f.bend_warp + f.bend_weft) / 2,
@@ -294,6 +298,20 @@ class _Simulation:
     def set_rest_scale(self, scale):
         self._call("set_rest_scale", scale, self._spacing)
         return self._library.dbs_rest_scale(self._session)
+
+    def set_triangle_rest_scales(self, scales):
+        try:
+            values = _array(scales, np.float64, self._triangles).copy()
+        except ValueError as error:
+            raise SolverError(str(error)) from error
+        next_scales = self._steam_scales + np.clip(values-self._steam_scales, -.001, .001)
+        from dataclasses import replace
+        spacing = _rest_spacing(replace(self._steam_data,
+            metric=self._steam_data.metric * next_scales[:, None, None]))
+        self._call('set_triangle_rest_scales', values.ctypes.data, len(values), spacing)
+        self._spacing = spacing
+        self._steam_scales = values.copy()
+        return values
 
     def stretch(self):
         return self._library.dbs_stretch(self._session) if self._session else 0.0

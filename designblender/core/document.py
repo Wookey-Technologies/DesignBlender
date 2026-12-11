@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -226,6 +226,16 @@ class Interfacing:
 
 
 @dataclass
+class Steam:
+    """Sparse node percentages in an affine flat frame, shared by all sizes."""
+
+    cell: float = 0.01
+    origin: Vec2 = (0.0, 0.0)
+    axes: tuple[Vec2, Vec2] = ((1.0, 0.0), (0.0, 1.0))
+    values: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
 class Piece:
     id: str
     name: str
@@ -255,6 +265,7 @@ class Piece:
     interfacing: Optional[Interfacing] = None
     layer: int = 0
     pressure: float = 0.0  # Pa toward the front; negative toward the back
+    steam: Optional[Steam] = None
 
 
 @dataclass
@@ -525,6 +536,9 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
         claim(piece.id, "a piece")
         for problem in piece_treatment_problems(piece):
             say(f"{piece.id} {problem}")
+        from . import steam
+        for problem in steam.problems(piece.steam):
+            say(f'{piece.id} {problem}')
         _check_allowance(piece.seam_allowance, piece.id, say)
         for point_id in piece.points:
             claim(point_id, f"a point of {piece.id}")
@@ -976,7 +990,10 @@ def dumps(garment: Garment) -> str:
     # Parsing our own output checks types and turns 0 and -0.0 into 0.0.
     garment = _parse(Garment, json.loads(json.dumps(asdict(garment))), "garment")
     data = {"schema_version": SCHEMA_VERSION, "garment": asdict(garment)}
-    return json.dumps(data, sort_keys=True, indent=1, ensure_ascii=False, allow_nan=False)
+    text = json.dumps(data, sort_keys=True, indent=1, ensure_ascii=False, allow_nan=False)
+    return re.sub(r'"values": \{[^{}]*\}',
+                  lambda match: '"values": ' + json.dumps(json.loads('{' + match[0] + '}')['values'],
+                      sort_keys=True, separators=(',', ':')), text)
 
 
 def loads(text: str) -> Garment:
@@ -1080,6 +1097,11 @@ def loads(text: str) -> Garment:
                 for item in piece['hardware']:
                     if isinstance(item, dict):
                         item.setdefault('weight', 0.0)
+    if version < 18 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('steam', None)
     garment = _parse(Garment, data.get("garment"), "garment")
     if version < 16:
         from . import colorways
