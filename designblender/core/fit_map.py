@@ -150,8 +150,8 @@ def colors(values, limit, distance=False):
                             for k in range(3)] + [np.ones_like(t)]).astype(np.float32)
 
 
-def interpolate(triangle, point, values):
-    """Read the same piece-local point values that the viewport interpolates."""
+def weights(triangle, point):
+    """How much each corner counts at a point, or None on a triangle without area."""
     a, b = triangle[1] - triangle[0], triangle[2] - triangle[0]
     p = point - triangle[0]
     aa, ab, bb = a @ a, a @ b, b @ b
@@ -159,4 +159,10 @@ def interpolate(triangle, point, values):
     if det <= 1e-30:
         return None
     u, v = ((p @ a) * bb - (p @ b) * ab) / det, ((p @ b) * aa - (p @ a) * ab) / det
-    return float((1 - u - v) * values[0] + u * values[1] + v * values[2])
+    return np.array((1 - u - v, u, v))
+
+
+def interpolate(triangle, point, values):
+    """Read the same piece-local point values that the viewport interpolates."""
+    found = weights(triangle, point)
+    return None if found is None else float(found @ values)
