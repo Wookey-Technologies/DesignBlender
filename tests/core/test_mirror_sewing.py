@@ -446,8 +446,9 @@ class MirrorCopyTest(unittest.TestCase):
         stitches.add_stitch(self.g, [edge, self.back.outline[0].id])
         mirror_sewing.mirror_copy(self.g, [self.front.id, yoke.id])
         self.assertEqual(len(self.g.seams), 4)
-        own, image = self.g.stitches
-        self.assertEqual((len(own.spans), len(image.spans), image.offset), (2, 1, -own.offset))
+        held, own, image = self.g.stitches
+        self.assertEqual((len(held.spans), len(own.spans), len(image.spans), image.offset), (1, 1, 1, -own.offset))
+        self.assertEqual(set(mirror_sewing.with_images(self.g, [image.id])), {own.id, image.id})
         doc.validate(self.g)
 
     def test_every_size(self):

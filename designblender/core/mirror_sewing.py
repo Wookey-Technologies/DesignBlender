@@ -234,12 +234,14 @@ def sew(garment, a, b):
 
 @_size_edit(shared=True)
 def _set_sides(garment, sides):
-    """Replace both sides of several seams, checking all of them first."""
+    """Replace changed sides, retaining each size's untouched spans."""
     seams = {s.id: s for s in garment.seams}
-    for seam_id, (a, b) in sides.items():
-        sewing._check_seam(garment, a, b, ignore=seam_id)
-    for seam_id, (a, b) in sides.items():
-        seams[seam_id].a, seams[seam_id].b = list(a), list(b)
+    for seam_id, values in sides.items():
+        seam = seams[seam_id]
+        sewing._check_seam(garment, values.get('a', seam.a), values.get('b', seam.b), ignore=seam_id)
+    for seam_id, values in sides.items():
+        for side, spans in values.items():
+            setattr(seams[seam_id], side, list(spans))
 
 
 def mirrors_itself(garment, seam_id, side):
@@ -287,7 +289,7 @@ def slide(garment, seam_id, side, spans):
         raise EditError("A seam needs two sides")
     images = _edge_images(garment)
     found = _partner(garment, seam, images)
-    sides = {seam_id: {"a": seam.a, "b": seam.b, side: list(spans)}}
+    sides = {seam_id: {side: list(spans)}}
     if found is not None:
         other, swapped, backward = found
         target = ("b" if side == "a" else "a") if swapped else side
@@ -298,8 +300,8 @@ def slide(garment, seam_id, side, spans):
             moved = _image(images, spans)
             if moved is None:
                 raise EditError("The mirrored cloth has no such place")
-            sides.setdefault(other.id, {"a": other.a, "b": other.b})[target] = _backward(moved) if backward else moved
-    _set_sides(garment, {key: (value["a"], value["b"]) for key, value in sides.items()})
+            sides.setdefault(other.id, {})[target] = _backward(moved) if backward else moved
+    _set_sides(garment, sides)
 
 
 def align_zippers(garment, seam_ids):
@@ -324,7 +326,12 @@ def align_zippers(garment, seam_ids):
 # --- Topstitching and held lines ----------------------------------------------
 
 
-def _mark_images(garment, spans, others=()):
+def _opposite_offset(span, images, owners):
+    piece, edge = owners[span.edge]
+    return span.edge in images and not images[span.edge][1] and all(e is not edge for e in piece.outline)
+
+
+def _mark_images(garment, spans, others=(), *, offsets=False):
     """Images of marked spans, as (same offset, opposite offset).
 
     An offset beside an internal line counts from the line's own direction,
@@ -336,10 +343,10 @@ def _mark_images(garment, spans, others=()):
     same, opposite = [], []
     for span in spans:
         found = _image(images, [span])
-        if found is None or _overlap(found, spans) or _covered(found[0], marked) > _covered(span, marked) + 0.01:
+        inside = _opposite_offset(span, images, owners)
+        if (found is None or _overlap(found, spans) and not (offsets and inside)
+                or _covered(found[0], marked) > _covered(span, marked) + 0.01):
             continue
-        piece, edge = owners[span.edge]
-        inside = piece.symmetry is None and all(e is not edge for e in piece.outline)
         (opposite if inside else same).extend(found)
     return same, opposite
 
@@ -355,7 +362,7 @@ def _mark_partners(garment, item, collection):
         if opposite:
             values["offset"] = -values["offset"]
         return values
-    same, opposite = _mark_images(garment, item.spans)
+    same, opposite = _mark_images(garment, item.spans, offsets=isinstance(item, Stitch))
     kinds = ((False, same), (True, opposite)) if isinstance(item, Stitch) else ((False, same + opposite),)
     for opposite, spans in kinds:
         for other in collection:
@@ -368,15 +375,19 @@ def add_stitch(garment, edge_ids, spans=None):
     """Topstitch edges, or the spans of a seam's side, and their mirror images. Returns the first row."""
     owners = garment.edge_owners()
     edge_ids = list(dict.fromkeys(edge_ids))
-    whole = [Span(i) for i in edge_ids if i in owners] if spans is None else spans
-    same, opposite = _mark_images(garment, whole, garment.stitches)
-    if spans is None:
-        result = stitches.add_stitch(garment, [*edge_ids, *(s.edge for s in same)])
-    else:
-        result = stitches.add_stitch(garment, edge_ids, spans=[*spans, *same])
-    if opposite:
-        stitches.add_stitch(garment, [s.edge for s in opposite], spans=None if spans is None else opposite,
-                            offset=-Stitch.offset)
+    if not edge_ids or set(edge_ids) - owners.keys():
+        return stitches.add_stitch(garment, edge_ids, spans=spans)
+    whole = attachments._ordered_spans([e for eid, (_, e) in owners.items() if eid in edge_ids]) if spans is None else spans
+    images, result = _edge_images(garment), None
+    for turned in (False, True):
+        own = [s for s in whole if _opposite_offset(s, images, owners) == turned]
+        if not own:
+            continue
+        same, opposite = _mark_images(garment, own, garment.stitches, offsets=True)
+        added = stitches.add_stitch(garment, [s.edge for s in own + same], spans=own + same)
+        result = result or added
+        if opposite:
+            stitches.add_stitch(garment, [s.edge for s in opposite], spans=opposite, offset=-Stitch.offset)
     return result
 
 
@@ -386,14 +397,26 @@ def covers(marks, spans):
     return all(_covered(span, marked) > 1 - _CLOSE for span in spans)
 
 
+@_size_edit(shared=True)
+def _set_stitch(garment, stitch_id, partners, values):
+    own = stitches.set_stitch(garment, stitch_id, **values)
+    split = own.offset == 0 and own.rows > 1 and any(opposite for _, opposite in partners)
+    for other, opposite in partners:
+        turned = {"offset": -values["offset"]} if opposite and "offset" in values else {}
+        row = stitches.set_stitch(garment, other, **{**values, **turned})
+        if split and opposite:
+            stitches._flip(garment, row)
+    if split:
+        garment.stitches.append(replace(own, id=garment.new_id('stitch'),
+                                       offset=own.spacing, rows=own.rows-1))
+        own.rows = 1
+
+
 def set_stitch(garment, stitch_id, **values):
     """Change topstitching, and its separate mirror image if it has one."""
     partners = [(other.id, opposite) for other, opposite
                 in _mark_partners(garment, stitches.find(garment, stitch_id), garment.stitches)]
-    stitches.set_stitch(garment, stitch_id, **values)
-    for other, opposite in partners:
-        turned = {"offset": -values["offset"]} if opposite and "offset" in values else {}
-        stitches.set_stitch(garment, other, **{**values, **turned})
+    _set_stitch(garment, stitch_id, partners, values)
 
 
 def add_attachment(garment, edge_ids, region):
@@ -424,6 +447,7 @@ def with_images(garment, ids):
 # --- Mirror Copy --------------------------------------------------------------
 
 
+@_size_edit(shared=True)
 def mirror_copy(garment, piece_ids):
     """Mirror Copy pieces, then sew, topstitch and hold the copies like the originals.
 
@@ -453,7 +477,7 @@ def mirror_copy(garment, piece_ids):
             copied = dict.fromkeys(owners[images[s.edge][0]][0].name for s in spans if owners[s.edge][0].id in chosen)
             others = dict.fromkeys(owners[s.edge][0].name for s in spans if owners[s.edge][0].id not in chosen)
             messages.append(f"{' and '.join(copied)} still needs sewing to {' and '.join(others)}")
-    extended, threads = {}, []
+    extended, threads, sources = {}, [], []
     for item in [*garment.attachments, *garment.stitches]:
         if item.id not in marks:
             continue
@@ -463,7 +487,12 @@ def mirror_copy(garment, piece_ids):
             same, opposite = same + opposite, []
         extended[item.id] = same
         if opposite:
-            threads.append(replace(item, spans=opposite, offset=-item.offset))
+            source = stitches._split_off(garment, item,
+                {s.edge for s in own if _opposite_offset(s, images, owners)})
+            sources.append(source.id)
+            threads.append(replace(source, spans=opposite, offset=-source.offset))
     if added or threads or any(extended.values()):
-        _add(garment, added, threads, extended)
+        created = _add(garment, added, threads, extended)
+        for source, row in zip(sources, created[len(added):]):
+            _set_stitch(garment, source, [(row.id, True)], {})
     return copies, list(dict.fromkeys(messages))

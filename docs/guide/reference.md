@@ -209,6 +209,13 @@ created once. Cloth without an image, or already sewn differently on the other
 side, stays independent. Editing a lone seam leaves it alone; turning the
 switch on does not add missing seams to an existing garment.
 
+Mixed outline and internal-line topstitching creates separate rows, so either
+mirror image can be selected and edited. A row on a symmetric panel's center
+line has an offset image on the other side. With zero offset and several rows,
+the center row and further rows become separately editable on both pieces.
+Sliding leaves the other seam side unchanged in every size; Mirror Copy uses
+each size's own sewing spans.
+
 Set a seam's **Fold Angle** from 0° (flat) to 180° (pressed flat). **Mountain**
 creases toward the front of the cloth; **Valley** creases away from it.
 
