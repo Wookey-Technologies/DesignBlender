@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Cloth lookups and hidden pieces, without a window."""
+import unittest
+
+import bpy
+import numpy as np
+
+import designblender
+from designblender.blender import (
+    animation_cache, cloth_view, finished_mesh, hidden_pieces, outfit, shape_object, state, store, surface_parts,
+)
+from designblender.blender.delaunay import cdt
+from designblender.core import curves, editing, lines, meshing, stitches
+from samples import two_panels
+
+
+def lookup(root):
+    shown = cloth_view._views.setdefault(root.session_uid, cloth_view.View())
+    return shown.update(bpy.context, root)
+
+
+def evaluated(obj):
+    bpy.context.view_layer.update()
+    mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    points = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", points)
+    return points.reshape(-1, 3)
+
+
+class SelectClothTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+
+    def show(self, garment, positions=None):
+        root = store.create(bpy.context, garment)
+        bpy.context.scene.designblender.garment = root
+        mesh = meshing.build(garment, cdt)
+        if positions is None:
+            positions = np.column_stack((mesh.rest, np.where(mesh.vertex_piece == 0, 0, .3)))
+        return root, shape_object.show(root, mesh, positions), mesh
+
+    def test_curved_edges_lines_and_seams_lie_on_the_cloth(self):
+        g = two_panels()
+        front = g.pieces[0]
+        editing.bend_edge(g, front.outline[2].id, .5, (0, .08))
+        line = lines.add_line(g, front.id, [(.1, .1), (.2, .3), (.4, .3)])
+        root, obj, mesh = self.show(g)
+        shown = lookup(root)
+        for edge in front.outline:
+            curve = editing.edge_curve(front, edge)
+            path, = shown.lines.paths(shown.samples, edge.id)
+            away = max(curves.nearest(curve, p[:2])[2] for p in path)
+            self.assertLess(away, .0005)
+            self.assertAlmostEqual(np.linalg.norm(np.diff(path, axis=0), axis=1).sum(), curves.length(curve), delta=.001)
+        self.assertEqual(len(shown.lines.paths(shown.samples, line)), 2)
+        seam = g.seams[0]
+        sides = shown.lines.paths(shown.samples, seam.id)
+        self.assertEqual(sorted(round(p[:, 2].mean(), 4) for p in sides), [0, .3])
+        self.assertEqual(shown.lines.seams_at(seam.a[0].edge, .5), [seam.id])
+
+    def test_a_partial_seam_covers_only_its_part(self):
+        g = two_panels()
+        g.seams[0].a[0].end, g.seams[0].b[0].end = .5, .5
+        root, obj, mesh = self.show(g)
+        shown = lookup(root)
+        edge = g.seams[0].a[0].edge
+        self.assertEqual(shown.lines.seams_at(edge, .2), [g.seams[0].id])
+        self.assertEqual(shown.lines.seams_at(edge, .8), [])
+        path = shown.lines.paths(shown.samples, g.seams[0].id)[0]
+        self.assertAlmostEqual(np.linalg.norm(path[-1] - path[0]), .3, places=4)
+
+    def test_lookup_follows_pose_and_new_lines_without_meshing_again(self):
+        g = two_panels()
+        root, obj, mesh = self.show(g)
+        shown = lookup(root)
+        version, plan = shown.version, shown.lines
+        self.assertIs(lookup(root), shown)
+        self.assertEqual(shown.version, version, "an unchanged garment was read again")
+        shape_object.move(obj, np.column_stack((mesh.rest, np.full(len(mesh.rest), 2.))))
+        bpy.context.view_layer.update()
+        lookup(root)
+        self.assertGreater(shown.version, version)
+        self.assertIs(shown.lines, plan, "a new pose rebuilt the flat lookup")
+        np.testing.assert_allclose(shown.samples[:, 2], 2, atol=1e-6)
+        line = lines.add_line(g, g.pieces[0].id, [(.1, .1), (.4, .5)])
+        store.save(root, g)
+        path, = lookup(root).lines.paths(shown.samples, line)
+        np.testing.assert_allclose(path[[0, -1]], [(.1, .1, 2), (.4, .5, 2)], atol=1e-5)
+
+    def test_edited_edge_stays_where_the_cloth_still_has_it(self):
+        g = two_panels()
+        root, obj, mesh = self.show(g)
+        edge = g.pieces[0].outline[0]
+        before, = lookup(root).lines.paths(lookup(root).samples, edge.id)
+        editing.set_point_position(g, edge.start, (.2, .2))
+        store.save(root, g)
+        after, = lookup(root).lines.paths(lookup(root).samples, edge.id)
+        np.testing.assert_allclose(after, before, atol=1e-6)
+
+    def test_hidden_piece_stays_in_the_cloth_and_everything_made_from_it(self):
+        g = two_panels()
+        stitches.add_stitch(g, [g.pieces[0].outline[0].id])
+        stitches.add_stitch(g, [g.pieces[1].outline[0].id])
+        root, obj, mesh = self.show(g)
+        bpy.context.view_layer.update()
+        before = shape_object.read(obj).positions
+        count = len(evaluated(obj))
+        hidden_pieces.choose(root, {g.pieces[0].id})
+        moved = evaluated(obj)
+        own = mesh.vertex_piece == 0
+        self.assertEqual(len(moved), count)
+        self.assertLess(np.ptp(moved[own], axis=0).max(), 1e-6, "the hidden piece is still shown")
+        np.testing.assert_allclose(moved[~own], before[~own], atol=1e-6)
+        np.testing.assert_allclose(shape_object.read(obj).positions, before)
+        surface_parts.refresh(root)
+        thread = next(o for o in root.children if o.get(stitch_mark()))
+        heights = np.array([v.co.z for v in thread.data.vertices])
+        self.assertGreater(heights.min(), .2, "thread on the hidden piece is still shown")
+        cache, graph = {}, bpy.context.evaluated_depsgraph_get()
+        self.assertEqual(set(surface_parts._surface(obj, graph, cache=cache)[1]), {1})
+        hidden_pieces.choose(root, {g.pieces[1].id})
+        bpy.context.view_layer.update()
+        self.assertEqual(set(surface_parts._surface(obj, graph, cache=cache)[1]), {0},
+                         "an equal-sized piece reused the other one's lookup")
+        surface_parts.refresh(root)
+        heights = np.array([v.co.z for v in thread.data.vertices])
+        self.assertLess(heights.max(), .1)
+        finished, _ = finished_mesh.create(root, store.load(root))
+        self.assertEqual(len(finished.data[finished_mesh._PIECES]), 2)
+        self.assertGreater(np.ptp(evaluated(finished)[:, 2]), .29)
+        hidden_pieces.choose(root, ())
+        self.assertIsNone(obj.modifiers.get(hidden_pieces.MODIFIER))
+        self.assertNotIn(hidden_pieces._ATTRIBUTE, obj.data.attributes)
+        np.testing.assert_allclose(evaluated(obj), before, atol=1e-6)
+
+    def test_hidden_through_new_mesh_undo_save_and_load(self):
+        g = two_panels()
+        root, obj, mesh = self.show(g)
+        bpy.ops.ed.undo_push(message="start")
+        piece = g.pieces[0].id
+        hidden_pieces.choose(root, {piece})
+        g.particle_distance = .02
+        store.save(root, g)
+        denser = meshing.build(g, cdt)
+        shape_object.show(root, denser, np.column_stack((denser.rest, np.zeros(len(denser.rest)))))
+        obj = shape_object.find(root)
+        self.assertLess(np.ptp(evaluated(obj)[denser.vertex_piece == 0], axis=0).max(), 1e-6)
+        bpy.ops.ed.undo_push(message="denser")
+        bpy.ops.ed.undo()
+        root = bpy.context.scene.designblender.garment
+        obj = shape_object.find(root)
+        self.assertEqual(len(obj.data.vertices), len(mesh.rest))
+        self.assertEqual(hidden_pieces.hidden(root), {piece})
+        self.assertLess(np.ptp(evaluated(obj)[mesh.vertex_piece == 0], axis=0).max(), 1e-6, "undo showed the piece")
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder, "hidden.blend"))
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        root = bpy.context.scene.designblender.garment
+        self.assertEqual(hidden_pieces.hidden(root), {piece})
+        self.assertEqual(hidden_pieces.names(root, store.load(root)), ["Front"])
+
+    def test_hidden_on_animation_frames_and_neighbors_unchanged(self):
+        g = two_panels()
+        root, obj, mesh = self.show(g)
+        piece = g.pieces[0].id
+        hidden_pieces.choose(root, {piece})
+        cache = animation_cache.writer(len(mesh.rest))
+        local = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+        for frame in range(3):
+            cache.append(local + (0, 0, frame))
+        animation_cache.attach(root, obj, cache, 1, [])
+        cache.close()
+        own = mesh.vertex_piece == 0
+        for frame in (1, 3):
+            bpy.context.scene.frame_set(frame)
+            points = evaluated(obj)
+            self.assertLess(np.ptp(points[own], axis=0).max(), 1e-6, "playback showed the hidden piece")
+            np.testing.assert_allclose(points[~own, 2], frame - 1, atol=1e-6)
+            np.testing.assert_allclose(lookup(root).samples[:, 2], frame - 1, atol=1e-6)
+            self.assertEqual({run.piece for run in lookup(root).lines.runs}, {g.pieces[1].id})
+
+    def test_hidden_pieces_still_count_as_near_another_garment(self):
+        g = two_panels()
+        root, obj, mesh = self.show(g)
+        other, other_obj, _ = self.show(two_panels())
+        other.location.x = .51
+        bpy.context.view_layer.update()
+        self.assertTrue(outfit.nearby(obj, other_obj))
+        hidden_pieces.choose(root, {p.id for p in g.pieces})
+        bpy.context.view_layer.update()
+        self.assertTrue(outfit.nearby(obj, other_obj), "hiding pieces changed which garments collide")
+
+    def test_choosing_another_garment_forgets_the_selection(self):
+        first, *_ = self.show(two_panels())
+        state.selection.add("piece-1")
+        bpy.context.scene.designblender.garment = first
+        self.assertEqual(state.selection, {"piece-1"})
+        self.show(two_panels())
+        self.assertEqual(state.selection, set())
+
+    def test_lookup_on_finished_mesh(self):
+        g = two_panels()
+        editing.bend_edge(g, g.pieces[0].outline[2].id, .5, (0, .08))
+        root, obj, mesh = self.show(g)
+        for seam in g.seams:
+            seam.enabled = False
+        store.save(root, g)
+        finished_mesh.create(root, g)
+        finished_mesh.show(root, True)
+        bpy.context.view_layer.update()
+        shown = lookup(root)
+        edge = g.pieces[0].outline[2]
+        path, = shown.lines.paths(shown.samples, edge.id)
+        curve = editing.edge_curve(g.pieces[0], edge)
+        self.assertLess(max(curves.nearest(curve, p[:2])[2] for p in path), .002)
+
+
+def stitch_mark():
+    from designblender.blender import stitch_mesh
+    return stitch_mesh.MARK
+
+
+if __name__ == "__main__":
+    unittest.main()
