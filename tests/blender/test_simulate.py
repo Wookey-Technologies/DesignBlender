@@ -80,6 +80,30 @@ def wait(condition):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_displayed_progress_belongs_to_the_positions_and_handles_changes(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        try:
+            wait(lambda: runner.steps > 5)
+            positions = runner.take_positions()
+            self.assertEqual(positions[0, 0], .01 * min(runner.shown_steps, 20))
+            revision = runner.revision
+            runner.set_gravity(0)
+            runner.set_fit(.99)
+            runner.set_pins([])
+            runner.grab([0], [[0, 0, 1]])
+            self.assertEqual(runner.revision, revision + 4)
+            def shown():
+                runner.take_positions()
+                return runner.shown_revision == runner.revision
+            wait(shown)
+            self.assertTrue(runner.shown_busy)
+            runner.release()
+            wait(lambda: shown() and not runner.shown_busy)
+            self.assertEqual(runner.shown_scale, .99)
+        finally:
+            runner.stop()
+
     def test_live_pins_replace_pending_requests_and_wake_settled_cloth(self):
         fake, ready = FakeSimulation(), threading.Event()
         fake.start = lambda *args: (ready.wait(5), fake)[1]

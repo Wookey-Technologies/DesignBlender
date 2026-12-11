@@ -619,9 +619,9 @@ def _set_distance(self, value):
 
 class PlacementSettings(PropertyGroup):
     location: FloatVectorProperty(name="Position in Garment", subtype="TRANSLATION", unit="LENGTH",
-                                  get=_get_location, set=_set_location)
+                                  step=1, precision=5, get=_get_location, set=_set_location)
     rotation: FloatVectorProperty(name="Rotation in Garment", subtype="EULER", unit="ROTATION",
-                                  get=_get_rotation, set=_set_rotation)
+                                  step=100, precision=5, get=_get_rotation, set=_set_rotation)
     facing: EnumProperty(
         name="Facing",
         description="Which way the body faces",
@@ -664,6 +664,7 @@ class PlacementSettings(PropertyGroup):
         subtype="ANGLE",
         unit="ROTATION",
         step=100,
+        precision=5,
         get=_get_around,
         set=_set_around,
     )
@@ -673,7 +674,7 @@ class PlacementSettings(PropertyGroup):
         subtype="DISTANCE",
         unit="LENGTH",
         step=1,
-        precision=3,
+        precision=5,
         get=_get_height,
         set=_set_height,
     )
@@ -683,6 +684,7 @@ class PlacementSettings(PropertyGroup):
         subtype="ANGLE",
         unit="ROTATION",
         step=100,
+        precision=5,
         get=_get_tilt,
         set=_set_tilt,
     )
@@ -704,7 +706,7 @@ class PlacementSettings(PropertyGroup):
         subtype="DISTANCE",
         unit="LENGTH",
         step=0.5,
-        precision=3,
+        precision=5,
         get=_get_distance,
         set=_set_distance,
     )
@@ -1265,6 +1267,14 @@ def draw_size(layout, root):
     box.operator(DESIGNBLENDER_OT_apply_size.bl_idname)
 
 
+def _placing_label(selected):
+    names = [p.name for p in selected]
+    text = "Placing: " + ", ".join(names)
+    if len(names) <= 2 or (len(names) == 3 and len(text) <= 32):
+        return text
+    return f"Placing: {names[0]}, {names[1]} (+{len(names) - 2} more)"
+
+
 class DESIGNBLENDER_PT_placement(Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -1290,11 +1300,13 @@ class DESIGNBLENDER_PT_placement(Panel):
 
         selected = [p for p in garment.pieces if p.id in state.selection]
         targets = _target_pieces(context, garment)
+        col = layout.column(align=True)
         if selected:
-            label = f"Piece: {selected[0].name}" if len(selected) == 1 else f"{len(selected)} pieces selected"
-            layout.label(text=label)
+            col.label(text=_placing_label(selected))
+            col.label(text="Selected in Pattern Editor")
         else:
-            layout.prop(settings, "piece")
+            col.label(text="Placing (none selected):")
+            col.prop(settings, "piece")
 
         box = layout.box()
         box.label(text="Place")

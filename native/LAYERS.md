@@ -14,6 +14,8 @@ over the incident faces when the closest feature is an edge or vertex. Within
 25 cm of a solid body, choose its sign to point away from the body's nearest
 surface at that feature. Otherwise keep the lower cloth's authored front.
 There is no body center, body axis, world up or human anatomy in this rule.
+Cloth past the lower piece's open edge, such as the chest of a shirt above a
+waistband, isn't over that piece and is left alone.
 
 Before admission, repair the private starting shape from low layers to high
 layers. Vertices, edge midpoints and face centers propose outward corrections

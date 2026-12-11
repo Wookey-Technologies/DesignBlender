@@ -13,8 +13,8 @@ import numpy as np
 
 from . import sansar_glb, sansar_payload
 from ..core import editing, sewing
+from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 
-MAX_SEAM_GAP = 0.004  # meters (4 mm)
 MAX_COORDINATE = 100.0  # meters
 MAX_MATERIALS = 256
 # Matches SansarClothFit Topology::addInPlace: length(cross(p1 - p0, p2 - p0)) < 1e-10.
@@ -250,7 +250,7 @@ def finish_glb(welded, gltf, binary, fabric=DEFAULT_FABRIC, exporter_version="0.
 
 
 def _weld(pieces, mesh, positions, chains):
-    """Union-find all seam pairs, check 4 mm seam closure, return welded positions."""
+    """Union-find all seam pairs, check seam closure, return welded positions."""
     n = len(mesh.rest)
     parent = list(range(n))
 
@@ -276,19 +276,12 @@ def _weld(pieces, mesh, positions, chains):
     for v in range(n):
         groups.setdefault(find(v), []).append(v)
 
-    worst_gap = 0.0
-    worst_members = None
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        pts = positions[members]
-        diff = pts[:, None, :] - pts[None, :, :]
-        gap = float(np.linalg.norm(diff, axis=2).max())
-        if gap > MAX_SEAM_GAP and gap > worst_gap:
-            worst_gap = gap
-            worst_members = members
-
-    if worst_members is not None:
+    measure = SeamGaps(chains)
+    gaps = measure.measure(positions)
+    if gaps.open.any():
+        worst_gap = gaps.widest
+        worst_pair = measure.pairs[int(gaps.distances.argmax())]
+        worst_members = groups[find(int(worst_pair[0]))]
         involved = sorted({int(mesh.vertex_piece[v]) for v in worst_members})
         names = [pieces[i].name for i in involved]
         gap_mm = worst_gap * 1000.0

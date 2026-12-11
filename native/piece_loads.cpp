@@ -19,6 +19,28 @@ struct LayerSurface {
         tree.build(t, x, false);
     }
 
+    // Whether a corner or edge of a lower triangle is on the cloth's open boundary.
+    bool onOpenEdge(const std::vector<uint32_t>& feature) const
+    {
+        if (feature.size() == 3)
+            return false;
+        auto faces = [&](uint32_t a, uint32_t b) {
+            unsigned count = 0;
+            for (auto j = topology.faces.offsets[a]; j < topology.faces.offsets[a+1]; ++j)
+            {
+                const auto face = topology.face(topology.faces.ids[j]);
+                count += std::find(face.begin(), face.end(), b) != face.end();
+            }
+            return count;
+        };
+        if (feature.size() == 2)
+            return faces(feature[0], feature[1]) == 1;
+        for (auto j = topology.neighbors.offsets[feature[0]]; j < topology.neighbors.offsets[feature[0]+1]; ++j)
+            if (faces(feature[0], topology.neighbors.ids[j]) == 1)
+                return true;
+        return false;
+    }
+
     bool target(cf::Vec3 p, int32_t layer, double gap, double threshold, cf::Vec3& goal) const
     {
         double distance = .25;
@@ -67,6 +89,10 @@ struct LayerSurface {
         if (nearBody && cf::dot(normal, foot-bodyFoot) < 0)
             normal = -normal;
         const double side = cf::dot(p-foot, normal);
+        // Past an open edge there is no lower cloth to be outside of: a shirt
+        // above a waistband may be narrower than the waistband.
+        if (cf::length(p - foot - normal * side) > gap && onOpenEdge(feature))
+            return false;
         // An already correct order has no layer spring, even inside the gap.
         if (side >= threshold - 1e-10)
             return false;

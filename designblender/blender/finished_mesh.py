@@ -19,6 +19,8 @@ _SHOW = "designblender_show_finished"
 _GROUP = "Fabric Thickness"
 _ASSIGNED = "designblender_finish_material"
 _THICKNESS = "designblender_finish_thickness"  # as last set from the fabrics
+_WEIGHTS = "designblender_finish_weights"
+_EVEN_OFFSET = "designblender_finish_even_offset"
 _PIECES = "designblender_finish_pieces"
 _stamps = {}  # current cloth fingerprints, None while it changes; never calculated in a panel draw
 
@@ -105,6 +107,7 @@ def _set_thickness(self, value):
     modifier = _modifier(find(self.id_data), "SOLIDIFY")
     if modifier:
         modifier.show_viewport = modifier.show_render = value
+        _clearance(find(self.id_data))
 
 
 def _get_density(self):
@@ -117,6 +120,13 @@ def _set_density(self, value):
     modifier = _modifier(find(self.id_data), "SUBSURF")
     if modifier:
         modifier.levels = modifier.render_levels = value
+        _clearance(find(self.id_data))
+
+
+def _clearance(obj):
+    from . import finish_clearance, surface_parts
+    finish_clearance.correct(obj)
+    surface_parts.moved(obj.parent)
 
 
 def _get_show(self):
@@ -144,6 +154,8 @@ def create(root, garment):
     result = finish.build(garment, shape, chains)
     if not len(result.faces):
         raise placement.PlacementError("The current cloth has no faces")
+    from . import finish_clearance
+    collision = finish_clearance.read(shape_object.find(root))
     obj = find(root)
     if obj is not None:
         shape_object.check_transform(obj)
@@ -165,7 +177,8 @@ def create(root, garment):
         solid = obj.modifiers.new("Thickness", "SOLIDIFY")
         solid.solidify_mode = "EXTRUDE"
         solid.offset = 0
-        solid.use_even_offset = True
+        solid.use_even_offset = finish.even_offset_safe(result.positions, result.faces)
+        obj[_EVEN_OFFSET] = solid.use_even_offset
         solid.use_rim = True
         solid.vertex_group = _GROUP
         solid.thickness_vertex_group = 0
@@ -232,11 +245,41 @@ def create(root, garment):
     data.attributes.new(graphic_look.READY, 'FLOAT', 'FACE').data.foreach_set(
         'value', np.ones(len(result.faces), np.float32))
     data[_PIECES] = piece_ids
+    painted = np.zeros(len(local), bool)
     if obj.data != data:
+        groups = {}
+        group_names = [group.name for group in obj.vertex_groups]
+        if len(obj.data.vertices) == len(local) and len(obj.data.loops) == result.faces.size:
+            corners = np.empty(result.faces.size, np.int32)
+            obj.data.loops.foreach_get('vertex_index', corners)
+            if np.array_equal(corners, result.faces.ravel()):
+                for vertex in obj.data.vertices:
+                    for member in vertex.groups:
+                        groups.setdefault((member.group, member.weight), []).append(vertex.index)
+                solid = _modifier(obj, "SOLIDIFY")
+                group = obj.vertex_groups.get(_GROUP) or (obj.vertex_groups.get(solid.vertex_group) if solid else None)
+                if group:
+                    actual = np.zeros(len(local), np.float32)
+                    for vertex in obj.data.vertices:
+                        for member in vertex.groups:
+                            if member.group == group.index:
+                                actual[vertex.index] = member.weight
+                    previous = obj.data.get(_WEIGHTS)
+                    painted = actual != np.asarray(previous, np.float32) if previous is not None else np.ones(len(local), bool)
+        previous_collision = obj.data.get(finish_clearance._BODY)
         shape_object._replace_mesh(obj, data)
+        if previous_collision and previous_collision.users == 0:
+            bpy.data.meshes.remove(previous_collision)
+        restored = [obj.vertex_groups.get(name) or obj.vertex_groups.new(name=name)
+                    for name in group_names]
+        for (index, weight), vertices in groups.items():
+            restored[index].add(vertices, weight, 'REPLACE')
     group = obj.vertex_groups.get(_GROUP)
     solid = _modifier(obj, "SOLIDIFY")
     if solid is not None:
+        if _EVEN_OFFSET in obj and solid.use_even_offset == obj[_EVEN_OFFSET]:
+            solid.use_even_offset = finish.even_offset_safe(result.positions, result.faces)
+            obj[_EVEN_OFFSET] = solid.use_even_offset
         if graphic_look.SHELL not in obj.vertex_groups:
             obj.vertex_groups.new(name=graphic_look.SHELL)
         solid.shell_vertex_group = graphic_look.SHELL
@@ -252,8 +295,11 @@ def create(root, garment):
         solid.thickness = local_thickness  # unless the user set their own
     obj[_THICKNESS] = local_thickness
     weights = result.thickness / thickest
+    data[_WEIGHTS] = weights.astype(np.float32).tolist()
     for weight in np.unique(weights):
-        group.add(np.flatnonzero(weights == weight).tolist(), float(weight), "REPLACE")
+        vertices = np.flatnonzero((weights == weight) & ~painted)
+        if len(vertices):
+            group.add(vertices.tolist(), float(weight), "REPLACE")
     cloth = shape_object.find(root)
     stamp = _stamp(cloth) if cloth else ""
     if cloth:
@@ -261,6 +307,8 @@ def create(root, garment):
     obj[_SOURCE], obj[_DOCUMENT] = stamp, root[store.PROPERTY]
     show(root, True)
     data.update()
+    finish_clearance.capture(obj, collision, shape, result.vertex_map)
+    finish_clearance.correct(obj)
     from . import surface_parts
     surface_parts.refresh(root, garment)
     return obj, result.open_seams
@@ -353,6 +401,8 @@ def _changed(scene, depsgraph):
 
 @persistent
 def _restore(*_):
+    from . import finish_clearance
+    finish_clearance.clear()
     _stamps.clear()
     for root in store.roots(bpy.context.scene):
         obj = shape_object.find(root)
@@ -375,6 +425,8 @@ def register():
 
 
 def unregister():
+    from . import finish_clearance
+    finish_clearance.clear()
     for handlers in _HANDLERS:
         handlers.remove(_restore)
     bpy.app.handlers.depsgraph_update_post.remove(_changed)

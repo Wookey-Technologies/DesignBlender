@@ -206,7 +206,7 @@ class DrawPieceTool(_PieceTool, WorkSpaceTool):
     bl_label = "Draw Piece"
     bl_description = "Draw a piece by clicking its corners"
     bl_icon = "ops.gpencil.primitive_polyline"
-    bl_keymap = ((DESIGNBLENDER_OT_draw_piece.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS"}, None),)
+    bl_keymap = ((DESIGNBLENDER_OT_draw_piece.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True}, None),)
 
 
 class RectanglePieceTool(_PieceTool, WorkSpaceTool):

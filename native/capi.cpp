@@ -9,11 +9,15 @@
 #include "body_holds.h"
 #include "point_holds.h"
 #include "piece_loads.h"
+#include "thread_priority.h"
+#include "threads.h"
 
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #define DBS_API extern "C" __declspec(dllexport)
@@ -25,9 +29,13 @@ namespace cf = SansarClothFit;
 
 struct dbs_session
 {
-    explicit dbs_session(uint32_t threads) : executor(threads) {}
+    explicit dbs_session(uint32_t threads)
+    {
+        if (threads)
+            executor.emplace(threads);
+    }
 
-    cf::CpuExecutor executor;
+    std::optional<cf::CpuExecutor> executor;
     cf::VbdScene scene;
     cf::MeshInput cloth;
     std::vector<uint8_t> locked;
@@ -54,6 +62,7 @@ struct dbs_fabric
 template <class F>
 static int guarded(dbs_session* s, F&& work)
 {
+    DesignBlender::ThreadPriority priority;
     try
     {
         work();
@@ -420,6 +429,9 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
 {
     return guarded(s, [&] {
         require(!s->started && !s->cloth.positions.empty(), "there is no garment to simulate");
+        if (!s->executor)
+            s->executor.emplace(
+                DesignBlender::clothThreads(uint32_t(s->cloth.positions.size()), std::thread::hardware_concurrency()));
         auto& scene = s->scene;
         if (!s->holds.bands.empty() && std::isfinite(radius) && radius > 0)
             radius = std::max(2 * s->cloth.halfThickness + .001002, .5 * radius);
@@ -435,7 +447,7 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
         for (auto& spring : scene.elasticSegments)
             spring.mesh = s->clothMesh;
         scene.parallelFor = [s](uint32_t first, uint32_t last, const std::function<void(uint32_t)>& kernel) {
-            s->executor.run(first, last, kernel);
+            s->executor->run(first, last, kernel);
         };
         // Required by the solver. Its own checks still run; this hook is for
         // a second opinion in test builds.

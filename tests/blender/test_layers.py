@@ -205,6 +205,21 @@ class LayerSolverTest(unittest.TestCase):
             finally:
                 sim.close()
 
+    def test_higher_cloth_past_the_lower_edge_is_left_alone(self):
+        # Like a shirt's chest above a waistband: behind its plane, but not over it.
+        g, p = panel(.025)
+        q = editing.add_rectangle(g, 'Above', (0, .1), (.12, .2))
+        q.layer, p.state = 1, 'frozen'
+        mesh, data = flat(g)
+        data.positions[mesh.vertex_piece == 1] += (0, .11, -.05)  # 2 cm above the 8 cm panel
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(60):
+                sim.step(STEP)
+            np.testing.assert_allclose(sim.positions(), data.positions, atol=1e-9)
+        finally:
+            sim.close()
+
     @unittest.skipUnless((Path(__file__).resolve().parents[2] / 'build/main_clothfit.py').exists(),
                          'Build the local main reference described in native/LAYERS.md')
     def test_equal_layers_and_zero_pressure_are_bitwise_identical_to_main(self):

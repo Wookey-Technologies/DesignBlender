@@ -17,7 +17,7 @@ length. Keep **Scene Properties > Units > Unit Scale** at **1.0** for simulation
 | Tool or panel | Use and steps | Keys and limits |
 | --- | --- | --- |
 | **Garment** | Choose the garment to edit, or click **New Garment**. This starts an empty garment. Drawing without one also creates it. Set the garment's **Particle Distance (mm)** here. | Save the Blender file to keep the garment, its placement and its drape. Selection is not saved by Undo. |
-| **Draw Piece** | Click each corner. Click the first corner again, or press **Enter**, to close the shape. Start with an ordinary click; use modifiers after that. | Type the next edge's length. **Shift** uses 15° directions. **Ctrl** disables snapping. **Backspace** removes typed text, then the last corner. **Esc** cancels. Needs at least three corners and an outline that does not cross itself. |
+| **Draw Piece** | Click each corner. Click the first corner again, or press **Enter**, to close the shape. | Type the next edge's length. **Shift** uses 15° directions. **Ctrl** disables snapping. **Backspace** removes typed text, then the last corner. **Esc** cancels. Needs at least three corners and an outline that does not cross itself. |
 | **Rectangle Piece** | Drag between opposite corners, or click the first corner and then the opposite one. | Type `width x height`, then **Enter**, in the chosen Unit. **Shift** makes equal sides. **Alt** draws from the center. **Ctrl** disables snapping. **Esc** cancels. |
 | **Ellipse Piece** | Draw between corners of the box that will contain the ellipse. | Same controls as Rectangle Piece. **Shift** makes a circle. **Alt** draws from the center. |
 | **Frame Pattern** | Fit the selected pieces in the canvas. With no selected pieces, fit all of them. | **Numpad .** frames the selection; **Home** frames everything. Wheel zooms; middle mouse pans. |
@@ -42,6 +42,7 @@ the pattern shows it. **Grain** turns that direction without turning the piece.
 | Duplicate | Select pieces, press **Shift D**, then place the copies. | These copies are independent. **Esc** cancels the whole duplication. |
 | **Delete** | Select pieces, points, lines, notches, seams, held bands, stitching, graphics or buttons, then delete. | **X** or **Delete**. A piece must retain at least three corners. Deleting an edge also removes details that depend on it. |
 | **Piece** | With whole pieces selected, edit **Name**, **Fabric**, **Grain**, spacing and state. | Name needs one selected piece. **Active** simulates; **Frozen** stays fixed; **Off** leaves the piece out of simulation and meshing. |
+| **Point**, **Edge** | With one point selected, edit **X** and **Y** (from the piece's center) in the garment's Unit. With one edge selected, edit **Length** (keeps the start point and direction, moves the end point, and scales curve handles). | Uses the same rules as dragging for symmetry, linked pieces, seams, holes, buttons, pins and placed cloth. |
 
 Undo is Blender's usual **Ctrl Z** (**Command Z** on macOS). An undo restores
 the edit, but may leave a different selection. Check selection before continuing.
@@ -148,9 +149,9 @@ the garment for you.
 
 ## Placement
 
-Use **3D View > DesignBlender > Placement**. Pattern Editor selection chooses
-the pieces to place. If no whole pieces are selected, the **Piece** list chooses
-one. Clear an old selection if the list seems to do nothing.
+Use **3D View > DesignBlender > Placement**. When whole pieces are selected in
+the Pattern Editor, the panel shows **Placing: …** with their names. When none
+are selected, it shows **Placing (none selected):** and the **Piece** list.
 
 | Control or tool | Steps | Limits |
 | --- | --- | --- |
@@ -185,6 +186,23 @@ when seams have closed and the cloth rests. Turn it off if you want time to fit
 or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
 current shape. Undo restores the shape before that run.
 
+The panel reports how many sewn seams are still open and the widest gap.
+**All seams are closed** means every sewn join is within **2 mm**, the same
+limit used by Check Garment and Sansar export. Disabled seams, unplaced pieces
+and the open part of a zipper do not count. Thin lines in each seam's Pattern
+Editor color show only gaps over that limit. The result stays after Stop;
+editing, moving, rotating or scaling that shape clears the old feedback.
+
+If sewing stops making progress for several seconds of simulated cloth time,
+the panel names the pieces and says **Stopped closing at …**. Something may
+be in the way. Move the pieces, pull the cloth by hand, or leave real space
+between body parts such as an arm and the torso. Cloth cannot pass where they
+touch. One blocked seam also keeps the others from locking together. The message
+clears when sewing moves again; handling cloth or changing Gravity, Fit or a
+pin starts a fresh observation. This message reports progress and does not
+change the simulation. **Settled** still means the seams have closed and the
+cloth has come to rest.
+
 While running, drag visible cloth with the left mouse button to hold and pull
 it. Release to let go. **Esc** releases a hold; middle mouse releases it for
 navigation. This is temporary. Press **P** while holding the cloth to leave a
@@ -195,6 +213,9 @@ its number to type a percentage, or drag the slider. **100%** is the size at the
 start of this run. Below it shrinks; above it grows. The range is **30–150%**.
 Shrinking stops if cloth reaches the stretch limit of **20%**. Read
 **The garment is tight at …** if it cannot reach the requested size.
+While the size is changing, **Fit: at 97%, going to 104%**, for example, shows
+both the reached size and your request. Wait for them to match before judging
+the new fit, unless the tight message says shrinking has reached its limit.
 
 When you stop, the reached size is saved into the pattern. Fit returns to 100%
 for the next run. Frozen cloth stays fixed while running, but its pattern also
@@ -444,10 +465,17 @@ Finished Mesh**. **Older than the simulated shape** means the existing result
 needs that update. Updates retain material replacements where possible. Keep
 the simulated garment so you can continue editing and draping.
 
-Inspect the finished surface against the body too. Smoothing can pull tight
-cloth inward even when the simulated cloth passes Check Garment. Try Density 0
-with Thickness off to inspect the plain finished surface, then add detail only
-while it remains clear of the body.
+When a body is chosen, finishing uses the same closed collision surface as
+simulation to keep smoothing and thickness clear of it. Small corrections are
+baked into the mesh and checked again when you change Density or Thickness in
+this panel. The saved result keeps a collision copy, so the body can be removed.
+Material, modifier and vertex group edits are kept when these controls change.
+Tight folded seams use a normal shell to avoid long thickness spikes.
+
+Corrections are limited by fabric thickness, edge size and nearby cloth layers.
+They do not repair cloth that was already inside the body, or fit a new pose.
+Simulate again after moving or reposing the body, then update the finished mesh.
+With no usable body, finishing keeps the cloth as it is.
 
 ## Sansar export
 
@@ -460,7 +488,8 @@ These are Sansar presets, separate from the fabric used to drape in Blender.
 
 Export uses the simulated garment rather than the smoothed, thickened finished
 mesh. Simulate on the intended body and close seams first. Export refuses seam
-gaps over 4 mm. It welds the seam edges and checks the GLB before writing.
+gaps over 2 mm, using the same limit as sewing feedback and Check Garment.
+It welds the seam edges and checks the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
 

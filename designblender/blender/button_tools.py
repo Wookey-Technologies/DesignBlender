@@ -145,7 +145,7 @@ class AddButtonTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):
     bl_label = 'Add Button'
     bl_description = 'Click inside a piece to place a button'
     bl_icon = 'ops.mesh.primitive_cylinder_add_gizmo'
-    bl_keymap = (('designblender.add_button', {'type': 'LEFTMOUSE', 'value': 'PRESS'}, None),)
+    bl_keymap = (('designblender.add_button', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, None),)
 
 
 class AddButtonholeTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):
@@ -153,7 +153,7 @@ class AddButtonholeTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):
     bl_label = 'Add Buttonhole'
     bl_description = 'Click inside a piece to place a stitched buttonhole'
     bl_icon = 'ops.mesh.primitive_torus_add_gizmo'
-    bl_keymap = (('designblender.add_button', {'type': 'LEFTMOUSE', 'value': 'PRESS'},
+    bl_keymap = (('designblender.add_button', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True},
                  {'properties': [('buttonhole', True)]}),)
 
 

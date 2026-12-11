@@ -6,7 +6,7 @@ from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty, StringProperty
 from bpy.types import Menu, Operator, Panel, PropertyGroup
 
-from ..core import document, editing, fabrics
+from ..core import curves, document, editing, fabrics
 from . import fabric_look, pattern_editor, state, store
 from .field_edit import FieldEdit, normalized
 
@@ -20,6 +20,27 @@ _field_edit = None
 
 def _selected_pieces(garment):
     return [p for p in garment.pieces if p.id in state.selection] if garment else []
+
+
+def _selected_point(garment):
+    if garment is None or len(state.selection) != 1:
+        return None
+    selected_id = next(iter(state.selection))
+    for piece in garment.pieces:
+        if selected_id in piece.points:
+            return piece, selected_id
+    return None
+
+
+def _selected_edge(garment):
+    if garment is None or len(state.selection) != 1:
+        return None
+    selected_id = next(iter(state.selection))
+    for piece in garment.pieces:
+        for edge in document.piece_edges(piece):
+            if edge.id == selected_id:
+                return piece, edge
+    return None
 
 
 def _view_key(context):
@@ -62,9 +83,10 @@ def _edit_field(context, key, current, value, read, mutate, reversible=True):
         store.save(root, document.loads(_field_edit.snapshot))
         _forget_field_edit()
     else:
-        garment = store.load(root)
-        if all(normalized(v) == normalized(value) for v in read(garment)):
+        current_doc = store.load(root)
+        if all(normalized(v) == normalized(value) for v in read(current_doc)):
             return
+        garment = document.loads(_field_edit.snapshot) if _field_edit else current_doc
         original = _field_edit or FieldEdit(key, normalized(current), root[store.PROPERTY], stamp)
         try:
             mutate(garment)
@@ -263,7 +285,7 @@ for scope in ("piece", "fabric"):
 _properties.update(
     piece_fabric=_property("piece", "fabric", EnumProperty, name="Fabric", items=_piece_fabric_items),
     piece_grain=_property("piece", "grain", FloatProperty, name="Grain", subtype="ANGLE",
-                          unit="ROTATION", step=100, precision=1),
+                          unit="ROTATION", step=100, precision=5),
     piece_state=_property("piece", "state", EnumProperty, name="State", items=_STATE_ITEMS),
     fabric_color=_property("fabric", "color", FloatVectorProperty, name="Color", subtype="COLOR",
                            size=3, min=0, max=1, default=(0.8, 0.8, 0.8)),
@@ -272,6 +294,82 @@ for field, label, scale, minimum, low, high, step, precision in _FABRIC_FLOATS:
     _properties[f"fabric_{field}"] = _property(
         "fabric", field, FloatProperty, name=label, scale=scale, min=minimum,
         soft_min=low, soft_max=high, step=step, precision=precision)
+def _point_property(axis, **options):
+    def unit(context):
+        return state._UNITS[context.scene.designblender.unit]
+
+    def display(doc, point_id, size):
+        for piece in doc.pieces:
+            if point_id in piece.points:
+                return piece.points[point_id][axis] / size
+        return 0.0
+
+    def getter(self):
+        context = bpy.context
+        chosen = _selected_point(state.garment(context))
+        if chosen is None:
+            return 0.0
+        piece, point_id = chosen
+        return piece.points[point_id][axis] / unit(context)[1]
+
+    def setter(self, value):
+        context = bpy.context
+        g = state.garment(context)
+        chosen = _selected_point(g)
+        if chosen is None:
+            return
+        piece, point_id = chosen
+        unit_name, size, _ = unit(context)
+        stored = float(value) * size
+
+        def mutate(doc):
+            pos = list(doc.piece(piece.id).points[point_id])
+            pos[axis] = stored
+            editing.set_point_position(doc, point_id, pos)
+
+        _edit_field(context, ("point", point_id, axis, unit_name),
+                    piece.points[point_id][axis] / size, value,
+                    lambda doc: [display(doc, point_id, size)], mutate)
+
+    return FloatProperty(get=getter, set=setter, **options)
+
+
+def _edge_length_property(**options):
+    def unit(context):
+        return state._UNITS[context.scene.designblender.unit]
+
+    def display(doc, edge_id, size):
+        owners = doc.edge_owners()
+        if edge_id not in owners:
+            return 0.0
+        piece, edge = owners[edge_id]
+        return curves.length(editing.edge_curve(piece, edge)) / size
+
+    def getter(self):
+        context = bpy.context
+        chosen = _selected_edge(state.garment(context))
+        if chosen is None:
+            return 0.0
+        piece, edge = chosen
+        return curves.length(editing.edge_curve(piece, edge)) / unit(context)[1]
+
+    def setter(self, value):
+        context = bpy.context
+        g = state.garment(context)
+        chosen = _selected_edge(g)
+        if chosen is None:
+            return
+        piece, edge = chosen
+        unit_name, size, _ = unit(context)
+        edge_id = edge.id
+        current = curves.length(editing.edge_curve(piece, edge)) / size
+        _edit_field(context, ("edge", edge_id, "length", unit_name), current, value,
+                    lambda doc: [display(doc, edge_id, size)],
+                    lambda doc: editing.set_edge_length(doc, edge_id, float(value) * size))
+
+    return FloatProperty(get=getter, set=setter, **options)
+
+
 _properties.update(
     fabric_roughness=_look_property("roughness", name="Roughness", min=0, max=1,
                                     step=1, precision=2),
@@ -279,6 +377,18 @@ _properties.update(
                                         soft_min=1, soft_max=1000, step=100, precision=1),
     fabric_texture=EnumProperty(name="Texture", items=_image_items, get=_get_image, set=_set_image,
                                description="Multiply the image by Color; white shows the image unchanged"),
+    point_x=_point_property(
+        0, name="X",
+        description="Horizontal position from the piece's center (local origin), in the garment's unit",
+        step=10, precision=3),
+    point_y=_point_property(
+        1, name="Y",
+        description="Vertical position from the piece's center (local origin), in the garment's unit",
+        step=10, precision=3),
+    edge_length=_edge_length_property(
+        name="Length",
+        description="Edge length in the garment's unit. Keeps the start point and direction and moves the end point; scales curve handles along",
+        soft_min=0.01, soft_max=500, step=10, precision=3),
 )
 FabricSettings.__annotations__ = _properties
 
@@ -469,6 +579,46 @@ class DESIGNBLENDER_MT_apply_fabric_preset(_PresetMenu, Menu):
     command = "designblender.apply_fabric_preset"
 
 
+class DESIGNBLENDER_PT_point(Panel):
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "Pattern"
+    bl_label = "Point"
+    bl_order = 12
+
+    @classmethod
+    def poll(cls, context):
+        garment = state.garment(context) if pattern_editor.is_pattern_editor(context) else None
+        return _selected_point(garment) is not None
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.designblender_fabric
+        unit = state._UNITS[context.scene.designblender.unit][0]
+        col = layout.column(align=True)
+        col.prop(settings, "point_x", text=f"X ({unit})")
+        col.prop(settings, "point_y", text=f"Y ({unit})")
+
+
+class DESIGNBLENDER_PT_edge(Panel):
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "Pattern"
+    bl_label = "Edge"
+    bl_order = 12
+
+    @classmethod
+    def poll(cls, context):
+        garment = state.garment(context) if pattern_editor.is_pattern_editor(context) else None
+        return _selected_edge(garment) is not None
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.designblender_fabric
+        unit = state._UNITS[context.scene.designblender.unit][0]
+        layout.prop(settings, "edge_length", text=f"Length ({unit})")
+
+
 class DESIGNBLENDER_PT_piece(Panel):
     bl_space_type = "NODE_EDITOR"
     bl_region_type = "UI"
@@ -512,7 +662,7 @@ class DESIGNBLENDER_PT_fabric(Panel):
     bl_region_type = "UI"
     bl_category = "Pattern"
     bl_label = "Fabric"
-    bl_order = 12
+    bl_order = 13
 
     @classmethod
     def poll(cls, context):
@@ -582,6 +732,8 @@ _CLASSES = (
     DESIGNBLENDER_OT_reset_piece_particle_distance,
     DESIGNBLENDER_MT_add_fabric_preset,
     DESIGNBLENDER_MT_apply_fabric_preset,
+    DESIGNBLENDER_PT_point,
+    DESIGNBLENDER_PT_edge,
     DESIGNBLENDER_PT_piece,
     DESIGNBLENDER_PT_fabric,
 )

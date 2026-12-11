@@ -368,6 +368,8 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
     def draw(self, context):
         layout = self.layout
         layout.prop(context.scene.designblender, "garment", text="")
+        layout.use_property_split = True
+        layout.use_property_decorate = False
         settings = context.scene.designblender_sansar
         layout.prop(settings, "facing")
         layout.prop(settings, "fabric")

@@ -50,20 +50,18 @@ if the toolbar is hidden. You can close the sidebar with N while drawing.
    its right end, type **9**, and release. On the remaining middle segment,
    press near its left end, type **9**, and release. You now have four added
    points along the top. The middle edge will become the neck opening.
-4. Choose **Edit Shape**. Select the rectangle's original top-right corner.
-   Press **G**, move the pointer downward, press **Y**, type **28**, then Enter.
-   With the same point selected, press G, move left, press **X**, type **5**,
-   then Enter. It is now the underarm point.
-5. Select the original top-left corner. Move it down **28 cm** with G, Y, and
-   a downward pointer. Then move it right **5 cm** with G, X, and a rightward
-   pointer. Keep the added top points where they are.
+4. Choose **Edit Shape**. Press **N**, open **Pattern**, and find the **Point**
+   panel. It shows where the selected point is, counted from the piece's center.
+   Click the rectangle's original top-right corner and set **X (cm)** to **22**
+   and **Y (cm)** to **5**. It is now the underarm point.
+5. Click the original top-left corner and set **X (cm)** to **-22** and
+   **Y (cm)** to **5**. Keep the added top points where they are.
 6. Choose **Select Piece** and click inside the shape. Open **Piece** and set
    **Name** to **Front**. With the pointer over the canvas, press **Shift D**.
    Move right, press X, type **72**, and press Enter. Name this copy **Back**.
 
-For typed moves, point in the direction of travel before entering the positive
-distance. The X and Y keys here refer to the flat table. The back is an
-independent copy, so its neck can differ from the front.
+For the typed move in step 6, point in the direction of travel before entering
+the distance. The back is an independent copy, so its neck can differ from the front.
 
 ![Front and Back each have a wide hem, narrower underarm points and four extra points along the top edge.](images/top-outline.jpg)
 
@@ -136,6 +134,9 @@ We do not use **Fit Guides to Body** for this example.
 In **Simulation**, turn **Gravity** off, leave **Floor** off, and disable **Stop
 When Settled** so you have time to fit the top. Click **Simulate**. The seams
 start pulling together while the panels stay near their starting height.
+Watch **Sewing** and the colored lines across open seams. This top has four
+seams to close; neck and arm openings do not count. **All seams are closed**
+means the sewn points are within 2 mm.
 
 Let it reach about **150** steps. Then enable **Gravity** while it runs, even
 if small seam gaps remain. Give it another **100** steps
@@ -143,6 +144,7 @@ to hang. Double-click the **Fit** number beside
 **Stop**, type **104**, and press Enter. This grows the whole pattern to
 **104%** of its starting size. Wait for the cloth to respond. Fit changes the
 size gradually; the typed target is not an instant new drape.
+The panel shows the reached and requested percentages while they differ.
 
 ![The running cloth sits around the form; the Simulation popover shows the typed 104% Fit target.](images/top-fit.jpg)
 
@@ -154,6 +156,9 @@ the cloth. Use **Checks > Check Garment** and read the results.
 Use this armless form for the first pass. Flat panels placed beside hanging
 arms can catch there while sewing; they need more careful placement on a
 complete body.
+If **Stopped closing at …** names Front and Back, inspect the remaining colored
+gaps. Move the pieces or pull the cloth by hand if something is in the way;
+waiting indefinitely or shrinking Fit may not help.
 
 The example stops manually. You do not need to wait for the stricter automatic
 settling test. If your sketch trapped a fold, stop, use Placement > Reset on
@@ -170,8 +175,7 @@ in the flat pattern. The next simulation starts from that new size. Save again.
 Topstitching is a row of visible thread on the face of the fabric. It is a
 surface detail, separate from the seams that hold the top together.
 
-1. Return to Pattern Editor. Press **Home** to frame the resized pattern. Zoom
-   out once if the toolbar overlaps its left edge.
+1. Return to Pattern Editor. Press **Home** to frame the resized pattern.
 2. Choose **Edit Shape**. Select the hem edge, both curved armhole edges and
    the neck edge on Front and Back. Use **Shift-click** to add each edge.
    Click edge middles, away from their points and handles.
@@ -204,7 +208,7 @@ and **Fabric** to **Cotton**. Keep **Texture Size** at **2048** for the baked
 thread color. Choose a location and export `sleeveless-top.glb`.
 
 Export uses the simulated garment, not Finished Mesh's extra smoothing and
-thickness. The seams must be closed; a gap over **4 mm** prevents export. Read
+thickness. The seams must be closed; a gap over **2 mm** prevents export. Read
 any messages about missing images or omitted details.
 
 **Sansar export has not been tried in the Sansar client yet.** The walkthrough

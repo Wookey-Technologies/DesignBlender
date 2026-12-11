@@ -6,9 +6,71 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import fabrics, sewing
+from . import fabrics, measure, sewing
 
 MAX_WELD_GAP = 0.005  # meters (5 mm)
+
+
+def clearance_limits(positions, faces, thickness):
+    """Small world-space travel limits, including on very large or small cloth."""
+    edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
+    lengths = np.linalg.norm(positions[edges[:, 1]] - positions[edges[:, 0]], axis=1)
+    local = np.zeros(len(positions))
+    count = np.bincount(edges.ravel(), minlength=len(positions))
+    np.add.at(local, edges.ravel(), np.repeat(lengths, 2))
+    local /= np.maximum(count, 1)
+    return 2 * np.asarray(thickness) + .15 * local, edges
+
+
+def smooth_clearance(required, limits, edges):
+    """Round a small displacement field without lowering its contact constraints."""
+    value = np.minimum(required, limits)
+    count = np.bincount(edges.ravel(), minlength=len(value))
+    for _ in range(8):
+        total = np.zeros(len(value))
+        np.add.at(total, edges[:, 0], value[edges[:, 1]])
+        np.add.at(total, edges[:, 1], value[edges[:, 0]])
+        average = total / np.maximum(count, 1)
+        value = np.minimum(limits, np.maximum(required, .5 * (value + average)))
+    return value
+
+
+def even_offset_safe(positions, faces):
+    """Very tight folds cannot support an even shell without long spikes."""
+    points = positions[faces]
+    normals = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1)[:, None], 1e-30)
+    average = np.zeros_like(positions)
+    np.add.at(average, faces.ravel(), np.repeat(normals, 3, axis=0))
+    average /= np.maximum(np.linalg.norm(average, axis=1)[:, None], 1e-30)
+    return bool((np.einsum('fvi,fi->fv', average[faces], normals) > .1).all())
+
+
+def crossing_witnesses(cloth, body):
+    """Cloth points nearest body corners and edges for intersecting triangle pairs."""
+    corners, _ = measure.tri_closest_features(
+        body.reshape(-1, 3), *[np.repeat(cloth[:, i], 3, axis=0) for i in range(3)])
+    ends = np.array([[0, 1], [1, 2], [2, 0]])
+    first = np.repeat(cloth[:, ends], 3, axis=1).reshape(-1, 2, 3)
+    second = np.tile(body[:, ends], (1, 3, 1, 1)).reshape(-1, 2, 3)
+    a, c = first[:, 0], second[:, 0]
+    u, v, w = first[:, 1] - a, second[:, 1] - c, a - c
+    uu, vv, uv, uw, vw = [np.einsum('ij,ij->i', x, y)
+                          for x, y in ((u, u), (v, v), (u, v), (u, w), (v, w))]
+    uu, vv = np.maximum(uu, 1e-30), np.maximum(vv, 1e-30)
+    den = uu * vv - uv * uv
+    s = np.divide(uv * vw - vv * uw, den, out=np.zeros_like(den), where=den > 1e-30)
+    t = (uv * s + vw) / vv
+    valid = (den > 1e-30) & (s >= 0) & (s <= 1) & (t >= 0) & (t <= 1)
+    candidates = [(s, t), (np.zeros_like(s), np.clip(vw / vv, 0, 1)),
+                  (np.ones_like(s), np.clip((uv + vw) / vv, 0, 1)),
+                  (np.clip(-uw / uu, 0, 1), np.zeros_like(t)),
+                  (np.clip((uv - uw) / uu, 0, 1), np.ones_like(t))]
+    distances = np.array([np.sum((w + x[:, None] * u - y[:, None] * v)**2, axis=1)
+                          for x, y in candidates])
+    distances[0, ~valid] = np.inf
+    weights = np.array([x for x, _ in candidates])[distances.argmin(axis=0), np.arange(len(a))]
+    return np.concatenate((corners, a + weights[:, None] * u))
 
 
 @dataclass
