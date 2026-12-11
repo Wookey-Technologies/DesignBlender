@@ -6,6 +6,60 @@ import heapq
 import numpy as np
 
 
+def _coarse(vertices, triangles):
+    points = vertices[triangles]
+    normals = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1)[:, None], 1e-30)
+    edges = np.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    _, inverse, count = np.unique(edges, axis=0, return_inverse=True, return_counts=True)
+    order = np.argsort(inverse, kind="stable")
+    start = np.r_[0, np.cumsum(count)[:-1]][count == 2]
+    a, b = order[start] // 3, order[start + 1] // 3
+    cosine = (normals[a] * normals[b]).sum(axis=1)
+    return len(cosine) > 0 and np.quantile(cosine, .1) < np.cos(np.radians(25))
+
+
+def _rounded(vertices, triangles, normals, seams):
+    """Round a private copy, keeping every free edge and marked cut exact."""
+    original, used = vertices, np.unique(triangles)
+    vertices, triangles, normals = vertices.copy(), triangles.copy(), normals.copy()
+    marked = {tuple(sorted(e)) for e in seams}
+    for _ in range(2 if len(triangles) <= 500 else 1):
+        edges, count = np.unique(np.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1),
+                                 axis=0, return_counts=True)
+        middle = {tuple(e): len(vertices) + i for i, e in enumerate(edges)}
+        fixed = {tuple(e) for e in edges[count == 1]} | (marked & set(middle))
+        locked = {a for e in fixed for a in e} | {middle[e] for e in fixed}
+        vertices = np.r_[vertices, vertices[edges].mean(axis=1)]
+        new_normals = normals[edges].sum(axis=1)
+        new_normals /= np.maximum(np.linalg.norm(new_normals, axis=1)[:, None], 1e-30)
+        normals = np.r_[normals, new_normals]
+        faces = []
+        for a, b, c in triangles:
+            ab, bc, ca = [middle[tuple(sorted(e))] for e in ((a, b), (b, c), (c, a))]
+            faces.extend(((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)))
+        triangles = np.array(faces, int)
+        marked = {tuple(sorted(e)) for a, b in marked if (a, b) in middle
+                  for e in ((a, middle[a, b]), (middle[a, b], b))}
+        edges = np.unique(np.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1), axis=0)
+        a, b = edges.T
+        degree = np.bincount(edges.ravel(), minlength=len(vertices))
+        moving = degree > 0
+        moving[list(locked)] = False
+        # The reverse pass counters the shrink of ordinary neighbor averaging.
+        for _ in range(12):
+            for amount in (.5, -.53):
+                average = np.column_stack([np.bincount(a, vertices[b, k], minlength=len(vertices))
+                                           + np.bincount(b, vertices[a, k], minlength=len(vertices)) for k in range(3)])
+                delta = average / np.maximum(degree[:, None], 1) - vertices
+                vertices[moving] += amount * delta[moving]
+    # Restore size from the real body's original samples, in its own frame.
+    a, b = original[used], vertices[used]
+    matrix = np.linalg.lstsq(b - b.mean(axis=0), a - a.mean(axis=0), rcond=None)[0]
+    scale = max(1., float(np.linalg.svd(matrix, compute_uv=False).max()))
+    return vertices, triangles, normals, marked, scale
+
+
 def _cluster(points, faces, fixed, spacing, boundary, euler):
     """Try a fast grid reduction; accept only a consistently wound manifold."""
     cells = np.floor((points - points.min(axis=0)) / spacing).astype(np.int64)

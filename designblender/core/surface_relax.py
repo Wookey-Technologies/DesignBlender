@@ -6,7 +6,7 @@ import numpy as np
 from . import flatten
 
 
-def relax(positions, charts, limit, steps=240):
+def relax(positions, charts, limit, steps=240, scale=1.):
     offsets = np.r_[0, np.cumsum([len(c.source) for c in charts])]
     n = int(offsets[-1])
     vertices = np.concatenate([positions[c.source] for c in charts])
@@ -69,7 +69,7 @@ def relax(positions, charts, limit, steps=240):
     for iteration in range(steps):
         u, singular, vh = np.linalg.svd(jacobian(uv))
         # Leave room below the requested bound for matching and curve fitting.
-        desired = (u * np.clip(singular, 1 - limit * .7, 1 + limit * .7)[:, None, :]) @ vh
+        desired = (u * np.clip(singular, (1 - limit * .7) / scale, (1 + limit * .7) / scale)[:, None, :]) @ vh
         rhs = scatter(np.einsum('tki,tji,t->tkj', gradient, desired, area))
         d = uv[ba] - uv[bb]
         length = np.linalg.norm(d, axis=1)
@@ -96,7 +96,7 @@ def relax(positions, charts, limit, steps=240):
             length = np.linalg.norm(uv[ba] - uv[bb], axis=1)
             target = (np.bincount(groups, length) / copies)[groups]
             seam_error = np.max(np.abs(length / np.maximum(target, 1e-20) - 1), initial=0)
-            error, _, flipped = flatten.distortion(vertices, triangles, uv)
+            error, _, flipped = flatten.distortion(vertices, triangles, uv * scale)
             if not flipped and error.max() < limit * .995 and seam_error < .003:
                 break
     for chart, low, high in zip(charts, offsets, offsets[1:]):
