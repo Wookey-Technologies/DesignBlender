@@ -46,6 +46,8 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
     assert 'Front and Back' in ' '.join(display.stall_text())
     assert len(display.lines)
     ui.screenshot('seam-feedback-running')
+    with ui.context():  # the running cloth may have moved since the last redraw
+        bpy.ops.wm.redraw_timer(type='DRAW_WIN', iterations=1)
     assert display._batches is not None, 'The overlay did not draw'
     space = ui.area.spaces.active
     space.shading.type, space.shading.color_type = 'SOLID', 'OBJECT'
