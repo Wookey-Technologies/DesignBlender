@@ -115,6 +115,8 @@ class _Export:
         except (PatternError, document.DocumentError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        if state.garment(context).trims:
+            self.report({"WARNING"}, "Pattern files leave out piping and binding; save the garment to keep them")
         self.report({"INFO"}, "Exported pattern")
         return {"FINISHED"}
 

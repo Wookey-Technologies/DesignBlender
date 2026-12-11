@@ -264,6 +264,8 @@ def _overlap(first, second):
 def _check_seam(garment, a, b, ignore=None):
     if not a or not b:
         raise EditError("A seam needs two sides")
+    from . import trims
+    trims.check_seam(garment, [*a, *b])
     owners = garment.edge_owners()
     spans = [*a, *b]
     for span in spans:

@@ -20,7 +20,7 @@ def panel():
 class LayerDocumentTest(unittest.TestCase):
     def test_v11_round_trip_and_old_documents_default_to_zero(self):
         g, _ = panel()
-        self.assertEqual(d.SCHEMA_VERSION, 11)
+        self.assertEqual(json.loads(d.dumps(g))['schema_version'], d.SCHEMA_VERSION)
         self.assertEqual(d.loads(d.dumps(g)), g)
         data = json.loads(d.dumps(g))
         for version in (9, 10):

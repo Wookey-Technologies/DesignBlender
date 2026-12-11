@@ -442,6 +442,12 @@ class DESIGNBLENDER_OT_create_finished_mesh(Operator):
         except (meshing.MeshError, placement.PlacementError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        from ..core import trims
+        garment = store.load(state.root(context))
+        for trim in garment.trims:
+            problem = trims.geometry_problem(garment, trim)
+            if problem:
+                self.report({'WARNING'}, f'{trim.name} was left out: {problem}')
         obj = find(state.root(context))
         share = f"; {obj['designblender_quad_share']:.0%} quads" if state.root(context).designblender_finish.topology == 'QUADS' else ""
         self.report({"INFO"}, f"Finished mesh created{share}; {opened} open seam{'s' if opened != 1 else ''} left unwelded")
