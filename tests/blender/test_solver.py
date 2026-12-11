@@ -55,8 +55,8 @@ class InputTest(unittest.TestCase):
         rest = np.array([[0, 0], [.1, 0], [0, .1]])
         triangles = np.array([[0, 1, 2]])
         data = solver.ClothInput(positions=np.column_stack((rest, np.zeros(3))), rest=rest,
-                                 triangles=triangles, metric=rest[triangles], locked=np.zeros(3, bool), seams=[],
-                                 fabrics=[new_garment("Fabric").fabrics[0]], triangle_fabric=np.array([0]))
+                                 triangles=triangles, metric=rest[triangles], locked=np.zeros(3, bool),
+                                 seams=[], fabrics=[new_garment("Fabric").fabrics[0]], triangle_fabric=np.array([0]))
         coarse = sansar_clothfit._search_radius(data)
         data.rest *= .1
         fine = sansar_clothfit._search_radius(data)
