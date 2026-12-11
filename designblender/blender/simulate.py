@@ -364,7 +364,7 @@ def register():
         get=lambda self: 100 if _runner is None else _runner.fit_target * 100,
         set=lambda self, value: _runner.set_fit(value / 100) if _runner is not None else None,
         description="100% is the pattern size. Resize gradually while simulating; "
-                    "stop shrinking at 20% cloth stretch. Frozen shapes stay fixed, "
+                    "shrinking stops where the cloth is stretched 20%. Frozen shapes stay fixed, "
                     "but their patterns resize when you stop")
     for handlers in _HANDLERS:
         handlers.append(_before_replacing_data)

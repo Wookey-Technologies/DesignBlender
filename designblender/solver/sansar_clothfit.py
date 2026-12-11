@@ -93,7 +93,12 @@ def _rest_spacing(data):
 
 
 def _search_radius(data):
-    """Keep collision queries below neighboring cloth points where possible."""
+    """How far around each point the solver looks for collisions, in meters.
+
+    Points closer than this limit each other's movement. If it reaches neighbors
+    in the same piece, the cloth crawls instead of falling, so stay below the
+    height of all but the narrowest triangles of every piece.
+    """
     low = _rest_spacing(data)
     # The cloth, the solver's clearance and the smallest useful gap to the body.
     thickness = max(data.fabrics[i].thickness for i in np.unique(data.triangle_fabric))

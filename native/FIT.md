@@ -5,11 +5,13 @@ Simulate. The runner changes it by at most ten percentage points per second of
 cloth time. It wakes settled cloth and leaves the native step alone when Fit
 has not changed.
 
-`capi.cpp` checks the largest principal triangle stretch before accepting a
-smaller rest size. It permits up to 20% stretch, excluding fully frozen
-triangles. A 10% limit refused the oversized reference skirt even after it
-settled: its local peak was 11.4%. The limit prevents further shrinking;
-sewing, hand pulls and subsequent motion can already exceed it. The existing
+`capi.cpp` checks the largest principal stretch that 98% of the cloth area
+stays below, and accepts a smaller rest size while that is at most 20%. Fully
+frozen triangles don't count. Using the most stretched triangle instead stopped
+the reference skirt, cut 30% too large, while it was still 12% larger than its
+proper size; the 98% rule brings it to 96%. It also keeps one pulled point from
+holding up the rest of the garment. The limit prevents further shrinking;
+sewing, hand pulls and later motion can already exceed it. The existing
 swept body/self contact checks still guard every movement. Particle spacing
 also cannot shrink below the fabric's collision clearance.
 
@@ -55,26 +57,20 @@ in `build/main_clothfit.py`. All generated files stay in this worktree.
 The skirt has 1,366 points, denim, a marked waist, and starts 30% too large.
 It sews for 240 steps, then requests 30% Fit gradually, for 2,400 total steps
 at 1/120 second. Penetration and crossing counts are sampled every 60 steps.
-The overall stretch peak includes the initial sewing transient. The transverse
-crossing check merges identical copies of welded seam particles first. The
-sidebar's separate triangle check can flag near contacts within its 100 nm
-tolerance: it flagged one pair with all corners strictly on one side of the
-other triangle, separated by 31 nm. There was no transverse crossing.
+Stretch is the value the limit uses; the overall peak includes the initial
+sewing. The transverse crossing check merges identical copies of welded seam
+particles first. The sidebar's separate triangle check also flags near contacts
+within its 100 nm tolerance: it flagged one pair that does not cross.
 Results, including both counts, are written to `build/fit.json`.
 
-Measured with Blender 5.3.1 on this Mac while the test suites also ran:
+Measured with Blender 5.3.1 on this Mac:
 
 | Measurement | Result |
 |---|---:|
-| Final Fit | 85.13% |
-| First stretch limit | step 415; 36.43 s wall time |
-| Complete run | 90.81 s wall; 89.42 s process CPU |
-| Maximum principal stretch during sewing | 1.55574 (55.57%) |
-| Maximum principal stretch while fitting | 1.20150 (20.15%) |
+| Final Fit | 74.1% (96% of the proper size) |
+| First stretch limit | step 548 |
+| Stretch, peak while sewing / while fitting | 27.8% / 20.3% |
 | Sampled points inside / transverse crossings | 0 / 0 |
-| Minimum body clearance / waist gap p95 | 2.50 / 4.31 mm |
-| Untouched step median, main / Fit branch | 28.60 / 28.51 ms |
+| Minimum body clearance / waist gap p95 | 2.54 / 5.11 mm |
+| Untouched step median, main / Fit branch | 32.75 / 32.77 ms |
 | Untouched positions, 600 paired steps | bitwise identical |
-
-The untouched medians differ by 0.3%, within timing noise; `dbs_step` is
-unchanged. The sidebar reported one near-contact pair as described above.

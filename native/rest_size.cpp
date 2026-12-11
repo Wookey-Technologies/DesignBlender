@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "SansarClothFit/VbdScene.h"
+#include <algorithm>
 #include <map>
 #include <numeric>
 
@@ -55,9 +56,12 @@ static std::vector<Vec3> scaledPattern(const MeshInput& source, double scale)
     return rest;
 }
 
+// The stretch that 98% of the cloth area stays below. One bad spot, at a pin or
+// the end of a seam, must not keep the rest of the garment from shrinking.
 double VbdScene::restStretch(uint32_t mesh, const std::vector<uint8_t>& locked) const
 {
-    double result = 0;
+    std::vector<std::pair<double, double>> stretches; // stretch, pattern area
+    double total = 0;
     const auto range = topology.meshes.at(mesh);
     const auto& triangles = particleMaps.at(mesh).originalTriangles;
     for (uint32_t f = range.faceBegin; f < range.faceEnd; ++f)
@@ -66,10 +70,18 @@ double VbdScene::restStretch(uint32_t mesh, const std::vector<uint8_t>& locked) 
         if (locked[original[0]] && locked[original[1]] && locked[original[2]])
             continue;
         const auto ids = topology.face(f);
-        result = std::max(result, maximumStretch(material[f],
-            {positions.get(ids[0]), positions.get(ids[1]), positions.get(ids[2])}));
+        const auto u = panelRest[f][1] - panelRest[f][0], v = panelRest[f][2] - panelRest[f][0];
+        const double area = std::abs(u.x * v.y - u.y * v.x);
+        stretches.emplace_back(maximumStretch(material[f],
+            {positions.get(ids[0]), positions.get(ids[1]), positions.get(ids[2])}), area);
+        total += area;
     }
-    return result;
+    std::sort(stretches.begin(), stretches.end());
+    double below = 0;
+    for (const auto& item : stretches)
+        if ((below += item.second) >= .98 * total)
+            return item.first;
+    return 0;
 }
 
 void VbdScene::resizeRest(uint32_t mesh, const MeshInput& source, double scale, double radius)

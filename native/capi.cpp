@@ -386,7 +386,8 @@ DBS_API int dbs_set_gravity(dbs_session* s, double gravity)
     });
 }
 
-// The runner limits the rate. This gate limits additional material stretch.
+// The runner limits the rate. This gate limits additional material stretch. The
+// radius follows the rules of _search_radius in sansar_clothfit.py and dbs_start.
 DBS_API int dbs_set_rest_scale(dbs_session* s, double scale, double spacing)
 {
     return guarded(s, [&] {
@@ -402,9 +403,9 @@ DBS_API int dbs_set_rest_scale(dbs_session* s, double scale, double spacing)
         scale = std::max(scale, std::min(s->restScale, smallest / (.8 * spacing)));
         if (scale == s->restScale)
             return;
-        double radius = std::max(std::min(.6 * spacing * scale, .012), smallest);
+        double radius = std::max(.6 * spacing * scale, smallest);
         if (!s->holds.bands.empty())
-            radius = std::max(smallest, std::min(radius, .006));
+            radius = std::max(smallest, .5 * radius);
         const double skin = s->scene.topology.meshes[s->clothMesh].bodySkinOffset;
         s->scene.resizeRest(s->clothMesh, s->cloth, scale, radius);
         for (size_t b = 0; b < s->holds.bands.size(); ++b)

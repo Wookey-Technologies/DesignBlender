@@ -113,7 +113,7 @@ class RestSizeTest(unittest.TestCase):
         editing.scale_garment(g, 1.5)
         mesh = meshing.build(g, cdt)
         fresh, _ = solver.cloth_input(g, mesh, positions)
-        radius = min(.006, _search_radius(fresh))
+        radius = .5 * _search_radius(fresh)
         thickness = g.fabrics[0].thickness
         skin = min(.0025, .55 * radius, radius - thickness - .000501)
         expected = 1.5 + skin + thickness / 2 + .0005
@@ -178,6 +178,21 @@ class RestSizeTest(unittest.TestCase):
             self.assertAlmostEqual(live.stretch(), 1.20, places=10)
             np.testing.assert_array_equal(live.positions(), before)
             self.assertGreater(live.set_rest_scale(1.2), allowed)
+        finally:
+            live.close()
+
+    def test_one_stretched_spot_does_not_keep_the_garment_from_shrinking(self):
+        g = document.new_garment('Pulled at one point')
+        g.particle_distance = .01
+        add_rectangle(g, 'Panel', .2, .2)
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack([mesh.rest, np.ones(len(mesh.rest))])
+        corner = np.argmax(mesh.rest.sum(1))
+        positions[corner, :2] += .007
+        data, _ = solver.cloth_input(g, mesh, positions)
+        live = solver.backend().start(data, gravity=0)
+        try:
+            self.assertAlmostEqual(live.set_rest_scale(.9), .9)
         finally:
             live.close()
 
