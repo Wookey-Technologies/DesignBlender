@@ -47,9 +47,18 @@ def _unicode(text):
     return raw.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def dumps(garment, piece_ids=None):
+def dumps(garment, piece_ids=None, *, all_sizes=False, _size_names=None):
     """Return an R12 drawing with one block and insert per whole piece."""
+    if all_sizes:
+        from . import pattern_sizes
+        return pattern_sizes.dxf(garment, piece_ids, dumps)
     pieces = chosen(garment, piece_ids)
+    size_names = _size_names or {}
+    layers = {}
+    for name in size_names.values():
+        if name not in layers:
+            safe = ''.join(c if c.isascii() and (c.isalnum() or c in ' _-.') else '_' for c in name)
+            layers[name] = f'SIZE_{len(layers) + 1}_{safe}'[:31]
     out = []
     def put(*pairs):
         for code, value in pairs:
@@ -72,8 +81,8 @@ def dumps(garment, piece_ids=None):
     put((0, "SECTION"), (2, "HEADER"), (9, "$ACADVER"), (1, "AC1009"), (0, "ENDSEC"))
     put((0, "SECTION"), (2, "TABLES"), (0, "TABLE"), (2, "LTYPE"), (70, 1),
         (0, "LTYPE"), (2, "CONTINUOUS"), (70, 0), (3, "Solid line"), (72, 65), (73, 0), (40, 0), (0, "ENDTAB"))
-    put((0, "TABLE"), (2, "LAYER"), (70, len(_LAYERS) + 1))
-    for layer in ("0", *_LAYERS):
+    put((0, "TABLE"), (2, "LAYER"), (70, len(_LAYERS) + 1 + len(layers)))
+    for layer in ("0", *_LAYERS, *layers.values()):
         put((0, "LAYER"), (2, layer), (70, 0), (62, 7), (6, "CONTINUOUS"))
     put((0, "ENDTAB"), (0, "ENDSEC"), (0, "SECTION"), (2, "BLOCKS"))
     for index, p in enumerate(pieces):
@@ -124,13 +133,14 @@ def dumps(garment, piece_ids=None):
         center = (low + high) / 2 * 1000
         v = np.array([-math.sin(p.grain), math.cos(p.grain)]) * np.min(high - low) * 300
         line(GRAIN, center - v, center + v)
-        for i, text in enumerate((f"Piece Name: {_ascii(p.name)}", "Quantity: 1", "Units: METRIC")):
+        for i, text in enumerate((f"Piece Name: {_ascii(p.name)}", "Quantity: 1", "Units: METRIC",
+                                  f'Size: {_ascii(size_names.get(p.id, garment.current_size))}')):
             point("TEXT", ANNOTATION, center + [0, -6 * i])
             put((40, 4), (1, text))
         put((0, "ENDBLK"), (8, 0))
     put((0, "ENDSEC"), (0, "SECTION"), (2, "ENTITIES"))
     for index, p in enumerate(pieces):
-        point("INSERT", "0", np.array(p.layout.position) * 1000)
+        point("INSERT", layers[size_names[p.id]] if p.id in size_names else "0", np.array(p.layout.position) * 1000)
         put((2, f"PATTERN_{index + 1}"), (41, 1), (42, 1), (43, 1), (50, math.degrees(p.layout.rotation)))
     put((0, "ENDSEC"), (0, "EOF"))
     return "\n".join(out) + "\n"
@@ -751,6 +761,10 @@ def _loads(text, unit=.001):
 
 def loads(text, unit=.001):
     """Return validated pieces and a report from DXF text."""
+    from . import pattern_sizes
+    restored = pattern_sizes.read_dxf(text)
+    if restored is not None:
+        return restored
     try:
         return _loads(text, unit)
     except PatternError:

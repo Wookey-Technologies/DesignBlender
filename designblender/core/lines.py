@@ -440,3 +440,8 @@ def delete_notches(garment, ids):
     for pair in garment.pairs:
         if pair.shape:
             editing._forget_missing_matches(garment, pair)
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_line', 'add_curved_line', 'add_rectangle', 'add_ellipse',
+                               'set_hole', 'set_fold', 'line_to_piece', 'add_notch', 'move_notch', 'delete_notches'))

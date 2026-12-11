@@ -377,3 +377,7 @@ def pick(garment, pointer, reach):
         if distance[index] <= reach and (best is None or distance[index] < best[0]):
             best = distance[index], Hit('stitch', str(data.ids[index]), piece.id, tuple(pointer))
     return best[1] if best else None
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_stitch', 'set_stitch', 'delete_stitches'))

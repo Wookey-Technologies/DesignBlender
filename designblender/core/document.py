@@ -13,8 +13,8 @@ Conventions
   (mirrored pieces wind opposite ways); never infer the front from it.
 - Derived data (sampled curves, meshes, simulated shapes) is never stored here.
 
-`validate` checks structure only. Geometric problems, such as an outline that
-crosses itself, are reported by the code that needs the geometry.
+`validate` checks structure and every stored size. For a single drawn pattern,
+geometric problems are reported by the code that needs the geometry.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -377,6 +377,23 @@ class Fabric:
 
 
 @dataclass
+class SizeGeometry:
+    """Geometry in the base frame. IDs are shared by all sizes."""
+
+    points: dict[str, Vec2] = field(default_factory=dict)
+    handles: dict[str, tuple[Vec2, Vec2]] = field(default_factory=dict)
+    positions: dict[str, Vec2] = field(default_factory=dict)
+    notches: dict[str, float] = field(default_factory=dict)
+    spans: dict[str, list[Span]] = field(default_factory=dict)
+
+
+@dataclass
+class Size:
+    name: str = "Base"
+    changes: SizeGeometry = field(default_factory=SizeGeometry)
+
+
+@dataclass
 class Garment:
     name: str
     default_fabric: str
@@ -391,6 +408,10 @@ class Garment:
     stitches: list[Stitch] = field(default_factory=list)
     elastics: list[Elastic] = field(default_factory=list)
     trims: list[Trim] = field(default_factory=list)
+    sizes: list[Size] = field(default_factory=lambda: [Size()])
+    base_size: str = "Base"
+    current_size: str = "Base"
+    size_base: Optional[SizeGeometry] = None
 
     def new_id(self, kind: str) -> str:
         """Return an unused ID such as "edge-12"."""
@@ -679,6 +700,12 @@ def validate(garment: Garment) -> None:
             if pieces[pair.a].symmetry is not None or pieces[pair.b].symmetry is not None:
                 say(f"{pair.id} shape-linked pieces must have symmetry None")
 
+    if not problems:
+        from . import sizes
+        try:
+            sizes.validate(garment)
+        except DocumentError as error:
+            problems.extend(error.problems)
     if problems:
         raise DocumentError(problems)
 
@@ -959,6 +986,9 @@ def loads(text: str) -> Garment:
                 piece.setdefault('pressure', 0.0)
     if version < 12 and isinstance(data.get('garment'), dict):
         data['garment'].setdefault('trims', [])
+    if version < 13 and isinstance(data.get('garment'), dict):
+        data['garment'].update(sizes=[asdict(Size())], base_size="Base",
+                               current_size="Base", size_base=None)
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment

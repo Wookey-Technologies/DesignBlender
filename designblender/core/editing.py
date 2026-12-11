@@ -928,3 +928,11 @@ def delete_line(garment, line_id):
         symmetry.rematch(piece, garment)
     if link:
         _forget_missing_matches(garment, link[0])
+
+
+# Public edits are the transaction boundaries for named sizes.
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(),
+    geometry=('scale_pieces', 'transform_points', 'set_point_position', 'set_edge_length', 'set_handles', 'bend_edge'),
+    shared=('add_polygon', 'add_rectangle', 'add_ellipse', 'delete_pieces', 'duplicate_pieces',
+            'scale_garment', 'set_curved', 'split_edge', 'delete_point', 'delete_line'))
