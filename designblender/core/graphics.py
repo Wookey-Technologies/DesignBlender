@@ -171,9 +171,13 @@ def split(garment, source, target):
     """Keep the complete image on each cut half that overlaps it."""
     originals = source.graphics
     target.graphics = []
+    source.graphics = []
     for graphic in originals:
+        retained = overlaps(source, graphic)
+        if retained:
+            source.graphics.append(graphic)
         if overlaps(target, graphic):
-            other = copy.deepcopy(graphic)
-            other.id = garment.new_id("graphic")
+            other = copy.deepcopy(graphic) if retained else graphic
+            if retained:
+                other.id = garment.new_id("graphic")
             target.graphics.append(other)
-    source.graphics = [g for g in originals if overlaps(source, g)]

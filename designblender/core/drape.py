@@ -131,3 +131,51 @@ def _continue(rest, positions, points):
         step = chunk - rest[closest]
         result[start:start + 512] = positions[closest] + np.einsum("ni,nij->nj", step, linear)
     return result
+
+
+def join(shape, moves):
+    """Combine old cloth meshes in the kept frames, welding matching seam vertices.
+
+    Only seam vertices move in 3D, to the midpoint of the two old layers.
+    Pattern coordinates on the moving piece undergo the join's rigid move.
+    Returns the shape and whether every joined edge was welded. An edge is left
+    open when its vertices do not pair up, as after a pattern edit, or when
+    only one of the pieces has cloth; the shape is then only good for transfer.
+    """
+    from . import curves
+    rest, positions = shape.rest.copy(), shape.positions.copy()
+    names = [shape.pieces[int(i)] for i in shape.vertex_piece]
+    redirect = np.arange(len(rest))
+
+    def boundary(piece, path):
+        sizes = np.array([curves.length(c) for c in path])
+        stops = np.r_[0, np.cumsum(sizes)]
+        left, found = np.array([name == piece for name in names]), []
+        for i, curve in enumerate(path):
+            near = left & ((rest >= curve.min(axis=0) - 2e-7) & (rest <= curve.max(axis=0) + 2e-7)).all(axis=1)
+            for index in np.flatnonzero(near):
+                t, _, distance = curves.nearest(curve, rest[index])
+                if distance <= 2e-7:
+                    found.append(((stops[i] + float(curves.t_to_fraction(curve, t)) * sizes[i]) / stops[-1], index))
+                    left[index] = False
+        return sorted(found)
+
+    welded = True
+    for kept, removed, rotation, offset, path_a, path_b in moves:
+        if kept not in names and removed not in names:
+            continue
+        a, b = boundary(kept, path_a), boundary(removed, path_b)
+        if len(a) != len(b) or len(a) < 2 or any(abs(x[0] - y[0]) > 1e-5 for x, y in zip(a, b)):
+            welded, a, b = False, [], []
+        moving = np.array([name == removed for name in names])
+        rest[moving] = rest[moving] @ rotation.T + offset
+        for (_, i), (_, j) in zip(a, b):
+            redirect[j] = i
+            positions[i] = (positions[i] + positions[j]) / 2
+        names = [kept if name == removed else name for name in names]
+    active = redirect == np.arange(len(rest))
+    mapping = np.cumsum(active) - 1
+    triangles = mapping[redirect[shape.triangles]]
+    pieces = list(dict.fromkeys(names))
+    return Shape(pieces, np.array([pieces.index(name) for name, keep in zip(names, active) if keep]),
+                 rest[active], triangles, positions[active]), welded
