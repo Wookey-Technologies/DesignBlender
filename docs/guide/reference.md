@@ -47,6 +47,28 @@ Smaller **Particle Distance (mm)** adds more cloth points. It captures smaller
 curves and folds but takes longer to simulate. The piece can override the
 garment's spacing in **Piece**. The arrow beside it is **Use Garment Default**.
 
+## Select on Cloth
+
+Choose **Select on Cloth** in the 3D toolbar, or in **N > Selection**. Hovering
+highlights the piece, edge, internal line or seam a click will select. This is
+the same selection as the Pattern Editor's, in both directions. Placed pieces
+work before their first drape, and recorded frames can be selected too.
+
+**Shift-click** adds or removes an item. Where sewing covers an edge, a normal
+click takes the seam first. Hold **Ctrl** to preview the next item underneath;
+keep Ctrl-clicking in the same place to cycle through the edges, piece, pocket,
+other garments and far side. The label names the next choice. A normal click
+returns to the visible surface. Clicking another garment makes it the garment
+being edited. The **Selection** sidebar offers the same fabric, layer, sewing,
+elastic and finishing controls as the Pattern Editor for the chosen items.
+
+Select pieces and press **H** to hide them or **Shift H** to isolate them in
+their garment. **Alt H**, or **Show All** in the Selection sidebar, restores
+every garment's pieces. An amber label lists hidden pieces even with overlays
+off. Hiding only affects the working view: all pieces still simulate,
+finish and export. Hidden choices survive undo, a new drape and saving the
+Blender file. The finished mesh always shows every piece.
+
 ## Pattern from a surface
 
 Select mesh faces in **Edit Mode**, then click **3D View > N > DesignBlender >

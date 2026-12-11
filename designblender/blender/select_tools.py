@@ -43,6 +43,9 @@ def describe(garment, item):
         if seam.id == item:
             names = list(dict.fromkeys(owners[s.edge][0].name for s in seam.a + seam.b))
             return "Seam of " + names[0] if len(names) == 1 else "Seam: " + " and ".join(names)
+    for detail in garment.stitches + garment.trims + garment.attachments:
+        if detail.id == item:
+            return getattr(detail, "name", "Held band")
     return ""
 
 

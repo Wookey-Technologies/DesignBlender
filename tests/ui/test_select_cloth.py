@@ -2,13 +2,15 @@
 """Clicking pieces, edges, lines and seams on the 3D garment."""
 import bpy
 import numpy as np
+import time
+from unittest import mock
 from mathutils import Matrix, Vector
 
 from designblender.blender import (
-    animation_cache, cloth_view, finished_mesh, hidden_pieces, pattern_editor, select_tools, shape_object, simulate, state, store,
+    animation_cache, cloth_view, finished_mesh, hidden_pieces, pattern_editor, select_tools, shape_object, simulate, state, store, surface_parts,
 )
 from designblender.blender.delaunay import cdt
-from designblender.core import meshing
+from designblender.core import document, editing, lines, meshing, sizes
 from designblender.core.document import Span
 from pockets import coupon
 from samples import two_panels
@@ -334,11 +336,70 @@ def test_select_cloth_panels_work_from_the_3d_view(ui):
     assert state.selection == {edge}
     with ui.context():
         settings.elastic = True
+    ui.screenshot("select_panels_edge")
+    with ui.context():
         assert bpy.ops.designblender.add_trim(kind="binding") == {"FINISHED"}
     assert [s.edge for s in ui.garment().elastics[0].spans] == [edge]
     assert len(ui.garment().trims) == 1
-    ui.screenshot("select_panels_edge")
+    assert select_tools.describe(ui.garment(), next(iter(state.selection)))
     yield
     yield from click(ui, (-.25, .1, 0))
     assert state.selection == {g.pieces[0].id}
     space.show_region_ui = False
+
+
+def test_select_cloth_placed_sizes_internal_line_and_escape(ui):
+    g = document.new_garment("Placed in three sizes")
+    p = editing.add_rectangle(g, "Panel", (-.2, -.3), (.2, .3))
+    line = lines.add_line(g, p.id, [(-.1, 0), (.1, 0)])
+    p.placement = document.Placement(location=(0, 0, 1))
+    sizes.from_percent(g, {"Small": 90, "Large": 110})
+    for obj in bpy.context.scene.objects:
+        obj.hide_set(True)
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    for name in ("Base", "Small", "Large"):
+        sizes.switch(g, name)
+        store.save(root, g)
+        shape_object.sync(root, g)
+        view(ui, (0, 0, 1), 1.2)
+        yield from ready(ui)
+        yield from click(ui, (0, 0, 1))
+        assert state.selection == {line}, name
+        saved = root[store.PROPERTY]
+        yield from ui.key("ESC")
+        assert root[store.PROPERTY] == saved and state.selection == {line}
+        yield from click(ui, (0, .15, 1))
+        assert state.selection == {p.id}, name
+    ui.screenshot("select_placed_large")
+
+
+def test_select_cloth_dense_hover_reuses_lookups(ui):
+    g = two_panels()
+    g.particle_distance = .007
+    g, mesh, positions = panels(g)
+    assert len(mesh.triangles) >= 20000
+    positions[:, 2] = .025 * np.sin(positions[:, 0] * 20) * np.cos(positions[:, 1] * 15)
+    root = show(g, mesh, positions)
+    view(ui)
+    yield from ready(ui)
+    with ui.context():
+        context = bpy.context
+        region, view3d = context.region, context.region_data
+        from bpy_extras.view3d_utils import location_3d_to_region_2d
+        points = [location_3d_to_region_2d(region, view3d, Vector(p)) for p in
+                  [(-.25, 0, 0), (0, 0, 0), (-.25, -.3, 0), (.25, .1, 0)]]
+        cloth_view.pick(context, region, view3d, region.x + points[0].x, region.y + points[0].y)
+        shown = cloth_view.view(context, root)
+        version, plan = shown.version, shown.lines
+        seconds = []
+        with mock.patch.object(surface_parts, "_surface", side_effect=AssertionError("hover rebuilt the surface")):
+            for i in range(80):
+                point = points[i % len(points)]
+                began = time.perf_counter()
+                assert cloth_view.pick(context, region, view3d, region.x + point.x, region.y + point.y)
+                seconds.append(time.perf_counter() - began)
+        assert shown.version == version and shown.lines is plan
+        median, p95 = np.percentile(seconds, [50, 95]) * 1000
+        print(f"Cloth hover: {len(mesh.triangles)} triangles, median {median:.2f} ms, p95 {p95:.2f} ms")
+        assert median < 20, f"hover took {median:.2f} ms"
