@@ -385,11 +385,12 @@ class DESIGNBLENDER_OT_fit_map_pointer(Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        # The last event isn't ours either: it may be a click or Ctrl Z.
         if _pointer is not self:
-            return {'FINISHED'}
+            return {'FINISHED', 'PASS_THROUGH'}
         if _display is None or context.scene.designblender_fit_map.mode == 'OFF':
             self.cancel(context)
-            return {'FINISHED'}
+            return {'FINISHED', 'PASS_THROUGH'}
         if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
             self.mouse = event.mouse_x, event.mouse_y
             state.redraw(context)

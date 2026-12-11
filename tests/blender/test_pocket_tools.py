@@ -10,10 +10,10 @@ from mathutils import Matrix
 import designblender
 from designblender import solver
 from designblender.blender import (
-    button_mesh, drape_run, finish_armature, finished_mesh, shape_object, shape_tools, state, stitch_mesh, store, surface_parts,
+    button_mesh, drape_run, finish_armature, finished_mesh, seam_view, shape_object, shape_tools, state, stitch_mesh, store, surface_parts,
 )
 from designblender.blender.delaunay import cdt
-from designblender.core import buttons, checks, document as d, editing, lines, meshing, sewing, stitches
+from designblender.core import buttons, checks, document as d, editing, lines, meshing, sewing, stitches, surface_seams
 from designblender.solver import outfit as cloth_scene
 from pockets import coupon
 from samples import add_rectangle
@@ -24,6 +24,41 @@ class PocketToolsTest(unittest.TestCase):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()
         self.addCleanup(designblender.unregister)
+
+    def test_pocket_checks_and_feedback_count_sideways_slip_like_the_solver(self):
+        for side in (1, -1):
+            with self.subTest(side=side):
+                g, mesh, positions = coupon(side=side, frozen=True)
+                own = mesh.vertex_piece == 1
+                positions[own, 0] += .00204
+                positions[own, 2] = 1 + side*.0005
+                root = store.create(bpy.context, g)
+                bpy.context.scene.designblender.garment = root
+                obj = shape_object.show(root, mesh, positions)
+                data, _ = solver.cloth_input(g, mesh, positions)
+                sim = solver.backend().start(data, gravity=0)
+                try:
+                    self.assertFalse(sim.sewn())
+                finally:
+                    sim.close()
+                finding = next(f for f in checks.run_all(g, mesh, positions) if f.kind == 'open_seam')
+                self.assertEqual(finding.count, 3)
+                self.assertAlmostEqual(finding.detail['max_gap'], np.hypot(.00204, mesh.chains[0].gap-.0005))
+                display = seam_view.Display(root, obj, g, mesh, positions)
+                self.assertEqual(display.gaps.open.sum(), 3)
+                self.assertGreater(len(display.lines), 0)
+                positions[own, 0] -= .00204
+                positions[own, 2] = 1 + side*mesh.chains[0].gap
+                display.update(obj, positions, 1, 0, False)
+                self.assertFalse(display.gaps.open.any())
+                finding = next(f for f in checks.run_all(g, mesh, positions) if f.kind == 'open_seam')
+                self.assertEqual(finding.count, 0)
+                data, _ = solver.cloth_input(g, mesh, positions)
+                sim = solver.backend().start(data, gravity=0)
+                try:
+                    self.assertTrue(sim.sewn())
+                finally:
+                    sim.close()
 
     def test_place_unplaced_pocket_on_existing_shape_with_transformed_root(self):
         g, mesh, positions = coupon()
@@ -42,6 +77,29 @@ class PocketToolsTest(unittest.TestCase):
         self.assertEqual(checks.check_open_seams(positions, mesh.chains).count, 0,
                          (saved.pieces[1].placement, [np.linalg.norm(positions[c.a]-positions[c.b], axis=1).tolist() for c in mesh.chains]))
         self.assertEqual(checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count, 0)
+
+    def test_scaled_garment_keeps_physical_sewing_gap(self):
+        for scale in ((3, 3, 3), (2, .7, 3)):
+            with self.subTest(scale=scale):
+                g, _, _ = coupon()
+                g.pieces[0].placement = d.Placement(location=(0, 0, 1), rotation=(float(np.cos(.2)), float(np.sin(.2)), 0, 0))
+                g.pieces[1].placement = None
+                root = store.create(bpy.context, g)
+                bpy.context.scene.designblender.garment = root
+                root.matrix_world = Matrix.Translation((.3, .4, .2)) @ Matrix.Rotation(.3, 4, 'Z')
+                root.scale = scale
+                bpy.context.view_layer.update()
+                state.selection.clear()
+                state.selection.add(g.pieces[1].id)
+                self.assertEqual(bpy.ops.designblender.place_on_sewn_lines(), {'FINISHED'})
+                mesh, positions, missing = shape_object.starting_shape(root, store.load(root))
+                self.assertFalse(missing)
+                for chain in mesh.chains:
+                    np.testing.assert_allclose(np.linalg.norm(positions[chain.a]-positions[chain.b], axis=1),
+                                               chain.gap, atol=1e-6)
+                for chain, attached, base, normal in surface_seams.supports(store.load(root), mesh, positions, mesh.chains):
+                    np.testing.assert_allclose(positions[attached]-positions[base], normal*chain.gap, atol=1e-6)
+                self.assertEqual(checks.check_open_seams(positions, mesh.chains).count, 0)
 
     def test_place_an_inside_lining_on_its_coat(self):
         g, mesh, positions = coupon('lining')

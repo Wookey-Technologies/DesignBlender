@@ -16,6 +16,58 @@ def chain(sid, a, b, fractions=None):
 
 
 class SeamGapsTest(unittest.TestCase):
+    def test_empty_surface_runs_have_no_seams_or_gaps(self):
+        c = chain('empty', [], [])
+        c.gap = .0021
+        measure = SeamGaps([c], [[0, 1, 2]])
+        self.assertEqual(measure.seams, [])
+        self.assertEqual(measure.measure(np.zeros((3, 3))).widest, 0)
+
+    def test_surface_gaps_follow_both_supporting_faces_and_count_sideways_slip(self):
+        c = chain('pocket', [0, 1], [2, 3])
+        c.gap = .0021
+        triangles = np.array([[2, 3, 4], [3, 2, 5]])
+        for side in (1, -1):
+            with self.subTest(side=side):
+                positions = np.array([[0., 0, 0], [1, 0, 0], [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 1]])
+                normal = np.array([0, np.sin(np.pi/8), np.cos(np.pi/8)])
+                positions[:2] = positions[2:4] + side*c.gap*normal
+                measure = SeamGaps([c], triangles)
+                self.assertFalse(measure.measure(positions).open.any())
+                # A changed fold and rotation use the current supporting surface.
+                positions[5, 2] = 0
+                positions[:2] = positions[2:4] + (0, 0, side*c.gap)
+                rotation = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]])
+                positions = positions @ rotation.T
+                self.assertFalse(measure.measure(positions).open.any())
+                positions[:2] = positions[2:4] + np.array([.00204, 0, side*.0005]) @ rotation.T
+                gaps = measure.measure(positions)
+                self.assertTrue(gaps.open.all())
+                self.assertAlmostEqual(gaps.widest, np.hypot(.00204, .0016))
+
+    def test_two_internal_lines_use_the_lower_layer_as_the_support(self):
+        c = chain('lining', [0, 1], [4, 5])
+        c.gap = .0021
+        positions = np.array([[0., 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0],
+                              [0, 0, c.gap], [1, 0, c.gap], [0, 1, .5], [0, -1, -.5]])
+        triangles = np.array([[0, 1, 2], [1, 0, 3], [4, 5, 6], [5, 4, 7]])
+        layers = np.array([0]*4+[1]*4)
+        measure = SeamGaps([c], triangles, layers)
+        self.assertFalse(measure.measure(positions).open.any())
+        positions[4:6, 2] *= -1
+        self.assertTrue(measure.measure(positions).open.all(), 'The lining must stay on its chosen side')
+
+    def test_surface_join_leaves_a_corner_held_by_ordinary_sewing_closed(self):
+        for welded in (False, True):
+            with self.subTest(welded=welded):
+                c = chain('pocket', [2 if welded else 0, 1], [2, 3])
+                c.gap = .0021
+                positions = np.array([[0., 0, 0], [1, 0, c.gap], [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]])
+                triangles = np.array([[2, 3, 4], [3, 2, 5]])
+                runs = [c] if welded else [chain('corner', [0], [2]), c]
+                measure = SeamGaps(runs, triangles)
+                self.assertFalse(measure.measure(positions).open.any())
+
     def test_two_pockets_do_not_become_a_shared_line_through_the_support(self):
         a, b = chain('outside', [0, 1], [2, 3]), chain('inside', [4, 5], [2, 3])
         a.gap = b.gap = .0065

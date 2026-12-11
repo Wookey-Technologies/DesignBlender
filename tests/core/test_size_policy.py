@@ -16,6 +16,7 @@ _READERS = {
     'buttons': 'on_cloth items anchors find image_ids fastened_pairs pick material_keys material_items hardware',
     'checks': 'check_seam_lengths run_all',
     'document': 'piece_edges validate piece_treatment_problems dumps',
+    'draft_edits': 'largest_radius extension trimming flip_plan',
     'editing': 'edge_curve to_table to_local linked_partner copy_pieces check_edges',
     'elastic': 'related_edges drawing',
     'fabric_layout': 'layout_garment',
@@ -28,6 +29,7 @@ _READERS = {
     'hardware': 'find problems is_image frames',
     'lines': 'check_line check_curved_line',
     'meshing': 'build',
+    'mirror_sewing': 'image side_image with_images mirrors_itself',
     'mirroring': 'find_pair',
     'pattern_dxf': 'dumps',
     'pattern_files': 'chosen',
@@ -44,6 +46,7 @@ _READERS = {
     'stitches': 'find segments pick',
     'surface_mesh': 'coarsen',
     'surface_pattern': 'build',
+    'body_lines': 'add_point remove_point clean',
     'surface_seams': 'supports separate placements',
     'symmetry': 'require_asymmetric image_fraction snap_axis',
     'tacks': 'point_problems link_problems find ends',
@@ -64,6 +67,7 @@ _HELPERS = {
     'symmetry': 'rematch exact',
 }
 _SETTINGS = {
+    'draft_edits': 'align_pieces distribute_pieces',
     'editing': 'move_pieces rotate_pieces',
     'fabrics': 'add_fabric duplicate_fabric apply_preset delete_fabric set_default_fabric set_fabric set_garment_particle_distance set_piece',
     'graphics': 'reorder_graphic',
@@ -81,6 +85,11 @@ EXEMPT.update((f'sizes.{name}', 'Size manager: explicitly records and validates 
               'switch add rename reorder set_base remove validate set_changes copy_changes from_percent change_length even_seam merge'.split())
 
 
+EXEMPT['body_seams.synchronize'] = 'Changes an independent surface pattern before any garment is written.'
+
+EXEMPT.update((f'mirror_sewing.{name}', 'Decides in the shown size what the image is, then calls shared edits.') for name in
+              'sew slide align_zippers add_stitch set_stitch add_attachment mirror_copy'.split())
+EXEMPT['draft_edits.extend_line'] = 'Checks that every size meets the same edge, then makes one shared edit.'
 EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to colorways.merge and sizes.merge.'
 EXEMPT.update((f'colorways.{name}', 'Look-only edit: never writes geometry or size records.') for name in
               'sync switch add duplicate rename reorder remove use_fabric_in_all validate copy_looks'.split())

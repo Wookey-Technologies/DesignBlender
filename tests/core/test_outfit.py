@@ -45,6 +45,16 @@ class OutfitInputTest(unittest.TestCase):
         self.assertEqual(len(still.tacks), 2)
         np.testing.assert_array_equal(a.tacks[0].a.vertices, np.arange(3))
 
+    def test_unused_fabrics_do_not_change_the_outfit_thickness_check(self):
+        a, b = cloth(), cloth()
+        a.surface_names = ['Pocket']
+        b.fabrics.append(Fabric('unused', 'Unused heavy wool', thickness=.005))
+        data, _ = outfit.combine([('Shirt', a, False), ('Coat', b, True)])
+        self.assertEqual(data.surface_names, ['Shirt: Pocket'])
+        b.triangle_fabric[:] = 1
+        with self.assertRaisesRegex(solver.SolverError, 'Shirt: Pocket.*within 1 mm'):
+            outfit.combine([('Shirt', a, False), ('Coat', b, True)])
+
     def test_single_garment_has_the_same_input_and_arrays(self):
         source = cloth()
         combined, regions = outfit.combine([('Shirt', source, False)])

@@ -6,7 +6,7 @@ from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
 from ..core import editing, meshing, mirroring, placement, symmetry
-from . import fabric_panels, pattern_editor, placement_tools, shape_object, state
+from . import fabric_panels, mirror_sewing, pattern_editor, placement_tools, shape_object, state
 from .edit_tools import Command
 
 
@@ -111,7 +111,7 @@ class DESIGNBLENDER_OT_mirror_copy(Command, Operator):
         pieces = _selected(garment)
         if not pieces:
             raise editing.EditError("Select pieces to mirror")
-        copies = mirroring.mirror_copy(garment, [p.id for p in pieces])
+        copies, self._messages = mirror_sewing.mirror_copy(garment, [p.id for p in pieces])
         for piece in pieces:
             _mirror_placement(garment, piece)
         _sync(garment)
@@ -122,6 +122,8 @@ class DESIGNBLENDER_OT_mirror_copy(Command, Operator):
         if result == {"FINISHED"}:
             state.selection.clear()
             state.selection.update(self._created)
+            if self._messages:
+                self.report({"INFO"}, "; ".join(self._messages))
             state.redraw(context)
         return result
 

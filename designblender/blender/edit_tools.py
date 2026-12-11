@@ -10,7 +10,7 @@ from bpy.types import Operator, WorkSpaceTool
 
 from ..core import attachments, buttons, curves, drafting, editing, graphics, lines, picking, sewing, sizes, stitches, trims
 from ..core.document import piece_edges
-from . import pattern_editor, state, store
+from . import mirror_sewing, pattern_editor, state, store
 from .pattern_tool import PatternTool
 
 _GUIDE = (1.0, 0.7, 0.3, 0.7)
@@ -619,11 +619,12 @@ class DESIGNBLENDER_OT_delete(Command, Operator):
         artwork = [g.id for p in garment.pieces for g in p.graphics if g.id in state.selection]
         for graphic_id in artwork:
             graphics.delete_graphic(garment, graphic_id)
-        seams = {s.id for s in garment.seams} & state.selection
+        mirrored = set(mirror_sewing.images(garment, state.selection))
+        seams = {s.id for s in garment.seams} & mirrored
         sewing.delete_seams(garment, seams)
-        held = {a.id for a in garment.attachments} & state.selection
+        held = {a.id for a in garment.attachments} & mirrored
         attachments.delete_attachments(garment, held)
-        thread = {s.id for s in garment.stitches} & state.selection
+        thread = {s.id for s in garment.stitches} & mirrored
         stitches.delete_stitches(garment, thread)
         trim = {s.id for s in garment.trims} & state.selection
         trims.delete_trims(garment, trim)
