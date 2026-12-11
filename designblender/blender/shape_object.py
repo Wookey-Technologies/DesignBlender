@@ -88,6 +88,9 @@ def apply_size(root):
     obj = find(root)
     if obj is not None:
         check_transform(obj)
+    if factor == 1:
+        return
+    if obj is not None:
         old_mesh = meshing.build(garment, cdt, piece_ids(root))
     editing.scale_garment(garment, factor)
     if obj is not None:
@@ -133,6 +136,13 @@ def topology_stamp(mesh):
                          (mesh.triangles, np.int32)):
         digest.update(array.astype(dtype).tobytes())
     return digest.hexdigest()
+
+
+def remember_size(obj, mesh):
+    """Keep the fitted pattern coordinates without rewriting the drape."""
+    obj.data.attributes[_REST].data.foreach_set("vector", mesh.rest.ravel().astype(np.float32))
+    obj.data[_TOPOLOGY] = topology_stamp(mesh)
+    obj.data.update()
 
 
 def find(root):

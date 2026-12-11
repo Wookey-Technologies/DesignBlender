@@ -212,7 +212,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
         raise ExportError("This garment has no 3D shape yet. Simulate the garment first before exporting.")
 
     context.view_layer.update()
-    matrix = shape_obj.matrix_world
+    matrix = shape_object.world_matrix(shape_obj)
     if not all(math.isfinite(v) for row in matrix for v in row):
         raise ExportError("The garment's 3D object has an invalid transform.")
     det = matrix.to_3x3().determinant()

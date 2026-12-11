@@ -33,7 +33,9 @@ struct dbs_session
     uint32_t clothMesh = cf::invalidId;
     std::vector<uint32_t> held; // cloth vertices, not solver particles
     DesignBlender::BodyHolds holds;
+    std::vector<std::vector<double>> holdStiffness;
     double motion = 0;
+    double restScale = 1;
     bool started = false;
 };
 
@@ -125,7 +127,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 8; }
+DBS_API uint32_t dbs_version() { return 9; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -295,6 +297,7 @@ DBS_API int dbs_add_hold(dbs_session* s, const uint32_t* vertices, const double*
         }
         band.targets.resize(count);
         band.anchored.resize(count, 0);
+        s->holdStiffness.push_back(band.stiffness);
         s->holds.bands.push_back(std::move(band));
     });
 }
@@ -381,6 +384,46 @@ DBS_API int dbs_set_gravity(dbs_session* s, double gravity)
         s->scene.gravity = gravity;
         s->scene.resetDynamicWarmStart();
     });
+}
+
+// The runner limits the rate. This gate limits additional material stretch. The
+// radius follows the rules of _search_radius in sansar_clothfit.py and dbs_start.
+DBS_API int dbs_set_rest_scale(dbs_session* s, double scale, double spacing)
+{
+    return guarded(s, [&] {
+        require(s->started, "the simulation has not started");
+        require(std::isfinite(scale) && scale >= .3 && scale <= 1.5 &&
+                std::isfinite(spacing) && spacing > 0, "Fit must be between 30% and 150%.");
+        if (scale == s->restScale)
+            return;
+        if (scale < s->restScale)
+            scale = std::min(s->restScale, std::max(scale,
+                s->restScale * s->scene.restStretch(s->clothMesh, s->locked) / 1.20));
+        const double smallest = 2 * s->cloth.halfThickness + .001002;
+        scale = std::max(scale, std::min(s->restScale, smallest / (.8 * spacing)));
+        if (scale == s->restScale)
+            return;
+        double radius = std::max(.6 * spacing * scale, smallest);
+        if (!s->holds.bands.empty())
+            radius = std::max(smallest, .5 * radius);
+        const double skin = s->scene.topology.meshes[s->clothMesh].bodySkinOffset;
+        s->scene.resizeRest(s->clothMesh, s->cloth, scale, radius);
+        for (size_t b = 0; b < s->holds.bands.size(); ++b)
+        {
+            for (size_t i = 0; i < s->holds.bands[b].stiffness.size(); ++i)
+                s->holds.bands[b].stiffness[i] = s->holdStiffness[b][i] * (scale * scale);
+            if (skin != s->scene.topology.meshes[s->clothMesh].bodySkinOffset)
+                std::fill(s->holds.bands[b].anchored.begin(), s->holds.bands[b].anchored.end(), 0);
+        }
+        s->restScale = scale;
+    });
+}
+
+DBS_API double dbs_rest_scale(const dbs_session* s) { return s->restScale; }
+
+DBS_API double dbs_stretch(const dbs_session* s)
+{
+    return s->scene.restStretch(s->clothMesh, s->locked);
 }
 
 static bool isLocked(const cf::VbdScene& scene, uint32_t particle)

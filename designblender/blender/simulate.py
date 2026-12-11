@@ -3,14 +3,14 @@
 
 import bpy
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, PointerProperty
+from bpy.props import BoolProperty, FloatProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
 from .. import solver
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
-from . import body, cloth_drag, drape_record, hold_record, shape_object, state, store
+from . import body, cloth_drag, drape_record, fit, hold_record, shape_object, state, store
 
 _GRAVITY = -9.81
 _runner = None  # the running simulation
@@ -97,6 +97,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
             context, target, report=lambda message: self.report({"INFO"}, message))]
 
         root = state.root(context)
+        self.size = shape_object.size_factor(root)
         garment = store.load(root)
         mesh, positions, left_out = shape_object.starting_shape(root, garment)
         if not mesh.pieces:
@@ -104,6 +105,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         data, warnings = solver.cloth_input(garment, mesh, positions)
         self.hold_key = None
         self.data = data
+        self.frozen = bool(data.locked.any())
         if not bodies:
             owners = garment.edge_owners()
             marked = any(a.enabled and any(owners[s.edge][0].id in mesh.pieces for s in a.spans)
@@ -120,6 +122,15 @@ class DESIGNBLENDER_OT_simulate(Operator):
                             + ", ".join(p.name for p in left_out))
         for warning in warnings:
             self.report({"WARNING"}, warning)
+
+        shape_object.apply_size(root)
+        if self.size != 1:
+            garment = store.load(root)
+            mesh, positions, _ = shape_object.starting_shape(root, garment)
+            self.data = data = solver.cloth_input(garment, mesh, positions)[0]
+            if bodies and data.holds:
+                self.hold_key = hold_record.key(garment, mesh, bodies[0])
+                hold_record.read(shape_object.find(root), self.hold_key, data)
 
         # Names, not objects: undo and file loading replace every object.
         self.root, self.saved = root.name, root[store.PROPERTY]
@@ -188,22 +199,46 @@ class DESIGNBLENDER_OT_simulate(Operator):
         return {"PASS_THROUGH"}
 
     def cancel(self, context):  # Blender closed the window or is quitting
-        _stop()
+        if self.runner is _runner:
+            self._finish(context, "Stopped")
+            bpy.ops.ed.undo_push(message="Simulate")
 
     def _finish(self, context, message):
         global _message
         steps = _runner.steps
+        factor, tight = _runner.shown_scale, _runner.tight
         _stop()
         root = bpy.data.objects.get(self.root)
         obj = bpy.data.objects.get(self.shape)
-        if (root is not None and root.get(store.PROPERTY) == self.saved
-                and obj is not None and obj.type == "MESH" and obj.mode == "OBJECT"
+        if (root is not None and store.is_root(root)
+                and (root[store.PROPERTY] == self.saved or factor != 1)
+                and obj is not None and obj.type == "MESH"
+                and (obj.mode == "OBJECT" or (factor != 1 and obj.mode == "EDIT"))
                 and obj.data.session_uid == self.mesh
                 and len(obj.data.vertices) == self.count):
+            mode = obj.mode
+            if mode == "EDIT":
+                with context.temp_override(object=obj, active_object=obj):
+                    bpy.ops.object.mode_set(mode="OBJECT")
             positions = shape_object.read(obj).positions
+            unchanged = root[store.PROPERTY] == self.saved
+            if not unchanged:
+                self.hold_key = None
+            if factor != 1:
+                obj, garment, mesh = fit.keep(root, factor)
+                if unchanged and self.simulated_body is not None and self.data.holds:
+                    self.hold_key = hold_record.key(garment, mesh, self.simulated_body)
             drape_record.write(obj.data, self.simulated_body, positions, self.settled)
             hold_record.write(obj.data, self.hold_key, self.data, positions)
+            if mode == "EDIT":
+                with context.temp_override(object=obj, active_object=obj):
+                    bpy.ops.object.mode_set(mode="EDIT")
         _message = f"{message} after {steps} steps" if steps else message
+        if abs(self.size - 1) > 1e-6:
+            _message += f". Pattern resized to {self.size:.0%}"
+        if factor != 1:
+            _message += (f". The garment is tight at {factor:.0%}" if tight
+                         else f". Pattern fitted to {factor:.0%}")
         state.redraw(context)
         return {"FINISHED"}
 
@@ -284,10 +319,21 @@ class DESIGNBLENDER_PT_simulate(Panel):
             row.operator(DESIGNBLENDER_OT_simulate.bl_idname, text="Stop", icon="PAUSE", depress=True)
             layout.label(text="Preparing..." if _runner.state == "starting"
                          else f"Running, step {_runner.steps}")
+            if abs(_operator.size - 1) > 1e-6:
+                layout.label(text=f"Pattern resized to {_operator.size:.0%}")
+            if _runner.tight:
+                layout.label(text=f"The garment is tight at {_runner.rest_scale:.0%}")
+            if _operator.frozen:
+                layout.label(text="Frozen shapes stay fixed.")
+                layout.label(text="Their patterns resize when you stop.")
         else:
             row.operator(DESIGNBLENDER_OT_simulate.bl_idname, icon="PLAY")
             if _message:
-                layout.label(text=_message)
+                for line in _message.split(". "):
+                    layout.label(text=line)
+        control = row.row()
+        control.enabled = running()
+        control.prop(context.window_manager, "designblender_fit", slider=True)
         layout.prop(settings, "gravity")
         layout.prop(settings, "floor")
         layout.prop(settings, "stop_when_settled")
@@ -312,6 +358,14 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_simulation = PointerProperty(type=SimulationSettings)
+    # WindowManager controls do not insert undo steps during the modal drape.
+    bpy.types.WindowManager.designblender_fit = FloatProperty(
+        name="Fit", subtype="PERCENTAGE", min=30, max=150, precision=1,
+        get=lambda self: 100 if _runner is None else _runner.fit_target * 100,
+        set=lambda self, value: _runner.set_fit(value / 100) if _runner is not None else None,
+        description="100% is the pattern size. Resize gradually while simulating; "
+                    "shrinking stops where the cloth is stretched 20%. Frozen shapes stay fixed, "
+                    "but their patterns resize when you stop")
     for handlers in _HANDLERS:
         handlers.append(_before_replacing_data)
     keyconfig = bpy.context.window_manager.keyconfigs.addon
@@ -324,12 +378,16 @@ def register():
 
 
 def unregister():
-    _stop()
+    if _operator is not None:
+        _operator.cancel(bpy.context)
+    else:
+        _stop()
     for keymap, item in _keymaps:
         keymap.keymap_items.remove(item)
     _keymaps.clear()
     for handlers in _HANDLERS:
         handlers.remove(_before_replacing_data)
     del bpy.types.Scene.designblender_simulation
+    del bpy.types.WindowManager.designblender_fit
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

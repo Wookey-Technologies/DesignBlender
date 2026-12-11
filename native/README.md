@@ -13,6 +13,7 @@ clipped corners, darts and other short edges on falling and settled drape.
 See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.
 See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grabs.
 See [held-band measurements](HELD_BANDS.md) for body support, spacing and restart behavior.
+See [live Fit](FIT.md) for rest-size updates, stretch limits and reference measurements.
 
 ## Fast cloth motion
 
