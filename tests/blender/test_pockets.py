@@ -372,6 +372,84 @@ class InteriorSewingTest(unittest.TestCase):
         start[own, 2] = 1
         return g, mesh, start, own
 
+    def test_three_edge_refusal_survives_splits_merges_and_crossing_lines(self):
+        from designblender.core import editing, lines
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        for edit in ('split', 'merge', 'line'):
+            with self.subTest(edit=edit):
+                g = new_garment('Three edges after editing')
+                front, pocket, flap = [add_rectangle(g, name, .2, .2) for name in ('Front', 'Pocket', 'Flap')]
+                for piece in (front, flap):
+                    g.seams.append(Seam(g.new_id('seam'), [Span(piece.outline[1].id)], [Span(pocket.outline[3].id, 1, 0)]))
+                if edit == 'line':
+                    lines.add_line(g, pocket.id, [(pocket.outline[3].id, .5), (.1, .1)])
+                else:
+                    point, _ = editing.split_edge(g, pocket.outline[3].id, .5)
+                    if edit == 'merge':
+                        editing.delete_point(g, point)
+                mesh = meshing.build(g, cdt)
+                start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+                with self.assertRaisesRegex(solver.SolverError, 'Front and Pocket and Flap: .*Remove one'):
+                    solver.cloth_input(g, mesh, start)
+
+    def test_two_pieces_can_share_an_internal_line_on_opposite_sides(self):
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        g = new_garment('Shared sewing line')
+        g.particle_distance = .025
+        front = add_rectangle(g, 'Front', .4, .4)
+        front.state = 'frozen'
+        target = line(g, front, [(.15, .15), (.25, .15)])
+        for layer, name in ((1, 'Pocket'), (-1, 'Facing')):
+            piece = add_rectangle(g, name, .1, .1)
+            piece.layer = layer
+            g.seams.append(Seam(g.new_id('seam'), [Span(piece.outline[0].id)], [Span(target.edges[0].id)]))
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        for index, side in ((1, 1), (2, -1)):
+            start[mesh.vertex_piece == index] += (.15, .15, side*.006)
+        data, _ = solver.cloth_input(g, mesh, start)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(240):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            now = sim.positions()
+            self.assertGreater(now[mesh.vertex_piece == 1, 2].min(), 1)
+            self.assertLess(now[mesh.vertex_piece == 2, 2].max(), 1)
+            self.assertEqual(checks.check_cloth_crossings(now, mesh.triangles, mesh.chains).count, 0)
+        finally:
+            sim.close()
+
+    def test_joining_panels_keeps_a_shared_pocket_edge_as_an_internal_seam(self):
+        from designblender.core import document, shaping
+        from designblender.core.document import Seam, Span, new_garment
+        from designblender.core.editing import EditError
+        from samples import add_rectangle
+        g = new_garment('Join under a pocket')
+        g.particle_distance = .025
+        front, side, pocket = [add_rectangle(g, name, .2, .2) for name in ('Front', 'Side', 'Pocket')]
+        for piece in (front, pocket):
+            g.seams.append(Seam(g.new_id('seam'), [Span(piece.outline[1].id)], [Span(side.outline[3].id, 1, 0)]))
+        before = document.dumps(g)
+        with self.assertRaisesRegex(EditError, 'Another seam.*Keep join line'):
+            shaping.join(g, g.seams[0].id)
+        self.assertEqual(document.dumps(g), before)
+        shaping.join(g, g.seams[0].id, keep_line=True)
+        mesh = meshing.build(g, cdt)
+        self.assertGreater(mesh.chains[0].gap, 0)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        start[mesh.vertex_piece == 1, 2] += .006
+        data, _ = solver.cloth_input(g, mesh, start)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(240):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+        finally:
+            sim.close()
+
     def test_place_an_inside_lining_behind_its_coat(self):
         g, mesh, start, own = self.inside_lining()
         for layer, side in ((-1, -1), (1, 1)):

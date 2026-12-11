@@ -30,8 +30,7 @@ def obstacle(root):
     chains = [SeamChain(c['seam'], np.array(c['a'], int), np.array(c['b'], int), gap=c.get('gap', 0))
               for c in (shape.topology or {}).get('chains', [])]
     solver.check_sewing(garment, shape, chains)
-    # Permanent joins do nothing between points that cannot move. Their gap is set by
-    # this garment's own fabric, so thicker cloth beside it would leave them open forever.
+    # Locked surface stitches cannot close at a different garment's thickness.
     sewn = [(c.a, c.b) for c in chains if not c.gap]
     data = solver.ClothInput(shape.positions, rest, shape.triangles, shape.rest[shape.triangles],
         np.ones(len(rest), bool),
@@ -52,7 +51,6 @@ def prepare(run, root, bodies, settings):
     run.mesh_data, run.positions, left_out = shape_object.starting_shape(root, run.garment)
     if not run.mesh_data.pieces:
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
-    solver.check_sewing(run.garment, run.mesh_data)
     run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
         hardware_footprints=hardware_mesh.footprints(root, run.garment))
     run.input_warning_count = len(warnings)

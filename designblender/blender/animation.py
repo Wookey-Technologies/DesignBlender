@@ -75,7 +75,6 @@ class Job:
                 raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
             if left_out:
                 raise solver.SolverError(f'{root.name}: Place every active piece before simulating an animation.')
-            solver.check_sewing(garment, mesh)
             data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root),
                 hardware_footprints=hardware_mesh.footprints(root, garment))
             self.warnings.extend(w for w in warnings if w.startswith('Hardware '))

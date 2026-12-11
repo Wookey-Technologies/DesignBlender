@@ -188,6 +188,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
                 folds.update((tuple(sorted((a, b))), angle(line.fold)) for a, b in zip(ids, ids[1:]))
     seams = {s.id: s for s in garment.seams}
     chains = sewn_runs(garment, mesh)
+    check_sewing(garment, mesh, chains)
     for chain in chains:
         if chain.gap and seams[chain.seam].fold.angle:
             names = [pieces[i].name for i in sorted(set(mesh.vertex_piece[np.r_[chain.a, chain.b]]))]
