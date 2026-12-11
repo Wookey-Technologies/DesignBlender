@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -165,6 +165,7 @@ class Graphic:
     rotation: float
     width: float
     height: float
+    visible: bool = True
 
 
 @dataclass
@@ -409,6 +410,21 @@ class Size:
 
 
 @dataclass
+class GraphicLook:
+    image: Optional[str] = None
+    visible: bool = True
+
+
+@dataclass
+class Colorway:
+    # The initial ID is reserved, so old documents migrate deterministically.
+    id: str = 'colorway-base'
+    name: str = 'Base'
+    colors: dict[str, Vec3] = field(default_factory=dict)
+    graphics: dict[str, GraphicLook] = field(default_factory=dict)
+
+
+@dataclass
 class Garment:
     name: str
     default_fabric: str
@@ -427,6 +443,8 @@ class Garment:
     base_size: str = "Base"
     current_size: str = "Base"
     size_base: Optional[SizeGeometry] = None
+    colorways: list[Colorway] = field(default_factory=lambda: [Colorway()])
+    current_colorway: str = 'colorway-base'
 
     def new_id(self, kind: str) -> str:
         """Return an unused ID such as "edge-12"."""
@@ -545,6 +563,8 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
             claim(graphic.id, f"a graphic of {piece.id}")
             if not graphic.id.startswith("graphic-"):
                 say(f"{graphic.id} must be a graphic ID")
+            if type(graphic.visible) is not bool:
+                say(f"{graphic.id} visibility must be true or false")
             if graphic.width <= 0 or graphic.height <= 0:
                 say(f"{graphic.id} width and height must be positive")
             if graphic.image is not None and (not isinstance(graphic.image, str)
@@ -722,6 +742,12 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
             if pieces[pair.a].symmetry is not None or pieces[pair.b].symmetry is not None:
                 say(f"{pair.id} shape-linked pieces must have symmetry None")
 
+    if not problems:
+        from . import colorways
+        try:
+            colorways.validate(garment)
+        except DocumentError as error:
+            problems.extend(error.problems)
     if not problems:
         from . import sizes
         try:
@@ -939,6 +965,8 @@ def _check_numbers(value, where, say):
 def dumps(garment: Garment) -> str:
     """Validate and serialize. Equal garments always give identical text."""
     from .sizes import _preview
+    from . import colorways
+    colorways.sync(garment)
     token = _preview.set(False)
     try:
         validate(garment)
@@ -1027,13 +1055,26 @@ def loads(text: str) -> Garment:
     if version < 13 and isinstance(data.get('garment'), dict):
         data['garment'].update(sizes=[asdict(Size())], base_size="Base",
                                current_size="Base", size_base=None)
-    # Hardware is independent of the colorways migration in schema 14.
+    # Schema 14 was never released.
     if version < 15 and isinstance(data.get('garment'), dict):
         pieces = data['garment'].get('pieces')
         for piece in pieces if isinstance(pieces, list) else []:
             if isinstance(piece, dict):
                 piece.setdefault('hardware', [])
+    if version < 16 and isinstance(data.get('garment'), dict):
+        data['garment'].update(colorways=[asdict(Colorway())], current_colorway='colorway-base')
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if not isinstance(piece, dict):
+                continue
+            graphics = piece.get('graphics')
+            for graphic in graphics if isinstance(graphics, list) else []:
+                if isinstance(graphic, dict):
+                    graphic.setdefault('visible', True)
     garment = _parse(Garment, data.get("garment"), "garment")
+    if version < 16:
+        from . import colorways
+        colorways.sync(garment)
     # As for single-size files, allow damaged outlines to open for repair.
     validate(garment, size_geometry=False)
     return garment

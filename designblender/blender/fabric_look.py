@@ -72,28 +72,8 @@ def _new(fabric):
 
 def make_local(root):
     """Give a duplicated root its own materials on its first edit."""
-    if MATERIALS not in root:
-        return
-    old = dict(root[MATERIALS].items())
-    shared = any(other != root and MATERIALS in other
-                 and any(mat in other[MATERIALS].values() for mat in old.values())
-                 for other in bpy.data.objects if store.is_root(other))
-    if root.get(_OWNER) == root and not shared:
-        return
-    copies = {fid: mat.copy() for fid, mat in old.items()}
-    for mat in copies.values():
-        graphic_look.make_local(mat)
-    root[MATERIALS] = copies
-    root[_OWNER] = root
-    from . import finished_mesh
-    for obj in (shape_object.find(root), finished_mesh.find(root)):
-        if obj is None:
-            continue
-        if obj.data.users > 1:
-            obj.data = obj.data.copy()
-        for index, fid in enumerate(obj.data.get(SLOTS, ())):
-            if index < len(obj.material_slots) and obj.material_slots[index].material == old.get(fid):
-                obj.material_slots[index].material = copies[fid]
+    from . import colorway_look
+    colorway_look.make_local(root)
 
 
 def ensure(root, fabric):
@@ -106,11 +86,13 @@ def ensure(root, fabric):
         root[_COLORS] = {}
     if fabric.id not in root[_COLORS]:
         root[_COLORS][fabric.id] = fabric.color
-    current = material(root, fabric.id)
+    from . import colorway_look
+    current = colorway_look.isolate(root, fabric.id)
     if current is None:
         current = _new(fabric)
     if root[MATERIALS].get(fabric.id) != current:
         root[MATERIALS][fabric.id] = current
+    colorway_look.track(root)
     return current
 
 
@@ -166,12 +148,14 @@ def _color(mat, fabric):
 
 def refresh(root, garment):
     """Update appearance in place. An unchanged garment writes nothing."""
+    from . import colorway_look
+    old_materials = colorway_look.prepare(root, garment)
     graphic_look.prune(root, garment)
     obj = shape_object.find(root)
     if obj is None and MATERIALS not in root:
         return
     links = root.get(MATERIALS, {})
-    removed = []
+    removed = list(old_materials)
     if _COLORS not in root:
         root[_COLORS] = {}
     colors = root[_COLORS]
@@ -192,6 +176,7 @@ def refresh(root, garment):
                 root[MATERIALS][fabric.id] = mat
             # Track document colors per fabric, even when a user shares a material.
             if tuple(colors.get(fabric.id, fabric.color)) != tuple(fabric.color):
+                mat = colorway_look.isolate(root, fabric.id)
                 _color(mat, fabric)
             if fabric.id not in colors or tuple(colors[fabric.id]) != tuple(fabric.color):
                 colors[fabric.id] = fabric.color
@@ -210,6 +195,9 @@ def refresh(root, garment):
         _waiting.add(root.name)
     elif obj is not None:
         _mesh(obj, garment, root)
+    colorway_look.track(root)
+    colorway_look.refresh_graphics(root, garment, mesh_pieces)
+    finished_mesh.refresh_looks(root, garment)
     for mat in set(removed) - {None}:
         if mat.users == 0:
             bpy.data.materials.remove(mat)
