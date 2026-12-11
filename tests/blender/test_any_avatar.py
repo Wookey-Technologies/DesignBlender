@@ -18,7 +18,7 @@ from designblender.core import meshing
 from designblender.blender.delaunay import cdt
 from samples import add_rectangle
 from any_avatar import human, trousers, tube
-from held_bands import four_legged_body
+from held_bands import body_slice, four_legged_body
 
 
 def avatar(bm, name="Avatar"):
@@ -33,6 +33,15 @@ def avatar(bm, name="Avatar"):
 def cube(bm, center=(0, 0, 0), scale=(1, 1, 1)):
     return bmesh.ops.create_cube(bm, size=1,
                                  matrix=Matrix.Translation(center) @ Matrix.Diagonal((*scale, 1)))
+
+
+def beveled_overlap(bevel):
+    bm = bmesh.new()
+    cube(bm)
+    corner = min(bm.verts, key=lambda v: sum(v.co))
+    bmesh.ops.bevel(bm, geom=[corner], offset=bevel, segments=1, affect="VERTICES")
+    cube(bm, (.4, .1, .1))
+    return bm
 
 
 def closed(result):
@@ -126,6 +135,52 @@ class PreparationTest(unittest.TestCase):
         points = [[.899, .499, .499], [-.499, -.499, -.499], [.49, 0, 0]]
         self.assertEqual(checks.check_body_penetration(result.positions, result.triangles, points).count, len(points))
         self.assertEqual(len(bpy.data.objects), 1)
+
+    def assert_solver_accepts(self, surface, scale):
+        # Keep cloth spacing above the physical limit while testing small bodies.
+        _, data = tube(max(.1, scale), center=(2, 0))
+        simulation = solver.backend().start(data, [surface], gravity=0.)
+        try:
+            simulation.step(1 / 120)
+            self.assertTrue(np.isfinite(simulation.positions()).all())
+        finally:
+            simulation.close()
+
+    def test_solver_valid_union_preserves_a_thin_appendage(self):
+        for scale in (1., 10.):
+            with self.subTest(scale=scale):
+                bm = beveled_overlap(1e-5)
+                bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=True, segments=8,
+                                      radius1=.005, radius2=.005, depth=.6,
+                                      matrix=Matrix.Translation((.1, .2, .8)))
+                bm.transform(Matrix.Scale(scale, 4))
+                obj = avatar(bm, "Thin feeler")
+                messages = []
+                result = body.read(bpy.context, obj, report=messages.append)
+                self.assertTrue(closed(result))
+                self.assertNotIn("rebuilt", " ".join(messages))
+                self.assertLess(len(result.triangles), 1000)
+                section = body_slice(result, .95 * scale)
+                girth = np.linalg.norm(np.diff(section, axis=0), axis=1).sum()
+                self.assertAlmostEqual(girth, 16 * .005 * np.sin(np.pi / 8) * scale,
+                                       delta=1e-6 * scale)
+                self.assert_solver_accepts(result, scale)
+
+    def test_small_sliver_union_is_repaired_before_solver_start(self):
+        for scale in (.1, .03):
+            with self.subTest(scale=scale):
+                bm = beveled_overlap(2e-5)
+                bm.transform(Matrix.Scale(scale, 4))
+                obj = avatar(bm, "Small overlapping parts")
+                source = body.read(bpy.context, obj, require_closed=False)
+                messages = []
+                result = body.read(bpy.context, obj, report=messages.append)
+                self.assertTrue(closed(result))
+                self.assertIn("rebuilt overlapping parts", " ".join(messages))
+                self.assert_solver_accepts(result, scale)
+                after = body.read(bpy.context, obj, require_closed=False)
+                np.testing.assert_array_equal(after.positions, source.positions)
+                np.testing.assert_array_equal(after.triangles, source.triangles)
 
     def test_cache_reuses_preparation_and_reports_each_repair_once(self):
         bm = bmesh.new()

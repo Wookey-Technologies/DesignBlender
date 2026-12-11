@@ -2,6 +2,30 @@
 
 [Guide contents](README.md) · [First garment](first-garment.md) · [Placement reference](reference.md#placement)
 
+Choose a pattern with openings for the parts it must pass around. A shirt with
+two sleeves cannot cover extra arms or wings without changes to the pattern.
+**Add Starter** tries standing human guides. If it reports that the guides did
+not fit, it leaves a default garment at the 3D cursor; move, rotate and size it
+before simulating. A successful Add does not mean the garment fits.
+
+For a tube, scarf or skirt, **Around Body** measures the section you click and
+uses your drag for its length. It follows that part's direction, including a
+horizontal neck or tail. A short skirt on a wide section starts with less
+flare so the flat pieces can be cut; use **F9** to adjust it. Give a smooth
+limb tube support with a pin or **Attach to Body** if it slides off.
+
+For tops, trousers, capes and ponchos, **Around Body** places a default-sized
+starter at the clicked skin point. Adjust its size, openings and placement
+before simulating.
+
+Small starter measurements are kept at their requested size, with thinner
+default fabric for very small garments. The solver still uses physical
+clearance in meters, so drafting a garment for a 3 cm body does not guarantee
+it can be draped there. Inspect the starting placement, run **Check Garment**
+after draping, and look around the back and under the arms. Also inspect the
+**Finished Mesh**: smoothing and thickness can cross the skin even when the
+coarse simulation cloth is clear. Use finer cloth where it bends tightly.
+
 ## Start directly from selected faces
 
 For a quicker fitted start on your own creature or garment mesh:

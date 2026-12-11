@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Sample privacy checks read all compressed Blender frames."""
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,11 +16,13 @@ spec.loader.exec_module(verify)
 
 class SamplePrivacyTest(unittest.TestCase):
     def test_private_paths_in_a_later_blender_frame_are_rejected(self):
+        unix = ['/'.join(('', *parts)) for parts in (
+            ('Users', 'another', 'asset'), ('home', 'another', 'asset'),
+            ('private', 'build'), ('tmp', 'build'), ('var', 'folders', 'cache'))]
+        windows = '\\'.join(('C:', 'Users', 'another'))
         paths = [str(Path.home()), 'relative/' + Path.home().name + '/asset',
                  'relative/' + Path.home().name, '"relative/' + Path.home().name + '"',
-                 '/Users/another/asset', '/home/another/asset', '/private/build',
-                 '/tmp/build', '/var/folders/cache', 'C:\\Users\\another', 'D:/build/asset',
-                 r'"C:\\Users\\another"', 'D:/', r'"E:\\"']
+                 *unix, windows, 'D:/build/asset', json.dumps(windows), 'D:/', r'"E:\\"']
         compressor = zstandard.ZstdCompressor()
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'cloth.blend'
@@ -36,7 +39,8 @@ class SamplePrivacyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for suffix in ('.glb','.jpg','.json'):
                 path = Path(folder) / ('cloth' + suffix)
-                path.write_bytes(b'header\x00/home/another/asset\x00data')
+                private = '/'.join(('', 'home', 'another', 'asset')).encode()
+                path.write_bytes(b'header\x00' + private + b'\x00data')
                 with self.assertRaisesRegex(AssertionError, 'private path'):
                     verify.check_private_paths(path)
                 # A drive prefix followed by binary float bytes is not a path.

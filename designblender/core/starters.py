@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import math
+import inspect
 from dataclasses import dataclass
 
 import numpy as np
@@ -32,6 +33,8 @@ STARTER_IDS = tuple(item[0] for item in STARTER_KINDS)
 AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
 HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape")
 
+_SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
+_NOT_LENGTHS = ("panels", "style", "flare", "sweep")
 _HUMAN_HEIGHT = 1.70  # reference height in meters for proportional defaults
 
 
@@ -857,12 +860,12 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
         raise StarterError("Clicked point must be a 3D coordinate")
 
     snapped, tri_normal, snap_dist = _nearest_surface_point(mesh, pt)
-    if snap_dist > max(0.05 * scale, 1e-3):
+    if snap_dist > 0.05 * scale:
         raise StarterError("Point is not on the body surface")
     s_norm = _unit(surface_normal) if surface_normal is not None and np.linalg.norm(surface_normal) > 1e-9 else tri_normal
 
     eps = 1e-11 * scale
-    hit_tol = max(2e-3 * scale, 2e-4)
+    hit_tol = 2e-3 * scale
     min_perim = 1e-3 * scale
     min_area = 1e-7 * scale * scale
     max_dot_s = 0.45  # keep initial search away from grazing/end-cap bites (~27 deg max tilt)
@@ -1443,6 +1446,17 @@ def draft_cape(
 # --- Starter 5: Skirt (flared, with a waist) ----------------------------------
 
 
+def _skirt_heights(waist, length):
+    """Height of the waistband and of the flared panel below it."""
+    band = min(0.08 * length, 0.10 * waist)
+    return band, length - band
+
+
+def widest_flare(waist, length):
+    """The fullest flare that still fits each half of the skirt in one flat piece."""
+    return 1.0 + math.pi * 0.98 * _skirt_heights(waist, length)[1] / (0.5 * waist)
+
+
 def draft_skirt(
     waist_girth=0.72,
     length=0.55,
@@ -1459,15 +1473,13 @@ def draft_skirt(
 
     waist = waist_girth + ease
     half_w = 0.5 * waist
-    band_h = min(0.08 * length, 0.10 * waist)
-    panel_len = length - band_h
+    band_h, panel_len = _skirt_heights(waist, length)
     if panel_len < max(0.02, 0.25 * band_h):
         raise StarterError("Skirt length is too short for its waistband")
 
     theta = (flare - 1.0) * half_w / panel_len
     if theta > math.pi * 0.98:
-        max_flare = 1.0 + math.pi * 0.98 * panel_len / half_w
-        raise StarterError(f"Flare is too wide for this waist and length (maximum {max_flare:.2f})")
+        raise StarterError(f"Flare is too wide for this waist and length (maximum {widest_flare(waist, length):.2f})")
 
     if theta < 1e-4:
         hw = 0.5 * half_w
@@ -2291,7 +2303,24 @@ def draft(kind, **measurements):
     }
     if kind not in builders:
         raise StarterError(f"Unknown starter kind {kind!r}")
-    return builders[kind](**measurements)
+    bound = inspect.signature(builders[kind]).bind(**measurements)
+    bound.apply_defaults()
+    measurements = bound.arguments
+    sizes = {k: v for k, v in measurements.items() if k not in _NOT_LENGTHS and v is not None}
+    try:
+        largest = float(max(sizes.values()))
+    except (TypeError, ValueError):
+        largest = 0.0  # the builder names the bad value
+    if not 0.0 < largest < _SMALL:
+        return builders[kind](**measurements)
+    # The drafts' gaps and shortest edges suit everyday sizes. Draft a tiny garment large, then shrink it.
+    factor = 1.0 / largest
+    garment = builders[kind](**{**measurements, **{k: v * factor for k, v in sizes.items()}})
+    editing.scale_garment(garment, 1.0 / factor)
+    for fabric in garment.fabrics:
+        fabric.thickness /= factor
+    document.validate(garment)
+    return garment
 
 
 def _guide_by_name(guides):
@@ -2348,7 +2377,7 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
         height = (torso.location[2] + torso.length - (l_leg.location[2] - l_leg.length)) / 0.80
     else:
         height = torso.length / 0.36
-    scale = max(height / _HUMAN_HEIGHT, 0.05)
+    scale = max(height / _HUMAN_HEIGHT, 1e-3)
     clear = body_guides.CLEARANCE_FRACTION * height
 
     # Body radii (subtract guide clearance, clamped positive).
@@ -3138,8 +3167,10 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
     """
     drag_offset = float(drag_offset)
     drag_dist = abs(drag_offset)
-    default_len = max(0.75 * section.girth, 0.04)
-    has_drag = drag_dist > max(0.15 * section.radius, 0.01)
+    default_len = 0.75 * section.girth
+    # A shorter drag is a click with an unsteady hand.
+    shaky = max(0.15 * section.radius, min(0.01, 0.3 * section.radius))
+    has_drag = drag_dist > shaky
     length = drag_dist if has_drag else default_len
     if has_drag:
         drag_dir = section.direction if drag_offset >= 0.0 else -section.direction
@@ -3166,7 +3197,7 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
         if end_section is not None and end_section[1] is not None:
             chord = np.asarray(end_section[1], dtype=float) - np.asarray(section.center, dtype=float)
             chord_len = float(np.linalg.norm(chord))
-            if chord_len > max(0.15 * section.radius, 0.01):
+            if chord_len > shaky:
                 tube_dir = chord / chord_len
                 tube_len = chord_len
         if panels is not None:
@@ -3175,17 +3206,18 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
             "start_girth": g0,
             "end_girth": g1,
             "length": tube_len,
-            "ease": float(max(0.10 * min(g0, g1), 0.005)),
+            "ease": float(max(0.10 * min(g0, g1), min(0.005, 0.15 * min(g0, g1)))),
             "frame_center": tuple(float(v) for v in section.center),
             "frame_direction": tuple(float(v) for v in tube_dir),
             "frame_radial": tuple(float(v) for v in section.radial),
         })
     elif kind == "skirt":
+        ease = float(max(0.015 * section.girth, min(0.004, 0.05 * section.girth)))
         props.update({
             "waist_girth": float(section.girth),
             "length": float(length),
-            "flare": 2.0,
-            "ease": float(max(0.015 * section.girth, 0.004)),
+            "flare": min(2.0, 1.0 + 0.98 * (widest_flare(section.girth + ease, length) - 1.0)),
+            "ease": ease,
             # Skirt hangs toward local -Z, so align local +Z with -drag_dir.
             "frame_center": tuple(float(v) for v in section.center),
             "frame_direction": tuple(float(v) for v in (-drag_dir)),
@@ -3196,7 +3228,7 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
             "neck_girth": float(section.girth),
             "length": float(length),
             "width": float(min(0.40 * section.girth, 0.65 * length)),
-            "ease": float(max(0.24 * section.girth, 0.01)),
+            "ease": float(max(0.24 * section.girth, min(0.01, 0.4 * section.girth))),
             # Scarf tails hang toward local -Z, so align local +Z with -drag_dir.
             "frame_center": tuple(float(v) for v in section.center),
             "frame_direction": tuple(float(v) for v in (-drag_dir)),
