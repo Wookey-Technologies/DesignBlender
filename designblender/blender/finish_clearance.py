@@ -2,6 +2,7 @@
 """Bounded clearance baked into the finished surface, with no live body target."""
 
 from collections import OrderedDict
+from contextlib import contextmanager
 import hashlib
 
 import bpy
@@ -53,9 +54,42 @@ def _key(obj, local, faces, world, collision):
 
 
 def _positions(mesh):
-    values = np.empty(len(mesh.vertices) * 3, np.float32)
-    mesh.vertices.foreach_get('co', values)
+    return _positions_of(mesh.vertices)
+
+
+def _positions_of(points):
+    values = np.empty(len(points) * 3, np.float32)
+    points.foreach_get('co', values)
     return values.reshape(-1, 3).astype(float)
+
+
+def shape(mesh):
+    """The mesh's own surface. With shape keys Blender takes it from the first key."""
+    return _positions_of(mesh.shape_keys.reference_key.data) if mesh.shape_keys else _positions(mesh)
+
+
+def move(mesh, positions):
+    """Move the surface, keeping what each shape key changes."""
+    if mesh.shape_keys:
+        step = positions - shape(mesh)
+        for key in mesh.shape_keys.key_blocks:
+            key.data.foreach_set('co', (_positions_of(key.data) + step).ravel().astype(np.float32))
+    mesh.vertices.foreach_set('co', np.asarray(positions).ravel().astype(np.float32))
+    mesh.update()
+
+
+@contextmanager
+def _own_shape(obj):
+    """Measure the surface itself, not the current or animated values of its shape keys."""
+    if not obj.data.shape_keys:
+        yield
+        return
+    before = obj.show_only_shape_key, obj.active_shape_key_index
+    obj.show_only_shape_key, obj.active_shape_key_index = True, 0
+    try:
+        yield
+    finally:
+        obj.show_only_shape_key, obj.active_shape_key_index = before
 
 
 def _triangles(mesh):
@@ -147,6 +181,11 @@ def _signed(tree, points, surface):
 
 def correct(obj):
     """Recheck actual modifier triangles. Keep edits by subtracting only our last move."""
+    with _own_shape(obj):
+        _correct(obj)
+
+
+def _correct(obj):
     from . import finished_mesh
     collision = obj.data.get(_BODY)
     if collision is None or obj.mode != 'OBJECT':
@@ -155,7 +194,7 @@ def correct(obj):
     world = np.array(shape_object.world_matrix(obj))
     if abs(np.linalg.det(world[:3, :3])) < 1e-20:
         return
-    local = _positions(mesh)
+    local = shape(mesh)
     previous = mesh.attributes.get(_DELTA)
     if previous:
         delta = np.empty(len(local) * 3, np.float32)
@@ -211,8 +250,7 @@ def correct(obj):
     def write(value):
         position = source + normal * value[:, None]
         coords = position @ inverse[:3, :3].T + inverse[:3, 3]
-        mesh.vertices.foreach_set('co', coords.ravel().astype(np.float32))
-        mesh.update()
+        move(mesh, coords)
         bpy.context.view_layer.update()
         return coords.astype(np.float32).astype(float)
 

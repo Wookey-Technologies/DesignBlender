@@ -87,7 +87,8 @@ def _weights(obj, target, rig, names):
     normals /= np.maximum(np.linalg.norm(normals, axis=1)[:, None], 1e-30)
     tree = BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
     world = np.array(shape_object.world_matrix(obj))
-    cloth = _positions(obj.data) @ world[:3, :3].T + world[:3, 3]
+    from . import finish_clearance
+    cloth = finish_clearance.shape(obj.data) @ world[:3, :3].T + world[:3, 3]
     obj.data.calc_loop_triangles()
     faces = np.array([t.vertices[:] for t in obj.data.loop_triangles])
     p = cloth[faces]
@@ -161,7 +162,8 @@ def _probe(obj, rig, volume, names, weights):
 
 def _unpose(obj, rig, volume, names, weights, local=None):
     """Probe Blender itself, including dual quaternions, scales and bendy bones."""
-    local = _positions(obj.data) if local is None else local
+    from . import finish_clearance
+    local = finish_clearance.shape(obj.data) if local is None else local
     world = np.array(shape_object.world_matrix(obj))
     with _probe(obj, rig, volume, names, weights) as evaluate:
         rest = local.copy()
@@ -184,7 +186,8 @@ def _unpose(obj, rig, volume, names, weights, local=None):
         return rest
 
 
-def prepare(obj, target):
+def prepare(obj, target, painted=None):
+    """Read the body's weights, except where `painted` gives a mask, bone names and weights."""
     rig, volume = _body(target)
     names = [b.name for b in rig.data.bones if b.use_deform]
     if not names:
@@ -192,28 +195,60 @@ def prepare(obj, target):
     if any(g.name in names for g in obj.vertex_groups if g.name in {'Fabric Thickness', 'Graphic Shell'}):
         raise ValueError('A bone uses a garment thickness group’s name. Rename that bone before attaching.')
     weights = _weights(obj, target, rig, names)
+    if painted is not None:
+        mask, order, values = painted
+        weights[mask] = 0
+        for i, name in enumerate(names):
+            if name in order:
+                weights[mask, i] = values[mask, order.index(name)]
     rest = _unpose(obj, rig, volume, names, weights)
     return rig, volume, names, weights, rest
 
 
 def apply(obj, prepared):
     rig, volume, names, weights, rest = prepared
-    from . import finish_clearance
-    delta = obj.data.attributes.get(finish_clearance._DELTA)
+    from . import finish_clearance, finish_edits
+    mesh = obj.data
+
+    def unpose(local):
+        return _unpose(obj, rig, volume, names, weights, local)
+
+    # Anything here can fail, so calculate it all before changing the mesh.
+    shape = finish_clearance.shape(mesh)
+    base, base_rest = shape, rest
+    delta = mesh.attributes.get(finish_clearance._DELTA)
     if delta:
         values = np.empty(len(delta.data)*3, np.float32)
         delta.data.foreach_get('vector', values)
-        baseline = _positions(obj.data)-values.reshape(-1, 3)
-        base_rest = _unpose(obj, rig, volume, names, weights, baseline)
+        base = shape-values.reshape(-1, 3)
+        base_rest = unpose(base)
+    automatic = finish_edits.base(mesh)
+    if automatic is not None:
+        if (np.abs(automatic-base) <= finish_edits.tolerance(base)).all():
+            automatic = base_rest
+        else:
+            automatic = unpose(automatic)
+    keys = [unpose(finish_clearance._positions_of(key.data))
+            for key in (mesh.shape_keys.key_blocks if mesh.shape_keys else ())]
+
+    if delta:
         delta.data.foreach_set('vector', (rest-base_rest).ravel().astype(np.float32))
-    for modifier in list(obj.modifiers):
-        if modifier.type == 'ARMATURE':
+    if automatic is not None:
+        mesh.attributes[finish_edits._BASE].data.foreach_set('vector', automatic.ravel().astype(np.float32))
+    if obj.get(_RIG) != rig:
+        for modifier in [m for m in obj.modifiers if m.type == 'ARMATURE']:
             obj.modifiers.remove(modifier)
+    # An update keeps the modifier where the user put it, and any others they added.
+    modifier = next((m for m in obj.modifiers if m.type == 'ARMATURE' and m.object == rig), None)
+    if modifier is None:
+        modifier = _modifier(obj, rig, volume)
+        obj.modifiers.move(len(obj.modifiers)-1, 0)
+    modifier.use_deform_preserve_volume = volume
     _write_weights(obj, names, weights)
-    modifier = _modifier(obj, rig, volume)
-    obj.modifiers.move(len(obj.modifiers)-1, 0)
-    obj.data.vertices.foreach_set('co', rest.ravel().astype(np.float32))
-    obj.data.update()
+    mesh.vertices.foreach_set('co', rest.ravel().astype(np.float32))
+    for key, value in zip(mesh.shape_keys.key_blocks if keys else (), keys):
+        key.data.foreach_set('co', value.ravel().astype(np.float32))
+    mesh.update()
     obj[_RIG], obj[_VOLUME] = rig, volume
     return modifier
 
@@ -221,8 +256,10 @@ def apply(obj, prepared):
 def attach(obj, target):
     if obj.get(_RIG):
         raise ValueError('This finished mesh already follows the avatar. Update it after a new drape to attach again.')
-    apply(obj, prepare(obj, target))
-    from . import finished_mesh
+    from . import finish_edits, finished_mesh
+    with finish_edits.automatic(obj):
+        apply(obj, prepare(obj, target))
+        finish_edits.remember_bones(obj)
     obj[finished_mesh._BODY] = target
 
 
@@ -292,7 +329,7 @@ def clearance(obj):
         for g in v.groups:
             if g.group in groups:
                 weights[v.index, groups[g.group]] = g.weight
-    original = _positions(obj.data)
+    original = finish_clearance.shape(obj.data)
     delta = obj.data.attributes.get(finish_clearance._DELTA)
     values = np.zeros_like(original)
     if delta:
@@ -301,9 +338,10 @@ def clearance(obj):
     with _probe(obj, rig, modifier.use_deform_preserve_volume, names, weights) as evaluate:
         posed = evaluate(original)
         posed_delta = posed-evaluate(baseline)
+    shown = modifier.show_viewport, modifier.show_render
     modifier.show_viewport = modifier.show_render = False
     try:
-        obj.data.vertices.foreach_set('co', posed.ravel().astype(np.float32))
+        finish_clearance.move(obj.data, posed)
         if delta:
             delta.data.foreach_set('vector', posed_delta.ravel().astype(np.float32))
         obj.data.update()
@@ -314,16 +352,16 @@ def clearance(obj):
                 finish_clearance.capture(obj, collision)
         finish_clearance.correct(obj)
         rest = _unpose(obj, rig, modifier.use_deform_preserve_volume, names, weights)
-        obj.data.vertices.foreach_set('co', rest.ravel().astype(np.float32))
+        finish_clearance.move(obj.data, rest)
         delta = obj.data.attributes.get(finish_clearance._DELTA)
         if delta:
             delta.data.foreach_set('vector', (rest-baseline).ravel().astype(np.float32))
         obj.data.update()
     except Exception:
-        obj.data.vertices.foreach_set('co', original.ravel().astype(np.float32))
+        finish_clearance.move(obj.data, original)
         if delta:
             delta.data.foreach_set('vector', values.ravel().astype(np.float32))
         obj.data.update()
         raise
     finally:
-        modifier.show_viewport = modifier.show_render = True
+        modifier.show_viewport, modifier.show_render = shown
