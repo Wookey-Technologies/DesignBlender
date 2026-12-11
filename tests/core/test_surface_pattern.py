@@ -52,7 +52,7 @@ class SurfacePatternTest(unittest.TestCase):
 
     def test_bent_tube_splits_to_the_stretch_limit(self):
         vertices, faces = tube(bend=1.2)
-        result = surface.build(vertices, faces, ease=.015)
+        result = surface.build(vertices, faces, ease=.015, max_stretch=.05)
         self.assertLessEqual(result.worst_stretch, .05)
         self.assertLessEqual(len(result.charts), 12)
         garment, _ = self.assertPattern(result)

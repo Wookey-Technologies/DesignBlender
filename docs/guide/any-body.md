@@ -12,8 +12,8 @@ For a quicker fitted start on your own creature or garment mesh:
    use the surface's shape and do not assume a human facing or inner side.
 3. Open **3D View > N > DesignBlender > Pattern from Surface** and click
    **Pattern from Faces**. The posed surface stays unchanged.
-4. Press **F9** for **Ease (mm)**, **Max Stretch (%)**, **Outline Detail (mm)**,
-   and **Start New Garment**. Start with the default **15 mm** Ease and **5%**
+4. Press **F9** for **Ease (mm)**, **Max Stretch (%)**, **Smooth Edges**,
+   **Outline Detail (mm)**, and **Start New Garment**. Start with **15 mm** Ease and **10%**
    stretch; smaller bodies may need less ease. Turn off Start New Garment to
    add to your current garment.
 5. Inspect the flat pieces in **Pattern Editor**. Added cuts already have

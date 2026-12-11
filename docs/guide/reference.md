@@ -49,61 +49,31 @@ garment's spacing in **Piece**. The arrow beside it is **Use Garment Default**.
 
 ## Pattern from a surface
 
-Select faces on a mesh in Blender's **Edit Mode**, then open **3D View > N >
-DesignBlender > Pattern from Surface** and click **Pattern from Faces**. It is
-also in the mesh **Face** menu. The selected, evaluated surface becomes sewn
-flat pieces, placed around the surface in its current pose. The source mesh
-stays unchanged. This works without body guides, in any pose or facing.
+Select mesh faces in **Edit Mode**, then click **3D View > N > DesignBlender >
+Pattern from Surface > Pattern from Faces**, or use the mesh **Face** menu.
+The sewn pieces start around the evaluated surface, including its pose. The
+source stays unchanged. Mark mesh **Seams** first to choose fixed cuts.
 
-Use **Adjust Last Operation** (**F9**) immediately afterward to change:
+Use **F9** immediately afterward to change:
 
 | Control | Meaning |
 | --- | --- |
-| **Ease (mm)** | Room outward along smooth normals; default **15 mm**. A small extra gap keeps fabric clear of the collision surface, even at zero Ease. |
-| **Max Stretch (%)** | Maximum principal length change from flattening; default **5%**. Curved surfaces split again to stay below this value. |
-| **Outline Detail (mm)** | Outline fitting tolerance; default **1 mm**. Smaller values keep more points. Straight runs become straight edges; curved runs become Bezier edges. |
-| **Start New Garment** | Creates a garment by default. Turn off to add to the current garment. Apply that garment's scale first. |
+| **Ease (mm)** | Outward room, initially **15 mm**, plus a small collision gap. |
+| **Max Stretch (%)** | Allowed length change when flattening, initially **10%**. A lower value can require more panels. |
+| **Smooth Edges** | Smooth selection steps within one face width, keeping corners and marked seams. On by default. |
+| **Outline Detail (mm)** | Curve fitting detail, initially **1 mm**. Smooth Edges also removes small mesh steps. |
+| **Start New Garment** | Turn off to add to the current garment. Apply its scale first. Joins to older pieces are manual. |
 
-Mesh edges marked **Seam** choose cuts. Separate face islands become separate
-pieces. Tubes get a short cut between their ends; rounded closed surfaces
-split into panels. Added cuts are sewn in source order. Original open edges
-stay open. Flat selections with holes keep editable pattern holes. Automatic
-cuts use shape alone; there is no assumed human front or inner leg. Mark seams
-first when the position of a cut matters.
+Select at most **20,000 faces** (**40,000 triangles**). Non-manifold selections,
+unopened handles, topology-changing modifiers, excessive stretch or poor panel
+shapes, more than **64 pieces**, seam differences over **1%**, and cloth that
+cannot start clear of the body are refused before saving. Try simpler marked
+seams, a smaller selection, or more Ease. A strip too narrow for the fabric
+thickness is also refused.
 
-On smooth portions, cuts pass through faces to avoid stair steps along the mesh
-grid. At a sharp mesh corner, cuts follow existing edges through its tip to
-avoid thin strips beside the bend. Where possible, a short dart lets two small
-panels become one larger piece. Very dense curved surfaces use a smaller private
-copy for the solve, keeping boundaries and marked seams. The resulting cloth is
-checked against the full source surface. Near a narrow corner the outline fit
-may use more detail than requested to keep its edges apart.
-
-The pattern table shows separate named pieces. Grain follows an elongated part's
-own long axis, including sideways limbs, and uses a shared direction on broad
-parts. Their 3D cloth keeps the curved starting shape when saved
-or remeshed. **Placement > Reset** uses each piece's rigid free placement; it
-discards the fitted curved shape. Undo restores the entire operation in one step.
-
-Select at most **20,000 faces** (**40,000 triangles**). Generation stops if it
-would need more than **64 pieces**, cannot match seam lengths within **1%**, or
-cannot place the cloth clear of a tight fold. Select a smaller region or mark
-simpler seams. Non-manifold surfaces and handles without an opening seam need
-cleanup. Modifiers that change topology are refused: duplicate the source,
-apply those modifiers on the copy, then select its faces. Deformation modifiers,
-including posed armatures, use the evaluated positions.
-
-Generation also checks that the ordinary cloth can start in the solver. A
-strip that is too narrow for the fabric thickness is refused before saving.
-Use a wider selection, simpler seams, or thinner fabric in the current garment.
-If a different **Body** is already chosen, the new cloth must also clear it.
-Adding to the current garment keeps its old pieces and drape; sew any joins
-between the old pieces and this new batch yourself.
-
-The result is an ordinary garment: edit its points, curves, grain, seams and
-fabric in the Pattern Editor. Check the selected **Simulation > Body**, leave
-Edit Mode, then simulate and run **Check Garment**. Support or pin a garment
-that could slide off; surface fitting does not attach cloth to the body.
+Edit the result in the Pattern Editor. Check **Simulation > Body**, leave Edit
+Mode, and simulate with gravity. Use pins or a smaller **Fit** if it slides off.
+Saving and remeshing keep the fitted shape; **Placement > Reset** discards it.
 
 ## Editing
 

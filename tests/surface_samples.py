@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Small surfaces for pattern cutting and flattening tests."""
 import math
+from pathlib import Path
 
 import numpy as np
+
+
+def organic(name):
+    with np.load(Path(__file__).parent / "data" / "surface_panels.npz") as data:
+        return tuple(data[name + "_" + key].copy() for key in ("v", "t", "normals"))
 
 
 def tube(segments=32, rings=8, taper=0.0, bend=0.0, slit=False):

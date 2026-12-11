@@ -123,7 +123,7 @@ def fitted_mesh(root, garment, shape, vertices, all_faces, margin):
     raise surface_pattern.SurfaceError("The starting cloth crosses a tight fold in the surface. Select a smaller patch or increase Ease")
 
 
-def prepare(context, root, garment, name, surface, ease, max_stretch, detail):
+def prepare(context, root, garment, name, surface, ease, max_stretch, detail, smooth_edges=True):
     """Prepare and check both the document and starting cloth before saving."""
     vertices, all_faces, selected, seams, normals = surface
     margin = max(f.thickness for f in garment.fabrics) / 2 + .001
@@ -136,34 +136,27 @@ def prepare(context, root, garment, name, surface, ease, max_stretch, detail):
                                         max(.004, 6 * max(f.thickness for f in garment.fabrics)))
     frame = np.eye(4) if root is None else np.asarray(root.matrix_world.inverted())
     before_fit = document.dumps(garment)
-    for mesh_edges in (False, True):
-        result = surface_pattern.build(vertices, selected, seams, ease + margin, max_stretch, normals,
-                                       mesh_edges=mesh_edges)
+    result = surface_pattern.build(vertices, selected, seams, ease + margin, max_stretch, normals,
+                                   smooth_edges=smooth_edges)
+    for refinement in range(4):
+        garment = document.loads(before_fit)
+        shape = surface_pattern.add_to_garment(garment, result, name, detail / 4**refinement, frame)
+        garment = document.loads(document.dumps(garment))
         try:
-            for refinement in range(4):
-                garment = document.loads(before_fit)
-                shape = surface_pattern.add_to_garment(garment, result, name, detail / 4**refinement, frame)
-                garment = document.loads(document.dumps(garment))
-                try:
-                    mesh, positions = fitted_mesh(root, garment, shape, vertices, all_faces, margin)
-                    break
-                except meshing.MeshError as error:
-                    if refinement == 3 or not any(word in str(error) for word in ("crosses itself", "touches itself")):
-                        raise
-            data, _ = solver.cloth_input(garment, mesh, positions,
-                                          pin_matrix=None if root is None else np.asarray(root.matrix_world))
-            target = context.scene.designblender.body
-            needs_body = any(a.enabled for a in garment.attachments) or any(
-                pin.enabled and pin.hold == "body" for piece in garment.pieces for pin in piece.pins)
-            bodies = [body.read(context, target)] if needs_body and target is not None else []
-            preview = solver.backend().start(data, bodies, gravity=0)
-            preview.close()
-            return garment, result, shape, mesh, positions
-        except (meshing.MeshError, surface_pattern.SurfaceError, solver.SolverError):
-            if mesh_edges:
+            mesh, positions = fitted_mesh(root, garment, shape, vertices, all_faces, margin)
+            break
+        except meshing.MeshError as error:
+            if refinement == 3 or not any(word in str(error) for word in ("crosses itself", "touches itself")):
                 raise
-            # Difficult corners can leave tiny slivers. Try cuts on existing
-            # edges, retaining the same stretch, seam and collision checks.
+    data, _ = solver.cloth_input(garment, mesh, positions,
+                                  pin_matrix=None if root is None else np.asarray(root.matrix_world))
+    target = context.scene.designblender.body
+    needs_body = any(a.enabled for a in garment.attachments) or any(
+        pin.enabled and pin.hold == "body" for piece in garment.pieces for pin in piece.pins)
+    bodies = [body.read(context, target)] if needs_body and target is not None else []
+    preview = solver.backend().start(data, bodies, gravity=0)
+    preview.close()
+    return garment, result, shape, mesh, positions
 
 
 class DESIGNBLENDER_OT_pattern_from_faces(Operator):
@@ -175,10 +168,12 @@ class DESIGNBLENDER_OT_pattern_from_faces(Operator):
 
     ease: FloatProperty(name="Ease (mm)", default=15, min=0, soft_max=100,
                         description="Room outward along smooth surface normals, in millimeters")
-    max_stretch: FloatProperty(name="Max Stretch (%)", default=5, min=.01, max=50,
+    max_stretch: FloatProperty(name="Max Stretch (%)", default=10, min=.01, max=50,
                                description="Split again if flattening changes any length by more than this percent")
     outline_detail: FloatProperty(name="Outline Detail (mm)", default=1, min=.05, soft_max=5,
-                                  description="Maximum outline fitting error; smaller values keep more points")
+                                  description="Curve fitting detail; smaller values keep more points. Smooth Edges removes small mesh steps first")
+    smooth_edges: BoolProperty(name="Smooth Edges", default=True,
+                                description="Smooth selection steps within one face width; keep corners and marked seams")
     new_garment: BoolProperty(name="Start New Garment", default=True,
                               description="Create a garment; turn off to add sewn pieces to the current garment")
 
@@ -212,7 +207,7 @@ class DESIGNBLENDER_OT_pattern_from_faces(Operator):
             garment = document.new_garment(source.name + " garment") if root is None else store.load(root)
             garment, result, shape, mesh, positions = prepare(
                 context, root, garment, source.name, surface, self.ease / 1000,
-                self.max_stretch / 100, self.outline_detail / 1000)
+                self.max_stretch / 100, self.outline_detail / 1000, self.smooth_edges)
             target = context.scene.designblender.body
             if target is not None and target != source:
                 collision = body.read(context, target)
