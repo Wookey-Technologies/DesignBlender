@@ -207,6 +207,40 @@ class AnimationOutfitTest(unittest.TestCase):
         job.close(message)
         self.assert_records(previous)
 
+    def test_a_jacket_caught_between_crossing_recordings_refuses(self):
+        # The recorded coat closes in through the jacket and past the recorded
+        # shirt, so no path can keep the jacket between them.
+        for root in self.roots:
+            bpy.data.objects.remove(root, do_unlink=True)
+        self.roots, _ = garments(3)
+        shirt, jacket, coat = self.roots
+        outfit.order(self.roots)
+        self.scene.designblender.garment = jacket
+        for other in (shirt, coat):
+            outfit.choose(jacket, other, 'SIMULATE')
+        self.record()
+        obj, inner = shape_object.find(coat), shape_object.find(shirt)
+        world = np.asarray(shape_object.world_matrix(obj))
+        points = animation_cache.positions(obj, 1)  # world coordinates
+        center = points.mean(axis=0)
+        cache = animation_cache.writer(len(points))
+        for size in (1, .97, .90, .80):
+            moved = points.copy()
+            moved[:, :2] = center[:2] + (points[:, :2]-center[:2])*size
+            cache.append((moved-world[:3, 3]) @ np.linalg.inv(world[:3, :3]).T)
+        animation_cache.attach(coat, obj, cache, 1, [])
+        cache.close()
+        previous = [shape_object.find(r)[animation_cache.PROPERTY] for r in self.roots]
+        for other in (shirt, coat):
+            outfit.choose(jacket, other, 'STILL')
+        job = self.job()
+        message = complete(job)
+        self.assertIn('cached garment cannot move safely', message)
+        self.assertGreaterEqual(job.completed, 1)
+        job.close(message)
+        self.assert_records(previous)
+        self.assertEqual(inner[animation_cache.PROPERTY], previous[0])
+
     def test_changing_a_cached_shirts_color_keeps_the_running_outfit_current(self):
         self.record()
         outfit.choose(self.roots[1], self.roots[0], 'STILL')

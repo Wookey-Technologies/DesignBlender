@@ -2577,10 +2577,14 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             if (topology.meshes[topology.vertexMesh[v]].active) {
                 const Vec3 disp = positions.get(v) - previous.get(v);
                 lastStepMaxDisplacement = std::max(lastStepMaxDisplacement, length(disp));
-                Vec3 speed = disp / dt;
-                if (animatedBody && animationDisplacement.size() == positions.size())
-                    speed += animationDisplacement.get(v) / dt;
-                velocity.set(v, quasiStatic?Vec3{}:speed * effVelRet);
+                Vec3 speed = disp / dt, kept = speed * effVelRet;
+                if (animatedBody && animationDisplacement.size() == positions.size()) {
+                    const Vec3 carry = animationDisplacement.get(v) / dt;
+                    speed += carry;
+                    // Over cached cloth, settling stills motion against that cloth only.
+                    kept = animatedCloth ? kept + carry * std::pow(stepVelocityRetention, 120 * dt) : speed * effVelRet;
+                }
+                velocity.set(v, quasiStatic?Vec3{}:kept);
                 metrics.maxSpeed = std::max(metrics.maxSpeed, length(speed));
             }
         double regionalAdvance=trajectory.acceptedProgress-startProgress;

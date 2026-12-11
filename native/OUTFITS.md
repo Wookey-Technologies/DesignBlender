@@ -124,12 +124,12 @@ The walking regressions use the sewn, visibly worn examples above, after
 reading their saved garment documents. Every stored frame is checked for body
 penetration, cloth crossings and contact order, including an independent
 edge/triangle crossing check. The tested sewn tops use 25 mm cloth, and the four-legged example uses 40 mm.
-Both move together cleanly. Reusing either lower recording refuses at frame 2:
-the surface carry would cross a lower triangle. Both earlier recordings remain
-unchanged. Cached tube garments pass, but these worn cached obstacles need a
-solver follow-up; they are not presented as successful jacket or band trials.
+Both move together cleanly, and both upper garments also follow the lower
+garment's recording, whether it was made together or alone. The lower recording
+is never changed. `MOVING_BODY.md` describes how the layers are kept apart and
+lists the cases checked.
 
-The two successful walking runs each store 13 frames at 12 fps over one second.
+The two runs with both garments moving each store 13 frames at 12 fps over one second.
 All 26 frames have zero body penetrations, conservative cloth crossing warnings,
 independent transverse crossings and reversed touching points. The tops have
 1,096 shirt points and 903 jacket points at 25 mm; the blanket and band have
@@ -142,7 +142,7 @@ with a trousers profile, so these are not quiet performance comparisons.
 Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-simulate-*.png`
 and inspected. The blue cropped jacket is visibly outside the gold shirt at
 the neckline and hem; the red band lies over the teal blanket while the legs
-move. No images from a refused cached-cloth run are presented as new results.
+move.
 
 ## Shared search and frame relief (#141)
 

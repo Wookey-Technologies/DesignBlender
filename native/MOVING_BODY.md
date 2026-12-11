@@ -293,16 +293,12 @@ to every garment.
 failures, missing/stale/short/damaged recordings, deletion and independent
 Clear/drape behavior. `test_animated_worn_outfit.py` checks every stored frame
 of sewn tops on a walking body with arms and a band over a walking four-legged
-blanket with both garments moving. Both cached lower garments are also tried:
-these worn cases are refused at frame 2 by the crossing check. The tests require
-both previous recordings to remain unchanged. Simple tube garments do follow
-their cached lower garment successfully; general worn cached obstacles remain
-unfinished. The surface carry can put an upper triangle through a prescribed
-lower triangle; smaller pose subdivisions and rigid fallback do not resolve it.
-A contact correction with a safe path is needed before accepting those cases.
+blanket with both garments moving, then again over the recording of the lower
+one. It also records each lower garment alone and adds a loose jacket, and a
+band at a fast walk. See "Following cached cloth" below for how they stay apart.
 `render_animated_outfit.py` reproduces three views of each mode under `build/`.
 
-The two successful walking runs each store 13 frames at 12 fps over one second.
+The two runs with both garments moving each store 13 frames at 12 fps over one second.
 All 26 frames have zero body penetrations, conservative cloth crossing warnings,
 independent transverse crossings and reversed touching points. The tops have
 1,096 shirt points and 903 jacket points at 25 mm; the blanket and band have
@@ -315,7 +311,41 @@ with a trousers profile, so these are not quiet performance comparisons.
 Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-simulate-*.png`
 and inspected. The blue cropped jacket is visibly outside the gold shirt at
 the neckline and hem; the red band lies over the teal blanket while the legs
-move. No images from a refused cached-cloth run are presented as new results.
+move.
+
+### Following cached cloth
+
+Worn cached garments were refused at frame 2 until the carry kept layers apart.
+Replaying the refused steps showed why. Soft contact lets a few points of two
+touching layers settle 0.001 to 0.05 mm apart, inside a 1 mm contact band. This
+happens in every outfit; when both garments move, the solve moves both. Over a
+cached garment each upper point followed its own nearest surface, and triangles
+between those points moved 0.005 to 0.1 mm differently from the cloth under
+them. That is enough to cross. Halving the pose step could not help, because
+the target itself was on the wrong side, and neither could a rigid fit.
+
+`cloth_separation.cpp` now adjusts that target. Nearby point/triangle and
+edge/edge pairs become linear constraints along their closest direction at the
+start, projected one at a time over the free cloth. Pairs whose path still
+meets add a constraint at the time they meet, for up to 16 rounds. This follows
+published contact methods (Bridson, Fedkiw and Anderson 2002; Harmon, Vouga,
+Tamstorf and Grinspun 2008). The pass only proposes a path. The endpoint,
+element and swept checks above still decide, then the step is halved up to five
+times, and then the run refuses. It runs only with cached cloth and only when
+the plain carry fails a check.
+
+A contact keeps the gap it had, and never less than 0.01 mm. Opening the gaps
+further each step was tried: it unloads the tightest contacts, and a band slid
+37 mm back along its blanket, against 4 mm when the gaps were kept.
+
+Settling damping also needed a frame. It judges motion against the carried
+pose but slowed the cloth in the world, so a light garment resting on a moving
+cached one was dragged backward. With cached cloth it now slows only motion
+relative to the carry; the ordinary velocity retention still applies in the
+world. Other animation keeps its earlier damping, bit for bit, and so still has
+some of this drag.
+
+RESULTS
 
 ## Limited moving-body follow-up (#141)
 

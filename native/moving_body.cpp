@@ -4,6 +4,7 @@
 #include "SansarClothFit/SurfaceValidation.h"
 #include "fast_cloth.h"
 #include "moving_frame.h"
+#include "cloth_separation.h"
 #include <numeric>
 
 namespace SansarClothFit {
@@ -114,6 +115,19 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         for (auto v : topology.colors.ids)
             groups[root(v)].push_back(v);
 
+    const auto carryInHalves = [&] {
+        const auto target = next;
+        auto middle = before;
+        for (uint32_t v = 0; v < positions.size(); ++v)
+            if (prescribed(v))
+                middle.set(v, (before.get(v) + target.get(v)) * .5);
+        positions = before;
+        acceptAnimationPose(middle, subdivision + 1);
+        const auto firstCarry = animationDisplacement;
+        acceptAnimationPose(target, subdivision + 1);
+        for (auto v : topology.colors.ids)
+            animationDisplacement.set(v, firstCarry.get(v) + animationDisplacement.get(v));
+    };
     auto moved = before;
     for (uint32_t v = 0; v < positions.size(); ++v)
         if (prescribed(v))
@@ -205,17 +219,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         {
             if (pass == 2 && subdivision < 3)
             {
-                const auto target = next;
-                auto middle = before;
-                for (uint32_t v = 0; v < positions.size(); ++v)
-                    if (prescribed(v))
-                        middle.set(v, (before.get(v) + target.get(v)) * .5);
-                positions = before;
-                acceptAnimationPose(middle, subdivision + 1);
-                const auto firstCarry = animationDisplacement;
-                acceptAnimationPose(target, subdivision + 1);
-                for (auto v : topology.colors.ids)
-                    animationDisplacement.set(v, firstCarry.get(v) + animationDisplacement.get(v));
+                carryInHalves();
                 return;
             }
             const unsigned count = deformation < 1e-12 || pass == 2 ? 0 : pass == 0 ? 8 : 32;
@@ -241,6 +245,12 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
             for (auto v : group)
                 if (pinFrames[v] != PinFrame::WorldLocked)
                     moved.set(v, rigid.point(before.get(v)) + (pass < 2 ? residual.get(v) : Vec3{}));
+            // Cached cloth has its own safe path below, once every group has a target.
+            if (animatedCloth)
+            {
+                accepted = true;
+                break;
+            }
             std::string reason;
             if (validateSeed(topology, moved, reason, 1, parallelFor) &&
                 validCarryPath(*this, rigidStart, moved))
@@ -255,13 +265,29 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
             ++animationRefusals;
     }
     std::string reason;
-    if (!rigidMotion && !validateSeed(topology, moved, reason, 1, parallelFor))
+    if (!rigidMotion && !animatedCloth && !validateSeed(topology, moved, reason, 1, parallelFor))
         for (auto v : topology.colors.ids)
             if (pinFrames[v] != PinFrame::WorldLocked)
                 moved.set(v, common.point(before.get(v)));
-    if (animatedCloth && (!validateSeed(topology, moved, reason, 1, parallelFor) ||
-                          !validCarryPath(*this, before, moved)))
-        throw std::runtime_error("The cached garment cannot move safely through this outfit. Choose Simulate Too.");
+    if (animatedCloth)
+    {
+        // Touching layers rest microns apart, so a small difference between
+        // their carries would cross. Separate them; only a checked path is used.
+        const auto safe = [&] {
+            return validateSeed(topology, moved, reason, 1, parallelFor) && validCarryPath(*this, before, moved);
+        };
+        if (!safe())
+        {
+            DesignBlender::separateCarry(*this, before, moved);
+            if (!safe())
+            {
+                if (subdivision == 5)
+                    throw std::runtime_error("The cached garment cannot move safely through this outfit. Choose Simulate Too.");
+                carryInHalves();
+                return;
+            }
+        }
+    }
     positions = std::move(moved);
     for (auto v : topology.colors.ids)
         animationDisplacement.set(v, positions.get(v) - before.get(v));

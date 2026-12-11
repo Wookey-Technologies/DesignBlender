@@ -80,6 +80,9 @@ repository, branch `codex/blender-clothing`, commit
   admits interior mesh edges, derives their thickness/contact gap, selects a
   side using layers or arrangement, and measures `dbs_sewn` at that gap. See
   `POCKETS.md` for the scope and reproducible checks.
+- `VbdScene.cpp` applies settling damping relative to the carried pose when an
+  animated outfit follows cached cloth. `cloth_separation.cpp` keeps that cloth
+  apart during the carry; see `MOVING_BODY.md`.
 - `VbdScene.cpp` calls the DesignBlender fast-motion check for guesses and
   color corrections, guards a stalled translation correction, and excludes
   frozen and hand-held points from the free cloth settling estimate, as described above.

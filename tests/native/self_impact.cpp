@@ -316,6 +316,70 @@ static void cachedClothCarry()
                 "Cached cloth must carry its upper garment even without a moving body.");
 }
 
+// A large triangle rests 3 microns above the middle of a cached tent. Its
+// corners follow the tent's still hem while the peak rises.
+static void cachedClothSeparation()
+{
+    const double xyz[]={-.05,-.05,0,.05,-.05,0,.05,.05,0,-.05,.05,0,0,0,.01,
+                        -.04,-.04,.010003,.04,-.04,.010003,0,.05,.010003,
+                        -.04,-.04,.010006,.04,-.04,.010006,0,.05,.010006};
+    double rest[33];std::copy(xyz,xyz+33,rest);
+    for(uint32_t v=5;v<11;++v){rest[3*v]+=v<8?1:2;rest[3*v+2]=0;}
+    const uint32_t ids[]={0,1,4,1,2,4,2,3,4,3,0,4,5,6,7,8,9,10}, fabrics[6]{};
+    const uint8_t locked[]={1,1,1,1,1,0,0,0,1,1,1};
+    std::vector<double> metric;
+    for(uint32_t f=0;f<6;++f)
+        for(unsigned k=0;k<3;++k)for(unsigned a=0;a<2;++a)metric.push_back(rest[3*ids[3*f+k]+a]);
+    const dbs_fabric fabric{3000,3000,25,0,.15,0,.0006};
+    for(const bool trapped:{false,true})
+    {
+        dbs_session s(1);
+        const uint32_t points=trapped?11:8, faces=trapped?6:5;
+        require(dbs_set_cloth(&s,xyz,rest,locked,points,ids,metric.data(),faces,fabrics,&fabric,1),s.message);
+        require(dbs_set_outfit(&s)&&dbs_set_animation_obstacles(&s),s.message);
+        require(dbs_start_animation(&s,0,-INFINITY,.02),s.message);
+        double pose[33];std::copy(xyz,xyz+33,pose);
+        pose[14]+=.0001;
+        const bool moved=dbs_animation_pose(&s,nullptr,0,pose);
+        if(trapped)
+        {
+            require(!moved&&s.message.find("cannot move safely")!=std::string::npos,
+                    "Cloth trapped between crossing cached garments must refuse.");
+            continue;
+        }
+        require(moved,s.message);
+        double result[33];require(dbs_positions(&s,result),s.message);
+        std::string why;
+        require(cf::validateSeed(s.scene.topology,s.scene.positions,why,1),why);
+        const double above=.5*(.5*(result[17]+result[20])+result[23]); // near enough over the peak
+        require(above>.0101&&above<.0103&&result[14]==pose[14],"The upper cloth did not stay on the rising cached cloth.");
+    }
+}
+
+// Cloth riding on a cached garment at rest must not be held back in the world.
+static void cachedClothSettling()
+{
+    dbs_session s(1);
+    const double xyz[]={0,0,0,.1,0,0,0,.1,0,0,0,.05,.1,0,.05,0,.1,.05};
+    const double rest[]={0,0,0,.1,0,0,0,.1,0,1,0,0,1.1,0,0,1,.1,0};
+    const double metric[]={0,0,.1,0,0,.1,0,0,.1,0,0,.1};
+    const uint32_t ids[]={0,1,2,3,4,5}, fabrics[]={0,0};
+    const uint8_t locked[]={1,1,1,0,0,0};
+    const dbs_fabric fabric{3000,3000,25,0,.15,0,.0006};
+    require(dbs_set_cloth(&s,xyz,rest,locked,6,ids,metric,2,fabrics,&fabric,1),s.message);
+    require(dbs_set_outfit(&s)&&dbs_set_animation_obstacles(&s),s.message);
+    require(dbs_start_animation(&s,0,-INFINITY,.02),s.message);
+    const auto v=s.scene.particle(s.clothMesh,3);
+    for(auto k:s.scene.topology.colors.ids)s.scene.velocity.set(k,{.02,0,0});
+    double pose[18];std::copy(xyz,xyz+18,pose);
+    for(unsigned step=0;step<5;++step)
+    {
+        for(uint32_t k=0;k<3;++k)pose[3*k]+=.02/120;
+        require(dbs_animation_pose(&s,nullptr,0,pose)&&dbs_step(&s,1./120),s.message);
+    }
+    require(s.scene.velocity.get(v).x>.0175,"Cloth over a moving cached garment was held back: "+std::to_string(s.scene.velocity.get(v).x));
+}
+
 static void retainedBroadMargin()
 {
     MovingCloth cloth;
@@ -454,6 +518,8 @@ int main()
         fusedRestSearch();
         animationRestSearch();
         cachedClothCarry();
+        cachedClothSeparation();
+        cachedClothSettling();
         retainedBroadMargin();
         steamOutfitRest();
         lockedContacts();

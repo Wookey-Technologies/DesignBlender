@@ -30,15 +30,7 @@ def main():
         camera.data.ortho_scale = 2.1 if kind == 'tops' else 2.25
         for mode in ('SIMULATE', 'STILL'):
             label = f'{kind}-{mode.lower()}'
-            try:
-                reports[label] = animate(roots, target, data, mode)
-            except AssertionError as error:
-                if mode != 'STILL' or 'cached garment cannot move safely' not in str(error):
-                    raise
-                reports[label] = dict(refused=str(error))
-                (ROOT/'build/animated-outfit.json').write_text(json.dumps(reports, indent=2)+'\n')
-                print(label, str(error), flush=True)
-                continue
+            reports[label] = animate(roots, target, data, mode)
             for frame in (1, 4, 10):
                 scene.frame_set(frame)
                 travel = .30*(frame-1)/12
