@@ -327,6 +327,9 @@ def set_piece(
             piece.name = name
         if state is not _UNSET:
             piece.state = state
+    if state is not _UNSET:
+        from . import buttons
+        buttons.reconcile(garment)
 
     if fabric is not _UNSET:
         for piece in linked:

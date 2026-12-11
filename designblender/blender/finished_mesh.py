@@ -67,8 +67,8 @@ def show(root, finished):
                 obj.hide_set(False)
 
     if changed:
-        from . import stitch_mesh
-        stitch_mesh.moved(root)
+        from . import surface_parts
+        surface_parts.moved(root)
 
 
 def simulated(root):
@@ -261,8 +261,8 @@ def create(root, garment):
     obj[_SOURCE], obj[_DOCUMENT] = stamp, root[store.PROPERTY]
     show(root, True)
     data.update()
-    from . import zipper_mesh
-    zipper_mesh.refresh(root, garment)
+    from . import surface_parts
+    surface_parts.refresh(root, garment)
     return obj, result.open_seams
 
 

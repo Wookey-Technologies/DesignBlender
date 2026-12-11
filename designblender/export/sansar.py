@@ -125,6 +125,8 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
     materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric, material_sections)
+    if any(p.buttons or p.buttonholes for p in garment.pieces):
+        warnings.append('Sansar export leaves out buttons and buttonholes.')
     if any(s.zipper is not None for s in garment.seams):
         warnings.append('Sansar export leaves out zipper teeth and slider pulls.')
     owners = garment.edge_owners()
