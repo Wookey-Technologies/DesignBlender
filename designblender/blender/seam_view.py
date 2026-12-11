@@ -9,7 +9,7 @@ from gpu_extras.batch import batch_for_shader
 
 from ..core import sewing
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps, StallHistory
-from . import pattern_editor, shape_object, state, store
+from . import hidden_pieces, pattern_editor, shape_object, state, store
 
 _display = None
 _others = {}
@@ -20,7 +20,7 @@ class Display:
         self.root, self.object = root.name, obj.name
         self.root_uid, self.object_uid = root.session_uid, obj.session_uid
         self.mesh_uid = obj.data.session_uid
-        self.document = root[store.PROPERTY]
+        self.document, self.mesh = root[store.PROPERTY], mesh
         layers = np.array([garment.piece(pid).layer for pid in mesh.pieces])[mesh.vertex_piece]
         self.measure = SeamGaps(sewing.sewn_runs(garment, mesh), mesh.triangles, layers)
         owners = garment.edge_owners()
@@ -229,7 +229,10 @@ def _draw(context, display):
     if display._batches is None:
         outline = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
         color = gpu.shader.from_builtin('POLYLINE_SMOOTH_COLOR')
-        batch = batch_for_shader(color, 'LINES', {'pos': display.lines, 'color': display.line_colors})
+        shown = np.repeat(hidden_pieces.shown_vertices(bpy.data.objects[display.root], display.mesh)[display._pairs].all(axis=1), 2)
+        if not shown.any():
+            return
+        batch = batch_for_shader(color, 'LINES', {'pos': display.lines[shown], 'color': display.line_colors[shown]})
         display._batches = outline, color, batch
     outline, color, batch = display._batches
     depth, blend = gpu.state.depth_test_get(), gpu.state.blend_get()

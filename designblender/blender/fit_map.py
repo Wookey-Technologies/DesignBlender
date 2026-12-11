@@ -18,7 +18,7 @@ from mathutils.bvhtree import BVHTree
 
 from ..core import fit_map as measure
 from ..core.fabric_metric import rest_metric
-from . import animation_cache, body, cloth_drag, shape_object, state, store
+from . import animation_cache, body, cloth_drag, hidden_pieces, shape_object, state, store
 
 _display = None
 _others = {}
@@ -491,7 +491,8 @@ def _draw(context, display):
                                 settings.mode in {'DISTANCE', 'STEAM'})
         display.batch = batch_for_shader(program, 'TRIS', {
             'pos': np.asarray(display.positions[display.measure.vertices], np.float32),
-            'color': colors}, indices=display.measure.corners)
+            'color': colors}, indices=display.measure.corners[hidden_pieces.shown_vertices(
+                bpy.data.objects[display.root], display.mesh)[display.data.triangles[:, 0]]])
     depth, mask, blend = gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get()
     try:
         gpu.state.depth_test_set('LESS_EQUAL')
