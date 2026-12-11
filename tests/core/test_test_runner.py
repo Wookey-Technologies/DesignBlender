@@ -150,7 +150,7 @@ class RunnerTest(unittest.TestCase):
 
     def test_summary_reports_all_failures_and_manifest_process_status(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             tests = root / "tests/blender"
             tests.mkdir(parents=True)
             for name in ("test_a.py", "test_b.py"):

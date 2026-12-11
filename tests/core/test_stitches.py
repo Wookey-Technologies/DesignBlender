@@ -25,7 +25,7 @@ class StitchesTest(unittest.TestCase):
         self.assertEqual(doc.loads(doc.dumps(self.g)), self.g)
         data = json.loads(doc.dumps(self.g))
         self.assertEqual(data['schema_version'], doc.SCHEMA_VERSION)
-        for version in range(1, doc.SCHEMA_VERSION):
+        for version in range(1, 5):
             old = copy.deepcopy(data)
             old['schema_version'] = version
             del old['garment']['stitches']

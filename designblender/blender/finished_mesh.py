@@ -9,7 +9,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from ..core import drape, fabrics, finish, meshing, placement
+from ..core import drape, fabrics, finish, meshing, placement, sewing
 from . import fabric_look, graphic_look, shape_object, simulate, state, store
 
 MARK = "designblender_finished"
@@ -140,7 +140,7 @@ def create(root, garment):
     mesh, positions, _ = shape_object.starting_shape(root, garment)
     if not mesh.pieces:
         raise placement.PlacementError("Place at least one piece in 3D first")
-    shape, chains = _source(root, mesh, positions)
+    shape, chains = _source(root, mesh, positions, sewing.sewn_runs(garment, mesh))
     result = finish.build(garment, shape, chains)
     if not len(result.faces):
         raise placement.PlacementError("The current cloth has no faces")
@@ -261,11 +261,15 @@ def create(root, garment):
     obj[_SOURCE], obj[_DOCUMENT] = stamp, root[store.PROPERTY]
     show(root, True)
     data.update()
+    from . import zipper_mesh
+    zipper_mesh.refresh(root, garment)
     return obj, result.open_seams
 
 
-def _source(root, mesh, positions):
+def _source(root, mesh, positions, chains=None):
     """Keep hand-edited topology when the pattern still matches; remap its seams."""
+    # With no override this helper remaps full pairings, including open zipper teeth.
+    chains = mesh.chains if chains is None else chains
     obj = shape_object.find(root)
     current = shape_object.read(obj) if obj else None
     if current is not None:
@@ -280,9 +284,9 @@ def _source(root, mesh, positions):
                 lookup[key] = -1 if key in lookup else i
             mapping = np.array([lookup.get((int(piece), *point), -1)
                                 for piece, point in zip(mesh.vertex_piece, mesh.rest.astype(np.float32))])
-            chains = [meshing.SeamChain(c.seam, mapping[c.a], mapping[c.b]) for c in mesh.chains]
+            chains = [meshing.SeamChain(c.seam, mapping[c.a], mapping[c.b], c.fractions) for c in chains]
             return current, chains
-    return drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, positions), mesh.chains
+    return drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, positions), chains
 
 
 class DESIGNBLENDER_OT_create_finished_mesh(Operator):

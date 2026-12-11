@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core.document import Attachment, Fabric, Span, new_garment
+from designblender.core.document import Attachment, Fabric, Seam, Span, new_garment
 from designblender.core.meshing import GarmentMesh, SeamChain
 from designblender.export import sansar, sansar_glb, sansar_payload
 from samples import add_rectangle
@@ -57,6 +57,8 @@ def _make_two_piece_garment():
     g = new_garment("TwoQuads")
     add_rectangle(g, "Front", 0.4, 0.5)
     add_rectangle(g, "Back", 0.3, 0.5)
+    g.seams.append(Seam('seam-1', [Span(g.pieces[0].outline[1].id)],
+                        [Span(g.pieces[1].outline[3].id, 1, 0)]))
     return g
 
 
@@ -99,6 +101,9 @@ class WeldingTest(unittest.TestCase):
         g = new_garment("Three")
         for name in ("Front", "Back", "Gusset"):
             add_rectangle(g, name, 0.2, 0.2)
+        for i in (0, 1):
+            g.seams.append(Seam(f'seam-{i+1}', [Span(g.pieces[i].outline[0].id)],
+                                [Span(g.pieces[i+1].outline[0].id)]))
         r, t = _quad_piece(0.2, 0.2)
         rest = np.vstack([r, r, r])
         vp = np.repeat([0, 1, 2], 4)
@@ -153,6 +158,7 @@ class WeldingTest(unittest.TestCase):
     def test_collapsed_triangle_after_welding_is_rejected(self):
         g = new_garment("Collapse")
         piece = add_rectangle(g, "Pocket", 0.2, 0.2)
+        g.seams.append(Seam('seam-1', [Span(piece.outline[0].id)], [Span(piece.outline[1].id)]))
         r, t = _quad_piece(0.2, 0.2)
         # Sew two vertices of the same triangle together.
         mesh = GarmentMesh(
@@ -200,6 +206,8 @@ class WeldingTest(unittest.TestCase):
         g = new_garment("Flattened")
         add_rectangle(g, "Front", 0.2, 0.2)
         add_rectangle(g, "Back", 0.2, 0.2)
+        g.seams.append(Seam('seam-1', [Span(g.pieces[0].outline[0].id)],
+                            [Span(g.pieces[1].outline[0].id)]))
         rest = np.array([
             [0.0, 0.0], [0.05, 0.1], [0.0, 0.2],  # Front: non-degenerate in pattern
             [0.0, 0.1], [0.2, 0.0], [0.2, 0.2],   # Back

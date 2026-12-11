@@ -384,14 +384,16 @@ def check_flipped_seams(positions, triangles, chains):
 
 def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
     """Run all five garment checks and return their Findings in display order."""
+    from .sewing import sewn_runs
+    chains = sewn_runs(garment, mesh)
     pen = (check_body_penetration(body_vertices, body_triangles, positions)
            if body_vertices is not None and body_triangles is not None
            else Finding("body_penetration", "Inside body", "No body chosen", 0, np.empty(0, int),
                         detail={"deepest": 0.0}, skipped=True))
     return [
         pen,
-        check_cloth_crossings(positions, mesh.triangles, mesh.chains),
-        check_open_seams(positions, mesh.chains),
-        check_seam_lengths(garment, mesh.chains),
-        check_flipped_seams(positions, mesh.triangles, mesh.chains),
+        check_cloth_crossings(positions, mesh.triangles, chains),
+        check_open_seams(positions, chains),
+        check_seam_lengths(garment, chains),
+        check_flipped_seams(positions, mesh.triangles, chains),
     ]

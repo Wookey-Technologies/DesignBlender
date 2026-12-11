@@ -22,7 +22,7 @@ from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
-from ..core import bands, curves, document, editing, fabrics, graphics, picking, stitches
+from ..core import bands, curves, document, editing, fabrics, graphics, picking, sewing, stitches, zippers
 from ..core.document import piece_edges
 from . import fabric_look, graphic_look, state, store, stitch_draw
 
@@ -179,8 +179,11 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
         chosen = seam.id in selection
         hovered = hover is not None and hover.id == seam.id
         color = seam_color(seam) if seam.enabled else _SEAM_OFF
-        add_seam(drawing, seam.a, seam.b, owners, 5.0 if chosen or hovered else 3.0, color,
+        width = 5.0 if chosen or hovered else 3.0
+        add_seam(drawing, seam.a, seam.b, owners, width, color,
                  format_length if chosen and len(selection) <= _MAX_LENGTHS else None, handles=chosen)
+        if seam.zipper is not None:
+            _build_zipper(drawing, garment, seam, width, color)
     if hover is not None and hover.kind == "edge" and hover.id in owners:
         piece, edge = owners[hover.id]
         drawing.lines.append((picking.path_polyline(piece, [edge]), 3.0, _HOVER))
@@ -346,6 +349,34 @@ def _build_grain(drawing, piece, middle, reach):
     drawing.lines.append((np.array([center - along * reach, tip]), 1.0, _GRAIN))
     barbs = [tip - (along * 2 + across) * reach * 0.12, tip, tip - (along * 2 - across) * reach * 0.12]
     drawing.lines.append((np.array(barbs), 1.0, _GRAIN))
+
+
+def _build_zipper(drawing, garment, seam, width, color):
+    closed = seam.zipper.closed if seam.enabled else 0
+    for spans in (seam.a, seam.b):
+        length = sewing.side_length(garment, spans)
+        count = min(4096, max(2, int(np.ceil(length / .004))))
+        fractions = np.unique(np.r_[np.linspace(0, 1, count+1), closed])
+        samples = zippers.side_points(garment, spans, fractions)
+        points = np.array([editing.to_table(garment.piece(pid), p) for pid, p, _, _ in samples])
+        # Bright crossbars mark teeth; the open portion has a thin, dashed center.
+        for i, (pid, point, tangent, _) in enumerate(samples):
+            piece = garment.piece(pid)
+            across = np.array([-tangent[1], tangent[0]]) * .003
+            tick = editing.to_table(piece, np.array([point-across, point+across]))
+            if fractions[i] <= closed and closed > 0:
+                drawing.lines.append((tick, 2, color))
+            elif i % 2 == 0:
+                drawing.lines.append((tick, 1, (*color[:3], .45)))
+        for i in range(len(fractions)-1):
+            if fractions[i] >= closed:
+                # Cover the plain-seam center before drawing open dashes.
+                drawing.lines.append((points[i:i+2], width+1, (.12, .12, .12, 1)))
+                if i % 2 == 0:
+                    drawing.lines.append((points[i:i+2], 1, color))
+        slider = points[int(np.argmin(abs(fractions-closed)))]
+        drawing.points.append((slider[None], 12, color))
+        drawing.labels.append((slider + (0, .012), 'Zipper'))
 
 
 def add_side(drawing, spans, owners, width, color):
