@@ -100,7 +100,7 @@ def _search_radius(data):
             f"A piece has cloth points about {low * 1000:.1f} mm apart, too close for fabric "
             f"{thickness * 1000:.1f} mm thick. Use a particle distance of at least "
             f"{np.ceil(smallest / 0.5 * 1000):.0f} mm, thinner fabric, or a wider piece.")
-    return max(min(0.6 * low, 0.012), smallest)
+    return max(0.6 * low, smallest)
 
 
 class _Simulation:

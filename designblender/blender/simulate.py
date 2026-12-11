@@ -93,7 +93,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
             raise solver.SolverError("Set Scene Properties > Units > Unit Scale to 1.0")
         backend = solver.backend()
         target = context.scene.designblender.body
-        bodies = [] if target is None else [body.read(context, target)]
+        bodies = [] if target is None else [body.read(
+            context, target, report=lambda message: self.report({"INFO"}, message))]
 
         root = state.root(context)
         garment = store.load(root)

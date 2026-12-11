@@ -14,7 +14,6 @@ from designblender.blender import edit_tools, fabric_panels, finished_mesh, patt
 from designblender.core import document, editing, graphics, lines, stitches
 from stitch_samples import tank
 
-TEMP = '/private/tmp/claude-501/s/714793932895/scratchpad/stitch-1'
 
 
 class StitchTest(unittest.TestCase):
@@ -209,7 +208,7 @@ class StitchTest(unittest.TestCase):
         custom = bpy.data.materials.new('Saved thread')
         thread.data.materials[0] = custom
         stitch_mesh.refresh(self.root)
-        with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder, 'thread.blend'))
             bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
             bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
@@ -254,7 +253,7 @@ class StitchTest(unittest.TestCase):
         thread.data.vertices[0].co.z += 100
         self.assertEqual(check_tools._stamp(bpy.context, self.root), before)
         mesh, _, _ = shape_object.starting_shape(self.root, store.load(self.root))
-        with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder, 'cloth.glb'))
             sansar_export.export(bpy.context, self.root, path)
             _, payload = sansar_glb.verify_garment_glb(Path(path).read_bytes())

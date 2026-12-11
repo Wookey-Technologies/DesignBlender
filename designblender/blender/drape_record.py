@@ -35,7 +35,7 @@ def clearance(body, positions):
 
 
 def write(mesh, body, positions, settled):
-    """Replace the record with the simulation's body snapshot, or remove it."""
+    """Hash the prepared collision surface used by the solver, including caps."""
     if body is None:
         clear(mesh)
         return
