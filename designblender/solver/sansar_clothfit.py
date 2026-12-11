@@ -88,7 +88,9 @@ def _rest_spacing(data):
     """The smallest piece's fifth-percentile triangle height, in meters."""
     if len(data.triangles) == 0:
         raise SolverError("The garment has no cloth to simulate.")
-    a, b, c = (data.rest[data.triangles[:, k]] for k in range(3))
+    # Shrinkage changes the cloth's own lengths but not the pattern in `rest`.
+    corners = data.metric if data.metric_rest else data.rest[data.triangles]
+    a, b, c = corners.transpose(1, 0, 2)
     u, v = b - a, c - a
     longest = np.max([np.linalg.norm(e, axis=1) for e in (u, v, c - b)], axis=0)
     height = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / np.maximum(longest, 1e-12)

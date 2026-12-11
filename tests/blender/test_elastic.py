@@ -13,6 +13,7 @@ from designblender.blender import elastic_tools, pattern_editor, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document as d, editing, elastic, lines, meshing
 from designblender.export import sansar
+from designblender.solver.sansar_clothfit import _search_radius
 import test_fit
 from test_fabrics import run
 from test_folds import strip
@@ -246,6 +247,12 @@ class TreatmentSolverTest(unittest.TestCase):
         p.shrink_weft = .000000001
         _, data = flat(g)
         self.assertTrue(data.metric_rest)
+
+    def test_collision_search_follows_the_shrunk_spacing(self):
+        g, p = panel()
+        before = _search_radius(flat(g)[1])
+        p.shrink_warp = p.shrink_weft = 40
+        self.assertAlmostEqual(_search_radius(flat(g)[1]), .6 * before)
 
     def test_elastic_alone_preserves_the_center_of_mass(self):
         g, p = panel()
