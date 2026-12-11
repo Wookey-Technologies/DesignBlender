@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -325,6 +325,23 @@ class Stitch:
 
 
 @dataclass
+class Trim:
+    """A cord diameter or binding coverage on each face, in meters.
+
+    Fabric None uses the owning piece's fabric. Trims decorate the cloth;
+    they add no solver particles or constraints.
+    """
+
+    id: str
+    name: str
+    spans: list[Span]
+    kind: Literal['piping', 'binding'] = 'piping'
+    width: float = 0.004
+    color: Vec3 = (0.65, 0.5, 0.3)
+    fabric: Optional[str] = None
+
+
+@dataclass
 class Pair:
     """Two pieces that are mirror images of each other.
 
@@ -373,6 +390,7 @@ class Garment:
     attachments: list[Attachment] = field(default_factory=list)
     stitches: list[Stitch] = field(default_factory=list)
     elastics: list[Elastic] = field(default_factory=list)
+    trims: list[Trim] = field(default_factory=list)
 
     def new_id(self, kind: str) -> str:
         """Return an unused ID such as "edge-12"."""
@@ -635,6 +653,14 @@ def validate(garment: Garment) -> None:
                 say(f"{stitch.id} must stay within 0 to 1 of {span.edge}")
             if span.start == span.end:
                 say(f"{stitch.id} has no length on {span.edge}")
+
+    from . import trims
+    for trim in garment.trims:
+        claim(trim.id, 'piping or binding')
+        if not trim.id.startswith('trim-'):
+            say(f'{trim.id} must be a trim ID')
+        for problem in trims.problems(garment, trim):
+            say(f'{trim.id} {problem}')
 
     pieces = {p.id: p for p in garment.pieces}
     paired: set[str] = set()
@@ -931,6 +957,8 @@ def loads(text: str) -> Garment:
             if isinstance(piece, dict):
                 piece.setdefault('layer', 0)
                 piece.setdefault('pressure', 0.0)
+    if version < 12 and isinstance(data.get('garment'), dict):
+        data['garment'].setdefault('trims', [])
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment

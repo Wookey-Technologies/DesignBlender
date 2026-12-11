@@ -44,7 +44,7 @@ def save(root, garment, undo_message=None):
     from . import fabric_look, surface_parts
 
     text = document.dumps(garment)
-    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin)-\d', root[PROPERTY]):
+    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin|trim)-\d', root[PROPERTY]):
         from ..core import buttons
         before = document.loads(root[PROPERTY])
         for label, collection in (('buttons and buttonholes', buttons.items), ('pins', lambda p: p.pins)):
@@ -53,6 +53,17 @@ def save(root, garment, undo_message=None):
             if removed:
                 bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
                     message=f'Removed {label}: ' + ', '.join(removed))
+        from ..core import trims
+        for trim in garment.trims:
+            problem = trims.geometry_problem(garment, trim)
+            if problem:
+                bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
+                    message=f'{trim.name}: {problem}. Trim is hidden until it fits')
+        present_trims = {t.id for t in garment.trims}
+        removed_trims = [t.name for t in before.trims if t.id not in present_trims]
+        if removed_trims:
+            bpy.ops.designblender._fabric_report('EXEC_DEFAULT',
+                message='Removed piping or binding: ' + ', '.join(removed_trims))
         current = {b.id: b for p in garment.pieces for b in p.buttons}
         released = [b.id for p in before.pieces for b in p.buttons if b.fastened
                     and b.id in current and not current[b.id].fastened]

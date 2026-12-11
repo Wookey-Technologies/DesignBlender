@@ -15,8 +15,8 @@ _cache = {}
 
 
 def kinds():
-    from . import stitch_mesh, zipper_mesh, button_mesh
-    return stitch_mesh, zipper_mesh, button_mesh
+    from . import stitch_mesh, zipper_mesh, button_mesh, trim_mesh
+    return stitch_mesh, zipper_mesh, button_mesh, trim_mesh
 
 
 def find(root, mark):
@@ -34,6 +34,7 @@ def remove(root, kind):
         del root[kind._HAS]
     _cache.pop((root.name, kind.MARK), None)
     if not any(root.get(k._HAS) for k in kinds()):
+        _cache.pop((root.name, 'live-surface'), None)
         _dirty.discard(root.name)
         _busy.discard(root.name)
         _active.discard(root.name)
@@ -75,21 +76,31 @@ def _materials(root, items, obj, kind):
                 del links[old], colors[old]
         mat = links.get(sid)
         if mat is None:
-            mat = bpy.data.materials.new(name)
+            mat = kind.new_material(root, sid, name) if hasattr(kind, 'new_material') else bpy.data.materials.new(name)
             mat.use_nodes = True
-            mat.node_tree.nodes.get('Principled BSDF').inputs['Roughness'].default_value = kind.ROUGHNESS
+            surface = mat.node_tree.nodes.get('Principled BSDF')
+            if surface:
+                surface.inputs['Roughness'].default_value = kind.ROUGHNESS
             links[sid] = mat
+        if hasattr(kind, 'update_material'):
+            kind.update_material(root, sid, mat)
         if sid not in colors or tuple(colors[sid]) != tuple(color):
             mat.diffuse_color = (*color, 1)
             surface = mat.node_tree.nodes.get('Principled BSDF') if mat.use_nodes else None
             if surface:
                 surface.inputs['Base Color'].default_value = (*color, 1)
+            if hasattr(kind, 'color_material'):
+                kind.color_material(mat, color)
             colors[sid] = color
         result.append(mat)
     return result
 
 
-def _surface(source, depsgraph):
+class Surface(tuple):
+    """Front triangles, with the back available to folded edge treatments."""
+
+
+def _surface(source, depsgraph, both=False, cache=None):
     """Evaluated front triangles, after subdivision and thickness.
 
     Fronts have positive rest area, backs negative, and rims no rest area.
@@ -99,6 +110,16 @@ def _surface(source, depsgraph):
     evaluated = source.evaluated_get(depsgraph)
     mesh = evaluated.to_mesh()
     try:
+        signature = (source.session_uid, source.data.session_uid, len(mesh.vertices), len(mesh.loops), len(mesh.polygons), both)
+        if cache is not None and cache.get('signature') == signature:
+            local = np.empty(len(mesh.vertices)*3, np.float32)
+            mesh.vertices.foreach_get('co', local)
+            world = np.array(shape_object.world_matrix(source))
+            positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
+            result = Surface((*cache['front'], positions[cache['front_vertices']]))
+            result.back = (*cache['back'], positions[cache['back_vertices']]) if both else None
+            result.mid_surface = cache['mid_surface']
+            return result
         rest_attr = mesh.attributes.get(shape_object._REST)
         own_attr = mesh.attributes.get(shape_object._PIECE)
         if rest_attr is None or own_attr is None:
@@ -124,7 +145,14 @@ def _surface(source, depsgraph):
         positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
         corners = positions[vertices.reshape(-1, 3)]
         pieces = list(source.data.get(shape_object._MARK, source.data.get(finished_mesh._PIECES, ())))
-        return pieces, owner[front], flat[front].astype(float), corners[front]
+        result = Surface((pieces, owner[front], flat[front].astype(float), corners[front]))
+        result.back = (owner[area < -1e-20], flat[area < -1e-20].astype(float), corners[area < -1e-20]) if both else None
+        result.mid_surface = shape_object._MARK in source.data
+        if cache is not None:
+            cache.update(signature=signature, front=result[:3], front_vertices=vertices.reshape(-1, 3)[front],
+                         back=result.back[:2] if both else None, back_vertices=vertices.reshape(-1, 3)[area < -1e-20],
+                         mid_surface=result.mid_surface)
+        return result
     finally:
         evaluated.to_mesh_clear()
 
@@ -133,11 +161,18 @@ def _source(root):
     return finished_mesh.find(root) if root.get(finished_mesh._SHOW) else shape_object.find(root)
 
 
-def refresh(root, garment=None):
+def refresh(root, garment=None, live=False):
     global _refreshing
     if _refreshing:
         return
-    garment = garment if garment is not None else store.load(root)
+    live_cache = _cache.setdefault((root.name, 'live-surface'), {}) if live else None
+    if garment is None:
+        saved = live_cache.get('document') if live_cache is not None else None
+        garment = saved[1] if saved and saved[0] == root[store.PROPERTY] else store.load(root)
+    if live_cache is not None:
+        live_cache['document'] = root[store.PROPERTY], garment
+    else:
+        _cache.pop((root.name, 'live-surface'), None)
     present = []
     for kind in kinds():
         items = list(kind.items(garment))
@@ -151,9 +186,13 @@ def refresh(root, garment=None):
         return
     _active.add(root.name)
     _watch()
-    if simulate.running():
+    if simulate.running() and not live:
         moved(root)
         return
+    if live:
+        present = [(kind, items) for kind, items in present if getattr(kind, 'LIVE', False)]
+        if not present:
+            return
     source = _source(root)
     if source is None or source.mode == 'EDIT':
         for kind, _ in present:
@@ -165,20 +204,22 @@ def refresh(root, garment=None):
         return
     _refreshing = True
     try:
-        surface = _surface(source, bpy.context.evaluated_depsgraph_get())
+        surface = _surface(source, bpy.context.evaluated_depsgraph_get(), both=any(getattr(k, 'BOTH', False) for k, _ in present), cache=live_cache)
         if surface is None:
             return
         for kind, items in present:
             obj = find(root, kind.MARK)
             cache = _cache.setdefault((root.name, kind.MARK), {})
             positions, faces, indices = kind.geometry(garment, surface, cache)
+            if hasattr(kind, 'clearance'):
+                positions = kind.clearance(root, source, positions, cache)
             materials = _materials(root, items, obj, kind)
             if obj is None:
                 data = bpy.data.meshes.new(root.name + ' ' + kind.NAME)
                 obj = bpy.data.objects.new(data.name, data)
                 obj[kind.MARK] = True
                 obj.parent = root
-                obj.hide_select = True
+                obj.hide_select = not getattr(kind, 'SELECTABLE', False)
                 for collection in root.users_collection:
                     collection.objects.link(obj)
             elif obj.data.users > 1:
@@ -187,19 +228,31 @@ def refresh(root, garment=None):
             world = np.array(shape_object.world_matrix(obj).inverted())
             local = positions @ world[:3, :3].T + world[:3, 3]
             # Stable mesh IDs keep undo snapshots and user material slots intact.
-            data.clear_geometry()
-            data.from_pydata(local.tolist(), [], faces)
+            topology = (data.session_uid, cache.get('plan_stamp'), cache.get('topology'), len(positions), len(faces))
+            same = getattr(kind, 'LIVE', False) and cache.get('uploaded') == topology
+            if same:
+                data.vertices.foreach_set('co', local.ravel().astype(np.float32))
+            else:
+                data.clear_geometry()
+                data.from_pydata(local.tolist(), [], faces)
+                cache['uploaded'] = topology
             if list(data.materials) != materials:
                 data.materials.clear()
                 for mat in materials:
                     data.materials.append(mat)
-            data[kind._SLOTS] = [sid for sid, _, _ in items]
-            data.polygons.foreach_set('material_index', np.array(indices, np.int32))
-            data.polygons.foreach_set('use_smooth', np.ones(len(faces), bool))
+            if not same:
+                data[kind._SLOTS] = [sid for sid, _, _ in items]
+                data.polygons.foreach_set('material_index', np.array(indices, np.int32))
+                data.polygons.foreach_set('use_smooth', np.ones(len(faces), bool))
+                if 'uv' in cache:
+                    data.uv_layers.new(name='Pattern').uv.foreach_set('vector', cache['uv'].ravel().astype(np.float32))
             _visibility(obj, source)
             data.update()
+            if hasattr(kind, 'deform'):
+                kind.deform(obj, source)
         _dirty.discard(root.name)
-        _busy.discard(root.name)
+        if not live:
+            _busy.discard(root.name)
     finally:
         _refreshing = False
 
@@ -210,7 +263,7 @@ def moved(root):
     if simulate.running():
         for kind in kinds():
             obj = find(root, kind.MARK)
-            if obj and not obj.hide_viewport:
+            if obj and not getattr(kind, 'LIVE', False) and not obj.hide_viewport:
                 obj.hide_viewport = obj.hide_render = True
         _busy.add(root.name)
     else:
@@ -243,6 +296,8 @@ def _tick():
     for root in roots:
         if simulate.running():
             moved(root)
+            if any(getattr(kind, 'LIVE', False) and root.get(kind._HAS) for kind in kinds()):
+                refresh(root, live=True)
         elif root.name in _dirty or root.name in _busy:
             refresh(root)
         else:

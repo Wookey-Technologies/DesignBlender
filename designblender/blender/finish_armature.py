@@ -224,6 +224,60 @@ def attach(obj, target):
     apply(obj, prepare(obj, target))
 
 
+def follow_surface(obj, source):
+    """Give a surface part the cloth's weights, including evaluated thickness.
+
+    The part was built in the current pose. Inverting that same pose keeps it
+    in place and lets Blender deform it during animation, export and rendering.
+    """
+    if not len(obj.data.vertices):
+        return
+    rig = source.get(_RIG)
+    if not rig:
+        for modifier in list(obj.modifiers):
+            if modifier.type == 'ARMATURE':
+                obj.modifiers.remove(modifier)
+        if _RIG in obj:
+            del obj[_RIG]
+        return
+    names = [b.name for b in rig.data.bones if b.use_deform]
+    graph = bpy.context.evaluated_depsgraph_get()
+    evaluated = source.evaluated_get(graph)
+    data = evaluated.to_mesh(preserve_all_data_layers=True, depsgraph=graph)
+    try:
+        data.calc_loop_triangles()
+        triangles = np.array([t.vertices[:] for t in data.loop_triangles])
+        world = np.array(shape_object.world_matrix(source))
+        points = _positions(data) @ world[:3, :3].T + world[:3, 3]
+        groups = {g.index: names.index(g.name) for g in source.vertex_groups if g.name in names}
+        weights = np.zeros((len(points), len(names)))
+        for vertex in data.vertices:
+            for group in vertex.groups:
+                if group.group in groups:
+                    weights[vertex.index, groups[group.group]] = group.weight
+    finally:
+        evaluated.to_mesh_clear()
+    tree = BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
+    world = np.array(shape_object.world_matrix(obj))
+    positions = _positions(obj.data) @ world[:3, :3].T + world[:3, 3]
+    result = np.zeros((len(positions), len(names)))
+    for i, point in enumerate(positions):
+        hit, _, face, _ = tree.find_nearest(point)
+        a, b, c = points[triangles[face]]
+        arms = np.column_stack((b-a, c-a))
+        u, v = np.linalg.lstsq(arms, np.array(hit)-a, rcond=None)[0]
+        bary = np.maximum([1-u-v, u, v], 0)
+        result[i] = bary @ weights[triangles[face]] / bary.sum()
+    # Keep the same four-influence limit as the cloth without blurring its weights.
+    keep = np.argsort(-result, axis=1, kind='stable')[:, :4]
+    limited = np.zeros_like(result)
+    np.put_along_axis(limited, keep, np.take_along_axis(result, keep, axis=1), axis=1)
+    limited /= np.maximum(limited.sum(axis=1)[:, None], 1e-30)
+    volume = source.get(_VOLUME, False)
+    rest = _unpose(obj, rig, volume, names, limited)
+    apply(obj, (rig, volume, names, limited, rest))
+
+
 def clearance(obj):
     """Change thickness or density in the posed cloth, then store it un-posed again."""
     from . import finish_clearance

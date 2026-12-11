@@ -900,6 +900,7 @@ def _join_one(garment, seam, keep_line):
     dropped_spans = sum(s.edge in removed for item in garment.attachments for s in item.spans) if not keep_line else 0
     dropped_thread = sum(s.edge in removed for item in garment.stitches for s in item.spans) if not keep_line else 0
     dropped_elastic = sum(s.edge in removed for item in garment.elastics for s in item.spans) if not keep_line else 0
+    dropped_trim = sum(s.edge in removed for item in garment.trims for s in item.spans) if not keep_line else 0
     def rewrite(span):
         if span.edge not in removed:
             return [span]
@@ -926,6 +927,8 @@ def _join_one(garment, seam, keep_line):
         garment.stitches = thread
         stitches.join_spans(garment, {s.edge for s in old_a}, rewrite, a_on_left)
         stitches.join_spans(garment, {s.edge for s in old_b}, rewrite, not a_on_left)
+    if dropped_trim:
+        messages.append("Removed piping or binding along the joined edge")
     if dropped_thread:
         messages.append("Dropped the topstitching along the joined edge")
     if dropped_elastic:
@@ -1052,6 +1055,7 @@ def _insert_gap_in_seams(garment, before_edge_id, after_edge_id, gap_edge_id):
     targets += [(a, "spans") for a in garment.attachments]
     targets += [(s, "spans") for s in garment.stitches]
     targets += [(s, "spans") for s in garment.elastics]
+    targets += [(s, "spans") for s in garment.trims]
     for item, side in targets:
         old = getattr(item, side)
         if len(old) < 2:
