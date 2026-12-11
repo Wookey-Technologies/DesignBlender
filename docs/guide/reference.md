@@ -1067,7 +1067,8 @@ With no usable body, finishing keeps the cloth as it is.
 
 Use **File > Export > Sansar Garment (.glb)**, or **Sansar Export > Sansar
 Garment (.glb)** in the 3D sidebar. Choose **Garment Faces** for the direction
-the garment's front actually faces in Blender, then a Sansar **Fabric** preset.
+the garment's front actually faces in Blender. **Format** defaults to
+**Version 1 (current Sansar)**, which uses a Sansar **Fabric** preset.
 **-Y** rotates the export to Sansar's +Y forward; **+Y** keeps its facing.
 Fabric offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
 These are Sansar presets, separate from the fabric used to drape in Blender.
@@ -1077,9 +1078,9 @@ remain if a later file fails. Export keeps the editing colorway, selection and
 undo history, including on failure.
 
 Export uses the simulated garment rather than the smoothed, thickened finished
-mesh. Simulate on the intended body and close seams first. Export refuses seam
-gaps over 2 mm, using the same limit as sewing feedback and Check Garment.
-It welds the seam edges and checks the GLB before writing.
+mesh. Simulate on the intended body first. Version 1 refuses seam gaps over
+2 mm, using the same limit as sewing feedback and Check Garment. It welds the
+closed seam edges. Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
 
@@ -1089,6 +1090,26 @@ Read the reported pixels per centimeter to judge small detail. Fabric sections
 retain roughness. Missing images or unsupported materials fall back to fabric
 color with a message. Artwork also appears on the inside face in this version.
 Separate zipper parts, piping, binding, buttons and buttonholes are omitted.
+
+**Version 2 (draft)** keeps each piece's fabric, grain, shrinkage, layer and
+pressure, sewn seams and fold angles, internal folds, held bands, enabled pins,
+elastic and fastened button pairs. Closed sewing is welded; sewing that is
+still open keeps its pairs. Close diamond darts first: the draft cannot fully
+describe an open dart with a shared tip at both ends.
+Steam changes local rest size separately from the flat pattern. Held bands
+keep their covered area and use the receiving program's default stiffness
+unless you set one. Frozen pieces do not become pins. The recorded drape body,
+when available, is a starting hint; exporting also works without it. Mirrored
+3D objects keep their front faces in version 2; object scale changes the drape
+while the pattern keeps its own rest size.
+
+Version 2 reports omitted hardware and its weight, button and buttonhole
+geometry, piping, binding and zipper parts by name. Elastic below 50% relaxed
+length and Poisson ratios outside the format's limits are limited with a
+message. Both formats share the render materials, texture controls and content
+checks. An invalid export leaves the existing target file alone.
+**Sansar cannot read version 2 yet.** Use it to inspect or exchange the draft
+cloth data in an ordinary GLB viewer; use version 1 for current Sansar files.
 
 **Sansar export has not been tried in the Sansar client yet.** A successful
 export here proves that the file was written and checked, not that it has been

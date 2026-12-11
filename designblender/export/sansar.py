@@ -422,8 +422,8 @@ def _piece_list_name(pieces, indices):
 # --- Pattern layout: corner rest & UVs ----------------------------------------
 
 
-def _layout_pattern(garment, pieces, mesh):
-    """Shelf-pack pieces without rotation or overlap; build corner_rest and corner_uvs."""
+def _pack_pattern(pieces, mesh):
+    """Shelf-pack pieces without rotation or overlap."""
     boxes = []
     for i in range(len(pieces)):
         own = mesh.vertex_piece == i
@@ -467,6 +467,19 @@ def _layout_pattern(garment, pieces, mesh):
     for i, offset in offsets.items():
         own = mesh.vertex_piece == i
         packed_m[own] = mesh.rest[own] + offset
+
+    return packed_m, offsets, total_w, total_h, span
+
+
+def pattern_uvs(pieces, mesh):
+    """Pack the original patterns into one UV map without changing their rest shape."""
+    packed_m, _, _, _, span = _pack_pattern(pieces, mesh)
+    return (packed_m * ((1.0 - 2.0 * _UV_MARGIN) / span) + _UV_MARGIN)[mesh.triangles]
+
+
+def _layout_pattern(garment, pieces, mesh):
+    """Build v1's packed rest charts and UVs."""
+    packed_m, offsets, total_w, total_h, span = _pack_pattern(pieces, mesh)
 
     # Center corner rest around the origin so large patterns stay within +-100 m.
     centered_m = packed_m - np.array([total_w / 2.0, total_h / 2.0])

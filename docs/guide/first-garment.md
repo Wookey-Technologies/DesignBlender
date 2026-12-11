@@ -208,7 +208,9 @@ patterns and simulated shape remain available.
 
 Open **Sansar Export** in the 3D sidebar, or choose **File > Export > Sansar
 Garment (.glb)**. For this form and placement, set **Garment Faces** to **-Y**
-and **Fabric** to **Cotton**. Keep **Texture Size** at **2048** for the baked
+and keep **Format** at **Version 1 (current Sansar)**, with **Fabric** set to
+**Cotton**. **Version 2 (draft)** keeps more cloth settings, but Sansar cannot
+read version 2 yet. Keep **Texture Size** at **2048** for the baked
 thread color. Choose a location and export `sleeveless-top.glb`.
 
 Export uses the simulated garment, not Finished Mesh's extra smoothing and
