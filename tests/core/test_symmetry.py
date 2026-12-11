@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
+import json
 import math
 import unittest
 
@@ -432,3 +433,4 @@ class SymmetryTest(unittest.TestCase):
         self.assertIsNone(doc.loads(v1).pieces[0].symmetry)
         self.assertIsNone(doc.loads(v2).pieces[0].symmetry)
         self.assertEqual(doc.loads(v2).stitches, [])
+        self.assertEqual(json.loads(doc.dumps(doc.loads(v1)))['schema_version'], doc.SCHEMA_VERSION)

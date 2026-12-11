@@ -226,9 +226,10 @@ def show(root, mesh, positions):
     fabric_look.make_local(root)
     garment = store.load(root)
     fabric_look.refresh(root, garment)
+    from . import stitch_mesh, zipper_mesh
     if garment.stitches:
-        from . import stitch_mesh
         stitch_mesh.refresh(root, garment)
+    zipper_mesh.refresh(root, garment)
     return obj
 
 
@@ -255,8 +256,9 @@ def move(obj, positions):
     local = positions @ world[:3, :3].T + world[:3, 3]
     obj.data.vertices.foreach_set("co", local.ravel().astype(np.float32))
     obj.data.update()
-    from . import stitch_mesh
+    from . import stitch_mesh, zipper_mesh
     stitch_mesh.moved(obj.parent)
+    zipper_mesh.moved(obj.parent)
 
 
 def piece_ids(root):
