@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
+import time
 
 import bpy
 import numpy as np
@@ -46,8 +47,10 @@ def start(ui):
         assert bpy.ops.designblender.simulate("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
 
 
-def until(condition, what, ticks=2000):
-    for _ in range(ticks):
+def until(condition, what, seconds=180):
+    """Wait in real time: a busy machine simulates fewer steps per window refresh."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
         if condition():
             return
         yield

@@ -24,9 +24,10 @@ add_executable(test_fabrics ../tests/native/fabrics.cpp $<TARGET_OBJECTS:clothfi
 add_executable(test_self_impact ../tests/native/self_impact.cpp $<TARGET_OBJECTS:clothfit>)
 add_executable(test_holds ../tests/native/holds.cpp $<TARGET_OBJECTS:clothfit>)
 add_executable(test_elastic ../tests/native/elastic.cpp $<TARGET_OBJECTS:clothfit>)
+add_executable(test_threads ../tests/native/threads.cpp $<TARGET_OBJECTS:clothfit>)
 
 # The solver's results depend on strict floating point.
-foreach(target clothfit designblender_solver test_fabrics test_self_impact test_holds test_elastic)
+foreach(target clothfit designblender_solver test_fabrics test_self_impact test_holds test_elastic test_threads)
   target_compile_features(${target} PRIVATE cxx_std_17)
   target_compile_definitions(${target} PRIVATE EIGEN_MPL2_ONLY)
   target_include_directories(${target} SYSTEM PRIVATE ${eigen_SOURCE_DIR})

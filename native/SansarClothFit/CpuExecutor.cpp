@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "CpuExecutor.h"
 #include "SpeedProfile.h"
+#include "../thread_priority.h"
 #include <algorithm>
 #include <stdexcept>
 #ifdef _WIN32
@@ -73,6 +74,7 @@ void CpuExecutor::consume() {
     }
 }
 void CpuExecutor::work(uint32_t id) {
+    DesignBlender::ThreadPriority priority;
     auto& signal=*signals[id];uint32_t seen=0;
     for (;;) {
         for(unsigned spin=0;spin<2048&&signal.epoch.load(std::memory_order_acquire)==seen;++spin)relaxCpu();

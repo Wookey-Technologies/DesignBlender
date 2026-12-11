@@ -26,5 +26,6 @@
   "test_solver.py": 171.93,
   "test_store.py": 0.119,
   "test_symmetry_tools.py": 0.727,
-  "test_test_environment.py": 0.001
+  "test_test_environment.py": 0.001,
+  "test_threads.py": 6.668
 }
