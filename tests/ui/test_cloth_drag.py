@@ -178,7 +178,7 @@ def test_cloth_navigation_and_sidebar_pass_through(ui):
     yield
     assert not runner._held and obj.select_get(), "Shift-click selection was swallowed"
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
-    ui.at = sidebar.x + sidebar.width // 2, sidebar.y + 8
+    ui.at = sidebar.x + 6, sidebar.y + 8  # beside the controls, whichever panel is here
     # Put cloth behind the sidebar, so its controls must win over picking.
     over = view3d_utils.region_2d_to_location_3d(
         ui.region, view, (ui.at[0] - ui.region.x, ui.at[1] - ui.region.y), Vector((0, 0, 1)))

@@ -134,6 +134,9 @@ We do not use **Fit Guides to Body** for this example.
 In **Simulation**, turn **Gravity** off, leave **Floor** off, and disable **Stop
 When Settled** so you have time to fit the top. Click **Simulate**. The seams
 start pulling together while the panels stay near their starting height.
+Watch **Sewing** and the colored lines across open seams. This top has four
+seams to close; neck and arm openings do not count. **All seams are closed**
+means the sewn points are within 2 mm.
 
 Let it reach about **150** steps. Then enable **Gravity** while it runs, even
 if small seam gaps remain. Give it another **100** steps
@@ -141,6 +144,7 @@ to hang. Double-click the **Fit** number beside
 **Stop**, type **104**, and press Enter. This grows the whole pattern to
 **104%** of its starting size. Wait for the cloth to respond. Fit changes the
 size gradually; the typed target is not an instant new drape.
+The panel shows the reached and requested percentages while they differ.
 
 ![The running cloth sits around the form; the Simulation popover shows the typed 104% Fit target.](images/top-fit.jpg)
 
@@ -152,6 +156,9 @@ the cloth. Use **Checks > Check Garment** and read the results.
 Use this armless form for the first pass. Flat panels placed beside hanging
 arms can catch there while sewing; they need more careful placement on a
 complete body.
+If **Stopped closing at …** names Front and Back, inspect the remaining colored
+gaps. Move the pieces or pull the cloth by hand if something is in the way;
+waiting indefinitely or shrinking Fit may not help.
 
 The example stops manually. You do not need to wait for the stricter automatic
 settling test. If your sketch trapped a fold, stop, use Placement > Reset on
@@ -201,7 +208,7 @@ and **Fabric** to **Cotton**. Keep **Texture Size** at **2048** for the baked
 thread color. Choose a location and export `sleeveless-top.glb`.
 
 Export uses the simulated garment, not Finished Mesh's extra smoothing and
-thickness. The seams must be closed; a gap over **4 mm** prevents export. Read
+thickness. The seams must be closed; a gap over **2 mm** prevents export. Read
 any messages about missing images or omitted details.
 
 **Sansar export has not been tried in the Sansar client yet.** The walkthrough

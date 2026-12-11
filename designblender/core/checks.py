@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import measure, sewing
+from .seam_gaps import CLOSED_MESSAGE, MAX_SEAM_GAP, SeamGaps
 
-MAX_SEAM_GAP = 0.002      # meters (2 mm)
 MAX_LENGTH_RATIO = 0.05   # 5% flat length difference across a seam
 
 
@@ -305,17 +305,13 @@ def check_cloth_crossings(positions, triangles, seam_chains=()):
 
 
 def check_open_seams(positions, chains, max_gap=MAX_SEAM_GAP):
-    """Find seams whose two sides are still apart in 3D by more than `max_gap`."""
-    pos, seams, verts, widest = np.asarray(positions, float), {}, [], 0.0
-    for chain in chains:
-        a, b = np.asarray(chain.a, int), np.asarray(chain.b, int)
-        gaps = np.linalg.norm(pos[a] - pos[b], axis=1)
-        if np.any(bad := gaps > max_gap):
-            gmax = float(gaps[bad].max())
-            widest, seams[chain.seam] = max(widest, gmax), max(seams.get(chain.seam, 0.0), gmax)
-            verts.extend((a[bad], b[bad]))
-    v_out = np.unique(np.concatenate(verts)) if verts else np.empty(0, int)
-    msg = f"{len(seams)} open seam{'s' if len(seams) != 1 else ''} (widest {widest * 1000:.1f} mm)" if seams else "All seams are closed"
+    """Find open sewing groups, using the same limit as simulation and export."""
+    measure = SeamGaps(chains)
+    gaps = measure.measure(positions, max_gap)
+    seams = measure.open_seams(gaps)
+    widest = gaps.widest if seams else 0.0
+    v_out = np.unique(measure.pairs[gaps.distances > max_gap])
+    msg = f"{len(seams)} open seam{'s' if len(seams) != 1 else ''} (widest {widest * 1000:.1f} mm)" if seams else CLOSED_MESSAGE
     return Finding("open_seam", "Open seams", msg, len(seams), v_out, detail={"max_gap": widest, "seams": seams})
 
 
