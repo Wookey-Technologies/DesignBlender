@@ -8,13 +8,13 @@ import numpy as np
 from . import measure
 
 
-def smooth_boundary(vertices, triangles, normals, loops, seams):
+def smooth_boundary(vertices, triangles, normals, loops, seams, fixed=()):
     result = vertices.copy()
     incident = [[] for _ in vertices]
     for i, face in enumerate(triangles):
         for a in face:
             incident[a].append(i)
-    protected = {a for edge in seams for a in edge}
+    protected = {a for edge in seams for a in edge} | set(fixed)
     original = vertices[triangles]
     reference = np.cross(original[:, 1] - original[:, 0], original[:, 2] - original[:, 0])
     for loop in loops:
@@ -149,4 +149,36 @@ def frame(vertices, loops):
         transverse /= max(float(np.linalg.norm(transverse)), 1e-30)
         axes = np.array([axis, transverse, np.cross(axis, transverse)])
     return center, axes, openings
+
+
+def _rounded_frame(vertices, loops):
+    center, axes, openings = frame(vertices, loops)
+    if len(loops) == 4:
+        lengths = [np.linalg.norm(p - np.roll(p, 1, axis=0), axis=1).sum() for p in loops]
+        # The matching openings define the cross direction, regardless of size.
+        _, a, b = min((abs(math.log(lengths[a] / lengths[b])), a, b)
+                      for a in range(4) for b in range(a))
+        ends = sorted((i for i in range(4) if i not in (a, b)), key=lambda i: lengths[i])
+        axis = openings[ends[0]] - openings[ends[1]]
+        axis /= max(np.linalg.norm(axis), 1e-30)
+        across = openings[a] - openings[b]
+        across -= axis * (across @ axis)
+        across /= max(np.linalg.norm(across), 1e-30)
+        axes = np.array([axis, across, np.cross(axis, across)])
+    return center, axes, openings
+
+
+def _symmetries(vertices):
+    center = vertices.mean(axis=0)
+    cloud = vertices - center
+    size = float(np.linalg.norm(np.ptp(cloud, axis=0)))
+    _, _, axes = np.linalg.svd(cloud, full_matrices=False)
+    planes = []
+    for axis in axes:
+        samples = cloud[::max(1, len(cloud) // 256)]
+        reflected = samples - 2 * (samples @ axis)[:, None] * axis
+        error = np.linalg.norm(reflected[:, None] - cloud, axis=2).min(axis=1)
+        if error.max() < size * .01:
+            planes.append((center, axis))
+    return planes
 

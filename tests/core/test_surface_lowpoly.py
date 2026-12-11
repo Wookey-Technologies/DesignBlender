@@ -1,11 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 import unittest
+from functools import lru_cache
 from unittest.mock import patch
 
 import numpy as np
 
 from designblender.core import curves, document, editing, flatten, sewing, surface_mesh, surface_panels, surface_pattern as surface
 from surface_samples import lowpoly, organic, tube
+
+
+@lru_cache(maxsize=1)
+def creature_pattern():
+    vertices, faces, _, normals = lowpoly()
+    before = vertices.copy(), faces.copy(), normals.copy()
+    result = surface.build(vertices, faces, normals=normals)
+    return result, (vertices, faces, normals), before
 
 
 class LowPolyTest(unittest.TestCase):
@@ -18,15 +27,13 @@ class LowPolyTest(unittest.TestCase):
         rotation = np.eye(3) + np.sin(1.1) * cross + (1 - np.cos(1.1)) * (cross @ cross)
         vertices = (vertices * (1.2, .83, 1.08)) @ rotation.T + (2, -.4, .7)
         normals = surface.vertex_normals(vertices, all_faces)
-        result = surface.build(vertices, faces, normals=normals)
+        result = surface.build(vertices, faces, normals=normals, ease=.0163, collision_gap=.0013)
         self.assertTrue(result.rounded)
         self.assertLessEqual(len(result.charts), 6)
         self.assertTrue(all(surface._good_panel(c, .1) for c in result.charts))
 
     def test_creature_recovers_six_simple_panels_without_changing_the_body(self):
-        vertices, faces, _, normals = lowpoly()
-        before = vertices.copy(), faces.copy(), normals.copy()
-        result = surface.build(vertices, faces, normals=normals)
+        result, (vertices, faces, normals), before = creature_pattern()
         self.assertTrue(result.rounded)
         self.assertLessEqual(len(result.charts), 6)
         self.assertLessEqual(result.worst_stretch, .1)
@@ -44,6 +51,107 @@ class LowPolyTest(unittest.TestCase):
             self.assertLess(abs(a - b) / min(a, b), .01)
         for a, b in zip(before, (vertices, faces, normals)):
             np.testing.assert_array_equal(a, b)
+
+    def test_a_rigid_move_and_collision_gap_keep_the_creature_cuts(self):
+        vertices, faces, _, normals = lowpoly()
+        rotation = np.array([[.36, -.48, .8], [.8, .6, 0], [-.48, .64, .6]])
+        moved = surface.build(vertices @ rotation.T + (2, -.4, .7), faces,
+                              normals=normals @ rotation.T, ease=.018, collision_gap=.003)
+        original = creature_pattern()[0]
+        self.assertEqual(len(moved.charts), len(original.charts))
+        self.assertTrue(moved.rounded)
+        for a, b in zip(original.charts, moved.charts):
+            np.testing.assert_array_equal(a.source, b.source)
+            np.testing.assert_array_equal(a.triangles, b.triangles)
+            p, q = a.flat.points, b.flat.points
+            p, q = p - p.mean(axis=0), q - q.mean(axis=0)
+            u, _, vh = np.linalg.svd(p.T @ q)
+            np.testing.assert_allclose(p @ u @ vh, q, atol=1e-7)
+
+    def test_coarse_torso_chooses_six_balanced_pieces_instead_of_scraps(self):
+        vertices, faces, body, normals = lowpoly("ring-torso")
+        result = surface.build(vertices, faces, normals=normals, body_triangles=body,
+                               ease=.0163, collision_gap=.0013)
+        self.assertTrue(result.rounded)
+        self.assertLessEqual(len(result.charts), 6)
+        self.assertGreaterEqual(len(result.charts), 2)
+        areas = []
+        for chart in result.charts:
+            self.assertTrue(surface._good_panel(chart, .1))
+            points = surface._panel_outline(chart)
+            areas.append(abs(np.cross(points, np.roll(points, -1, axis=0)).sum()) / 2)
+        self.assertGreater(min(areas), np.median(areas) * .2)
+        areas = sorted(areas)
+        np.testing.assert_allclose(areas[::2], areas[1::2], rtol=.01)
+        garment = document.new_garment("Coarse torso")
+        surface.add_to_garment(garment, result)
+        sewn = {s.edge for seam in garment.seams for s in seam.a + seam.b}
+        for piece in garment.pieces:
+            for a, b in zip(piece.outline, piece.outline[1:] + piece.outline[:1]):
+                if (a.id in sewn) == (b.id in sewn):
+                    continue
+                ca, cb = editing.edge_curve(piece, a), editing.edge_curve(piece, b)
+                u, v = ca[-1] - ca[-2], cb[1] - cb[0]
+                self.assertGreater(np.linalg.norm(u) * np.linalg.norm(v), 0)
+                self.assertLess(abs(u @ v) / (np.linalg.norm(u) * np.linalg.norm(v)), .01)
+
+    def test_whole_back_hem_is_fair_on_the_body_and_within_one_face(self):
+        vertices, faces, body, normals = lowpoly("neck")
+        chart = surface._open(faces, np.arange(len(faces)), set())
+        loops = [chart.source[l] for l in chart.boundary]
+        rim = max(loops, key=len)
+        edges = np.array(list(surface._edges(faces)))
+        width = float(np.median(np.linalg.norm(vertices[edges[:, 0]] - vertices[edges[:, 1]], axis=1)))
+        points, triangles, _ = surface._fair_selection(vertices, faces, normals, loops, (), body, width)
+        fitted = surface._open(triangles, np.arange(len(triangles)), set())
+        boundary = max((fitted.source[l] for l in fitted.boundary), key=len)
+        center = vertices[rim].mean(axis=0)
+        _, _, axes = np.linalg.svd(vertices[rim] - center, full_matrices=False)
+        before = (vertices[rim] - center) @ axes[-1]
+        after = (points[boundary] - center) @ axes[-1]
+        self.assertLess(np.std(after), np.std(before) * .1)
+        start = vertices[rim]
+        direction = np.roll(start, -1, axis=0) - start
+        samples = np.r_[points[boundary], (points[boundary] + np.roll(points[boundary], -1, axis=0)) / 2]
+        fraction = np.clip(np.einsum('ijk,jk->ij', samples[:, None] - start, direction)
+                           / (direction**2).sum(axis=1), 0, 1)
+        distance = np.linalg.norm(samples[:, None] - start - fraction[:, :, None] * direction, axis=2).min(axis=1)
+        self.assertLessEqual(distance.max(), width)
+        np.testing.assert_array_equal(points[:len(vertices)], vertices)
+        # A marked corner keeps its entire boundary, including its exact path.
+        marked = {(int(rim[0]), int(rim[1]))}
+        p, t, _ = surface._fair_selection(vertices, faces, normals, loops, marked, body, width)
+        boundary_vertices = {v for e, sides in surface._edges(t).items() if len(sides) == 1 for v in e}
+        self.assertTrue(set(rim) <= boundary_vertices)
+        np.testing.assert_array_equal(p[rim], vertices[rim])
+        p, t, _ = surface._fair_selection(vertices, faces, normals, loops, (), faces, width)
+        np.testing.assert_array_equal(p, vertices)
+        np.testing.assert_array_equal(t, faces)
+        # A seam just inside a stepped rim must not be trimmed away either.
+        vertices, body = tube(32, 10, taper=.3)
+        vertices[64:96, 2] += .02 * np.sin(np.arange(32) * 1.7)
+        vertices[96, 2] = .19
+        faces = body[128:512]
+        chart = surface._open(faces, np.arange(len(faces)), set())
+        loops = [chart.source[l] for l in chart.boundary]
+        normals = surface.vertex_normals(vertices, body)
+        p, t, _ = surface._fair_selection(vertices, faces, normals, loops, {(96, 97)}, body, .1)
+        np.testing.assert_array_equal(p, vertices)
+        np.testing.assert_array_equal(t, faces)
+
+    def test_outline_refusal_tries_another_plan(self):
+        vertices, faces = tube(16, 4, bend=1.2)
+        attempts = []
+
+        def accept(charts, points, marked):
+            attempts.append(tuple(tuple(c.source) for c in charts))
+            return len(attempts) > 1
+
+        charts, _, _, _, _ = surface._plan(vertices, faces, set(), .1, vertices,
+                                          accept=accept, fallbacks=True)
+        self.assertGreaterEqual(len(attempts), 2)
+        self.assertNotEqual(attempts[0], attempts[-1])
+        self.assertTrue(all(surface._good_panel(c, .1) for c in charts))
 
     def test_rounding_keeps_the_exact_boundary_and_marked_paths(self):
         vertices, faces = tube(8, 3, bend=1.2)

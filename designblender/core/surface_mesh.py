@@ -6,6 +6,34 @@ import heapq
 import numpy as np
 
 
+def _frame(vertices, used):
+    """A repeatable proper frame from the shape and stable vertex numbers."""
+    center = vertices[used].mean(axis=0)
+    cloud = vertices[used] - center
+    _, values, axes = np.linalg.svd(cloud, full_matrices=False)
+    # Equal principal lengths still need a frame that turns with the body.
+    groups = np.split(np.arange(3), np.flatnonzero(np.abs(np.diff(values)) > values[0] * 1e-8) + 1)
+    for group in groups:
+        if len(group) == 1:
+            continue
+        projection = cloud @ axes[group].T @ axes[group]
+        for index in group:
+            lengths = np.linalg.norm(projection, axis=1)
+            anchor = np.flatnonzero(lengths >= lengths.max() * (1 - 1e-8))[0]
+            if lengths[anchor] < values[0] * 1e-12:
+                break
+            direction = projection[anchor] / lengths[anchor]
+            axes[index] = direction
+            projection -= (projection @ direction)[:, None] * direction
+    for axis in axes[:2]:
+        along = cloud @ axis
+        anchor = np.flatnonzero(np.abs(along) >= np.abs(along).max() * (1 - 1e-8))[0]
+        if along[anchor] < 0:
+            axis *= -1
+    axes[2] = np.cross(axes[0], axes[1])
+    return center, axes
+
+
 def _coarse(vertices, triangles):
     points = vertices[triangles]
     normals = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
@@ -24,7 +52,7 @@ def _rounded(vertices, triangles, normals, seams):
     original, used = vertices, np.unique(triangles)
     vertices, triangles, normals = vertices.copy(), triangles.copy(), normals.copy()
     marked = {tuple(sorted(e)) for e in seams}
-    for _ in range(2 if len(triangles) <= 500 else 1):
+    for _ in range(2 if len(triangles) <= 128 else 1):
         edges, count = np.unique(np.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1),
                                  axis=0, return_counts=True)
         middle = {tuple(e): len(vertices) + i for i, e in enumerate(edges)}

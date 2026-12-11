@@ -142,7 +142,7 @@ def prepare(context, root, garment, name, surface, ease, max_stretch, detail, sm
     frame = np.eye(4) if root is None else np.asarray(root.matrix_world.inverted())
     before_fit = document.dumps(garment)
     result = surface_pattern.build(vertices, selected, seams, ease + margin, max_stretch, normals,
-                                   smooth_edges=smooth_edges)
+                                   smooth_edges=smooth_edges, body_triangles=all_faces, collision_gap=margin)
     for refinement in range(4):
         garment = document.loads(before_fit)
         try:

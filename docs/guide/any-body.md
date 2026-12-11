@@ -12,8 +12,9 @@ For a quicker fitted start on your own creature or garment mesh:
    use the surface's shape and do not assume a human facing or inner side.
 3. Open **3D View > N > DesignBlender > Pattern from Surface** and click
    **Pattern from Faces**. The posed surface stays unchanged.
-   Coarse surfaces that cannot be planned directly get a private rounded
-   copy for planning; the starting cloth still clears the original body.
+   Coarse surfaces get a private rounded alternative when the plain plan fails
+   or makes too many awkward pieces. The tool keeps the better valid plan;
+   the starting cloth still clears the original body.
 4. Press **F9** for **Ease (mm)**, **Max Stretch (%)**, **Smooth Edges**,
    **Outline Detail (mm)**, and **Start New Garment**. Start with **15 mm** Ease and **10%**
    stretch; smaller bodies may need less ease. Turn off Start New Garment to

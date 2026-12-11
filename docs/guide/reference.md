@@ -71,12 +71,21 @@ cannot start clear of the body are refused before saving. Try simpler marked
 seams, a smaller selection, or more Ease. A strip too narrow for the fabric
 thickness is also refused.
 
-The plain surface is tried first, including deliberate facets and corners. If
-it is refused and neighboring faces meet at large angles, the tool tries a
-private subdivided, rounded copy. Its free boundaries and marked seams keep
-their exact paths. Pattern size is corrected from the original body, and the
-placed cloth clears that body with the requested Ease. The source is never
-subdivided or smoothed.
+The plain surface is tried first, including deliberate facets and corners.
+Coarse surfaces also get a private rounded plan when the plain plan fails,
+has many pieces, or has scraps, complicated outlines or poorly matched sides.
+The tool compares the plans by piece count, scrap size, outline turning and
+matching sides, and keeps the better valid plan. Exact developments stay plain.
+Pattern size is corrected from the original body, and the placed cloth clears
+that body with the requested Ease. Moving or turning the body does not set
+the rounded plan's axes; its collision gap does not set its cuts.
+
+With Smooth Edges on, a stepped selection rim that lies within one face width
+of a plane can be cut again as a whole curve on the original body. This removes
+broad waves without folding the old tiny boundary triangles. Marked boundaries
+and the body's own openings keep their paths. Other rims keep the local step
+cleanup. The source is never subdivided, cut or smoothed. If a coarse plan's
+fitted outlines fail validation, other planned cuts are tried before refusing.
 
 Very strict stretch limits can stop the panel search before a pattern is
 found. The search counts mesh work, so the same input gives the same result
