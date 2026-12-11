@@ -84,6 +84,8 @@ sewing line attach to it. A line drawn from outside one outline to outside
 another is ready for **Cut** in the Selection sidebar or Pattern Editor.
 Other sizes and linked pattern pieces follow the existing internal-line rules.
 The complete stroke undoes in one step and keeps the drape.
+After resizing a pattern, drawing on its retained drape follows the edited
+pattern. A matching stroke across linked mirror pieces creates each line once.
 
 Draw across the visible layer. Hide or isolate pieces first to reach covered
 cloth. A line cannot jump across an open seam, a body covering the cloth or

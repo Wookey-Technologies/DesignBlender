@@ -63,6 +63,9 @@ def refresh(root):
     mesh, modifier = obj.data, obj.modifiers.get(MODIFIER)
     rows = [i for i, piece in enumerate(mesh[shape_object._MARK]) if piece in wanted]
     attribute = mesh.attributes.get(_ATTRIBUTE)
+    if mesh.users > 1 and (rows or attribute is not None):
+        obj.data = mesh = mesh.copy()
+        attribute = mesh.attributes.get(_ATTRIBUTE)
     if not rows:
         if modifier is not None:
             obj.modifiers.remove(modifier)

@@ -224,13 +224,13 @@ def _attach_edges(garment, specs):
     cuts = sorted([(ref[0], ref[1], i) for i, (kind, ref, _) in enumerate(specs) if kind == "edge"], reverse=True)
     previous = {}
     for edge_id, fraction, i in cuts:
-        piece, _, _ = editing._find_edge(garment, edge_id)
+        piece, path, _ = editing._find_edge(garment, edge_id)
         if piece.symmetry is not None:
             pos = specs[i][2]
-            point = next((p for p in {e.start for e in piece.outline}
+            point = next((p for p in {pid for e in path for pid in (e.start, e.end)}
                           if np.linalg.norm(np.array(piece.points[p]) - pos) < MIN_LENGTH), None)
             if point is None:
-                edge = min(piece.outline, key=lambda e: curves.nearest(editing.edge_curve(piece, e), pos)[2])
+                edge = min(path, key=lambda e: curves.nearest(editing.edge_curve(piece, e), pos)[2])
                 curve = editing.edge_curve(piece, edge)
                 t = curves.nearest(curve, pos)[0]
                 point = editing.split_edge(garment, edge.id, float(curves.t_to_fraction(curve, t)))[0]

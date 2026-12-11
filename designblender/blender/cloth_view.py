@@ -190,6 +190,7 @@ def _seen(context, region, view3d, owners, root, shown, run, place):
     x, y = _pixels(region, view3d, place[None])[0][0]
     origin, direction = cloth_drag.ray(region, view3d, x + region.x, y + region.y)
     direction.normalize()
+    spacing /= (root.matrix_world.inverted().to_3x3() @ direction).length
     depth = (point - origin).dot(direction)
     own = {(root.name, piece) for piece in shown.lines.partners(run.edge)}
     for distance, *owner in _surfaces(context, origin, direction, owners, stop=depth - spacing * .05):

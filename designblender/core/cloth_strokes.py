@@ -7,6 +7,7 @@ import numpy as np
 
 from . import curves, editing, lines
 from .document import piece_edges
+from .seam_gaps import MAX_SEAM_GAP
 
 _TOLERANCE = .0001  # 0.1 mm in the flat pattern
 
@@ -147,9 +148,9 @@ def _sewn(garment, a, b):
                for s in garment.seams)
 
 
-def pattern_paths(garment, paths):
+def pattern_paths(garment, paths, world_to_local=None):
     """Plan internal lines, refusing jumps across unsewn cloth or hidden folds."""
-    result, ends = [], []
+    result, ends, previous = [], [], None
     for path in paths:
         piece = garment.piece(path.piece)
         points = _simplify(path.flat)
@@ -160,13 +161,36 @@ def pattern_paths(garment, paths):
         places[0], places[-1] = start or places[0], end or places[-1]
         if result and not _sewn(garment, ends[-1], start):
             raise editing.EditError("The line leaves the cloth or crosses an unsewn edge. Turn the garment and draw each visible part")
+        if previous is not None:
+            gap = path.world[0] - previous.world[-1]
+            if world_to_local is not None:
+                gap = world_to_local[:3, :3] @ gap
+            allowed = MAX_SEAM_GAP
+            outline = {e.id for p in garment.pieces for e in p.outline}
+            if ends[-1][0] not in outline or start[0] not in outline:
+                fabrics = {f.id: f for f in garment.fabrics}
+                allowed += max(fabrics[p.fabric or garment.default_fabric].thickness for p in garment.pieces) + .0015
+            if np.linalg.norm(gap) > allowed + 1e-7:
+                raise editing.EditError("The line crosses an open seam. Close the sewing or draw each piece separately")
         result.append((piece.id, places))
         ends.append(end)
+        previous = path
     if not result:
         raise editing.EditError("Draw the line across visible cloth")
-    for piece, places in result:
-        lines._check_line(garment, piece, places, internal=True)
-    return result
+    plans, shapes = [], []
+    for pid, places in result:
+        piece, _, curves = lines._check_line(garment, pid, places, internal=True)
+        points = np.array([c[0] for c in curves] + [curves[-1][-1]])
+        link = editing.linked_partner(garment, piece)
+        image = link[1].id if link else pid if piece.symmetry is not None else None
+        if any(other == image and points.shape == shape.shape
+               and (np.allclose(points, shape * (-1, 1), atol=_TOLERANCE, rtol=0)
+                    or np.allclose(points[::-1], shape * (-1, 1), atol=_TOLERANCE, rtol=0))
+               for other, shape in shapes):
+            continue
+        plans.append((pid, places))
+        shapes.append((pid, points))
+    return plans
 
 
 def add_line(garment, piece_id, places):

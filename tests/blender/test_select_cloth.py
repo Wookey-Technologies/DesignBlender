@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """Cloth lookups and hidden pieces, without a window."""
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 import numpy as np
+from mathutils import Matrix, Vector
 
 import designblender
 from designblender.blender import (
-    animation_cache, cloth_view, finished_mesh, hidden_pieces, outfit, shape_object, state, store, surface_parts,
+    animation_cache, cloth_drag, cloth_view, finished_mesh, hidden_pieces, outfit, shape_object, state, store, surface_parts,
 )
 from designblender.blender.delaunay import cdt
-from designblender.core import curves, editing, lines, meshing, stitches
-from samples import two_panels
+from designblender.core import curves, document, editing, lines, meshing, stitches
+from samples import add_rectangle, two_panels
 
 
 def lookup(root):
@@ -194,6 +197,56 @@ class SelectClothTest(unittest.TestCase):
         hidden_pieces.choose(root, {p.id for p in g.pieces})
         bpy.context.view_layer.update()
         self.assertTrue(outfit.nearby(obj, other_obj), "hiding pieces changed which garments collide")
+
+    def test_linked_mesh_copies_hide_and_show_their_own_pieces(self):
+        g = two_panels()
+        root, obj, mesh = self.show(g)
+        other, other_obj, _ = self.show(g)
+        other_obj.data = obj.data
+        before = shape_object.read(obj).positions
+        front = mesh.vertex_piece == 0
+        hidden_pieces.choose(root, {g.pieces[0].id})
+        hidden_pieces.choose(other, {g.pieces[1].id})
+        self.assertLess(np.ptp(evaluated(obj)[front], axis=0).max(), 1e-6)
+        np.testing.assert_allclose(evaluated(obj)[~front], before[~front], atol=1e-6)
+        self.assertLess(np.ptp(evaluated(other_obj)[~front], axis=0).max(), 1e-6)
+        np.testing.assert_allclose(evaluated(other_obj)[front], before[front], atol=1e-6)
+        # A linked copy can also inherit an existing hidden attribute.
+        obj.data = other_obj.data
+        hidden_pieces.choose(root, ())
+        np.testing.assert_allclose(evaluated(obj), before, atol=1e-6)
+        self.assertLess(np.ptp(evaluated(other_obj)[~front], axis=0).max(), 1e-6)
+        self.assertIn(hidden_pieces._ATTRIBUTE, other_obj.data.attributes)
+
+    def test_fold_occlusion_uses_garment_units_at_every_object_scale(self):
+        g = document.new_garment('Folded panel')
+        g.particle_distance = .025
+        piece = add_rectangle(g, 'Panel', .4, .4)
+        lines.add_line(g, piece.id, [(piece.outline[0].id, .5), (piece.outline[2].id, .5)])
+        covered = lines.add_line(g, piece.id, [(.05, .2), (.15, .2)])
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+        right = mesh.rest[:, 0] > .2
+        positions[right, 0] = .4 - mesh.rest[right, 0]
+        positions[right, 2] = .05*np.minimum((mesh.rest[right, 0]-.2)/.02, 1)
+        root = store.create(bpy.context, g)
+        shape_object.show(root, mesh, positions)
+        area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+        context = SimpleNamespace(scene=bpy.context.scene, space_data=area.spaces.active,
+                                  preferences=SimpleNamespace(system=SimpleNamespace(ui_scale=1)),
+                                  evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get)
+        region = SimpleNamespace(width=1000, height=1000, x=0, y=0)
+        for scale in (1, .03, 2):
+            with self.subTest(scale=scale):
+                root.matrix_world = Matrix.Diagonal((scale, scale*2, scale*.5, 1))
+                bpy.context.view_layer.update()
+                view = SimpleNamespace(perspective_matrix=Matrix.Diagonal((4/scale, 2/scale, 1, 1)))
+                def ray(region, view, x, y):
+                    return Vector(((x/500-1)*scale/4, (y/500-1)*scale/2, 10)), Vector((0, 0, -1))
+                with patch.object(cloth_drag, 'ray', ray):
+                    targets = cloth_view.pick(context, region, view, 700, 900)
+                self.assertEqual(targets[0].id, piece.id)
+                self.assertTrue(any(t.id == covered and not t.visible for t in targets))
 
     def test_choosing_another_garment_forgets_the_selection(self):
         first, *_ = self.show(two_panels())

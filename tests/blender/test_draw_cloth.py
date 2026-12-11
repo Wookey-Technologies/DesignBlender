@@ -10,7 +10,7 @@ from mathutils import Matrix
 import designblender
 from designblender.blender import cloth_view, draw_cloth, shape_object, store
 from designblender.blender.delaunay import cdt
-from designblender.core import document, editing, meshing
+from designblender.core import cloth_strokes, document, editing, meshing
 
 
 class DrawClothTest(unittest.TestCase):
@@ -67,5 +67,23 @@ class DrawClothTest(unittest.TestCase):
         project, _ = self.projection(np.eye(4))
         path, = project.trace((-.05, 0), (.05, 0))
         self.assertEqual(path.piece, store.load(self.root).pieces[0].id)
+
+    def test_drawing_on_an_old_drape_follows_the_edited_pattern(self):
+        g = store.load(self.root)
+        piece = g.pieces[0]
+        editing.scale_pieces(g, [piece.id], (2, 2), (0, 0))
+        store.save(self.root, g)
+        project, _ = self.projection(np.eye(4))
+        paths = project.trace((-.1, -.1), (.1, .1))
+        np.testing.assert_allclose(paths[0].flat[[0, -1]], [(-.2, -.2), (.2, .2)], atol=1e-6)
+        for pid, places in cloth_strokes.pattern_paths(g, paths):
+            chosen = cloth_strokes.add_line(g, pid, places)
+        line = next(l for l in g.pieces[0].lines if l.id == chosen)
+        np.testing.assert_allclose(g.pieces[0].points[line.edges[0].start], (-.2, -.2), atol=1e-6)
+        np.testing.assert_allclose(g.pieces[0].points[line.edges[-1].end], (.2, .2), atol=1e-6)
+        store.save(self.root, g)
+        project, _ = self.projection(np.eye(4))
+        paths = project.trace((-.15, .1), (-.1, .15))
+        np.testing.assert_allclose(paths[0].flat[[0, -1]], [(-.3, .2), (-.2, .3)], atol=1e-6)
 if __name__ == '__main__':
     unittest.main()

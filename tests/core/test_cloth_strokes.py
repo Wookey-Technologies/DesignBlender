@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import cloth_strokes as strokes, document, editing, lines, shaping, sizes
+from designblender.core import cloth_strokes as strokes, document, editing, lines, mirroring, shaping, sizes, symmetry
 from samples import two_panels
 
 
@@ -85,6 +85,55 @@ class ClothStrokesTest(unittest.TestCase):
         g.seams.clear()
         with self.assertRaisesRegex(editing.EditError, 'unsewn'):
             strokes.pattern_paths(g, paths)
+
+    def test_sewn_panels_must_meet_on_the_cloth_before_a_stroke_can_cross(self):
+        g = two_panels()
+        a, b = g.pieces
+        g.seams[:] = [document.Seam('seam', [document.Span(a.outline[1].id)], [document.Span(b.outline[3].id)])]
+        f, w = sheet()
+        for gap in (.0015, .3):
+            with self.subTest(gap=gap):
+                project = projection([a.id, b.id], np.concatenate((f, f)),
+                                     np.concatenate((w, w + (.5 + gap, 0, 0))), [0, 0, 1, 1])
+                paths = project.trace((.1, .3), (1.2, .3))
+                if gap < .002:
+                    self.assertEqual(len(strokes.pattern_paths(g, paths)), 2)
+                else:
+                    with self.assertRaisesRegex(editing.EditError, 'open seam'):
+                        strokes.pattern_paths(g, paths)
+
+    def test_symmetric_internal_junction_stays_on_its_intended_path(self):
+        g = document.new_garment('Symmetric back')
+        p = editing.add_rectangle(g, 'Back', (-.3, -.4), (.3, .4))
+        symmetry.make_symmetric(g, p.id)
+        existing = lines.add_line(g, p.id, [(.1, -.2), (.1, .2)])
+        edge = next(l for l in p.lines if l.id == existing).edges[0].id
+        drawn = strokes.add_line(g, p.id, [(edge, .5), (.2, .1)])
+        line = next(l for l in p.lines if l.id == drawn)
+        np.testing.assert_allclose(p.points[line.edges[0].start], (.1, 0), atol=1e-12)
+        self.assertEqual(len(next(l for l in p.lines if l.id == existing).edges), 2)
+        image = next(l for l in p.lines if l.id == p.symmetry[drawn])
+        np.testing.assert_allclose(p.points[image.edges[-1].end], (-.1, 0), atol=1e-12)
+        document.validate(g)
+
+    def test_mirror_equivalent_stroke_plans_apply_once_in_every_size(self):
+        g = document.new_garment('Linked fronts')
+        a = editing.add_rectangle(g, 'Left front', (-.2, -.3), (.2, .3))
+        b, = mirroring.mirror_copy(g, [a.id])
+        pair = g.pairs[0]
+        edge = a.outline[1].id
+        g.seams.append(document.Seam(g.new_id('seam'), [document.Span(edge)], [document.Span(pair.match[edge])]))
+        sizes.from_percent(g, {'Small': 90, 'Large': 110})
+        paths = [strokes.Path(a.id, np.array([[-.2, 0], [.2, 0]]), np.array([[-.4, 0, 0], [0, 0, 0]])),
+                 strokes.Path(b.id, np.array([[-.2, 0], [.2, 0]]), np.array([[0, 0, 0], [.4, 0, 0]]))]
+        plans = strokes.pattern_paths(g, paths)
+        for pid, places in plans:
+            strokes.add_line(g, pid, places)
+        for name in ('Base', 'Small', 'Large'):
+            view = sizes.at_size(g, name)
+            self.assertEqual([len(p.lines) for p in view.pieces], [1, 1])
+            document.validate(view)
+        sizes.validate(g)
 
     def test_a_body_or_other_cloth_in_front_leaves_a_gap(self):
         flat, world = sheet()

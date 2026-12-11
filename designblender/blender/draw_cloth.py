@@ -2,6 +2,7 @@
 """Draw a style line on visible cloth and keep it in the flat pattern."""
 
 import copy
+import json
 
 import bpy
 import gpu
@@ -10,11 +11,37 @@ from bpy.app.handlers import persistent
 from bpy.types import Operator, WorkSpaceTool
 from gpu_extras.batch import batch_for_shader
 
-from ..core import cloth_strokes, editing
+from ..core import cloth_strokes, drape, editing
 from . import cloth_view, select_tools, shape_object, simulate, state, store
 
 _active = None
 _STATUS = "Click: add point    Enter: finish    Backspace: last point    Esc: cancel"
+
+
+class _PatternProjection:
+    def __init__(self, projection, garment, made):
+        self.projection, self.maps = projection, {}
+        for pid, current in drape.pattern(garment).items():
+            if pid not in made or pid == '_seams':
+                continue
+            old = made[pid]
+            def ends(pattern):
+                outline, lines = pattern['structure']
+                return {e[0]: e[1:] for path in [outline, *(line[3] for line in lines)] for e in path}
+            before, after = ends(old), ends(current)
+            # Split edges no longer share fractions with the old cloth.
+            keys = {'points': old['points'].keys() & current['points'].keys(),
+                    'edges': {e for e in before.keys() & after.keys() if before[e] == after[e]}}
+            self.maps[pid] = [{kind: {k: pattern[kind][k] for k in ids} for kind, ids in keys.items()}
+                              for pattern in (current, old)]
+
+    def trace(self, start, end):
+        paths = self.projection.trace(start, end)
+        for path in paths:
+            if path.piece in self.maps:
+                current, old = self.maps[path.piece]
+                path.flat = drape._material_points(current, old, path.flat)
+        return paths
 
 
 def _projection(context, root, shown):
@@ -40,8 +67,11 @@ def _projection(context, root, shown):
             owners.append(np.full(len(triangles)//3, len(shown.pieces), int))
         finally:
             evaluated.to_mesh_clear()
-    return cloth_strokes.Projection([*shown.pieces, None], np.concatenate(owners), np.concatenate(flat),
-                                    np.concatenate(corners), np.array(context.region_data.perspective_matrix))
+    projection = cloth_strokes.Projection([*shown.pieces, None], np.concatenate(owners), np.concatenate(flat),
+                                         np.concatenate(corners), np.array(context.region_data.perspective_matrix))
+    cloth = shape_object.find(root)
+    made = cloth.data.get(shape_object._PATTERN) if cloth is not None else None
+    return _PatternProjection(projection, shown.garment, json.loads(made) if made else {})
 
 
 class DESIGNBLENDER_OT_draw_cloth(Operator):
@@ -69,6 +99,7 @@ class DESIGNBLENDER_OT_draw_cloth(Operator):
         self.root, self.saved, self.version = root.name, root[store.PROPERTY], shown.version
         self.area, self.region = context.area, context.region
         self.matrix = context.region_data.perspective_matrix.copy()
+        self.world_to_local = np.array(root.matrix_world.inverted())
         self.base = store.load(root)
         self.projection = _projection(context, root, shown)
         self.points = [self.pointer(event)]
@@ -88,7 +119,7 @@ class DESIGNBLENDER_OT_draw_cloth(Operator):
         self.preview = cloth_strokes.join([], self.paths)
         cloth_strokes.join(self.preview, self.projection.trace(self.points[-1], point))
         try:
-            cloth_strokes.pattern_paths(self.base, self.preview)
+            cloth_strokes.pattern_paths(self.base, self.preview, self.world_to_local)
             self.message = ''
         except editing.EditError as error:
             self.message = str(error)
@@ -129,8 +160,17 @@ class DESIGNBLENDER_OT_draw_cloth(Operator):
         elif event.type in {'RET', 'NUMPAD_ENTER'} and event.value == 'PRESS':
             garment = copy.deepcopy(self.base)
             try:
-                plans = cloth_strokes.pattern_paths(garment, self.paths)
-                chosen = [cloth_strokes.add_line(garment, piece, places) for piece, places in plans]
+                plans = cloth_strokes.pattern_paths(garment, self.paths, self.world_to_local)
+                chosen = []
+                for pid, places in plans:
+                    line = cloth_strokes.add_line(garment, pid, places)
+                    chosen.append(line)
+                    piece = garment.piece(pid)
+                    link = editing.linked_partner(garment, piece)
+                    if link:
+                        chosen.append(editing._partner_ids(link[0], piece)[line])
+                    if piece.symmetry is not None:
+                        chosen.append(piece.symmetry[line])
                 store.save(root, garment)
             except (ValueError, KeyError) as error:
                 self.message = str(error)
