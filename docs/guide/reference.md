@@ -186,6 +186,23 @@ when seams have closed and the cloth rests. Turn it off if you want time to fit
 or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
 current shape. Undo restores the shape before that run.
 
+The panel reports how many sewn seams are still open and the widest gap.
+**All seams are closed** means every sewn join is within **2 mm**, the same
+limit used by Check Garment and Sansar export. Disabled seams, unplaced pieces
+and the open part of a zipper do not count. Thin lines in each seam's Pattern
+Editor color show only gaps over that limit. The result stays after Stop;
+editing, moving, rotating or scaling that shape clears the old feedback.
+
+If sewing stops making progress for several seconds of simulated cloth time,
+the panel names the pieces and says **Stopped closing at …**. Something may
+be in the way. Move the pieces, pull the cloth by hand, or leave real space
+between body parts such as an arm and the torso. Cloth cannot pass where they
+touch. One blocked seam also keeps the others from locking together. The message
+clears when sewing moves again; handling cloth or changing Gravity, Fit or a
+pin starts a fresh observation. This message reports progress and does not
+change the simulation. **Settled** still means the seams have closed and the
+cloth has come to rest.
+
 While running, drag visible cloth with the left mouse button to hold and pull
 it. Release to let go. **Esc** releases a hold; middle mouse releases it for
 navigation. This is temporary. Press **P** while holding the cloth to leave a
@@ -196,6 +213,9 @@ its number to type a percentage, or drag the slider. **100%** is the size at the
 start of this run. Below it shrinks; above it grows. The range is **30–150%**.
 Shrinking stops if cloth reaches the stretch limit of **20%**. Read
 **The garment is tight at …** if it cannot reach the requested size.
+While the size is changing, **Fit: at 97%, going to 104%**, for example, shows
+both the reached size and your request. Wait for them to match before judging
+the new fit, unless the tight message says shrinking has reached its limit.
 
 When you stop, the reached size is saved into the pattern. Fit returns to 100%
 for the next run. Frozen cloth stays fixed while running, but its pattern also
@@ -445,7 +465,8 @@ These are Sansar presets, separate from the fabric used to drape in Blender.
 
 Export uses the simulated garment rather than the smoothed, thickened finished
 mesh. Simulate on the intended body and close seams first. Export refuses seam
-gaps over 4 mm. It welds the seam edges and checks the GLB before writing.
+gaps over 2 mm, using the same limit as sewing feedback and Check Garment.
+It welds the seam edges and checks the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
 

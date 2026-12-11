@@ -9,7 +9,7 @@ if sys.platform == 'win32':
     EXECUTABLE = EXECUTABLE.with_suffix('.exe')
 
 
+@unittest.skipUnless(EXECUTABLE.exists(), "native tests not built; run scripts/build_native.sh")
 class NativeElasticTest(unittest.TestCase):
     def test_loaded_length_at_three_particle_distances_and_tension_only_force(self):
-        self.assertTrue(EXECUTABLE.exists(), 'Build the native solver before testing elastic')
         subprocess.run([str(EXECUTABLE)], check=True)

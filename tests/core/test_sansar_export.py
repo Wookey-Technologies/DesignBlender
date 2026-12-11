@@ -149,13 +149,18 @@ class WeldingTest(unittest.TestCase):
         self.assertIn("Gusset", msg)
         self.assertIn("4.2 mm", msg)
 
-        # Bring all three within 4 mm pairwise -> welded to one particle at their mean.
+        # The shared 2 mm limit also rejects outside layers with a 2.8 mm gap.
         p1[0] = (0.002, 0.0, 0.0)
         p2[0] = (0.0, 0.002, 0.0)
+        with self.assertRaisesRegex(sansar.ExportError, 'maximum is 2 mm'):
+            sansar.prepare(g, mesh, np.vstack([p0, p1, p2]), facing="+Y")
+        # Bring all three within 2 mm pairwise -> welded to their mean.
+        p1[0] = (0.001, 0.0, 0.0)
+        p2[0] = (0.0, 0.001, 0.0)
         positions = np.vstack([p0, p1, p2])
         welded = sansar.prepare(g, mesh, positions, facing="+Y")
         self.assertEqual(len(welded.positions), 10)  # 12 - 2
-        expected_mean = np.mean([(0.0, 0.0, 0.0), (0.002, 0.0, 0.0), (0.0, 0.002, 0.0)], axis=0)
+        expected_mean = np.mean([(0.0, 0.0, 0.0), (0.001, 0.0, 0.0), (0.0, 0.001, 0.0)], axis=0)
         # Vertex 1 -> particle shared by all three pieces.
         shared = set(welded.triangles[0]) & set(welded.triangles[2]) & set(welded.triangles[4])
         self.assertEqual(len(shared), 1)
@@ -217,7 +222,7 @@ class WeldingTest(unittest.TestCase):
         self.assertIn("inside out", str(ctx.exception))
 
     def test_welding_that_flattens_triangle_is_rejected(self):
-        # Two pieces sewn with a 2 mm gap (<= 4 mm). Before welding, Front's
+        # Two pieces sewn with a 2 mm gap (at the shared limit). Before welding, Front's
         # triangle (0, 1, 2) has positive area, but welding vertex 1 to Back's
         # vertex 3 moves it to their mean on the line between 0 and 2.
         g = new_garment("Flattened")

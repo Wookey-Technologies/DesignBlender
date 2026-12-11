@@ -98,6 +98,10 @@ Double-click **Fit**, type **104**, and press Enter. This grows the tube to
 **104%** of its size at the start of this run. It adds a little room without
 changing the body's scale. For a different body, choose Fit by the cloth's
 actual response. A smaller number shrinks; a larger one grows.
+While fitting, the panel shows the reached size beside the request. Watch
+**Sewing** too: colored lines span remaining sewn gaps over 2 mm. If a seam
+stops closing, inspect the named pieces and try moving them or pulling the
+cloth by hand. The feedback works in any body pose or facing.
 
 ![The running neck tube surrounds the animal neck while the Fit control shows the 104% target.](images/animal-fit.jpg)
 
