@@ -691,6 +691,8 @@ class DESIGNBLENDER_PT_fabric(Panel):
         row.menu(DESIGNBLENDER_MT_apply_fabric_preset.bl_idname, text="Apply Preset", icon="PRESET")
         row.operator("designblender.make_default_fabric", text="Make Default", icon="SOLO_ON")
 
+        from ..core import colorways
+        layout.label(text="Editing: " + colorways.find(garment, garment.current_colorway).name)
         layout.prop(settings, "fabric_name", text="Name")
         mat = fabric_look.material(state.root(context), active.id)
         row = layout.row()

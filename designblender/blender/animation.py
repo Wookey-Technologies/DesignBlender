@@ -25,6 +25,14 @@ def stop():
         _job.runner.stop(wait=False)
 
 
+def accept(root, before, after):
+    """Let a running job carry on after a save that changed only colors."""
+    if _job is not None and _job.root == root and _job.document == before:
+        _job.document = after
+        return _job
+    return None
+
+
 class Job:
     def __init__(self, context):
         self.timer = None

@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared mesh instances, with one rigid frame per hardware anchor."""
-import hashlib
 import json
 
 import bpy
@@ -34,24 +33,30 @@ def link_mesh(root, garment, mesh):
     return key
 
 
-def _mesh_stamp(mesh):
-    stamp = hashlib.sha256()
-    def take(collection, field, count, dtype):
+def _same(a, b):
+    """Equal meshes, allowing for rounding: Blender repeats a subdivision only to about 1e-7."""
+    def read(collection, field, count, dtype):
         values = np.empty(len(collection)*count, dtype)
         collection.foreach_get(field, values)
-        stamp.update(str((field, len(values))).encode())
-        stamp.update(values.tobytes())
-    take(mesh.vertices, 'co', 3, np.float32)
-    take(mesh.edges, 'vertices', 2, np.int32)
-    take(mesh.loops, 'vertex_index', 1, np.int32)
-    for field in ('loop_total', 'material_index', 'use_smooth'):
-        take(mesh.polygons, field, 1, np.int32)
-    take(mesh.corner_normals, 'vector', 3, np.float32)
-    for layer in mesh.uv_layers:
-        stamp.update(str((layer.name, layer.active_render, layer.active_clone)).encode())
-        take(layer.uv, 'vector', 2, np.float32)
-    stamp.update(str(mesh.uv_layers.active_index).encode())
-    return stamp.hexdigest()
+        return values
+    if (len(a.vertices) != len(b.vertices) or len(a.loops) != len(b.loops)
+            or len(a.polygons) != len(b.polygons) or len(a.edges) != len(b.edges)
+            or a.uv_layers.active_index != b.uv_layers.active_index
+            or [(u.name, u.active_render, u.active_clone) for u in a.uv_layers]
+                != [(u.name, u.active_render, u.active_clone) for u in b.uv_layers]):
+        return False
+    for name, field, count in (('edges', 'vertices', 2), ('loops', 'vertex_index', 1), ('polygons', 'loop_total', 1),
+                               ('polygons', 'material_index', 1), ('polygons', 'use_smooth', 1)):
+        if not np.array_equal(*(read(getattr(m, name), field, count, np.int32) for m in (a, b))):
+            return False
+    points = read(a.vertices, 'co', 3, np.float32)
+    size = np.abs(points).max(initial=0)
+    if not np.allclose(points, read(b.vertices, 'co', 3, np.float32), rtol=0, atol=size*1e-6):
+        return False
+    if not np.allclose(*(read(m.corner_normals, 'vector', 3, np.float32) for m in (a, b)), rtol=0, atol=1e-3):
+        return False
+    return all(np.allclose(read(u.uv, 'vector', 2, np.float32), read(v.uv, 'vector', 2, np.float32), rtol=0, atol=1e-5)
+               for u, v in zip(a.uv_layers, b.uv_layers))
 
 
 def link_source(root, garment, source):
@@ -73,17 +78,16 @@ def link_source(root, garment, source):
         data = evaluated.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
         try:
             materials = [slot.material.original if slot.material else None for slot in evaluated.material_slots]
-            stamp = _mesh_stamp(data)
+            for key, mesh in root.get(MESHES, {}).items():
+                if (isinstance(mesh, bpy.types.Mesh) and mesh.get('hardware_source') == source
+                        and list(mesh.materials) == materials and _same(mesh, data)):
+                    return key
         finally:
             evaluated.to_mesh_clear()
-        for key, mesh in root.get(MESHES, {}).items():
-            if (isinstance(mesh, bpy.types.Mesh) and mesh.get('hardware_source') == source
-                    and mesh.get('hardware_stamp') == stamp and list(mesh.materials) == materials):
-                return key
         mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True, depsgraph=depsgraph)
         for i, material in enumerate(materials):
             mesh.materials[i] = material
-        mesh['hardware_source'], mesh['hardware_stamp'] = source, stamp
+        mesh['hardware_source'] = source
         return link_mesh(root, garment, mesh)
     finally:
         bpy.data.objects.remove(probe, do_unlink=True)

@@ -13,7 +13,7 @@ from designblender.blender import (
     animation, animation_cache, body, fabric_look, fit_map, graphic_look,
     shape_object, store, surface_parts,
 )
-from designblender.core import drape, hardware, sizes
+from designblender.core import colorways, drape, hardware, sizes
 from animation_samples import garment, playback, points, transform
 
 
@@ -288,6 +288,97 @@ class AnimationFeaturesTest(unittest.TestCase):
         np.testing.assert_array_equal(shape_object.read(job.obj).rest, expected.rest.astype(np.float32))
         self.assertEqual(shape_object.read(job.obj).pattern, drape.pattern(g))
         self.assertEqual(store.load(self.root).current_size, 'Large')
+
+    def red_look(self):
+        """Add a second colorway with its own colors and return its id."""
+        g = store.load(self.root)
+        red = colorways.add(g, 'Red').id
+        colorways.switch(g, red)
+        for _, item in colorways.color_items(g):
+            item.color = (.8, .1, .1)
+        colorways.switch(g, 'colorway-base')
+        store.save(self.root, g)
+        return red
+
+    def switch(self, look):
+        self.assertEqual(bpy.ops.designblender.colorway(action='SWITCH', colorway=look), {'FINISHED'})
+        bpy.context.view_layer.update()
+
+    def test_colorway_switch_keeps_the_recording_and_every_part_follows(self):
+        red = self.red_look()
+        bpy.context.view_layer.update()
+        self.assertTrue(animation_cache.enabled(self.obj))
+        hardware = [obj for obj in self.root.children_recursive if 'Buckle' in obj.name]
+        self.assertTrue(hardware)
+        looks = [(obj.name, [slot.material for slot in obj.material_slots]) for obj in hardware]
+        recorded = animation_cache.positions(self.obj, 2)
+        for look, frames in ((red, (3, 1, 2)), ('colorway-base', (2, 3, 1))):
+            self.switch(look)
+            for frame in frames:
+                bpy.context.scene.frame_set(frame)
+                self.assertTrue(animation_cache.enabled(self.obj))
+                self.assert_frame(frame)
+            self.assertEqual(store.load(self.root).current_colorway, look)
+        np.testing.assert_array_equal(animation_cache.positions(self.obj, 2), recorded)
+        self.assertEqual([(obj.name, [slot.material for slot in obj.material_slots]) for obj in hardware], looks)
+        # Moving a part is still a real change.
+        g = store.load(self.root)
+        g.pieces[0].buttons[0].position = (.02, .05)
+        store.save(self.root, g)
+        self.assertFalse(animation_cache.enabled(self.obj))
+
+    def test_colorway_switch_during_play_keeps_the_recording(self):
+        red = self.red_look()
+        with patch.object(surface_parts, 'playing', return_value=True):
+            bpy.context.scene.frame_set(2)
+            for look, frame in ((red, 3), ('colorway-base', 1)):
+                self.switch(look)
+                bpy.context.scene.frame_set(frame)
+                self.assertTrue(animation_cache.enabled(self.obj))
+                self.assert_frame(frame, live=True)
+        surface_parts._tick()
+        self.assert_frame(1)
+
+    def test_undoing_a_colorway_switch_keeps_the_recording(self):
+        red = self.red_look()
+        bpy.context.view_layer.update()
+        name = self.root.name
+        bpy.ops.ed.undo_push(message='Before')
+        self.switch(red)
+        bpy.ops.ed.undo_push(message='Colorway')
+        for step, look in ((bpy.ops.ed.undo, 'colorway-base'), (bpy.ops.ed.redo, red)):
+            step()
+            bpy.context.view_layer.update()
+            root = bpy.data.objects[name]
+            self.assertEqual(store.load(root).current_colorway, look)
+            self.assertTrue(animation_cache.enabled(shape_object.find(root)))
+
+    def test_colorway_switch_does_not_stop_a_running_animation(self):
+        red = self.red_look()
+        settings = bpy.context.scene.designblender_simulation
+        settings.gravity, settings.start_frame, settings.end_frame = False, 1, 3
+        job = animation.Job(bpy.context)
+        with patch.object(animation, '_job', job):
+            self.switch(red)
+            self.assertFalse(job.changed(bpy.context))
+            self.finish(job)
+        bpy.context.view_layer.update()
+        self.assertTrue(animation_cache.enabled(job.obj))
+        self.assertEqual(animation_cache.record(job.obj)['end'], 3)
+        self.assertEqual(store.load(self.root).current_colorway, red)
+
+    def test_shape_edit_stops_a_running_animation(self):
+        settings = bpy.context.scene.designblender_simulation
+        settings.gravity, settings.start_frame, settings.end_frame = False, 1, 3
+        job = animation.Job(bpy.context)
+        try:
+            with patch.object(animation, '_job', job):
+                g = store.load(self.root)
+                g.pieces[0].buttons[0].position = (.02, .05)
+                store.save(self.root, g)
+                self.assertTrue(job.changed(bpy.context))
+        finally:
+            job.close('Stopped', keep=False)
 
     def test_simulating_one_garment_keeps_the_other_drape_and_parts(self):
         other_root, other = garment()

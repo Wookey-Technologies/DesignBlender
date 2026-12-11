@@ -72,7 +72,8 @@ def link_image(root, garment, image):
 
 
 def prune(root, garment):
-    used = {g.image for p in garment.pieces for g in p.graphics}
+    from ..core import colorways
+    used = colorways.image_keys(garment)
     links = root.get(IMAGES, {})
     for key in list(links):
         if key not in used:
@@ -93,7 +94,7 @@ def refresh(root, garment, material, fabric_ids, mesh_pieces):
     tree = material.node_tree
     group = tree.nodes.get(GROUP)
     entries = [(mesh_pieces.index(p.id), g) for p in garment.pieces if p.id in mesh_pieces
-               and (p.fabric or garment.default_fabric) in fabric_ids for g in p.graphics]
+               and (p.fabric or garment.default_fabric) in fabric_ids for g in p.graphics if g.visible]
     entries = _within_limit(root, material, entries)
     surface = tree.nodes.get(fabric_look.SURFACE)
     if not entries:

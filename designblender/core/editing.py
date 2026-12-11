@@ -464,6 +464,8 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
         if pair.shape:
             _mirror_geometry(work, work.piece(pair.a))
     buttons.reconcile(work)
+    from . import colorways
+    colorways.sync(work)
     try:
         validate(work)
     except DocumentError as error:

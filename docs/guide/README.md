@@ -17,6 +17,7 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 
 - [First garment: a sleeveless top](first-garment.md) — from an empty scene to a finished mesh and export.
 - [Dress any body](any-body.md) — a neck tube on a four-legged form, with free placement.
+- [Make three colorways](colorways.md) — compare looks on one drape and choose them for export.
 - [Three sizes of a T-shirt](three-sizes.md) — make and check a set of named sizes.
 - [Tool and panel reference](reference.md) — controls, steps, keys and limits, grouped by task.
 - [Troubleshooting](troubleshooting.md) — messages, fit problems and recovery steps.
@@ -35,7 +36,7 @@ appear only after selecting the right kind of item. **Pattern Files** is in the
 editor header.
 
 Return another area to **3D Viewport**. Press **N** and choose **DesignBlender**
-for **Fit Map**, **Placement**, **Starters**, **Simulation**, **Checks**, **Sansar Export**
+for **Fit Map**, **Colorways**, **Placement**, **Starters**, **Simulation**, **Checks**, **Sansar Export**
 and **Finished Mesh**. Expand a heading to open a panel. Drag the sidebar's left
 edge to make long labels readable. Starters are also available from the Pattern
 Editor's **Garment** panel and the 3D View **Add > Garment Starter** menu.

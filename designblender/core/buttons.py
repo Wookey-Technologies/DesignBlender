@@ -139,6 +139,8 @@ def add(garment, piece_id, position, *, buttonhole=False, **values):
     from .document import DocumentError, validate
     work = copy.deepcopy(garment)
     _add(work, piece_id, position, buttonhole=buttonhole, **values)
+    from . import colorways
+    colorways.sync(work)
     try:
         validate(work)
     except DocumentError as error:
@@ -172,6 +174,8 @@ def set_parts(garment, item_ids, **values):
     item_ids = list(dict.fromkeys(item_ids))
     work = copy.deepcopy(garment)
     _set(work, item_ids, values)
+    from . import colorways
+    colorways.sync(work)
     try:
         validate(work)
     except DocumentError as error:
