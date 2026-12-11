@@ -922,3 +922,7 @@ def add_to_garment(garment, result, name="Surface", tolerance=.001, world_to_loc
     document.validate(garment)
     return drape.Shape([p.id for p in pieces], np.concatenate(own), np.concatenate(rest),
                        np.concatenate(triangles), np.concatenate(solid))
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_to_garment',))
