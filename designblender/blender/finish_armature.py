@@ -222,6 +222,8 @@ def attach(obj, target):
     if obj.get(_RIG):
         raise ValueError('This finished mesh already follows the avatar. Update it after a new drape to attach again.')
     apply(obj, prepare(obj, target))
+    from . import finished_mesh
+    obj[finished_mesh._BODY] = target
 
 
 def follow_surface(obj, source):

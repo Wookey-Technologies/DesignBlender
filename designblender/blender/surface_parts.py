@@ -168,6 +168,25 @@ def _source(root):
     return finished_mesh.find(root) if root.get(finished_mesh._SHOW) else shape_object.find(root)
 
 
+def refresh_looks(root, garment):
+    """Change detail materials without rebuilding their posed geometry."""
+    if not root.get(finished_mesh._SHOW):
+        return
+    for kind in kinds():
+        if not hasattr(kind, '_MATERIALS'):
+            continue
+        obj = find(root, kind.MARK)
+        if obj is None:
+            continue
+        materials = _materials(root, list(kind.items(garment)), obj, kind)
+        if list(obj.data.materials) != materials:
+            if obj.data.users > 1:
+                obj.data = obj.data.copy()
+            obj.data.materials.clear()
+            for mat in materials:
+                obj.data.materials.append(mat)
+
+
 def refresh(root, garment=None, live=False, depsgraph=None):
     global _refreshing
     if _refreshing:
