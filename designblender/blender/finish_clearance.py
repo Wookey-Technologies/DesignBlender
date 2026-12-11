@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from ..core import checks, finish, measure
+from ..core import checks, drape, finish, measure
 from ..export import body_record
 from . import body, drape_record, shape_object
 
@@ -81,7 +81,7 @@ def read(cloth=None):
     return collision
 
 
-def capture(obj, collision, shape=None, mapping=None):
+def capture(obj, collision, shape=None, mapping=None, original=None):
     """Keep a collision copy through saves and body removal."""
     previous = obj.data.get(_BODY)
     if previous:
@@ -96,15 +96,31 @@ def capture(obj, collision, shape=None, mapping=None):
     data.from_pydata(local.tolist(), [], collision.triangles.tolist())
     obj.data[_BODY] = data
     if shape is not None:
+        source = original if original is not None else shape
         bp, bt = collision.positions, collision.triangles
         tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
         surface = bp, bt, checks._body_normals(bp, bt)[:4]
-        good = _signed(tree, shape.positions, surface)[0] >= -1e-6
-        faces = shape.triangles[(mapping[shape.triangles] >= 0).all(axis=1)]
-        cloth = BVHTree.FromPolygons(shape.positions.tolist(), faces.tolist(), all_triangles=True)
+        good = _signed(tree, source.positions, surface)[0] >= -1e-6
+        faces = (source.triangles if original is not None else
+                 shape.triangles[(mapping[shape.triangles] >= 0).all(axis=1)])
+        cloth = BVHTree.FromPolygons(source.positions.tolist(), faces.tolist(), all_triangles=True)
         hits = cloth.overlap(tree)
         if hits:
             good[np.unique(faces[np.unique(np.array(hits)[:, 0])])] = False
+        if original is not None:
+            contact = np.zeros(len(shape.positions), bool)
+            for i, pid in enumerate(shape.pieces):
+                own = original.vertex_piece == original.pieces.index(pid)
+                triangles = original.triangles[own[original.triangles].all(axis=1)]
+                points = shape.rest[shape.vertex_piece == i]
+                found, _ = drape._locate(original.rest, triangles, points)
+                if (found < 0).any():
+                    flat = np.column_stack((original.rest, np.zeros(len(original.rest))))
+                    lookup = BVHTree.FromPolygons(flat.tolist(), triangles.tolist(), all_triangles=True)
+                    for j in np.flatnonzero(found < 0):
+                        found[j] = lookup.find_nearest((*points[j], 0))[2]
+                contact[shape.vertex_piece == i] = good[triangles[found]].all(axis=1)
+            good = contact
         eligible = np.ones(len(obj.data.vertices), bool)
         used = np.flatnonzero(mapping >= 0)
         np.logical_and.at(eligible, mapping[used], good[used])

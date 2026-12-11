@@ -459,6 +459,24 @@ and gives open borders a rim. Closed sewn borders are welded, meaning their
 duplicate points are joined into one surface. Open seams are left unwelded;
 read the count in the result message.
 
+Choose **Quads** for cells that follow each piece's grain. **Quad Size** is in
+scene units and starts at the particle distance. Corners, holes, internal lines
+and zipper openings stay as edges; a few triangles may remain beside them.
+The panel reports the percentage of quads. Quads start at **Density 0** unless
+you have already chosen a density. Finishing takes positions from the current
+drape without smoothing them; Density adds smoothing afterward. Updates keep
+the face choice and quad size.
+
+With the garment's weighted body chosen, **Attach to Avatar** copies its bone
+weights and makes the finished mesh follow poses and animation. It keeps the
+current drape even when the avatar is already posed. The body needs one active
+Armature modifier. Separate body meshes and shells using that armature are
+included. The body's current shape keys and
+Preserve Volume setting are respected. Restore collapsed bone scales if
+attachment is refused. Attachment and mesh creation each undo in one step.
+After a new drape, updating the finished mesh copies weights again. Changing
+the body's shape keys calls for another drape and update.
+
 **Show > Simulated / Finished** switches the visible surface. Starting Simulate
 returns to Simulated. After changing the drape or pattern, click **Update
 Finished Mesh**. **Older than the simulated shape** means the existing result
