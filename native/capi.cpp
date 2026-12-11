@@ -12,6 +12,7 @@
 #include "piece_loads.h"
 #include "thread_priority.h"
 #include "threads.h"
+#include "wind.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,7 @@ struct dbs_session
     std::vector<uint32_t> held; // cloth vertices, not solver particles
     DesignBlender::BodyHolds holds;
     DesignBlender::PointHolds points;
+    DesignBlender::Wind wind;
     std::vector<std::vector<double>> holdStiffness;
     double motion = 0;
     double restScale = 1;
@@ -149,7 +151,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 17; }
+DBS_API uint32_t dbs_version() { return 20; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -487,6 +489,62 @@ DBS_API int dbs_add_button(dbs_session* s, const uint32_t* triangles, const doub
     });
 }
 
+// triangles and weights place both ends. With body, the second end's vertices
+// count through every body in the order added, and right is 0. length is the
+// thread left between the ends, beyond cloth that touches. side is the side of
+// the second end's cloth to fold the first end onto: front 1, back -1.
+DBS_API int dbs_add_tack(dbs_session* s, const uint32_t* triangles, const double* weights, const uint32_t* ids,
+                         const double* stiffness, uint32_t left, uint32_t right, double length, int body, int side)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "Add tacks before starting the simulation.");
+        require(std::isfinite(length) && length >= 0, "A tack's length must be at least zero.");
+        uint32_t bodyPoints = 0;
+        for (const auto& mesh : s->scene.topology.meshes)
+            bodyPoints += mesh.vertexEnd - mesh.vertexBegin;
+        DesignBlender::Tack tack;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            require(triangles[i] < s->cloth.positions.size() &&
+                    triangles[i+3] < (body ? bodyPoints : s->cloth.positions.size()) &&
+                    std::isfinite(weights[i]) && std::isfinite(weights[i+3]), "Place the tack on its cloth.");
+            tack.a[i] = triangles[i]; tack.b[i] = triangles[i+3];
+            tack.wa[i] = weights[i]; tack.wb[i] = weights[i+3];
+        }
+        tack.left = readSprings(s, ids, stiffness, left);
+        tack.right = readSprings(s, ids + left, stiffness + left, body ? 0 : right);
+        tack.length = length;
+        tack.body = body;
+        tack.side = body ? 0 : side;
+        s->points.tacks.push_back(std::move(tack));
+    });
+}
+
+// Five values each: velocity in m/s, gusts and seed. Replaces every wind, and
+// keeps the eddies already blown where the same number of winds goes on.
+DBS_API int dbs_set_wind(dbs_session* s, const double* values, uint32_t count)
+{
+    return guarded(s, [&] {
+        auto& sources = s->wind.sources;
+        std::vector<DesignBlender::WindSource> next(count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const double* v = values + 5 * i;
+            next[i].velocity = {v[0], v[1], v[2]};
+            next[i].gusts = v[3];
+            require(cf::finite(next[i].velocity) && cf::length(next[i].velocity) <= 100 && std::isfinite(v[3]) &&
+                    v[3] >= 0 && v[3] <= 10 && v[4] >= 0 && v[4] <= 1e6,
+                    "Wind must be 100 m/s or less, with gusts from 0 to 10.");
+            next[i].seed = uint32_t(v[4]);
+            if (count == sources.size())
+                next[i].travel = sources[i].travel;
+        }
+        if (count != sources.size() && s->started)
+            s->scene.resetDynamicWarmStart();
+        sources = std::move(next);
+    });
+}
+
 // radius is how far around each point to look for collisions, in meters.
 // Moves cloth out of the bodies if needed. This can take several seconds.
 DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radius)
@@ -634,18 +692,19 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         const bool holding = !s->holds.bands.empty();
         if (holding)
             s->holds.apply(s->scene, s->clothMesh, s->held, seconds);
-        if (!s->points.buttons.empty())
+        if (s->points.joined())
         {
             s->points.base.clear();
             for (const auto& band : s->holds.bands)
                 for (size_t i = 0; i < band.vertices.size(); ++i)
                     s->points.base.push_back({band.vertices[i], band.stiffness[i], band.targets[i]});
         }
-        if (!s->points.pins.empty() || !s->points.buttons.empty())
+        if (!s->points.pins.empty() || s->points.joined())
             s->points.apply(s->scene, s->clothMesh, s->held, seconds);
         const bool pullingSurface = !s->held.empty() && std::any_of(s->scene.seams.chains.begin(), s->scene.seams.chains.end(),
             [](const cf::SeamChain& chain) { return chain.permanent; });
         const unsigned iterations = pullingSurface ? 16 : holding && s->scene.constructionPending() ? 1 : 4;
+        s->wind.apply(s->scene, seconds);
         const auto animationBefore = s->scene.animatedBody ? s->scene.positions : cf::Soa3{};
         if (s->scene.animatedBody)
             for (auto v : s->scene.topology.colors.ids)

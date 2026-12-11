@@ -13,7 +13,7 @@ from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
 from ..solver import outfit as cloth_scene
-from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store
+from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store, tack_body, wind
 
 _job = None
 _message = ''
@@ -75,8 +75,11 @@ class Job:
                 raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
             if left_out:
                 raise solver.SolverError(f'{root.name}: Place every active piece before simulating an animation.')
+            places, moved, lost = tack_body.resolve(context, root, garment, self.target)
+            tack_body.keep(root, places, moved)
+            self.warnings.extend(lost)
             data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root),
-                hardware_footprints=hardware_mesh.footprints(root, garment))
+                hardware_footprints=hardware_mesh.footprints(root, garment), body_points=places)
             self.warnings.extend(w for w in warnings if w.startswith('Hardware '))
             warnings = [w for w in warnings if not w.startswith('Hardware ')]
             if warnings:
@@ -112,9 +115,9 @@ class Job:
         seam_view.clear()
         self.runner = Runner(backend, data, bodies,
                              -9.81 if settings.gravity else 0, 0 if settings.floor else None,
-                             animation=True)
+                             animation=True, winds=wind.read(context))
         self.runner.submit_frame(self.start, bodies, np.eye(4), 0,
-                                 None if len(self.members) == 1 else data.frame_after)
+                                 None if len(self.members) == 1 else data.frame_after, wind.read(context))
 
     def changed(self, context):
         try:
@@ -168,7 +171,7 @@ class Job:
                 member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
             matrix = np.asarray(shape_object.world_matrix(self.root)) @ self.inverse
             self.runner.submit_frame(self.pending, bodies, matrix, self.seconds,
-                                     matrices if len(self.members) > 1 else None)
+                                     matrices if len(self.members) > 1 else None, wind.read(context))
         return None
 
     def close(self, message, keep=True):

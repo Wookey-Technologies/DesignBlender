@@ -142,6 +142,9 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
         warnings.append('Sansar export leaves out buttons and buttonholes.')
     if any(pin.enabled for piece in pieces if piece.state != 'off' for pin in piece.pins):
         warnings.append('Sansar v1 leaves out pins. The draped shape is kept; it will need support when simulated there.')
+    if any(piece.state != 'off' for tack in garment.tacks for piece, _ in tacks.ends(garment, tack)[:1]):
+        warnings.append('Sansar v1 leaves out tacks. The draped shape is kept; '
+                        'tacked cloth will come loose when simulated there.')
     if any(item.weight for piece in garment.pieces for item in piece.hardware):
         warnings.append('Sansar v1 has no hardware weight setting. The draped shape is kept; '
                         'the cloth will carry no hardware weight when simulated there.')

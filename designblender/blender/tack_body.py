@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Places on the body that cloth is tacked to, found again in any pose."""
+
+import hashlib
+
+import numpy as np
+
+from ..core import measure, tacks
+from ..core.document import BodyPoint
+from . import shape_object, store
+
+NEAR = .05  # of the body's largest dimension: the farthest a tack moves to a new body
+
+
+def surface(context, obj):
+    """(fingerprint of its faces, points in the scene, triangles) of the body as shown."""
+    evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    try:
+        digest = hashlib.sha256(str(len(mesh.vertices)).encode())
+        for items, name in ((mesh.loops, 'vertex_index'), (mesh.polygons, 'loop_total')):
+            values = np.empty(len(items), np.int32)
+            items.foreach_get(name, values)
+            digest.update(values.tobytes())
+        points = np.empty(len(mesh.vertices) * 3, np.float32)
+        mesh.vertices.foreach_get('co', points)
+        matrix = np.array(evaluated.matrix_world)
+        mesh.calc_loop_triangles()
+        triangles = np.empty(len(mesh.loop_triangles) * 3, np.int32)
+        mesh.loop_triangles.foreach_get('vertices', triangles)
+        return (digest.hexdigest()[:16], points.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3],
+                triangles.reshape(-1, 3))
+    finally:
+        evaluated.to_mesh_clear()
+
+
+def make(root, fingerprint, triangle, weights, point):
+    """The BodyPoint for a place on one of the body's triangles."""
+    inverse = np.linalg.inv(np.array(shape_object.world_matrix(root)))
+    weights = np.asarray(weights, float)
+    return BodyPoint(fingerprint, tuple(int(v) for v in triangle), tuple(float(w) for w in weights / weights.sum()),
+                     tuple(float(v) for v in inverse[:3, :3] @ point + inverse[:3, 3]))
+
+
+def resolve(context, root, garment, obj):
+    """({tack ID: place in the scene}, {tack ID: new BodyPoint}, warnings).
+
+    A posed or moved body keeps every tack. On another mesh, each goes to the
+    nearest place to where it was, or is left out if that is too far away.
+    """
+    held = [tack for tack in garment.tacks if tack.b is None
+            and tacks.ends(garment, tack)[0][0].state == 'active']
+    if not held:
+        return {}, {}, []
+    if obj is None:
+        return {}, {}, ['No body is selected. Tacks to the body will not hold.']
+    fingerprint, points, triangles = surface(context, obj)
+    if not len(triangles):
+        return {}, {}, []  # reading the body for collisions says what is wrong
+    size = np.ptp(points[triangles].reshape(-1, 3), axis=0).max()
+    matrix = np.array(shape_object.world_matrix(root))
+    places, moved, warnings = {}, {}, []
+    for tack in held:
+        if tack.body.mesh == fingerprint:
+            places[tack.id] = tacks.place(tack.body, points)
+            continue
+        name = tacks.ends(garment, tack)[0][0].name
+        before = matrix[:3, :3] @ tack.body.position + matrix[:3, 3]
+        corners = points[triangles]
+        feet, _ = measure.tri_closest_features(before, *corners.transpose(1, 0, 2))
+        distance = np.linalg.norm(feet - before, axis=1)
+        face = int(np.argmin(distance))
+        if distance[face] > NEAR * size:
+            warnings.append(f'{name}: a tack to the body was left out, because {obj.name} is too far from its place. '
+                            'Delete it, or place it again on this body.')
+            continue
+        tri = corners[face]
+        uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
+        places[tack.id] = feet[face]
+        moved[tack.id] = make(root, fingerprint, triangles[face], np.r_[1 - uv.sum(), uv], feet[face])
+        warnings.append(f'{name}: a tack to the body moved to the nearest place on {obj.name}. Check that it is right.')
+    return places, moved, warnings
+
+
+def keep(root, places, moved):
+    """Save the places found on another body."""
+    if not moved:
+        return
+    garment = store.load(root)
+    for tack_id, point in moved.items():
+        # Applying the garment's size can have changed its Empty since.
+        tacks.set_body(garment, tack_id, make(root, point.mesh, point.vertices, point.weights, places[tack_id]))
+    store.save(root, garment)

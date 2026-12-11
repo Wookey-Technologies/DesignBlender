@@ -315,7 +315,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==17,"Interior sewing needs library version 17");
+    require(dbs_version()>=17,"Interior sewing needs library version 17");
     for(bool still : {false,true})
     {
         dbs_session s(1);

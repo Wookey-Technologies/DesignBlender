@@ -218,12 +218,15 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             continue
         faces = mesh.triangles[mesh.triangle_piece == mesh.pieces.index(piece.id)]
         flat = mesh.rest[faces]
-        for pin in piece.pins:
-            if pin.enabled:
-                foot, _ = measure.tri_closest_features(np.asarray(pin.position), *flat.transpose(1, 0, 2))
-                ids = np.unique(binding[faces[np.linalg.norm(foot - pin.position, axis=1) <= pin.radius]])
-                if len(ids):
-                    attachments.append(dict(name=pin.id, kind='pin' if pin.hold == 'space' else 'body', particles=listing(ids)))
+        grips = [(pin.id, pin.position, pin.radius, 'pin' if pin.hold == 'space' else 'body')
+                 for pin in piece.pins if pin.enabled]
+        grips += [(tack.id, point.position, tack_hold.RADIUS, 'body') for tack in garment.tacks if tack.b is None
+                  for point in piece.tack_points if point.id == tack.a]
+        for name, position, radius, kind in grips:
+            foot, _ = measure.tri_closest_features(np.asarray(position), *flat.transpose(1, 0, 2))
+            ids = np.unique(binding[faces[np.linalg.norm(foot - position, axis=1) <= radius]])
+            if len(ids):
+                attachments.append(dict(name=name, kind=kind, particles=listing(ids)))
     for elastic in garment.elastics:
         ratio = max(.5, elastic.relaxed / 100)
         if elastic.relaxed < 50:
@@ -238,7 +241,19 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
                     relaxed=ratio, strength=elastic.strength, closed=closed_path))
     paired = {tuple(sorted(map(int, pair))) for seam in seams if seam['kind'] == 'stitched'
               for pair in lists[seam['pairs']][0]}
-    for pa, a, pb, b, button_id in buttons.fastened_pairs(garment):
+    joined = list(buttons.fastened_pairs(garment))
+    for tack in garment.tacks:
+        ends = tacks.ends(garment, tack)
+        if any(piece.id not in mesh.pieces for piece, _ in ends):
+            continue
+        if tack.length:
+            warnings.append(f'{tack.id}: Sansar v2 has no thread length. ' + (
+                'This tack will hold the cloth against the body.' if tack.b is None else
+                'This tack is left out; the cloth will need it when simulated there.'))
+        if tack.b is not None and not tack.length:
+            (piece, point), (other, end) = ends
+            joined.append((piece.id, point.position, other.id, end.position, tack.id))
+    for pa, a, pb, b, name in joined:
         if pa not in mesh.pieces or pb not in mesh.pieces:
             continue
         ids = []
@@ -247,7 +262,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             ids.append(int(binding[own[np.argmin(np.linalg.norm(mesh.rest[own] - point, axis=1))]]))
         key = tuple(sorted(ids))
         if ids[0] != ids[1] and key not in paired:
-            seams.append(dict(name=button_id, id=button_id, kind='stitched', pairs=listing([ids], 'VEC2')))
+            seams.append(dict(name=name, id=name, kind='stitched', pairs=listing([ids], 'VEC2')))
             paired.add(key)
     for key, values in (('seams', seams), ('folds', folds), ('attachments', attachments)):
         if values:

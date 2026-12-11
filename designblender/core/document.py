@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -220,6 +220,45 @@ class Pin:
 
 
 @dataclass
+class TackPoint:
+    """One end of a tack, in the piece's flat frame."""
+
+    id: str
+    position: Vec2
+
+
+@dataclass
+class BodyPoint:
+    """A place on the body, found again in any pose of the same mesh.
+
+    `mesh` is a fingerprint of the body's faces; vertices and weights give the
+    place on it. Position is the same place relative to the garment Empty when
+    it was picked. It finds the nearest place on a different body.
+    """
+
+    mesh: str
+    vertices: tuple[int, int, int]
+    weights: Vec3
+    position: Vec3
+
+
+@dataclass
+class Tack:
+    """A thread holding tack point `a` to tack point `b`, or to the body.
+
+    Length is the thread left between them in meters; zero holds them touching.
+    Side is the side of the cloth they meet on when cloth folds to get there.
+    """
+
+    id: str
+    a: str  # tack point ID
+    b: Optional[str] = None  # tack point ID; None: held to `body`
+    body: Optional[BodyPoint] = None
+    length: float = 0.0
+    side: Literal['front', 'back'] = 'front'
+
+
+@dataclass
 class Interfacing:
     stretch: float = 2.0
     bending: float = 10.0
@@ -266,6 +305,7 @@ class Piece:
     layer: int = 0
     pressure: float = 0.0  # Pa toward the front; negative toward the back
     steam: Optional[Steam] = None
+    tack_points: list[TackPoint] = field(default_factory=list)
 
 
 @dataclass
@@ -457,6 +497,7 @@ class Garment:
     size_base: Optional[SizeGeometry] = None
     colorways: list[Colorway] = field(default_factory=lambda: [Colorway()])
     current_colorway: str = 'colorway-base'
+    tacks: list[Tack] = field(default_factory=list)
 
     def new_id(self, kind: str) -> str:
         """Return an unused ID such as "edge-12"."""
@@ -532,6 +573,7 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
     if not garment.particle_distance > 0:
         say("particle_distance must be positive")
 
+    from . import tacks
     for piece in garment.pieces:
         claim(piece.id, "a piece")
         for problem in piece_treatment_problems(piece):
@@ -619,6 +661,10 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
             from . import pins
             for problem in pins.problems(piece, pin):
                 say(f'{pin.id} {problem}')
+        for point in piece.tack_points:
+            claim(point.id, f'a tack point of {piece.id}')
+            for problem in tacks.point_problems(piece, point):
+                say(f'{point.id} {problem}')
         if piece.symmetry is not None:
             _check_symmetry(piece, say)
         if piece.fabric is not None and piece.fabric not in fabrics:
@@ -731,6 +777,13 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
                 say(f"{stitch.id} must stay within 0 to 1 of {span.edge}")
             if span.start == span.end:
                 say(f"{stitch.id} has no length on {span.edge}")
+
+    for tack in garment.tacks:
+        claim(tack.id, 'a tack')
+        for problem in tacks.problems(tack):
+            say(f'{tack.id} {problem}')
+    for problem in tacks.link_problems(garment):
+        say(problem)
 
     from . import trims
     for trim in garment.trims:
@@ -1102,6 +1155,12 @@ def loads(text: str) -> Garment:
         for piece in pieces if isinstance(pieces, list) else []:
             if isinstance(piece, dict):
                 piece.setdefault('steam', None)
+    if version < 19 and isinstance(data.get('garment'), dict):
+        data['garment'].setdefault('tacks', [])
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('tack_points', [])
     garment = _parse(Garment, data.get("garment"), "garment")
     if version < 16:
         from . import colorways

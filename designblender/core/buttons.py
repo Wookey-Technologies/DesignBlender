@@ -29,8 +29,8 @@ def items(piece):
 
 
 def anchors(piece):
-    """Parts whose positions follow pattern edits, including independent pins."""
-    return [*items(piece), *piece.pins, *piece.hardware]
+    """Parts whose positions follow pattern edits, including independent pins and tacks."""
+    return [*items(piece), *piece.pins, *piece.hardware, *piece.tack_points]
 
 
 def find(garment, item_id):
@@ -187,7 +187,7 @@ def reconcile(garment):
     """Drop parts outside cloth and release references to missing or off pieces."""
     removed = set()
     for piece in garment.pieces:
-        for name in ('buttons', 'buttonholes', 'pins', 'hardware'):
+        for name in ('buttons', 'buttonholes', 'pins', 'hardware', 'tack_points'):
             collection = getattr(piece, name)
             removed.update(item.id for item in collection if not on_cloth(piece, item.position))
     images = image_ids(garment)
@@ -197,11 +197,14 @@ def reconcile(garment):
         piece.buttonholes[:] = [h for h in piece.buttonholes if h.id not in removed]
         piece.pins[:] = [p for p in piece.pins if p.id not in removed]
         piece.hardware[:] = [p for p in piece.hardware if p.id not in removed]
+        piece.tack_points[:] = [p for p in piece.tack_points if p.id not in removed]
         if piece.symmetry is not None:
             piece.symmetry = {a: b for a, b in piece.symmetry.items() if a not in removed and b not in removed}
     for pair in garment.pairs:
         if pair.shape:
             editing._forget_missing_matches(garment, pair)
+    from . import tacks
+    tacks.reconcile(garment)
     holes = {h.id: p for p in garment.pieces for h in p.buttonholes}
     released = []
     for piece in garment.pieces:
@@ -341,7 +344,7 @@ def transform(piece, matrix, pivot=(0, 0), offset=(0, 0), *, side=None):
 
 def split(source, target):
     """An anchor goes to one cut half; a point on the cut is removed."""
-    for name in ('buttons', 'buttonholes', 'pins', 'hardware'):
+    for name in ('buttons', 'buttonholes', 'pins', 'hardware', 'tack_points'):
         originals = getattr(source, name)
         setattr(target, name, [x for x in originals if on_cloth(target, x.position)
                                and not on_cloth(source, x.position)])
