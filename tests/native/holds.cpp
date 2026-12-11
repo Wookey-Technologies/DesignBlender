@@ -125,6 +125,32 @@ int main()
                 near(wide.scene.queryRadius, .012);
         }
         require(dbs_sewn(&s), "coincident seams should weld");
+        {
+            dbs_session points(1);
+            points.cloth = s.cloth;
+            points.locked = s.locked;
+            check(dbs_start(&points, 0, -INFINITY, .012), points);
+            const uint32_t ids[] = {0,1,4};
+            const double k[] = {10,20,30}, targets[] = {0,0,0, 1,2,3, 4,5,6};
+            check(dbs_set_pins(&points, ids, k, targets, 3), points);
+            points.points.apply(points.scene, points.clothMesh, {}, 1./120);
+            const auto frozen = points.scene.particle(points.clothMesh, 0);
+            const auto v = points.scene.particle(points.clothMesh, 1);
+            near(points.scene.pinStrength[frozen], 1);
+            near(points.scene.pinStrength[v] * points.scene.adjustableAnchorStiffness, 50);
+            near(cf::length(points.scene.pinTargets.get(v) - cf::Vec3{2.8,3.8,4.8}), 0);
+            require(points.scene.pinStrength[v] < .999, "a patch became a hard constraint");
+            const uint32_t hand[] = {1};
+            check(dbs_grab(&points, hand, xyz+3, 1), points);
+            const auto target = points.scene.pinTargets.get(v);
+            points.points.clear(points.scene, points.clothMesh, points.held);
+            points.points.apply(points.scene, points.clothMesh, points.held, 1./120);
+            near(cf::length(points.scene.pinTargets.get(v)-target), 0);
+            dbs_release(&points);
+            check(dbs_set_pins(&points, nullptr, nullptr, nullptr, 0), points);
+            points.points.clear(points.scene, points.clothMesh, {});
+            near(points.scene.pinStrength[v], 0);
+        }
         s.holds.apply(s.scene, s.clothMesh, s.held, 1./120);
         require(!s.holds.bands[0].anchored[1], "band anchored before reaching the body");
         for (size_t i = 1; i < 8; ++i)

@@ -34,6 +34,7 @@ class Runner:
         self._stopping = threading.Event()
         self._gravity = None  # a change the thread has not applied yet
         self._grab = None
+        self._pins = None
         self._held = False
         self._latest = None
         self._latest_scale = 1.0
@@ -85,6 +86,13 @@ class Runner:
                 self._grab = (None, None)
             self._held = False
 
+    def set_pins(self, pins):
+        """Replace persistent holds at the next step, including an empty list."""
+        with self._lock:
+            self._pins = list(pins)
+            if self.state == "settled":
+                self.state = "running"
+
     def stop(self, wait=True):
         """Stop after the current step. Starting can take seconds to stop."""
         self._stopping.set()
@@ -109,6 +117,7 @@ class Runner:
                     gravity, self._gravity = self._gravity, None
                     grab, self._grab = self._grab, None
                     fit, self._fit = self._fit, None
+                    pins, self._pins = self._pins, None
                     if grab is not None:
                         vertices, targets = grab
                         if vertices is None:
@@ -116,6 +125,9 @@ class Runner:
                         else:
                             simulation.grab(vertices, targets)
                         before = None
+                if pins is not None:
+                    simulation.set_pins(pins)
+                    before = None
                 if gravity is not None:
                     simulation.set_gravity(gravity)
                     before = None
@@ -147,6 +159,7 @@ class Runner:
                     with self._lock:
                         resting = (resting and self._gravity is None
                                    and self._grab is None and not self._held
+                                   and self._pins is None
                                    and self._fit is None and not fitting)
                         self.state = "settled" if resting else "running"
                     before, since = positions, 0

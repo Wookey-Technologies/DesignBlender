@@ -213,6 +213,10 @@ class VbdScene {
     bool constructionPending() const { return constructionPending_; }
     std::function<bool()> constructionWeldAllowed; // Adapter keeps active grab IDs stable until release.
     std::function<void()> constructionWeldObserver; // Harness observation before normal body admission.
+    std::function<void()> updateSoftPins; // Refresh coupled soft targets before each parallel color.
+    std::vector<std::pair<uint32_t, uint32_t>> coupledPinGroups;
+    std::vector<double> coupledPinStrength; // Internal springs do not resist shared cloth translation.
+    std::vector<Vec3> uncoupledPinTargets;
     std::function<void(const ContactBatch&,const Soa3&)> constructionWeldBlockedObserver;
     uint32_t constructionSteps = 0;
     double constructionSeconds = 0;
