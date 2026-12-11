@@ -52,12 +52,10 @@ def largest_stretch(mesh, positions):
 
 class InputTest(unittest.TestCase):
     def test_collision_search_follows_the_garment_spacing(self):
-        data = type("Input", (), {})()
-        data.metric_rest = False
-        data.rest = np.array([[0, 0], [.1, 0], [0, .1]])
-        data.triangles = np.array([[0, 1, 2]])
-        data.fabrics = [new_garment("Fabric").fabrics[0]]
-        data.triangle_fabric = np.array([0])
+        rest = np.array([[0, 0], [.1, 0], [0, .1]])
+        triangles = np.array([[0, 1, 2]])
+        data = solver.ClothInput(np.zeros((3, 3)), rest, triangles, rest[triangles],
+                                 np.zeros(3, bool), [], new_garment("Fabric").fabrics, np.array([0]))
         coarse = sansar_clothfit._search_radius(data)
         data.rest *= .1
         fine = sansar_clothfit._search_radius(data)
