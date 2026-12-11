@@ -301,6 +301,9 @@ def _largest(garment, point_ids):
 
 def largest_radius(garment, point_ids):
     """The largest radius in meters that fits all these corners in every size."""
+    point_ids = list(point_ids)
+    if not point_ids:
+        raise EditError("Select corners to round")
     return min(_largest(sizes.at_size(garment, size.name), point_ids) for size in garment.sizes)
 
 
@@ -585,6 +588,13 @@ def _trim_one(garment, piece, line_id, at_end):
     for own in garment.pieces:
         lengths.update(_lengths(own))
     loose = _loose_edges(piece, line, at_end)
+    removed = {e.id for e in loose}
+    if any(n.edge in removed for n in piece.notches):
+        raise EditError("This end carries a notch. Move it onto the part of the line you are keeping first")
+    for name, sides in _SIDES:
+        for item in getattr(garment, name):
+            if any(all(s.edge in removed for s in getattr(item, side)) for side in sides):
+                raise EditError("This end carries sewing or a cloth detail. Move it onto the part of the line you are keeping first")
     for edge in loose:
         for name, sides in _SIDES:
             for item in getattr(garment, name):
@@ -618,6 +628,7 @@ class FlipPlan:
 
 
 def flip_plan(garment, piece_ids):
+    piece_ids = list(piece_ids)
     wanted = set(piece_ids)
     for piece_id in piece_ids:
         link = editing.linked_partner(garment, garment.piece(piece_id))
@@ -628,14 +639,15 @@ def flip_plan(garment, piece_ids):
     groups = {p.id: {p.id} for p in pieces}
     crossing = []
     for seam in garment.seams:
+        if not seam.enabled:
+            continue
         sewn = list({owners[s.edge][0].id: owners[s.edge][0] for s in seam.a + seam.b}.values())
         inside = [p for p in sewn if p.id in wanted]
         outside = [p for p in sewn if p.id not in wanted]
         for other in inside[1:]:
             joined = groups[inside[0].id] | groups[other.id]
             groups.update((i, joined) for i in joined)
-        if seam.enabled:
-            crossing += [(p.name, o.name) for p in inside if p.symmetry is None for o in outside]
+        crossing += [(p.name, o.name) for p in inside if p.symmetry is None for o in outside]
     together = {i for i, group in groups.items() if len(group) > 1}
     for pair in garment.pairs:
         if pair.shape and {pair.a, pair.b} & together:
@@ -770,6 +782,8 @@ def align_pieces(garment, piece_ids, side):
 
 def distribute_pieces(garment, piece_ids, axis):
     """Make the gaps between pieces equal, across (0) or up (1). The outer two stay."""
+    if axis not in (0, 1):
+        raise EditError("Distribute horizontally or vertically")
     boxes = sorted(_boxes(garment, piece_ids, 3), key=lambda b: b[1][axis] + b[2][axis])
     sizes_ = [high[axis] - low[axis] for _, low, high in boxes]
     start = boxes[0][1][axis]

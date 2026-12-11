@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import (buttons, curves, document as d, draft_edits as de, editing, graphics, lines, mirroring,
+from designblender.core import (buttons, curves, document as d, draft_edits as de, editing, lines, mirroring,
                                 picking, seam_allowance, sewing, shaping, sizes, starters, steam, symmetry)
 from designblender.core.editing import EditError
 
@@ -144,6 +144,7 @@ class RoundCornerTest(Case):
             self.check_arc(p, corner, .1995)
 
     def test_plain_refusals(self):
+        self.refuse("Select corners", de.largest_radius, [])
         p = piece(self.g)
         point, _ = editing.split_edge(self.g, p.outline[0].id, .5)
         self.refuse("already run smoothly", de.round_corners, [point], .01)
@@ -536,6 +537,25 @@ class ExtendTrimTest(Case):
         self.assertEqual([len(line.edges) for line in right.lines], [1, 1])
         d.validate(g)
 
+    def test_trim_refuses_to_erase_sewing_or_a_whole_cloth_detail(self):
+        p, q = piece(self.g), piece(self.g, "Other", (1, 0))
+        wall = self.line(p, (.3, .1), (.3, .5))
+        post = self.line(p, (.1, .3), (.2, .3))
+        de.extend_line(self.g, post.id)
+        loose = wall.edges[-1].id
+        for name, item in (
+                ("seams", d.Seam(self.g.new_id("seam"), [d.Span(loose)], [d.Span(q.outline[0].id)])),
+                ("stitches", d.Stitch(self.g.new_id("stitch"), "Row", [d.Span(loose)])),
+                ("attachments", d.Attachment(self.g.new_id("attachment"), "hips", [d.Span(loose)])),
+                ("elastics", d.Elastic(self.g.new_id("elastic"), [d.Span(loose)])),
+                ("trims", d.Trim(self.g.new_id("trim"), "Binding", [d.Span(loose)]))):
+            with self.subTest(name=name):
+                getattr(self.g, name).append(item)
+                self.refuse("This end carries sewing or a cloth detail", de.trim_line, wall.id)
+                getattr(self.g, name).clear()
+        lines.add_notch(self.g, loose, .5)
+        self.refuse("This end carries a notch", de.trim_line, wall.id)
+
     def test_sizes_that_meet_different_edges_are_refused_by_name(self):
         p = piece(self.g)
         line = self.line(p, (.1, .1), (.34, .5))
@@ -665,6 +685,15 @@ class FlipTest(Case):
         everything = de.flip_plan(self.g, [p.id for p in self.g.pieces])
         self.assertEqual((len(everything.together), everything.crossing), (3, []))
 
+    def test_plan_ignores_disabled_sewing_and_accepts_an_iterator(self):
+        p, q = piece(self.g), piece(self.g, "Other", (1, 0))
+        own = seam(self.g, [d.Span(p.outline[0].id)], [d.Span(q.outline[0].id)], enabled=False)
+        self.assertEqual(de.flip_plan(self.g, [p.id, q.id]).together, set())
+        self.assertEqual(de.flip_plan(self.g, [p.id]).crossing, [])
+        own.enabled = True
+        partner = mirroring.mirror_copy(self.g, [p.id])[0]
+        self.assertEqual(set(de.flip_plan(self.g, iter([p.id])).pieces), {p.id, partner.id})
+
     def test_every_size_flips_about_its_own_middle(self):
         p = editing.add_polygon(self.g, "Panel", [(0, 0), (.4, 0), (.3, .5), (.1, .5)])
         p.points = {i: (x + .1, y) for i, (x, y) in p.points.items()}
@@ -712,6 +741,7 @@ class AlignTest(Case):
         self.refuse("at least 2", de.align_pieces, ids[:1], "left")
         self.refuse("at least 3", de.distribute_pieces, ids[:2], 0)
         self.refuse("Align left", de.align_pieces, ids, "side")
+        self.refuse("Distribute horizontally", de.distribute_pieces, ids, 2)
 
 
 class StarterTest(Case):
