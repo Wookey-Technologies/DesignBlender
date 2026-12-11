@@ -231,6 +231,9 @@ class DESIGNBLENDER_OT_animation_drape(Operator):
         obj.data = obj.data.copy()
         shape_object.move(obj, positions)
         drape_record.write(obj.data, collider, positions, False)
+        from . import surface_parts
+        context.view_layer.update()
+        surface_parts.refresh(root)
         self.report({'INFO'}, f'Frame {context.scene.frame_current} is now the drape')
         return {'FINISHED'}
 
@@ -249,7 +252,11 @@ class DESIGNBLENDER_OT_clear_animation(Operator):
         return not running() and obj is not None and animation_cache.record(obj) is not None
 
     def execute(self, context):
-        animation_cache.clear(shape_object.find(state.root(context)))
+        root = state.root(context)
+        animation_cache.clear(shape_object.find(root))
+        from . import surface_parts
+        context.view_layer.update()
+        surface_parts.refresh(root)
         return {'FINISHED'}
 
 

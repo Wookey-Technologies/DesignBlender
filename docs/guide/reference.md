@@ -362,10 +362,10 @@ nonhuman shapes and separate body parts too.
 
 Maps work after opening a file, Undo or Redo, and when chosen later, without
 starting Simulate. Maps update during Simulate and remain on the stopped drape.
-Distance says **Updating fit map…** only before its first result. While a new
-measurement runs, its last colors follow the current cloth; after Stop it catches
-up to the final shape. Gentle shading keeps folds visible; cloth facing the
-view matches the legend. **Off** stops measurements. Changes to the cloth,
+During Simulate, Distance says **Updating fit map…** only before its first
+result. While a new measurement runs, its last colors follow the current cloth;
+after Stop it catches up to the final shape. Gentle shading keeps folds visible;
+cloth facing the view matches the legend. **Off** stops measurements. Changes to the cloth,
 document or body refresh the measurements. Leave Edit Mode to see the map.
 Maps change only the view, leaving the garment's materials and colors intact.
 
@@ -383,13 +383,24 @@ frames and leaves the unfinished frame out. Blender stays available while
 the cloth is calculated.
 
 Play and scrub with Blender's timeline, or render the animation normally.
+Stitches, zippers, buttons, piping, binding and hardware follow the cloth when
+scrubbing and on every rendered frame. During **Play**, piping, binding and
+hardware follow each frame; stitches, zippers and buttons hide to keep playback
+responsive, then return on the current cloth when playback stops.
+
+Fit Map measures the current cloth against the body's current pose. Each frame
+gets new measurements. Distance runs in the background and shows **Updating fit
+map…** until that frame's result is ready; colors from an earlier pose are hidden.
+Turn Fit Map **Off** for the quickest playback.
+
 Save the .blend file to keep it. Playback uses a standard Mesh Cache modifier
 and a `.pc2` file in a folder beside the .blend. Keep that folder when moving
 the project. Before the first Save, the cache is temporary; saving copies it
 beside the .blend. **Save As** copies it beside the new file too.
 
-**Clear Animation** shows the saved drape again. Pattern edits, hand edits to
-the cloth and another drape mark playback **out of date** and disable it.
+**Clear Animation** shows the saved drape and its details again. Switching size,
+pattern edits, hand edits to the cloth and another drape mark playback **out of
+date** and disable it.
 Simulate the animation again after those changes, or after editing body motion.
 Old cache files remain available for Undo; Clear does not delete them from disk.
 
@@ -397,6 +408,9 @@ To move the garment to another pose, go to a completed animation frame and
 click **Use Frame as Drape**. One Undo restores playback and the previous drape.
 The chosen shape is ready for simulation, finishing or export. To continue an
 animation there, set Start Frame to that frame and simulate a new range.
+The pattern, graphics, trims and hardware remain with the chosen drape.
+Simulate Animation uses the current size and animates only the chosen garment;
+other garments keep their own drapes or playback.
 **Finished Mesh shows the drape**, not animated playback. Choose a drape frame
 before creating a finished mesh for another pose; its body-clearance copy
 belongs to that pose only.
@@ -409,6 +423,25 @@ Keep the body's evaluated points and faces the same throughout the range.
 A modifier that changes their number or order stops at that frame and keeps
 earlier frames. Openings keep the same closing triangles throughout the run;
 intersecting shells are not joined together for animation.
+
+Detailed parts can slow playback. On a 10,000-point garment with one of each
+treatment, measured frame updates took the times below on an Apple M4 Max
+with Blender 5.3.1. These include cloth evaluation and updating the parts,
+before rendering the image. More treatments and longer stitch runs cost more.
+
+| Treatment | Scrub or render update | Play update |
+| --- | ---: | ---: |
+| Topstitching | 11.9 ms | Hidden until Stop |
+| Zipper | 25.0 ms | Hidden until Stop |
+| Button | 10.5 ms | Hidden until Stop |
+| Piping | 13.6 ms | 6.5 ms |
+| Buckle | 8.0 ms | 1.2 ms |
+| All five together | 38.1 ms | 7.0 ms |
+
+The full update takes most of a 24 fps frame budget before drawing the viewport.
+The smaller Play update keeps the timeline more responsive. Fit Map adds about
+10 ms per frame for a new snapshot and stretch; distance took another 7 ms in
+the background against a simple body. Complex bodies can take longer.
 
 Use smooth starts and stops. The tube tests now cover **3 m/s body travel**,
 **4 m/s sway**, and **one turn per second** at 24 and 60 fps. Cloth moves with

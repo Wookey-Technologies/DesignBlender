@@ -24,6 +24,12 @@ def record(obj):
     return json.loads(obj[PROPERTY]) if obj is not None and PROPERTY in obj else None
 
 
+def enabled(obj):
+    saved = record(obj)
+    modifier = obj.modifiers.get(MODIFIER) if obj is not None else None
+    return saved is not None and not saved['stale'] and modifier is not None
+
+
 def stamp(obj):
     coordinates = np.empty(len(obj.data.vertices) * 3, np.float32)
     obj.data.vertices.foreach_get('co', coordinates)

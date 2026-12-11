@@ -12,6 +12,7 @@ _busy = set()
 _active = set()
 _refreshing = False
 _cache = {}
+_rendering = False
 
 
 def kinds():
@@ -167,7 +168,7 @@ def _source(root):
     return finished_mesh.find(root) if root.get(finished_mesh._SHOW) else shape_object.find(root)
 
 
-def refresh(root, garment=None, live=False):
+def refresh(root, garment=None, live=False, depsgraph=None):
     global _refreshing
     if _refreshing:
         return
@@ -211,7 +212,8 @@ def refresh(root, garment=None, live=False):
         return
     _refreshing = True
     try:
-        surface = _surface(source, bpy.context.evaluated_depsgraph_get(), both=any(getattr(k, 'BOTH', False) for k, _ in present), cache=live_cache)
+        surface = _surface(source, depsgraph if depsgraph is not None else bpy.context.evaluated_depsgraph_get(),
+                           both=any(getattr(k, 'BOTH', False) for k, _ in present), cache=live_cache)
         if surface is None:
             return
         for kind, items in present:
@@ -308,6 +310,8 @@ def _tick():
             moved(root)
             if any(getattr(kind, 'LIVE', False) and root.get(kind._HAS) for kind in kinds()):
                 refresh(root, live=True)
+        elif playing() and root.name in _busy:
+            continue
         elif root.name in _dirty or root.name in _busy:
             refresh(root)
         else:
@@ -318,6 +322,45 @@ def _tick():
                     if obj:
                         _visibility(obj, source if source and source.mode != 'EDIT' else None)
     return .05
+
+
+def playing():
+    return not _rendering and bpy.context.screen is not None and bpy.context.screen.is_animation_playing
+
+
+@persistent
+def _frame_changed(scene, depsgraph=None):
+    from . import animation_cache, finish_armature
+    for root in store.roots(scene):
+        source = _source(root)
+        if source is None or not any(root.get(k._HAS) for k in kinds()):
+            continue
+        if not (animation_cache.enabled(source) or source.get(finish_armature._RIG)):
+            continue
+        live = playing() and (depsgraph is None or depsgraph.mode != 'RENDER')
+        if live:
+            for kind in kinds():
+                obj = find(root, kind.MARK)
+                if obj and not getattr(kind, 'LIVE', False):
+                    obj.hide_viewport = obj.hide_render = True
+            _busy.add(root.name)
+        # Render supplies its own evaluated graph, after this frame's cache read.
+        refresh(root, live=live, depsgraph=depsgraph)
+
+
+@persistent
+def _render_start(*_):
+    global _rendering
+    _rendering = True
+
+
+@persistent
+def _render_end(*_):
+    global _rendering
+    _rendering = False
+    _dirty.update(_active)
+    if _active:
+        _watch()
 
 
 @persistent
@@ -362,14 +405,23 @@ _HANDLERS = (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.han
 
 def register():
     bpy.app.handlers.depsgraph_update_post.append(_changed)
+    bpy.app.handlers.frame_change_post.append(_frame_changed)
+    bpy.app.handlers.render_init.append(_render_start)
+    bpy.app.handlers.render_complete.append(_render_end)
+    bpy.app.handlers.render_cancel.append(_render_end)
     for handlers in _HANDLERS:
         handlers.append(_restore)
 
 
 def unregister():
+    _render_end()
     if bpy.app.timers.is_registered(_tick):
         bpy.app.timers.unregister(_tick)
     bpy.app.handlers.depsgraph_update_post.remove(_changed)
+    bpy.app.handlers.frame_change_post.remove(_frame_changed)
+    bpy.app.handlers.render_init.remove(_render_start)
+    bpy.app.handlers.render_complete.remove(_render_end)
+    bpy.app.handlers.render_cancel.remove(_render_end)
     for handlers in _HANDLERS:
         handlers.remove(_restore)
     _dirty.clear(); _busy.clear(); _active.clear(); _cache.clear()

@@ -18,7 +18,7 @@ from mathutils.bvhtree import BVHTree
 
 from ..core import fit_map as measure
 from ..core.fabric_metric import rest_metric
-from . import body, cloth_drag, shape_object, state, store
+from . import animation_cache, body, cloth_drag, shape_object, state, store
 
 _display = None
 _pointer = None
@@ -72,6 +72,7 @@ class Display:
         target = bpy.context.scene.designblender.body
         self.body = None if target is None else (target.name, target.session_uid, target.matrix_world.copy())
         self.stopped = False
+        self.animation_frame = None
         self.revision = 0
         self.key = None
         self.measure = None
@@ -216,18 +217,44 @@ def clear(*_):
 
 def current(context):
     global _display
+    previous = _display
     root = state.root(context)
+    obj = shape_object.find(root) if root is not None else None
+    frame = context.scene.frame_current_final if animation_cache.enabled(obj) else None
+    if _display is not None and _display.animation_frame != frame:
+        clear()
     if _display is not None and (not _display.valid() or root is None or root.name != _display.root):
         clear()
     if _display is None and context.scene.designblender_fit_map.mode != 'OFF' and root is not None:
-        obj = shape_object.find(root)
         if obj is not None and obj.mode == 'OBJECT':
-            shape = shape_object.read(obj)
+            if frame is None:
+                shape = shape_object.read(obj)
+            else:
+                evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                mesh = evaluated.to_mesh()
+                try:
+                    shape = shape_object._read(obj, mesh)
+                finally:
+                    evaluated.to_mesh_clear()
             if len(shape.triangles):
                 shape.triangle_piece = shape.vertex_piece[shape.triangles[:, 0]]
-                data = SimpleNamespace(metric=rest_metric(store.load(root), shape), triangles=shape.triangles)
+                reuse = (frame is not None and previous is not None and previous.animation_frame is not None
+                         and previous.root_uid == root.session_uid and previous.object_uid == obj.session_uid
+                         and previous.mesh_uid == obj.data.session_uid and previous.document == root[store.PROPERTY]
+                         and shape.pieces == previous.mesh.pieces
+                         and np.array_equal(shape.rest, previous.mesh.rest)
+                         and np.array_equal(shape.triangles, previous.mesh.triangles)
+                         and np.array_equal(shape.vertex_piece, previous.mesh.vertex_piece))
+                data = previous.data if reuse else SimpleNamespace(
+                    metric=rest_metric(store.load(root), shape), triangles=shape.triangles)
                 _display = Display(root, obj, data, shape, shape.positions, None)
-                _display.freeze(root, obj)
+                if reuse:
+                    _display.measure = previous.measure
+                if frame is None:
+                    _display.freeze(root, obj)
+                else:
+                    _display.animation_frame = frame
+                    _display.stopped = True
                 if not bpy.app.background and not bpy.app.timers.is_registered(start_pointer):
                     bpy.app.timers.register(start_pointer)
     return _display
@@ -241,6 +268,8 @@ def start_pointer():
 def changed(scene, depsgraph):
     if _display is None:
         return
+    if _display.animation_frame is not None and _display.animation_frame != scene.frame_current_final:
+        return  # current() replaces the pose and keeps the unchanged rest mapping
     if not _display.valid():
         clear()
         return

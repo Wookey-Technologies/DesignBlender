@@ -85,6 +85,64 @@ records that pose's body, in one Undo step. Finished Mesh shows the drape;
 creating a new finished mesh requires choosing a drape frame first. Its saved
 clearance copy is never treated as an animated collider.
 
+Surface parts now share a `frame_change_post` handler. Scrubbing refreshes every
+kind synchronously; renders pass their evaluated dependency graph through to
+the cloth read, so parts use the rendered frame rather than a timer's previous
+frame. Play refreshes LIVE kinds (trims and hardware), hides the heavier kinds,
+and marks them for the shared timer to rebuild after Stop. This also replaces
+the hardware-only armature frame handler. Capture and Clear refresh parts before
+returning, including when no sidebar timer runs.
+
+Fit Map snapshots the evaluated cloth on each changed playback frame. Its
+unchanged rest metric and Stretch mapping are reused, while the distance worker
+receives the current body's evaluated collision surface. Changing frame cancels
+the previous distance job and hides its colors, so an old pose's distances can
+never color a new pose. Stored drapes and ordinary Simulate retain their existing
+display behavior. Frame capture copies the cloth mesh's rest coordinates,
+pattern, generated connectivity and artwork attributes along with the positions.
+Size changes use the existing document invalidation and starting-shape transfer;
+animation starts from the current size. The other garments are not rebuilt.
+
+`tests/blender/test_animation_features.py` covers every part kind during scrub,
+Play/Stop and a three-frame background render, evaluated fit maps, pending distance
+results, deformation, body shape keys, size changes, drape capture/Clear, graphics
+and two garments with only one animated. The UI suite also drives actual Play.
+`tests/render_animation_parts.py` writes a walking garment with a brass buckle,
+three buttons and piping at frames 1, 13 and 25 to `build/walking-parts-*.png`.
+All three images were inspected: the details remain on the changing cloth.
+Rigid button caps can still be partly occluded at sharp folds. Part/cloth
+collision is left for follow-up rather than changing the accepted motion solver.
+
+`tests/measure_animation_parts.py` measures frame changes on exactly 10,000
+cloth points (two 50 × 100 grids), after warming up, over 15 changes. Each row
+isolates one kind; the last parts row combines them, sharing the cloth read.
+The small fixture has 1,300 stitch vertices, 3,000 zipper vertices, 1,113 button
+vertices, 6,416 piping vertices and one four-vertex buckle instance. It measures
+updates before image rendering, with one Blender thread on this M4 Max.
+
+| Kind | Full median ms/frame | Play median ms/frame |
+| --- | ---: | ---: |
+| Stitches | 11.88 | Hidden |
+| Zippers | 25.00 | Hidden |
+| Buttons | 10.52 | Hidden |
+| Trims | 13.55 | 6.52 |
+| Hardware | 8.02 | 1.20 |
+| All parts | 38.09 | 6.99 |
+
+Combined Play peaked at 16.15 ms, versus 39.18 ms for the full update. Fit Map's
+frame snapshot plus stretch median was 10.16 ms; the simple body's distance
+worker median was 6.93 ms. Reusing the unchanged Stretch mapping reduced the
+snapshot/stretch cost from 52.02 ms. The body is a prepared plane collision
+shell, not a production character. These timings shared the machine with the
+test suites; `build/animation-parts.json` retains the exact values and counts.
+Longer paths, more buttons/hardware and complex colliders need their own timing.
+
+Final integration validation: `scripts/test.sh` passed 1,465 tests, zero skipped
+and zero failed jobs in 255.3 seconds. `scripts/test_ui.sh` passed all 236 tests
+with no logged errors in 500.15 seconds. Its unchanged 10,000-point pointer
+budget passed at 3.87 ms; an earlier concurrent run measured 5.26 ms against
+the 5 ms limit. The motion stress grid below was not rerun for this pass.
+
 ## Measurements
 
 Measured with Blender 5.3.1, Apple Clang 17, macOS arm64, automatic solver
@@ -123,7 +181,8 @@ independent transverse edge/triangle crossings after merging welded points.
 These are different measures: a near-coplanar warning can occur without a
 transverse crossing. Do not silently treat warnings as clean frames.
 
-The full acceptance target is **not met**:
+The solver portion of #79 is accepted. These earlier stress-grid findings remain
+for follow-up work; this integration pass does not change motion code:
 
 - The weighted runner at 40 mm/60 fps has seven of 316 points inside at the
   end, 28.27 mm deep. There are 17 affected frames, including 12 consecutive

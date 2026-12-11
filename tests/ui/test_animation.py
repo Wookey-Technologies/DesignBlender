@@ -98,3 +98,46 @@ def test_animation_undo_stops_the_worker_and_keeps_restored_data(ui):
     for _ in range(5):
         yield
     assert animation_cache.record(cloth()) is None, 'the worker overwrote Undo'
+
+
+def test_animation_play_follows_cloth_and_stop_restores_heavy_parts(ui):
+    from animation_samples import garment, playback, points
+    from designblender.blender import fit_map, surface_parts, trim_mesh
+    root, obj = garment()
+    playback(root, obj)
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = 1, 3
+    scene.designblender_fit_map.mode = 'STRETCH'
+    ui.area.ui_type = 'VIEW_3D'
+    seen, errors = set(), []
+
+    def check(scene, depsgraph):
+        if not surface_parts.playing():
+            return
+        try:
+            display = fit_map.current(bpy.context)
+            np.testing.assert_allclose(display.positions, animation_cache.positions(obj, scene.frame_current_final), atol=1e-6)
+            trim = trim_mesh.find(root)
+            assert not trim.hide_viewport
+            seen.add(scene.frame_current)
+        except Exception as error:
+            errors.append(str(error))
+
+    bpy.app.handlers.frame_change_post.append(check)
+    try:
+        with ui.context():
+            bpy.ops.screen.animation_play()
+        yield from until(lambda: len(seen) == 3 or errors, 'Play frames with details')
+    finally:
+        with ui.context():
+            if bpy.context.screen.is_animation_playing:
+                bpy.ops.screen.animation_cancel(restore_frame=False)
+        bpy.app.handlers.frame_change_post.remove(check)
+    assert not errors, errors
+    yield from until(lambda: root.name not in surface_parts._busy, 'details after Stop')
+    before = {obj.name: points(obj) for obj in root.children if obj.type == 'MESH'}
+    surface_parts.refresh(root)
+    for obj in root.children:
+        if obj.name in before:
+            assert not obj.hide_viewport
+            np.testing.assert_allclose(points(obj), before[obj.name], atol=1e-6)
