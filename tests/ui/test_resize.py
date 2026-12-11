@@ -173,6 +173,37 @@ def test_resize_zero_scale_simulate_has_plain_message(ui):
         settings.gravity = old
 
 
+def test_resize_simulate_bakes_size_and_undoes_drape_together(ui):
+    root, _ = _scene()
+    yield from _setup_3d_view(ui)
+    settings = bpy.context.scene.designblender_simulation
+    settings.gravity = False
+    settings.stop_when_settled = False
+    root.scale = (.3,) * 3
+    bpy.context.view_layer.update()
+    before, text = _shape(), root[store.PROPERTY]
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Scaled garment')
+        assert bpy.ops.designblender.simulate('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+    yield from until(lambda: simulate._runner and simulate._runner.steps >= 5, 'scaled simulation')
+    with ui.context():
+        bpy.ops.designblender.stop_simulation()
+    yield from until(lambda: not simulate.running(), 'scaled simulation stopping')
+    np.testing.assert_allclose(state.root(bpy.context).scale, 1)
+    np.testing.assert_allclose(_shape().rest, before.rest * .3, atol=1e-8)
+    assert 'Pattern resized to 30%' in simulate._message, simulate._message
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    root = state.root(bpy.context)
+    assert root[store.PROPERTY] == text
+    np.testing.assert_allclose(root.scale, .3)
+    np.testing.assert_allclose(_shape().positions, before.positions, atol=1e-7)
+    np.testing.assert_array_equal(_shape().rest, before.rest)
+    bpy.context.scene.designblender_simulation.gravity = True
+    bpy.context.scene.designblender_simulation.stop_when_settled = True
+
+
 def test_resize_zero_during_simulation_stops_without_traceback(ui):
     root, _ = _scene()
     yield from _setup_3d_view(ui)

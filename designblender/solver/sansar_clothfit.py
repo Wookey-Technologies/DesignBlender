@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 8  # must equal dbs_version() in native/capi.cpp
+_VERSION = 9  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -41,6 +41,9 @@ def _load():
             ("start", ct.c_int, [session, real, real, real]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
+            ("set_rest_scale", ct.c_int, [session, real, real]),
+            ("rest_scale", real, [session]),
+            ("stretch", real, [session]),
             ("grab", ct.c_int, [session, array, array, count]),
             ("release", None, [session]),
             ("positions", ct.c_int, [session, array]),
@@ -77,13 +80,8 @@ def _array(values, kind, *shape):
     return result
 
 
-def _search_radius(data):
-    """How far around each point the solver looks for collisions, in meters.
-
-    Points closer than this limit each other's movement. If it reaches neighbors
-    in the same piece, the cloth crawls instead of falling, so stay below the
-    height of all but the narrowest triangles of every piece.
-    """
+def _rest_spacing(data):
+    """The smallest piece's fifth-percentile triangle height, in meters."""
     if len(data.triangles) == 0:
         raise SolverError("The garment has no cloth to simulate.")
     a, b, c = (data.rest[data.triangles[:, k]] for k in range(3))
@@ -91,7 +89,17 @@ def _search_radius(data):
     longest = np.max([np.linalg.norm(e, axis=1) for e in (u, v, c - b)], axis=0)
     height = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / np.maximum(longest, 1e-12)
     piece = components(len(data.rest), data.triangles)[data.triangles[:, 0]]
-    low = min(np.percentile(height[piece == k], 5) for k in np.unique(piece))
+    return min(np.percentile(height[piece == k], 5) for k in np.unique(piece))
+
+
+def _search_radius(data):
+    """How far around each point the solver looks for collisions, in meters.
+
+    Points closer than this limit each other's movement. If it reaches neighbors
+    in the same piece, the cloth crawls instead of falling, so stay below the
+    height of all but the narrowest triangles of every piece.
+    """
+    low = _rest_spacing(data)
     # The cloth, the solver's clearance and the smallest useful gap to the body.
     thickness = max(data.fabrics[i].thickness for i in np.unique(data.triangle_fabric))
     smallest = thickness + 0.0005 + 0.0005 + 2e-6
@@ -111,6 +119,7 @@ class _Simulation:
         if not data.fabrics or np.any(fabric_ids >= len(data.fabrics)):
             raise SolverError("A piece has no fabric assigned.")
         radius = _search_radius(data)
+        self._spacing = _rest_spacing(data)
         self._library = _load()
         self._count = n = len(data.positions)
         m = len(data.triangles)
@@ -180,6 +189,13 @@ class _Simulation:
 
     def set_gravity(self, gravity):
         self._call("set_gravity", gravity)
+
+    def set_rest_scale(self, scale):
+        self._call("set_rest_scale", scale, self._spacing)
+        return self._library.dbs_rest_scale(self._session)
+
+    def stretch(self):
+        return self._library.dbs_stretch(self._session) if self._session else 0.0
 
     def grab(self, vertices, targets):
         ids = _array(vertices, np.uint32, len(vertices))

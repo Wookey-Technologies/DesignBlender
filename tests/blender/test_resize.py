@@ -3,6 +3,7 @@ import copy
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 import bmesh
 import bpy
@@ -75,6 +76,71 @@ class ResizeBlenderTest(unittest.TestCase):
 
     def shape(self):
         return shape_object.read(shape_object.find(self.root))
+
+    def test_refused_simulation_does_not_apply_the_object_size(self):
+        obj = shape_object.sync(self.root, self.g)
+        self.root.scale = (.3,) * 3
+        bpy.context.view_layer.update()
+        text, data = self.root[store.PROPERTY], obj.data
+        bpy.context.scene.designblender_simulation.gravity = True
+        with self.assertRaisesRegex(solver.SolverError, 'Choose a body'):
+            simulate.DESIGNBLENDER_OT_simulate._start(SimpleNamespace(), bpy.context)
+        self.assertEqual(self.root[store.PROPERTY], text)
+        self.assertIs(obj.data, data)
+        np.testing.assert_allclose(self.root.scale, .3)
+
+    def test_simulate_applies_object_size_and_refuses_invalid_sizes_without_changes(self):
+        obj = shape_object.sync(self.root, self.g)
+        original = self.root[store.PROPERTY]
+        bpy.context.scene.designblender_simulation.gravity = False
+        for scale in ((.3, .4, .3), (-.3,) * 3, (0,) * 3):
+            self.root.scale = scale
+            bpy.context.view_layer.update()
+            data = obj.data
+            with self.assertRaises(placement.PlacementError):
+                simulate.DESIGNBLENDER_OT_simulate._start(SimpleNamespace(), bpy.context)
+            self.assertEqual(self.root[store.PROPERTY], original)
+            self.assertIs(obj.data, data)
+        self.root.scale = (.3,) * 3
+        bpy.context.view_layer.update()
+        before = self.shape()
+        operator = SimpleNamespace(report=lambda *args: None)
+        try:
+            simulate.DESIGNBLENDER_OT_simulate._start(operator, bpy.context)
+            np.testing.assert_allclose(self.root.scale, 1)
+            np.testing.assert_allclose(self.shape().rest, before.rest * .3, atol=1e-8)
+            np.testing.assert_allclose(operator.data.positions, before.positions, atol=2e-7)
+            self.assertAlmostEqual(operator.size, .3)
+        finally:
+            simulate._stop()
+
+    def test_hidden_shape_export_uses_current_transform(self):
+        shape_object.sync(self.root, self.g)
+        finished_mesh.create(self.root, self.g)
+        self.root.location = (2, -3, 1)
+        bpy.context.view_layer.update()
+        before = self.shape().positions
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'moved.glb')
+            sansar_export.export(bpy.context, self.root, str(path), facing='+Y')
+            _, payload = sansar_glb.verify_garment_glb(path.read_bytes())
+            np.testing.assert_allclose(payload.arranged, before, atol=3e-7)
+            self.root.scale = (0,) * 3
+            bpy.context.view_layer.update()
+            with self.assertRaisesRegex(sansar_export.ExportError, 'zero scale'):
+                sansar_export.export(bpy.context, self.root, str(path))
+
+    def test_applying_unit_size_keeps_exact_shape_and_transform(self):
+        self.root.rotation_euler = (.2, .3, .4)
+        obj = shape_object.sync(self.root, self.g)
+        before, data = self.shape(), obj.data
+        inverse = obj.matrix_parent_inverse.copy()
+        text = self.root[store.PROPERTY]
+        shape_object.apply_size(self.root)
+        self.assertIs(obj.data, data)
+        self.assertEqual(obj.matrix_parent_inverse, inverse)
+        self.assertEqual(self.root[store.PROPERTY], text)
+        np.testing.assert_array_equal(self.shape().positions, before.positions)
 
     def test_apply_preserves_drape_materials_record_children_and_finished_mesh(self):
         for factor in (.3, 3):

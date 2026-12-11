@@ -13,6 +13,7 @@ STEP = 1 / 120  # seconds of cloth time
 # A few points keep twitching, so a limit for all would never hold.
 _STILL = 1.5e-3
 _STILL_STEPS = 60
+_FIT_RATE = .10  # at most ten percentage points per second of cloth time
 
 
 class Runner:
@@ -27,12 +28,16 @@ class Runner:
         self.state = "starting"
         self.error = ""
         self.steps = 0
+        self.fit_target = self.rest_scale = self.shown_scale = 1.0
+        self.tight = False
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._gravity = None  # a change the thread has not applied yet
         self._grab = None
         self._held = False
         self._latest = None
+        self._latest_scale = 1.0
+        self._fit = None
         self._thread = threading.Thread(
             target=self._run, args=(backend, data, bodies, gravity, floor), daemon=True)
         self._thread.start()
@@ -41,7 +46,21 @@ class Runner:
         """The newest positions, or None if there are none since last time."""
         with self._lock:
             latest, self._latest = self._latest, None
+            if latest is not None:
+                self.shown_scale = self._latest_scale
         return latest
+
+    def set_fit(self, scale):
+        if not np.isfinite(scale) or not .3 <= scale <= 1.5:
+            raise SolverError("Fit must be between 30% and 150%.")
+        with self._lock:
+            if self._stopping.is_set() or self.state in {"failed", "stopped"}:
+                return
+            if scale != self.fit_target:
+                self._fit = self.fit_target = scale
+                self.tight = False
+                if self.state == "settled":
+                    self.state = "running"
 
     def set_gravity(self, gravity):
         with self._lock:
@@ -84,10 +103,12 @@ class Runner:
             moving = [np.flatnonzero(labels == k) for k in np.unique(labels[labels >= 0])]
             still = _STILL * max((np.linalg.norm(np.ptp(data.rest[piece], axis=0)) for piece in moving), default=0)
             before, since = None, 0
+            target = scale = 1.0
             while not self._stopping.is_set():
                 with self._lock:
                     gravity, self._gravity = self._gravity, None
                     grab, self._grab = self._grab, None
+                    fit, self._fit = self._fit, None
                     if grab is not None:
                         vertices, targets = grab
                         if vertices is None:
@@ -98,11 +119,24 @@ class Runner:
                 if gravity is not None:
                     simulation.set_gravity(gravity)
                     before = None
+                if fit is not None:
+                    target = fit
+                    before = None
+                fitting = False
+                if target != scale:
+                    requested = scale + float(np.clip(target - scale, -_FIT_RATE * STEP, _FIT_RATE * STEP))
+                    previous = scale
+                    scale = simulation.set_rest_scale(requested)
+                    self.tight = scale > requested + 1e-8
+                    fitting = abs(scale - previous) > 1e-8
+                    if fitting:
+                        before = None
                 simulation.step(STEP)
                 self.steps += 1
                 positions = simulation.positions()
                 with self._lock:
                     self._latest = positions
+                    self._latest_scale = self.rest_scale = scale
                 since += 1
                 if before is None:
                     before, since = positions, 0
@@ -112,7 +146,8 @@ class Runner:
                         np.percentile(moved[piece], 95) < still for piece in moving)
                     with self._lock:
                         resting = (resting and self._gravity is None
-                                   and self._grab is None and not self._held)
+                                   and self._grab is None and not self._held
+                                   and self._fit is None and not fitting)
                         self.state = "settled" if resting else "running"
                     before, since = positions, 0
             self.state = "stopped"
