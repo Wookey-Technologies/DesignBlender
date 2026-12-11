@@ -90,6 +90,21 @@ Its largest stitch-gap error was 1.8782 mm during the pull and 0.6046 mm after
 release; the closest front-side distance during the pull remained positive
 (0.00119 mm). Cloth contact limits this deliberately strong 156 mm hand target.
 
+The same pull on an arm64 Mac with Blender 5.3.1 measured 2.793433 mm during
+the pull and 0.627407 mm after release, with 43.1165 mm actual travel and a
+minimum front-side distance of 0.001553 mm. Rebuilding the original pocket
+commit `859ce88` (library 17) and the wind/tack commit `b52fd44` (library 20)
+produced exactly the same result as `6dbebdf` (library 21). Thus the former
+2 mm transient test bound did not hold even at the original pocket commit
+on this machine. Five one-thread runs and five automatic-thread runs agreed
+exactly on every reported measurement. Automatic selection uses eight threads
+for this 641-point mesh on the 14-core Mac. Across the original measurements
+and this machine, the observed transient range is 1.8782–2.793433 mm. The test
+allows less than 3 mm only while the hard hand target is held; after release
+it still requires less than 1 mm, zero body penetrations, zero crossings and
+the pocket on the chosen side. The 2 mm open-seam check and export limit are
+unchanged.
+
 `tests/measure_lining_inside.py` also puts the lining on layer -1 between the
 leg and the trousers. It checks the lining directly against the outer cloth,
 then renders a transparent cutaway into `build/lining-inside-cutaway.png`.

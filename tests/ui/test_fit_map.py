@@ -292,6 +292,30 @@ def test_fit_map_depth_occlusion_and_ten_thousand_point_frame_cost(ui):
         ui.screenshot('fit-map-depth')
     finally:
         bpy.types.SpaceView3D.draw_handler_remove(handler, 'WINDOW')
+    # Each changed frame measures and uploads the cloth once. Redrawing the
+    # cloth and legend must reuse that work, with or without a pointer over it.
+    for hover in (False, True):
+        ui.at = _screen_of(ui, (.08, .02, .9)) if hover else (0, 0)
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        with ui.context(), patch.object(display.measure, 'measure', wraps=display.measure.measure) as measured, \
+                patch.object(fit_map, 'batch_for_shader', wraps=fit_map.batch_for_shader) as batches:
+            for step in range(1, 26):
+                changed = positions + (0, 0, (step + 25 * hover) * 1e-6)
+                shape_object.move(obj, changed)
+                display.update(obj, changed, 1)
+                bpy.context.view_layer.update()
+                fit_map.draw()
+                fit_map.draw_legend()
+                values, batch = display.values, display.batch
+                fit_map.draw()
+                fit_map.draw_legend()
+                assert display.values is values and display.batch is batch
+                assert measured.call_count == step, measured.call_count
+                uploads = [call for call in batches.call_args_list
+                           if len(call.args[2]['pos']) == len(positions)]
+                assert len(uploads) == step, len(uploads)
+                assert (display.hover is not None) == hover
     # Include measurement, colors, batch upload and legend for each new frame. Time each
     # frame beside plain work on the same cloth, so a busy machine slows both.
     ui.at = (0, 0)

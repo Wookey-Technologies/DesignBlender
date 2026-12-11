@@ -200,8 +200,10 @@ class InteriorSewingTest(unittest.TestCase):
         self.assertEqual(report['inside'], 0)
         self.assertEqual(report['crossings'], 0)
         self.assertGreater(report['min_pull_side_mm'], 0)
+        self.assertGreater(report['surface_side_mm'], 0)
         self.assertGreater(report['hand_move_mm'], 5)
-        self.assertLess(report['max_pull_gap_error_mm'], 2)
+        # A hard held pull can briefly open stitches; see native/POCKETS.md.
+        self.assertLess(report['max_pull_gap_error_mm'], 3)
         self.assertLess(report['gap_error_mm'], 1)
         print('moving/pull', report, flush=True)
 

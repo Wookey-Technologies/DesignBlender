@@ -157,7 +157,7 @@ def main():
             np.savez(ROOT/'build'/f'{name}.npz', positions=positions, triangles=mesh.triangles)
             render(name, mesh, positions, body, animal)
         _, mesh, pulled, body, report = moving_pull()
-        assert report['min_pull_side_mm'] > 0 and report['max_pull_gap_error_mm'] < 2, report
+        assert report['min_pull_side_mm'] > 0 and report['max_pull_gap_error_mm'] < 3, report
         results['moving-pull'] = report
         render('pocket-moving-pull', mesh, pulled, body, False)
     results['boundary_reference'] = boundary_reference()
