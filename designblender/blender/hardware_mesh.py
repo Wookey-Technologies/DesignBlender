@@ -107,6 +107,26 @@ def mesh_for(root, item):
     return mesh if isinstance(mesh, bpy.types.Mesh) else None
 
 
+def footprints(root, garment):
+    """Project the modeled mounting face into each weighted part's pattern."""
+    result, meshes = {}, {}
+    for piece, item in items(garment):
+        if not item.weight or piece.state == 'off':
+            continue
+        mesh = mesh_for(root, item)
+        if mesh is None or not len(mesh.vertices):
+            continue
+        if item.mesh not in meshes:
+            points = np.empty(len(mesh.vertices)*3, np.float64)
+            mesh.vertices.foreach_get('co', points)
+            meshes[item.mesh] = points.reshape(-1, 3)[:, :2]
+        c, s = np.cos(item.rotation), np.sin(item.rotation)
+        # The back face reverses local Y, just as the displayed rigid frame.
+        scale = np.array(item.scale[:2]) * (1, -1 if item.side == 'back' else 1)
+        result[item.id] = (meshes[item.mesh]*scale) @ np.array(((c, s), (-s, c))) + item.position
+    return result
+
+
 def instances(root):
     return [obj for obj in root.children if obj.get(MARK)]
 

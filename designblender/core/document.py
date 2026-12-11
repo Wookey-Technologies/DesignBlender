@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -180,6 +180,7 @@ class Hardware:
     scale: Vec3 = (1.0, 1.0, 1.0)
     side: Literal['front', 'back'] = 'front'
     lift: float = 0.0
+    weight: float = 0.0  # grams; zero leaves the cloth unweighted
 
 
 @dataclass
@@ -1071,6 +1072,14 @@ def loads(text: str) -> Garment:
             for graphic in graphics if isinstance(graphics, list) else []:
                 if isinstance(graphic, dict):
                     graphic.setdefault('visible', True)
+    # Weight does not depend on the colorways migration in schema 16.
+    if version < 17 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict) and isinstance(piece.get('hardware'), list):
+                for item in piece['hardware']:
+                    if isinstance(item, dict):
+                        item.setdefault('weight', 0.0)
     garment = _parse(Garment, data.get("garment"), "garment")
     if version < 16:
         from . import colorways

@@ -196,3 +196,40 @@ def test_hardware_sizes_drag_preview_release_cancel_and_undo(ui):
     ui.send('LEFTMOUSE', 'RELEASE')
     yield
     assert state.root(bpy.context)[store.PROPERTY] == after
+
+
+def test_hardware_weight_undo_redo_duplicate_and_rows(ui):
+    ui.create(((-.2, -.2), (.2, .2)))
+    source()
+    start(ui, 'PLACE')
+    yield
+    yield from ui.click((.04, .04))
+    root = state.root(bpy.context)
+    item_id = current()[0].id
+    state.selection.clear(); state.selection.add(item_id)
+    before = root[store.PROPERTY]
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Unweighted hardware')
+        bpy.context.scene.designblender_hardware.weight = 3.5
+        bpy.ops.ed.undo_push(message='Hardware weight')
+    yield
+    assert current()[0].weight == 3.5
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == before
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert current()[0].weight == 3.5
+    with ui.context():
+        bpy.ops.designblender.hardware_command(action='DUPLICATE')
+    yield
+    assert [x.weight for x in current()] == [3.5, 3.5]
+    state.selection.clear(); state.selection.add(item_id)
+    bpy.context.scene.designblender_hardware.copies = 3
+    start(ui, 'ROW')
+    yield
+    yield from ui.click((-.12, -.1))
+    yield from ui.click((.12, -.1))
+    assert [x.weight for x in current()] == [3.5]*5
