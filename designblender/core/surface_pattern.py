@@ -524,16 +524,29 @@ def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=Non
     if (exact is not None and all(_safe_flat(c, min(limit, .001)) for c in exact)
             and (accept is None or accept(exact, positions, cuts))):
         return exact, positions, triangles, cuts, cuts.copy()
+    active = np.ones(len(triangles), bool)
+    if cuts and exact is not None:
+        # Keep good marked panels before joint relaxation can pull on them.
+        for chart in exact:
+            if _safe_flat(chart, limit):
+                active[chart.faces] = False
+        if not active.any():
+            active[:] = True
     if cuts and exact is not None and not any(c.flat.flipped for c in exact):
         surface_relax.relax(positions, exact, limit)
         if (all(_good_panel(c, limit) for c in exact) and _seam_error(exact) < .01
                 and (accept is None or accept(exact, positions, cuts))):
             return exact, positions, triangles, cuts, cuts.copy()
-    source = _open(triangles, np.arange(len(triangles)), cuts)
+    source = _open(triangles, np.flatnonzero(active), cuts)
     loops = [geometry[source.source[loop]] for loop in source.boundary]
     frame = surface_panels._rounded_frame if rounded else surface_panels.frame
-    center, axes, openings = frame(geometry[np.unique(triangles)], loops)
+    center, axes, openings = frame(geometry[np.unique(triangles[active])], loops)
     axis, wide, thin = axes
+
+    def good(chart, regions):
+        # Marked narrow bands are intentional; only new panels need a shape check.
+        return (_safe_flat(chart, limit) and (np.all(regions[chart.faces] < 0)
+                or surface_panels.good_shape(_panel_outline(chart))))
 
     def plane(normal, offset=0.):
         return lambda p, t: (p - center) @ normal - offset
@@ -543,7 +556,7 @@ def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=Non
     plans = []
     if not loops:
         # Opposite ends anchor a complete family of longitudinal gores.
-        cloud = positions[np.unique(triangles)]
+        cloud = positions[np.unique(triangles[active])]
         ends = cloud[[np.argmin(cloud @ axis), np.argmax(cloud @ axis)]]
         pole = ends[1] - ends[0]
         pole /= np.linalg.norm(pole)
@@ -579,7 +592,7 @@ def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=Non
         if len(loops) == 4:
             if rounded:
                 heights = [(rim - center) @ axis for rim in loops]
-                span = float(np.ptp((geometry[np.unique(triangles)] - center) @ axis))
+                span = float(np.ptp((geometry[np.unique(triangles[active])] - center) @ axis))
                 middle = sorted(range(4), key=lambda i: float(np.mean(heights[i])))[1:3]
                 shoulder = min(float(heights[i].min()) for i in middle)
                 for offset in (0., -.04, .04):
@@ -602,13 +615,13 @@ def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=Non
         plans.append(([primary, secondary], None))
         if len(loops) == 3:
             # A short yoke releases the saddle without making narrow gussets.
-            cloud = positions[np.unique(triangles)] - center
+            cloud = positions[np.unique(triangles[active])] - center
             width = np.ptp(cloud @ wide)
             middle = np.abs(cloud @ wide) < width * .04
             height = float(np.min(cloud[middle] @ axis)) + float(np.ptp(cloud @ axis)) * .05
             plans.append(([primary, secondary, plane(axis, height)], "yoke"))
         if len(loops) == 4:
-            span = float(np.ptp((geometry[np.unique(triangles)] - center) @ axis))
+            span = float(np.ptp((geometry[np.unique(triangles[active])] - center) @ axis))
             plans.extend([([primary, plane(axis, span * fraction)], None) for fraction in (.2, .1)])
         plans.append(([lambda p, t: vertex_normals(p, t) @ thin, secondary], None))
     plans.append(([plane(wide), plane(thin), plane((wide + thin) / 2**.5), plane((wide - thin) / 2**.5)], None))
@@ -620,14 +633,15 @@ def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=Non
         if work >= budget and best is not None:
             break
         p, t, c, explicit = positions, triangles, cuts.copy(), cuts.copy()
-        regions = np.zeros(len(t), int)
+        regions = np.where(active, 0, -1)
         try:
             for field in fields:
-                p, t, regions, c, explicit = _cut_field(p, t, regions, c, explicit, field(p, t))
+                p, t, regions, c, explicit = _cut_field(p, t, regions, c, explicit,
+                                                       field(p, t), regions >= 0)
             if kind == "yoke":
                 regions = np.where(regions >= 4, 8 + regions % 2, regions)
             if kind == "shoulders":
-                regions = np.where(regions < 4, regions % 2, regions)
+                regions = np.where((regions >= 0) & (regions < 4), regions % 2, regions)
             c.update(edge for edge, sides in _edges(t).items() if len(sides) == 2
                      and regions[sides[0][0]] != regions[sides[1][0]])
             charts = _flatten_panels(p, t, c, limit)
@@ -639,7 +653,7 @@ def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=Non
             if not any(ch.flat.flipped for ch in charts):
                 if not all(_safe_flat(ch, limit) for ch in charts) or _seam_error(charts) > .005:
                     surface_relax.relax(p, charts, limit)
-                if (all(_good_panel(ch, limit) for ch in charts) and _seam_error(charts) < .01
+                if (all(good(ch, regions) for ch in charts) and _seam_error(charts) < .01
                         and (accept is None or accept(charts, p, explicit))):
                     return charts, p, t, c, explicit
             score = _panel_score(charts, limit) + (len(charts) * .15 if rounded else 0)
@@ -655,7 +669,7 @@ def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=Non
     for _, (charts, p, t, c, regions, explicit) in choices if refine else ():
         # Refine a planned panel, retaining every earlier seam. Never join scraps.
         for _ in range(refinements):
-            bad = [ch for ch in charts if not _good_panel(ch, limit)]
+            bad = [ch for ch in charts if not good(ch, regions)]
             if not bad and _seam_error(charts) < .01:
                 if accept is None or accept(charts, p, explicit):
                     return charts, p, t, c, explicit
@@ -687,7 +701,7 @@ def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=Non
                 surface_relax.relax(p, charts, limit)
             # Stop only if the next choice would repeat this same unchanged cut.
             if np.array_equal(t, previous_faces) and c == previous_cuts:
-                bad = [ch for ch in charts if not _good_panel(ch, limit)]
+                bad = [ch for ch in charts if not good(ch, regions)]
                 if (not bad and _seam_error(charts) < .01
                         and (accept is None or accept(charts, p, explicit))):
                     return charts, p, t, c, explicit

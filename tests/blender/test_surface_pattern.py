@@ -17,7 +17,7 @@ from designblender import solver
 from designblender.blender import body, check_tools, shape_object, state, store, surface_pattern
 from designblender.core import checks, document, drape, editing, meshing, sewing
 from designblender.blender.delaunay import cdt
-from surface_samples import animal, lowpoly
+from surface_samples import animal, capped_bands, lowpoly
 
 
 def select_faces(obj, predicate=lambda face: True):
@@ -172,6 +172,18 @@ class SurfaceOperatorTest(unittest.TestCase):
             x, y = v.co.x, v.co.y
             v.co = ((.6 + x) * math.cos(q), y, (.6 + x) * math.sin(q))
         self.make(obj)
+
+    def test_marked_bands_with_a_curved_end_keep_the_good_bands(self):
+        vertices, faces, seams = capped_bands()
+        mesh = bpy.data.meshes.new("Marked bands and curved end")
+        mesh.from_pydata(vertices.tolist(), [], faces.tolist())
+        obj = bpy.data.objects.new(mesh.name, mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        marked = {tuple(sorted(e)) for e in seams}
+        for edge in mesh.edges:
+            edge.use_seam = tuple(sorted(edge.vertices)) in marked
+        _, garment, _, _ = self.make(obj)
+        self.assertLessEqual(len(garment.pieces), 22)
 
     def test_coarse_creature_recovers_clear_cloth_and_keeps_the_source(self):
         vertices, selected, faces, _ = lowpoly()

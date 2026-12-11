@@ -151,8 +151,10 @@ that body with the requested Ease. Moving or turning the body does not set
 the rounded plan's axes; its collision gap does not set its cuts.
 Poor coarse plans also try broad sides with a seam along the body's middle.
 This middle can curve with a turned body. The private cloth is remeshed into
-even triangles so small facets do not force extra scraps. Marked seams are
-planned together, including any new cuts through them, so both sides stay sewn.
+even triangles so small facets do not force extra scraps. Marked panels that
+already flatten within the limit keep their cuts, including deliberate narrow
+bands. New cuts in other panels subdivide both sides of shared seams together,
+so they stay sewn.
 Other plans with scraps can try even triangles too, without rounding the surface.
 
 With Smooth Edges on, a stepped selection rim that lies within one face width

@@ -45,6 +45,32 @@ def tube(segments=32, rings=8, taper=0.0, bend=0.0, slit=False):
     return np.array(vertices), np.array(faces, int)
 
 
+def capped_bands(segments=32, rings=18):
+    """Developable marked bands joined to a curved end that needs more cuts."""
+    vertices, faces = tube(segments, rings)
+    vertices = vertices * (1.5, 1.5, rings * .04)
+    extra = []
+    for j in range(1, 8):
+        phi = j * math.pi / 16
+        for i in range(segments):
+            angle = i * math.tau / segments
+            radius = .3 * math.cos(phi)
+            extra.append((radius * math.cos(angle), radius * math.sin(angle),
+                          rings * .04 + .3 * math.sin(phi)))
+    vertices = np.r_[vertices, np.array(extra), [[0., 0., rings * .04 + .3]]]
+    extra_faces = []
+    for j in range(rings, rings + 7):
+        for i in range(segments):
+            a, b = j * segments + i, j * segments + (i + 1) % segments
+            extra_faces.extend(((a, b, b + segments), (a, b + segments, a + segments)))
+    for i in range(segments):
+        a, b = (rings + 7) * segments + i, (rings + 7) * segments + (i + 1) % segments
+        extra_faces.append((a, b, len(vertices) - 1))
+    seams = {(j * segments + i, j * segments + (i + 1) % segments)
+             for j in range(1, rings + 1) for i in range(segments)}
+    return vertices, np.r_[faces, np.array(extra_faces, int)], seams
+
+
 def grid(size=8, hole=False):
     vertices = np.array([(i / size, j / size, 0.) for j in range(size + 1) for i in range(size + 1)])
     faces = []
