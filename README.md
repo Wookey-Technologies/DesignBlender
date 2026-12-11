@@ -37,6 +37,20 @@ cloth. Its material can be replaced in the Topstitching panel and is kept
 when geometry updates. Thread hides during simulation and returns when it
 stops. Sansar texture export does not include topstitching yet.
 
+## Zippers
+
+Select a seam in the Pattern Editor and choose **Add Zipper** in the **Seam**
+panel. **Closed** sets how much of it is zipped, from 0 to 1, starting where the
+seam starts. **Flip** zips it from the other end instead. Width and color change
+the teeth and the pull. Simulate again after changing **Closed**: the zipped part
+is sewn and the rest hangs open. The zipper stops at the nearest cloth point, so
+a smaller particle distance follows **Closed** more closely.
+
+The teeth are one separate object that follows the draped cloth and the finished
+mesh, and hides while Simulate runs. Its material can be replaced. Sansar export
+leaves the teeth and pull out. To join two pieces across a zipper, choose
+**Remove Zipper** first.
+
 ## Exporting to Sansar
 
 Once a garment has a draped 3D shape with closed seams (within 4 mm), choose

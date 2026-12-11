@@ -111,6 +111,7 @@ def cloth_input(garment, mesh, positions):
     Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
     """
     from .holds import body_holds
+    from .openings import separate
     from ..core.sewing import sewn_runs
 
     pieces = [garment.piece(p) for p in mesh.pieces]
@@ -157,8 +158,10 @@ def cloth_input(garment, mesh, positions):
                 folds.update((tuple(sorted((a, b))), angle(line.fold)) for a, b in zip(ids, ids[1:]))
     seams = {s.id: s for s in garment.seams}
     chains = sewn_runs(garment, mesh)
+    sewn = [(c.a, c.b) for c in chains]
+    fixed = frozen[mesh.vertex_piece]
     return ClothInput(
-        np.asarray(positions, float), rest, mesh.triangles, metric, frozen[mesh.vertex_piece],
-        [(c.a, c.b) for c in chains], fabrics, triangle_fabric, folds,
+        separate(positions, mesh.triangles, sewn, fixed), rest, mesh.triangles, metric, fixed,
+        sewn, fabrics, triangle_fabric, folds,
         [angle(seams[c.seam].fold) for c in chains],
         body_holds(garment, mesh, np.asarray(positions))), warnings

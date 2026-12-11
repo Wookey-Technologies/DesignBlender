@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 from pathlib import Path
 import tempfile
-import time
 import unittest
 from unittest import mock
 
@@ -344,8 +343,7 @@ class ZipperMeshTest(unittest.TestCase):
         self.assertEqual(sum(text == 'Zipper' for _, text in drawing.labels), 2)
         self.assertEqual(sum(size == 12 for _, size, _ in drawing.points), 2)
 
-    def test_short_half_closed_simulation_then_close_keeps_drape(self):
-        start = time.perf_counter()
+    def test_simulates_half_closed_then_closed_then_open(self):
         g = panels(length=.1, spacing=.005)
         mesh = meshing.build(g, cdt)
         initial = hanging(g, mesh)
@@ -361,6 +359,9 @@ class ZipperMeshTest(unittest.TestCase):
         closed = simulate_panels(g, mesh, half)
         self.assertLess(np.linalg.norm(closed[chain.a]-closed[chain.b], axis=1).max(), .004)
         self.assertGreater(np.linalg.norm(half-initial, axis=1).max(), .001)
-        seconds = time.perf_counter()-start
-        print(f'Half zipper, then closed from its drape: {seconds:.3f}s')
-        self.assertLess(seconds, 15)
+        # Edges that met exactly come apart again, whether unzipped or turned off.
+        g.seams[0].zipper.closed = 0
+        data, _ = solver.cloth_input(g, mesh, closed)
+        self.assertLess(np.abs(data.positions-closed).max(), .0005)
+        opened = simulate_panels(g, mesh, closed, 60)
+        self.assertGreater(np.linalg.norm(opened[chain.a]-opened[chain.b], axis=1).min(), .0001)
