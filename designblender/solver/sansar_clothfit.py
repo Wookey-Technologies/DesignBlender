@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 9  # must equal dbs_version() in native/capi.cpp
+_VERSION = 10  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -38,6 +38,8 @@ def _load():
             ("set_folds", ct.c_int, [session, array, array, count]),
             ("add_seam", ct.c_int, [session, array, array, count, real]),
             ("add_hold", ct.c_int, [session, array, array, array, array, count]),
+            ("set_pins", ct.c_int, [session, array, array, array, count]),
+            ("add_button", ct.c_int, [session, array, array, array, array, count, count, real]),
             ("start", ct.c_int, [session, real, real, real]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
@@ -120,6 +122,10 @@ class _Simulation:
             raise SolverError("A piece has no fabric assigned.")
         radius = _search_radius(data)
         self._spacing = _rest_spacing(data)
+        self._bodies = bodies
+        thickness = max(f.thickness for f in data.fabrics)
+        hold_radius = max(thickness + .001002, .5*radius) if bodies and data.holds else radius
+        self._clearance = min(.0025, .55 * hold_radius, hold_radius - thickness - .000501) + thickness / 2 + .0005
         self._library = _load()
         self._count = n = len(data.positions)
         m = len(data.triangles)
@@ -161,7 +167,17 @@ class _Simulation:
                     across = _array(hold.across, np.float64, len(ids), 3)
                     self._call("add_hold", ids.ctypes.data, stiffness.ctypes.data, reference.ctypes.data,
                                across.ctypes.data, len(ids))
+            for button in data.buttons:
+                a, b = button.a, button.b
+                triangles = _array(np.r_[a.triangle, b.triangle], np.uint32, 6)
+                weights = _array(np.r_[a.weights, b.weights], np.float64, 6)
+                ids = _array(np.r_[a.vertices, b.vertices], np.uint32, len(a.vertices)+len(b.vertices))
+                stiffness = _array(np.r_[a.stiffness, b.stiffness], np.float64, len(ids))
+                self._call("add_button", triangles.ctypes.data, weights.ctypes.data, ids.ctypes.data,
+                           stiffness.ctypes.data, len(a.vertices), len(b.vertices), button.gap)
             self._call("start", float(gravity), -np.inf if floor is None else floor, radius)
+            if data.pins:
+                self.set_pins(data.pins)
         except BaseException:
             self.close()
             raise
@@ -205,6 +221,20 @@ class _Simulation:
     def release(self):
         if self._session:
             self._library.dbs_release(self._session)
+
+    def set_pins(self, pins):
+        from .point_holds import body_target
+
+        vertices, coefficients, targets = [], [], []
+        for pin in pins:
+            target = body_target(pin.target, self._bodies, self._clearance) if pin.body else pin.target
+            vertices.extend(pin.patch.vertices)
+            coefficients.extend(pin.patch.stiffness)
+            targets.extend(target + pin.offsets)
+        ids = _array(vertices, np.uint32, len(vertices))
+        stiffness = _array(coefficients, np.float64, len(vertices))
+        xyz = _array(np.asarray(targets).reshape(-1, 3), np.float64, len(vertices), 3)
+        self._call("set_pins", ids.ctypes.data, stiffness.ctypes.data, xyz.ctypes.data, len(ids))
 
     def close(self):
         if self._session:

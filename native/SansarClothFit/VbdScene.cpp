@@ -2077,6 +2077,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 continue;
             }
             for (uint32_t c = 0; c + 1 < topology.colors.offsets.size(); ++c) {
+                if(updateSoftPins)updateSoftPins();
                 SpeedScope colorsProfile(SpeedKernel::StepColors);
                 ContactBatch legacyBatch;
                 if(lean){if(!epochReady)refresh();}else legacyBatch=epoch();
