@@ -18,6 +18,7 @@ overlay = None  # pattern_editor.Drawing that a running tool shows on top
 
 _preview = None  # garment shown while a tool is dragging
 _loaded = None  # (JSON text, garment) last read from a root object
+_owner = None  # session_uid of the garment the selection belongs to
 _revision = 0
 
 
@@ -67,6 +68,16 @@ def set_preview(value):
 def set_overlay(drawing):
     global overlay
     overlay = drawing
+
+
+def garment_changed(*_):
+    """Forget the selection of another garment, whose pieces have the same IDs."""
+    global _owner
+    obj = root(bpy.context)
+    uid = obj.session_uid if obj is not None else None
+    if uid != _owner:
+        _owner = uid
+        selection.clear()
 
 
 def format_length(context, meters):
@@ -122,6 +133,7 @@ class SceneSettings(PropertyGroup):
         description="The garment being edited",
         type=Object,
         poll=lambda self, obj: store.is_root(obj),
+        update=lambda self, context: garment_changed(),
     )
     body: PointerProperty(
         name="Body",
