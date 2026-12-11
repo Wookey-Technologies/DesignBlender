@@ -262,6 +262,30 @@ internal joins leave room for cloth thickness. Use Topstitching to add a visible
 | **Select Seam** | Click a seam's colored path. Drag an end handle to slide its end along the cloth boundary. | **Shift-click** extends selection. **F** reverses the second side. **X/Delete** removes the seam. **Esc** cancels a handle drag. |
 | **Seam** | Shows **First side**, **Second side** and **Difference** for one seam. | **Reverse Seam** changes which ends meet. **Turn Off** excludes selected seams from sewing; **Turn On** enables them again. **Delete** removes them. |
 
+**Mirror Sewing** in the Pattern Editor header is on by default. Sew one side
+of linked mirror pairs or symmetric pieces and its image is sewn too, including
+partial paths, gathers and sewing onto internal lines. Both paths highlight
+while you choose them. Press **M** during Sew Edges or Sew Part to switch it.
+Turn it off to sew or edit just the selected side.
+
+Reverse, sliding an end, on/off, delete, **Fold Angle**, **Fold Direction** and
+zippers also follow an existing image. Topstitching and body attachments follow
+the same mirror links. **Mirror Copy** adds a copied piece's sewing to symmetric
+neighbors; it names any neighbor that still needs sewing. Center seams are
+created once. Cloth without an image, or already sewn differently on the other
+side, stays independent. Editing a lone seam leaves it alone; turning the
+switch on does not add missing seams to an existing garment.
+
+Mixed outline and internal-line topstitching creates separate rows, so either
+mirror image can be selected and edited. A row on a symmetric panel's center
+line has an offset image on the other side. With zero offset and several rows,
+the center row and further rows become separately editable on both pieces.
+Sliding leaves the other seam side unchanged in every size; Mirror Copy uses
+each size's own sewing spans.
+
+Set a seam's **Fold Angle** from 0° (flat) to 180° (pressed flat). **Mountain**
+creases toward the front of the cloth; **Valley** creases away from it.
+
 Different flat lengths make the longer side gather, or the shorter side stretch.
 A gather is extra cloth drawn into a shorter seam. Check the length difference
 before assuming a lumpy seam is a simulation failure.

@@ -6,14 +6,14 @@ Each module listed in MODULES provides register() and unregister().
 
 from . import (
     animation, animation_cache, attachment_tools, button_tools, check_tools, colorway_tools, draw_cloth, draw_tools, edit_tools, elastic_tools, fabric_look, fabric_panels, finished_mesh, fit_map, graphic_tools,
-    hardware_mesh, hardware_tools, hidden_pieces, cloth_view, line_tools, mirror_tools, outfit, pattern_editor, pattern_files, pin_tools, placement_tools, print_tools, sansar_export, select_panels, select_tools, sew_tools, shape_tools, draft_tools,
-    seam_allowance_tools, simulate, steam, size_tools, starter_tools, state, stitch_mesh, stitch_tools, trim_mesh, trim_tools, surface_parts, surface_pattern, zipper_mesh, zipper_tools,
+    hardware_mesh, hardware_tools, hidden_pieces, cloth_view, line_tools, mirror_sewing, mirror_tools, outfit, pattern_editor, pattern_files, pin_tools, placement_tools, print_tools, sansar_export, select_panels, select_tools, sew_tools, shape_tools, draft_tools,
+    seam_allowance_tools, seam_options, simulate, steam, size_tools, starter_tools, state, stitch_mesh, stitch_tools, trim_mesh, trim_tools, surface_parts, surface_pattern, zipper_mesh, zipper_tools,
 )
 
 MODULES = (
-    state, surface_pattern, fit_map, fabric_look, pattern_editor, edit_tools, draw_tools, line_tools, shape_tools, draft_tools, sew_tools,
+    state, surface_pattern, fit_map, fabric_look, pattern_editor, mirror_sewing, edit_tools, draw_tools, line_tools, shape_tools, draft_tools, sew_tools,
     fabric_panels, colorway_tools, placement_tools, starter_tools, mirror_tools, outfit, simulate, check_tools, sansar_export, attachment_tools, finished_mesh,
-    pattern_files, print_tools, graphic_tools, hardware_mesh, hardware_tools, stitch_tools, trim_tools, surface_parts, zipper_tools, button_tools, seam_allowance_tools, pin_tools, elastic_tools, size_tools, steam,
+    pattern_files, print_tools, graphic_tools, hardware_mesh, hardware_tools, stitch_tools, trim_tools, surface_parts, zipper_tools, button_tools, seam_allowance_tools, pin_tools, elastic_tools, size_tools, steam, seam_options,
     animation_cache, animation, hidden_pieces, cloth_view, select_tools, select_panels, draw_cloth,
 )
 
