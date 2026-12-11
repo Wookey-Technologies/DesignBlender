@@ -220,6 +220,13 @@ def test_panel_slider_drag_is_one_undo_step(ui):
     _, front_id, _ = _make_scene(ui, paired=False)
     yield from _setup_3d_view(ui)
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    # Other panels leave this editor scrolled; the field search starts at the top.
+    ui.at = (sidebar.x + 80, sidebar.y + 80)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    for _ in range(35):
+        ui.send("WHEELUPMOUSE", "PRESS")
+        yield
     orig_place = ui.garment().piece(front_id).placement
     orig_positions = _shape().positions.copy()
 
