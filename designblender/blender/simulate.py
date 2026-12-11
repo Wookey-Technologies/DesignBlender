@@ -150,6 +150,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         self.steam_scales = np.ones(face)
         self.steam_changed = False
         combined, ranges = cloth_scene.combine(entries)
+        self.entries, self.bodies = entries, bodies
         outfit.remember(root, rows)
         self.combined = combined
         self.scene = context.scene.name
@@ -225,8 +226,12 @@ class DESIGNBLENDER_OT_simulate(Operator):
                 drape_run.show(member, positions[member.region], _runner)
         state.redraw(context)
         if current == "failed":
-            self.report({"ERROR"}, _runner.error)
-            return self._finish(context, "Failed: " + _runner.error)
+            error = _runner.error
+            if not _runner.steps:
+                from . import check_tools
+                error = check_tools.simulation_refusal(context, self, error)
+            self.report({"ERROR"}, error)
+            return self._finish(context, "Failed: " + error)
         if current == "stopped":
             return self._finish(context, "Stopped")
         if current == "settled" and settings.stop_when_settled:
@@ -375,6 +380,8 @@ class DESIGNBLENDER_PT_simulate(Panel):
             if _message:
                 for line in _message.split(". "):
                     seam_view.labels(layout, context, line)
+                from . import check_tools
+                check_tools.jump_button(layout, context)
         seam_view.panel(layout, context)
         control = row.row()
         control.enabled = running()

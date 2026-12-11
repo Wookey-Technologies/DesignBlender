@@ -128,7 +128,7 @@ def check_body_penetration(body_vertices, body_triangles, cloth_positions):
             hit = np.flatnonzero(((t_min <= p + r) & (t_max >= p - r)).all(1))
             if len(hit):
                 dist, best_q, best_f, best_t = nearest_in(p, hit)
-        if not np.isfinite(dist) or dist <= 1e-6:
+        if not np.isfinite(dist) or dist <= 1e-10:
             continue
         if best_f < 3:
             vid = int(b_tris[best_t, best_f])
@@ -142,7 +142,7 @@ def check_body_penetration(body_vertices, body_triangles, cloth_positions):
             normal = edge_n[eid]
         else:
             normal = fn_u[best_t]
-        negative = float(np.dot(p - best_q, normal)) < -1e-6
+        negative = float(np.dot(p - best_q, normal)) < -1e-10
         if closed and (negative or np.linalg.norm(normal) < .5):
             # Folded remesh slivers can give a misleading nearest normal.
             # Confirm an inside finding against the whole closed body.
@@ -180,66 +180,117 @@ def _plane_interval(proj, dist):
     return lo, hi
 
 
+def _pierces(a, b):
+    """Test complete edges against a face, including its boundary."""
+    normal = np.cross(b[:, 1] - b[:, 0], b[:, 2] - b[:, 0])
+    length = np.linalg.norm(normal, axis=1)
+    normal = np.divide(normal, length[:, None], out=np.zeros_like(normal), where=length[:, None] > 0)
+    hit = np.zeros(len(a), bool)
+    for k in range(3):
+        p, q = a[:, k], a[:, (k + 1) % 3]
+        before = np.einsum('ij,ij->i', p - b[:, 0], normal)
+        after = np.einsum('ij,ij->i', q - b[:, 0], normal)
+        through = (before * after < 0) & (np.abs(before) >= 1e-10) & (np.abs(after) >= 1e-10)
+        fraction = np.divide(before, before - after, out=np.zeros(len(a)), where=through)
+        point = p + fraction[:, None] * (q - p)
+        for j in range(3):
+            through &= np.einsum('ij,ij->i', np.cross(b[:, (j + 1) % 3] - b[:, j], point - b[:, j]), normal) >= -1e-12
+        hit |= through
+    return hit
+
+
 def _coplanar_overlap(a, b, normal):
-    out = np.zeros(len(a), dtype=bool)
-    for k in range(len(a)):
-        keep = [c for c in (0, 1, 2) if c != int(np.argmax(np.abs(normal[k])))]
-        p, q = a[k][:, keep], b[k][:, keep]
-        dp, dq = np.roll(p, -1, 0) - p, np.roll(q, -1, 0) - q
-        den = dp[:, None, 0] * dq[None, :, 1] - dp[:, None, 1] * dq[None, :, 0]
-        r, ok = q[None] - p[:, None], np.abs(den) > 1e-12
-        s = np.divide(r[..., 0] * dq[None, :, 1] - r[..., 1] * dq[None, :, 0], den, out=np.full_like(den, -1.0), where=ok)
-        t = np.divide(r[..., 0] * dp[:, None, 1] - r[..., 1] * dp[:, None, 0], den, out=np.full_like(den, -1.0), where=ok)
-        if np.any((s > 1e-7) & (s < 1 - 1e-7) & (t > 1e-7) & (t < 1 - 1e-7)):
-            out[k] = True
-            continue
-        for tri, pts in ((p, q), (q, p)):
-            u, v = tri[1] - tri[0], tri[2] - tri[0]
-            if abs(det := u[0] * v[1] - u[1] * v[0]) > 1e-15:
-                # Identical triangles have no corner strictly inside the other.
-                samples = np.vstack([pts, pts.mean(axis=0)])
-                d = samples - tri[0]
-                s2, t2 = (d[:, 0] * v[1] - d[:, 1] * v[0]) / det, (u[0] * d[:, 1] - u[1] * d[:, 0]) / det
-                if ((s2 > 1e-7) & (t2 > 1e-7) & (s2 + t2 < 1 - 1e-7)).any():
-                    out[k] = True
-                    break
-    return out
+    """Positive overlap area; touching at an edge or corner is allowed."""
+    result = np.zeros(len(a), bool)
+    # Most coplanar candidates are neighbours on the same flat cloth.
+    possible = np.ones(len(a), bool)
+    for p, q in ((a, b), (b, a)):
+        n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        n = normal * np.sign(np.einsum('ij,ij->i', n, normal))[:, None]
+        for k in range(3):
+            side = np.einsum('kij,kj->ki', np.cross((p[:, (k + 1) % 3] - p[:, k])[:, None], q - p[:, k:k + 1]), n)
+            possible &= side.max(axis=1) > 0
+    for index in np.flatnonzero(possible):
+        drop = int(np.argmax(np.abs(normal[index])))
+        axes = [(drop + 1) % 3, (drop + 2) % 3]
+        p = a[index][:, axes] - a[index, 0, axes]
+        q = b[index][:, axes] - a[index, 0, axes]
+
+        def side(u, v, w):
+            return (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0])
+
+        orientation = 1 if side(*q) >= 0 else -1
+        polygon = list(p)
+        for k in range(3):
+            if not polygon:
+                break
+            previous = polygon[-1]
+            before = orientation * side(q[k], q[(k + 1) % 3], previous)
+            clipped = []
+            for point in polygon:
+                after = orientation * side(q[k], q[(k + 1) % 3], point)
+                if (before < 0) != (after < 0):
+                    clipped.append(previous + before / (before - after) * (point - previous))
+                if after >= 0:
+                    clipped.append(point)
+                previous, before = point, after
+            polygon = clipped
+        if polygon:
+            poly = np.asarray(polygon)
+            area = np.sum(poly[:, 0] * np.roll(poly[:, 1], -1) - np.roll(poly[:, 0], -1) * poly[:, 1])
+            result[index] = abs(area) > 1e-16
+    return result
 
 
 def _triangles_intersect(pos, tris, idx_a, idx_b):
-    """Vectorized Moller triangle-triangle intersection test."""
-    result = np.zeros(len(idx_a), dtype=bool)
+    """The start surface test: edge piercing or positive coplanar area.
+
+    Use the solver's distance, side and area tolerances. Near contact alone
+    is allowed. Sewing a corner does not excuse a crossing elsewhere.
+    """
     if not len(idx_a):
-        return result
+        return np.zeros(0, bool)
     a, b = pos[tris[idx_a]], pos[tris[idx_b]]
-    n1, n2 = np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]), np.cross(b[:, 1] - b[:, 0], b[:, 2] - b[:, 0])
-    l1, l2 = np.linalg.norm(n1, axis=1), np.linalg.norm(n2, axis=1)
-    active = np.flatnonzero((l1 > 1e-18) & (l2 > 1e-18))
-    if not len(active):
-        return result
-    a, b, n1, n2 = a[active], b[active], n1[active] / l1[active, None], n2[active] / l2[active, None]
-    eps = 1e-7
-    da = np.einsum("kij,kj->ki", a - b[:, 0:1, :], n2)
-    db = np.einsum("kij,kj->ki", b - a[:, 0:1, :], n1)
-    keep = ~((da > eps).all(1) | (da < -eps).all(1) | (db > eps).all(1) | (db < -eps).all(1))
-    if not np.any(keep):
-        return result
-    active, a, b, n1, n2, da, db = active[keep], a[keep], b[keep], n1[keep], n2[keep], da[keep], db[keep]
-    axis = np.cross(n1, n2)
-    alen = np.linalg.norm(axis, axis=1)
-    # Float32 cloth on a flat body face has slightly different normals on
-    # neighboring triangles. Use plane distances as well as their angle.
-    cop = (np.abs(da).max(1) <= eps) & (np.abs(db).max(1) <= eps)
-    non_cop = (alen > 1e-8) & ~cop
-    if np.any(non_cop):
-        dd = axis[non_cop] / alen[non_cop, None]
-        lo1, hi1 = _plane_interval(np.einsum("kij,kj->ki", a[non_cop], dd), da[non_cop])
-        lo2, hi2 = _plane_interval(np.einsum("kij,kj->ki", b[non_cop], dd), db[non_cop])
-        result[active[non_cop]] = np.minimum(hi1, hi2) > np.maximum(lo1, lo2) + eps
-    cop |= ~non_cop & (np.abs(da).max(1) <= 1e-6)
-    if np.any(cop):
-        result[active[cop]] = _coplanar_overlap(a[cop], b[cop], n1[cop])
-    return result
+    hit = _pierces(a, b) | _pierces(b, a)
+    normal = np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0])
+    length = np.linalg.norm(normal, axis=1)
+    normal = np.divide(normal, length[:, None], out=np.zeros_like(normal), where=length[:, None] > 0)
+    distance = np.einsum('kij,kj->ki', b - a[:, 0:1], normal)
+    coplanar = (np.abs(distance).max(axis=1) <= 1e-11) & (length > 0) & ~hit
+    ids = np.flatnonzero(coplanar)
+    hit[ids] = _coplanar_overlap(a[ids], b[ids], normal[ids])
+    # Two interior mesh edges can meet along the whole crossing line. No
+    # single edge pierces then; check the cloth on both sides of those edges.
+    other_normal = np.cross(b[:, 1] - b[:, 0], b[:, 2] - b[:, 0])
+    other_length = np.linalg.norm(other_normal, axis=1)
+    other_normal = np.divide(other_normal, other_length[:, None], out=np.zeros_like(other_normal),
+                             where=other_length[:, None] > 0)
+    reverse = np.einsum('kij,kj->ki', a - b[:, 0:1], other_normal)
+    aligned = (~hit & (np.sum(np.abs(distance) <= 1e-12, axis=1) == 2)
+               & (np.sum(np.abs(reverse) <= 1e-12, axis=1) == 2))
+    shared = (tris[idx_a][:, :, None] == tris[idx_b][:, None, :]).any(axis=2).sum(axis=1)
+    aligned &= shared < 2
+    if aligned.any():
+        neighbours = {}
+        for tri in tris:
+            for k in range(3):
+                edge = tuple(sorted((int(tri[k]), int(tri[(k + 1) % 3]))))
+                neighbours.setdefault(edge, []).append(int(tri[(k + 2) % 3]))
+        for i in np.flatnonzero(aligned):
+            through = True
+            axis = np.cross(normal[i], other_normal[i])
+            pa, pb = a[i] @ axis, b[i] @ axis
+            ea, eb = pa[np.abs(reverse[i]) <= 1e-12], pb[np.abs(distance[i]) <= 1e-12]
+            if min(ea.max(), eb.max()) <= max(ea.min(), eb.min()) + 1e-10:
+                continue
+            for face, distances, origin, n in ((tris[idx_a[i]], reverse[i], b[i, 0], other_normal[i]),
+                                               (tris[idx_b[i]], distance[i], a[i, 0], normal[i])):
+                edge = tuple(sorted(face[np.abs(distances) <= 1e-12].tolist()))
+                signed = (pos[neighbours[edge]] - origin) @ n
+                through &= bool((signed > 1e-10).any() and (signed < -1e-10).any())
+            if through:
+                hit[i] = True
+    return hit
 
 
 def _vertex_groups(n, seam_chains):
@@ -260,35 +311,56 @@ def _vertex_groups(n, seam_chains):
     return np.array([find(i) for i in range(n)], dtype=int)
 
 
-def check_cloth_crossings(positions, triangles, seam_chains=()):
-    """Find cloth triangles that pass through other cloth triangles.
-
-    Triangles that share a vertex or are sewn together at a vertex do not count.
-    Uses a vectorized 3D grid broad phase so 30,000 triangles finish quickly.
-    """
+def _crossing_pairs(positions, triangles, groups=None, moving=None):
+    """Grid candidates, including large facets and nearly touching boxes."""
     pos, tris = np.asarray(positions, float), np.asarray(triangles, int)
     m = len(tris)
     if m < 2 or not len(pos):
-        return Finding("cloth_crossing", "Cloth crossings", "No crossing cloth triangles", 0, np.empty(0, int), detail={"pairs": 0})
-    tri_groups = _vertex_groups(len(pos), seam_chains)[tris]
+        return np.empty((0, 2), int)
     pts = pos[tris]
-    t_min, t_max = pts.min(1), pts.max(1)
-    _, cx, cy, cz, rep, large = _grid_entries(t_min, t_max, max(float(np.median(t_max - t_min)) * 1.5, 1e-4))
+    edges = np.roll(pts, -1, axis=1) - pts
+    area = np.linalg.norm(np.cross(edges[:, 0], -edges[:, 2]), axis=1)
+    perimeter = np.linalg.norm(edges, axis=2).sum(axis=1)
+    # The edge/face side tolerance can reach just past a triangle's box.
+    padding = np.maximum(1e-7, np.divide(2e-12 * perimeter, area,
+                         out=np.zeros(len(area)), where=area > 0))[:, None]
+    t_min, t_max = pts.min(1) - padding, pts.max(1) + padding
+    spans = (t_max - t_min).max(axis=1)
+    spacing = (max(float(np.median(spans[groups == group])) for group in np.unique(groups)
+                   if (groups == group).any()) if groups is not None else float(np.median(spans)))
+    _, cx, cy, cz, rep, large = _grid_entries(t_min, t_max, max(spacing * 1.5, 1e-4))
     pair_keys = []
 
     def add_filtered(ia, ib):
         if not len(ia):
             return
+        if groups is not None:
+            keep = groups[ia] != groups[ib]
+            ia, ib = ia[keep], ib[keep]
+        if moving is not None:
+            keep = moving[ia] | moving[ib]
+            ia, ib = ia[keep], ib[keep]
         ov = ((t_min[ia] <= t_max[ib] + 1e-9) & (t_min[ib] <= t_max[ia] + 1e-9)).all(1)
         ia, ib = ia[ov], ib[ov]
-        if not len(ia):
-            return
-        adj = (tri_groups[ia][:, :, None] == tri_groups[ib][:, None, :]).any(axis=(1, 2))
-        ia, ib = ia[~adj], ib[~adj]
         if len(ia):
             pair_keys.append(np.minimum(ia, ib).astype(np.int64) * m + np.maximum(ia, ib))
 
-    if len(rep):
+    if len(rep) and groups is not None:
+        coords = np.ascontiguousarray(np.column_stack([cx, cy, cz]))
+        keys = coords.view('V24').ravel()
+        left, right = groups[rep] == 0, groups[rep] == 1
+        own_keys, own_tri = keys[left], rep[left]
+        order = np.argsort(keys[right])
+        other_keys, other_tri = keys[right][order], rep[right][order]
+        first = np.searchsorted(other_keys, own_keys, side='left')
+        counts = np.searchsorted(other_keys, own_keys, side='right') - first
+        for start in range(0, len(own_tri), 8192):
+            count, begin = counts[start:start + 8192], first[start:start + 8192]
+            a = np.repeat(own_tri[start:start + 8192], count)
+            offset = np.arange(len(a)) - np.repeat(np.cumsum(count) - count, count)
+            b = other_tri[np.repeat(begin, count) + offset]
+            add_filtered(a, b)
+    elif len(rep):
         nx, ny, nz = int(cx.max()) + 2, int(cy.max()) + 2, int(cz.max()) + 2
         if nx * ny * nz < (1 << 62):
             keys = (cx * ny + cy) * nz + cz
@@ -311,15 +383,47 @@ def check_cloth_crossings(positions, triangles, seam_chains=()):
         add_filtered(np.full(len(hit), ti, int), hit)
 
     if not pair_keys:
-        return Finding("cloth_crossing", "Cloth crossings", "No crossing cloth triangles", 0, np.empty(0, int), detail={"pairs": 0})
+        return np.empty((0, 2), int)
     uniq = np.unique(np.concatenate(pair_keys))
     ia, ib = (uniq // m).astype(int), (uniq % m).astype(int)
-    hit = _triangles_intersect(pos, tris, ia, ib)
-    if not np.any(hit):
-        return Finding("cloth_crossing", "Cloth crossings", "No crossing cloth triangles", 0, np.empty(0, int), detail={"pairs": 0})
-    cross_tris, pairs = np.unique(np.concatenate([ia[hit], ib[hit]])), int(hit.sum())
-    return Finding("cloth_crossing", "Cloth crossings", f"{len(cross_tris)} crossing cloth triangles ({pairs} pairs)",
-                   len(cross_tris), np.unique(tris[cross_tris]), cross_tris, detail={"pairs": pairs})
+    pairs = []
+    for start in range(0, len(ia), 32768):
+        a, b = ia[start:start + 32768], ib[start:start + 32768]
+        hit = _triangles_intersect(pos, tris, a, b)
+        pairs.append(np.column_stack([a[hit], b[hit]]))
+    return np.concatenate(pairs) if pairs else np.empty((0, 2), int)
+
+
+def check_cloth_crossings(positions, triangles, seam_chains=(), *, moving=None):
+    """Find every cloth crossing, including crossings beside a sewn corner.
+
+    `moving` can exclude pairs of fixed triangles, as the solver does.
+    `seam_chains` is retained for callers; touching sewn edges already pass.
+    """
+    tris = np.asarray(triangles, int)
+    pairs = _crossing_pairs(positions, tris, moving=moving)
+    faces = np.unique(pairs)
+    return Finding("cloth_crossing", "Cloth crossings",
+        f"{len(faces)} crossing cloth triangles ({len(pairs)} pairs)" if len(pairs) else "No crossing cloth triangles",
+        len(faces), np.unique(tris[faces]), faces, detail={"pairs": len(pairs), "face_pairs": pairs})
+
+
+def check_surface_crossings(positions, triangles, other_positions, other_triangles, *, moving=None, other_moving=None):
+    """Find cloth piercing another surface, even with every cloth point outside."""
+    pos, tris = np.asarray(positions, float), np.asarray(triangles, int)
+    other_pos, other_tris = np.asarray(other_positions, float), np.asarray(other_triangles, int)
+    combined = np.concatenate([tris, other_tris + len(pos)])
+    groups = np.r_[np.zeros(len(tris), int), np.ones(len(other_tris), int)]
+    active = (None if moving is None and other_moving is None else np.r_[
+        np.ones(len(tris), bool) if moving is None else moving,
+        np.zeros(len(other_tris), bool) if other_moving is None else other_moving])
+    pairs = _crossing_pairs(np.concatenate([pos, other_pos]), combined, groups, active)
+    if len(pairs):
+        pairs[:, 1] -= len(tris)
+    faces = np.unique(pairs[:, 0])
+    return Finding("body_crossing", "Body crossings",
+        f"{len(faces)} cloth triangles cross the body" if len(faces) else "No cloth triangles cross the body",
+        len(faces), np.unique(tris[faces]), faces, detail={"pairs": len(pairs), "face_pairs": pairs})
 
 
 # --- Seam checks --------------------------------------------------------------
@@ -400,17 +504,23 @@ def check_flipped_seams(positions, triangles, chains):
 
 
 def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
-    """Run all five garment checks and return their Findings in display order."""
+    """Run the garment checks, adding a body crossing row when needed."""
     from .sewing import sewn_runs
     chains = sewn_runs(garment, mesh)
+    moving = None
+    if hasattr(mesh, 'vertex_piece'):
+        active = np.array([garment.piece(pid).state != 'frozen' for pid in mesh.pieces])
+        moving = active[mesh.vertex_piece[mesh.triangles[:, 0]]]
     pen = (check_body_penetration(body_vertices, body_triangles, positions)
            if body_vertices is not None and body_triangles is not None
            else Finding("body_penetration", "Inside body", "No body chosen", 0, np.empty(0, int),
                         detail={"deepest": 0.0}, skipped=True))
+    crossing = (check_surface_crossings(positions, mesh.triangles, body_vertices, body_triangles, moving=moving)
+                if body_vertices is not None and body_triangles is not None else None)
     return [
         pen,
-        check_cloth_crossings(positions, mesh.triangles, chains),
+        check_cloth_crossings(positions, mesh.triangles, chains, moving=moving),
         check_open_seams(positions, chains),
         check_seam_lengths(garment, chains),
         check_flipped_seams(positions, mesh.triangles, chains),
-    ]
+    ] + ([crossing] if crossing is not None and crossing.count else [])
