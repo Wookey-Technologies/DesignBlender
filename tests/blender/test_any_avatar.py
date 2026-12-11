@@ -1,0 +1,333 @@
+# SPDX-License-Identifier: Apache-2.0
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix
+
+from designblender.blender import body, collision_body
+from designblender.core import checks
+from designblender.export.body_record import mesh_sha256
+from designblender import solver
+from designblender.solver import sansar_clothfit
+from designblender.core.document import new_garment
+from designblender.core import meshing
+from designblender.blender.delaunay import cdt
+from samples import add_rectangle
+from any_avatar import human, trousers, tube
+from held_bands import four_legged_body
+
+
+def avatar(bm, name="Avatar"):
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def cube(bm, center=(0, 0, 0), scale=(1, 1, 1)):
+    return bmesh.ops.create_cube(bm, size=1,
+                                 matrix=Matrix.Translation(center) @ Matrix.Diagonal((*scale, 1)))
+
+
+def closed(result):
+    edges = result.triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+    return (np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)[1] == 2).all()
+
+
+class PreparationTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        body._cache.clear()
+
+    def test_clean_closed_arrays_match_the_original_reader_exactly(self):
+        bm = bmesh.new()
+        cube(bm)
+        cube(bm, (3, 0, 0), (.3, .3, .3))
+        obj = avatar(bm)
+        obj.matrix_world = Matrix.Translation((2, -1, .5)) @ Matrix.Diagonal((-2, 3, 1, 1))
+        old = body.read(bpy.context, obj, require_closed=False)
+        result = body.read(bpy.context, obj)
+        np.testing.assert_array_equal(result.positions, old.positions)
+        np.testing.assert_array_equal(result.triangles, old.triangles)
+
+    def test_caps_face_outward_and_leave_the_avatar_unchanged(self):
+        bm = bmesh.new()
+        cube(bm)
+        top = max(bm.faces, key=lambda f: f.calc_center_median().z)
+        bmesh.ops.delete(bm, geom=[top], context="FACES_ONLY")
+        obj = avatar(bm, "Cut neck")
+        before = body.read(bpy.context, obj, require_closed=False)
+        result = body.read(bpy.context, obj)
+        self.assertTrue(closed(result))
+        self.assertEqual(checks.check_body_penetration(result.positions, result.triangles, [[0, 0, .49]]).count, 1)
+        self.assertEqual(checks.check_body_penetration(result.positions, result.triangles, [[0, 0, .51]]).count, 0)
+        after = body.read(bpy.context, obj, require_closed=False)
+        self.assertEqual(mesh_sha256(before.positions, before.triangles), mesh_sha256(after.positions, after.triangles))
+        self.assertEqual(len(bpy.data.objects), 1)
+
+    def test_overlaps_and_enclosed_parts_have_one_outer_surface(self):
+        bm = bmesh.new()
+        cube(bm)
+        cube(bm, (.4, 0, 0), (1, .8, .8))
+        cube(bm, (0, 0, 0), (.05, .05, .05))
+        obj = avatar(bm)
+        result = body.read(bpy.context, obj)
+        self.assertTrue(closed(result))
+        points = [[x, 0, 0] for x in (-.4, -.05, .05, .3, .49, .6, .85)]
+        self.assertEqual(checks.check_body_penetration(result.positions, result.triangles, points).count, len(points))
+        self.assertFalse(((np.abs(result.positions[:, 0] - .5) < .01)
+                          & (np.abs(result.positions[:, 1]) < .3)
+                          & (np.abs(result.positions[:, 2]) < .3)).any())
+
+    def test_loose_geometry_inward_parts_and_duplicate_faces(self):
+        bm = bmesh.new()
+        cube(bm)
+        cube(bm, (2, 0, 0), (.3, .3, .3))
+        for f in bm.faces:
+            f.normal_flip()
+        a, b = bm.verts.new((5, 5, 5)), bm.verts.new((6, 5, 5))
+        bm.edges.new((a, b))
+        obj = avatar(bm)
+        # Blender meshes can store duplicate polygons even though BMesh.new refuses them.
+        verts = [tuple(v.co) for v in obj.data.vertices]
+        faces = [tuple(p.vertices) for p in obj.data.polygons]
+        obj.data.clear_geometry()
+        obj.data.from_pydata(verts, [(len(verts)-2, len(verts)-1)], faces + [faces[0], faces[0][::-1]])
+        result = body.read(bpy.context, obj)
+        self.assertTrue(closed(result))
+        self.assertLess(result.positions.max(), 3)
+        self.assertEqual(checks.check_body_penetration(result.positions, result.triangles, [[0, 0, 0], [2, 0, 0]]).count, 2)
+
+    def test_crowded_edge_is_rebuilt_without_changing_the_avatar(self):
+        bm = bmesh.new()
+        cube(bm)
+        edge = next(iter(bm.edges))
+        bm.faces.new([*edge.verts, bm.verts.new((0, 0, 1))])
+        obj = avatar(bm, "Shared edge")
+        result = body.read(bpy.context, obj)
+        self.assertTrue(closed(result))
+        self.assertEqual(len(obj.data.polygons), 7)
+
+    def test_failed_union_rebuilds_the_original_parts_as_an_outer_surface(self):
+        bm = bmesh.new()
+        cube(bm)
+        cube(bm, (.4, 0, 0))
+        obj = avatar(bm, "Overlapping hooves")
+        with patch.object(collision_body, "_union", side_effect=lambda *args: bmesh.new()):
+            result = body.read(bpy.context, obj)
+        self.assertTrue(closed(result))
+        # The rebuilt copy must cover the skin, including near a rounded corner.
+        points = [[.899, .499, .499], [-.499, -.499, -.499], [.49, 0, 0]]
+        self.assertEqual(checks.check_body_penetration(result.positions, result.triangles, points).count, len(points))
+        self.assertEqual(len(bpy.data.objects), 1)
+
+    def test_cache_reuses_preparation_and_reports_each_repair_once(self):
+        bm = bmesh.new()
+        bmesh.ops.create_grid(bm, x_segments=2, y_segments=2, size=.2)
+        obj = avatar(bm)
+        messages = []
+        with patch.object(collision_body, "prepare", wraps=collision_body.prepare) as prepare:
+            first = body.read(bpy.context, obj, report=messages.append)
+            self.assertIs(first, body.read(bpy.context, obj, report=messages.append))
+            self.assertEqual(prepare.call_count, 1)
+            self.assertEqual(len(messages), 1)
+            obj.data.vertices[0].co.x -= .1
+            obj.data.update()
+            self.assertIsNot(first, body.read(bpy.context, obj))
+            self.assertEqual(prepare.call_count, 2)
+            obj.location.z = 1
+            bpy.context.view_layer.update()
+            self.assertIsNot(first, body.read(bpy.context, obj))
+            self.assertEqual(prepare.call_count, 3)
+
+    def test_cache_tracks_shape_keys_and_modifier_changes(self):
+        bm = bmesh.new()
+        cube(bm)
+        obj = avatar(bm)
+        first = body.read(bpy.context, obj)
+        obj.shape_key_add(name="Basis")
+        key = obj.shape_key_add(name="Long neck")
+        key.data[0].co.z += .2
+        key.value = 1
+        bpy.context.view_layer.update()
+        second = body.read(bpy.context, obj)
+        self.assertIsNot(first, second)
+        obj.modifiers.new("Smooth body", "SUBSURF").levels = 1
+        bpy.context.view_layer.update()
+        third = body.read(bpy.context, obj)
+        self.assertIsNot(second, third)
+        self.assertGreater(len(third.positions), len(second.positions))
+
+    def test_damaged_part_names_the_avatar_and_the_remedy(self):
+        mesh = bpy.data.meshes.new("Broken")
+        mesh.from_pydata([(0, 0, 0), (0, 0, 0), (0, 0, 0)], [], [(0, 1, 2)])
+        obj = bpy.data.objects.new("Broken", mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        with self.assertRaisesRegex(body.BodyError, "Broken, part 1.*Delete.*thickness"):
+            body.read(bpy.context, obj)
+
+    def test_failed_repair_names_the_part_and_remedy(self):
+        bm = bmesh.new()
+        bmesh.ops.create_grid(bm, x_segments=2, y_segments=2, size=.2)
+        obj = avatar(bm, "Cape")
+        with patch.object(collision_body, "_modified", side_effect=RuntimeError("repair failed")):
+            with self.assertRaisesRegex(body.BodyError, "Cape, part 1.*Delete.*thickness"):
+                body.read(bpy.context, obj)
+        self.assertEqual(len(bpy.data.objects), 1)
+
+
+def no_crossings(test, prepared, positions, triangles):
+    bp, bt = prepared.positions, prepared.triangles
+    a, b = positions[triangles], bp[bt]
+    overlap = ((a.min(1)[:, None] <= b.max(1)) & (a.max(1)[:, None] >= b.min(1))).all(2)
+    ci, bi = np.nonzero(overlap)
+    pos = np.concatenate([positions, bp])
+    faces = np.concatenate([triangles, bt + len(positions)])
+    test.assertFalse(checks._triangles_intersect(pos, faces, ci, bi + len(triangles)).any())
+
+
+@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+class DrapeTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        body._cache.clear()
+
+    def drape(self, obj, mesh, data, steps=210):
+        prepared = body.read(bpy.context, obj)
+        sim = solver.backend().start(data, [prepared])
+        moved = 0
+        try:
+            for step in range(steps):
+                sim.step(1 / 120)
+                if step % 30 == 29 or step == steps - 1:
+                    points = sim.positions()
+                    moved = max(moved, float(np.linalg.norm(points - data.positions, axis=1).max()))
+                    self.assertEqual(checks.check_body_penetration(prepared.positions, prepared.triangles, points).count, 0)
+                    no_crossings(self, prepared, points, mesh.triangles)
+            self.assertTrue(sim.sewn())
+            self.assertGreater(moved, .0001)
+        finally:
+            sim.close()
+
+    def test_trousers_skirt_and_neck_loop_on_small_and_large_humans(self):
+        for cut in (False, True):
+            for height in (.3, 5.):
+                scale = height / (.82 if cut else 1)
+                obj = avatar(human(cut), "Cut human" if cut else "Closed human")
+                obj.scale = (scale,) * 3
+                bpy.context.view_layer.update()
+                for name, garment in (("Trousers", trousers(scale)), ("Skirt", tube(scale)),
+                                      ("Neck loop", tube(scale, radii=(.05, .065), bottom=.82, top=.87, loop=True))):
+                    with self.subTest(cut=cut, scale=scale, garment=name):
+                        self.drape(obj, *garment)
+
+    def test_overlapping_parts_at_both_sizes(self):
+        for height in (.3, 5.):
+            scale = height / .82
+            bm = human(True)
+            cube(bm, (0, 0, .6), (.27, .18, .35))
+            obj = avatar(bm)
+            obj.scale = (scale,) * 3
+            bpy.context.view_layer.update()
+            for name, garment in (("Trousers", trousers(scale)), ("Skirt", tube(scale, radii=(.18, .15))),
+                                  ("Neck loop", tube(scale, radii=(.05, .065), bottom=.82, top=.87, loop=True))):
+                with self.subTest(scale=scale, garment=name):
+                    self.drape(obj, *garment)
+
+    def test_long_neck_four_legged_body_in_a_turned_pose(self):
+        animal = four_legged_body()
+        animal.positions[animal.positions[:, 0] > .6, 0] += .7
+        for height in (.3, 5.):
+            scale = height / 1.16
+            bm = bmesh.new()
+            verts = [bm.verts.new(p) for p in animal.positions]
+            for face in animal.triangles:
+                bm.faces.new([verts[i] for i in face])
+            obj = avatar(bm, "Long neck")
+            mesh, data = tube(scale, center=(0, 0), radii=(.18, .20), bottom=.3, top=.55, loop=True)
+            # Put the loop around the horizontal neck, then turn the entire arrangement.
+            matrix = np.array(Matrix.Rotation(.7, 3, 'Z') @ Matrix.Rotation(.4, 3, 'X'))
+            data.positions = np.column_stack([1.38 * scale + data.positions[:, 2], data.positions[:, 0],
+                                              .85 * scale + data.positions[:, 1]])
+            for hold in data.holds:
+                hold.reference = data.positions[hold.vertices].copy()
+                hold.across[:] = (1, 0, 0)
+                hold.reference = hold.reference @ matrix.T
+                hold.across = hold.across @ matrix.T
+            data.positions = data.positions @ matrix.T
+            obj.matrix_world = Matrix(matrix.tolist()).to_4x4() @ Matrix.Diagonal((scale, scale, scale, 1))
+            bpy.context.view_layer.update()
+            with self.subTest(height=height):
+                self.drape(obj, mesh, data)
+
+            mesh, data = trousers(2.4 * scale)
+            data.positions = np.column_stack([.5 * scale + .5 * data.positions[:, 1], data.positions[:, 0],
+                                              data.positions[:, 2] / 2.4 * .85])
+            for hold in data.holds:
+                hold.reference = data.positions[hold.vertices] @ matrix.T
+                hold.across[:] = np.array([0, 0, 1]) @ matrix.T
+            data.positions = data.positions @ matrix.T
+            with self.subTest(height=height, garment="Trousers on front legs"):
+                self.drape(obj, mesh, data)
+
+            mesh, data = tube(scale, radii=(.8, .42), bottom=.2, top=.65, distance=.1)
+            data.positions = data.positions @ matrix.T
+            for hold in data.holds:
+                hold.reference = hold.reference @ matrix.T
+                hold.across = hold.across @ matrix.T
+            with self.subTest(height=height, garment="Skirt"):
+                self.drape(obj, mesh, data)
+
+    def test_cut_male_reference(self):
+        fixture = np.load(Path(__file__).resolve().parents[1] / "fixtures/male_cut.npz")
+        bm = bmesh.new()
+        verts = [bm.verts.new(p) for p in fixture["positions"]]
+        for face in fixture["triangles"]:
+            bm.faces.new([verts[i] for i in face])
+        obj = avatar(bm, "Male, head and hands removed")
+        self.drape(obj, *tube(1, radii=(.24, .18), bottom=.7, top=1.02), steps=90)
+
+    def test_sheet_parts_collide_on_both_sides_at_both_sizes(self):
+        for size in (.3, 5.):
+            bm = bmesh.new()
+            bmesh.ops.create_grid(bm, x_segments=2, y_segments=2, size=size / 2)
+            obj = avatar(bm, "Hair card")
+            prepared = body.read(bpy.context, obj)
+            for side in (-1, 1):
+                garment = new_garment("Sheet on card")
+                garment.particle_distance = size / 10
+                add_rectangle(garment, "Sheet", size / 3, size / 3)
+                mesh = meshing.build(garment, cdt)
+                positions = np.column_stack([mesh.rest, np.full(len(mesh.rest), side * size / 20)])
+                data, _ = solver.cloth_input(garment, mesh, positions)
+                sim = solver.backend().start(data, [prepared], gravity=-side * 9.81)
+                try:
+                    for _ in range(90):
+                        sim.step(1 / 120)
+                    points = sim.positions()
+                    self.assertGreater((side * points[:, 2]).min(), 0)
+                    self.assertLess((side * points[:, 2]).max(), size / 20)
+                    no_crossings(self, prepared, points, mesh.triangles)
+                finally:
+                    sim.close()
+
+    def test_clean_closed_reader_gives_identical_solver_results(self):
+        obj = avatar(human())
+        mesh, data = tube(1)
+        raw = body.read(bpy.context, obj, require_closed=False)
+        prepared = body.read(bpy.context, obj)
+        simulations = [solver.backend().start(data, [surface]) for surface in (raw, prepared)]
+        try:
+            for _ in range(30):
+                for sim in simulations:
+                    sim.step(1 / 120)
+            np.testing.assert_array_equal(simulations[0].positions(), simulations[1].positions())
+        finally:
+            for sim in simulations:
+                sim.close()

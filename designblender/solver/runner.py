@@ -8,9 +8,8 @@ import numpy as np
 from . import SolverError, components
 
 STEP = 1 / 120  # seconds of cloth time
-# A piece is at rest when 95% of it moves less than this, in meters, over this
-# many steps. A few points keep twitching, so a limit for all would never hold.
-_STILL = 1e-3
+# A piece is at rest when 95% of it moves less than 5% of its particle spacing.
+# A few points keep twitching, so a limit for all would never hold.
 _STILL_STEPS = 60
 
 
@@ -81,6 +80,10 @@ class Runner:
             self.state = "running"
             labels = np.where(data.locked, -1, components(len(data.locked), data.triangles))
             moving = [np.flatnonzero(labels == k) for k in np.unique(labels[labels >= 0])]
+            edges = data.triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+            lengths = np.linalg.norm(data.rest[edges[:, 0]] - data.rest[edges[:, 1]], axis=1)
+            still = {k: .05 * np.median(lengths[labels[edges[:, 0]] == k])
+                     for k in np.unique(labels[labels >= 0])}
             before, since = None, 0
             while not self._stopping.is_set():
                 with self._lock:
@@ -107,7 +110,7 @@ class Runner:
                 elif since == _STILL_STEPS:
                     moved = np.linalg.norm(positions - before, axis=1)
                     resting = simulation.sewn() and all(
-                        np.percentile(moved[piece], 95) < _STILL for piece in moving)
+                        np.percentile(moved[piece], 95) < still[labels[piece[0]]] for piece in moving)
                     with self._lock:
                         resting = (resting and self._gravity is None
                                    and self._grab is None and not self._held)

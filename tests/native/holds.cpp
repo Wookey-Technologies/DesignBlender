@@ -76,6 +76,37 @@ int main()
         check(dbs_add_hold(&s, vertices, stiffness, xyz, across, 8), s);
         check(dbs_start(&s, 0, -INFINITY, .012), s);
         require(s.scene.queryRadius < .01, "bands still search through nearby cloth points");
+        {
+            dbs_session large(1);
+            check(dbs_add_body(&large, body, 8, faces, 12), large);
+            large.cloth = s.cloth;
+            large.locked = s.locked;
+            large.holds.bands = s.holds.bands;
+            check(dbs_start(&large, 0, -INFINITY, .06), large);
+            near(large.scene.queryRadius, .03);
+            large.holds.apply(large.scene, large.clothMesh, {}, 1./120);
+            for (size_t i = 1; i < 8; ++i)
+            {
+                const auto v = large.scene.particle(large.clothMesh, i);
+                large.scene.positions.set(v, large.holds.bands[0].targets[i] + cf::Vec3{0,0,.008});
+                large.scene.velocity.set(v, {0,0,.02});
+            }
+            large.holds.apply(large.scene, large.clothMesh, {}, 1./120);
+            require(large.holds.bands[0].anchored[1], "large bands still use human-sized anchoring limits");
+        }
+        {
+            dbs_session sewing(1);
+            check(dbs_add_body(&sewing, body, 8, faces, 12), sewing);
+            sewing.cloth = s.cloth;
+            sewing.locked = s.locked;
+            sewing.holds.bands = s.holds.bands;
+            for (size_t i = 4; i < 8; ++i)
+                sewing.cloth.positions[i].y += .04;
+            check(dbs_start(&sewing, 0, -INFINITY, .06), sewing);
+            require(sewing.scene.constructionPending(), "clearance test needs an open seam");
+            sewing.holds.apply(sewing.scene, sewing.clothMesh, {}, 1./120);
+            near(sewing.holds.bands[0].targets[1].y, -.2 - 1.6 * sewing.scene.queryRadius);
+        }
         for (bool marked : {false, true})
         {
             dbs_session wide(1);
