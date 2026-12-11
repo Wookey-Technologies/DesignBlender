@@ -152,6 +152,10 @@ Let it run to about **700** steps, then click **Stop**. Inspect it from the
 front, sides and back. The neck should sit below the base of the neck; the
 shoulder strips should rest on top of the shoulders. No skin should poke through
 the cloth. Use **Checks > Check Garment** and read the results.
+Open **Fit Map** in the same sidebar to inspect **Stretch**, **Along Grain**,
+**Across Grain** or **Distance to Body**. Point at the cloth for a reading.
+Stretch starts with a 10% range. The maps also work on the saved drape after
+opening a file, without running Simulate again.
 
 Use this armless form for the first pass. Flat panels placed beside hanging
 arms can catch there while sewing; they need more careful placement on a

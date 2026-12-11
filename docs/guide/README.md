@@ -33,7 +33,7 @@ appear only after selecting the right kind of item. **Pattern Files** is in the
 editor header.
 
 Return another area to **3D Viewport**. Press **N** and choose **DesignBlender**
-for **Placement**, **Starters**, **Simulation**, **Checks**, **Sansar Export**
+for **Fit Map**, **Placement**, **Starters**, **Simulation**, **Checks**, **Sansar Export**
 and **Finished Mesh**. Expand a heading to open a panel. Drag the sidebar's left
 edge to make long labels readable. Starters are also available from the Pattern
 Editor's **Garment** panel and the 3D View **Add > Garment Starter** menu.
