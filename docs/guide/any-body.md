@@ -2,6 +2,33 @@
 
 [Guide contents](README.md) · [First garment](first-garment.md) · [Placement reference](reference.md#placement)
 
+## Start directly from selected faces
+
+For a quicker fitted start on your own creature or garment mesh:
+
+1. Select its mesh, enter **Edit Mode**, switch to face selection, and select
+   the region to cover. For a trouser leg, leave its top and cuff open.
+2. Optionally mark mesh edges as **Seam** where you want cuts. Automatic cuts
+   use the surface's shape and do not assume a human facing or inner side.
+3. Open **3D View > N > DesignBlender > Pattern from Surface** and click
+   **Pattern from Faces**. The posed surface stays unchanged.
+4. Press **F9** for **Ease (mm)**, **Max Stretch (%)**, **Outline Detail (mm)**,
+   and **Start New Garment**. Start with the default **15 mm** Ease and **5%**
+   stretch; smaller bodies may need less ease. Turn off Start New Garment to
+   add to your current garment.
+5. Inspect the flat pieces in **Pattern Editor**. Added cuts already have
+   matching sewing; the 3D cloth starts curved around the selected surface.
+   Leave Edit Mode, check **Simulation > Body**, simulate, then **Check Garment**.
+
+Save the .blend file to keep both patterns and fitted cloth. **Reset** replaces
+the curved fitted shape with rigid free placements, so use Undo to return to
+the fitted start. Topology-changing modifiers need to be applied on a duplicate
+first. See [Pattern from a surface](reference.md#pattern-from-a-surface) for limits
+and refusal messages. The manual example below remains useful when you want
+to draw and place the pieces yourself.
+
+## Draw and place the neck tube yourself
+
 Make an orange cloth tube around a four-legged form's neck. Use four rectangles,
 one on each side of the neck, and join them into a ring. Its open top and bottom stay unsewn. This
 example uses free placement, ordinary Blender transforms and Fit. No human
