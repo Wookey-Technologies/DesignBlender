@@ -321,6 +321,9 @@ class VbdScene {
         lastStepMaxDisplacement = 0.0;
         dynamicEmaDisplacement.clear();
     }
+    // DesignBlender live Fit; implemented in native/rest_size.cpp.
+    void resizeRest(uint32_t mesh, const MeshInput& source, double scale, double radius);
+    double restStretch(uint32_t mesh, const std::vector<uint8_t>& locked) const;
     uint32_t addMesh(const MeshInput&, bool active, bool closeLegacySeams = false);
     void cook();
     SceneSnapshot snapshot(bool validate = true) const;

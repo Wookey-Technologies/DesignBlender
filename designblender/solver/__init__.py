@@ -64,6 +64,9 @@ class Simulation(Protocol):
     def positions(self) -> np.ndarray: ...  # (n, 3)
     def sewn(self) -> bool: ...  # every seam is closed
     def motion(self) -> float: ...  # furthest move in the last step, meters
+    def set_rest_scale(self, scale: float) -> float:
+        """Uniform rest size relative to start; return the size allowed by stretch."""
+        ...
     def set_gravity(self, gravity) -> None:
         """Acceleration in m/s²: a scalar along Z, or a three-component vector."""
         ...

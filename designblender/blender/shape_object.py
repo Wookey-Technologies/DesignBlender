@@ -136,6 +136,13 @@ def topology_stamp(mesh):
     return digest.hexdigest()
 
 
+def remember_size(obj, mesh):
+    """Keep the fitted pattern coordinates without rewriting the drape."""
+    obj.data.attributes[_REST].data.foreach_set("vector", mesh.rest.ravel().astype(np.float32))
+    obj.data[_TOPOLOGY] = topology_stamp(mesh)
+    obj.data.update()
+
+
 def find(root):
     """The garment's mesh object, or None if it has no 3D shape."""
     return next((o for o in root.children if o.type == "MESH" and _MARK in o.data), None)

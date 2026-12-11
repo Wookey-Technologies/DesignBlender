@@ -28,6 +28,7 @@ class FakeSimulation:
     def __init__(self, fail_at=None):
         self.gravity, self.count, self.fail_at, self.closed = [], 0, fail_at, False
         self.grabs, self.releases, self.threads = [], 0, []
+        self.fits = []
 
     def start(self, *arguments):
         return self
@@ -55,6 +56,11 @@ class FakeSimulation:
         self.releases += 1
         self.threads.append(threading.get_ident())
 
+    def set_rest_scale(self, scale):
+        self.fits.append(scale)
+        self.threads.append(threading.get_ident())
+        return scale
+
     def close(self):
         self.closed = True
 
@@ -68,6 +74,41 @@ def wait(condition):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_fit_is_rate_limited_on_solver_thread_and_reactivates_settled_cloth(self):
+        fake = FakeSimulation()
+        runner = Runner(fake, DATA)
+        try:
+            wait(lambda: runner.state == 'settled')
+            self.assertEqual(fake.fits, [])
+            runner.set_fit(.7)
+            self.assertEqual(runner.state, 'running')
+            wait(lambda: runner.rest_scale <= .7)
+            np.testing.assert_array_less(np.abs(np.diff([1] + fake.fits)), .10 / 120 + 1e-12)
+            self.assertEqual(set(fake.threads), {runner._thread.ident})
+            self.assertFalse(runner.tight)
+            runner.take_positions()
+            self.assertEqual(runner.shown_scale, .7)
+            wait(lambda: runner.state == 'settled')
+            runner.set_fit(1.2)
+            self.assertEqual(runner.state, 'running')
+            wait(lambda: runner.rest_scale == 1.2)
+        finally:
+            runner.stop()
+
+    def test_tight_fit_can_settle_and_an_increased_fit_releases_the_limit(self):
+        fake = FakeSimulation()
+        fake.set_rest_scale = lambda scale: max(.91, scale)
+        runner = Runner(fake, DATA)
+        try:
+            runner.set_fit(.3)
+            wait(lambda: runner.tight and runner.state == 'settled')
+            self.assertAlmostEqual(runner.rest_scale, .91)
+            runner.set_fit(1.1)
+            wait(lambda: runner.rest_scale == 1.1)
+            self.assertFalse(runner.tight)
+        finally:
+            runner.stop()
+
     def test_latest_grab_is_copied_and_applied_on_the_solver_thread(self):
         fake, ready = FakeSimulation(), threading.Event()
         fake.start = lambda *args: (ready.wait(5), fake)[1]
