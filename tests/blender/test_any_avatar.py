@@ -182,6 +182,30 @@ class PreparationTest(unittest.TestCase):
                 np.testing.assert_array_equal(after.positions, source.positions)
                 np.testing.assert_array_equal(after.triangles, source.triangles)
 
+    def test_closed_union_with_collinear_triangles_rebuilds_the_original_parts(self):
+        bm = bmesh.new()
+        cube(bm)
+        cube(bm, (.4, 0, 0))
+        obj = avatar(bm, "Boolean ears")
+
+        def damaged_union(*args):
+            result = bmesh.new()
+            vertices = [result.verts.new(p) for p in ((0, 0, 0), (1, 0, 0), (.5, 1e-12, 0), (.5, .5, 1))]
+            for face in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)):
+                result.faces.new([vertices[i] for i in face])
+            self.assertTrue(collision_body._closed(result))
+            return result
+
+        with patch.object(collision_body, "_union", side_effect=damaged_union):
+            result = body.read(bpy.context, obj)
+        self.assertTrue(closed(result))
+        p = result.positions[result.triangles]
+        area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+        self.assertGreater(area.min(), 1e-10)
+        points = [[.899, .499, .499], [-.499, -.499, -.499], [.49, 0, 0]]
+        self.assertEqual(checks.check_body_penetration(result.positions, result.triangles, points).count, len(points))
+        self.assertEqual(len(bpy.data.objects), 1)
+
     def test_cache_reuses_preparation_and_reports_each_repair_once(self):
         bm = bmesh.new()
         bmesh.ops.create_grid(bm, x_segments=2, y_segments=2, size=.2)
