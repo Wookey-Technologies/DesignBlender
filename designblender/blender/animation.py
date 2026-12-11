@@ -186,6 +186,13 @@ class Job:
         scene = bpy.data.scenes.get(self.scene_name)
         if self.completed >= self.start and scene is not None:
             scene.frame_set(self.completed)
+            if keep:
+                for member in self.members:
+                    places, moved, _ = tack_body.resolve(bpy.context, member.root, store.load(member.root), self.target)
+                    tack_body.keep(member.root, places, moved)
+                    if moved:
+                        member.document = member.root[store.PROPERTY]
+                        animation_cache.attach(member.root, member.obj, member.cache, self.start, member.reports)
             message += f'. Kept frames {self.start}–{self.completed}'
         inside = [str(r['frame']) for r in self.reports if r['inside']]
         crossings = [str(r['frame']) for r in self.reports if r['crossings']]

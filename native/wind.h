@@ -16,7 +16,12 @@ class Wind
 {
   public:
     std::vector<WindSource> sources;
-    bool active() const { return !sources.empty(); }
+    bool active() const
+    {
+        return std::any_of(sources.begin(), sources.end(), [](const WindSource& source) {
+            return source.velocity.x != 0 || source.velocity.y != 0 || source.velocity.z != 0;
+        });
+    }
     SansarClothFit::Vec3 at(SansarClothFit::Vec3 point) const;
     // Changes cloth speeds just before a step, so the solver needs no new force.
     void apply(SansarClothFit::VbdScene&, double seconds);

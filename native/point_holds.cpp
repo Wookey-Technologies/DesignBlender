@@ -40,8 +40,15 @@ void PointHolds::apply(cf::VbdScene& scene, uint32_t mesh, const std::vector<uin
 
 void PointHolds::refresh(cf::VbdScene& scene, uint32_t mesh, const std::vector<uint32_t>& hand, double seconds)
 {
-    previous.clear();
     const auto held = grabbed(scene, mesh, hand);
+    // A thread can go slack between solver colors. Remove its last pull first.
+    for (auto vertex : previous)
+    {
+        const auto v = scene.particle(mesh, vertex);
+        if (scene.pinFrames[v] != cf::PinFrame::WorldLocked && !held.count(v))
+            scene.pinStrength[v] = 0;
+    }
+    previous.clear();
     struct Sum { double k = 0, damping = 0, coupled = 0; cf::Vec3 weighted, external; };
     std::map<uint32_t, Sum> sums;
     auto add = [&](const PointSpring& spring, cf::Vec3 target, bool stationary, bool coupled) {

@@ -61,7 +61,9 @@ class WindTest(unittest.TestCase):
     def test_no_wind_changes_nothing_at_all(self):
         mesh, data = panel()
         hold = mesh.rest[:, 1] > .3 - 1e-6
-        np.testing.assert_array_equal(blow(data, None, 60, hold), blow(data, [], 60, hold))
+        still = blow(data, None, 60, hold)
+        for winds in ([], [((0, 0, 0), 0, 0)], [((0, 0, 0), 1, 9)]):
+            np.testing.assert_array_equal(still, blow(data, winds, 60, hold))
 
     def test_it_pushes_cloth_facing_it_and_slips_past_cloth_along_it(self):
         mesh, data = panel()

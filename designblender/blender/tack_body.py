@@ -63,6 +63,9 @@ def resolve(context, root, garment, obj):
     for tack in held:
         if tack.body.mesh == fingerprint:
             places[tack.id] = tacks.place(tack.body, points)
+            point = make(root, fingerprint, tack.body.vertices, tack.body.weights, places[tack.id])
+            if not np.allclose(point.position, tack.body.position, rtol=0, atol=1e-9):
+                moved[tack.id] = point
             continue
         name = tacks.ends(garment, tack)[0][0].name
         before = matrix[:3, :3] @ tack.body.position + matrix[:3, 3]
@@ -84,7 +87,7 @@ def resolve(context, root, garment, obj):
 
 
 def keep(root, places, moved):
-    """Save the places found on another body."""
+    """Save the latest places on the body, including a moved or posed body."""
     if not moved:
         return
     garment = store.load(root)

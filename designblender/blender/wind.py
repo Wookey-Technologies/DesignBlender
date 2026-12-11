@@ -25,8 +25,7 @@ def read(context):
         now = obj.evaluated_get(depsgraph)
         arrow = now.matrix_world.to_quaternion().to_matrix().col[2]  # it blows along its own Z
         strength = now.field.strength
-        if strength:
-            result.append((tuple(v * strength for v in arrow), now.field.noise, now.field.seed))
+        result.append((tuple(v * strength for v in arrow), now.field.noise, now.field.seed))
     return result
 
 

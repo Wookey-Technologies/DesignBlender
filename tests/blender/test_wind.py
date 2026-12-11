@@ -12,6 +12,7 @@ import designblender
 from designblender.blender import animation, animation_cache, outfit, shape_object, store, wind
 from designblender.blender.delaunay import cdt
 from designblender.core import document, meshing, pins
+from designblender.solver.runner import _between
 from samples import add_rectangle
 
 
@@ -76,6 +77,20 @@ class WindFieldTest(unittest.TestCase):
         self.assertEqual(wind.read(bpy.context), before)
         bpy.context.scene.frame_set(1)
         self.assertAlmostEqual(np.linalg.norm(wind.read(bpy.context)[0][0]), 4., places=6)
+
+    def test_wind_ramps_from_and_to_zero_between_frames(self):
+        bpy.ops.designblender.add_wind()
+        field = wind.sources(bpy.context)[0].field
+        field.strength = 0
+        field.keyframe_insert('strength', frame=1)
+        field.strength = 8
+        field.keyframe_insert('strength', frame=2)
+        bpy.context.scene.frame_set(1)
+        calm = wind.read(bpy.context)
+        bpy.context.scene.frame_set(2)
+        blowing = wind.read(bpy.context)
+        self.assertAlmostEqual(np.linalg.norm(_between(calm, blowing, 1/20)[0][0]), .4, delta=1e-6)
+        self.assertAlmostEqual(np.linalg.norm(_between(blowing, calm, 1/20)[0][0]), 7.6, delta=1e-6)
 
     def animate(self, end=10):
         self.settings.start_frame, self.settings.end_frame = 1, end

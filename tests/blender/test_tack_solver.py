@@ -13,6 +13,7 @@ from samples import add_rectangle
 from tangles import crossings
 from test_moving_body import advance
 from test_pin_solver import STEP
+from test_solver import ellipsoid
 
 NOWHERE = BodyPoint('mesh', (0, 1, 2), (1., 0., 0.), (0., 0., 0.))
 
@@ -49,6 +50,27 @@ def place(patch, points):
 
 
 class TackSolverTest(unittest.TestCase):
+    def test_a_tight_body_tack_releases_when_wind_makes_the_thread_slack(self):
+        g, (p,) = hanging(.025, width=.12, height=.12)
+        tack = tacks.add(g, p.id, (.06, .06), body=NOWHERE, length=.1)
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack((mesh.rest - .06, np.full(len(mesh.rest), 1.1)))
+        body = ellipsoid((.2, .2, .2), (0, 0, 1.6), around=16, up=12)
+        data, _ = solver.cloth_input(g, mesh, positions, body_points={tack.id: (0, 0, 1.4)})
+        sim = solver.backend().start(data, [body], gravity=0)
+        try:
+            for _ in range(360):
+                sim.step(STEP)
+            before = place(data.tacks[0].a, sim.positions())
+            self.assertLess(np.linalg.norm(before - (0, 0, 1.4)), .11)
+            sim.set_wind([((0, 0, 3), 0, 0)])
+            for _ in range(240):
+                sim.step(STEP)
+            after = place(data.tacks[0].a, sim.positions())
+            self.assertGreater(after[2] - before[2], .06)
+        finally:
+            sim.close()
+
     def test_a_corner_folds_up_to_its_own_piece_and_holds_touching(self):
         for distance in (.02, .01):
             g, (p,) = hanging(distance)
@@ -81,7 +103,7 @@ class TackSolverTest(unittest.TestCase):
                 gap = np.linalg.norm(place(hold.a, now) - place(hold.b, now))
                 self.assertEqual(crossings(now, mesh.triangles), 0)
                 self.assertLess(gap, length + .006)
-                self.assertGreater(gap, length)
+                self.assertGreater(gap, .0005)
                 self.assertLess(fastest, 2.5)
                 self.assertEqual(tack.length, length)
             finally:

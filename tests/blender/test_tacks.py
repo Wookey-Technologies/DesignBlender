@@ -58,7 +58,8 @@ class TacksBlenderTest(unittest.TestCase):
         bpy.context.view_layer.update()
         places, moved, warnings = tack_body.resolve(bpy.context, root, store.load(root), self.target)
         np.testing.assert_allclose(places[self.tack.id], self.place + (.02, 0, 0), atol=1e-7)
-        self.assertEqual((moved, warnings), ({}, []))
+        np.testing.assert_allclose(moved[self.tack.id].position, self.place + (.02, 0, 0), atol=1e-7)
+        self.assertEqual(warnings, [])
         target = cube(subdivide=True)
         places, moved, warnings = tack_body.resolve(bpy.context, root, store.load(root), target)
         self.assertIn(self.tack.id, moved)
@@ -90,6 +91,22 @@ class TacksBlenderTest(unittest.TestCase):
         places, _, warnings = tack_body.resolve(bpy.context, root, fitted, self.target)
         np.testing.assert_allclose(places[self.tack.id], self.place)
         self.assertEqual(warnings, [])
+
+    def test_replacing_a_moved_body_uses_the_last_resolved_place(self):
+        root = self.root()
+        self.target.location.x += .3
+        bpy.context.view_layer.update()
+        places, moved, warnings = tack_body.resolve(bpy.context, root, store.load(root), self.target)
+        self.assertEqual(warnings, [])
+        tack_body.keep(root, places, moved)
+        target = cube(subdivide=True)
+        target.location.x += .3
+        bpy.context.view_layer.update()
+        places, moved, warnings = tack_body.resolve(bpy.context, root, store.load(root), target)
+        self.assertIsNotNone(moved[self.tack.id])
+        np.testing.assert_allclose(places[self.tack.id], self.place + (.3, 0, 0), atol=1e-7)
+        tack_body.keep(root, places, moved)
+        self.assertEqual(len(store.load(root).tacks), 2)
 
     def test_finished_surface_has_pattern_positions_for_tack_marks(self):
         root = self.root()
@@ -180,6 +197,10 @@ class TacksBlenderTest(unittest.TestCase):
         points = animation_cache.positions(job.obj, 24)
         self.assertLess(np.linalg.norm(held.a.center(points) - self.place - (.05, 0, 0)), .025)
         self.assertIsNotNone(animation_cache.record(job.obj))
+        saved = store.load(self.root()).tacks[0].body
+        np.testing.assert_allclose(saved.position, self.place + (.05, 0, 0), atol=1e-7)
+        self.assertTrue(animation_cache.enabled(job.obj))
+        self.assertFalse(job.changed(bpy.context))
 
 
 if __name__ == '__main__':
