@@ -3,7 +3,8 @@ import bpy
 import numpy as np
 
 from designblender.blender import fabric_panels, state, store
-from designblender.core import document, editing, lines, mirror_sewing, mirroring, sewing, sizes, stitches
+from designblender.blender.delaunay import cdt
+from designblender.core import document, editing, lines, meshing, mirror_sewing, mirroring, sewing, sizes, stitches
 from core.test_mirror_sewing_review import graded_seam
 from test_shape_tools import saved, start_drag, undo_redo
 
@@ -111,3 +112,40 @@ def test_mirror_review_mixed_stitches_and_zero_rows_all_sizes_undo(ui):
         ui.screenshot('mirror_review_rows_' + current)
         yield from undo_redo(ui, before)
         fabric_panels._forget_field_edit()
+
+
+def test_mirror_review_seam_selected_in_3d_keeps_images_and_undo(ui):
+    from test_select_cloth import click, ready, view
+    g, front, seam_id = graded_seam()
+    g.particle_distance = .08
+    mirror_sewing.mirror_copy(g, [front])
+    mesh = meshing.build(g, cdt)
+    positions = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+    for index, pid in enumerate(mesh.pieces):
+        own = mesh.vertex_piece == index
+        positions[own, :2] = editing.to_table(g.piece(pid), mesh.rest[own])
+    for obj in bpy.context.scene.objects:
+        obj.hide_set(True)
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    from designblender.blender import shape_object
+    shape_object.show(root, mesh, positions)
+    bpy.context.scene.designblender_mirror_sewing = True
+    view(ui, (.75, .3, 0), 2)
+    yield from ready(ui)
+    yield from click(ui, (.25, .15, 0))
+    assert state.selection == {seam_id}, state.selection
+    before = saved()
+    with ui.context():
+        bpy.ops.designblender.toggle_zipper('EXEC_DEFAULT', True)
+    assert all(s.zipper is not None for s in ui.garment().seams)
+    yield from undo_redo(ui, before)
+    state.selection.clear()
+    state.selection.add(seam_id)
+    before = saved()
+    with ui.context():
+        bpy.context.scene.designblender_seam.angle = .7
+        bpy.ops.ed.undo_push(message='Fold mirrored seams in 3D')
+    assert all(abs(s.fold.angle-.7) < 1e-7 for s in ui.garment().seams)
+    ui.screenshot('mirror_review_3d_seam')
+    yield from undo_redo(ui, before)

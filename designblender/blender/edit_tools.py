@@ -589,7 +589,8 @@ class Command:
 
     @classmethod
     def poll(cls, context):
-        return pattern_editor.is_pattern_editor(context) and state.garment(context) is not None
+        in_view = context.space_data is not None and context.space_data.type == "VIEW_3D" and context.mode == "OBJECT"
+        return (pattern_editor.is_pattern_editor(context) or in_view) and state.garment(context) is not None
 
     def execute(self, context):
         root = state.root(context)

@@ -144,6 +144,24 @@ class MirrorSewingTest(unittest.TestCase):
         self.call("toggle_seam")
         self.assertEqual([s.enabled for s in self.load().seams], [False, False])
 
+    def test_mirrored_seam_controls_work_in_the_3d_selection_view(self):
+        seam = self.sewn_pair()
+        self.area.ui_type = 'VIEW_3D'
+        self.region = next(r for r in self.area.regions if r.type == 'WINDOW')
+        self.assertEqual(self.call('toggle_zipper'), {'FINISHED'})
+        with bpy.context.temp_override(area=self.area, region=self.region):
+            bpy.context.scene.designblender_zipper.closed = .4
+            bpy.context.scene.designblender_seam.angle = .7
+        garment = self.load()
+        self.assertEqual(garment.seams[0].zipper, garment.seams[1].zipper)
+        self.assertAlmostEqual(garment.seams[0].zipper.closed, .4)
+        np.testing.assert_allclose([s.fold.angle for s in garment.seams], [.7, .7])
+        self.assertEqual(self.call('add_stitch'), {'FINISHED'})
+        self.assertEqual([len(row.spans) for row in self.load().stitches], [2, 2])
+        self.select(seam.id)
+        self.assertEqual(self.call('toggle_seam'), {'FINISHED'})
+        self.assertEqual([s.enabled for s in self.load().seams], [False, False])
+
     def test_topstitching_and_attachments(self):
         for on in (True, False):
             with self.subTest(on=on):
