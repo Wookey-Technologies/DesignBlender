@@ -156,7 +156,7 @@ class ExportTest(unittest.TestCase):
         doc, binary = render(opened)
         sansar_v2_check.check(v2.finish_glb(opened, doc, binary))
 
-    def test_seams_split_at_breaks_and_shared_tip_moves_to_end(self):
+    def test_seams_split_at_breaks_and_keep_a_shared_tip(self):
         g, mesh, pos = garment(.015)
         # Two distinct runs retain the same document seam ID.
         mesh.chains = [SeamChain('seam-1', np.array([0, 1]), np.array([4, 5])),
@@ -167,7 +167,7 @@ class ExportTest(unittest.TestCase):
         np.testing.assert_array_equal(listing(p, p.extension['seams'][1], 'pairs'), [[2, 6], [3, 7]])
         mesh.chains = [SeamChain('seam-1', np.array([0, 1]), np.array([0, 3]))]
         p = v2.prepare(g, mesh, pos)
-        np.testing.assert_array_equal(listing(p, p.extension['seams'][0], 'pairs'), [[1, 3], [0, 0]])
+        np.testing.assert_array_equal(listing(p, p.extension['seams'][0], 'pairs'), [[0, 0], [1, 3]])
         doc, binary = render(p)
         sansar_v2_check.check(v2.finish_glb(p, doc, binary))
 
@@ -360,14 +360,19 @@ class ExportTest(unittest.TestCase):
         with self.assertRaisesRegex(sansar.ExportError, 'changed.*triangles'):
             v2.finish_glb(prepared, doc, binary)
 
-    def test_two_shared_tips_need_closing_under_the_final_tip_rule(self):
+    def test_open_diamond_dart_keeps_both_shared_tips(self):
         g, mesh, pos = garment(.01)
         p = g.pieces[0]
         g.seams[0].a = [d.Span(p.outline[0].id), d.Span(p.outline[1].id)]
         g.seams[0].b = [d.Span(p.outline[3].id, 1, 0), d.Span(p.outline[2].id, 1, 0)]
         mesh.chains = [SeamChain('seam-1', np.array([1]), np.array([3]))]
-        with self.assertRaisesRegex(sansar.ExportError, 'two shared tips.*Close the dart'):
-            v2.prepare(g, mesh, pos)
+        prepared = v2.prepare(g, mesh, pos)
+        pairs = listing(prepared, prepared.extension['seams'][0], 'pairs')
+        self.assertEqual(len(pairs), 3)
+        self.assertEqual((pairs[:, 0] == pairs[:, 1]).tolist(), [True, False, True])
+        self.assertNotEqual(pairs[0, 0], pairs[2, 0])
+        doc, binary = render(prepared)
+        sansar_v2_check.check(v2.finish_glb(prepared, doc, binary))
 
     def test_v1_encoded_bytes_remain_identical(self):
         g, mesh, pos = garment()

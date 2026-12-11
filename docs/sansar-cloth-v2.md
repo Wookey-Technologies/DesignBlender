@@ -331,10 +331,13 @@ when matching endpoints are sewn together; view the first side's triangle
 from its front to choose mountain or valley. Without `fold`, pairs can be
 an unordered set, for example fastened buttons; no edge-path check applies.
 
-The final pair may be (p, p), marking a shared dart tip. It adds no sewing
-force and its `restLength`, if stored, must be 0. Reject self-pairs anywhere
-else and duplicate unordered pairs across stitched seams. A folded dart
-still has at least two pairs and both paths must reach its tip along edges.
+The first pair, the last pair or both may be (p, p), marking a shared dart
+tip. A diamond dart has a tip at each end. A tip adds no sewing force and has
+no rest length: its `restLength`, if stored, must be 0. At least one pair must
+join two different particles, so a seam made only of tips is rejected. Reject
+self-pairs anywhere else and duplicate unordered pairs across stitched seams.
+A folded dart still has at least two pairs, and both paths must reach each
+tip along edges.
 
 ### Folds
 
@@ -463,8 +466,9 @@ A reader rejects the file, naming the first problem, when:
 - A welded seam, internal fold, folded stitched side or elastic band fails
   its edge-path rule; a folded stitched segment is not a boundary edge; an
   internal fold is not between triangles of one piece.
-- A stitched pair is duplicated, a self-pair is not a final dart tip, or a
-  rest length is negative, has the wrong count or is nonzero at a dart tip.
+- A stitched pair is duplicated, a self-pair is not the first or last
+  pair, a seam has only dart tips, or a rest length is negative, has the wrong
+  count or is nonzero at a dart tip.
 - An attachment weight is outside 0..1, a body stiffness or `maxSlide` is
   negative, `relaxed` is outside [0.5, 1), `strength` is negative, or `closed`
   is not a boolean. An attachment list repeats a particle or is too short
@@ -530,8 +534,9 @@ the avatar-independent import workflow specified here still needs work.
 
 `tests/fixtures/sansar_v2/generate.py` writes `minimal.glb` (one square, two
 triangles, required fields only), `full.glb` (two small pieces, every optional
-field), and three deliberately invalid files. Its standard-library-only
-structural self-check reads the encoded GLBs, accepts the two valid examples,
+field), `diamond_dart.glb` (a dart with a tip at each end), and four
+deliberately invalid files. Its standard-library-only structural self-check
+reads the encoded GLBs, accepts the three valid examples,
 checks each expected error and verifies that repairing that one defect passes.
 The adjacent README lists the errors and commands. This check covers the
 rules exercised by the examples; it is not a production importer validator.
@@ -541,6 +546,6 @@ does not exist. A general glTF validator can check the GLB container and core
 glTF data, but does not know the `SANSAR_cloth` rules.
 
 The structural checks passed with normal Python and Blender's bundled
-Python. Both valid files also loaded in Blender's glTF importer with the
+Python. The valid files also loaded in Blender's glTF importer with the
 expected triangle counts. The Khronos glTF validator reports no errors or
-warnings for any of the five files.
+warnings for any of the seven files.

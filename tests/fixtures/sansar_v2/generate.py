@@ -36,9 +36,11 @@ FIELDS = {
 EXPECTED = {
     "minimal.glb": None,
     "full.glb": None,
+    "diamond_dart.glb": None,
     "invalid_unknown_field.glb": "SANSAR_cloth: unknown field 'particleCounnt'",
     "invalid_fractional_particle.glb": "_SANSAR_PARTICLE[1]: expected an exact integer",
     "invalid_seam_path.glb": "seams[0].particles: 1 -> 3 is not a mesh edge",
+    "invalid_dart_tip.glb": "seams[0]: only the first or last pair may be a dart tip, with rest length 0",
 }
 
 
@@ -354,9 +356,10 @@ def check(glb, coverage=None):
             require(len(lengths) == len(pairs), path + ": restLength count")
             for j, ((a, b), length) in enumerate(zip(pairs, lengths)):
                 number(length, 0, math.inf, path + ".restLength")
-                require(a != b or (j == len(pairs) - 1 and length == 0), path + ": invalid dart tip")
+                require(a != b or (j in (0, len(pairs) - 1) and length == 0), path + ": only the first or last pair may be a dart tip, with rest length 0")
                 require(edge(a, b) not in sewn, path + ": duplicate pair")
                 sewn.add(edge(a, b))
+            require(any(a != b for a, b in pairs), path + ": only dart tips")
             if "fold" in seam:
                 for side in zip(*pairs):
                     path_check(list(side), path + ".pairs", boundary=True)
@@ -396,6 +399,15 @@ def check(glb, coverage=None):
         require(all(isinstance(v, str) for v in ext["exporter"].values()), "exporter: strings")
 
 
+def dart(pairs):
+    """Sew the square's two sides together; its corners 0 and 2 are the tips."""
+    glb = make()
+    glb.doc["extensions"]["SANSAR_cloth"]["seams"] = [
+        {"name": "Diamond dart", "kind": "stitched", "pairs": glb.accessor(pairs, "VEC2", USHORT),
+         "fold": {"angle": 0, "direction": "mountain"}}]
+    return glb
+
+
 def fixtures():
     minimal = make()
     unknown = copy.deepcopy(minimal)
@@ -408,7 +420,9 @@ def fixtures():
     disconnected.doc["extensions"]["SANSAR_cloth"]["seams"] = [
         {"name": "Missing edge", "kind": "welded",
          "particles": disconnected.accessor([1, 3], component=USHORT)}]
-    return dict(zip(EXPECTED, (minimal, make(full=True), unknown, fractional, disconnected)))
+    return dict(zip(EXPECTED, (
+        minimal, make(full=True), dart([(0, 0), (1, 3), (2, 2)]), unknown, fractional, disconnected,
+        dart([(0, 0), (1, 1), (2, 2)]))))
 
 
 def self_check(generated, check_only):
@@ -434,6 +448,10 @@ def self_check(generated, check_only):
                 a = glb.doc["accessors"][glb.doc["meshes"][0]["primitives"][0]["attributes"]["_SANSAR_PARTICLE"]]
                 offset = glb.doc["bufferViews"][a["bufferView"]]["byteOffset"]
                 struct.pack_into("<f", glb.binary, offset + 4, 1)
+            elif "dart" in name:
+                a = glb.doc["accessors"][glb.doc["extensions"]["SANSAR_cloth"]["seams"][0]["pairs"]]
+                offset = glb.doc["bufferViews"][a["bufferView"]]["byteOffset"]
+                struct.pack_into("<H", glb.binary, offset + 6, 3)
             else:
                 a = glb.doc["accessors"][glb.doc["extensions"]["SANSAR_cloth"]["seams"][0]["particles"]]
                 offset = glb.doc["bufferViews"][a["bufferView"]]["byteOffset"]
