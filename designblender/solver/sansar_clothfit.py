@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 20  # must equal dbs_version() in native/capi.cpp
+_VERSION = 21  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -36,6 +36,7 @@ def _load():
             ("set_cloth", ct.c_int,
              [session, array, array, array, count, array, array, count, array, ct.POINTER(_Fabric), count]),
             ("set_outfit", ct.c_int, [session]),
+            ("set_animation_obstacles", ct.c_int, [session]),
             ("set_folds", ct.c_int, [session, array, array, count]),
             ("set_elastics", ct.c_int, [session, array, array, count]),
             ("set_layers", ct.c_int, [session, array, count]),
@@ -176,6 +177,8 @@ class _Simulation:
                        fabrics, len(fabrics))
             if len(data.garments) > 1:
                 self._call('set_outfit')
+            if getattr(data, 'cached_regions', []):
+                self._call('set_animation_obstacles')
             if data.metric_rest:
                 self._call('set_metric_rest')
             if len(data.point_masses):
@@ -292,10 +295,22 @@ class _Simulation:
         for path in paths:
             near = np.all((path.before.positions >= low) & (path.before.positions <= high), axis=1)
             deformation = max(deformation, path.deformation(near, self._radius))
+        for region in getattr(self._motion.data, 'cached_regions', []):
+            travel = np.linalg.norm(self._motion.data.cached_after[region]
+                                    - self._motion.data.cached_before[region], axis=1).max(initial=0)
+            deformation = max(deformation, travel)
         return min(256, max(1, int(np.ceil(seconds * 120)),
                             int(np.ceil(deformation / (.25 * self._radius)))))
 
     def animation_step(self, fraction, seconds):
+        try:
+            self._animation_step(fraction, seconds)
+        except SolverError as error:
+            if getattr(self._motion.data, 'cached_regions', []):
+                raise SolverError('The cached garment cannot move safely through this outfit. Choose Simulate Too.') from error
+            raise
+
+    def _animation_step(self, fraction, seconds):
         from .moving import surface
         bodies = [path.body(fraction) for path in self._pose_paths]
         matrix = self._seed_matrix * (1-fraction) + self._target_matrix * fraction
@@ -313,6 +328,14 @@ class _Simulation:
             self._call('set_pins', ids.ctypes.data, stiffness.ctypes.data, targets.ctypes.data, len(ids))
         self.step(seconds)
         self._bodies, self._matrix = bodies, matrix
+
+    def relieve_frame(self):
+        from .moving import surface
+        vertices, _ = surface(self._bodies)
+        xyz = _array(vertices, np.float64, len(vertices), 3)
+        positions = self.positions()
+        self._call('animation_pose', xyz.ctypes.data, len(xyz), positions.ctypes.data)
+        return self.positions()
 
     def animation_refusals(self):
         return self._library.dbs_animation_refusals(self._session)

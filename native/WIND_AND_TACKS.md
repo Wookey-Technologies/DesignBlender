@@ -1,9 +1,9 @@
 # Wind and tacks
 
-C API version 20 adds `dbs_set_wind` and `dbs_add_tack`. Garment schema 19
-stores tack ends in flat piece coordinates. No collision code changes are
-needed: wind changes velocities before the existing step, and tacks use the
-existing area-weighted point-hold forces and safe movement checks.
+C API version 21 keeps `dbs_set_wind` and `dbs_add_tack` from version 20 alongside
+cached animated outfit separation. Garment schema 19 stores tack ends in flat
+piece coordinates. Wind changes velocities before the existing step, and tacks
+use the existing area-weighted point-hold forces and safe movement checks.
 
 `wind.cpp` integrates a two-sided plate force over incident triangle area,
 using the current normal and air velocity relative to cloth. Air density is
@@ -25,7 +25,7 @@ body places in world coordinates. The library retains the existing combined
 mesh convention of using its thickest fabric's collision thickness.
 
 Empty wind and tack lists take the previous path without changing solver
-arithmetic. The native and Python versions must both remain 20.
+arithmetic. The native and Python versions must both remain 21.
 
 `tests/blender/test_wind_solver.py` checks particle refinement, deterministic
 gusts, plate orientation, a gale on light cloth, waking and stopping wind.
@@ -33,6 +33,11 @@ gusts, plate orientation, a gale on light cloth, waking and stopping wind.
 closing, thread length, frozen cloth and body motion, with zero crossings and
 positive body clearance. `tests/render_wind_tacks.py` writes the four inspected
 examples and their measured crossings and clearance to `build/`.
+
+`test_animation_outfit.py` combines animated wind, a body tack and a jacket
+over a recorded shirt for 16 frames. Calm and untacked runs check that wind
+and the tack affect the cloth. Every frame checks body penetration, cloth
+crossings and layer order; the shirt's recording stays byte-for-byte unchanged.
 
 The inspected 10/20 mm examples had zero cloth crossings and zero inside-body
 samples (vertices, edge midpoints and face centers). The corner closed to

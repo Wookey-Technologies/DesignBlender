@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Blender -b -t 1 --python tests/measure_pockets.py: cloth proofs and pictures."""
 import copy
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -110,15 +111,22 @@ def render(name, mesh, positions, body, animal):
 
 def boundary_reference():
     from test_folds import strip
+    from unittest.mock import patch
     reference = ROOT/'build/pocket-reference/build/designblender_solver.dylib'
-    assert reference.exists(), 'Build the HEAD native library in build/pocket-reference first'
-    settings = native.LIBRARY, native._VERSION, native._library
+    source = ROOT/'build/pocket-reference/designblender/solver/sansar_clothfit.py'
+    assert reference.exists() and source.exists(), (
+        'Build the version 16 native library and its matching Python wrapper in build/pocket-reference first')
+    spec = importlib.util.spec_from_file_location('designblender.solver.pocket_reference', source)
+    baseline = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(baseline)
+    baseline.LIBRARY = str(reference)
     values = []
-    try:
-        for library, version in ((settings[0], 17), (str(reference), 16)):
-            native.LIBRARY, native._VERSION, native._library = library, version, None
+    for backend in (native, baseline):
+        library = backend._load()
+        create = library.dbs_create
+        with patch.object(library, 'dbs_create', lambda ignored, create=create: create(1)):
             _, _, data = strip('seam', gap=.02)
-            sim = native.start(data, gravity=-9.81)
+            sim = backend.start(data, gravity=-9.81)
             try:
                 frames = []
                 for step in range(360):
@@ -127,8 +135,6 @@ def boundary_reference():
                 values.append(np.array(frames))
             finally:
                 sim.close()
-    finally:
-        native.LIBRARY, native._VERSION, native._library = settings
     assert np.array_equal(*values), np.abs(values[0]-values[1]).max()
     return dict(steps=360, bitwise_identical=True, max_difference_m=0)
 

@@ -40,7 +40,10 @@ def diagnostics(data, bodies, positions):
                 inside.update(finding.vertices.tolist())
                 deepest = max(deepest, finding.detail['deepest'])
     crossing = checks.check_cloth_crossings(positions, data.triangles, data.seams)
-    return dict(inside=len(inside), crossings=crossing.detail['pairs'], deepest_mm=deepest*1000)
+    report = dict(inside=len(inside), crossings=crossing.detail['pairs'], deepest_mm=deepest*1000)
+    if getattr(data, 'garments', []):
+        report['garment_inside'] = [sum(region.start <= v < region.stop for v in inside) for region in data.garments]
+    return report
 
 
 def basis(corners):
@@ -123,6 +126,10 @@ class Motion:
             frozen = np.empty_like(self.data.positions)
             for region, transform in zip(groups, matrices):
                 frozen[region] = self.data.positions[region] @ transform[:3, :3].T + transform[:3, 3]
+        for region in getattr(self.data, 'cached_regions', []):
+            fraction = self.data.frame_fraction
+            frozen[region] = (self.data.cached_before[region] * (1-fraction)
+                              + self.data.cached_after[region] * fraction)
         return ids, stiffness, np.asarray(positions).reshape(-1, 3), frozen
 
 

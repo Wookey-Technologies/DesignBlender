@@ -69,8 +69,29 @@ static void layerSpring()
     for(auto k:scene.layerStiffness)require(k==0,"Frozen cloth must receive no layer spring.");
 }
 
+static void animatedRestart()
+{
+    cf::MeshInput cloth;
+    cloth.positions={{0,0,1},{.1,0,1},{0,.1,1},
+                     {0,0,1.001},{.1,0,1.001},{0,.1,1.001}};
+    cloth.rest=cloth.positions;
+    for(uint32_t v=3;v<6;++v)cloth.rest[v].x+=1;
+    cloth.triangles={{0,1,2},{3,4,5}};
+    cf::VbdScene scene;
+    scene.pieceLoadMesh=scene.addMesh(cloth,true);
+    scene.triangleLayers={0,1};scene.cook();
+    scene.animatedBody=true;scene.topology.outfit=true;
+    const auto before=scene.positions;
+    DesignBlender::arrangeLayers(scene);
+    require(before.x==scene.positions.x&&before.y==scene.positions.y&&before.z==scene.positions.z,
+            "Restarting a correctly worn animated outfit must keep its existing gap exactly.");
+    for(uint32_t v=3;v<6;++v){auto p=scene.positions.get(v);p.z=.999;scene.positions.set(v,p);}
+    DesignBlender::arrangeLayers(scene);
+    require(scene.positions.get(3).z>1,"An inside-out starting order still needs layer arrangement.");
+}
+
 int main()
 {
-    try { pressure();layerSpring();std::cout<<"Pressure follower, area, energy and layer spring checks passed\n";return 0; }
+    try { pressure();layerSpring();animatedRestart();std::cout<<"Pressure follower, area, energy and layer spring checks passed\n";return 0; }
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

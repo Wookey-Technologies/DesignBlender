@@ -163,3 +163,14 @@ class OutfitInputTest(unittest.TestCase):
         with self.assertRaises(solver.SolverError) as caught:
             backend.start()
         self.assertEqual(str(caught.exception), 'Shirt and Jacket: Move these garments apart.')
+
+    def test_cached_cloth_targets_override_the_empty_only_in_the_kept_garment(self):
+        data, regions = outfit.combine([('Shirt', cloth(), True), ('Jacket', cloth(), False)])
+        data.cached_regions, data.frame_fraction = regions[:1], .25
+        data.cached_before = data.positions.copy()
+        data.cached_after = data.positions+(0, 0, 4)
+        matrix = np.eye(4)
+        matrix[:3, 3] = (2, 0, 0)
+        _, _, _, frozen = Motion(data, [], .001).targets([], matrix)
+        np.testing.assert_array_equal(frozen[:3], data.positions[:3]+(0, 0, 1))
+        np.testing.assert_array_equal(frozen[3:], data.positions[3:]+(2, 0, 0))

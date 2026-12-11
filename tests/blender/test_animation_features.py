@@ -398,6 +398,29 @@ class AnimationFeaturesTest(unittest.TestCase):
                 if obj.name in other_parts:
                     np.testing.assert_array_equal(points(obj), other_parts[obj.name])
 
+    def test_two_recordings_keep_each_garments_parts_and_fit_map_on_its_own_frame(self):
+        other_root, other = garment()
+        other_root.location.x = 1.5
+        bpy.context.view_layer.update()
+        other_parts = {kind: (kind.instances(other_root) if hasattr(kind, 'instances')
+                             else [kind.find(other_root)]) for kind in surface_parts.kinds()}
+        before = {obj.name: points(obj) for objects in other_parts.values() for obj in objects}
+        playback(other_root, other)
+        scene = bpy.context.scene
+        scene.designblender_fit_map.mode = 'STRETCH'
+        for frame in (3, 1, 2):
+            scene.frame_set(frame)
+            self.assert_frame(frame)
+            matrix = transform(frame)
+            for kind, objects in other_parts.items():
+                for obj in objects:
+                    expected = before[obj.name] @ matrix[:3, :3].T + matrix[:3, 3]+(1.5, 0, 0)
+                    np.testing.assert_allclose(points(obj), expected, atol=2e-6, err_msg=kind.NAME)
+            for root, obj in ((self.root, self.obj), (other_root, other)):
+                scene.designblender.garment = root
+                display = fit_map.current(bpy.context)
+                np.testing.assert_allclose(display.positions, animation_cache.positions(obj, frame), atol=1e-6)
+
     def test_animation_keeps_hardware_weight_and_reports_a_stability_limit(self):
         g = store.load(self.root)
         item = next(x for p in g.pieces for x in p.hardware)

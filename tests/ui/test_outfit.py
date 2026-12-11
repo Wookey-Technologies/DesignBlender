@@ -95,3 +95,33 @@ def test_outfit_animation_saves_and_undoes_both_caches(ui):
     for name in names:
         assert animation_cache.record(shape_object.find(bpy.data.objects[name]))['end'] == 3
     bpy.context.scene.designblender_simulation.gravity = True
+
+
+def test_outfit_cached_shirt_stays_unchanged_and_jacket_retry_undoes(ui):
+    roots, _ = garments()
+    shirt, jacket = roots
+    names = [root.name for root in roots]
+    outfit.choose(jacket, shirt, 'SIMULATE')
+    settings = bpy.context.scene.designblender_simulation
+    settings.gravity, settings.start_frame, settings.end_frame = False, 1, 3
+    ui.area.ui_type = 'VIEW_3D'
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before animated outfit')
+        bpy.ops.designblender.simulate_animation('INVOKE_DEFAULT')
+    yield from until(lambda: not animation.running(), 'recording the outfit')
+    assert animation._message.startswith('Animation complete'), animation._message
+    before = [shape_object.find(root)[animation_cache.PROPERTY] for root in roots]
+    outfit.choose(jacket, shirt, 'STILL')
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before jacket retry')
+        bpy.ops.designblender.simulate_animation('INVOKE_DEFAULT')
+    yield from until(lambda: not animation.running(), 'jacket over the cached shirt')
+    assert animation._message.startswith('Animation complete'), animation._message
+    assert shape_object.find(shirt)[animation_cache.PROPERTY] == before[0]
+    assert shape_object.find(jacket)[animation_cache.PROPERTY] != before[1]
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    for name, expected in zip(names, before):
+        assert shape_object.find(bpy.data.objects[name])[animation_cache.PROPERTY] == expected
+    bpy.context.scene.designblender_simulation.gravity = True

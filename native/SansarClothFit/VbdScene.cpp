@@ -814,13 +814,13 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     candidateCache.shareFixedQueries=shareFixedContactQueries;
     candidateCache.pruneFixedBroadphase=pruneFixedContactBroadphase;
     auto b = detectContacts(topology, positions, faceBvh, edgeBvh, queryRadius, .0005, !trajectory.exact(),parallelFor,trajectory.analytic(),cacheCandidates?&candidateCache:nullptr,recycle,
-        (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy,topology.outfit&&trajectory.exact()&&!trajectory.analytic());
+        (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy,(topology.outfit||animatedBody)&&trajectory.exact()&&!trajectory.analytic());
     b.separationReserve=1e-7; // keep runtime chords outside the observer's 10 nm coplanar band
     b.keepZeroGapReserve=dynamicStrainLimiting&&trajectory.exact()&&!quasiStatic&&seams.progress==1;
     // Rest proximity disables thickness repulsion, never geometric separation.
-    // Outfits gathered these with ordinary contacts, in the same order.
+    // Outfits and animation gathered these with ordinary contacts, in the same order.
 
-    if(!topology.outfit&&trajectory.exact()&&!trajectory.analytic())
+    if(!topology.outfit&&!animatedBody&&trajectory.exact()&&!trajectory.analytic())
         appendRestNearSelfBounds(topology,positions,faceBvh,edgeBvh,b,parallelFor,&candidateCache);
     for(const auto& stitch:seams.stitches)if(seams.progress>0&&stitch.initialGap>1e-12){
         Vec3 d{};for(unsigned k=0;k<4;++k)if(stitch.weights[k]!=0)d+=positions.get(stitch.vertices[k])*stitch.weights[k];
@@ -2577,10 +2577,14 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             if (topology.meshes[topology.vertexMesh[v]].active) {
                 const Vec3 disp = positions.get(v) - previous.get(v);
                 lastStepMaxDisplacement = std::max(lastStepMaxDisplacement, length(disp));
-                Vec3 speed = disp / dt;
-                if (animatedBody && animationDisplacement.size() == positions.size())
-                    speed += animationDisplacement.get(v) / dt;
-                velocity.set(v, quasiStatic?Vec3{}:speed * effVelRet);
+                Vec3 speed = disp / dt, kept = speed * effVelRet;
+                if (animatedBody && animationDisplacement.size() == positions.size()) {
+                    const Vec3 carry = animationDisplacement.get(v) / dt;
+                    speed += carry;
+                    // Over cached cloth, settling stills motion against that cloth only.
+                    kept = animatedCloth ? kept + carry * std::pow(stepVelocityRetention, 120 * dt) : speed * effVelRet;
+                }
+                velocity.set(v, quasiStatic?Vec3{}:kept);
                 metrics.maxSpeed = std::max(metrics.maxSpeed, length(speed));
             }
         double regionalAdvance=trajectory.acceptedProgress-startProgress;

@@ -15,7 +15,7 @@ from designblender.solver.outfit import combine
 from held_bands import four_legged_body
 
 
-def tops(distance=.025):
+def tops(distance=.025, loose=0.):
     from test_placement_tools import make_standing_body
     target = make_standing_body('Body with arms')
     bpy.context.view_layer.objects.active = target
@@ -27,8 +27,8 @@ def tops(distance=.025):
     collider = body.read(bpy.context, target)
     garments = []
     for index, name in enumerate(('Shirt', 'Jacket')):
-        garment = starters.draft_sleeveless_top(chest_girth=1.04 if index == 0 else 1.22,
-            hem_girth=1.08 if index == 0 else 1.26, length=.62 if index == 0 else .50,
+        garment = starters.draft_sleeveless_top(chest_girth=1.04 if index == 0 else 1.22+loose,
+            hem_girth=1.08 if index == 0 else 1.26+loose, length=.62 if index == 0 else .50,
             shoulder_width=.40 if index == 0 else .44, neck_width=.14 if index == 0 else .26,
             armhole_depth=.38, ease=.10)
         garment.name, garment.particle_distance = name, distance
@@ -40,7 +40,7 @@ def tops(distance=.025):
             q = mesh.rest[own]
             x = q[:, 0] - (q[:, 0].min()+q[:, 0].max())/2
             side = 1 if piece == 0 else -1
-            radius = .205 if index == 0 else .24
+            radius = .205 if index == 0 else .24+loose/(2*np.pi)
             angle = x/radius
             positions[own] = np.column_stack((-side*radius*np.sin(angle), side*radius*np.cos(angle),
                                              q[:, 1]-q[:, 1].max()+1.50))
@@ -74,7 +74,7 @@ def solve(data, collider, sewing=0, hanging=600):
     limit = .0015*max(np.linalg.norm(np.ptp(data.rest[own], axis=0)) for own in moving)
     start = time.perf_counter()
     try:
-        for step in range(sewing+hanging+1200):
+        for step in range(sewing+hanging+2400):
             if step == sewing:
                 sim.set_gravity(-9.81)
             sim.step(1/120)

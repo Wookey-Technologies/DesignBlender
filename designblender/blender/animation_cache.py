@@ -78,6 +78,56 @@ def attach(root, obj, cache, start, diagnostics):
                                    diagnostics=diagnostics))
 
 
+def require_range(root, start, end):
+    obj = shape_object.find(root)
+    saved = record(obj)
+    if (not enabled(obj) or not store.same_cloth(saved['document'], root[store.PROPERTY])
+            or stamp(obj) != saved['shape'] or saved['start'] > start or saved['end'] < end):
+        raise ValueError(f'{root.name}: Choose Simulate Too or animate it first for frames {start}–{end}.')
+    try:
+        for frame in (start, end):
+            points = positions(obj, frame)
+            if points.shape != (len(obj.data.vertices), 3) or not np.isfinite(points).all():
+                raise ValueError('Invalid cached cloth')
+    except (OSError, ValueError) as error:
+        raise ValueError(f'{root.name}: Choose Simulate Too or animate it first for frames {start}–{end}.') from error
+
+
+def publish(members, start):
+    """Publish the whole range together; an error restores every old playback."""
+    previous = []
+    for member in members:
+        obj = member.obj
+        modifier = obj.modifiers.get(MODIFIER)
+        playback = None if modifier is None else {key: getattr(modifier, key) for key in (
+            'cache_format', 'filepath', 'frame_start', 'frame_scale', 'interpolation', 'show_viewport', 'show_render')}
+        previous.append((obj, obj.data.copy(), obj.get(PROPERTY), playback, obj.modifiers.find(MODIFIER)))
+    try:
+        for member in members:
+            matrix = np.asarray(shape_object.world_matrix(member.obj))
+            positions = member.local_positions @ matrix[:3, :3].T + matrix[:3, 3]
+            shape_object.show(member.root, member.mesh_data, positions)
+            attach(member.root, member.obj, member.cache, start, member.reports)
+    except Exception:
+        for obj, mesh, saved, playback, index in previous:
+            replaced = obj.data
+            obj.data = mesh
+            if replaced.users == 0:
+                bpy.data.meshes.remove(replaced)
+            clear(obj)
+            if saved is not None:
+                obj[PROPERTY] = saved
+            if playback is not None:
+                modifier = obj.modifiers.new(MODIFIER, 'MESH_CACHE')
+                for key, value in playback.items():
+                    setattr(modifier, key, value)
+                obj.modifiers.move(len(obj.modifiers)-1, index)
+        raise
+    else:
+        for _, mesh, _, _, _ in previous:
+            bpy.data.meshes.remove(mesh)
+
+
 def invalidate(root):
     if root is None:
         return
@@ -129,6 +179,7 @@ def changed(scene, depsgraph):
 def saved(*_):
     if not bpy.data.filepath:
         return
+    from . import animation
     for obj in bpy.data.objects:
         if PROPERTY not in obj:
             continue
@@ -145,7 +196,9 @@ def saved(*_):
             shutil.copyfile(source, destination)
         modifier.filepath = bpy.path.relpath(str(destination))
         entry['path'] = str(destination)
+        before = obj[PROPERTY]
         obj[PROPERTY] = json.dumps(entry)
+        animation.relocated(obj, before)
 
 
 @persistent
