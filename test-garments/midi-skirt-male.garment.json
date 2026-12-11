@@ -1,0 +1,3879 @@
+{
+ "garment": {
+  "attachments": [
+   {
+    "enabled": true,
+    "id": "attachment-456",
+    "region": "waist",
+    "spans": [
+     {
+      "edge": "edge-111",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-222",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-333",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-444",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "stiffness": null,
+    "width": 0.035000030115759216
+   }
+  ],
+  "base_size": "Base",
+  "colorways": [
+   {
+    "colors": {
+     "fabric-1": [
+      0.06,
+      0.11,
+      0.26
+     ]
+    },
+    "graphics": {},
+    "id": "colorway-base",
+    "name": "Base"
+   }
+  ],
+  "current_colorway": "colorway-base",
+  "current_size": "Base",
+  "default_fabric": "fabric-1",
+  "elastics": [],
+  "fabrics": [
+   {
+    "bend_warp": 4.5e-05,
+    "bend_weft": 3e-05,
+    "color": [
+     0.06,
+     0.11,
+     0.26
+    ],
+    "density": 0.4,
+    "friction": 0.4,
+    "id": "fabric-1",
+    "name": "Default",
+    "shear": 80.0,
+    "stretch_warp": 6000.0,
+    "stretch_weft": 4500.0,
+    "thickness": 0.001
+   }
+  ],
+  "guides": [
+   {
+    "end_radius": 0.03043695179370061,
+    "id": "guide-2",
+    "length": 0.5378633193957588,
+    "location": [
+     4.470348358154297e-08,
+     -0.004489251853580317,
+     1.075357538201833
+    ],
+    "name": "Skirt cone",
+    "rotation": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "start_radius": 0.15218475896850303
+   },
+   {
+    "end_radius": 0.15218475896850303,
+    "id": "guide-3",
+    "length": 0.035000030115759216,
+    "location": [
+     4.470348358154297e-08,
+     -0.004489251853580317,
+     1.0928575532597125
+    ],
+    "name": "Waistband",
+    "rotation": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "start_radius": 0.15218475896850303
+   }
+  ],
+  "name": "Midi denim skirt",
+  "next_id": 457,
+  "pairs": [],
+  "particle_distance": 0.0175029,
+  "pieces": [
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-104",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.2166620983625187,
+      -0.3467800523410403
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Gore 1",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-5",
+      "end_handle": null,
+      "id": "edge-54",
+      "seam_allowance": null,
+      "start": "point-4",
+      "start_handle": null
+     },
+     {
+      "end": "point-6",
+      "end_handle": null,
+      "id": "edge-55",
+      "seam_allowance": null,
+      "start": "point-5",
+      "start_handle": null
+     },
+     {
+      "end": "point-7",
+      "end_handle": null,
+      "id": "edge-56",
+      "seam_allowance": null,
+      "start": "point-6",
+      "start_handle": null
+     },
+     {
+      "end": "point-8",
+      "end_handle": null,
+      "id": "edge-57",
+      "seam_allowance": null,
+      "start": "point-7",
+      "start_handle": null
+     },
+     {
+      "end": "point-9",
+      "end_handle": null,
+      "id": "edge-58",
+      "seam_allowance": null,
+      "start": "point-8",
+      "start_handle": null
+     },
+     {
+      "end": "point-10",
+      "end_handle": null,
+      "id": "edge-59",
+      "seam_allowance": null,
+      "start": "point-9",
+      "start_handle": null
+     },
+     {
+      "end": "point-11",
+      "end_handle": null,
+      "id": "edge-60",
+      "seam_allowance": null,
+      "start": "point-10",
+      "start_handle": null
+     },
+     {
+      "end": "point-12",
+      "end_handle": null,
+      "id": "edge-61",
+      "seam_allowance": null,
+      "start": "point-11",
+      "start_handle": null
+     },
+     {
+      "end": "point-13",
+      "end_handle": null,
+      "id": "edge-62",
+      "seam_allowance": null,
+      "start": "point-12",
+      "start_handle": null
+     },
+     {
+      "end": "point-14",
+      "end_handle": null,
+      "id": "edge-63",
+      "seam_allowance": null,
+      "start": "point-13",
+      "start_handle": null
+     },
+     {
+      "end": "point-15",
+      "end_handle": null,
+      "id": "edge-64",
+      "seam_allowance": null,
+      "start": "point-14",
+      "start_handle": null
+     },
+     {
+      "end": "point-16",
+      "end_handle": null,
+      "id": "edge-65",
+      "seam_allowance": null,
+      "start": "point-15",
+      "start_handle": null
+     },
+     {
+      "end": "point-17",
+      "end_handle": null,
+      "id": "edge-66",
+      "seam_allowance": null,
+      "start": "point-16",
+      "start_handle": null
+     },
+     {
+      "end": "point-18",
+      "end_handle": null,
+      "id": "edge-67",
+      "seam_allowance": null,
+      "start": "point-17",
+      "start_handle": null
+     },
+     {
+      "end": "point-19",
+      "end_handle": null,
+      "id": "edge-68",
+      "seam_allowance": null,
+      "start": "point-18",
+      "start_handle": null
+     },
+     {
+      "end": "point-20",
+      "end_handle": null,
+      "id": "edge-69",
+      "seam_allowance": null,
+      "start": "point-19",
+      "start_handle": null
+     },
+     {
+      "end": "point-21",
+      "end_handle": null,
+      "id": "edge-70",
+      "seam_allowance": null,
+      "start": "point-20",
+      "start_handle": null
+     },
+     {
+      "end": "point-22",
+      "end_handle": null,
+      "id": "edge-71",
+      "seam_allowance": null,
+      "start": "point-21",
+      "start_handle": null
+     },
+     {
+      "end": "point-23",
+      "end_handle": null,
+      "id": "edge-72",
+      "seam_allowance": null,
+      "start": "point-22",
+      "start_handle": null
+     },
+     {
+      "end": "point-24",
+      "end_handle": null,
+      "id": "edge-73",
+      "seam_allowance": null,
+      "start": "point-23",
+      "start_handle": null
+     },
+     {
+      "end": "point-25",
+      "end_handle": null,
+      "id": "edge-74",
+      "seam_allowance": null,
+      "start": "point-24",
+      "start_handle": null
+     },
+     {
+      "end": "point-26",
+      "end_handle": null,
+      "id": "edge-75",
+      "seam_allowance": null,
+      "start": "point-25",
+      "start_handle": null
+     },
+     {
+      "end": "point-27",
+      "end_handle": null,
+      "id": "edge-76",
+      "seam_allowance": null,
+      "start": "point-26",
+      "start_handle": null
+     },
+     {
+      "end": "point-28",
+      "end_handle": null,
+      "id": "edge-77",
+      "seam_allowance": null,
+      "start": "point-27",
+      "start_handle": null
+     },
+     {
+      "end": "point-29",
+      "end_handle": null,
+      "id": "edge-78",
+      "seam_allowance": null,
+      "start": "point-28",
+      "start_handle": null
+     },
+     {
+      "end": "point-30",
+      "end_handle": null,
+      "id": "edge-79",
+      "seam_allowance": null,
+      "start": "point-29",
+      "start_handle": null
+     },
+     {
+      "end": "point-31",
+      "end_handle": null,
+      "id": "edge-80",
+      "seam_allowance": null,
+      "start": "point-30",
+      "start_handle": null
+     },
+     {
+      "end": "point-32",
+      "end_handle": null,
+      "id": "edge-81",
+      "seam_allowance": null,
+      "start": "point-31",
+      "start_handle": null
+     },
+     {
+      "end": "point-33",
+      "end_handle": null,
+      "id": "edge-82",
+      "seam_allowance": null,
+      "start": "point-32",
+      "start_handle": null
+     },
+     {
+      "end": "point-34",
+      "end_handle": null,
+      "id": "edge-83",
+      "seam_allowance": null,
+      "start": "point-33",
+      "start_handle": null
+     },
+     {
+      "end": "point-35",
+      "end_handle": null,
+      "id": "edge-84",
+      "seam_allowance": null,
+      "start": "point-34",
+      "start_handle": null
+     },
+     {
+      "end": "point-36",
+      "end_handle": null,
+      "id": "edge-85",
+      "seam_allowance": null,
+      "start": "point-35",
+      "start_handle": null
+     },
+     {
+      "end": "point-37",
+      "end_handle": null,
+      "id": "edge-86",
+      "seam_allowance": null,
+      "start": "point-36",
+      "start_handle": null
+     },
+     {
+      "end": "point-38",
+      "end_handle": null,
+      "id": "edge-87",
+      "seam_allowance": null,
+      "start": "point-37",
+      "start_handle": null
+     },
+     {
+      "end": "point-39",
+      "end_handle": null,
+      "id": "edge-88",
+      "seam_allowance": null,
+      "start": "point-38",
+      "start_handle": null
+     },
+     {
+      "end": "point-40",
+      "end_handle": null,
+      "id": "edge-89",
+      "seam_allowance": null,
+      "start": "point-39",
+      "start_handle": null
+     },
+     {
+      "end": "point-41",
+      "end_handle": null,
+      "id": "edge-90",
+      "seam_allowance": null,
+      "start": "point-40",
+      "start_handle": null
+     },
+     {
+      "end": "point-42",
+      "end_handle": null,
+      "id": "edge-91",
+      "seam_allowance": null,
+      "start": "point-41",
+      "start_handle": null
+     },
+     {
+      "end": "point-43",
+      "end_handle": null,
+      "id": "edge-92",
+      "seam_allowance": null,
+      "start": "point-42",
+      "start_handle": null
+     },
+     {
+      "end": "point-44",
+      "end_handle": null,
+      "id": "edge-93",
+      "seam_allowance": null,
+      "start": "point-43",
+      "start_handle": null
+     },
+     {
+      "end": "point-45",
+      "end_handle": null,
+      "id": "edge-94",
+      "seam_allowance": null,
+      "start": "point-44",
+      "start_handle": null
+     },
+     {
+      "end": "point-46",
+      "end_handle": null,
+      "id": "edge-95",
+      "seam_allowance": null,
+      "start": "point-45",
+      "start_handle": null
+     },
+     {
+      "end": "point-47",
+      "end_handle": null,
+      "id": "edge-96",
+      "seam_allowance": null,
+      "start": "point-46",
+      "start_handle": null
+     },
+     {
+      "end": "point-48",
+      "end_handle": null,
+      "id": "edge-97",
+      "seam_allowance": null,
+      "start": "point-47",
+      "start_handle": null
+     },
+     {
+      "end": "point-49",
+      "end_handle": null,
+      "id": "edge-98",
+      "seam_allowance": null,
+      "start": "point-48",
+      "start_handle": null
+     },
+     {
+      "end": "point-50",
+      "end_handle": null,
+      "id": "edge-99",
+      "seam_allowance": null,
+      "start": "point-49",
+      "start_handle": null
+     },
+     {
+      "end": "point-51",
+      "end_handle": null,
+      "id": "edge-100",
+      "seam_allowance": null,
+      "start": "point-50",
+      "start_handle": null
+     },
+     {
+      "end": "point-52",
+      "end_handle": null,
+      "id": "edge-101",
+      "seam_allowance": null,
+      "start": "point-51",
+      "start_handle": null
+     },
+     {
+      "end": "point-53",
+      "end_handle": null,
+      "id": "edge-102",
+      "seam_allowance": null,
+      "start": "point-52",
+      "start_handle": null
+     },
+     {
+      "end": "point-4",
+      "end_handle": null,
+      "id": "edge-103",
+      "seam_allowance": null,
+      "start": "point-53",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 0.0,
+     "guide": "guide-2",
+     "height": -0.3298752890350821,
+     "location": [
+      0.0,
+      0.0,
+      -0.007436699095368235
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-10": [
+      -0.049427021150298296,
+      0.3403644418628688
+     ],
+     "point-11": [
+      -0.041204959952466494,
+      0.33970964483715343
+     ],
+     "point-12": [
+      -0.03297429600529787,
+      0.3391737152946243
+     ],
+     "point-13": [
+      -0.02473674770237648,
+      0.33875676512636227
+     ],
+     "point-14": [
+      -0.01649403487459843,
+      0.338458881382999
+     ],
+     "point-15": [
+      -0.008247878431106578,
+      0.33828012625654197
+     ],
+     "point-16": [
+      0.0,
+      0.33822053706739
+     ],
+     "point-17": [
+      0.008247878431106578,
+      0.33828012625654197
+     ],
+     "point-18": [
+      0.01649403487459843,
+      0.338458881382999
+     ],
+     "point-19": [
+      0.02473674770237648,
+      0.33875676512636227
+     ],
+     "point-20": [
+      0.03297429600529788,
+      0.3391737152946243
+     ],
+     "point-21": [
+      0.0412049599524665,
+      0.33970964483715343
+     ],
+     "point-22": [
+      0.04942702115029828,
+      0.3403644418628688
+     ],
+     "point-23": [
+      0.057638763001286605,
+      0.34113796966359994
+     ],
+     "point-24": [
+      0.0658384710623924,
+      0.34203006674262953
+     ],
+     "point-25": [
+      0.0740244334029849,
+      0.3430405468484102
+     ],
+     "point-26": [
+      0.08219494096225734,
+      0.34416919901344983
+     ],
+     "point-27": [
+      0.09034828790604398,
+      0.3454157875983576
+     ],
+     "point-28": [
+      0.09848277198296303,
+      0.3467800523410403
+     ],
+     "point-29": [
+      0.2166620983625187,
+      -0.3279491187390096
+     ],
+     "point-30": [
+      0.1987662333932968,
+      -0.33095050117291175
+     ],
+     "point-31": [
+      0.1808288701169662,
+      -0.33369299605970865
+     ],
+     "point-32": [
+      0.1628537534865668,
+      -0.33617603082279596
+     ],
+     "point-33": [
+      0.14484463633726333,
+      -0.3383990870555134
+     ],
+     "point-34": [
+      0.12680527860283056,
+      -0.3403617006293787
+     ],
+     "point-35": [
+      0.10873944653065626,
+      -0.34206346179098707
+     ],
+     "point-36": [
+      0.09065091189542633,
+      -0.34350401524756086
+     ],
+     "point-37": [
+      0.07254345121165535,
+      -0.3446830602411249
+     ],
+     "point-38": [
+      0.05442084494522827,
+      -0.3456003506113013
+     ],
+     "point-39": [
+      0.036286876724116554,
+      -0.34625569484670043
+     ],
+     "point-4": [
+      -0.09848277198296303,
+      0.3467800523410403
+     ],
+     "point-40": [
+      0.018145332548434475,
+      -0.34664895612490604
+     ],
+     "point-41": [
+      0.0,
+      -0.3467800523410403
+     ],
+     "point-42": [
+      -0.018145332548434475,
+      -0.34664895612490604
+     ],
+     "point-43": [
+      -0.036286876724116554,
+      -0.34625569484670043
+     ],
+     "point-44": [
+      -0.05442084494522827,
+      -0.3456003506113013
+     ],
+     "point-45": [
+      -0.07254345121165533,
+      -0.3446830602411249
+     ],
+     "point-46": [
+      -0.0906509118954263,
+      -0.34350401524756086
+     ],
+     "point-47": [
+      -0.10873944653065627,
+      -0.34206346179098707
+     ],
+     "point-48": [
+      -0.12680527860283056,
+      -0.3403617006293787
+     ],
+     "point-49": [
+      -0.14484463633726333,
+      -0.3383990870555134
+     ],
+     "point-5": [
+      -0.09034828790604396,
+      0.3454157875983576
+     ],
+     "point-50": [
+      -0.16285375348656678,
+      -0.33617603082279596
+     ],
+     "point-51": [
+      -0.1808288701169662,
+      -0.33369299605970865
+     ],
+     "point-52": [
+      -0.19876623339329674,
+      -0.33095050117291175
+     ],
+     "point-53": [
+      -0.2166620983625187,
+      -0.3279491187390096
+     ],
+     "point-6": [
+      -0.08219494096225734,
+      0.34416919901344983
+     ],
+     "point-7": [
+      -0.07402443340298488,
+      0.3430405468484102
+     ],
+     "point-8": [
+      -0.0658384710623924,
+      0.34203006674262953
+     ],
+     "point-9": [
+      -0.0576387630012866,
+      0.34113796966359994
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-113",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.6023021820173585,
+      -0.017500015057879608
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Waistband 1",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-106",
+      "end_handle": null,
+      "id": "edge-109",
+      "seam_allowance": null,
+      "start": "point-105",
+      "start_handle": null
+     },
+     {
+      "end": "point-107",
+      "end_handle": null,
+      "id": "edge-110",
+      "seam_allowance": null,
+      "start": "point-106",
+      "start_handle": null
+     },
+     {
+      "end": "point-108",
+      "end_handle": null,
+      "id": "edge-111",
+      "seam_allowance": null,
+      "start": "point-107",
+      "start_handle": null
+     },
+     {
+      "end": "point-105",
+      "end_handle": null,
+      "id": "edge-112",
+      "seam_allowance": null,
+      "start": "point-108",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 0.0,
+     "guide": "guide-3",
+     "height": 0.0,
+     "location": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-105": [
+      -0.09897798529232105,
+      -0.017500015057879608
+     ],
+     "point-106": [
+      0.09897798529232105,
+      -0.017500015057879608
+     ],
+     "point-107": [
+      0.09897798529232105,
+      0.017500015057879608
+     ],
+     "point-108": [
+      -0.09897798529232105,
+      0.017500015057879608
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-215",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.9879422656721983,
+      -0.3467800523410403
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Gore 2",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-116",
+      "end_handle": null,
+      "id": "edge-165",
+      "seam_allowance": null,
+      "start": "point-115",
+      "start_handle": null
+     },
+     {
+      "end": "point-117",
+      "end_handle": null,
+      "id": "edge-166",
+      "seam_allowance": null,
+      "start": "point-116",
+      "start_handle": null
+     },
+     {
+      "end": "point-118",
+      "end_handle": null,
+      "id": "edge-167",
+      "seam_allowance": null,
+      "start": "point-117",
+      "start_handle": null
+     },
+     {
+      "end": "point-119",
+      "end_handle": null,
+      "id": "edge-168",
+      "seam_allowance": null,
+      "start": "point-118",
+      "start_handle": null
+     },
+     {
+      "end": "point-120",
+      "end_handle": null,
+      "id": "edge-169",
+      "seam_allowance": null,
+      "start": "point-119",
+      "start_handle": null
+     },
+     {
+      "end": "point-121",
+      "end_handle": null,
+      "id": "edge-170",
+      "seam_allowance": null,
+      "start": "point-120",
+      "start_handle": null
+     },
+     {
+      "end": "point-122",
+      "end_handle": null,
+      "id": "edge-171",
+      "seam_allowance": null,
+      "start": "point-121",
+      "start_handle": null
+     },
+     {
+      "end": "point-123",
+      "end_handle": null,
+      "id": "edge-172",
+      "seam_allowance": null,
+      "start": "point-122",
+      "start_handle": null
+     },
+     {
+      "end": "point-124",
+      "end_handle": null,
+      "id": "edge-173",
+      "seam_allowance": null,
+      "start": "point-123",
+      "start_handle": null
+     },
+     {
+      "end": "point-125",
+      "end_handle": null,
+      "id": "edge-174",
+      "seam_allowance": null,
+      "start": "point-124",
+      "start_handle": null
+     },
+     {
+      "end": "point-126",
+      "end_handle": null,
+      "id": "edge-175",
+      "seam_allowance": null,
+      "start": "point-125",
+      "start_handle": null
+     },
+     {
+      "end": "point-127",
+      "end_handle": null,
+      "id": "edge-176",
+      "seam_allowance": null,
+      "start": "point-126",
+      "start_handle": null
+     },
+     {
+      "end": "point-128",
+      "end_handle": null,
+      "id": "edge-177",
+      "seam_allowance": null,
+      "start": "point-127",
+      "start_handle": null
+     },
+     {
+      "end": "point-129",
+      "end_handle": null,
+      "id": "edge-178",
+      "seam_allowance": null,
+      "start": "point-128",
+      "start_handle": null
+     },
+     {
+      "end": "point-130",
+      "end_handle": null,
+      "id": "edge-179",
+      "seam_allowance": null,
+      "start": "point-129",
+      "start_handle": null
+     },
+     {
+      "end": "point-131",
+      "end_handle": null,
+      "id": "edge-180",
+      "seam_allowance": null,
+      "start": "point-130",
+      "start_handle": null
+     },
+     {
+      "end": "point-132",
+      "end_handle": null,
+      "id": "edge-181",
+      "seam_allowance": null,
+      "start": "point-131",
+      "start_handle": null
+     },
+     {
+      "end": "point-133",
+      "end_handle": null,
+      "id": "edge-182",
+      "seam_allowance": null,
+      "start": "point-132",
+      "start_handle": null
+     },
+     {
+      "end": "point-134",
+      "end_handle": null,
+      "id": "edge-183",
+      "seam_allowance": null,
+      "start": "point-133",
+      "start_handle": null
+     },
+     {
+      "end": "point-135",
+      "end_handle": null,
+      "id": "edge-184",
+      "seam_allowance": null,
+      "start": "point-134",
+      "start_handle": null
+     },
+     {
+      "end": "point-136",
+      "end_handle": null,
+      "id": "edge-185",
+      "seam_allowance": null,
+      "start": "point-135",
+      "start_handle": null
+     },
+     {
+      "end": "point-137",
+      "end_handle": null,
+      "id": "edge-186",
+      "seam_allowance": null,
+      "start": "point-136",
+      "start_handle": null
+     },
+     {
+      "end": "point-138",
+      "end_handle": null,
+      "id": "edge-187",
+      "seam_allowance": null,
+      "start": "point-137",
+      "start_handle": null
+     },
+     {
+      "end": "point-139",
+      "end_handle": null,
+      "id": "edge-188",
+      "seam_allowance": null,
+      "start": "point-138",
+      "start_handle": null
+     },
+     {
+      "end": "point-140",
+      "end_handle": null,
+      "id": "edge-189",
+      "seam_allowance": null,
+      "start": "point-139",
+      "start_handle": null
+     },
+     {
+      "end": "point-141",
+      "end_handle": null,
+      "id": "edge-190",
+      "seam_allowance": null,
+      "start": "point-140",
+      "start_handle": null
+     },
+     {
+      "end": "point-142",
+      "end_handle": null,
+      "id": "edge-191",
+      "seam_allowance": null,
+      "start": "point-141",
+      "start_handle": null
+     },
+     {
+      "end": "point-143",
+      "end_handle": null,
+      "id": "edge-192",
+      "seam_allowance": null,
+      "start": "point-142",
+      "start_handle": null
+     },
+     {
+      "end": "point-144",
+      "end_handle": null,
+      "id": "edge-193",
+      "seam_allowance": null,
+      "start": "point-143",
+      "start_handle": null
+     },
+     {
+      "end": "point-145",
+      "end_handle": null,
+      "id": "edge-194",
+      "seam_allowance": null,
+      "start": "point-144",
+      "start_handle": null
+     },
+     {
+      "end": "point-146",
+      "end_handle": null,
+      "id": "edge-195",
+      "seam_allowance": null,
+      "start": "point-145",
+      "start_handle": null
+     },
+     {
+      "end": "point-147",
+      "end_handle": null,
+      "id": "edge-196",
+      "seam_allowance": null,
+      "start": "point-146",
+      "start_handle": null
+     },
+     {
+      "end": "point-148",
+      "end_handle": null,
+      "id": "edge-197",
+      "seam_allowance": null,
+      "start": "point-147",
+      "start_handle": null
+     },
+     {
+      "end": "point-149",
+      "end_handle": null,
+      "id": "edge-198",
+      "seam_allowance": null,
+      "start": "point-148",
+      "start_handle": null
+     },
+     {
+      "end": "point-150",
+      "end_handle": null,
+      "id": "edge-199",
+      "seam_allowance": null,
+      "start": "point-149",
+      "start_handle": null
+     },
+     {
+      "end": "point-151",
+      "end_handle": null,
+      "id": "edge-200",
+      "seam_allowance": null,
+      "start": "point-150",
+      "start_handle": null
+     },
+     {
+      "end": "point-152",
+      "end_handle": null,
+      "id": "edge-201",
+      "seam_allowance": null,
+      "start": "point-151",
+      "start_handle": null
+     },
+     {
+      "end": "point-153",
+      "end_handle": null,
+      "id": "edge-202",
+      "seam_allowance": null,
+      "start": "point-152",
+      "start_handle": null
+     },
+     {
+      "end": "point-154",
+      "end_handle": null,
+      "id": "edge-203",
+      "seam_allowance": null,
+      "start": "point-153",
+      "start_handle": null
+     },
+     {
+      "end": "point-155",
+      "end_handle": null,
+      "id": "edge-204",
+      "seam_allowance": null,
+      "start": "point-154",
+      "start_handle": null
+     },
+     {
+      "end": "point-156",
+      "end_handle": null,
+      "id": "edge-205",
+      "seam_allowance": null,
+      "start": "point-155",
+      "start_handle": null
+     },
+     {
+      "end": "point-157",
+      "end_handle": null,
+      "id": "edge-206",
+      "seam_allowance": null,
+      "start": "point-156",
+      "start_handle": null
+     },
+     {
+      "end": "point-158",
+      "end_handle": null,
+      "id": "edge-207",
+      "seam_allowance": null,
+      "start": "point-157",
+      "start_handle": null
+     },
+     {
+      "end": "point-159",
+      "end_handle": null,
+      "id": "edge-208",
+      "seam_allowance": null,
+      "start": "point-158",
+      "start_handle": null
+     },
+     {
+      "end": "point-160",
+      "end_handle": null,
+      "id": "edge-209",
+      "seam_allowance": null,
+      "start": "point-159",
+      "start_handle": null
+     },
+     {
+      "end": "point-161",
+      "end_handle": null,
+      "id": "edge-210",
+      "seam_allowance": null,
+      "start": "point-160",
+      "start_handle": null
+     },
+     {
+      "end": "point-162",
+      "end_handle": null,
+      "id": "edge-211",
+      "seam_allowance": null,
+      "start": "point-161",
+      "start_handle": null
+     },
+     {
+      "end": "point-163",
+      "end_handle": null,
+      "id": "edge-212",
+      "seam_allowance": null,
+      "start": "point-162",
+      "start_handle": null
+     },
+     {
+      "end": "point-164",
+      "end_handle": null,
+      "id": "edge-213",
+      "seam_allowance": null,
+      "start": "point-163",
+      "start_handle": null
+     },
+     {
+      "end": "point-115",
+      "end_handle": null,
+      "id": "edge-214",
+      "seam_allowance": null,
+      "start": "point-164",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 1.5707963267948966,
+     "guide": "guide-2",
+     "height": -0.3298752890350821,
+     "location": [
+      0.0,
+      0.0,
+      -0.007436699095368235
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-115": [
+      -0.09848277198296303,
+      0.3467800523410403
+     ],
+     "point-116": [
+      -0.09034828790604396,
+      0.3454157875983576
+     ],
+     "point-117": [
+      -0.08219494096225734,
+      0.34416919901344983
+     ],
+     "point-118": [
+      -0.07402443340298488,
+      0.3430405468484102
+     ],
+     "point-119": [
+      -0.0658384710623924,
+      0.34203006674262953
+     ],
+     "point-120": [
+      -0.0576387630012866,
+      0.34113796966359994
+     ],
+     "point-121": [
+      -0.049427021150298296,
+      0.3403644418628688
+     ],
+     "point-122": [
+      -0.041204959952466494,
+      0.33970964483715343
+     ],
+     "point-123": [
+      -0.03297429600529787,
+      0.3391737152946243
+     ],
+     "point-124": [
+      -0.02473674770237648,
+      0.33875676512636227
+     ],
+     "point-125": [
+      -0.01649403487459843,
+      0.338458881382999
+     ],
+     "point-126": [
+      -0.008247878431106578,
+      0.33828012625654197
+     ],
+     "point-127": [
+      0.0,
+      0.33822053706739
+     ],
+     "point-128": [
+      0.008247878431106578,
+      0.33828012625654197
+     ],
+     "point-129": [
+      0.01649403487459843,
+      0.338458881382999
+     ],
+     "point-130": [
+      0.02473674770237648,
+      0.33875676512636227
+     ],
+     "point-131": [
+      0.03297429600529788,
+      0.3391737152946243
+     ],
+     "point-132": [
+      0.0412049599524665,
+      0.33970964483715343
+     ],
+     "point-133": [
+      0.04942702115029828,
+      0.3403644418628688
+     ],
+     "point-134": [
+      0.057638763001286605,
+      0.34113796966359994
+     ],
+     "point-135": [
+      0.0658384710623924,
+      0.34203006674262953
+     ],
+     "point-136": [
+      0.0740244334029849,
+      0.3430405468484102
+     ],
+     "point-137": [
+      0.08219494096225734,
+      0.34416919901344983
+     ],
+     "point-138": [
+      0.09034828790604398,
+      0.3454157875983576
+     ],
+     "point-139": [
+      0.09848277198296303,
+      0.3467800523410403
+     ],
+     "point-140": [
+      0.2166620983625187,
+      -0.3279491187390096
+     ],
+     "point-141": [
+      0.1987662333932968,
+      -0.33095050117291175
+     ],
+     "point-142": [
+      0.1808288701169662,
+      -0.33369299605970865
+     ],
+     "point-143": [
+      0.1628537534865668,
+      -0.33617603082279596
+     ],
+     "point-144": [
+      0.14484463633726333,
+      -0.3383990870555134
+     ],
+     "point-145": [
+      0.12680527860283056,
+      -0.3403617006293787
+     ],
+     "point-146": [
+      0.10873944653065626,
+      -0.34206346179098707
+     ],
+     "point-147": [
+      0.09065091189542633,
+      -0.34350401524756086
+     ],
+     "point-148": [
+      0.07254345121165535,
+      -0.3446830602411249
+     ],
+     "point-149": [
+      0.05442084494522827,
+      -0.3456003506113013
+     ],
+     "point-150": [
+      0.036286876724116554,
+      -0.34625569484670043
+     ],
+     "point-151": [
+      0.018145332548434475,
+      -0.34664895612490604
+     ],
+     "point-152": [
+      0.0,
+      -0.3467800523410403
+     ],
+     "point-153": [
+      -0.018145332548434475,
+      -0.34664895612490604
+     ],
+     "point-154": [
+      -0.036286876724116554,
+      -0.34625569484670043
+     ],
+     "point-155": [
+      -0.05442084494522827,
+      -0.3456003506113013
+     ],
+     "point-156": [
+      -0.07254345121165533,
+      -0.3446830602411249
+     ],
+     "point-157": [
+      -0.0906509118954263,
+      -0.34350401524756086
+     ],
+     "point-158": [
+      -0.10873944653065627,
+      -0.34206346179098707
+     ],
+     "point-159": [
+      -0.12680527860283056,
+      -0.3403617006293787
+     ],
+     "point-160": [
+      -0.14484463633726333,
+      -0.3383990870555134
+     ],
+     "point-161": [
+      -0.16285375348656678,
+      -0.33617603082279596
+     ],
+     "point-162": [
+      -0.1808288701169662,
+      -0.33369299605970865
+     ],
+     "point-163": [
+      -0.19876623339329674,
+      -0.33095050117291175
+     ],
+     "point-164": [
+      -0.2166620983625187,
+      -0.3279491187390096
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-224",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      1.3735823493270383,
+      -0.017500015057879608
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Waistband 2",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-217",
+      "end_handle": null,
+      "id": "edge-220",
+      "seam_allowance": null,
+      "start": "point-216",
+      "start_handle": null
+     },
+     {
+      "end": "point-218",
+      "end_handle": null,
+      "id": "edge-221",
+      "seam_allowance": null,
+      "start": "point-217",
+      "start_handle": null
+     },
+     {
+      "end": "point-219",
+      "end_handle": null,
+      "id": "edge-222",
+      "seam_allowance": null,
+      "start": "point-218",
+      "start_handle": null
+     },
+     {
+      "end": "point-216",
+      "end_handle": null,
+      "id": "edge-223",
+      "seam_allowance": null,
+      "start": "point-219",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 1.5707963267948966,
+     "guide": "guide-3",
+     "height": 0.0,
+     "location": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-216": [
+      -0.09897798529232105,
+      -0.017500015057879608
+     ],
+     "point-217": [
+      0.09897798529232105,
+      -0.017500015057879608
+     ],
+     "point-218": [
+      0.09897798529232105,
+      0.017500015057879608
+     ],
+     "point-219": [
+      -0.09897798529232105,
+      0.017500015057879608
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-326",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.2166620983625187,
+      -1.2467800523410404
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Gore 3",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-227",
+      "end_handle": null,
+      "id": "edge-276",
+      "seam_allowance": null,
+      "start": "point-226",
+      "start_handle": null
+     },
+     {
+      "end": "point-228",
+      "end_handle": null,
+      "id": "edge-277",
+      "seam_allowance": null,
+      "start": "point-227",
+      "start_handle": null
+     },
+     {
+      "end": "point-229",
+      "end_handle": null,
+      "id": "edge-278",
+      "seam_allowance": null,
+      "start": "point-228",
+      "start_handle": null
+     },
+     {
+      "end": "point-230",
+      "end_handle": null,
+      "id": "edge-279",
+      "seam_allowance": null,
+      "start": "point-229",
+      "start_handle": null
+     },
+     {
+      "end": "point-231",
+      "end_handle": null,
+      "id": "edge-280",
+      "seam_allowance": null,
+      "start": "point-230",
+      "start_handle": null
+     },
+     {
+      "end": "point-232",
+      "end_handle": null,
+      "id": "edge-281",
+      "seam_allowance": null,
+      "start": "point-231",
+      "start_handle": null
+     },
+     {
+      "end": "point-233",
+      "end_handle": null,
+      "id": "edge-282",
+      "seam_allowance": null,
+      "start": "point-232",
+      "start_handle": null
+     },
+     {
+      "end": "point-234",
+      "end_handle": null,
+      "id": "edge-283",
+      "seam_allowance": null,
+      "start": "point-233",
+      "start_handle": null
+     },
+     {
+      "end": "point-235",
+      "end_handle": null,
+      "id": "edge-284",
+      "seam_allowance": null,
+      "start": "point-234",
+      "start_handle": null
+     },
+     {
+      "end": "point-236",
+      "end_handle": null,
+      "id": "edge-285",
+      "seam_allowance": null,
+      "start": "point-235",
+      "start_handle": null
+     },
+     {
+      "end": "point-237",
+      "end_handle": null,
+      "id": "edge-286",
+      "seam_allowance": null,
+      "start": "point-236",
+      "start_handle": null
+     },
+     {
+      "end": "point-238",
+      "end_handle": null,
+      "id": "edge-287",
+      "seam_allowance": null,
+      "start": "point-237",
+      "start_handle": null
+     },
+     {
+      "end": "point-239",
+      "end_handle": null,
+      "id": "edge-288",
+      "seam_allowance": null,
+      "start": "point-238",
+      "start_handle": null
+     },
+     {
+      "end": "point-240",
+      "end_handle": null,
+      "id": "edge-289",
+      "seam_allowance": null,
+      "start": "point-239",
+      "start_handle": null
+     },
+     {
+      "end": "point-241",
+      "end_handle": null,
+      "id": "edge-290",
+      "seam_allowance": null,
+      "start": "point-240",
+      "start_handle": null
+     },
+     {
+      "end": "point-242",
+      "end_handle": null,
+      "id": "edge-291",
+      "seam_allowance": null,
+      "start": "point-241",
+      "start_handle": null
+     },
+     {
+      "end": "point-243",
+      "end_handle": null,
+      "id": "edge-292",
+      "seam_allowance": null,
+      "start": "point-242",
+      "start_handle": null
+     },
+     {
+      "end": "point-244",
+      "end_handle": null,
+      "id": "edge-293",
+      "seam_allowance": null,
+      "start": "point-243",
+      "start_handle": null
+     },
+     {
+      "end": "point-245",
+      "end_handle": null,
+      "id": "edge-294",
+      "seam_allowance": null,
+      "start": "point-244",
+      "start_handle": null
+     },
+     {
+      "end": "point-246",
+      "end_handle": null,
+      "id": "edge-295",
+      "seam_allowance": null,
+      "start": "point-245",
+      "start_handle": null
+     },
+     {
+      "end": "point-247",
+      "end_handle": null,
+      "id": "edge-296",
+      "seam_allowance": null,
+      "start": "point-246",
+      "start_handle": null
+     },
+     {
+      "end": "point-248",
+      "end_handle": null,
+      "id": "edge-297",
+      "seam_allowance": null,
+      "start": "point-247",
+      "start_handle": null
+     },
+     {
+      "end": "point-249",
+      "end_handle": null,
+      "id": "edge-298",
+      "seam_allowance": null,
+      "start": "point-248",
+      "start_handle": null
+     },
+     {
+      "end": "point-250",
+      "end_handle": null,
+      "id": "edge-299",
+      "seam_allowance": null,
+      "start": "point-249",
+      "start_handle": null
+     },
+     {
+      "end": "point-251",
+      "end_handle": null,
+      "id": "edge-300",
+      "seam_allowance": null,
+      "start": "point-250",
+      "start_handle": null
+     },
+     {
+      "end": "point-252",
+      "end_handle": null,
+      "id": "edge-301",
+      "seam_allowance": null,
+      "start": "point-251",
+      "start_handle": null
+     },
+     {
+      "end": "point-253",
+      "end_handle": null,
+      "id": "edge-302",
+      "seam_allowance": null,
+      "start": "point-252",
+      "start_handle": null
+     },
+     {
+      "end": "point-254",
+      "end_handle": null,
+      "id": "edge-303",
+      "seam_allowance": null,
+      "start": "point-253",
+      "start_handle": null
+     },
+     {
+      "end": "point-255",
+      "end_handle": null,
+      "id": "edge-304",
+      "seam_allowance": null,
+      "start": "point-254",
+      "start_handle": null
+     },
+     {
+      "end": "point-256",
+      "end_handle": null,
+      "id": "edge-305",
+      "seam_allowance": null,
+      "start": "point-255",
+      "start_handle": null
+     },
+     {
+      "end": "point-257",
+      "end_handle": null,
+      "id": "edge-306",
+      "seam_allowance": null,
+      "start": "point-256",
+      "start_handle": null
+     },
+     {
+      "end": "point-258",
+      "end_handle": null,
+      "id": "edge-307",
+      "seam_allowance": null,
+      "start": "point-257",
+      "start_handle": null
+     },
+     {
+      "end": "point-259",
+      "end_handle": null,
+      "id": "edge-308",
+      "seam_allowance": null,
+      "start": "point-258",
+      "start_handle": null
+     },
+     {
+      "end": "point-260",
+      "end_handle": null,
+      "id": "edge-309",
+      "seam_allowance": null,
+      "start": "point-259",
+      "start_handle": null
+     },
+     {
+      "end": "point-261",
+      "end_handle": null,
+      "id": "edge-310",
+      "seam_allowance": null,
+      "start": "point-260",
+      "start_handle": null
+     },
+     {
+      "end": "point-262",
+      "end_handle": null,
+      "id": "edge-311",
+      "seam_allowance": null,
+      "start": "point-261",
+      "start_handle": null
+     },
+     {
+      "end": "point-263",
+      "end_handle": null,
+      "id": "edge-312",
+      "seam_allowance": null,
+      "start": "point-262",
+      "start_handle": null
+     },
+     {
+      "end": "point-264",
+      "end_handle": null,
+      "id": "edge-313",
+      "seam_allowance": null,
+      "start": "point-263",
+      "start_handle": null
+     },
+     {
+      "end": "point-265",
+      "end_handle": null,
+      "id": "edge-314",
+      "seam_allowance": null,
+      "start": "point-264",
+      "start_handle": null
+     },
+     {
+      "end": "point-266",
+      "end_handle": null,
+      "id": "edge-315",
+      "seam_allowance": null,
+      "start": "point-265",
+      "start_handle": null
+     },
+     {
+      "end": "point-267",
+      "end_handle": null,
+      "id": "edge-316",
+      "seam_allowance": null,
+      "start": "point-266",
+      "start_handle": null
+     },
+     {
+      "end": "point-268",
+      "end_handle": null,
+      "id": "edge-317",
+      "seam_allowance": null,
+      "start": "point-267",
+      "start_handle": null
+     },
+     {
+      "end": "point-269",
+      "end_handle": null,
+      "id": "edge-318",
+      "seam_allowance": null,
+      "start": "point-268",
+      "start_handle": null
+     },
+     {
+      "end": "point-270",
+      "end_handle": null,
+      "id": "edge-319",
+      "seam_allowance": null,
+      "start": "point-269",
+      "start_handle": null
+     },
+     {
+      "end": "point-271",
+      "end_handle": null,
+      "id": "edge-320",
+      "seam_allowance": null,
+      "start": "point-270",
+      "start_handle": null
+     },
+     {
+      "end": "point-272",
+      "end_handle": null,
+      "id": "edge-321",
+      "seam_allowance": null,
+      "start": "point-271",
+      "start_handle": null
+     },
+     {
+      "end": "point-273",
+      "end_handle": null,
+      "id": "edge-322",
+      "seam_allowance": null,
+      "start": "point-272",
+      "start_handle": null
+     },
+     {
+      "end": "point-274",
+      "end_handle": null,
+      "id": "edge-323",
+      "seam_allowance": null,
+      "start": "point-273",
+      "start_handle": null
+     },
+     {
+      "end": "point-275",
+      "end_handle": null,
+      "id": "edge-324",
+      "seam_allowance": null,
+      "start": "point-274",
+      "start_handle": null
+     },
+     {
+      "end": "point-226",
+      "end_handle": null,
+      "id": "edge-325",
+      "seam_allowance": null,
+      "start": "point-275",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 3.141592653589793,
+     "guide": "guide-2",
+     "height": -0.3298752890350821,
+     "location": [
+      0.0,
+      0.0,
+      -0.007436699095368235
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-226": [
+      -0.09848277198296303,
+      0.3467800523410403
+     ],
+     "point-227": [
+      -0.09034828790604396,
+      0.3454157875983576
+     ],
+     "point-228": [
+      -0.08219494096225734,
+      0.34416919901344983
+     ],
+     "point-229": [
+      -0.07402443340298488,
+      0.3430405468484102
+     ],
+     "point-230": [
+      -0.0658384710623924,
+      0.34203006674262953
+     ],
+     "point-231": [
+      -0.0576387630012866,
+      0.34113796966359994
+     ],
+     "point-232": [
+      -0.049427021150298296,
+      0.3403644418628688
+     ],
+     "point-233": [
+      -0.041204959952466494,
+      0.33970964483715343
+     ],
+     "point-234": [
+      -0.03297429600529787,
+      0.3391737152946243
+     ],
+     "point-235": [
+      -0.02473674770237648,
+      0.33875676512636227
+     ],
+     "point-236": [
+      -0.01649403487459843,
+      0.338458881382999
+     ],
+     "point-237": [
+      -0.008247878431106578,
+      0.33828012625654197
+     ],
+     "point-238": [
+      0.0,
+      0.33822053706739
+     ],
+     "point-239": [
+      0.008247878431106578,
+      0.33828012625654197
+     ],
+     "point-240": [
+      0.01649403487459843,
+      0.338458881382999
+     ],
+     "point-241": [
+      0.02473674770237648,
+      0.33875676512636227
+     ],
+     "point-242": [
+      0.03297429600529788,
+      0.3391737152946243
+     ],
+     "point-243": [
+      0.0412049599524665,
+      0.33970964483715343
+     ],
+     "point-244": [
+      0.04942702115029828,
+      0.3403644418628688
+     ],
+     "point-245": [
+      0.057638763001286605,
+      0.34113796966359994
+     ],
+     "point-246": [
+      0.0658384710623924,
+      0.34203006674262953
+     ],
+     "point-247": [
+      0.0740244334029849,
+      0.3430405468484102
+     ],
+     "point-248": [
+      0.08219494096225734,
+      0.34416919901344983
+     ],
+     "point-249": [
+      0.09034828790604398,
+      0.3454157875983576
+     ],
+     "point-250": [
+      0.09848277198296303,
+      0.3467800523410403
+     ],
+     "point-251": [
+      0.2166620983625187,
+      -0.3279491187390096
+     ],
+     "point-252": [
+      0.1987662333932968,
+      -0.33095050117291175
+     ],
+     "point-253": [
+      0.1808288701169662,
+      -0.33369299605970865
+     ],
+     "point-254": [
+      0.1628537534865668,
+      -0.33617603082279596
+     ],
+     "point-255": [
+      0.14484463633726333,
+      -0.3383990870555134
+     ],
+     "point-256": [
+      0.12680527860283056,
+      -0.3403617006293787
+     ],
+     "point-257": [
+      0.10873944653065626,
+      -0.34206346179098707
+     ],
+     "point-258": [
+      0.09065091189542633,
+      -0.34350401524756086
+     ],
+     "point-259": [
+      0.07254345121165535,
+      -0.3446830602411249
+     ],
+     "point-260": [
+      0.05442084494522827,
+      -0.3456003506113013
+     ],
+     "point-261": [
+      0.036286876724116554,
+      -0.34625569484670043
+     ],
+     "point-262": [
+      0.018145332548434475,
+      -0.34664895612490604
+     ],
+     "point-263": [
+      0.0,
+      -0.3467800523410403
+     ],
+     "point-264": [
+      -0.018145332548434475,
+      -0.34664895612490604
+     ],
+     "point-265": [
+      -0.036286876724116554,
+      -0.34625569484670043
+     ],
+     "point-266": [
+      -0.05442084494522827,
+      -0.3456003506113013
+     ],
+     "point-267": [
+      -0.07254345121165533,
+      -0.3446830602411249
+     ],
+     "point-268": [
+      -0.0906509118954263,
+      -0.34350401524756086
+     ],
+     "point-269": [
+      -0.10873944653065627,
+      -0.34206346179098707
+     ],
+     "point-270": [
+      -0.12680527860283056,
+      -0.3403617006293787
+     ],
+     "point-271": [
+      -0.14484463633726333,
+      -0.3383990870555134
+     ],
+     "point-272": [
+      -0.16285375348656678,
+      -0.33617603082279596
+     ],
+     "point-273": [
+      -0.1808288701169662,
+      -0.33369299605970865
+     ],
+     "point-274": [
+      -0.19876623339329674,
+      -0.33095050117291175
+     ],
+     "point-275": [
+      -0.2166620983625187,
+      -0.3279491187390096
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-335",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.6023021820173585,
+      -0.9175000150578796
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Waistband 3",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-328",
+      "end_handle": null,
+      "id": "edge-331",
+      "seam_allowance": null,
+      "start": "point-327",
+      "start_handle": null
+     },
+     {
+      "end": "point-329",
+      "end_handle": null,
+      "id": "edge-332",
+      "seam_allowance": null,
+      "start": "point-328",
+      "start_handle": null
+     },
+     {
+      "end": "point-330",
+      "end_handle": null,
+      "id": "edge-333",
+      "seam_allowance": null,
+      "start": "point-329",
+      "start_handle": null
+     },
+     {
+      "end": "point-327",
+      "end_handle": null,
+      "id": "edge-334",
+      "seam_allowance": null,
+      "start": "point-330",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 3.141592653589793,
+     "guide": "guide-3",
+     "height": 0.0,
+     "location": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-327": [
+      -0.09897798529232105,
+      -0.017500015057879608
+     ],
+     "point-328": [
+      0.09897798529232105,
+      -0.017500015057879608
+     ],
+     "point-329": [
+      0.09897798529232105,
+      0.017500015057879608
+     ],
+     "point-330": [
+      -0.09897798529232105,
+      0.017500015057879608
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-437",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.9879422656721983,
+      -1.2467800523410404
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Gore 4",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-338",
+      "end_handle": null,
+      "id": "edge-387",
+      "seam_allowance": null,
+      "start": "point-337",
+      "start_handle": null
+     },
+     {
+      "end": "point-339",
+      "end_handle": null,
+      "id": "edge-388",
+      "seam_allowance": null,
+      "start": "point-338",
+      "start_handle": null
+     },
+     {
+      "end": "point-340",
+      "end_handle": null,
+      "id": "edge-389",
+      "seam_allowance": null,
+      "start": "point-339",
+      "start_handle": null
+     },
+     {
+      "end": "point-341",
+      "end_handle": null,
+      "id": "edge-390",
+      "seam_allowance": null,
+      "start": "point-340",
+      "start_handle": null
+     },
+     {
+      "end": "point-342",
+      "end_handle": null,
+      "id": "edge-391",
+      "seam_allowance": null,
+      "start": "point-341",
+      "start_handle": null
+     },
+     {
+      "end": "point-343",
+      "end_handle": null,
+      "id": "edge-392",
+      "seam_allowance": null,
+      "start": "point-342",
+      "start_handle": null
+     },
+     {
+      "end": "point-344",
+      "end_handle": null,
+      "id": "edge-393",
+      "seam_allowance": null,
+      "start": "point-343",
+      "start_handle": null
+     },
+     {
+      "end": "point-345",
+      "end_handle": null,
+      "id": "edge-394",
+      "seam_allowance": null,
+      "start": "point-344",
+      "start_handle": null
+     },
+     {
+      "end": "point-346",
+      "end_handle": null,
+      "id": "edge-395",
+      "seam_allowance": null,
+      "start": "point-345",
+      "start_handle": null
+     },
+     {
+      "end": "point-347",
+      "end_handle": null,
+      "id": "edge-396",
+      "seam_allowance": null,
+      "start": "point-346",
+      "start_handle": null
+     },
+     {
+      "end": "point-348",
+      "end_handle": null,
+      "id": "edge-397",
+      "seam_allowance": null,
+      "start": "point-347",
+      "start_handle": null
+     },
+     {
+      "end": "point-349",
+      "end_handle": null,
+      "id": "edge-398",
+      "seam_allowance": null,
+      "start": "point-348",
+      "start_handle": null
+     },
+     {
+      "end": "point-350",
+      "end_handle": null,
+      "id": "edge-399",
+      "seam_allowance": null,
+      "start": "point-349",
+      "start_handle": null
+     },
+     {
+      "end": "point-351",
+      "end_handle": null,
+      "id": "edge-400",
+      "seam_allowance": null,
+      "start": "point-350",
+      "start_handle": null
+     },
+     {
+      "end": "point-352",
+      "end_handle": null,
+      "id": "edge-401",
+      "seam_allowance": null,
+      "start": "point-351",
+      "start_handle": null
+     },
+     {
+      "end": "point-353",
+      "end_handle": null,
+      "id": "edge-402",
+      "seam_allowance": null,
+      "start": "point-352",
+      "start_handle": null
+     },
+     {
+      "end": "point-354",
+      "end_handle": null,
+      "id": "edge-403",
+      "seam_allowance": null,
+      "start": "point-353",
+      "start_handle": null
+     },
+     {
+      "end": "point-355",
+      "end_handle": null,
+      "id": "edge-404",
+      "seam_allowance": null,
+      "start": "point-354",
+      "start_handle": null
+     },
+     {
+      "end": "point-356",
+      "end_handle": null,
+      "id": "edge-405",
+      "seam_allowance": null,
+      "start": "point-355",
+      "start_handle": null
+     },
+     {
+      "end": "point-357",
+      "end_handle": null,
+      "id": "edge-406",
+      "seam_allowance": null,
+      "start": "point-356",
+      "start_handle": null
+     },
+     {
+      "end": "point-358",
+      "end_handle": null,
+      "id": "edge-407",
+      "seam_allowance": null,
+      "start": "point-357",
+      "start_handle": null
+     },
+     {
+      "end": "point-359",
+      "end_handle": null,
+      "id": "edge-408",
+      "seam_allowance": null,
+      "start": "point-358",
+      "start_handle": null
+     },
+     {
+      "end": "point-360",
+      "end_handle": null,
+      "id": "edge-409",
+      "seam_allowance": null,
+      "start": "point-359",
+      "start_handle": null
+     },
+     {
+      "end": "point-361",
+      "end_handle": null,
+      "id": "edge-410",
+      "seam_allowance": null,
+      "start": "point-360",
+      "start_handle": null
+     },
+     {
+      "end": "point-362",
+      "end_handle": null,
+      "id": "edge-411",
+      "seam_allowance": null,
+      "start": "point-361",
+      "start_handle": null
+     },
+     {
+      "end": "point-363",
+      "end_handle": null,
+      "id": "edge-412",
+      "seam_allowance": null,
+      "start": "point-362",
+      "start_handle": null
+     },
+     {
+      "end": "point-364",
+      "end_handle": null,
+      "id": "edge-413",
+      "seam_allowance": null,
+      "start": "point-363",
+      "start_handle": null
+     },
+     {
+      "end": "point-365",
+      "end_handle": null,
+      "id": "edge-414",
+      "seam_allowance": null,
+      "start": "point-364",
+      "start_handle": null
+     },
+     {
+      "end": "point-366",
+      "end_handle": null,
+      "id": "edge-415",
+      "seam_allowance": null,
+      "start": "point-365",
+      "start_handle": null
+     },
+     {
+      "end": "point-367",
+      "end_handle": null,
+      "id": "edge-416",
+      "seam_allowance": null,
+      "start": "point-366",
+      "start_handle": null
+     },
+     {
+      "end": "point-368",
+      "end_handle": null,
+      "id": "edge-417",
+      "seam_allowance": null,
+      "start": "point-367",
+      "start_handle": null
+     },
+     {
+      "end": "point-369",
+      "end_handle": null,
+      "id": "edge-418",
+      "seam_allowance": null,
+      "start": "point-368",
+      "start_handle": null
+     },
+     {
+      "end": "point-370",
+      "end_handle": null,
+      "id": "edge-419",
+      "seam_allowance": null,
+      "start": "point-369",
+      "start_handle": null
+     },
+     {
+      "end": "point-371",
+      "end_handle": null,
+      "id": "edge-420",
+      "seam_allowance": null,
+      "start": "point-370",
+      "start_handle": null
+     },
+     {
+      "end": "point-372",
+      "end_handle": null,
+      "id": "edge-421",
+      "seam_allowance": null,
+      "start": "point-371",
+      "start_handle": null
+     },
+     {
+      "end": "point-373",
+      "end_handle": null,
+      "id": "edge-422",
+      "seam_allowance": null,
+      "start": "point-372",
+      "start_handle": null
+     },
+     {
+      "end": "point-374",
+      "end_handle": null,
+      "id": "edge-423",
+      "seam_allowance": null,
+      "start": "point-373",
+      "start_handle": null
+     },
+     {
+      "end": "point-375",
+      "end_handle": null,
+      "id": "edge-424",
+      "seam_allowance": null,
+      "start": "point-374",
+      "start_handle": null
+     },
+     {
+      "end": "point-376",
+      "end_handle": null,
+      "id": "edge-425",
+      "seam_allowance": null,
+      "start": "point-375",
+      "start_handle": null
+     },
+     {
+      "end": "point-377",
+      "end_handle": null,
+      "id": "edge-426",
+      "seam_allowance": null,
+      "start": "point-376",
+      "start_handle": null
+     },
+     {
+      "end": "point-378",
+      "end_handle": null,
+      "id": "edge-427",
+      "seam_allowance": null,
+      "start": "point-377",
+      "start_handle": null
+     },
+     {
+      "end": "point-379",
+      "end_handle": null,
+      "id": "edge-428",
+      "seam_allowance": null,
+      "start": "point-378",
+      "start_handle": null
+     },
+     {
+      "end": "point-380",
+      "end_handle": null,
+      "id": "edge-429",
+      "seam_allowance": null,
+      "start": "point-379",
+      "start_handle": null
+     },
+     {
+      "end": "point-381",
+      "end_handle": null,
+      "id": "edge-430",
+      "seam_allowance": null,
+      "start": "point-380",
+      "start_handle": null
+     },
+     {
+      "end": "point-382",
+      "end_handle": null,
+      "id": "edge-431",
+      "seam_allowance": null,
+      "start": "point-381",
+      "start_handle": null
+     },
+     {
+      "end": "point-383",
+      "end_handle": null,
+      "id": "edge-432",
+      "seam_allowance": null,
+      "start": "point-382",
+      "start_handle": null
+     },
+     {
+      "end": "point-384",
+      "end_handle": null,
+      "id": "edge-433",
+      "seam_allowance": null,
+      "start": "point-383",
+      "start_handle": null
+     },
+     {
+      "end": "point-385",
+      "end_handle": null,
+      "id": "edge-434",
+      "seam_allowance": null,
+      "start": "point-384",
+      "start_handle": null
+     },
+     {
+      "end": "point-386",
+      "end_handle": null,
+      "id": "edge-435",
+      "seam_allowance": null,
+      "start": "point-385",
+      "start_handle": null
+     },
+     {
+      "end": "point-337",
+      "end_handle": null,
+      "id": "edge-436",
+      "seam_allowance": null,
+      "start": "point-386",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 4.71238898038469,
+     "guide": "guide-2",
+     "height": -0.3298752890350821,
+     "location": [
+      0.0,
+      0.0,
+      -0.007436699095368235
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-337": [
+      -0.09848277198296303,
+      0.3467800523410403
+     ],
+     "point-338": [
+      -0.09034828790604396,
+      0.3454157875983576
+     ],
+     "point-339": [
+      -0.08219494096225734,
+      0.34416919901344983
+     ],
+     "point-340": [
+      -0.07402443340298488,
+      0.3430405468484102
+     ],
+     "point-341": [
+      -0.0658384710623924,
+      0.34203006674262953
+     ],
+     "point-342": [
+      -0.0576387630012866,
+      0.34113796966359994
+     ],
+     "point-343": [
+      -0.049427021150298296,
+      0.3403644418628688
+     ],
+     "point-344": [
+      -0.041204959952466494,
+      0.33970964483715343
+     ],
+     "point-345": [
+      -0.03297429600529787,
+      0.3391737152946243
+     ],
+     "point-346": [
+      -0.02473674770237648,
+      0.33875676512636227
+     ],
+     "point-347": [
+      -0.01649403487459843,
+      0.338458881382999
+     ],
+     "point-348": [
+      -0.008247878431106578,
+      0.33828012625654197
+     ],
+     "point-349": [
+      0.0,
+      0.33822053706739
+     ],
+     "point-350": [
+      0.008247878431106578,
+      0.33828012625654197
+     ],
+     "point-351": [
+      0.01649403487459843,
+      0.338458881382999
+     ],
+     "point-352": [
+      0.02473674770237648,
+      0.33875676512636227
+     ],
+     "point-353": [
+      0.03297429600529788,
+      0.3391737152946243
+     ],
+     "point-354": [
+      0.0412049599524665,
+      0.33970964483715343
+     ],
+     "point-355": [
+      0.04942702115029828,
+      0.3403644418628688
+     ],
+     "point-356": [
+      0.057638763001286605,
+      0.34113796966359994
+     ],
+     "point-357": [
+      0.0658384710623924,
+      0.34203006674262953
+     ],
+     "point-358": [
+      0.0740244334029849,
+      0.3430405468484102
+     ],
+     "point-359": [
+      0.08219494096225734,
+      0.34416919901344983
+     ],
+     "point-360": [
+      0.09034828790604398,
+      0.3454157875983576
+     ],
+     "point-361": [
+      0.09848277198296303,
+      0.3467800523410403
+     ],
+     "point-362": [
+      0.2166620983625187,
+      -0.3279491187390096
+     ],
+     "point-363": [
+      0.1987662333932968,
+      -0.33095050117291175
+     ],
+     "point-364": [
+      0.1808288701169662,
+      -0.33369299605970865
+     ],
+     "point-365": [
+      0.1628537534865668,
+      -0.33617603082279596
+     ],
+     "point-366": [
+      0.14484463633726333,
+      -0.3383990870555134
+     ],
+     "point-367": [
+      0.12680527860283056,
+      -0.3403617006293787
+     ],
+     "point-368": [
+      0.10873944653065626,
+      -0.34206346179098707
+     ],
+     "point-369": [
+      0.09065091189542633,
+      -0.34350401524756086
+     ],
+     "point-370": [
+      0.07254345121165535,
+      -0.3446830602411249
+     ],
+     "point-371": [
+      0.05442084494522827,
+      -0.3456003506113013
+     ],
+     "point-372": [
+      0.036286876724116554,
+      -0.34625569484670043
+     ],
+     "point-373": [
+      0.018145332548434475,
+      -0.34664895612490604
+     ],
+     "point-374": [
+      0.0,
+      -0.3467800523410403
+     ],
+     "point-375": [
+      -0.018145332548434475,
+      -0.34664895612490604
+     ],
+     "point-376": [
+      -0.036286876724116554,
+      -0.34625569484670043
+     ],
+     "point-377": [
+      -0.05442084494522827,
+      -0.3456003506113013
+     ],
+     "point-378": [
+      -0.07254345121165533,
+      -0.3446830602411249
+     ],
+     "point-379": [
+      -0.0906509118954263,
+      -0.34350401524756086
+     ],
+     "point-380": [
+      -0.10873944653065627,
+      -0.34206346179098707
+     ],
+     "point-381": [
+      -0.12680527860283056,
+      -0.3403617006293787
+     ],
+     "point-382": [
+      -0.14484463633726333,
+      -0.3383990870555134
+     ],
+     "point-383": [
+      -0.16285375348656678,
+      -0.33617603082279596
+     ],
+     "point-384": [
+      -0.1808288701169662,
+      -0.33369299605970865
+     ],
+     "point-385": [
+      -0.19876623339329674,
+      -0.33095050117291175
+     ],
+     "point-386": [
+      -0.2166620983625187,
+      -0.3279491187390096
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-446",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      1.3735823493270383,
+      -0.9175000150578796
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Waistband 4",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-439",
+      "end_handle": null,
+      "id": "edge-442",
+      "seam_allowance": null,
+      "start": "point-438",
+      "start_handle": null
+     },
+     {
+      "end": "point-440",
+      "end_handle": null,
+      "id": "edge-443",
+      "seam_allowance": null,
+      "start": "point-439",
+      "start_handle": null
+     },
+     {
+      "end": "point-441",
+      "end_handle": null,
+      "id": "edge-444",
+      "seam_allowance": null,
+      "start": "point-440",
+      "start_handle": null
+     },
+     {
+      "end": "point-438",
+      "end_handle": null,
+      "id": "edge-445",
+      "seam_allowance": null,
+      "start": "point-441",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 4.71238898038469,
+     "guide": "guide-3",
+     "height": 0.0,
+     "location": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-438": [
+      -0.09897798529232105,
+      -0.017500015057879608
+     ],
+     "point-439": [
+      0.09897798529232105,
+      -0.017500015057879608
+     ],
+     "point-440": [
+      0.09897798529232105,
+      0.017500015057879608
+     ],
+     "point-441": [
+      -0.09897798529232105,
+      0.017500015057879608
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   }
+  ],
+  "seams": [
+   {
+    "a": [
+     {
+      "edge": "edge-109",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-54",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-55",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-56",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-57",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-58",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-59",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-60",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-61",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-62",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-63",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-64",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-65",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-66",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-67",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-68",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-69",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-70",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-71",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-72",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-73",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-74",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-75",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-76",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-77",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-114",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-220",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-165",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-166",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-167",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-168",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-169",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-170",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-171",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-172",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-173",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-174",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-175",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-176",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-177",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-178",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-179",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-180",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-181",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-182",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-183",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-184",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-185",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-186",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-187",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-188",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-225",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-331",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-276",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-277",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-278",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-279",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-280",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-281",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-282",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-283",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-284",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-285",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-286",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-287",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-288",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-289",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-290",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-291",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-292",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-293",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-294",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-295",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-296",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-297",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-298",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-299",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-336",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-442",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-387",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-388",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-389",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-390",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-391",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-392",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-393",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-394",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-395",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-396",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-397",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-398",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-399",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-400",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-401",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-402",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-403",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-404",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-405",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-406",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-407",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-408",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-409",
+      "end": 1.0,
+      "start": 0.0
+     },
+     {
+      "edge": "edge-410",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-447",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-78",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-214",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-448",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-110",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-223",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-449",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-189",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-325",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-450",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-221",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-334",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-451",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-300",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-436",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-452",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-332",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-445",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-453",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-411",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-103",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-454",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-443",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-112",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-455",
+    "zipper": null
+   }
+  ],
+  "size_base": null,
+  "sizes": [
+   {
+    "changes": {
+     "handles": {},
+     "notches": {},
+     "points": {},
+     "positions": {},
+     "spans": {}
+    },
+    "name": "Base"
+   }
+  ],
+  "stitches": [],
+  "trims": []
+ },
+ "schema_version": 18
+}

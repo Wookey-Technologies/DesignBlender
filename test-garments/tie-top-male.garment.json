@@ -1,0 +1,983 @@
+{
+ "garment": {
+  "attachments": [],
+  "base_size": "Base",
+  "colorways": [
+   {
+    "colors": {
+     "fabric-1": [
+      0.82,
+      0.8,
+      0.76
+     ]
+    },
+    "graphics": {},
+    "id": "colorway-base",
+    "name": "Base"
+   }
+  ],
+  "current_colorway": "colorway-base",
+  "current_size": "Base",
+  "default_fabric": "fabric-1",
+  "elastics": [],
+  "fabrics": [
+   {
+    "bend_warp": 6e-06,
+    "bend_weft": 5e-06,
+    "color": [
+     0.82,
+     0.8,
+     0.76
+    ],
+    "density": 0.12,
+    "friction": 0.3,
+    "id": "fabric-1",
+    "name": "Default",
+    "shear": 25.0,
+    "stretch_warp": 3000.0,
+    "stretch_weft": 3000.0,
+    "thickness": 0.0004
+   }
+  ],
+  "guides": [
+   {
+    "end_radius": 0.2411127637968924,
+    "id": "guide-70",
+    "length": 0.6539918471272929,
+    "location": [
+     -4.138528887642767e-08,
+     0.024903592221915495,
+     0.9133096520946656
+    ],
+    "name": "Torso",
+    "rotation": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "start_radius": 0.2004898396973121
+   },
+   {
+    "end_radius": 0.1121086446775287,
+    "id": "guide-71",
+    "length": 0.050217592822936474,
+    "location": [
+     7.285966260872634e-09,
+     0.034554061080076734,
+     1.5673014992219585
+    ],
+    "name": "Neck",
+    "rotation": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "start_radius": 0.1561000718511287
+   },
+   {
+    "end_radius": 0.08848129307707421,
+    "id": "guide-72",
+    "length": 0.4725628283635485,
+    "location": [
+     0.18688816696906266,
+     0.08236524555861885,
+     1.424254606329352
+    ],
+    "name": "Left Arm",
+    "rotation": [
+     0.3261812356597575,
+     0.6862727916421778,
+     0.627380109266682,
+     0.17038091281493944
+    ],
+    "start_radius": 0.11635602776233514
+   },
+   {
+    "end_radius": 0.08848128706012576,
+    "id": "guide-73",
+    "length": 0.47256283710497876,
+    "location": [
+     -0.18688806078052894,
+     0.08236523582554024,
+     1.4242543564037533
+    ],
+    "name": "Right Arm",
+    "rotation": [
+     0.17038121112514512,
+     -0.6273800602127084,
+     -0.6862727175806486,
+     0.32618133001062244
+    ],
+    "start_radius": 0.11635603656948831
+   },
+   {
+    "end_radius": 0.11335260409637678,
+    "id": "guide-74",
+    "length": 0.8060266688789591,
+    "location": [
+     0.08440962994855622,
+     0.00039513582630931743,
+     0.9133096520946656
+    ],
+    "name": "Left Leg",
+    "rotation": [
+     0.021826664175421475,
+     -0.7066659532032794,
+     -0.7067698329236848,
+     -0.02496458658380873
+    ],
+    "start_radius": 0.13739553861254275
+   },
+   {
+    "end_radius": 0.1133525258897602,
+    "id": "guide-75",
+    "length": 0.8060266711942821,
+    "location": [
+     -0.08440951441640172,
+     0.0003951087947551765,
+     0.9133096520946656
+    ],
+    "name": "Right Leg",
+    "rotation": [
+     0.02496462342931333,
+     -0.7067698332113094,
+     -0.706665951901627,
+     -0.021826654861842126
+    ],
+    "start_radius": 0.13739561838530234
+   }
+  ],
+  "name": "Top with two free sashes",
+  "next_id": 76,
+  "pairs": [],
+  "particle_distance": 0.0144059,
+  "pieces": [
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-20",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.27249121359748896,
+      -0.3008362496785547
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Front",
+    "notches": [
+     {
+      "edge": "edge-11",
+      "id": "notch-21",
+      "position": 0.5
+     },
+     {
+      "edge": "edge-13",
+      "id": "notch-22",
+      "position": 0.35
+     },
+     {
+      "edge": "edge-18",
+      "id": "notch-23",
+      "position": 0.65
+     }
+    ],
+    "outline": [
+     {
+      "end": "point-3",
+      "end_handle": null,
+      "id": "edge-11",
+      "seam_allowance": null,
+      "start": "point-2",
+      "start_handle": null
+     },
+     {
+      "end": "point-4",
+      "end_handle": [
+       0.0,
+       -0.1318531274765055
+      ],
+      "id": "edge-12",
+      "seam_allowance": null,
+      "start": "point-3",
+      "start_handle": [
+       0.0,
+       0.1318531274765055
+      ]
+     },
+     {
+      "end": "point-5",
+      "end_handle": [
+       -0.022596499028595313,
+       -0.10350892267091982
+      ],
+      "id": "edge-13",
+      "seam_allowance": null,
+      "start": "point-4",
+      "start_handle": [
+       -0.05179615429248158,
+       0.0
+      ]
+     },
+     {
+      "end": "point-6",
+      "end_handle": null,
+      "id": "edge-14",
+      "seam_allowance": null,
+      "start": "point-5",
+      "start_handle": null
+     },
+     {
+      "end": "point-7",
+      "end_handle": [
+       0.05600004818521475,
+       0.0
+      ],
+      "id": "edge-15",
+      "seam_allowance": null,
+      "start": "point-6",
+      "start_handle": [
+       -0.013138170520454434,
+       -0.06018268027795515
+      ]
+     },
+     {
+      "end": "point-8",
+      "end_handle": [
+       0.013138170520454434,
+       -0.06018268027795515
+      ],
+      "id": "edge-16",
+      "seam_allowance": null,
+      "start": "point-7",
+      "start_handle": [
+       -0.05600004818521475,
+       0.0
+      ]
+     },
+     {
+      "end": "point-9",
+      "end_handle": null,
+      "id": "edge-17",
+      "seam_allowance": null,
+      "start": "point-8",
+      "start_handle": null
+     },
+     {
+      "end": "point-10",
+      "end_handle": [
+       0.05179615429248158,
+       0.0
+      ],
+      "id": "edge-18",
+      "seam_allowance": null,
+      "start": "point-9",
+      "start_handle": [
+       0.022596499028595313,
+       -0.10350892267091982
+      ]
+     },
+     {
+      "end": "point-2",
+      "end_handle": [
+       0.0,
+       0.1318531274765055
+      ],
+      "id": "edge-19",
+      "seam_allowance": null,
+      "start": "point-10",
+      "start_handle": [
+       0.0,
+       -0.1318531274765055
+      ]
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": -1.5707963267948966,
+     "guide": "guide-70",
+     "height": 0.3793152713338298,
+     "location": [
+      0.0,
+      0.07715608441500557,
+      0.0
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 0.72
+    },
+    "points": {
+     "point-10": [
+      -0.25891108414164676,
+      0.04614566473330184
+     ],
+     "point-2": [
+      -0.27249121359748896,
+      -0.3008362496785547
+     ],
+     "point-3": [
+      0.27249121359748896,
+      -0.3008362496785547
+     ],
+     "point-4": [
+      0.25891108414164676,
+      0.04614566473330184
+     ],
+     "point-5": [
+      0.18819565599467167,
+      0.28158272969912723
+     ],
+     "point-6": [
+      0.10000008604502633,
+      0.3008362496785547
+     ],
+     "point-7": [
+      0.0,
+      0.19083615502902573
+     ],
+     "point-8": [
+      -0.10000008604502633,
+      0.3008362496785547
+     ],
+     "point-9": [
+      -0.18819565599467167,
+      0.28158272969912723
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": {
+     "edge-11": "edge-11",
+     "edge-12": "edge-19",
+     "edge-13": "edge-18",
+     "edge-14": "edge-17",
+     "edge-15": "edge-16",
+     "edge-16": "edge-15",
+     "edge-17": "edge-14",
+     "edge-18": "edge-13",
+     "edge-19": "edge-12",
+     "notch-21": "notch-21",
+     "notch-22": "notch-23",
+     "notch-23": "notch-22",
+     "point-10": "point-4",
+     "point-2": "point-3",
+     "point-3": "point-2",
+     "point-4": "point-10",
+     "point-5": "point-9",
+     "point-6": "point-8",
+     "point-7": "point-7",
+     "point-8": "point-6",
+     "point-9": "point-5"
+    }
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-42",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      0.8874736407924669,
+      -0.3008362496785547
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Back",
+    "notches": [
+     {
+      "edge": "edge-33",
+      "id": "notch-43",
+      "position": 0.5
+     },
+     {
+      "edge": "edge-35",
+      "id": "notch-44",
+      "position": 0.35
+     },
+     {
+      "edge": "edge-40",
+      "id": "notch-45",
+      "position": 0.65
+     }
+    ],
+    "outline": [
+     {
+      "end": "point-25",
+      "end_handle": null,
+      "id": "edge-33",
+      "seam_allowance": null,
+      "start": "point-24",
+      "start_handle": null
+     },
+     {
+      "end": "point-26",
+      "end_handle": [
+       0.0,
+       -0.1318531274765055
+      ],
+      "id": "edge-34",
+      "seam_allowance": null,
+      "start": "point-25",
+      "start_handle": [
+       0.0,
+       0.1318531274765055
+      ]
+     },
+     {
+      "end": "point-27",
+      "end_handle": [
+       -0.022596499028595313,
+       -0.10350892267091982
+      ],
+      "id": "edge-35",
+      "seam_allowance": null,
+      "start": "point-26",
+      "start_handle": [
+       -0.05179615429248158,
+       0.0
+      ]
+     },
+     {
+      "end": "point-28",
+      "end_handle": null,
+      "id": "edge-36",
+      "seam_allowance": null,
+      "start": "point-27",
+      "start_handle": null
+     },
+     {
+      "end": "point-29",
+      "end_handle": [
+       0.05600004818521475,
+       0.0
+      ],
+      "id": "edge-37",
+      "seam_allowance": null,
+      "start": "point-28",
+      "start_handle": [
+       -0.004598359682159048,
+       -0.02106393809728435
+      ]
+     },
+     {
+      "end": "point-30",
+      "end_handle": [
+       0.004598359682159048,
+       -0.02106393809728435
+      ],
+      "id": "edge-38",
+      "seam_allowance": null,
+      "start": "point-29",
+      "start_handle": [
+       -0.05600004818521475,
+       0.0
+      ]
+     },
+     {
+      "end": "point-31",
+      "end_handle": null,
+      "id": "edge-39",
+      "seam_allowance": null,
+      "start": "point-30",
+      "start_handle": null
+     },
+     {
+      "end": "point-32",
+      "end_handle": [
+       0.05179615429248158,
+       0.0
+      ],
+      "id": "edge-40",
+      "seam_allowance": null,
+      "start": "point-31",
+      "start_handle": [
+       0.022596499028595313,
+       -0.10350892267091982
+      ]
+     },
+     {
+      "end": "point-24",
+      "end_handle": [
+       0.0,
+       0.1318531274765055
+      ],
+      "id": "edge-41",
+      "seam_allowance": null,
+      "start": "point-32",
+      "start_handle": [
+       0.0,
+       -0.1318531274765055
+      ]
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 1.5707963267948966,
+     "guide": "guide-70",
+     "height": 0.3793152713338298,
+     "location": [
+      -0.0001812725691592347,
+      -0.044588446910429985,
+      -0.018410910634473848
+     ],
+     "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 0.72
+    },
+    "points": {
+     "point-24": [
+      -0.27249121359748896,
+      -0.3008362496785547
+     ],
+     "point-25": [
+      0.27249121359748896,
+      -0.3008362496785547
+     ],
+     "point-26": [
+      0.25891108414164676,
+      0.04614566473330184
+     ],
+     "point-27": [
+      0.18819565599467167,
+      0.28158272969912723
+     ],
+     "point-28": [
+      0.10000008604502633,
+      0.3008362496785547
+     ],
+     "point-29": [
+      0.0,
+      0.2623362165512195
+     ],
+     "point-30": [
+      -0.10000008604502633,
+      0.3008362496785547
+     ],
+     "point-31": [
+      -0.18819565599467167,
+      0.28158272969912723
+     ],
+     "point-32": [
+      -0.25891108414164676,
+      0.04614566473330184
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": {
+     "edge-33": "edge-33",
+     "edge-34": "edge-41",
+     "edge-35": "edge-40",
+     "edge-36": "edge-39",
+     "edge-37": "edge-38",
+     "edge-38": "edge-37",
+     "edge-39": "edge-36",
+     "edge-40": "edge-35",
+     "edge-41": "edge-34",
+     "notch-43": "notch-43",
+     "notch-44": "notch-45",
+     "notch-45": "notch-44",
+     "point-24": "point-25",
+     "point-25": "point-24",
+     "point-26": "point-32",
+     "point-27": "point-31",
+     "point-28": "point-30",
+     "point-29": "point-29",
+     "point-30": "point-28",
+     "point-31": "point-27",
+     "point-32": "point-26"
+    }
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-58",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      1.257464854389956,
+      -0.24
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Free sash 1",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-51",
+      "end_handle": null,
+      "id": "edge-54",
+      "seam_allowance": null,
+      "start": "point-50",
+      "start_handle": null
+     },
+     {
+      "end": "point-52",
+      "end_handle": null,
+      "id": "edge-55",
+      "seam_allowance": null,
+      "start": "point-51",
+      "start_handle": null
+     },
+     {
+      "end": "point-53",
+      "end_handle": null,
+      "id": "edge-56",
+      "seam_allowance": null,
+      "start": "point-52",
+      "start_handle": null
+     },
+     {
+      "end": "point-50",
+      "end_handle": null,
+      "id": "edge-57",
+      "seam_allowance": null,
+      "start": "point-53",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 0.0,
+     "guide": null,
+     "height": 0.0,
+     "location": [
+      -0.14545797286922188,
+      -0.08866759012360903,
+      0.754914356787511
+     ],
+     "rotation": [
+      0.7071067811865476,
+      0.7071067811865475,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-50": [
+      -0.0275,
+      -0.24
+     ],
+     "point-51": [
+      0.0275,
+      -0.24
+     ],
+     "point-52": [
+      0.0275,
+      0.24
+     ],
+     "point-53": [
+      -0.0275,
+      0.24
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   },
+   {
+    "buttonholes": [],
+    "buttons": [],
+    "fabric": null,
+    "grain": 0.0,
+    "graphics": [],
+    "hardware": [],
+    "id": "piece-68",
+    "interfacing": null,
+    "layer": 0,
+    "layout": {
+     "position": [
+      1.382464854389956,
+      -0.285
+     ],
+     "rotation": 0.0
+    },
+    "lines": [],
+    "name": "Free sash 2",
+    "notches": [],
+    "outline": [
+     {
+      "end": "point-61",
+      "end_handle": null,
+      "id": "edge-64",
+      "seam_allowance": null,
+      "start": "point-60",
+      "start_handle": null
+     },
+     {
+      "end": "point-62",
+      "end_handle": null,
+      "id": "edge-65",
+      "seam_allowance": null,
+      "start": "point-61",
+      "start_handle": null
+     },
+     {
+      "end": "point-63",
+      "end_handle": null,
+      "id": "edge-66",
+      "seam_allowance": null,
+      "start": "point-62",
+      "start_handle": null
+     },
+     {
+      "end": "point-60",
+      "end_handle": null,
+      "id": "edge-67",
+      "seam_allowance": null,
+      "start": "point-63",
+      "start_handle": null
+     }
+    ],
+    "particle_distance": null,
+    "pins": [],
+    "placement": {
+     "around": 0.0,
+     "guide": null,
+     "height": 0.0,
+     "location": [
+      0.14545789009864415,
+      -0.08866759012360903,
+      0.709914356787511
+     ],
+     "rotation": [
+      0.7071067811865476,
+      0.7071067811865475,
+      0.0,
+      0.0
+     ],
+     "tilt": 0.0,
+     "wrap": 1.0
+    },
+    "points": {
+     "point-60": [
+      -0.0275,
+      -0.285
+     ],
+     "point-61": [
+      0.0275,
+      -0.285
+     ],
+     "point-62": [
+      0.0275,
+      0.285
+     ],
+     "point-63": [
+      -0.0275,
+      0.285
+     ]
+    },
+    "pressure": 0.0,
+    "seam_allowance": 0.0,
+    "shrink_warp": 0.0,
+    "shrink_weft": 0.0,
+    "state": "active",
+    "steam": null,
+    "symmetry": null
+   }
+  ],
+  "seams": [
+   {
+    "a": [
+     {
+      "edge": "edge-12",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-41",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-46",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-19",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-34",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-47",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-14",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-39",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-48",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-17",
+      "end": 1.0,
+      "start": 0.0
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-36",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-49",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-11",
+      "end": 0.270460342623417,
+      "start": 0.169539657376583
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-56",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-59",
+    "zipper": null
+   },
+   {
+    "a": [
+     {
+      "edge": "edge-11",
+      "end": 0.8304603426234171,
+      "start": 0.729539657376583
+     }
+    ],
+    "b": [
+     {
+      "edge": "edge-66",
+      "end": 0.0,
+      "start": 1.0
+     }
+    ],
+    "enabled": true,
+    "fold": {
+     "angle": 0.0,
+     "direction": "mountain"
+    },
+    "id": "seam-69",
+    "zipper": null
+   }
+  ],
+  "size_base": null,
+  "sizes": [
+   {
+    "changes": {
+     "handles": {},
+     "notches": {},
+     "points": {},
+     "positions": {},
+     "spans": {}
+    },
+    "name": "Base"
+   }
+  ],
+  "stitches": [],
+  "trims": []
+ },
+ "schema_version": 18
+}

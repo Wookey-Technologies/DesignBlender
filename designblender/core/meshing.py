@@ -405,8 +405,10 @@ def _pair(seam_id, a, b, edges, counts, edge_vertices):
 
 
 def _sample_piece(piece, edges, counts):
-    points = [piece.points[p] for p in piece.points]
-    index = {p: i for i, p in enumerate(piece.points)}
+    # JSON key order must not change the mesh when a garment is saved.
+    point_ids = sorted(piece.points)
+    points = [piece.points[p] for p in point_ids]
+    index = {p: i for i, p in enumerate(point_ids)}
     samples = {}  # edge ID -> indices into points
     for edge in piece_edges(piece):
         cuts = edges.cuts[edge.id]
