@@ -77,7 +77,7 @@ def _modified(context, bm, kind, size):
         bpy.data.meshes.remove(mesh)
 
 
-def _union(context, first, second, method="MANIFOLD"):
+def _union(context, first, second):
     objects = []
     meshes = []
     try:
@@ -89,7 +89,7 @@ def _union(context, first, second, method="MANIFOLD"):
             objects.append(obj)
             context.scene.collection.objects.link(obj)
         modifier = objects[0].modifiers.new("Join collision parts", "BOOLEAN")
-        modifier.operation, modifier.solver, modifier.object = "UNION", method, objects[1]
+        modifier.operation, modifier.solver, modifier.object = "UNION", "EXACT", objects[1]
         evaluated = objects[0].evaluated_get(context.evaluated_depsgraph_get())
         result = bmesh.new()
         try:
@@ -102,16 +102,6 @@ def _union(context, first, second, method="MANIFOLD"):
             bpy.data.objects.remove(obj, do_unlink=True)
         for mesh in meshes:
             bpy.data.meshes.remove(mesh)
-
-
-def _join(context, first, second):
-    """One closed surface around two closed parts, or None. Neither part is changed."""
-    for method in ("MANIFOLD", "EXACT"):
-        result = _union(context, first, second, method)
-        if _closed(result):
-            return result
-        result.free()
-    return None
 
 
 def _size(bm):
@@ -214,17 +204,18 @@ def _outer(context, parts, changes, name):
         joined = part.copy()
         try:
             for k in sorted(group - {i}):
-                combined = _join(context, joined, parts[k])
+                combined = _union(context, joined, parts[k])
                 joined.free()
                 joined = combined
-                if joined is None:
+                if not _closed(joined):
                     break
-            if joined is None:
+            if _closed(joined):
+                rebuilt = joined.copy()
+            else:
+                joined.free()
                 joined = _copy([f for k in sorted(group) for f in parts[k].faces])
                 rebuilt = _voxel(context, joined, _size(joined) / 256)
                 changes.add("rebuilt overlapping parts")
-            else:
-                rebuilt = joined.copy()
             bmesh.ops.recalc_face_normals(rebuilt, faces=list(rebuilt.faces))
             if not _closed(rebuilt):
                 rebuilt.free()
