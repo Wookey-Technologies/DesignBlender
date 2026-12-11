@@ -48,7 +48,7 @@ or the shape before a simulation run.
 | **No body is selected…without holding its marked bands** | Choose Body before relying on attachments. |
 | A body repair message appears | The add-on prepared a collision surface for openings, overlapping parts or sheets. It leaves the visible body alone. Inspect the result. If a named part cannot be repaired, simplify or repair that body mesh. |
 | **Preparing…** lasts a while | Body preparation and cloth setup can take time. Watch the step counter once running. Start with larger particle spacing while arranging the garment. |
-| The garment falls away | Check Body, initial placement and the supporting seams. A top needs joined shoulders; a loose tube needs a wider body part below it or another hold. Human attachment regions are optional tools for suitable garments. |
+| The garment falls away | Check Body, initial placement and the supporting seams. A top needs joined shoulders; a loose tube needs a wider body part below it or another hold. You can also hold it up with [pins](reference.md#pins). |
 | Cloth is inside the body | Stop. Inspect from several angles. Reset the affected pieces and place them fully outside the skin. Close seams with Gravity off before turning it on if the pieces fall too far while sewing. |
 | A seam twists the cloth | Stop. Use Select Seam and F to reverse the pairing, or delete and sew again. Click near the two ends that should meet. Reset placement if the drape is already tangled. |
 | A seam will not close | Check whether it is enabled, whether a zipper leaves it open, whether the flat lengths match and whether cloth must pass through the body to reach it. Place the pieces closer together and outside the body. |
@@ -71,7 +71,8 @@ or the shape before a simulation run.
 | A fabric control is disabled | A replacement material may not have the nodes that control needs. Use a generated fabric material if you want the panel to control the look. |
 | Images are missing | Restore the image files or select loaded replacements. Pack images when saving a portable .blend. Export warnings identify appearance fallbacks. |
 | Thread, teeth or buttons vanish during Simulate | Surface details hide during simulation and return when it stops. |
-| Buttons do not hold the front closed | Fasten currently changes their appearance only. Sew a seam to hold the cloth in simulation. |
+| Buttons do not hold the front closed | Select each button and its buttonhole and click **Fasten**, then simulate again. Both pieces must be placed and not Off. |
+| A pin does not hold | Check that its piece is Active, not Frozen. A pin cannot pull cloth through the body; move its mark to the outside. |
 | Graphics appear inside the exported garment | The current Sansar texture is opaque and shared by both faces. This is a current limit. |
 
 ## Checks, finished mesh and files
