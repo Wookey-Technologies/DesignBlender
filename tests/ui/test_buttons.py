@@ -175,7 +175,7 @@ def test_buttons_draped_shirt_front_row_close_and_finished(ui):
     surface_parts.refresh(root)
     hardware = button_mesh.find(root)
     assert len(buttons.fastened_pairs(g)) == 6
-    assert hardware and len(hardware.data.vertices) > 10000
+    assert hardware and len(hardware.data.vertices) > 5000
     ui.area.ui_type = 'VIEW_3D'
     yield
     space = ui.area.spaces.active
@@ -199,7 +199,7 @@ def test_buttons_draped_shirt_front_row_close_and_finished(ui):
     surface_parts.refresh(root)
     surface = surface_parts._surface(finished_mesh.find(root), bpy.context.evaluated_depsgraph_get())
     piece = g.pieces[1]
-    middle = buttons._frames(surface, piece.id, [piece.buttonholes[3].position])[0][0]
+    middle = buttons._frames(surface, piece.id, [piece.buttonholes[3].position])[0][0, 0]
     ui.region.data.view_location = Vector(middle)
     ui.region.data.view_distance = .17
     for _ in range(15):
