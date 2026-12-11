@@ -35,6 +35,7 @@ struct MeshInput {
     std::vector<std::array<Vec3,3>> cornerRest; // optional sewn pattern rest
     std::vector<Triangle> triangles;
     std::vector<double> pins;
+    std::vector<double> pointMasses; // optional added kg per original point
     double density = .2, young = 15000, halfThickness = .0015, friction = .3, bending = .0002;
     double bodySkinOffset = 0; // raw coupons opt out; garment conversion supplies the fabric default
     std::string name;

@@ -228,6 +228,7 @@ void VbdScene::rebuildMaterial() {
     // Keep the uniform path's arithmetic; mixed density cannot recover area from mass.
     for(uint32_t v=0;v<masses.size();++v)if(meshSources[topology.vertexMesh[v]].triangleFabrics.empty())
         vertexAreas[v]=masses[v]/meshDensity[topology.vertexMesh[v]];
+    rebuildPointMasses();
     for(auto mass:masses)if(!std::isfinite(mass))throw std::runtime_error("nonfinite accumulated mass");
     restAngles.assign(topology.edgeA.size(),0);bendWeights=restAngles;
     std::vector<std::pair<uint32_t,uint32_t>> participation;
@@ -1439,7 +1440,8 @@ bool VbdScene::weldConstructedSeams() {
     std::vector<double> velocityWeights(next.positions.size(),0);
     for(uint32_t v=0;v<positions.size();++v){auto w=remap[v];++count[w];
         // Mixed cloth joins conserve momentum; retain the uniform path's arithmetic.
-        double weight=groupSize[w]>1&&!meshSources[topology.vertexMesh[v]].triangleFabrics.empty()?masses[v]:1;
+        const auto& source=meshSources[topology.vertexMesh[v]];
+        double weight=groupSize[w]>1&&(!source.triangleFabrics.empty()||!source.pointMasses.empty())?masses[v]:1;
         next.velocity.set(w,next.velocity.get(w)+velocity.get(v)*weight);velocityWeights[w]+=weight;
         if(winners[w]==invalidId)next.pinTargets.set(w,next.pinTargets.get(w)+pinTargets.get(v));
     }

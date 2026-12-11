@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 13  # must equal dbs_version() in native/capi.cpp
+_VERSION = 14  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -39,6 +39,7 @@ def _load():
             ("set_elastics", ct.c_int, [session, array, array, count]),
             ("set_layers", ct.c_int, [session, array, count]),
             ("set_pressures", ct.c_int, [session, array, count]),
+            ("add_point_masses", ct.c_int, [session, array, count]),
             ("set_metric_rest", ct.c_int, [session]),
             ("add_seam", ct.c_int, [session, array, array, count, real]),
             ("add_hold", ct.c_int, [session, array, array, array, array, count]),
@@ -167,6 +168,9 @@ class _Simulation:
                        fabrics, len(fabrics))
             if data.metric_rest:
                 self._call('set_metric_rest')
+            if len(data.point_masses):
+                masses = _array(data.point_masses, np.float64, n)
+                self._call('add_point_masses', masses.ctypes.data, n)
             if len(data.layers):
                 authored = np.asarray(data.layers)
                 if authored.dtype.kind not in 'iu' or np.any(authored < -1000) or np.any(authored > 1000):

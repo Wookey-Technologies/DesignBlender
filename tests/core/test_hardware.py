@@ -23,7 +23,7 @@ class HardwareTest(unittest.TestCase):
 
     def test_schema_15_and_migration_from_main_and_reserved_steps(self):
         text = d.dumps(self.g)
-        self.assertEqual(json.loads(text)['schema_version'], 15)
+        self.assertEqual(json.loads(text)['schema_version'], 17)
         self.assertNotIn('object_name', text)
         self.roundtrip()
         for version in range(1, 15):

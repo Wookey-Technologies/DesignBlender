@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,6 +13,7 @@ import numpy as np
 from mathutils import Matrix
 
 import designblender
+from designblender import solver
 from designblender.blender import finish_armature, finished_mesh, hardware_mesh, hardware_tools, pattern_editor, shape_object, simulate, state, store, surface_parts
 from designblender.core import document as d, editing, hardware, lines, meshing
 from designblender.export import sansar
@@ -357,6 +359,58 @@ class HardwareBlenderTest(unittest.TestCase):
         source, positions, _ = shape_object.starting_shape(self.root, self.g)
         result = sansar.prepare(self.g, source, positions)
         self.assertTrue(any('Stud' in warning and 'hardware' in warning for warning in result.warnings))
+
+    def test_panel_weight_is_saved_and_sansar_reports_lost_weight_once(self):
+        state.selection.clear(); state.selection.add(self.item.id)
+        settings = bpy.context.scene.designblender_hardware
+        self.assertEqual(settings.weight, 0)
+        settings.weight = .1
+        saved = store.load(self.root)
+        self.assertAlmostEqual(hardware.find(saved, self.item.id)[1].weight, .1, places=6)
+        hardware.duplicate(saved, self.item.id)
+        source, positions, _ = shape_object.starting_shape(self.root, saved)
+        result = sansar.prepare(saved, source, positions)
+        self.assertEqual(sum('no hardware weight setting' in w for w in result.warnings), 1)
+        for item in saved.pieces[0].hardware:
+            item.weight = 0
+        result = sansar.prepare(saved, source, positions)
+        self.assertFalse(any('no hardware weight setting' in w for w in result.warnings))
+
+    def test_footprint_follows_mesh_edits_scale_turn_and_back_face(self):
+        hardware.set_part(self.g, self.item.id, weight=.1, scale=(-2, 3, 1), rotation=.7, side='back')
+        item = self.item
+        points = np.array([v.co[:2] for v in self.source.data.vertices])
+        c, s = math.cos(.7), math.sin(.7)
+        expected = (points*(-2, -3)) @ np.array(((c, s), (-s, c)))+item.position
+        np.testing.assert_allclose(hardware_mesh.footprints(self.root, self.g)[item.id], expected)
+        self.source.data.vertices[0].co.x += .04
+        self.assertFalse(np.array_equal(hardware_mesh.footprints(self.root, self.g)[item.id], expected))
+        item.weight = 0
+        self.assertEqual(hardware_mesh.footprints(self.root, self.g), {})
+
+    def test_weight_limit_report_uses_the_applied_object_size(self):
+        hardware.set_part(self.g, self.item.id, weight=2000000)
+        editing.add_rectangle(self.g, 'Unplaced sleeve', (.6, 0), (.8, .2))
+        store.save(self.root, self.g)
+        self.root.scale = (.1,)*3
+        bpy.context.view_layer.update()
+        bpy.context.scene.designblender_simulation.gravity = False
+        report = Mock()
+        operator = SimpleNamespace(report=report)
+        try:
+            simulate.DESIGNBLENDER_OT_simulate._start(operator, bpy.context)
+            g = store.load(self.root)
+            mesh, positions, _ = shape_object.starting_shape(self.root, g)
+            data, warnings = solver.cloth_input(g, mesh, positions,
+                hardware_footprints=hardware_mesh.footprints(self.root, g))
+            self.assertTrue(any('for stability' in w for w in warnings))
+            messages = [call.args[1] for call in report.call_args_list]
+            self.assertEqual([w for w in messages if not w.startswith('Left out')], warnings)
+            self.assertTrue(any('Unplaced sleeve' in w for w in messages))
+            np.testing.assert_array_equal(operator.data.point_masses, data.point_masses)
+            self.assertEqual(g.pieces[0].hardware[0].weight, 2000000)
+        finally:
+            simulate._stop()
 
     def test_attached_armature_blends_one_weight_set_and_keeps_rigid_size(self):
         rig, body = rigged_tubes()
