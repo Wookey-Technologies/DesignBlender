@@ -421,8 +421,11 @@ def add_diamond_dart(garment, piece_id, center, width, height, angle=0.0):
 
 
 
-def cut(garment, line_id, sew=True):
-    """Cut a piece along an internal line into two pieces."""
+def cut(garment, line_id, sew=True, gap=False):
+    """Cut a piece along an internal line into two pieces.
+
+    `gap` slides one of them away on the pattern table. Nothing else depends on it.
+    """
     def run(g, check):
         piece, line = _find_line(g, line_id)
         from .symmetry import require_asymmetric
@@ -432,6 +435,7 @@ def cut(garment, line_id, sew=True):
             from . import sewing
             sewing.check_cut(g, [e.id for _, target in lines._targets(g, [line_id], "lines") for e in target.edges], sew)
         operation = _cut_closed_one if line.closed else _cut_open_one
+        chord = None if line.closed else np.subtract(piece.points[line.edges[-1].end], piece.points[line.edges[0].start])
         new_piece, cut_map, moved_ids = operation(g, piece, line, sew, check)
         if link:
             pair, partner = link
@@ -441,9 +445,66 @@ def cut(garment, line_id, sew=True):
             _pair_cut_pieces(g, pair, piece, new_piece, partner, p_new, cut_map, p_cut_map, moved_ids)
             editing._mirror_geometry(g, piece)
             editing._mirror_geometry(g, new_piece)
+        if gap:
+            moved, offset = _cut_gap(g, piece, new_piece, chord)
+            _move_on_table(moved, offset)
+            if link:
+                _move_on_table(partner if moved is piece else p_new, offset * (-1, 1))
         return [piece.id, new_piece.id]
 
     return _apply(garment, run)
+
+
+_CUT_GAP = 0.02  # between two cut edges on the pattern table, as a part of the largest piece's size
+
+
+def _move_on_table(piece, offset):
+    """Slide a piece on the pattern table by an offset in its own frame."""
+    piece.layout.position = editing._vec(editing.to_table(piece, offset))
+
+
+def _apart(first, second, margin):
+    return not (polylines.collide(first, second, margin) or polylines.contains(first, second[:1])[0]
+                or polylines.contains(second, first[:1])[0])
+
+
+def _cut_gap(garment, piece, new_piece, chord):
+    """Choose which side of a cut to slide away, and how far, in its own frame.
+
+    Both new edges can then be picked. The smaller side moves straight away
+    from the cut, unless it would land on another piece. A piece cut out of
+    the middle (no chord) moves past the outline.
+    """
+    outlines = {p.id: to_local(piece, editing.to_table(p, lines._path(p, p.outline))) for p in garment.pieces}
+    gap = _CUT_GAP * max(float(np.hypot(*np.ptp(outline, axis=0))) for outline in outlines.values())
+    small, large = piece, new_piece
+    if _piece_area(piece) > _piece_area(new_piece) * (1 - 1e-6):  # linked halves choose the same side
+        small, large = large, small
+    if chord is None:
+        sides, directions = [(new_piece, piece)], np.array([(1, 0), (-1, 0), (0, 1), (0, -1)], float)
+    else:
+        normal = np.array([-chord[1], chord[0]]) / np.hypot(*chord)
+        sides, directions = [(small, large), (large, small)], np.array([normal, -normal])
+
+    def slides(moving, still, step):
+        """The shortest way out in each direction, nearest first."""
+        a, b = outlines[moving.id], outlines[still.id]
+        furthest = float(np.hypot(*np.ptp(a, axis=0)) + np.hypot(*np.ptp(b, axis=0)))
+        distances = step * np.arange(1, math.ceil(furthest / step) + 2)
+        found = [next(d for d in distances if _apart(a + d * way, b, step * .45)) * way for way in directions]
+        return sorted(found, key=lambda offset: round(float(np.hypot(*offset)), 9))
+
+    def clear(moving, still, offset, step):
+        return all(_apart(outlines[moving.id] + offset, outline, step * .45)
+                   for pid, outline in outlines.items() if pid not in (moving.id, still.id))
+
+    for step in (gap, gap / 2, gap / 4):
+        for moving, still in sides:
+            found = slides(moving, still, step)
+            for offset in found if chord is None else found[:1]:
+                if clear(moving, still, offset, step):
+                    return moving, offset
+    return sides[0][0], slides(*sides[0], gap)[0]
 
 
 def _new_piece_like(garment, piece, points, outline, lines, notches):

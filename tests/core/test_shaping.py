@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
+import itertools
 import math
 import unittest
 
 import numpy as np
 
-from designblender.core import curves, document as doc, editing, placement, sewing, shaping, lines
+from designblender.core import curves, document as doc, editing, lines, mirroring, placement, polylines, sewing, shaping
 from designblender.core.editing import EditError
 from samples import add_rectangle, pair_up, two_panels
 from small_details import pattern
@@ -454,6 +455,103 @@ class CutTest(ShapingTest):
             with self.assertRaises(EditError):
                 shaping.cut(g, bad)
             self.assertEqual(doc.dumps(g), before)
+
+
+class CutGapTest(ShapingTest):
+    """The Cut tool slides the sides apart on the table, so both new edges can be picked."""
+
+    def outline(self, piece):
+        return editing.to_table(piece, lines._path(piece, piece.outline))
+
+    def distance(self, a, b):
+        a, b = self.outline(a), self.outline(b)
+        if polylines.contains(a, b[:1])[0] or polylines.contains(b, a[:1])[0]:
+            return 0.0
+        i, j = (m.ravel() for m in np.mgrid[:len(a) - 1, :len(b) - 1])
+        return float(polylines.segment_distance(a[i], a[i + 1], b[j], b[j + 1]).min())
+
+    def across(self, g, piece, fraction):
+        """A straight line from the bottom edge to the top edge."""
+        return lines.add_line(g, piece.id, [(piece.outline[0].id, fraction), (piece.outline[2].id, 1 - fraction)])
+
+    def test_the_smaller_side_moves_straight_away_and_only_on_the_table(self):
+        for factor in (.05, 1, 20):  # a doll, a person, an elephant
+            for fraction in (.2, .8):
+                with self.subTest(factor=factor, fraction=fraction):
+                    g = doc.new_garment("Cut gap")
+                    piece = add_rectangle(g, "Panel", .4 * factor, .6 * factor)
+                    piece.layout = doc.Layout((.3, -.1), .7)
+                    piece.placement = doc.Placement(location=(.1, .2, .9))
+                    line = self.across(g, piece, fraction)
+                    plain = copy.deepcopy(g)
+                    ids = shaping.cut(plain, line)
+                    self.assertEqual(shaping.cut(g, line, gap=True), ids)
+                    moved = [p for p, q in zip(g.pieces, plain.pieces) if p.layout != q.layout]
+                    self.assertEqual(moved, [min(g.pieces, key=piece_area)])
+                    self.assertAlmostEqual(self.distance(*g.pieces), .02 * np.hypot(.32, .6) * factor)
+                    # Straight away from the cut, which runs along the panel's own Y.
+                    offset = np.subtract(moved[0].layout.position, (.3, -.1)) @ editing._rotation(.7)
+                    self.assertAlmostEqual(offset[1], 0)
+                    for p, q in zip(g.pieces, plain.pieces):
+                        p.layout = q.layout
+                    self.assertEqual(g, plain, "something other than the table layout changed")
+
+    def test_a_piece_cut_out_of_the_middle_moves_past_the_outline(self):
+        g = doc.new_garment("Cutout gap")
+        piece = add_rectangle(g, "Panel", .4, .6)
+        before = copy.deepcopy(piece.layout)
+        line = lines.add_ellipse(g, piece.id, (.25, .2), (.35, .3))
+        _, new = shaping.cut(g, line, gap=True)
+        self.assertEqual(piece.layout, before)
+        self.assertGreater(self.distance(piece, g.piece(new)), .005)
+        low, high = self.outline(g.piece(new)).min(0), self.outline(g.piece(new)).max(0)
+        self.assertGreater(low[0], .4)  # the nearest side
+        self.assertAlmostEqual((low[1] + high[1]) / 2, .25)
+
+    def test_a_deep_scoop_moves_until_its_sides_are_apart_too(self):
+        g = doc.new_garment("Scoop gap")
+        piece = add_rectangle(g, "Panel", .4, .6)
+        top = piece.outline[2]
+        line = lines.add_line(g, piece.id, [(top.id, .3), (.28, .4), (.12, .4), (top.id, .7)])
+        shaping.cut(g, line, gap=True)
+        self.assertGreater(self.distance(*g.pieces), .005)
+
+    def test_linked_halves_move_as_mirror_images(self):
+        for fraction in (.3, .5, .7):
+            with self.subTest(fraction=fraction):
+                g = doc.new_garment("Linked gap")
+                piece = add_rectangle(g, "Left", .4, .6)
+                mirroring.mirror_copy(g, [piece.id])
+                shaping.cut(g, self.across(g, piece, fraction), gap=True)
+                a, b, c, d = g.pieces
+                middle = (.8 + .05) / 2
+                for own, other in ((a, b), (c, d)):
+                    x, y = own.layout.position
+                    np.testing.assert_allclose(other.layout.position, (2 * middle - x, y), atol=1e-12)
+                for first, second in itertools.combinations(g.pieces, 2):
+                    self.assertGreater(self.distance(first, second), .005)
+
+    def test_repeated_cuts_beside_a_close_neighbor_leave_every_piece_apart(self):
+        for order in itertools.permutations((.1, .2, .3)):
+            with self.subTest(order=order):
+                g = doc.new_garment("Strips")
+                piece = add_rectangle(g, "Panel", .4, .6)
+                neighbor = add_rectangle(g, "Neighbor", .2, .6)
+                neighbor.layout.position = (-.205, 0)
+                ids = []
+                for x in order:
+                    ends = []
+                    for y in (0, .6):  # an earlier line may have split these edges
+                        for edge in piece.outline:
+                            (x0, y0), (x1, y1) = piece.points[edge.start], piece.points[edge.end]
+                            if y0 == y1 == y and min(x0, x1) < x < max(x0, x1):
+                                ends.append((edge.id, (x - x0) / (x1 - x0)))
+                    ids.append(lines.add_line(g, piece.id, ends))
+                for line in ids:
+                    shaping.cut(g, line, gap=True)
+                self.assertEqual(len(g.pieces), 5)
+                for first, second in itertools.combinations(g.pieces, 2):
+                    self.assertGreater(self.distance(first, second), .0015, (first.name, second.name))
 
 
 class SpreadTest(ShapingTest):
