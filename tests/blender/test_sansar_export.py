@@ -451,5 +451,6 @@ class SansarExportBlenderTest(unittest.TestCase):
         self.assertTrue(layout.use_property_split)
         self.assertFalse(layout.use_property_decorate)
         self.assertIn(("garment", False), layout.props)
+        self.assertIn(("format", True), layout.props)
         self.assertIn(("facing", True), layout.props)
         self.assertIn(("fabric", True), layout.props)

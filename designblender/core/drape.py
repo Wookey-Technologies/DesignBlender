@@ -47,7 +47,7 @@ def topology(mesh):
     """The generated connectivity needed to keep a folded cloth intact."""
     return dict(triangles=mesh.triangles.tolist(),
                 edges={key: value.tolist() for key, value in mesh.edge_vertices.items()},
-                chains=[dict(seam=c.seam, a=c.a.tolist(), b=c.b.tolist(),
+                chains=[dict(seam=c.seam, a=c.a.tolist(), b=c.b.tolist(), gap=c.gap,
                              fractions=c.fractions.tolist() if c.fractions is not None else None)
                         for c in mesh.chains])
 
@@ -77,8 +77,12 @@ def reuse(shape, mesh):
     u, v = points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]
     if (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0] <= 1e-16).any():
         return None
+    gaps = {}
+    for chain in mesh.chains:
+        gaps[chain.seam] = max(gaps.get(chain.seam, 0), chain.gap)
     chains = [SeamChain(c['seam'], np.array(c['a'], int), np.array(c['b'], int),
-                       np.array(c['fractions']) if c['fractions'] is not None else None)
+                       np.array(c['fractions']) if c['fractions'] is not None else None,
+                       gaps[c['seam']] if c.get('gap', 0) else 0)
               for c in shape.topology['chains']]
     return replace(mesh, rest=rest, vertex_piece=shape.vertex_piece.copy(),
                    triangles=shape.triangles.copy(), triangle_piece=shape.vertex_piece[shape.triangles[:, 0]],

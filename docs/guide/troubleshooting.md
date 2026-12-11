@@ -88,11 +88,14 @@ or the shape before a simulation run.
 | --- | --- |
 | **Changed since the last check** | Run Check Garment again. Old results do not describe the current garment. |
 | A check says **not checked** | Supply the missing input, such as Body, and check again. It is not a pass. |
-| **Inside body** or **Cloth crossings** finds vertices | Use its selection icon to inspect them. Return to Object Mode, fix the placement or pattern and simulate again. |
+| **Inside body**, **Body crossings** or **Cloth crossings** finds vertices | Use its selection icon to inspect the orange mark. Body crossings can occur between cloth points. Return to Object Mode, fix the placement or pattern and simulate again. |
+| Simulate names crossing pieces or a crossing with the body | Click **Show Crossing** to select and frame the mark. Move the cloth apart in 3D or place the pieces again, then simulate. This also applies after editing a draped pattern. |
 | **Open seams** finds gaps | Let sewing finish. Check pairing, enabled state and zipper closure. Unsewn necklines and hems are intentional openings; this check concerns sewn paths. |
 | **Seam lengths** finds a difference | Decide whether you intended gathering. Otherwise adjust the longer or shorter flat edge before sewing. |
 | **Inside-out seams** finds a problem | Inspect the pairing and which face is outward. Reverse a wrongly paired seam and reset tangled placement. |
 | **Older than the simulated shape** | Click Update Finished Mesh after stopping. |
+| Finished mesh still follows the previous body | Choose the new Body, place and drape the cloth for it, then use **Rebuild for Chosen Body**. Confirm the replacement; hidden **Before Body Change** copies keep the old finish and hand edits. |
+| **This changes the shape. Use Frame as Drape** | Adopt a recorded frame with **Use Frame as Drape**, then rebuild. Changing only the finished colorway can update with the recording intact; keep the pattern, drape, face choice and quad size unchanged. |
 | Checks pass but the finished surface shows skin through it | Choose the body used for the drape and Update Finished Mesh. Finishing makes small corrections for smoothing and thickness. If the body moved or the cloth needs a larger change, simulate again first. |
 | Finished mesh reports open seams left unwelded | Fix and close those seams in the simulated garment, then update. Smoothing is not a way to close them. |
 | **…is still open (…mm gap; maximum is 2 mm)** on Sansar export | Watch Sewing and the colored gap lines. Simulate until all seams close, check it, then export again. The panel, check and exporter share the same limit. |

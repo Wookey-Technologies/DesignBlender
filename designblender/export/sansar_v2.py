@@ -1,0 +1,358 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Prepare physical garment data and finish an ordinary GLB as cloth v2."""
+
+import copy
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+from ..core import buttons, curves, editing, measure, sewing
+from ..core.seam_gaps import MAX_SEAM_GAP
+from . import sansar, sansar_glb as glb, sansar_v2_bands, sansar_v2_check
+from .sansar import ExportError
+
+
+@dataclass
+class Garment(sansar.WeldedGarment):
+    triangle_piece: np.ndarray
+    scales: np.ndarray
+    extension: dict
+    lists: list
+
+
+def _fold(value):
+    return dict(angle=value.angle, direction=value.direction)
+
+
+def _runs(segments):
+    """Join edge segments into deterministic paths, retaining each edge once."""
+    neighbors = {}
+    for a, b in segments:
+        if a != b:
+            neighbors.setdefault(int(a), set()).add(int(b))
+            neighbors.setdefault(int(b), set()).add(int(a))
+    while neighbors:
+        start = next((v for v in sorted(neighbors) if len(neighbors[v]) != 2), min(neighbors))
+        path = [start]
+        while neighbors.get(path[-1]):
+            a = path[-1]
+            b = min(neighbors[a])
+            neighbors[a].remove(b)
+            neighbors[b].remove(a)
+            if not neighbors[a]:
+                del neighbors[a]
+            if not neighbors.get(b):
+                neighbors.pop(b, None)
+            path.append(b)
+            if b == start or len(neighbors.get(b, ())) != 1:
+                break
+        yield path
+
+
+def _span_segments(garment, mesh, spans):
+    owners = garment.edge_owners()
+    segments = {}
+    for span in spans:
+        if span.edge not in mesh.edge_vertices:
+            continue
+        piece, edge = owners[span.edge]
+        ids = mesh.edge_vertices[span.edge]
+        curve = editing.edge_curve(piece, edge)
+        if curves.is_line(curve):
+            lengths = np.linalg.norm(np.diff(mesh.rest[ids], axis=0), axis=1)
+            along = np.r_[0, np.cumsum(lengths)] / lengths.sum()
+        else:
+            along = curves.t_to_fraction(curve, [curves.nearest(curve, p)[0] for p in mesh.rest[ids]])
+        low, high = sorted((span.start, span.end))
+        for j, middle in enumerate((along[:-1] + along[1:]) / 2):
+            if low - 1e-9 <= middle <= high + 1e-9:
+                segments.setdefault(piece.id, []).append((ids[j], ids[j + 1]))
+    return segments
+
+
+def _dart_tip(garment, mesh, seam, chain):
+    # Meshing drops shared tips because they exert no sewing force.
+    sides = [_span_segments(garment, mesh, spans) for spans in (seam.a, seam.b)]
+    edges = [set(tuple(sorted(map(int, pair))) for pairs in side.values() for pair in pairs) for side in sides]
+    vertices = [{v for pair in side for v in pair} for side in edges]
+    a, b = chain.a, chain.b
+    if (a == b).any():
+        return a, b
+    tips = vertices[0] & vertices[1]
+    original_a, original_b = a, b
+    for end in (-1, 0):
+        if end == -1 and seam.zipper is not None and seam.zipper.closed != 1:
+            continue
+        for tip in sorted(tips):
+            if all(tuple(sorted((int(ids[end]), tip))) in side for ids, side in zip((original_a, original_b), edges)):
+                if end == -1:
+                    a, b = np.r_[a, tip], np.r_[b, tip]
+                else:
+                    a, b = np.r_[tip, a], np.r_[tip, b]
+                tips.remove(tip)
+                break
+    return a, b
+
+
+def _fabrics(garment, pieces, warnings):
+    fabrics, assigned, used = [], [], {}
+    source = {f.id: f for f in garment.fabrics}
+    for piece in pieces:
+        f = source[piece.fabric or garment.default_fabric]
+        stretch = piece.interfacing.stretch if piece.interfacing else 1
+        bending = piece.interfacing.bending if piece.interfacing else 1
+        key = (f.id, (stretch, bending) if piece.interfacing else None)
+        if key not in used:
+            warp, weft = f.stretch_warp * stretch, f.stretch_weft * stretch
+            poisson = .2 * warp / weft
+            limited = min(poisson, .49, math.nextafter(math.sqrt(warp / weft), 0))
+            if limited != poisson:
+                warnings.append(f'{f.name}: Poisson ratio was limited to {limited:g} for Sansar v2.')
+            used[key] = len(fabrics)
+            fabrics.append(dict(name=f.name + (' (interfacing)' if piece.interfacing else ''),
+                density=f.density, stretchWarp=warp, stretchWeft=weft, shear=f.shear * stretch,
+                bendWarp=f.bend_warp * bending, bendWeft=f.bend_weft * bending,
+                poisson=limited, friction=f.friction, thickness=f.thickness))
+        assigned.append(used[key])
+    return fabrics, assigned
+
+
+def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sections=False, body=None):
+    """Keep piece-local rest charts, weld closed sewing, and retain authored constraints."""
+    if facing not in ('-Y', '+Y'):
+        raise ExportError('Choose Garment Faces -Y or +Y.')
+    if not mesh.pieces or not len(mesh.triangles):
+        raise ExportError('There are no pieces to export.')
+    positions = np.asarray(positions, dtype=float)
+    if positions.shape != (len(mesh.rest), 3) or not np.isfinite(positions).all() or not np.isfinite(mesh.rest).all():
+        raise ExportError('The cloth has invalid coordinates. Check the pattern and simulate again.')
+    pieces = [garment.piece(pid) for pid in mesh.pieces]
+    chains = sewing.sewn_runs(garment, mesh)
+    # Pieces sewn onto an internal line stay separate surfaces: a welded line
+    # there would give one edge three triangles.
+    closed = [c for c in chains if not c.gap and (np.linalg.norm(positions[c.a] - positions[c.b], axis=1) <= MAX_SEAM_GAP).all()]
+    binding, welded_pos = sansar._weld(pieces, mesh, positions, closed)
+    if facing == '-Y':
+        welded_pos[:, :2] *= -1
+    triangles = binding[mesh.triangles]
+    sansar._check_topology(pieces, mesh, welded_pos, triangles)
+    if (np.abs(welded_pos) > 100).any():
+        raise ExportError('Move the garment within 100 m of the origin before exporting.')
+    uvs = sansar.pattern_uvs(pieces, mesh)
+    rest = mesh.rest.copy()
+    for i, piece in enumerate(pieces):
+        own = mesh.vertex_piece == i
+        rotation = editing._rotation(piece.grain)
+        rest[own] = (rest[own] @ rotation * (1 - piece.shrink_weft / 100, 1 - piece.shrink_warp / 100)) @ rotation.T
+    corner_rest = rest[mesh.triangles]
+    sansar_v2_check._rest_check(corner_rest.astype(np.float32).astype(float))
+    from ..core.steam import triangle_values
+    scales = (1 - triangle_values(garment, mesh) / 100).astype(np.float32)
+    materials, tri_material, _ = sansar._materials(garment, pieces, mesh, sansar.DEFAULT_FABRIC, material_sections)
+    warnings, lists = [], []
+
+    def listing(values, shape='SCALAR', component=5123):
+        lists.append((np.asarray(values), shape, component))
+        return len(lists) - 1
+
+    fabrics, assigned = _fabrics(garment, pieces, warnings)
+    ext = dict(schemaVersion=2, mesh=0, particleCount=len(welded_pos), fabrics=fabrics,
+               pieces=[dict(name=p.name, id=p.id, fabric=f, grain=p.grain, layer=p.layer, pressure=p.pressure)
+                       for p, f in zip(pieces, assigned)])
+    if body is not None:
+        ext['body'] = dict(kind='custom', pose='bind', **{k: body[k] for k in ('meshSha256', 'clearance') if k in body})
+    seams, sewn = [], set()
+    seam_by_id = {s.id: s for s in garment.seams}
+    closed_ids = {id(c) for c in closed}
+    for chain in chains:
+        seam = seam_by_id[chain.seam]
+        item = dict(name=seam.id, id=seam.id, fold=_fold(seam.fold))
+        a, b = _dart_tip(garment, mesh, seam, chain)
+        a, b = binding[a], binding[b]
+        if id(chain) in closed_ids:
+            for path in _runs(zip(a[:-1], a[1:])):
+                seams.append(dict(item, kind='welded', particles=listing(path)))
+        else:
+            pairs = np.column_stack((a, b))
+            # Seams that meet at a corner share its pair; the format lists it once.
+            kept = []
+            for i, pair in enumerate(pairs):
+                key = tuple(sorted(map(int, pair)))
+                if key not in sewn:
+                    sewn.add(key)
+                    kept.append(i)
+            if not (pairs[kept, 0] != pairs[kept, 1]).any():
+                continue
+            if chain.gap or (len(kept) < len(pairs) and (len(kept) < 2 or np.ptp(kept) != len(kept) - 1)):
+                del item['fold']
+            seams.append(dict(item, kind='stitched', pairs=listing(pairs[kept], 'VEC2')))
+    folds = []
+    for piece in pieces:
+        for line in piece.lines:
+            if line.hole or not line.fold.angle:
+                continue
+            segments = [(binding[a], binding[b]) for edge in line.edges if edge.id in mesh.edge_vertices
+                        for a, b in zip(mesh.edge_vertices[edge.id][:-1], mesh.edge_vertices[edge.id][1:])]
+            for path in _runs(segments):
+                folds.append(dict(name=line.id, id=line.id, particles=listing(path), fold=_fold(line.fold)))
+    attachments = []
+    metric = corner_rest.astype(np.float32).astype(float)
+    u, v = metric[:, 1] - metric[:, 0], metric[:, 2] - metric[:, 0]
+    thirds = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) * scales.astype(float)**2 / 6
+    area = np.bincount(triangles.ravel(), weights=np.repeat(thirds, 3), minlength=len(welded_pos))
+    for band in garment.attachments:
+        if not band.enabled:
+            continue
+        fraction = sansar_v2_bands.coverage(garment, mesh, band)
+        covered = np.bincount(triangles.ravel(), weights=np.repeat(thirds * fraction, 3), minlength=len(area))
+        ids = np.flatnonzero(covered > 0)
+        if len(ids):
+            item = dict(name=band.id, kind='body', region=band.region, particles=listing(ids),
+                        weights=listing(np.clip(covered[ids] / area[ids], 0, 1), component=5126))
+            if band.stiffness is not None:
+                item['stiffness'] = band.stiffness
+            attachments.append(item)
+    for piece in pieces:
+        if piece.state != 'active':
+            continue
+        faces = mesh.triangles[mesh.triangle_piece == mesh.pieces.index(piece.id)]
+        flat = mesh.rest[faces]
+        for pin in piece.pins:
+            if pin.enabled:
+                foot, _ = measure.tri_closest_features(np.asarray(pin.position), *flat.transpose(1, 0, 2))
+                ids = np.unique(binding[faces[np.linalg.norm(foot - pin.position, axis=1) <= pin.radius]])
+                if len(ids):
+                    attachments.append(dict(name=pin.id, kind='pin' if pin.hold == 'space' else 'body', particles=listing(ids)))
+    for elastic in garment.elastics:
+        ratio = max(.5, elastic.relaxed / 100)
+        if elastic.relaxed < 50:
+            warnings.append(f'{elastic.id}: relaxed elastic length was limited to 50% for Sansar v2.')
+        for segments in _span_segments(garment, mesh, elastic.spans).values():
+            for path in _runs(segments):
+                ids = binding[path].tolist()
+                closed_path = ids[0] == ids[-1]
+                if closed_path:
+                    ids.pop()
+                attachments.append(dict(name=elastic.id, kind='elastic', particles=listing(ids),
+                    relaxed=ratio, strength=elastic.strength, closed=closed_path))
+    paired = {tuple(sorted(map(int, pair))) for seam in seams if seam['kind'] == 'stitched'
+              for pair in lists[seam['pairs']][0]}
+    for pa, a, pb, b, button_id in buttons.fastened_pairs(garment):
+        if pa not in mesh.pieces or pb not in mesh.pieces:
+            continue
+        ids = []
+        for pid, point in ((pa, a), (pb, b)):
+            own = np.flatnonzero(mesh.vertex_piece == mesh.pieces.index(pid))
+            ids.append(int(binding[own[np.argmin(np.linalg.norm(mesh.rest[own] - point, axis=1))]]))
+        key = tuple(sorted(ids))
+        if ids[0] != ids[1] and key not in paired:
+            seams.append(dict(name=button_id, id=button_id, kind='stitched', pairs=listing([ids], 'VEC2')))
+            paired.add(key)
+    for key, values in (('seams', seams), ('folds', folds), ('attachments', attachments)):
+        if values:
+            ext[key] = values
+    for piece in pieces:
+        for item in piece.hardware:
+            warnings.append(f'{item.name} ({piece.name}): Sansar v2 leaves out hardware geometry and its {item.weight:g} g weight.')
+        for item in piece.buttons + piece.buttonholes:
+            warnings.append(f'{item.id} ({piece.name}): Sansar v2 leaves out button and buttonhole geometry.')
+    for trim in garment.trims:
+        warnings.append(f'{trim.name}: Sansar v2 leaves out piping and binding geometry.')
+    for seam in garment.seams:
+        if seam.zipper:
+            warnings.append(f'{seam.id}: Sansar v2 leaves out zipper teeth and slider pulls.')
+    return Garment(welded_pos, triangles, corner_rest, uvs, materials, tri_material, warnings,
+                   mesh.triangle_piece, scales, ext, lists)
+
+
+def _append(doc, binary, values, shape, component=5126, target=None, bounds=False):
+    dtype = {5126: '<f4', 5123: '<u2', 5125: '<u4'}[component]
+    values = np.asarray(values, dtype=dtype)
+    binary.extend(b'\0' * (-len(binary) % 4))
+    view = dict(buffer=0, byteOffset=len(binary), byteLength=values.nbytes)
+    if target:
+        view['target'] = target
+    binary.extend(values.tobytes())
+    doc.setdefault('bufferViews', []).append(view)
+    accessor = dict(bufferView=len(doc['bufferViews']) - 1, componentType=component, count=len(values), type=shape)
+    if bounds:
+        rows = values.reshape(len(values), -1)
+        accessor.update(min=rows.min(axis=0).tolist(), max=rows.max(axis=0).tolist())
+    doc.setdefault('accessors', []).append(accessor)
+    return len(doc['accessors']) - 1
+
+
+def finish_glb(garment, doc, binary, exporter_version='0.1.0', blender_version=''):
+    """Recover Blender's material order, append cloth accessors, and check saved bytes."""
+    glb.check_render_content(doc, len(binary))
+    original = copy.deepcopy(doc)
+    access = sansar_v2_check.Accessors(original, binary)
+    # The mesh is written again below, so keep only the images from Blender's file.
+    source, binary = binary, bytearray()
+    doc['accessors'], doc['bufferViews'] = [], []
+    for image in doc.get('images', []):
+        view = original['bufferViews'][image['bufferView']]
+        start = view.get('byteOffset', 0)
+        binary.extend(b'\0' * (-len(binary) % 4))
+        image['bufferView'] = len(doc['bufferViews'])
+        doc['bufferViews'].append(dict(buffer=0, byteOffset=len(binary), byteLength=view['byteLength']))
+        binary.extend(source[start:start + view['byteLength']])
+    ext = dict(garment.extension)
+    lookup = {tuple(sorted(tri)): i for i, tri in enumerate(garment.triangles.tolist())}
+    scales, exported = [], set()
+    for prim in doc['meshes'][0]['primitives']:
+        attrs = prim['attributes']
+        old = {key: access.read(index) for key, index in attrs.items()}
+        if glb.PARTICLE_ATTRIBUTE not in old:
+            raise ExportError('glTF export dropped the particle binding attribute.')
+        ids = sansar_v2_check._integers(old[glb.PARTICLE_ATTRIBUTE], len(garment.positions), glb.PARTICLE_ATTRIBUTE)
+        indices = access.read(prim['indices']).reshape(-1, 3)
+        rows, rest, pieces, new_ix, seen = [], [], [], [], {}
+        for face in indices:
+            particle_tri = ids[face]
+            t = lookup.get(tuple(sorted(particle_tri.tolist())))
+            if t is None or t in exported:
+                raise ExportError("glTF export changed the garment's triangles.")
+            exported.add(t)
+            scales.append(garment.scales[t])
+            corners = {int(p): k for k, p in enumerate(garment.triangles[t])}
+            for vertex, particle in zip(face, particle_tri):
+                chart = garment.corner_rest[t, corners[int(particle)]]
+                piece = int(garment.triangle_piece[t])
+                key = (int(vertex), *chart, piece)
+                if key not in seen:
+                    seen[key] = len(rows)
+                    rows.append(vertex)
+                    rest.append(chart)
+                    pieces.append(piece)
+                new_ix.append(seen[key])
+        for key, values in old.items():
+            shape = original['accessors'][attrs[key]]['type']
+            prim['attributes'][key] = _append(doc, binary, values[rows], shape, target=34962, bounds=key == 'POSITION')
+        prim['attributes']['_SANSAR_REST'] = _append(doc, binary, rest, 'VEC2', target=34962)
+        prim['attributes']['_SANSAR_PIECE'] = _append(doc, binary, pieces, 'SCALAR', target=34962)
+        prim['indices'] = _append(doc, binary, new_ix, 'SCALAR', 5123 if len(rows) <= 65535 else 5125, target=34963)
+    if len(exported) != len(garment.triangles):
+        raise ExportError("glTF export changed the garment's triangles.")
+    refs = [_append(doc, binary, values, shape, component) for values, shape, component in garment.lists]
+    for key in ('seams', 'folds', 'attachments'):
+        ext[key] = [dict(item) for item in ext.get(key, [])]
+        for item in ext[key]:
+            for field in ('particles', 'pairs', 'restLength', 'weights'):
+                if field in item:
+                    item[field] = refs[item[field]]
+        if not ext[key]:
+            del ext[key]
+    if np.any(garment.scales != 1):
+        ext['triangleRestScale'] = _append(doc, binary, scales, 'SCALAR')
+    ext['exporter'] = dict(name='DesignBlender', version=exporter_version, blender=blender_version)
+    doc.setdefault('extensions', {})[glb.EXTENSION] = ext
+    doc['extensionsUsed'] = [glb.EXTENSION]
+    doc['buffers'][0]['byteLength'] = len(binary)
+    data = glb.write_glb(doc, binary)
+    try:
+        sansar_v2_check.check(data)
+    except glb.GlbError as error:
+        raise ExportError(str(error)) from error
+    return data

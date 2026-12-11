@@ -24,6 +24,13 @@ def combine(garments):
     if len(garments) == 1:
         data = garments[0][1]
         return data, [slice(0, len(data.positions))]
+    sewn_on = [f'{name}: {piece}' for name, data, _ in garments for piece in data.surface_names]
+    thicknesses = [max(f.thickness for f in data.fabrics) for _, data, _ in garments]
+    # The thickest fabric sets the space under every sewn-on piece. Seam checks
+    # allow 2 mm, so a smaller difference leaves the garment's own seams closed.
+    if sewn_on and max(thicknesses) - min(thicknesses) > .001:
+        raise SolverError(f"{' and '.join(sewn_on)}: sewing onto internal lines needs garments whose thickest fabrics "
+                          "are within 1 mm of each other. Simulate these garments separately or match their thicknesses.")
     positions, rest, triangles, metric, locked, materials = [], [], [], [], [], []
     fabrics, seams, angles, holds, pins, buttons, elastics, layers, pressures = ([] for _ in range(9))
     folds, ranges, masses, level, offset, left = {}, [], [], 0, 0, 0.
@@ -62,7 +69,8 @@ def combine(garments):
         seams=seams, fabrics=fabrics, triangle_fabric=np.concatenate(materials), folds=folds,
         seam_angles=angles, holds=holds, pins=pins, buttons=buttons, elastics=elastics,
         metric_rest=any(d.metric_rest for _, d, _ in garments), layers=(np.asarray(layers) - 1000).tolist(),
-        pressures=pressures if any(pressures) else [], point_masses=masses if any(masses) else [], garments=ranges)
+        pressures=pressures if any(pressures) else [], point_masses=masses if any(masses) else [], garments=ranges,
+        surface_names=[f'{name}: {piece}' for name, data, _ in garments for piece in data.surface_names])
     if values.keys() != {f.name for f in fields(ClothInput)}:
         raise RuntimeError('Handle every ClothInput field when combining garments')
     result = ClothInput(**values)

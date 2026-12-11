@@ -117,9 +117,11 @@ def build(garment, shape, chains):
         ids = np.flatnonzero(valid)
         ids = ids[active[own[a[ids]]] & active[own[b[ids]]]]
         gaps = np.linalg.norm(shape.positions[a[ids]] - shape.positions[b[ids]], axis=1)
-        close[ids] = gaps <= MAX_WELD_GAP
-        if np.any(gaps > MAX_WELD_GAP):
+        close[ids] = np.abs(gaps-chain.gap) <= MAX_WELD_GAP
+        if np.any(np.abs(gaps-chain.gap) > MAX_WELD_GAP):
             opened.add(chain.seam)
+        if chain.gap:
+            continue
         for i in np.flatnonzero(close[:-1] & close[1:]):
             u, v, x, y = int(a[i]), int(a[i + 1]), int(b[i]), int(b[i + 1])
             ea, eb = edges.get(tuple(sorted((u, v))), ()), edges.get(tuple(sorted((x, y))), ())

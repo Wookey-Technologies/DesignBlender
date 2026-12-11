@@ -37,6 +37,7 @@ class SeamChain:
     a: np.ndarray
     b: np.ndarray
     fractions: np.ndarray | None = None  # position along the whole seam, including breaks
+    gap: float = 0  # interior joins keep their two cloth surfaces apart
 
 
 @dataclass
@@ -99,8 +100,26 @@ def build(garment, cdt, pieces=None, *, piece_mesher=None):
     )
     from . import drape
     mesh.pattern = drape.pattern(garment)
+    _surface_seams(garment, mesh)
     _separate_sewn_edges(mesh)
     return mesh
+
+
+def _surface_seams(garment, mesh):
+    if not mesh.chains:
+        return
+    edges = {}
+    for tri in mesh.triangles:
+        for a, b in zip(tri, np.roll(tri, -1)):
+            key = tuple(sorted((a, b)))
+            edges[key] = edges.get(key, 0) + 1
+    fabrics = {f.id: f for f in garment.fabrics}
+    thickness = max((fabrics[garment.piece(pid).fabric or garment.default_fabric].thickness
+                     for pid in mesh.pieces), default=0)
+    for chain in mesh.chains:
+        if any(edges.get(tuple(sorted((a, b)))) == 2 for side in (chain.a, chain.b)
+               for a, b in zip(side, side[1:])):
+            chain.gap = thickness + .0015
 
 
 def _separate_sewn_edges(mesh):
@@ -116,6 +135,8 @@ def _separate_sewn_edges(mesh):
         return int(i)
 
     for chain in mesh.chains:
+        if chain.gap:
+            continue
         for a, b in zip(chain.a, chain.b):
             parent[root(b)] = root(a)
     owners = {}

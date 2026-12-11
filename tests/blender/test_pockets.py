@@ -1,0 +1,394 @@
+# SPDX-License-Identifier: Apache-2.0
+import copy
+import unittest
+
+import numpy as np
+
+from designblender import solver
+from designblender.blender.delaunay import cdt
+from designblender.core import checks, drape, finish, meshing, quads, surface_seams
+from designblender.core.document import Fold
+from designblender.export import sansar
+from pockets import STEP, coupon, line, measure, worn
+
+
+class InteriorSewingTest(unittest.TestCase):
+    def test_issue_156_four_steps(self):
+        # 40 x 40 cm panel; 10 x 10 cm patch; 10 cm internal line; free placement, no gravity.
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        g = new_garment('Issue 156')
+        g.particle_distance = .025
+        panel = add_rectangle(g, 'Panel', .4, .4)
+        patch = add_rectangle(g, 'Patch', .1, .1)
+        target = line(g, panel, [(.15, .15), (.25, .15)])
+        g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[0].id)], [Span(target.edges[0].id)]))
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        start[mesh.vertex_piece == 1] += (.15, -.02, .04)
+        data, _ = solver.cloth_input(g, mesh, start)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(2400):
+                sim.step(STEP)
+            print('issue 156', measure(g, mesh, sim.positions()), flush=True)
+            self.assertTrue(sim.sewn())
+            report = measure(g, mesh, sim.positions())
+            self.assertLess(report['gap_error_mm'], 1)
+            self.assertGreater(report['side_mm'], 0)
+            self.assertEqual(report['crossings'], 0)
+        finally:
+            sim.close()
+
+    def test_three_sides_closed_line_easing_loop_and_internal_to_internal(self):
+        for kind, closed, ease in [('pocket', False, 1), ('pocket', True, 1), ('pocket', False, 1.15),
+                                   ('loop', False, 1), ('lining', False, 1)]:
+            for side in (1, -1):
+                with self.subTest(kind=kind, closed=closed, ease=ease, side=side):
+                    g, mesh, start = coupon(kind, side, ease, closed, frozen=True)
+                    data, _ = solver.cloth_input(g, mesh, start)
+                    sim = solver.backend().start(data, gravity=0)
+                    try:
+                        for _ in range(480):
+                            sim.step(STEP)
+                        self.assertTrue(sim.sewn())
+                        now = sim.positions()
+                        np.testing.assert_array_equal(now[mesh.vertex_piece == 0], start[mesh.vertex_piece == 0])
+                        report = measure(g, mesh, now, side=side)
+                        self.assertLess(report['gap_error_mm'], 1)
+                        self.assertGreater(report['side_mm'], 0)
+                        self.assertGreater(report['surface_side_mm'], 0)
+                        self.assertEqual(report['crossings'], 0)
+                    finally:
+                        sim.close()
+
+    def test_layers_override_starting_side_and_coincident_cloth_uses_front(self):
+        for layer, start_side, expected in [(2, -1, 1), (-1, 1, -1), (0, 0, 1), (0, -1, -1)]:
+            g, mesh, start = coupon(side=start_side, frozen=True)
+            g.pieces[1].layer = layer
+            data, _ = solver.cloth_input(g, mesh, start)
+            sim = solver.backend().start(data, gravity=0)
+            try:
+                for _ in range(360):
+                    sim.step(STEP)
+                now = sim.positions()
+                self.assertGreater(((now[mesh.vertex_piece == 1, 2]-1)*expected).min(), 0)
+                self.assertTrue(sim.sewn())
+            finally:
+                sim.close()
+
+    def test_finish_quads_check_and_v1_keep_separate_sheets(self):
+        g, mesh, start = coupon(frozen=True)
+        start[mesh.vertex_piece == 1, 2] = 1+mesh.chains[0].gap
+        self.assertEqual(checks.check_open_seams(start, mesh.chains).count, 0)
+        shape = drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, start)
+        result = finish.build(g, shape, mesh.chains)
+        self.assertEqual(len(result.positions), len(start))
+        self.assertEqual(result.open_seams, 0)
+        target = quads.mesh(g, cdt, .02)
+        carried = quads.carry(shape, target, mesh.chains)
+        for chain in target.chains:
+            self.assertGreater(np.linalg.norm(carried.positions[chain.a]-carried.positions[chain.b], axis=1).min(), .001)
+        finished = quads.build(g, carried, target)
+        self.assertEqual(finished.open_seams, 0)
+        with self.assertRaisesRegex(sansar.ExportError, 'Coat front.*Patch pocket.*v1.*internal line'):
+            sansar.prepare(g, mesh, start)
+
+    def test_seam_fold_ignored_and_line_fold_preserved_in_input(self):
+        g, mesh, start = coupon()
+        g.seams[0].fold = Fold(.7)
+        g.pieces[0].lines[0].fold = Fold(.4)
+        data, warnings = solver.cloth_input(g, mesh, start)
+        self.assertEqual(data.seam_angles, [0, 0, 0])
+        self.assertEqual(set(data.folds.values()), {.4})
+        self.assertTrue(any('Coat front' in w and 'Patch pocket' in w and 'ignored' in w for w in warnings))
+
+    def test_supporting_line_keeps_its_fold_while_the_flap_hinges(self):
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        from test_folds import angle_at_fold
+        for direction, sign in [('mountain', 1), ('valley', -1)]:
+            g = new_garment('Fold under a flap')
+            g.particle_distance = .01
+            base = add_rectangle(g, 'Folded front', .08, .06)
+            fold = line(g, base, [(.04, 0), (.04, .06)])
+            fold.fold = Fold(.8, direction)
+            patch = add_rectangle(g, 'Flap', .02, .06)
+            g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[3].id, 1, 0)], [Span(fold.edges[0].id)]))
+            mesh = meshing.build(g, cdt)
+            start = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+            start[mesh.vertex_piece == 1] += (.04, 0, .006)
+            data, _ = solver.cloth_input(g, mesh, start)
+            data.locked[:] = (mesh.vertex_piece == 0) & (mesh.rest[:, 0] <= .04+1e-8)
+            sim = solver.backend().start(data, gravity=0)
+            try:
+                for _ in range(7200):
+                    sim.step(STEP)
+                self.assertAlmostEqual(angle_at_fold(mesh, sim.positions(), 'line'), sign*np.degrees(.8), delta=3)
+                self.assertTrue(sim.sewn())
+                self.assertEqual(checks.check_cloth_crossings(sim.positions(), mesh.triangles, mesh.chains).count, 0)
+            finally:
+                sim.close()
+
+    def test_one_periodic_seam_and_drape_reuse_after_thickness_change(self):
+        from designblender.core.document import Seam
+        g, _, _ = coupon(closed=True, frozen=True)
+        seams = g.seams[:]
+        g.seams[:] = [Seam(seams[0].id, [span for s in seams for span in s.a], [span for s in seams for span in s.b])]
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        start[mesh.vertex_piece == 1] += (.15, .1, mesh.chains[0].gap)
+        data, _ = solver.cloth_input(g, mesh, start)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(120):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+        finally:
+            sim.close()
+        shape = drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, start,
+                            mesh.pattern, drape.topology(mesh))
+        g.fabrics[0].thickness *= 2
+        new = meshing.build(g, cdt)
+        kept = drape.reuse(shape, new)
+        self.assertIsNotNone(kept)
+        self.assertEqual(kept.chains[0].gap, g.fabrics[0].thickness+.0015)
+
+    def test_place_on_lines_matches_corners_and_saved_topology_retains_gap(self):
+        g, mesh, start = coupon()
+        own = mesh.vertex_piece == 1
+        start[own] += (1, 2, .3)
+        frames = surface_seams.placements(g, mesh, start, [g.pieces[1].id])
+        rotation, location = frames[g.pieces[1].id]
+        start[own] = np.column_stack((mesh.rest[own], np.zeros(own.sum()))) @ rotation.T + location
+        self.assertEqual(checks.check_open_seams(start, mesh.chains).count, 0)
+        self.assertGreater(np.linalg.det(rotation), .999)
+        topology = drape.topology(mesh)
+        self.assertEqual([c['gap'] for c in topology['chains']], [c.gap for c in mesh.chains])
+
+    def test_single_line_placement_keeps_the_lining_upright(self):
+        g, mesh, start = coupon('lining')
+        own = mesh.vertex_piece == 1
+        start[own] += (1, 2, .3)
+        rotation, location = surface_seams.placements(g, mesh, start, [g.pieces[1].id])[g.pieces[1].id]
+        np.testing.assert_allclose(rotation, np.eye(3), atol=1e-7)
+        start[own] = np.column_stack((mesh.rest[own], np.zeros(own.sum()))) @ rotation.T + location
+        self.assertEqual(checks.check_open_seams(start, mesh.chains).count, 0)
+
+    def test_worn_gravity_pocket_on_leg_and_four_legged_coat_loop_and_lining(self):
+        for kind, animal in [('pocket', False), ('pocket', True), ('loop', False), ('lining', False)]:
+            with self.subTest(kind=kind, animal=animal):
+                g, mesh, data, body = worn(kind, animal)
+                sim = solver.backend().start(data, [body])
+                try:
+                    for step in range(720):
+                        sim.step(STEP)
+                        if step % 120 == 119:
+                            report = measure(g, mesh, sim.positions(), body)
+                            self.assertEqual(report['crossings'], 0)
+                            self.assertEqual(report['inside'], 0)
+                    self.assertTrue(sim.sewn())
+                    self.assertLess(report['gap_error_mm'], 1)
+                    self.assertGreater(report['side_mm'], 0)
+                    print(kind, animal, report, flush=True)
+                finally:
+                    sim.close()
+
+    def test_moving_body_and_hard_hand_pull_keep_pocket_on_chosen_side(self):
+        from pockets import moving_pull
+        _, _, _, _, report = moving_pull()
+        self.assertEqual(report['inside'], 0)
+        self.assertEqual(report['crossings'], 0)
+        self.assertGreater(report['min_pull_side_mm'], 0)
+        self.assertGreater(report['hand_move_mm'], 5)
+        self.assertLess(report['max_pull_gap_error_mm'], 2)
+        self.assertLess(report['gap_error_mm'], 1)
+        print('moving/pull', report, flush=True)
+
+    def test_fit_steam_fastened_button_and_multiple_garments(self):
+        from designblender.core import buttons
+        from designblender.solver import outfit
+        g, mesh, positions = coupon(frozen=True)
+        button = buttons.add(g, g.pieces[0].id, (.2, .19))
+        hole = buttons.add(g, g.pieces[1].id, (.05, .09), buttonhole=True)
+        buttons.fasten(g, [button.id], [hole.id])
+        data, _ = solver.cloth_input(g, mesh, positions)
+        other = copy.deepcopy(data)
+        other.positions = other.positions+(0, 0, .2)
+        combined, regions = outfit.combine([('First coat', data, False), ('Second coat', other, False)])
+        self.assertTrue(combined.surface_names)
+        thick = copy.deepcopy(other)
+        thick.fabrics[0].thickness = data.fabrics[0].thickness+.002
+        with self.assertRaisesRegex(solver.SolverError, 'First coat:.*Patch pocket.*within 1 mm'):
+            outfit.combine([('First coat', data, False), ('Thick coat', thick, False)])
+        sim = solver.backend().start(combined, gravity=0)
+        try:
+            for _ in range(240):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            self.assertAlmostEqual(sim.set_rest_scale(1.01), 1.01)
+            target = np.where(combined.locked[combined.triangles].all(axis=1), 1, .99)
+            for _ in range(20):
+                sim.set_triangle_rest_scales(target)
+                sim.step(STEP)
+            for _ in range(240):
+                sim.step(STEP)
+            now = sim.positions()
+            for region in regions:
+                report = measure(g, mesh, now[region])
+                self.assertLess(report['gap_error_mm'], 1)
+                self.assertGreater(report['side_mm'], 0)
+                self.assertEqual(report['crossings'], 0)
+        finally:
+            sim.close()
+
+    def test_a_thicker_garment_in_the_outfit_keeps_pocket_seams_closed(self):
+        from designblender.core.seam_gaps import MAX_SEAM_GAP, SeamGaps
+        from designblender.solver import outfit
+        g, mesh, positions = coupon(frozen=True)
+        data, _ = solver.cloth_input(g, mesh, positions)
+        thick = copy.deepcopy(data)
+        thick.positions = thick.positions+(0, 0, .2)
+        thick.fabrics[0].thickness = data.fabrics[0].thickness+.0009
+        combined, regions = outfit.combine([('Shirt', data, False), ('Denim jacket', thick, False)])
+        sim = solver.backend().start(combined, gravity=0)
+        try:
+            for _ in range(600):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            result = sim.positions()
+        finally:
+            sim.close()
+        # The shirt's own check still uses its thinner fabric.
+        seams = SeamGaps(mesh.chains)
+        self.assertFalse(seams.open_seams(seams.measure(result[regions[0]], MAX_SEAM_GAP)))
+        self.assertEqual(checks.check_cloth_crossings(result, combined.triangles).count, 0)
+
+    def test_sansar_v2_keeps_sewn_on_pieces_as_unfolded_stitches(self):
+        from designblender.export import sansar_v2, sansar_v2_check
+        from core.test_sansar_v2_export import listing, render
+        for closed in (False, True):
+            with self.subTest(closed=closed):
+                g, mesh, positions = coupon(closed=closed, frozen=True)
+                data, _ = solver.cloth_input(g, mesh, positions)
+                prepared = sansar_v2.prepare(g, mesh, data.positions)
+                self.assertEqual(len(prepared.positions), len(mesh.rest), 'The two surfaces stay separate')
+                seams = prepared.extension['seams']
+                self.assertEqual({s['kind'] for s in seams}, {'stitched'})
+                self.assertFalse(any('fold' in s or 'restLength' in s for s in seams))
+                pairs = np.concatenate([listing(prepared, s, 'pairs') for s in seams])
+                sewn = {tuple(sorted(map(int, pair))) for c in mesh.chains for pair in zip(c.a, c.b)}
+                self.assertEqual({tuple(sorted(map(int, pair))) for pair in pairs}, sewn)
+                self.assertEqual(len(pairs), len(sewn), 'List a shared corner once')
+                doc, binary = render(prepared)
+                sansar_v2_check.check(sansar_v2.finish_glb(prepared, doc, binary))
+
+    def test_named_sizes_and_mirrored_pieces_keep_their_interior_sewing(self):
+        from designblender.core import mirroring, sizes
+        g, _, _ = coupon()
+        originals = [p.id for p in g.pieces]
+        mirrored = mirroring.mirror_copy(g, originals)
+        self.assertEqual(len(g.seams), 6)
+        sizes.from_percent(g, {'Large': 105})
+        sizes.switch(g, 'Large')
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        for i in (0, 2):
+            own = mesh.vertex_piece == i
+            positions[own, 0] += i
+        selected = [originals[1], mirrored[1].id]
+        frames = surface_seams.placements(g, mesh, positions, selected)
+        for pid, (rotation, location) in frames.items():
+            own = mesh.vertex_piece == mesh.pieces.index(pid)
+            positions[own] = np.column_stack((mesh.rest[own], np.zeros(own.sum()))) @ rotation.T + location
+        data, _ = solver.cloth_input(g, mesh, positions)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(240):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            self.assertEqual(checks.check_open_seams(sim.positions(), mesh.chains).count, 0)
+        finally:
+            sim.close()
+
+    def test_refusal_names_both_pieces_before_simulating(self):
+        g, mesh, positions = coupon()
+        data, _ = solver.cloth_input(g, mesh, positions)
+        a, b = data.seams[0]
+        data.seams[0] = (np.array([a[0], a[-1]]), np.array([b[0], b[-1]]))
+        with self.assertRaisesRegex(solver.SolverError, 'Coat front and Patch pocket.*sewing line'):
+            solver.backend().start(data, gravity=0)
+
+    def test_pocket_crosses_a_join_between_two_supporting_pieces(self):
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        g = new_garment('Pocket over a panel join')
+        g.particle_distance = .025
+        left, right = [add_rectangle(g, name, .2, .4) for name in ('Left front', 'Right front')]
+        patch = add_rectangle(g, 'Pocket', .1, .12)
+        a = line(g, left, [(.15, .22), (.15, .1), (.2, .1)])
+        b = line(g, right, [(0, .1), (.05, .1), (.05, .22)])
+        g.seams.append(Seam(g.new_id('seam'), [Span(left.outline[1].id)], [Span(right.outline[3].id, 1, 0)]))
+        g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[3].id), Span(patch.outline[0].id, 0, .5)],
+                           [Span(e.id) for e in a.edges]))
+        g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[0].id, .5, 1), Span(patch.outline[1].id)],
+                           [Span(e.id) for e in b.edges]))
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        positions[mesh.vertex_piece == 1, 0] += .2
+        positions[mesh.vertex_piece == 2] += (.15, .1, .006)
+        data, _ = solver.cloth_input(g, mesh, positions)
+        data.locked[:] = mesh.vertex_piece != 2
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(480):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            report = measure(g, mesh, sim.positions())
+            self.assertLess(report['gap_error_mm'], 1)
+            self.assertEqual(report['crossings'], 0)
+            self.assertGreater(report['side_mm'], 0)
+        finally:
+            sim.close()
+
+    def test_second_pocket_near_an_edge_and_across_a_sewn_dart(self):
+        from designblender.core import shaping
+        from designblender.core.document import Seam, Span
+        from samples import add_rectangle
+        from designblender.core.document import new_garment
+        g = new_garment('Pocket across a dart')
+        g.particle_distance = .025
+        base = add_rectangle(g, 'Darted front', .4, .4)
+        patch = add_rectangle(g, 'Pocket', .1, .12)
+        shaping.add_dart(g, base.outline[0].id, .5, .02, .16)
+        base = g.pieces[0]
+        left = line(g, base, [(.15, .22), (.15, .1), (.19625, .1)])
+        right = line(g, base, [(.20375, .1), (.25, .1), (.25, .22)])
+        g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[3].id), Span(patch.outline[0].id, 0, .5)],
+                           [Span(e.id) for e in left.edges]))
+        g.seams.append(Seam(g.new_id('seam'), [Span(patch.outline[0].id, .5, 1), Span(patch.outline[1].id)],
+                           [Span(e.id) for e in right.edges]))
+        pocket = add_rectangle(g, 'Small pocket', .06, .08)
+        target = line(g, base, [(.004, .28), (.004, .2), (.064, .2), (.064, .28)])
+        for i, edge in zip((3, 0, 1), target.edges):
+            g.seams.append(Seam(g.new_id('seam'), [Span(pocket.outline[i].id)], [Span(edge.id)]))
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        positions[mesh.vertex_piece == 1] += (.15, .1, .006)
+        positions[mesh.vertex_piece == 2] += (.004, .2, .006)
+        data, _ = solver.cloth_input(g, mesh, positions)
+        data.locked[:] = (mesh.vertex_piece == 0) & (mesh.rest[:, 1] > .3)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(2400):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            report = measure(g, mesh, sim.positions())
+            self.assertLess(report['gap_error_mm'], 1)
+            self.assertEqual(report['crossings'], 0)
+        finally:
+            sim.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

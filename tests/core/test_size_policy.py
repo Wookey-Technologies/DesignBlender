@@ -43,6 +43,7 @@ _READERS = {
     'stitches': 'find segments pick',
     'surface_mesh': 'coarsen',
     'surface_pattern': 'build',
+    'surface_seams': 'supports separate placements',
     'symmetry': 'require_asymmetric image_fraction snap_axis',
     'trims': 'problems find check_seam paths geometry_problem pick on_surface',
     'zippers': 'side_points hardware',

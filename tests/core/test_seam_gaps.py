@@ -16,6 +16,17 @@ def chain(sid, a, b, fractions=None):
 
 
 class SeamGapsTest(unittest.TestCase):
+    def test_two_pockets_do_not_become_a_shared_line_through_the_support(self):
+        a, b = chain('outside', [0, 1], [2, 3]), chain('inside', [4, 5], [2, 3])
+        a.gap = b.gap = .0065
+        positions = np.array([[0, 0, .0065], [1, 0, .0065], [0, 0, 0], [1, 0, 0],
+                              [0, 0, -.0065], [1, 0, -.0065]])
+        measure = SeamGaps([a, b])
+        self.assertFalse(measure.measure(positions).open.any())
+        self.assertEqual(len(measure.pairs), 4)
+        positions[0, 2] += .003
+        self.assertEqual(set(measure.open_seams(measure.measure(positions))), {'outside'})
+
     def test_count_runs_once_and_share_the_exact_limit_with_checks_and_export(self):
         measure = SeamGaps([chain('seam-1', [0], [1]), chain('seam-1', [2], [3]),
                             chain('seam-2', [4], [5])])

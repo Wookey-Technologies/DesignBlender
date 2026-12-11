@@ -74,25 +74,30 @@ def order(roots):
 
 def crossings(scene, root, mesh, positions):
     """Check contacts with chosen garments, selecting points on this garment."""
-    from mathutils.bvhtree import BVHTree
     from ..core import checks
-    tree = BVHTree.FromPolygons(positions.tolist(), mesh.triangles.tolist(), all_triangles=True)
+    garment = store.load(root)
+    moving = np.array([garment.piece(pid).state != 'frozen' for pid in mesh.pieces])
+    moving = moving[mesh.vertex_piece[mesh.triangles[:, 0]]]
     affected, names, pairs = set(), [], 0
     for other, mode in choices(scene, root):
         if other == root or mode == 'IGNORE':
             continue
-        shape = shape_object.read(shape_object.find(other))
-        other_tree = BVHTree.FromPolygons(shape.positions.tolist(), shape.triangles.tolist(), all_triangles=True)
-        candidates = tree.overlap(other_tree)
-        if not candidates:
-            continue
-        a, b = np.array(candidates).T
-        triangles = np.concatenate((mesh.triangles, shape.triangles+len(positions)))
-        hit = checks._triangles_intersect(np.concatenate((positions, shape.positions)), triangles,
-                                          a, b+len(mesh.triangles))
-        if hit.any():
-            affected.update(a[hit].tolist())
-            pairs += int(hit.sum())
+        if mode == 'SIMULATE':
+            from .. import solver
+            garment = store.load(other)
+            other_mesh, other_positions, _ = shape_object.starting_shape(other, garment)
+            data, _ = solver.cloth_input(garment, other_mesh, other_positions, shape_object.world_matrix(other))
+            other_positions = data.positions
+            other_moving = ~np.all(data.locked[data.triangles], axis=1)
+        else:
+            other_mesh = shape_object.read(shape_object.find(other))
+            other_positions = other_mesh.positions
+            other_moving = np.zeros(len(other_mesh.triangles), bool)
+        finding = checks.check_surface_crossings(positions, mesh.triangles, other_positions, other_mesh.triangles,
+                                                moving=moving, other_moving=other_moving)
+        if finding.count:
+            affected.update(finding.triangles.tolist())
+            pairs += finding.detail['pairs']
             names.append(other.name)
     faces = np.array(sorted(affected), int)
     message = (f'{root.name} crosses ' + ', '.join(names) + '. Move the garments apart or check their Under / Over order.'

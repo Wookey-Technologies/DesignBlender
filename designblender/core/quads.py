@@ -94,7 +94,7 @@ def carry(source, target, chains=()):
         if fractions is None:
             lengths = np.linalg.norm(np.diff(source.rest[old.a], axis=0), axis=1)
             fractions = np.r_[0, np.cumsum(lengths)]/max(lengths.sum(), 1e-30)
-        close = np.linalg.norm(source.positions[old.a]-source.positions[old.b], axis=1) <= finish.MAX_WELD_GAP
+        close = np.abs(np.linalg.norm(source.positions[old.a]-source.positions[old.b], axis=1)-old.gap) <= finish.MAX_WELD_GAP
         middle = (source.positions[old.a]+source.positions[old.b])/2
         for new in target.chains:
             if new.seam != old.seam:
@@ -103,8 +103,9 @@ def carry(source, target, chains=()):
             interval = np.clip(np.searchsorted(fractions, at, side='right')-1, 0, len(fractions)-2)
             keep = ((at >= fractions[0]-1e-9) & (at <= fractions[-1]+1e-9)
                     & close[interval] & close[interval+1])
-            value = np.column_stack([np.interp(at[keep], fractions, middle[:, i]) for i in range(3)])
-            positions[new.a[keep]] = positions[new.b[keep]] = value
+            for old_side, new_side in ((old.a, new.a), (old.b, new.b)):
+                values = source.positions[old_side] if old.gap else middle
+                positions[new_side[keep]] = np.column_stack([np.interp(at[keep], fractions, values[:, i]) for i in range(3)])
     return drape.Shape(target.pieces, target.vertex_piece, target.rest, target.triangles, positions)
 
 

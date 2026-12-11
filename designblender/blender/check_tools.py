@@ -15,6 +15,7 @@ from bpy_extras.view3d_utils import (
 from gpu_extras.batch import batch_for_shader
 from mathutils import Vector, geometry
 
+from .. import solver
 from ..core import checks, measure, meshing, placement
 from . import body, outfit, shape_object, simulate, state, store
 from .pattern_tool import MouseTool
@@ -27,14 +28,102 @@ _CHORD_COLOR = (1.0, 1.0, 1.0, 0.55)
 _measurement = None   # active Measure tool display data; leaves no scene objects
 _findings = None      # list[checks.Finding] from last Check Garment
 _findings_stamp = None  # what the garment and body were when checked
+_marks = None         # world triangles and points for the current findings
 _draw_handlers = []
 _keymaps = []
 
 
 def clear_state(*_):
     """Drop in-memory measurements and check results."""
-    global _measurement, _findings, _findings_stamp
-    _measurement = _findings = _findings_stamp = None
+    global _measurement, _findings, _findings_stamp, _marks
+    _measurement = _findings = _findings_stamp = _marks = None
+
+
+def _mark_findings(mesh, positions):
+    global _marks
+    faces = [f.triangles for f in _findings if f.count and len(f.triangles)]
+    points = [f.vertices for f in _findings if f.count and not len(f.triangles)]
+    if not faces and not points:
+        _marks = None
+        return
+    _marks = (positions[mesh.triangles[np.unique(np.concatenate(faces))]] if faces else np.empty((0, 3, 3)),
+              positions[np.unique(np.concatenate(points))] if points else np.empty((0, 3)))
+
+
+def jump_button(layout, context):
+    root = state.root(context)
+    if _marks is not None and root is not None and _findings_stamp == _stamp(context, root):
+        finding = next((f for f in _findings if f.count and len(f.vertices)), None)
+        if finding is not None:
+            layout.operator('designblender.select_check_finding', text='Show Crossing',
+                            icon='VIEWZOOM').kind = finding.kind
+
+
+def simulation_refusal(context, run, error):
+    """Locate a refused start from the exact submitted surfaces, without face numbers."""
+    global _findings, _findings_stamp, _marks
+    if not any(word in error.lower() for word in ('cross', 'coplanar', 'overlap', 'inside body', 'surface checkpoint', 'seed clearance')):
+        return error
+    data = run.combined
+    moving = ~np.all(data.locked[data.triangles], axis=1)
+    cloth = checks.check_cloth_crossings(data.positions, data.triangles, moving=moving)
+    body_findings = [checks.check_surface_crossings(data.positions, data.triangles, b.positions, b.triangles,
+                                                  moving=moving) for b in run.bodies]
+    found = next((f for f in body_findings if f.count), cloth)
+    inside = next((f for body_mesh in run.bodies
+                   if (f := checks.check_body_penetration(body_mesh.positions, body_mesh.triangles,
+                                                         data.positions)).count), None) if not found.count else None
+    if not found.count and inside is None:
+        _findings = _findings_stamp = _marks = None
+        names = ' and '.join(name for name, _, _ in run.entries)
+        return (f'{names}: the solver refused the starting surfaces. The crossing could not be located on the submitted cloth. '
+                'Check the placement and run Check Garment.')
+    if inside is not None:
+        vertex = inside.vertices[0]
+        a = int(np.flatnonzero((data.triangles == vertex).any(axis=1))[0])
+        b = 0
+        found = inside
+    else:
+        a, b = found.detail['face_pairs'][0]
+    face_offset = vertex_offset = 0
+    owners = []
+    for name, item, still in run.entries:
+        root = bpy.data.objects[name]
+        member = next((m for m in run.members if m.root == name), None)
+        mesh = shape_object.read(shape_object.find(root)) if still else member.mesh_data
+        owners.append((root, mesh, face_offset, vertex_offset, item))
+        face_offset += len(item.triangles)
+        vertex_offset += len(item.positions)
+
+    def owner(face):
+        return next(row for row in owners if row[2] <= face < row[2] + len(row[4].triangles))
+
+    multiple = len(owners) > 1
+
+    def label(face):
+        root, mesh, offset, _, item = owner(face)
+        piece = store.load(root).piece(mesh.pieces[mesh.vertex_piece[item.triangles[face - offset, 0]]])
+        return f'{root.name}: {piece.name}' if multiple else piece.name
+
+    first = label(a)
+    if found is cloth:
+        second = label(b)
+        description = f'{first} crosses itself' if first == second else f'{first} crosses {second}'
+        advice = 'Move the marked cloth apart in 3D, or place the pieces again'
+    else:
+        description = f'{first} {"is inside" if inside is not None else "crosses"} the body {context.scene.designblender.body.name}'
+        advice = 'Place the marked piece outside the body'
+    root, mesh, offset, vertex_offset, item = owner(a)
+    faces = (np.flatnonzero((data.triangles == inside.vertices[0]).any(axis=1)) if inside is not None
+             else np.unique([a, b]) if found is cloth else np.array([a]))
+    all_faces = faces
+    faces = faces[(faces >= offset) & (faces < offset + len(item.triangles))] - offset
+    local = checks.Finding(found.kind, found.label, description, len(faces),
+        np.unique(item.triangles[faces]), faces, dict(found.detail, root=root.name))
+    _findings = [local]
+    _findings_stamp = _stamp(context, state.root(context))
+    _marks = (data.positions[data.triangles[all_faces]], np.empty((0, 3)))
+    return f'{description}. {advice}, then simulate again. Click Show Crossing to inspect the mark'
 
 
 def _stamp(context, root):
@@ -43,7 +132,8 @@ def _stamp(context, root):
     return (root.session_uid, root[store.PROPERTY],
             shape_object.read(obj).positions.tobytes() if obj is not None else None,
             (target.session_uid, tuple(map(tuple, target.matrix_world))) if target is not None else None,
-            tuple((other.session_uid, mode, shape_object.read(shape_object.find(other)).positions.tobytes())
+            tuple((other.session_uid, other[store.PROPERTY], mode,
+                   shape_object.read(shape_object.find(other)).positions.tobytes())
                   for other, mode in outfit.choices(context.scene, root) if other != root and mode != 'IGNORE'))
 
 
@@ -255,17 +345,20 @@ class DESIGNBLENDER_OT_check_garment(Operator):
                 garment, mesh, positions = member.garment, member.drag.mesh, member.drag.positions
             else:
                 mesh, positions, _ = shape_object.starting_shape(root, garment)
+                data, _ = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))
+                positions = data.positions
             if not mesh.pieces:
                 raise placement.PlacementError("Place at least one piece in 3D first")
             target = context.scene.designblender.body
             b_mesh = body.read(context, target) if target is not None else None
-        except (meshing.MeshError, placement.PlacementError, body.BodyError) as error:
+        except (solver.SolverError, meshing.MeshError, placement.PlacementError, body.BodyError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         _findings = checks.run_all(garment, mesh, positions,
                                    b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
         if len(outfit.choices(context.scene, root)) > 1:
             _findings.append(outfit.crossings(context.scene, root, mesh, positions))
+        _mark_findings(mesh, positions)
         _findings_stamp = _stamp(context, root)
         state.redraw(context)
         return {"FINISHED"}
@@ -287,8 +380,11 @@ class DESIGNBLENDER_OT_select_check_finding(Operator):
                 and _findings_stamp == _stamp(context, root))
 
     def execute(self, context):
+        global _findings_stamp
         finding = next((f for f in (_findings or ()) if f.kind == self.kind), None)
-        obj = shape_object.find(state.root(context))
+        root = bpy.data.objects.get(finding.detail.get('root', '')) if finding else None
+        root = root or state.root(context)
+        obj = shape_object.find(root)
         if finding is None or not len(finding.vertices) or obj is None:
             return {"CANCELLED"}
         if context.mode != "OBJECT":
@@ -309,6 +405,10 @@ class DESIGNBLENDER_OT_select_check_finding(Operator):
         obj.data.update()
         context.tool_settings.mesh_select_mode = (True, False, False)
         bpy.ops.object.mode_set(mode="EDIT")
+        context.scene.designblender.garment = root
+        _findings_stamp = _stamp(context, root)
+        if context.area is not None and context.area.type == 'VIEW_3D' and context.region.type == 'WINDOW':
+            bpy.ops.view3d.view_selected(use_all_regions=False)
         return {"FINISHED"}
 
 
@@ -337,6 +437,9 @@ class DESIGNBLENDER_PT_checks(Panel):
                                  text="", icon="RESTRICT_SELECT_OFF").kind = finding.kind
                 if sep:
                     item.label(text=tail.rstrip(")"), icon="BLANK1")
+                if finding.count and finding.kind in {'cloth_crossing', 'body_crossing', 'garment_crossing'}:
+                    from .seam_view import labels
+                    labels(item, context, finding.message)
 
 
 # --- Viewport GPU and BLF drawing ---------------------------------------------
@@ -361,6 +464,30 @@ def _draw_3d():
     view_out = np.array(context.region_data.view_rotation @ Vector((0.0, 0.0, 1.0)), float)
     prev = (gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get())
     try:
+        root = state.root(context)
+        if (_marks is not None and root is not None and _findings_stamp == _stamp(context, root)):
+            triangles, points = _marks
+            gpu.state.depth_test_set('NONE')
+            gpu.state.depth_mask_set(False)
+            gpu.state.blend_set('ALPHA')
+            if len(triangles):
+                fill = gpu.shader.from_builtin('UNIFORM_COLOR')
+                fill.bind()
+                fill.uniform_float('color', (1., .15, .03, .3))
+                batch_for_shader(fill, 'TRIS', {'pos': triangles.reshape(-1, 3).astype(np.float32)}).draw(fill)
+                line = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+                line.bind()
+                line.uniform_float('viewportSize', viewport)
+                line.uniform_float('color', (1., .25, .04, 1.))
+                line.uniform_float('lineWidth', 2 * scale)
+                edges = triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 3).astype(np.float32)
+                batch_for_shader(line, 'LINES', {'pos': edges}).draw(line)
+            if len(points):
+                shader = gpu.shader.from_builtin('POINT_UNIFORM_COLOR')
+                shader.bind()
+                shader.uniform_float('color', (1., .25, .04, 1.))
+                gpu.state.point_size_set(7 * scale)
+                batch_for_shader(shader, 'POINTS', {'pos': points.astype(np.float32)}).draw(shader)
         if _measurement is not None:
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set("ALPHA")
