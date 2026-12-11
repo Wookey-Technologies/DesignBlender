@@ -7,7 +7,7 @@ from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 
 from ..core import stitches
 from ..core.document import MAX_STITCH_ROWS
-from . import edit_tools, fabric_panels, pattern_editor, state
+from . import edit_tools, fabric_panels, mirror_sewing, pattern_editor, state
 from .field_edit import normalized
 
 _color_values = {}
@@ -49,7 +49,7 @@ def _property(field, kind, scale=1.0, **options):
         stored = float(value) / scale if kind == FloatProperty else value
         fabric_panels._edit_field(context, ('stitch', stitch_id, field), display(stitch), value,
             lambda g: [display(stitches.find(g, stitch_id))],
-            lambda g: stitches.set_stitch(g, stitch_id, **{field: stored}),
+            lambda g: mirror_sewing.set_stitch(g, stitch_id, **{field: stored}),
             reversible=kind != StringProperty)
     return kind(get=getter, set=setter, **options)
 
@@ -81,14 +81,16 @@ class DESIGNBLENDER_OT_add_stitch(edit_tools.Command, Operator):
     bl_description = 'Add thread on selected edges, internal lines or both sides of a seam'
 
     def change(self, garment):
-        created = []
+        created, before = [], {s.id for s in garment.stitches}
         edges = selected_edges(garment)
         if edges:
-            created.append(stitches.add_stitch(garment, edges).id)
+            created.append(mirror_sewing.add_stitch(garment, edges).id)
         for seam in garment.seams:
             if seam.id in state.selection:
                 for side in (seam.a, seam.b):
-                    stitch = stitches.add_stitch(garment, [s.edge for s in side], spans=side)
+                    if mirror_sewing.stitched(garment, before, side):
+                        continue  # the image of a side that was stitched just now
+                    stitch = mirror_sewing.add_stitch(garment, [s.edge for s in side], side)
                     created.append(stitch.id)
         if not created:
             raise stitches.EditError('Select edges, an internal line or a seam')

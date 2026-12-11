@@ -7,7 +7,7 @@ from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 
 from ..core import attachments
 from ..core.document import ATTACHMENT_REGIONS
-from . import edit_tools, fabric_panels, pattern_editor, state
+from . import edit_tools, fabric_panels, mirror_sewing, pattern_editor, state
 
 _REGIONS = tuple((name, name.title(), "") for name in ATTACHMENT_REGIONS)
 
@@ -46,10 +46,15 @@ def _property(field, kind, *, scale=1.0, **options):
             change_field = "stiffness"
             stored = None if value else 10000.0
         attachment_id = attachment.id
+
+        def change(g):
+            for item in mirror_sewing.images(g, [attachment_id]):
+                attachments.set_attachment(g, item, **{change_field: stored})
+
         fabric_panels._edit_field(
             context, ("attachment", attachment_id, field), display(attachment), value,
             lambda g: [display(a) for a in g.attachments if a.id == attachment_id],
-            lambda g: attachments.set_attachment(g, attachment_id, **{change_field: stored}),
+            change,
             reversible=kind == FloatProperty)
 
     return kind(get=getter, set=setter, **options)
@@ -75,7 +80,7 @@ class DESIGNBLENDER_OT_add_attachment(edit_tools.Command, Operator):
 
     def change(self, garment):
         edges = [eid for eid in garment.edge_owners() if eid in state.selection]
-        attachment = attachments.add_attachment(garment, edges, self.region)
+        attachment = mirror_sewing.add_attachment(garment, edges, self.region)
         state.selection.clear()
         state.selection.add(attachment.id)
 
@@ -91,7 +96,8 @@ class DESIGNBLENDER_OT_delete_attachments(edit_tools.Command, Operator):
         return g is not None and any(a.id in state.selection for a in g.attachments)
 
     def change(self, garment):
-        attachments.delete_attachments(garment, [a.id for a in garment.attachments if a.id in state.selection])
+        chosen = [a.id for a in garment.attachments if a.id in state.selection]
+        attachments.delete_attachments(garment, mirror_sewing.images(garment, chosen))
 
 
 class AttachmentTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):

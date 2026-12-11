@@ -128,11 +128,12 @@ def _fabric_fill(color):
     return (*rgb, _CLOTH_ALPHA)
 
 
-def build(garment, selection, hover, format_length=None, looks=None, images=None):
+def build(garment, selection, hover, format_length=None, looks=None, images=None, mirrored=frozenset()):
     """Work out everything to draw for a garment. Does not use the GPU.
 
     With `format_length`, selected edges and those at selected points are
-    labelled with their length.
+    labelled with their length. `mirrored` are seams and marks that change
+    together with the selected ones.
     """
     drawing = Drawing()
     colors = {fabric.id: _fabric_fill(fabric.color) for fabric in garment.fabrics}
@@ -193,7 +194,7 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
         if garment.stitches:
             data = stitches.segments(garment, piece.id)
             if len(data.positions):
-                chosen = np.isin(data.ids, list(selection | ({hover.id} if hover else set())))
+                chosen = np.isin(data.ids, list(selection | mirrored | ({hover.id} if hover else set())))
                 drawing.stitches.append((editing.to_table(piece, data.positions), data.thickness, data.color, chosen))
         if garment.elastics:
             from ..core import elastic
@@ -201,7 +202,7 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
                 drawing.lines.append((stitches._dashes(editing.to_table(piece, path), .004, .003),
                                       4.0, (.7, .22, .95, 1)))
         _build_buttons(drawing, piece, selection, hover)
-        _build_bands(drawing, garment, piece, cloth, selection, hover)
+        _build_bands(drawing, garment, piece, cloth, selection | mirrored, hover)
         if piece.symmetry is not None:
             _build_symmetry(drawing, piece, cloth, selection, hover)
         drawing.layers.append((drawing.fills[fill_start:], drawing.textures[texture_start:], drawing.graphics[graphic_start:]))
@@ -215,7 +216,7 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
         chosen = seam.id in selection
         hovered = hover is not None and hover.id == seam.id
         color = seam_color(seam) if seam.enabled else _SEAM_OFF
-        width = 5.0 if chosen or hovered else 3.0
+        width = 5.0 if chosen or hovered or seam.id in mirrored else 3.0
         add_seam(drawing, seam.a, seam.b, owners, width, color,
                  format_length if chosen and len(selection) <= _MAX_LENGTHS else None, handles=chosen)
         if seam.zipper is not None:
@@ -620,6 +621,7 @@ def _draw():
 
 
 def _draw_garment(context):
+    from . import mirror_sewing
     global _cache
     garment = state.garment(context)
     if garment is None:
@@ -636,9 +638,11 @@ def _draw_garment(context):
     images = {g.id: graphic_look.image_for_graphic(root, g) for p in garment.pieces for g in p.graphics}
     image_key = tuple((gid, im.session_uid if im else None, tuple(im.size) if im else ()) for gid, im in images.items())
     key = (root.session_uid, state.revision(), frozenset(state.selection), state.hover,
-           context.scene.designblender.unit, context.scene.designblender_sizes.nested, look_key, image_key)
+           context.scene.designblender.unit, context.scene.designblender_sizes.nested, look_key, image_key,
+           mirror_sewing.on())
     if _cache is None or _cache[0] != key:
-        drawing = build(garment, state.selection, state.hover, partial(state.format_length, context), looks, images)
+        drawing = build(garment, state.selection, state.hover, partial(state.format_length, context), looks, images,
+                        mirror_sewing.highlighted(garment))
         nested = []
         if context.scene.designblender_sizes.nested:
             nested = _nested_batches(root, garment.current_size)
