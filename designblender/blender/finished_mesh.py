@@ -52,17 +52,23 @@ def show(root, finished):
     """Show one surface in both the viewport and renders."""
     cloth, result = shape_object.find(root), find(root)
     finished = bool(finished and result is not None)
-    if root.get(_SHOW, False) != finished:
+    changed = root.get(_SHOW, False) != finished
+    if changed:
         root[_SHOW] = finished
     for obj, hidden in ((cloth, finished), (result, not finished)):
         if obj is not None:
             if obj.hide_viewport != hidden:
+                changed = True
                 obj.hide_viewport = hidden
             if obj.hide_render != hidden:
                 obj.hide_render = hidden
             # Also clear a hide performed with H when this surface is selected.
             if not hidden and obj.name in bpy.context.view_layer.objects and obj.hide_get():
                 obj.hide_set(False)
+
+    if changed:
+        from . import stitch_mesh
+        stitch_mesh.moved(root)
 
 
 def simulated(root):
