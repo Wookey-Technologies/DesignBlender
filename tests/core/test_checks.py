@@ -121,6 +121,27 @@ class BodyPenetrationTest(unittest.TestCase):
 
 
 class ClothCrossingTest(unittest.TestCase):
+    def test_shallow_crossings_survive_float32_and_arbitrary_facing(self):
+        a = np.array([(-.3, -.3, 0), (.3, -.3, 0), (0, .3, 0)])
+        triangles = np.array([(0, 1, 2), (3, 4, 5)])
+        axis = np.array([1., 2., 3.])
+        axis /= np.linalg.norm(axis)
+        skew = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]],
+                         [-axis[1], axis[0], 0]])
+        frame = np.eye(3) + math.sin(.7) * skew + (1 - math.cos(.7)) * (skew @ skew)
+        for angle in (.1, .25, 1.):
+            for scale in (.01, 1., 8.):
+                with self.subTest(angle=angle, scale=scale):
+                    radians = math.radians(angle)
+                    b = a.copy()
+                    b[:, 1] = a[:, 1] * math.cos(radians)
+                    b[:, 2] = a[:, 1] * math.sin(radians)
+                    positions = ((np.r_[a, b] * scale) @ frame.T + (.2, -.4, 1.))
+                    positions = positions.astype(np.float32).astype(float)
+                    self.assertEqual(checks.check_cloth_crossings(positions, triangles).count, 2)
+        separate = np.r_[a, a + (0, 0, .00001)]
+        self.assertEqual(checks.check_cloth_crossings(separate, triangles).count, 0)
+
     def test_two_crossing_sheets_and_sewn_exemption(self):
         v1, t1 = make_grid_sheet(6, 6, origin=(-0.2, 0.0, -0.2), u_vec=(0.4, 0.0, 0.0), v_vec=(0.0, 0.0, 0.4))
         v2, t2 = make_grid_sheet(6, 6, origin=(0.0, -0.2, -0.2), u_vec=(0.0, 0.4, 0.0), v_vec=(0.0, 0.0, 0.4))

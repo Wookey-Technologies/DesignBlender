@@ -47,6 +47,34 @@ Smaller **Particle Distance (mm)** adds more cloth points. It captures smaller
 curves and folds but takes longer to simulate. The piece can override the
 garment's spacing in **Piece**. The arrow beside it is **Use Garment Default**.
 
+## Pattern from a surface
+
+Select mesh faces in **Edit Mode**, then click **3D View > N > DesignBlender >
+Pattern from Surface > Pattern from Faces**, or use the mesh **Face** menu.
+The sewn pieces start around the evaluated surface, including its pose. The
+source stays unchanged. Mark mesh **Seams** first to choose fixed cuts.
+
+Use **F9** immediately afterward to change:
+
+| Control | Meaning |
+| --- | --- |
+| **Ease (mm)** | Outward room, initially **15 mm**, plus a small collision gap. |
+| **Max Stretch (%)** | Allowed length change when flattening, initially **10%**. A lower value can require more panels. |
+| **Smooth Edges** | Smooth selection steps within one face width, keeping corners and marked seams. On by default. |
+| **Outline Detail (mm)** | Curve fitting detail, initially **1 mm**. Smooth Edges also removes small mesh steps. |
+| **Start New Garment** | Turn off to add to the current garment. Apply its scale first. Joins to older pieces are manual. |
+
+Select at most **20,000 faces** (**40,000 triangles**). Non-manifold selections,
+unopened handles, topology-changing modifiers, excessive stretch or poor panel
+shapes, more than **64 pieces**, seam differences over **1%**, and cloth that
+cannot start clear of the body are refused before saving. Try simpler marked
+seams, a smaller selection, or more Ease. A strip too narrow for the fabric
+thickness is also refused.
+
+Edit the result in the Pattern Editor. Check **Simulation > Body**, leave Edit
+Mode, and simulate with gravity. Use pins or a smaller **Fit** if it slides off.
+Saving and remeshing keep the fitted shape; **Placement > Reset** discards it.
+
 ## Editing
 
 Grain is the direction of the lengthwise threads in woven cloth. The arrow on
