@@ -6,13 +6,18 @@ import numpy as np
 from . import flatten
 
 
-def relax(positions, charts, limit, steps=240, scale=1.):
+def relax(positions, charts, limit, steps=240, scale=1., *, balanced=False, face_weights=None):
     offsets = np.r_[0, np.cumsum([len(c.source) for c in charts])]
     n = int(offsets[-1])
     vertices = np.concatenate([positions[c.source] for c in charts])
     triangles = np.concatenate([c.triangles + o for c, o in zip(charts, offsets)])
     uv = np.concatenate([c.flat.points - c.flat.points[0] for c in charts])
     gradient, area = flatten.triangle_frames(vertices, triangles)
+    if balanced:
+        # A short cut face must meet the same stretch bound as a broad face.
+        area = np.maximum(area, np.median(area))
+    if face_weights is not None:
+        area = area * face_weights
     ids = triangles.ravel()
 
     def scatter(values):

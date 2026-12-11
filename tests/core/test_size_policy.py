@@ -44,7 +44,7 @@ _READERS = {
     'sewing': 'path_spans walk_path max_walk_distance path_distance place_position nearest_on_path path_points side_path continue_side side_length sewn_runs pick_seam check_cut crowded_pieces',
     'starters': 'prepare_for_save renew_ids',
     'stitches': 'find segments pick',
-    'surface_mesh': 'coarsen',
+    'surface_mesh': 'coarsen even',
     'surface_pattern': 'build',
     'body_lines': 'add_point remove_point clean',
     'surface_seams': 'supports separate placements',

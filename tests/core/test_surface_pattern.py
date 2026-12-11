@@ -5,7 +5,7 @@ from unittest.mock import patch
 import numpy as np
 
 from designblender.core import checks, curves, document, drape, flatten, sewing, sizes, starters, surface_pattern as surface
-from surface_samples import grid, tube
+from surface_samples import capped_bands, grid, tube
 
 
 class SurfacePatternTest(unittest.TestCase):
@@ -69,6 +69,26 @@ class SurfacePatternTest(unittest.TestCase):
         v, f = grid(2)
         result = surface.build(np.r_[v, v + (2, 0, 0)], np.r_[f, f + len(v)], ease=0)
         self.assertEqual(len(result.charts), 2)
+
+    def test_curved_end_does_not_recut_good_marked_bands_or_leave_free_seams(self):
+        vertices, faces, seams = capped_bands()
+        for limit, cap in ((.1, 22), (.05, 28)):
+            with self.subTest(limit=limit):
+                result = surface.build(vertices, faces, seams, max_stretch=limit)
+                self.assertLessEqual(len(result.charts), cap)
+                self.assertLessEqual(result.worst_stretch, limit)
+                self.assertPattern(result)
+                for j in range(17):
+                    bands = [c for c in result.charts if c.source.min() == j * 32
+                             and c.source.max() == (j + 2) * 32 - 1]
+                    self.assertEqual(len(bands), 1, "A good marked band was cut again")
+                paired = {side for pair in result.seams for side in pair}
+                for i, chart in enumerate(result.charts):
+                    for loop in chart.boundary:
+                        for a, b in zip(loop, np.roll(loop, -1)):
+                            if (i, int(a), int(b)) not in paired:
+                                self.assertTrue((chart.source[[a, b]] < 32).all(),
+                                                "An internal cut was left as a free hem")
 
     def test_bent_tube_splits_to_the_stretch_limit(self):
         vertices, faces = tube(bend=1.2)
