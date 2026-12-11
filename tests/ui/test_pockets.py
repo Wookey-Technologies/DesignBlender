@@ -28,7 +28,7 @@ def test_place_on_sewn_lines(ui):
     saved = store.load(root)
     assert saved.piece(sleeve.id).placement is None
     mesh, positions, missing = shape_object.starting_shape(root, saved)
-    assert missing == [sleeve.id]
+    assert [piece.id for piece in missing] == [sleeve.id]
     assert sleeve.id not in shape_object.read(shape_object.find(root)).pieces
     assert checks.check_open_seams(positions, mesh.chains).count == 0
     assert checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count == 0
