@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
 
@@ -203,6 +203,12 @@ class Pin:
 
 
 @dataclass
+class Interfacing:
+    stretch: float = 2.0
+    bending: float = 10.0
+
+
+@dataclass
 class Piece:
     id: str
     name: str
@@ -226,6 +232,9 @@ class Piece:
     buttonholes: list[Buttonhole] = field(default_factory=list)
     seam_allowance: float = 0.0  # m, outside the sew outline; never part of the cloth mesh
     pins: list[Pin] = field(default_factory=list)
+    shrink_warp: float = 0.0  # percent; negative stretches the rest cloth
+    shrink_weft: float = 0.0
+    interfacing: Optional[Interfacing] = None
 
 
 @dataclass
@@ -235,6 +244,16 @@ class Span:
     edge: str
     start: float = 0.0
     end: float = 1.0
+
+
+@dataclass
+class Elastic:
+    """Tension along spans. Strength is N at the original pattern length."""
+
+    id: str
+    spans: list[Span]
+    relaxed: float = 80.0  # percent of pattern length
+    strength: float = 5.0
 
 
 @dataclass
@@ -350,6 +369,7 @@ class Garment:
     next_id: int = 1
     attachments: list[Attachment] = field(default_factory=list)
     stitches: list[Stitch] = field(default_factory=list)
+    elastics: list[Elastic] = field(default_factory=list)
 
     def new_id(self, kind: str) -> str:
         """Return an unused ID such as "edge-12"."""
@@ -427,6 +447,8 @@ def validate(garment: Garment) -> None:
 
     for piece in garment.pieces:
         claim(piece.id, "a piece")
+        for problem in piece_treatment_problems(piece):
+            say(f"{piece.id} {problem}")
         _check_allowance(piece.seam_allowance, piece.id, say)
         for point_id in piece.points:
             claim(point_id, f"a point of {piece.id}")
@@ -548,6 +570,20 @@ def validate(garment: Garment) -> None:
                     say(f"{seam.id} side {side} must stay within 0 to 1 of {span.edge}")
                 if span.start == span.end:
                     say(f"{seam.id} side {side} has no length on {span.edge}")
+
+    for elastic in garment.elastics:
+        claim(elastic.id, "elastic")
+        if not elastic.id.startswith('elastic-'):
+            say(f'{elastic.id} must be an elastic ID')
+        for problem in elastic_problems(elastic):
+            say(f'{elastic.id} {problem}')
+        if not elastic.spans:
+            say(f'{elastic.id} needs an edge or internal line')
+        for span in elastic.spans:
+            if span.edge not in edges:
+                say(f'{elastic.id} uses missing edge {span.edge}')
+            if not (0 <= span.start <= 1 and 0 <= span.end <= 1) or span.start == span.end:
+                say(f'{elastic.id} must cover a length within 0 to 1 of {span.edge}')
 
     for attachment in garment.attachments:
         claim(attachment.id, "an attachment")
@@ -729,6 +765,31 @@ def _check_allowance(value, what, say):
         say(f"{what} seam allowance must be a finite nonnegative number")
 
 
+def _finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def elastic_problems(elastic):
+    if not _finite(elastic.relaxed) or not 0 < elastic.relaxed < 100:
+        yield 'Relaxed length must be greater than 0 and less than 100%'
+    if not _finite(elastic.strength) or elastic.strength <= 0:
+        yield 'Strength must be positive and finite'
+
+
+def piece_treatment_problems(piece):
+    for name in ('shrink_warp', 'shrink_weft'):
+        if not _finite(getattr(piece, name)) or getattr(piece, name) >= 100:
+            yield f'{name} must be finite and less than 100%'
+    if piece.interfacing is not None:
+        if not isinstance(piece.interfacing, Interfacing):
+            yield 'Interfacing must have stretch and bending multipliers'
+            return
+        for name in ('stretch', 'bending'):
+            value = getattr(piece.interfacing, name)
+            if not _finite(value) or value < 1:
+                yield f'Interfacing {name} must be finite and at least 1'
+
+
 def _check_path(edges, closed, what, say):
     if len(edges) < (2 if closed else 1):
         say(f"{what} has too few edges")
@@ -849,6 +910,14 @@ def loads(text: str) -> Garment:
         for piece in pieces if isinstance(pieces, list) else []:
             if isinstance(piece, dict):
                 piece.setdefault("pins", [])
+    if version < 10 and isinstance(data.get("garment"), dict):
+        data['garment'].setdefault('elastics', [])
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                piece.setdefault('shrink_warp', 0.0)
+                piece.setdefault('shrink_weft', 0.0)
+                piece.setdefault('interfacing', None)
     garment = _parse(Garment, data.get("garment"), "garment")
     validate(garment)
     return garment

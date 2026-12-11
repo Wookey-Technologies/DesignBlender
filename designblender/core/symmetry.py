@@ -364,7 +364,7 @@ def _unfold(garment, piece_id, edge_id):
         other = Notch(garment.new_id("notch"), ids[notch.edge], 1 - notch.position)
         ids[notch.id] = other.id
         piece.notches.append(other)
-    for attachment in garment.attachments:
+    for attachment in [*garment.attachments, *garment.elastics]:
         attachment.spans += [Span(ids[s.edge], 1 - s.end, 1 - s.start)
                              for s in reversed(attachment.spans) if s.edge in ids]
     for stitch in garment.stitches:

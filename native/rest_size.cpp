@@ -106,7 +106,8 @@ void VbdScene::resizeRest(uint32_t mesh, const MeshInput& source, double scale, 
         for (unsigned k = 0; k < 3; ++k)
         {
             saved.charts[f].metric[k] = source.charts[local].metric[k] * scale;
-            saved.panelRest[f][k] = pattern[mapping.originalTriangles[local][k]];
+            saved.panelRest[f][k] = source.cornerRest.empty() ? pattern[mapping.originalTriangles[local][k]]
+                                                            : source.cornerRest[local][k] * scale;
         }
     }
     auto& input = meshSources[mesh];
@@ -114,6 +115,7 @@ void VbdScene::resizeRest(uint32_t mesh, const MeshInput& source, double scale, 
         std::min({source.fabric.bodySkinOffset, .55 * radius,
                   radius - 2 * source.halfThickness - .0005 - 1e-6});
     queryRadius = radius;
+    elasticRestScale = scale;
     // Restore rebuilds triangles, areas, masses, bending and seam weights,
     // recooks contact rest gaps and invalidates the old contact/settle caches.
     restore(saved);
