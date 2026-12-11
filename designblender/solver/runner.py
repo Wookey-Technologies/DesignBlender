@@ -151,7 +151,7 @@ class Runner:
     def alive(self):
         return self._thread.is_alive()
 
-    def submit_frame(self, frame, bodies, matrix, seconds, transforms=None, winds=()):
+    def submit_frame(self, frame, bodies, matrix, seconds, transforms=None, obstacles=None, winds=()):
         """One evaluated pose from the main thread; no Blender data is retained."""
         from . import Body
         from .moving import same_topology
@@ -165,7 +165,8 @@ class Runner:
             self.revision += 1
             self._frame_busy = True
             poses = None if transforms is None else np.array(transforms, copy=True)
-            self._frame = (frame, copied, np.array(matrix, copy=True), seconds, poses, list(winds))
+            cached = None if obstacles is None else np.array(obstacles, copy=True)
+            self._frame = (frame, copied, np.array(matrix, copy=True), seconds, poses, cached, list(winds))
             self._frame_ready.set()
 
     def take_frame(self):
@@ -187,18 +188,21 @@ class Runner:
                 if self._stopping.is_set():
                     break
                 with self._lock:
-                    frame, bodies, matrix, seconds, transforms, winds = self._frame
+                    frame, bodies, matrix, seconds, transforms, cached, winds = self._frame
                     self._frame = None
                     self._frame_ready.clear()
                 if transforms is not None:
                     data.frame_before = getattr(data, 'frame_after', transforms)
                     data.frame_after = transforms
+                if cached is not None:
+                    data.cached_before = getattr(data, 'cached_after', cached)
+                    data.cached_after = cached
                 steps = simulation.begin_frame(bodies, matrix, seconds) if seconds else 0
                 for step in range(steps):
                     if self._stopping.is_set():
                         break
                     fraction = (step + 1) / steps
-                    if transforms is not None:
+                    if transforms is not None or cached is not None:
                         data.frame_fraction = fraction
                     if winds != blowing:
                         simulation.set_wind(_between(blowing, winds, fraction))
@@ -212,6 +216,11 @@ class Runner:
                         raise SolverError(f"Frame {frame}: the cloth has invalid coordinates.")
                     from .moving import diagnostics
                     report = diagnostics(data, bodies, positions)
+                    if report['inside']:
+                        positions = simulation.relieve_frame()
+                        if not np.isfinite(positions).all():
+                            raise SolverError(f"Frame {frame}: the cloth has invalid coordinates.")
+                        report = diagnostics(data, bodies, positions)
                     limited = simulation.animation_refusals()
                     report['limited'] = limited - refusals
                     refusals = limited

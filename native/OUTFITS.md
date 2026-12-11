@@ -103,3 +103,69 @@ failed jobs in 487.8 seconds, including both 600-step bitwise reference checks.
 `scripts/test_ui.sh` passed all 242 tests (`UI TESTS PASSED`). Native build and
 the separate frozen-panel 120-frame bitwise comparison also passed.
 Other platforms and finer spacings were not benchmarked.
+
+## Moving outfits (#155)
+
+Simulate Animation uses the same garment list and inside-to-outside order.
+Simulate Too garments share the solve and keep independent recordings. Keep
+Still follows an existing current recording for the whole chosen frame range,
+so an animated shirt can support several jacket trials. Missing or out-of-date
+recordings name the garment and ask for Simulate Too or an animation first.
+
+Cached cloth is prescribed before the native carry, with contact searches
+against both skin and fixed cloth. Its frame-to-frame travel adds steps.
+The ordinary static outfit path is unchanged. An unsafe cached cloth path
+stops with a plain refusal; no obstacle is silently jumped through the outfit.
+All new recordings are published together after completion or Stop. Failures
+retain every previous cache, including a failure while attaching the second
+recording. Each recording can be cleared or used as a drape independently.
+
+The walking regressions use the sewn, visibly worn examples above, after
+reading their saved garment documents. Every stored frame is checked for body
+penetration, cloth crossings and contact order, including an independent
+edge/triangle crossing check. The tested sewn tops use 25 mm cloth, and the four-legged example uses 40 mm.
+Both move together cleanly, and both upper garments also follow the lower
+garment's recording, whether it was made together or alone. The lower recording
+is never changed. `MOVING_BODY.md` describes how the layers are kept apart and
+lists the cases checked.
+
+Both modes now each store 13 frames at 12 fps over one second for both outfits.
+All 52 frames have zero body penetrations, conservative cloth crossing warnings,
+independent transverse crossings and reversed touching points. The tops have
+1,096 shirt points and 903 jacket points at 25 mm; the blanket and band have
+945 and 211 points at 40 mm. Earlier mean completed-frame times with both moving
+were 10.242 s for the tops and 0.613 s for the blanket and band. These include
+evaluated-body reads, worker diagnostics and the main-thread handoff, but
+exclude initial draping,
+publication, rendering and the independent final checks. The machine was shared
+with a trousers profile, so these are not quiet performance comparisons.
+
+Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-{simulate,still}-*.png`
+and inspected. The blue cropped jacket is visibly outside the gold shirt at
+the neckline and hem; the red band lies over the teal blanket while the legs
+move.
+
+## Shared search and frame relief (#141)
+
+Animation now reuses the outfit's rest-near contact search for a single garment
+too. Static single garments retain their original path. The 8,334-point walking
+trousers comparison over 12 frames at 24 fps takes 8.594 s/frame on main and
+8.315 s/frame here, with maximum coordinate difference 0 m and identical cache
+bits. This is a small removal of repeated work, not a new solver design.
+
+Before recording a frame with cloth inside the body, the backend tries one
+existing bounded outward correction. Swept cloth, element and endpoint
+checks remain in place. Already clean frames are untouched. The coarse running
+figure now stays outside in all 90 frames; the released-arm case also recovers.
+An impossible prescribed pinch can still enclose cloth. Warnings name the
+affected garment and give frame and point counts, with advice to reduce the
+particle distance. Brief order reversals at 10 mm remain documented, not fixed.
+
+Final validation for #155 and #141: `DESIGNBLENDER_TEST_JOBS=2 scripts/test.sh`
+passed 1,612 tests, zero skipped and zero failed jobs in 1,057.7 seconds.
+`scripts/test_ui.sh` passed all 249 tests with no logged tracebacks; Blender's
+elapsed time was 468.37 seconds. The unchanged 10,000-point Fit Map pointer
+check passed at 3.59 ms. The main reference libraries were built locally so the
+three optional static bitwise checks ran too. Native checks pass with and
+without profile counters. Other platforms, production character animations,
+long ranges and the complete moving-body stress grid were not rerun.

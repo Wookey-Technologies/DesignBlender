@@ -96,6 +96,12 @@ then renders a transparent cutaway into `build/lining-inside-cutaway.png`.
 After six seconds under gravity, maximum stitch gap was 2.10015 mm, minimum
 inside-side distance 0.01218 mm, and crossings and inside-body counts were zero.
 
+The boundary-sewing comparison in `tests/measure_pockets.py` uses native version
+16, the parent of `e829780`. Put that snapshot's `native/`, `tests/native/` and
+`designblender/solver/sansar_clothfit.py` under `build/pocket-reference/`, then
+build its library in `build/pocket-reference/build/`. The comparison loads each
+library with its own Python wrapper and uses one solver thread.
+
 ## Limits
 
 Sansar v1 refuses permanent interior joins before writing; welding them would

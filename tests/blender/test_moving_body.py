@@ -162,6 +162,13 @@ class MovingBodyTest(unittest.TestCase):
                     self.assertLess(max(r.get('offset', 0) for r in reports), .05)
                     self.assertLessEqual(max(r.get('steps', 0) for r in reports), 5)
 
+    def test_bounded_frame_relief_clears_the_coarse_running_figure(self):
+        from moving_body import armature, run
+        result, _ = run(armature(.04), frames=90, fps=60, seconds=True,
+                        gravity=-9.81, transverse=True)
+        self.assertFalse(any(r['inside'] or r['crossings'] or r['crossing_edges'] for r in result['frames']))
+        self.assertEqual(result['frames'][-1]['limited'], 0)
+
     def test_a_loose_hem_keeps_inertia(self):
         from moving_body import fast_tube, run
         sample = fast_tube()
@@ -461,7 +468,7 @@ class AnimationBodyTest(unittest.TestCase):
         self.assertGreater(after.positions[:, 1].mean(), .3)
         self.assertGreater(np.ptp(after.positions[:, 2]), np.ptp(reader.initial.positions[:, 2])+.4)
 
-    def test_topology_change_during_a_range_keeps_the_earlier_frames(self):
+    def test_topology_change_during_a_range_does_not_publish_a_failed_run(self):
         bpy.ops.mesh.primitive_cube_add(size=.1, location=(4, 0, 0))
         target = bpy.context.object
         bpy.context.scene.designblender.body = target
@@ -482,7 +489,7 @@ class AnimationBodyTest(unittest.TestCase):
             time.sleep(.002)
         message = job.close(error or 'Timed out')
         self.assertIn('topology at frame 6', message)
-        self.assertEqual(animation_cache.record(job.obj)['end'], 5)
+        self.assertIsNone(animation_cache.record(job.obj))
 
     def test_animation_cache_matches_playback_and_can_become_a_drape(self):
         garment, mesh, data, collider = skirt(distance=.06, height=.18, flare=0)

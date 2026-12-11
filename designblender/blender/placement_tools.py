@@ -853,14 +853,16 @@ class DESIGNBLENDER_OT_place_on_sewn_lines(Operator):
         root = state.root(context)
         garment = store.load(root)
         selected = [p.id for p in _target_pieces(context, garment)]
-        for pid in selected:
-            if garment.piece(pid).placement is None:
-                garment.piece(pid).placement = Placement()
+        unplaced = [pid for pid in selected if garment.piece(pid).placement is None]
+        for pid in unplaced:
+            garment.piece(pid).placement = Placement()
         try:
             mesh, positions, _ = shape_object.starting_shape(root, garment)
             inverse = np.linalg.inv(np.array(root.matrix_world))
             local = positions @ inverse[:3, :3].T + inverse[:3, 3]
             frames = surface_seams.placements(garment, mesh, local, selected, inverse[:3, :3])
+            for pid in unplaced:
+                garment.piece(pid).placement = None
             for pid, (rotation, location) in frames.items():
                 garment.piece(pid).placement = Placement(location=tuple(location), rotation=matrix_to_quat(rotation))
             _sync_and_save(context, root, garment, reset=frames)

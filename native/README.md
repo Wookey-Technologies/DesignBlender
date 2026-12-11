@@ -77,10 +77,13 @@ repository, branch `sansar-source`, commit
   derivatives participate in both vertex blocks and the static solve. The
   dynamic line search includes this same energy. No hinge is added between
   the sheets, and the supporting mesh's bending and authored folds remain.
-  `VbdScene` closes these joins without welding them. C API behavior version 17
+  `VbdScene` closes these joins without welding them. C API behavior version 21
   admits interior mesh edges, derives their thickness/contact gap, selects a
   side using layers or arrangement, and measures `dbs_sewn` at that gap. See
   `POCKETS.md` for the scope and reproducible checks.
+- `VbdScene.cpp` applies settling damping relative to the carried pose when an
+  animated outfit follows cached cloth. `cloth_separation.cpp` keeps that cloth
+  apart during the carry and during startup layer arrangement; see `MOVING_BODY.md`.
 - `VbdScene.cpp` calls the DesignBlender fast-motion check for guesses and
   color corrections, guards a stalled translation correction, and excludes
   frozen and hand-held points from the free cloth settling estimate, as described above.

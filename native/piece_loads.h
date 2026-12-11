@@ -3,5 +3,6 @@
 #include "SansarClothFit/VbdScene.h"
 
 namespace DesignBlender {
+bool layerCornersOrdered(const SansarClothFit::VbdScene&);
 void arrangeLayers(SansarClothFit::VbdScene&);
 }

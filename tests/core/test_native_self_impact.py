@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,4 +14,4 @@ if sys.platform == "win32":
 @unittest.skipUnless(EXECUTABLE.exists(), "native tests not built; run scripts/build_native.sh")
 class NativeSelfImpactTest(unittest.TestCase):
     def test_motion_bounds(self):
-        subprocess.run([str(EXECUTABLE)], check=True)
+        subprocess.run([str(EXECUTABLE)], check=True, env={**os.environ, "SANSAR_CLOTH_PROFILE": "1"})

@@ -251,3 +251,19 @@ class PocketToolsTest(unittest.TestCase):
         bones = {group.index for group in obj.vertex_groups if group.name in rig.data.bones}
         self.assertTrue(all(abs(sum(g.weight for g in v.groups if g.group in bones)-1) < 1e-6 for v in obj.data.vertices))
         self.assertTrue(any(m.type == 'ARMATURE' and m.object == rig for m in obj.modifiers))
+
+    def test_place_on_sewn_lines_leaves_unrelated_selected_pieces_unplaced(self):
+        g, _, _ = coupon()
+        g.pieces[0].placement = d.Placement(location=(0, 0, 1))
+        g.pieces[1].placement = None
+        sleeve = add_rectangle(g, 'Sleeve', .1, .2)
+        sleeve.placement = None
+        root = store.create(bpy.context, g)
+        bpy.context.scene.designblender.garment = root
+        state.selection.clear()
+        state.selection.update((g.pieces[1].id, sleeve.id))
+        self.assertEqual(bpy.ops.designblender.place_on_sewn_lines(), {'FINISHED'})
+        saved = store.load(root)
+        self.assertIsNotNone(saved.pieces[1].placement)
+        self.assertIsNone(saved.piece(sleeve.id).placement)
+        self.assertNotIn(sleeve.id, shape_object.read(shape_object.find(root)).pieces)
