@@ -103,8 +103,9 @@ actual response. A smaller number shrinks; a larger one grows.
 
 At about **700** total steps, click **Stop**. Fit returns to **100%** because
 the new size is now in the pattern. Run **Check Garment**. Inspect the far
-side too. A tube that slips needs a supporting shape below it or a different
-pattern; a tighter Fit alone is not a substitute for support.
+side too. A tube that slips needs a supporting shape below it, a different
+pattern or a [pin](reference.md#pins); a tighter Fit alone is not a substitute
+for support.
 
 Save the .blend file with the draped cloth. The result is a small cloth neck tube on a body with
 four legs and an arbitrary facing. The same free-placement approach also
