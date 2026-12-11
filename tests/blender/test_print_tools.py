@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from unittest import mock
 
 import bpy
 
@@ -12,6 +13,13 @@ from designblender.core import document, editing, fabrics, pdf, seam_allowance, 
 
 
 class PrintToolsTest(unittest.TestCase):
+    def finish_summaries(self):
+        with mock.patch.object(print_tools.time, "monotonic", return_value=print_tools._changed_at + 1):
+            while print_tools._pending is not None:
+                print_tools._update_summaries()
+        if bpy.app.timers.is_registered(print_tools._update_summaries):
+            bpy.app.timers.unregister(print_tools._update_summaries)
+
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()
@@ -40,6 +48,9 @@ class PrintToolsTest(unittest.TestCase):
         before_doc = root[store.PROPERTY]
         objs_before = len(bpy.data.objects)
         curves_before = len(bpy.data.curves)
+        selected_before = tuple(bpy.context.selected_objects)
+        active_before = bpy.context.view_layer.objects.active
+        selection_before = set(state.selection)
 
         pdf_path = self.path("tshirt.pdf")
         self.assertEqual(bpy.ops.designblender.export_pdf_pattern(filepath=pdf_path), {"FINISHED"})
@@ -75,6 +86,28 @@ class PrintToolsTest(unittest.TestCase):
 
         # Garment document and piece table layouts must remain completely unchanged.
         self.assertEqual(root[store.PROPERTY], before_doc)
+        self.assertEqual(tuple(bpy.context.selected_objects), selected_before)
+        self.assertEqual(bpy.context.view_layer.objects.active, active_before)
+        self.assertEqual(state.selection, selection_before)
+
+    def test_export_uses_current_document_without_window_or_cached_results(self):
+        g = starters.draft("tshirt")
+        root = self.activate(g)
+        print_tools.cached_print_plan(bpy.context)
+        self.finish_summaries()
+        g.name = "Current document"
+        store.save(root, g)
+        root["undo_marker"] = 1
+        bpy.ops.ed.undo_push(message="Before exports")
+        root["undo_marker"] = 2
+        bpy.ops.ed.undo_push(message="Marker changed")
+        with bpy.context.temp_override(window=None, area=None, region=None):
+            path = self.path("current.pdf")
+            self.assertEqual(bpy.ops.designblender.export_pdf_pattern(filepath=path), {"FINISHED"})
+            data = open(path, "rb").read()
+            self.assertIn(b"Current document", data)
+        self.assertEqual(bpy.ops.ed.undo(), {"FINISHED"})
+        self.assertEqual(state.root(bpy.context)["undo_marker"], 1)
 
     def test_selected_only_and_error_cases(self):
         g = document.new_garment("Two Pieces")
@@ -165,6 +198,12 @@ class PrintToolsTest(unittest.TestCase):
     def test_cached_summaries_and_panel_registration(self):
         g = starters.draft("skirt")
         self.activate(g)
+        with mock.patch.object(print_tools.print_pattern, "plan_print", side_effect=AssertionError("computed during draw")), \
+                mock.patch.object(print_tools.fabric_layout, "layout_garment", side_effect=AssertionError("computed during draw")):
+            self.assertEqual(print_tools.cached_print_plan(bpy.context), (None, None))
+            self.assertEqual(print_tools.cached_fabric_layouts(bpy.context), (None, None))
+            self.assertTrue(print_tools.summary_is_stale(bpy.context, 0))
+        self.finish_summaries()
         plan, err = print_tools.cached_print_plan(bpy.context)
         self.assertIsNone(err)
         self.assertGreater(plan.page_count, 1)
@@ -174,6 +213,39 @@ class PrintToolsTest(unittest.TestCase):
         self.assertEqual(len(lays), 1)
         self.assertGreater(lays[0].buy_length, 0.0)
         self.assertTrue(hasattr(bpy.types, "DESIGNBLENDER_PT_print"))
+        self.assertFalse(print_tools.summary_is_stale(bpy.context, 1))
+
+        bpy.context.scene.designblender_print.fabric_width_m = 1.1
+        self.assertIs(print_tools.cached_fabric_layouts(bpy.context)[0], lays)
+        self.assertTrue(print_tools.summary_is_stale(bpy.context, 1))
+        with mock.patch.object(print_tools.time, "monotonic", return_value=print_tools._changed_at), \
+                mock.patch.object(print_tools.fabric_layout, "layout_garment", side_effect=AssertionError("no debounce")):
+            self.assertGreater(print_tools._update_summaries(), 0)
+        self.finish_summaries()
+        self.assertFalse(print_tools.summary_is_stale(bpy.context, 1))
+
+    def test_pending_work_is_cancelled_on_restore_deletion_and_unregister(self):
+        root = self.activate(starters.draft("tshirt"))
+        for handler in (bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre, bpy.app.handlers.load_pre):
+            print_tools.cached_print_plan(bpy.context)
+            self.assertTrue(bpy.app.timers.is_registered(print_tools._update_summaries))
+            self.assertIn(print_tools._clear_caches, handler)
+            print_tools._clear_caches()
+            self.assertFalse(bpy.app.timers.is_registered(print_tools._update_summaries))
+            self.assertIsNone(print_tools._pending)
+        print_tools.cached_fabric_layouts(bpy.context)
+        bpy.data.objects.remove(root, do_unlink=True)
+        bpy.context.view_layer.update()
+        print_tools._check_summary_root()
+        self.assertIsNone(print_tools._pending)
+        self.assertFalse(bpy.app.timers.is_registered(print_tools._update_summaries))
+
+        self.activate(starters.draft("skirt"))
+        print_tools.cached_print_plan(bpy.context)
+        print_tools.unregister()
+        self.assertFalse(bpy.app.timers.is_registered(print_tools._update_summaries))
+        self.assertIsNone(print_tools._pending)
+        print_tools.register()
 
 
 if __name__ == "__main__":

@@ -587,7 +587,8 @@ complete exchange of another program's pattern format.
 Open **Print > Print & Fabric Layout** in the Pattern Editor sidebar, or use
 **Pattern Files** and **File > Export** for **Export PDF Pattern**, **Export
 Fabric Layout PDF** and **Export Fabric Layout SVG**. The panel shows the sheet
-count and required cloth length before exporting. Settings are saved with your
+count and required cloth length after editing pauses. During edits, previous
+results say **Out of date**. Exports always read the current garment. Settings are saved with your
 Blender file and do not change your pattern pieces or their positions on the
 pattern table.
 
@@ -598,7 +599,17 @@ pattern table.
 | **Seam Letters**, **Symmetric Pieces on Fold**, **Selected Pieces Only** | Show matching letters on both sides of each seam, print symmetric pieces as halves marked **ON FOLD** (with zero seam allowance on the fold), or export only selected pieces. |
 | **Cloth Width**, **Gap (mm)**, **Tilt (°)** | Compute one non-overlapping cutting layout per fabric using the true cut outlines (including seam allowance). Set width to `0` to clear it; pieces wider than the cloth or without a fabric width are reported plainly. |
 | **Folded Cloth**, **One-Way / Nap** | Folded cloth cuts linked mirror pairs together and places symmetric pieces on the fold. One-Way keeps all pieces facing the same direction along the grain instead of turning 180°. |
-| **Preview Layout** | Draws the fabric layout beside the pattern table without moving your pieces. Export as a scaled one-page PDF per fabric, a 1:1 roll PDF, or a true-size SVG. |
+| **Preview Layout** | Draws the fabric layout beside the pattern table without moving your pieces. Export as a scaled PDF overview per fabric, a 1:1 roll PDF, or a true-size SVG. PDFs add note sheets when needed. |
+
+An **Incomplete layout** lists the missing pieces. Its length covers only the
+placed pieces; it is not enough to buy for the whole garment. Set each fabric's
+width and resolve missing pieces before using the purchase estimate. On folded
+cloth, symmetric pieces share the fold and can need more length. When simple
+rows on open cloth would fit in clearly less length, the panel shows that option.
+
+Printed pieces mark piping and binding as well as zippers and elastic. Trim
+labels give the whole trim's length along the edges, counting sewn piping once.
+Add length for joins and ends; this is not a strip width or a final cutting length.
 
 **Printing at true size (100%):**
 

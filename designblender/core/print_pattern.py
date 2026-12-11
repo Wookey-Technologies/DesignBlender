@@ -20,16 +20,14 @@ from . import (
     curves,
     document,
     editing,
-    elastic,
-    mirroring,
     pattern_files,
     polylines,
     seam_allowance,
     sewing,
     shaping,
-    zippers,
+    trims,
 )
-from .document import Edge, Fold, InternalLine, Notch, Piece, Span, piece_edges
+from .document import Edge, InternalLine, Notch, Piece, Span, piece_edges
 from .pdf import (
     MAX_PAGE_PT,
     PDFDocument,
@@ -39,6 +37,7 @@ from .pdf import (
     PT_PER_MM,
     TextOutlinesFn,
     text_width_pt,
+    wrap_text,
 )
 
 # Standard sheet dimensions in meters (portrait: width <= height).
@@ -54,6 +53,8 @@ DEFAULT_MARGIN = 0.010      # 10 mm printer margin
 DEFAULT_OVERLAP = 0.015     # 15 mm tape overlap
 DEFAULT_ROLL_WIDTH = 0.9144  # 36 in plotter roll
 DEFAULT_PIECE_GAP = 0.015   # 15 mm spacing between pieces on print sheet
+TILE_HEADER = 0.012        # keep page headings outside the assembled pattern
+CUT_TOLERANCE = 0.0004     # maximum distance between an original curve and its sampled cut polygon
 MAX_ROLL_SEGMENT = (MAX_PAGE_PT / PT_PER_METER) - 0.15  # ~4.93 m, safely under PDF 1.4 limit
 
 # Black-and-white friendly line styles (also subtle color accents on color printers).
@@ -67,6 +68,7 @@ _COLOR_GRAIN = (0.22, 0.30, 0.24)
 _COLOR_HARDWARE = (0.22, 0.22, 0.22)
 _COLOR_ZIPPER = (0.20, 0.20, 0.45)
 _COLOR_ELASTIC = (0.45, 0.16, 0.55)
+_COLOR_TRIM = (0.48, 0.30, 0.10)
 _COLOR_SEAM_LETTER = (0.14, 0.28, 0.44)
 _COLOR_TILE_MARK = (0.35, 0.35, 0.35)
 _COLOR_TILE_BORDER = (0.65, 0.65, 0.65)
@@ -128,7 +130,7 @@ class ButtonholeMark:
 
 @dataclass
 class EdgeMark:
-    """Any annotation along a piece edge (zipper, elastic, seam letter, future trims)."""
+    """An edge finish or assembly mark."""
 
     kind: str  # "zipper", "elastic", "seam_letter", "fold_edge", ...
     curves: list[np.ndarray] = field(default_factory=list)
@@ -476,20 +478,12 @@ def _cutting_curves_and_poly(piece: Piece) -> tuple[list[np.ndarray], np.ndarray
     """Return `(cut_curves, cut_polygon, has_allowance)` in piece local meters."""
     if not seam_allowance.has_allowance(piece):
         sew_curves = [editing.edge_curve(piece, e) for e in piece.outline]
-        return sew_curves, _flatten_closed_curves(sew_curves, 0.0004), False
+        return sew_curves, _flatten_closed_curves(sew_curves, CUT_TOLERANCE), False
     try:
         cut_poly = seam_allowance.cutting_line(piece)
     except editing.EditError as error:
         raise PrintError(f"{piece.name}: {error}") from error
-    # Fit smooth Bezier curves to curved portions while preserving corners.
-    pts = cut_poly[:-1]
-    if len(pts) <= pattern_files.MAX_PATH:
-        try:
-            fitted = pattern_files.fit_points(pts, closed=True)
-            if fitted:
-                return fitted, np.array(cut_poly, dtype=float), True
-        except pattern_files.PatternError:
-            pass
+    # Keep the cutting line itself; fitting another curve can move it past the allowance.
     segs = [np.array([a, b], dtype=float) for a, b in zip(cut_poly[:-1], cut_poly[1:])]
     return segs, np.array(cut_poly, dtype=float), True
 
@@ -818,7 +812,7 @@ def _remap_span_to_half(
     return Span(new_eid, float(na), float(nb))
 
 
-# --- Central marking collector (extend here for future edge trims!) -----------
+# --- Central marking collector ----------------------------------------------
 
 
 def collect_piece_markings(
@@ -919,7 +913,7 @@ def collect_piece_markings(
         ends = buttons.slit(bh)
         bh_marks.append(ButtonholeMark(start=ends[0], end=ends[1], rotation=bh.rotation, length=bh.length))
 
-    # Edge-based markings (zippers, elastics, seam letters, fold edge — and future trims!).
+    # Edge finishes and assembly marks.
     edge_marks: list[EdgeMark] = []
 
     def map_span_to_work(span: Span, from_partner: bool = False) -> Optional[Span]:
@@ -996,7 +990,36 @@ def collect_piece_markings(
             )
         )
 
-    # 4) Seam letters on each side of every enabled non-dart seam.
+    # Piping and binding mark the covered spans, including a collapsed partner.
+    for trim in garment.trims:
+        mapped = []
+        sides = set()
+        for sp in trim.spans:
+            for from_partner in ((False, True) if pair_partner is not None else (False,)):
+                m = map_span_to_work(sp, from_partner)
+                if m is not None:
+                    sides.add(from_partner)
+                    if m not in mapped:
+                        mapped.append(m)
+        if not mapped:
+            continue
+        trim_curves = [_subcurve_for_span(work_piece, work_edges[m.edge], m.start, m.end) for m in mapped]
+        mid_span = mapped[len(mapped)//2]
+        _, _, inward = _edge_inward_normal(work_piece, work_edges[mid_span.edge], (mid_span.start+mid_span.end)/2)
+        # Count a sewn piping run once, even when both seam sides were selected.
+        spans = trims._cord_spans(garment, trim.spans) if trim.kind == "piping" else trim.spans
+        length = sewing.side_length(garment, spans)
+        label = f"{trim.kind.title()}: {trim.name}"
+        if pair_partner is not None and len(sides) == 1:
+            label += f" ({pair_partner.name if True in sides else piece.name} only)"
+        edge_marks.append(EdgeMark(
+            kind=trim.kind, curves=trim_curves,
+            points=np.vstack([curves.flatten(c, 0.001) for c in trim_curves]), inward=inward,
+            label=label,
+            extra={"edge_length": length, "prepare": f"Whole trim: {length:.4g} m along edges; add for joins"},
+        ))
+
+    # Seam letters on each side of every enabled non-dart seam.
     if seam_letters:
         # Collect letters per (work_edge_id, rounded mid fraction) so mirror pairs combine cleanly as "A/B".
         grouped_letters: dict[tuple[str, int], list[tuple[str, float, np.ndarray, np.ndarray]]] = {}
@@ -1104,7 +1127,10 @@ def _layout_piece_grain_and_labels(
         r = 0.004
         placed_boxes.append((float(dart.tip[0] - r), float(dart.tip[1] - r), float(dart.tip[0] + r), float(dart.tip[1] + r)))
 
-    info_lines = [markings.name, markings.cut_text, markings.fabric_name]
+    # Bound callout width even for long names without spaces.
+    info_lines = wrap_text(markings.name, 170, 10, bold=True, text_outlines=text_outlines)
+    info_lines += [markings.cut_text]
+    info_lines += wrap_text(markings.fabric_name, 170, 10, text_outlines=text_outlines)
     cut_lo, cut_hi = cut_poly.min(axis=0), cut_poly.max(axis=0)
     piece_w, piece_h = float(cut_hi[0] - cut_lo[0]), float(cut_hi[1] - cut_lo[1])
 
@@ -1314,22 +1340,34 @@ def _layout_piece_grain_and_labels(
                 )
                 placed_boxes.append(box)
 
-        elif em.kind in ("zipper", "elastic") and em.label and em.points is not None and len(em.points) >= 2:
+        elif em.kind in ("zipper", "elastic", "piping", "binding") and em.label and em.points is not None and len(em.points) >= 2:
             mid = em.points[len(em.points) // 2]
             inward = em.inward if em.inward is not None else np.zeros(2)
             size_pt = 6.5
-            lw, lh = _text_block_size_m([em.label], size_pt, False, text_outlines)
+            label_lines = wrap_text(em.label, 180, size_pt, text_outlines=text_outlines)
+            if "prepare" in em.extra:
+                label_lines += wrap_text(em.extra["prepare"], 180, size_pt, text_outlines=text_outlines)
+            lw, lh = _text_block_size_m(label_lines, size_pt, False, text_outlines)
             tang = np.array([-inward[1], inward[0]], dtype=float)
-            color = _COLOR_ZIPPER if em.kind == "zipper" else _COLOR_ELASTIC
+            color = _COLOR_ZIPPER if em.kind == "zipper" else _COLOR_ELASTIC if em.kind == "elastic" else _COLOR_TRIM
             for d_in, d_along in ((0.011, 0.0), (0.016, 0.015), (0.016, -0.015), (-0.011, 0.0)):
                 cand = mid + inward * d_in + tang * d_along
                 box = _rotated_box(cand, lw, lh, 0.0)
                 if not any(_boxes_overlap(box, b, pad=0.0015) for b in placed_boxes):
                     markings.labels.append(
-                        PlacedLabel(position=cand, lines=[em.label], size_pt=size_pt, color=color, box=box)
+                        PlacedLabel(position=cand, lines=label_lines, size_pt=size_pt, color=color, box=box)
                     )
                     placed_boxes.append(box)
                     break
+            else:
+                cand = np.array([cut_hi[0] + 0.006 + lw/2, cut_hi[1] + lh/2])
+                box = _rotated_box(cand, lw, lh, 0)
+                while any(_boxes_overlap(box, b, pad=0.0015) for b in placed_boxes):
+                    cand[1] += lh + 0.003
+                    box = _rotated_box(cand, lw, lh, 0)
+                markings.labels.append(PlacedLabel(position=cand, lines=label_lines, size_pt=size_pt,
+                                                    color=color, box=box, leader=(mid, cand.copy())))
+                placed_boxes.append(box)
 
     # Compute total bounds including cut line + any outside callouts/labels.
     lo = cut_lo.copy()
@@ -1497,7 +1535,7 @@ def _pack_for_print(
         target_w = max(max_width, max(w for _, w, _, _ in items))
 
     placed: list[SheetPiece] = []
-    # Shelf list: (y_bottom, row_height, x_cursor)
+    # Shelf entries: [y_bottom, row_height, x_cursor]
     shelves: list[list[float]] = []
 
     for m, w, h, rot in items:
@@ -1583,7 +1621,7 @@ def _build_tiles(
     overlap: float,
 ) -> tuple[int, int, list[Tile]]:
     step_x = page_w - 2.0 * margin - overlap
-    step_y = page_h - 2.0 * margin - overlap
+    step_y = page_h - 2.0 * margin - overlap - TILE_HEADER
     if step_x < 0.02 or step_y < 0.02:
         raise PrintError("Margin and overlap leave too little printable space on the page")
 
@@ -1656,8 +1694,8 @@ def plan_print(
     header_band = test_sq + 0.026  # room for title + 10 cm / 4 in test square on single-page output
 
     if page_size == "ROLL":
-        if not math.isfinite(roll_width) or roll_width <= 2.0 * margin + 0.05:
-            raise PrintError("Roll width is too narrow for the chosen margin")
+        if not math.isfinite(roll_width) or roll_width < 2.0 * margin + test_sq + 0.002:
+            raise PrintError("Roll width must fit the test square and printer margins")
         if roll_width * PT_PER_METER > MAX_PAGE_PT:
             raise PrintError("Roll width exceeds PDF page limit (5.08 m)")
         usable_w = roll_width - 2.0 * margin
@@ -1728,7 +1766,7 @@ def plan_print(
         if print_w < 0.04 or print_h < 0.04:
             raise PrintError("Printer margin is too large for this page size")
         step_x = print_w - overlap
-        step_y = print_h - overlap
+        step_y = print_h - overlap - TILE_HEADER
         if step_x < 0.02 or step_y < 0.02:
             raise PrintError("Margin and overlap leave too little printable space on the page")
 
@@ -1737,7 +1775,7 @@ def plan_print(
         w_s, h_s = float(hi_s[0] - lo_s[0]), float(hi_s[1] - lo_s[1])
         # Check if pieces + test square fit either vertically (header above) or side-by-side.
         fits_vert = (w_s <= print_w + 1e-6) and (h_s + header_band <= print_h + 1e-6)
-        fits_side = (w_s + test_sq + 0.020 <= print_w + 1e-6) and (max(h_s, test_sq + 0.018) <= print_h + 1e-6)
+        fits_side = (w_s + test_sq + 0.020 <= print_w + 1e-6) and (max(h_s, test_sq + 0.018) + TILE_HEADER <= print_h + 1e-6)
         if fits_vert or fits_side:
             tile = Tile(0, 0, "A1", lo_s.copy(), hi_s.copy())
             candidates.append(
@@ -1981,7 +2019,7 @@ def draw_piece_markings(
                 page.draw_line(p1[0] - n[0] * bar, p1[1] - n[1] * bar, p1[0] + n[0] * bar, p1[1] + n[1] * bar)
         page.restore()
 
-    # 8. Edge marks: fold bracket, zippers, elastics (and future trims).
+    # 8. Edge finishes and fold bracket.
     for em in markings.edge_marks:
         if em.kind == "fold_edge" and markings.fold_bracket is not None:
             fs, fe, fn = markings.fold_bracket
@@ -2042,6 +2080,14 @@ def draw_piece_markings(
                         n = np.array([-d[1], d[0]]) / dn * (tooth * 1.5)
                         page.draw_line(pts[idx, 0] - n[0], pts[idx, 1] - n[1], pts[idx, 0] + n[0], pts[idx, 1] + n[1])
                 page.restore()
+
+        elif em.kind in ("piping", "binding"):
+            page.save()
+            page.set_stroke_color(*_COLOR_TRIM)
+            page.set_line_width(1.1 * lw)
+            page.set_dash((2.0*lw, 1.5*lw) if em.kind == "piping" else (7.0*lw, 2.0*lw, 1.5*lw, 2.0*lw))
+            page.draw_curves(m_curves(em.curves))
+            page.restore()
 
         elif em.kind == "elastic" and em.points is not None and len(em.points) >= 2:
             pts = map_pts(em.points)
@@ -2216,7 +2262,7 @@ def _draw_overview_page(page: PDFPage, plan: PrintPlan) -> None:
 
     # Draw sheet map.
     step_x = plan.page_width - 2.0 * plan.margin - plan.overlap
-    step_y = plan.page_height - 2.0 * plan.margin - plan.overlap
+    step_y = plan.page_height - 2.0 * plan.margin - plan.overlap - TILE_HEADER
     grid_w = plan.cols * step_x
     grid_h = plan.rows * step_y
     pat_w = max(float(plan.sheet_hi[0] - plan.sheet_lo[0]), 1e-6)
@@ -2279,8 +2325,13 @@ def _draw_overview_page(page: PDFPage, plan: PrintPlan) -> None:
                 break
             mk = sp.markings
             line = f"- {mk.name}  ({mk.cut_text}, {mk.fabric_name})"
-            page.draw_text(m + 4.0, y_row, line, 7.5, color=_COLOR_TEXT)
-            y_row -= 10.5
+            rows = wrap_text(line, pw - 2*m - 8, 7.5, text_outlines=page.doc.text_outlines)
+            if y_row - 10.5*len(rows) < m + 6:
+                page.draw_text(m + 4, y_row, "See full names on the pattern sheets.", 7.5, color=_COLOR_MUTED)
+                break
+            for row in rows:
+                page.draw_text(m + 4.0, y_row, row, 7.5, color=_COLOR_TEXT)
+                y_row -= 10.5
 
 
 def _draw_tile_page(page: PDFPage, plan: PrintPlan, tile: Tile, page_num: int, tile_grid: dict[tuple[int, int], Tile]) -> None:
@@ -2293,7 +2344,7 @@ def _draw_tile_page(page: PDFPage, plan: PrintPlan, tile: Tile, page_num: int, t
     trim_x0 = margin_pt + half_ov
     trim_y0 = margin_pt + half_ov
     trim_x1 = pw - margin_pt - half_ov
-    trim_y1 = ph - margin_pt - half_ov
+    trim_y1 = ph - margin_pt - half_ov - TILE_HEADER*PT_PER_METER
     trim_w = trim_x1 - trim_x0
     trim_h = trim_y1 - trim_y0
 
@@ -2310,7 +2361,8 @@ def _draw_tile_page(page: PDFPage, plan: PrintPlan, tile: Tile, page_num: int, t
 
     # Clip pattern drawing to printable area (includes overlap/2 outside trim line on all 4 sides).
     page.save()
-    page.clip_rect(margin_pt, margin_pt, pw - 2.0 * margin_pt, ph - 2.0 * margin_pt)
+    page.clip_rect(margin_pt, margin_pt, pw - 2.0 * margin_pt,
+                   ph - 2.0 * margin_pt - TILE_HEADER*PT_PER_METER)
     clip_lo = tile.trim_lo - 0.5 * plan.overlap - 0.01
     clip_hi = tile.trim_hi + 0.5 * plan.overlap + 0.01
     for sp in plan.sheet_pieces:
@@ -2345,6 +2397,10 @@ def _draw_tile_page(page: PDFPage, plan: PrintPlan, tile: Tile, page_num: int, t
 
     # Matching join marks on shared edges with adjacent non-blank tiles.
     def draw_join_mark(x: float, y: float, tag: str, dx_lbl: float, dy_lbl: float, align: str) -> None:
+        label_w = text_width_pt(tag, 6.5, bold=True)
+        label_x = x + dx_lbl - (label_w/2 if align == "center" else label_w if align == "right" else 0)
+        page.set_fill_color(1, 1, 1)
+        page.draw_rect(label_x - 1.5, y + dy_lbl - 4.5, label_w + 3, 9, stroke=False, fill=True)
         page.draw_circle(x, y, 4.2, stroke=True, fill=False)
         page.draw_line(x - 6.5, y, x + 6.5, y)
         page.draw_line(x, y - 6.5, x, y + 6.5)
@@ -2373,8 +2429,11 @@ def _draw_tile_page(page: PDFPage, plan: PrintPlan, tile: Tile, page_num: int, t
     page.restore()
 
     # Header / badge: garment name, row & col label, page number.
-    y_hdr = trim_y1 - 11.0
-    page.draw_text(trim_x0 + 8.0, y_hdr, plan.garment_name, 8.0, align="left", baseline="middle", color=_COLOR_MUTED)
+    y_hdr = ph - margin_pt - 12.0
+    title_lines = wrap_text(plan.garment_name, trim_w * 0.30 - text_width_pt("...", 8), 8,
+                            text_outlines=page.doc.text_outlines)
+    title = title_lines[0] + ("..." if len(title_lines) > 1 else "")
+    page.draw_text(trim_x0, y_hdr, title, 8.0, align="left", baseline="middle", color=_COLOR_MUTED)
     page.draw_text(
         trim_x0 + 0.5 * trim_w,
         y_hdr,
@@ -2436,7 +2495,7 @@ def _draw_single_page(page: PDFPage, plan: PrintPlan) -> None:
         draw_test_square(page, sq_x, sq_y, plan.unit)
         avail_w = sq_x - 14.0 - margin_pt
         ox = margin_pt + 0.5 * (avail_w - pat_w_pt)
-        oy = margin_pt + 0.5 * (print_h - 24.0 - pat_h_pt)
+        oy = margin_pt + 0.5 * (print_h - TILE_HEADER*PT_PER_METER - pat_h_pt)
 
     def sheet_to_page(pts: np.ndarray) -> np.ndarray:
         arr = np.asarray(pts, dtype=float)

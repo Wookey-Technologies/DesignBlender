@@ -172,6 +172,29 @@ def text_width_pt(text: str, size_pt: float, bold: bool = False,
     return total * (size_pt / 1000.0)
 
 
+def wrap_text(text: str, width_pt: float, size_pt: float, *, bold: bool = False,
+              text_outlines: Optional[TextOutlinesFn] = None) -> list[str]:
+    """Wrap text to a measured width, splitting long words when needed."""
+    lines = []
+    for paragraph in text.splitlines() or [""]:
+        line = ""
+        for word in paragraph.split():
+            candidate = f"{line} {word}" if line else word
+            if text_width_pt(candidate, size_pt, bold, text_outlines) <= width_pt:
+                line = candidate
+                continue
+            if line:
+                lines.append(line)
+            line = ""
+            for ch in word:
+                if line and text_width_pt(line + ch, size_pt, bold, text_outlines) > width_pt:
+                    lines.append(line)
+                    line = ""
+                line += ch
+        lines.append(line)
+    return lines
+
+
 @dataclass
 class PDFPage:
     """One page of vector graphics and text in PDF points."""
@@ -455,8 +478,14 @@ class PDFDocument:
             page_entries.append((stream_id, page_id, page))
 
         kids = " ".join(f"{pid} 0 R" for _, pid, _ in page_entries)
-        title_lit, _ = escape_pdf_string(self.title)
-        creator_lit, _ = escape_pdf_string(self.creator)
+        # Metadata strings use PDFDocEncoding or UTF-16, not a font's WinAnsi encoding.
+        def metadata(text):
+            if text.isascii():
+                return escape_pdf_bytes(text.encode("ascii"))
+            return "<" + (b"\xfe\xff" + text.encode("utf-16-be")).hex() + ">"
+
+        title_lit = metadata(self.title)
+        creator_lit = metadata(self.creator)
 
         objects: dict[int, bytes] = {
             1: b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -519,7 +548,7 @@ def validate_pdf(data: bytes) -> dict:
     if not data.rstrip().endswith(b"%%EOF"):
         raise ValueError("Missing %%EOF marker")
 
-    m = re.search(rb"startxref\s+(\d+)\s+%%EOF", data)
+    m = re.search(rb"startxref\s+(\d+)\s+%%EOF\s*$", data)
     if not m:
         raise ValueError("Missing startxref")
     xref_pos = int(m.group(1))
@@ -557,8 +586,11 @@ def validate_pdf(data: bytes) -> dict:
     def obj_body(obj_id: int) -> bytes:
         pos = offsets[obj_id]
         start = data.index(b"obj", pos) + 3
-        end = data.index(b"endobj", start)
-        return data[start:end].strip()
+        end = min((p for p in offsets.values() if p > pos), default=xref_pos)
+        body = data[start:end].rstrip()
+        if not body.endswith(b"endobj"):
+            raise ValueError(f"Object {obj_id} missing endobj")
+        return body[:-6].strip()
 
     trailer_text = data[trailer_pos:m.start()].decode("ascii")
     size_m = re.search(r"/Size\s+(\d+)", trailer_text)

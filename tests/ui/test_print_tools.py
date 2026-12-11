@@ -27,6 +27,14 @@ def test_print_and_fabric_layout_ui(ui):
     with ui.context():
         bpy.ops.designblender.frame_pattern(everything=True)
     yield
+    next(r for r in ui.area.regions if r.type == "UI").active_panel_category = "Print"
+    yield
+    print_tools.cached_print_plan(bpy.context)
+    print_tools.cached_fabric_layouts(bpy.context)
+    while print_tools.summary_is_stale(bpy.context, 0) or print_tools.summary_is_stale(bpy.context, 1):
+        yield
+    with ui.context():
+        bpy.ops.designblender.frame_pattern(everything=True)
     yield
     ui.screenshot("print_layout_preview")
 

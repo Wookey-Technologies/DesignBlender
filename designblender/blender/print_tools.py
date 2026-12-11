@@ -3,6 +3,7 @@
 
 import json
 import textwrap
+import time
 from pathlib import Path
 
 import blf
@@ -31,21 +32,50 @@ _PAGE_ITEMS = (
 )
 
 _LAYOUT_PDF_MODES = (
-    ("SCALED", "Scaled (1 page per fabric)", "Fit each fabric layout on one page with dimensions"),
+    ("SCALED", "Scaled Overview", "One overview per fabric, plus any note sheets"),
     ("ROLL", "True Size (1:1 roll)", "Full-scale cutting layout on roll width"),
 )
 
-_plan_cache = None    # (key, PrintPlan | str)
-_layout_cache = None  # (key, list[FabricLayout] | str)
+_plan_cache = None    # (key, PrintPlan | None, error | None)
+_layout_cache = None  # (key, list[FabricLayout] | None, error | None)
+_pending = None      # (plan key, layout key)
+_summary_scene = None
+_changed_at = 0.0
+_summary_seconds = {}  # measured seconds for the latest plan and layout
+_DEBOUNCE = 0.35
+_registered = False
 _font_outline_cache: dict[tuple[str, float, bool], tuple[float, list[list[np.ndarray]]]] = {}
 _draw_handlers: list = []
 
 
 @persistent
 def _clear_caches(*_):
-    global _plan_cache, _layout_cache
+    global _plan_cache, _layout_cache, _pending, _summary_scene
+    if bpy.app.timers.is_registered(_update_summaries):
+        bpy.app.timers.unregister(_update_summaries)
     _plan_cache = None
     _layout_cache = None
+    _pending = None
+    _summary_scene = None
+
+
+def _invalidate_summaries():
+    global _changed_at
+    _changed_at = time.monotonic()
+
+
+@persistent
+def _check_summary_root(*_):
+    if _summary_scene is None:
+        return
+    try:
+        root = _summary_scene.designblender.garment
+        key = _pending[0] if _pending else (_plan_cache or _layout_cache)[0]
+        if root is not None and store.is_root(root) and root.session_uid == key[1] and root.name in _summary_scene.objects:
+            return
+    except (ReferenceError, AttributeError, TypeError):
+        pass
+    _clear_caches()
 
 
 # --- Blender font outline fallback for non-WinAnsi scripts --------------------
@@ -193,7 +223,7 @@ def _unit_prop(backing: str, name: str, description: str, *, min_val: float = 0.
     def setter(self, value):
         _, scale = _unit_scale(bpy.context)
         setattr(self, backing, max(0.0, float(value) * scale))
-        _clear_caches()
+        _invalidate_summaries()
         state.redraw(bpy.context)
 
     return FloatProperty(
@@ -239,7 +269,7 @@ def _set_active_fabric_width(self, value):
         overrides = read_fabric_widths(root)
         overrides[active.id] = meters
         write_fabric_widths(root, overrides)
-    _clear_caches()
+    _invalidate_summaries()
     state.redraw(context)
 
 
@@ -249,7 +279,7 @@ def _mm_prop(backing: str, name: str, description: str, *, max_mm: float = 50.0)
 
     def setter(self, value):
         setattr(self, backing, max(0.0, float(value) / 1000.0))
-        _clear_caches()
+        _invalidate_summaries()
         if bpy.context is not None:
             state.redraw(bpy.context)
 
@@ -266,7 +296,7 @@ def _mm_prop(backing: str, name: str, description: str, *, max_mm: float = 50.0)
 
 
 def _on_setting_update(self, context):
-    _clear_caches()
+    _invalidate_summaries()
     if context is not None:
         state.redraw(context)
 
@@ -399,85 +429,113 @@ def _chosen_ids(garment, selected_only: bool):
     return state.selection & piece_ids
 
 
-def cached_print_plan(context):
-    """Return `(PrintPlan | None, error_message | None)` cached across UI redraws."""
-    global _plan_cache
+def _summary_inputs(context):
     garment = state.garment(context)
     root = state.root(context)
     if garment is None or root is None:
-        return None, None
+        return None
     s = context.scene.designblender_print
     ids = _chosen_ids(garment, s.selected_only)
     unit = context.scene.designblender.unit
-    key = (
-        root.session_uid,
-        state.revision(),
-        frozenset(ids) if ids is not None else None,
-        s.page_size,
-        round(s.roll_width_m, 5),
-        round(s.margin_m, 5),
-        round(s.overlap_m, 5),
-        s.on_fold,
-        s.seam_letters,
-        unit,
-    )
-    if _plan_cache is None or _plan_cache[0] != key:
-        try:
-            plan = print_pattern.plan_print(
-                garment,
-                page_size=s.page_size,
-                roll_width=s.roll_width_m,
-                margin=s.margin_m,
-                overlap=s.overlap_m,
-                on_fold=s.on_fold,
-                seam_letters=s.seam_letters,
-                piece_ids=ids,
-                unit=unit,
-            )
-            _plan_cache = (key, plan, None)
-        except (PrintError, PatternError, document.DocumentError) as error:
-            _plan_cache = (key, None, str(error))
-    return _plan_cache[1], _plan_cache[2]
+    widths = resolved_fabric_widths(context, garment, s)
+    common = (context.scene.session_uid, root.session_uid, state.revision(),
+              frozenset(ids) if ids is not None else None, unit)
+    plan_args = dict(page_size=s.page_size, roll_width=s.roll_width_m, margin=s.margin_m,
+                     overlap=s.overlap_m, on_fold=s.on_fold, seam_letters=s.seam_letters,
+                     piece_ids=ids, unit=unit)
+    layout_args = dict(fabric_widths=widths, gap=s.gap_m, folded=s.folded, one_way=s.one_way,
+                       tilt_tolerance=s.tilt_tolerance, piece_ids=ids, unit=unit)
+    plan_key = common + (s.page_size, s.roll_width_m, s.margin_m, s.overlap_m, s.on_fold, s.seam_letters)
+    layout_key = common + (tuple(sorted(widths.items())), s.gap_m, s.folded, s.one_way, s.tilt_tolerance)
+    return garment, plan_key, layout_key, plan_args, layout_args
+
+
+def _request_summaries(context):
+    """Drawing only checks keys and schedules work after editing pauses."""
+    global _pending, _summary_scene, _changed_at
+    inputs = _summary_inputs(context)
+    if inputs is None:
+        _clear_caches()
+        return None
+    keys = inputs[1:3]
+    if (_plan_cache is not None and _plan_cache[0] == keys[0]
+            and _layout_cache is not None and _layout_cache[0] == keys[1]):
+        return keys
+    if _pending != keys:
+        _pending = keys
+        _summary_scene = context.scene
+        _changed_at = time.monotonic()
+    if _registered and not bpy.app.timers.is_registered(_update_summaries):
+        bpy.app.timers.register(_update_summaries, first_interval=_DEBOUNCE)
+    return keys
+
+
+def _cached_summary(context, index):
+    keys = _request_summaries(context)
+    cache = _plan_cache if index == 0 else _layout_cache
+    # A stale result is useful only for the same garment in the same scene.
+    if keys is None or cache is None or cache[0][:2] != keys[index][:2]:
+        return None, None
+    return cache[1], cache[2]
+
+
+def summary_is_stale(context, index):
+    keys = _request_summaries(context)
+    cache = _plan_cache if index == 0 else _layout_cache
+    return keys is not None and (cache is None or cache[0] != keys[index])
+
+
+def cached_print_plan(context):
+    """Return the last page plan immediately; request a fresh one when needed."""
+    return _cached_summary(context, 0)
 
 
 def cached_fabric_layouts(context):
-    """Return `(list[FabricLayout] | None, error_message | None)` cached across redraws."""
-    global _layout_cache
-    garment = state.garment(context)
-    root = state.root(context)
-    if garment is None or root is None:
-        return None, None
-    s = context.scene.designblender_print
-    ids = _chosen_ids(garment, s.selected_only)
-    widths = resolved_fabric_widths(context, garment, s)
-    unit = context.scene.designblender.unit
-    key = (
-        root.session_uid,
-        state.revision(),
-        frozenset(ids) if ids is not None else None,
-        tuple((k, None if v is None else round(v, 5)) for k, v in sorted(widths.items())),
-        round(s.gap_m, 5),
-        s.folded,
-        s.one_way,
-        round(s.tilt_tolerance, 3),
-        unit,
-    )
-    if _layout_cache is None or _layout_cache[0] != key:
-        try:
-            lays = fabric_layout.layout_garment(
-                garment,
-                fabric_widths=widths,
-                gap=s.gap_m,
-                folded=s.folded,
-                one_way=s.one_way,
-                tilt_tolerance=s.tilt_tolerance,
-                piece_ids=ids,
-                unit=unit,
-            )
-            _layout_cache = (key, lays, None)
-        except (PrintError, PatternError, document.DocumentError) as error:
-            _layout_cache = (key, None, str(error))
-    return _layout_cache[1], _layout_cache[2]
+    """Return the last fabric layouts immediately; request fresh ones when needed."""
+    return _cached_summary(context, 1)
+
+
+def _update_summaries():
+    global _plan_cache, _layout_cache, _pending, _changed_at
+    if not _registered or _pending is None:
+        return None
+    _check_summary_root()
+    if _pending is None:
+        return None
+    delay = _DEBOUNCE - (time.monotonic() - _changed_at)
+    if delay > 0:
+        return delay
+    with bpy.context.temp_override(scene=_summary_scene):
+        inputs = _summary_inputs(bpy.context)
+        if inputs is None:
+            _clear_caches()
+            return None
+        garment, plan_key, layout_key, plan_args, layout_args = inputs
+        keys = (plan_key, layout_key)
+        if keys != _pending:
+            _pending = keys
+            _changed_at = time.monotonic()
+            return _DEBOUNCE
+        # One calculation per tick lets Blender draw the completed page summary first.
+        for index, (key, cache, compute, args) in enumerate((
+                (plan_key, _plan_cache, print_pattern.plan_print, plan_args),
+                (layout_key, _layout_cache, fabric_layout.layout_garment, layout_args))):
+            if cache is not None and cache[0] == key:
+                continue
+            start = time.perf_counter()
+            try:
+                result = (key, compute(garment, **args), None)
+            except (PrintError, PatternError, document.DocumentError) as error:
+                result = (key, None, str(error))
+            _summary_seconds[index] = time.perf_counter() - start
+            if index == 0:
+                _plan_cache = result
+            else:
+                _layout_cache = result
+            state.redraw(bpy.context)
+            return 0.01
+    _pending = None
+    return None
 
 
 # --- Operators ----------------------------------------------------------------
@@ -537,7 +595,7 @@ class DESIGNBLENDER_OT_export_pdf_pattern(Operator, ExportHelper):
 
 
 class DESIGNBLENDER_OT_export_fabric_layout_pdf(Operator, ExportHelper):
-    """Export the fabric cutting layout as a scaled one-page PDF or 1:1 roll PDF"""
+    """Export a scaled fabric overview or 1:1 roll PDF, with layout notes"""
 
     bl_idname = "designblender.export_fabric_layout_pdf"
     bl_label = "Export Fabric Layout PDF"
@@ -661,6 +719,18 @@ def _preview_origin(garment):
     return np.array([float(box[1][0]) + 0.20, float(box[0][1])], dtype=float)
 
 
+def _preview_headings(lay, unit, stale=False):
+    heading = f"{lay.fabric_name}: {fabric_layout.length_summary(lay, unit)}"
+    if stale:
+        heading = "Out of date - " + heading
+    notes = fabric_layout.layout_notes(lay)
+    return [line for text in [heading, *notes] for line in textwrap.wrap(text, width=85)]
+
+
+def _preview_step(lay, unit):
+    return lay.effective_width + 0.25 + 0.025*len(_preview_headings(lay, unit))
+
+
 def preview_bounds(context):
     """Return `(lo, hi)` of the active fabric layout preview in table meters, or None."""
     s = getattr(context.scene, "designblender_print", None)
@@ -679,10 +749,13 @@ def preview_bounds(context):
     any_box = False
     for lay in layouts:
         if lay.error or lay.effective_width <= 0:
+            max_x = max(max_x, x0 + 0.3)
+            y_cursor += _preview_step(lay, context.scene.designblender.unit)
+            any_box = True
             continue
         bolt_len = max(lay.buy_length, lay.used_length, 0.1)
         max_x = max(max_x, x0 + bolt_len)
-        y_cursor += lay.effective_width + 0.25
+        y_cursor += _preview_step(lay, context.scene.designblender.unit)
         any_box = True
     if not any_box:
         return None
@@ -740,6 +813,7 @@ def _draw_preview_view():
     y_cursor = origin[1]
     for lay in layouts:
         if lay.error or lay.effective_width <= 0:
+            y_cursor += _preview_step(lay, context.scene.designblender.unit)
             continue
         bolt_len = max(lay.buy_length, lay.used_length, 0.1)
         x0, y0 = origin[0], y_cursor
@@ -768,7 +842,7 @@ def _draw_preview_view():
             if pl.markings.grain_start is not None and pl.markings.grain_end is not None:
                 g_pts = pl.transform_points(np.array([pl.markings.grain_start, pl.markings.grain_end])) + np.array([x0, y0])
                 draw_poly(g_pts, (0.55, 0.82, 0.55, 0.75), width=1.0)
-        y_cursor += lay.effective_width + 0.25
+        y_cursor += _preview_step(lay, context.scene.designblender.unit)
     gpu.state.blend_set("NONE")
 
 
@@ -794,22 +868,33 @@ def _draw_preview_labels():
     blf.shadow(0, 3, 0.0, 0.0, 0.0, 0.8)
 
     y_cursor = origin[1]
+    stale = summary_is_stale(context, 1)
+    _, _, clear_right, _ = pattern_editor._clear_rect(context.area, context.region, 12)
     for lay in layouts:
-        if lay.error or lay.effective_width <= 0:
-            continue
         x0, y0 = origin[0], y_cursor
-        buy_str = fabric_layout.format_cloth_length(lay.buy_length, unit)
-        w_str = fabric_layout.format_cloth_length(lay.fabric_width, unit)
-        hdr = f"{lay.fabric_name} ({w_str}): buy {buy_str} ({lay.share_used * 100:.0f}% used)"
         rx, ry = pattern_editor.to_region(context.region, (x0, y0 + lay.effective_width + 0.03))
-        blf.position(0, rx, ry, 0)
-        blf.draw(0, hdr)
+        available = max(40.0, clear_right - rx)
+        headings = []
+        for text in _preview_headings(lay, unit, stale):
+            while text:
+                count = min(len(text), max(1, int(available / (6*context.preferences.system.ui_scale))))
+                while count > 1 and blf.dimensions(0, text[:count])[0] > available:
+                    count -= 1
+                if count < len(text):
+                    space = text.rfind(" ", 0, count + 1)
+                    if space > 0:
+                        count = space
+                headings.append(text[:count].rstrip())
+                text = text[count:].lstrip()
+        for i, line in enumerate(headings):
+            blf.position(0, rx, ry + (len(headings)-1-i)*15*context.preferences.system.ui_scale, 0)
+            blf.draw(0, line)
         for pl in lay.placements:
             center = pl.cut_polygon.mean(axis=0) + np.array([x0, y0])
             px, py = pattern_editor.to_region(context.region, center)
             blf.position(0, px - blf.dimensions(0, pl.name)[0] / 2.0, py, 0)
             blf.draw(0, pl.name)
-        y_cursor += lay.effective_width + 0.25
+        y_cursor += _preview_step(lay, unit)
     blf.disable(0, blf.SHADOW)
 
 
@@ -832,7 +917,7 @@ class DESIGNBLENDER_PT_print(Panel):
         garment = state.garment(context)
         unit_name, _ = _unit_scale(context)
         unit = context.scene.designblender.unit
-        wrap_w = max(24, int(context.region.width / 7))
+        wrap_w = max(16, int((context.region.width - 64) / 7))
 
         # --- True-Size PDF section ---
         pdf_box = layout.box()
@@ -848,6 +933,9 @@ class DESIGNBLENDER_PT_print(Panel):
         pdf_box.prop(s, "selected_only")
 
         plan, plan_err = cached_print_plan(context)
+        if summary_is_stale(context, 0):
+            for line in textwrap.wrap("Out of date - updating after edits pause", width=wrap_w):
+                pdf_box.label(text=line, icon="TIME")
         if plan_err:
             for line in textwrap.wrap(plan_err, width=wrap_w):
                 pdf_box.label(text=line, icon="INFO")
@@ -856,7 +944,8 @@ class DESIGNBLENDER_PT_print(Panel):
                 summary = f"{plan.page_count} sheets ({plan.page_size} {plan.orientation}, 1 map + {len(plan.tiles)} tiled)"
             else:
                 summary = f"1 sheet ({plan.page_size} {plan.orientation})"
-            pdf_box.label(text=summary, icon="FILE_TEXT")
+            for line in textwrap.wrap(summary, width=wrap_w):
+                pdf_box.label(text=line, icon="FILE_TEXT")
 
         pdf_box.operator(DESIGNBLENDER_OT_export_pdf_pattern.bl_idname, icon="EXPORT")
 
@@ -876,25 +965,30 @@ class DESIGNBLENDER_PT_print(Panel):
         row.prop(s, "one_way", toggle=True)
 
         layouts, lay_err = cached_fabric_layouts(context)
+        if summary_is_stale(context, 1):
+            for line in textwrap.wrap("Out of date - updating after edits pause", width=wrap_w):
+                lay_box.label(text=line, icon="TIME")
         if lay_err:
             for line in textwrap.wrap(lay_err, width=wrap_w):
                 lay_box.label(text=line, icon="INFO")
         elif layouts:
             for lay in layouts:
                 if lay.error:
-                    for line in textwrap.wrap(lay.error, width=wrap_w):
+                    for line in textwrap.wrap(fabric_layout.length_summary(lay, unit), width=wrap_w):
                         lay_box.label(text=line, icon="ERROR")
                 else:
-                    buy_str = fabric_layout.format_cloth_length(lay.buy_length, unit)
                     used_str = fabric_layout.format_cloth_length(lay.used_length, unit)
                     prefix = f"{lay.fabric_name}: " if len(layouts) > 1 else ""
-                    lay_box.label(
-                        text=f"{prefix}Buy {buy_str} (used {used_str}, {lay.share_used * 100:.0f}%)",
-                        icon="MOD_CLOTH",
-                    )
-                    for warn in lay.warnings[:3]:
-                        for line in textwrap.wrap(warn, width=wrap_w):
+                    summary = f"{prefix}{fabric_layout.length_summary(lay, unit)} (used {used_str}, {lay.share_used * 100:.0f}%)"
+                    for line in textwrap.wrap(summary, width=wrap_w):
+                        lay_box.label(text=line, icon="MOD_CLOTH")
+                    if lay.open_buy_length is not None:
+                        length = fabric_layout.format_cloth_length(lay.open_buy_length, unit)
+                        for line in textwrap.wrap(f"Open cloth can fit in {length} using simple rows.", width=wrap_w):
                             lay_box.label(text=line, icon="INFO")
+                for note in fabric_layout.layout_notes(lay):
+                    for line in textwrap.wrap(note, width=wrap_w):
+                        lay_box.label(text=line, icon="INFO")
 
         lay_box.prop(s, "show_layout_preview", toggle=True, icon="HIDE_OFF" if s.show_layout_preview else "HIDE_ON")
         lay_box.prop(s, "layout_pdf_mode", text="PDF")
@@ -924,6 +1018,8 @@ _HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handl
 
 
 def register():
+    global _registered
+    _registered = True
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_print = PointerProperty(type=PrintSettings)
@@ -931,17 +1027,21 @@ def register():
     bpy.types.TOPBAR_MT_file_export.append(_print_menu_items)
     for h in _HANDLERS:
         h.append(_clear_caches)
+    bpy.app.handlers.depsgraph_update_post.append(_check_summary_root)
     _draw_handlers.append(SpaceNodeEditor.draw_handler_add(_draw_preview_view, (), "WINDOW", "POST_VIEW"))
     _draw_handlers.append(SpaceNodeEditor.draw_handler_add(_draw_preview_labels, (), "WINDOW", "POST_PIXEL"))
 
 
 def unregister():
+    global _registered
+    _registered = False
     _clear_caches()
     _font_outline_cache.clear()
     while _draw_handlers:
         SpaceNodeEditor.draw_handler_remove(_draw_handlers.pop(), "WINDOW")
     for h in _HANDLERS:
         h.remove(_clear_caches)
+    bpy.app.handlers.depsgraph_update_post.remove(_check_summary_root)
     bpy.types.TOPBAR_MT_file_export.remove(_print_menu_items)
     bpy.types.DESIGNBLENDER_MT_pattern_files.remove(_print_menu_items)
     del bpy.types.Scene.designblender_print

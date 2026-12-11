@@ -19,6 +19,7 @@ from designblender.core import (
     shaping,
     starters,
     symmetry,
+    trims,
 )
 
 
@@ -220,6 +221,107 @@ class PrintPatternTest(unittest.TestCase):
         data_roll, plan_roll = print_pattern.export_pattern_pdf(g, page_size="ROLL", roll_width=0.9144)
         info_roll = pdf.validate_pdf(data_roll)
         self.assertEqual(info_roll["page_count"], 1)
+
+    def test_trim_spans_lengths_pairs_and_folded_halves(self):
+        g = document.new_garment("Trim pattern")
+        p = editing.add_rectangle(g, "Left panel", (0, 0), (.3, .4))
+        partner = mirroring.mirror_copy(g, [p.id])[0]
+        seam = sewing.add_seam(g, [document.Span(p.outline[1].id)],
+                               [document.Span(partner.outline[1].id)])
+        piping = trims.add_trim(g, spans=seam.a+seam.b, name="Cord <&> (test)")
+        binding = trims.add_trim(g, kind="binding", spans=[document.Span(partner.outline[0].id, .8, .2)])
+        mk = print_pattern.prepare_printable_pieces(g)[0]
+        marks = {em.kind: em for em in mk.edge_marks if em.kind in ("piping", "binding")}
+        self.assertEqual(set(marks), {"piping", "binding"})
+        self.assertAlmostEqual(marks["piping"].extra["edge_length"], .4)
+        self.assertAlmostEqual(marks["binding"].extra["edge_length"], .18)
+        self.assertIn(partner.name + " only", marks["binding"].label)
+        self.assertAlmostEqual(sum(np.linalg.norm(c[-1]-c[0]) for c in marks["binding"].curves), .18)
+        data, _ = print_pattern.export_pattern_pdf(g, compress=False)
+        text = " ".join(pdf.validate_pdf(data)["streams"])
+        self.assertIn("Piping:", text)
+        self.assertIn("Binding:", text)
+        self.assertIn("Whole trim: 0.4 m along edges; add for joins", text)
+
+        g = starters.draft("tshirt")
+        front = next(p for p in g.pieces if p.name == "Front")
+        trim = trims.add_trim(g, [front.outline[0].id], kind="binding")
+        full = print_pattern.collect_piece_markings(g, front)
+        for sign in (-1, 1):
+            half = print_pattern.collect_piece_markings(g, front, on_fold=True, keep_sign=sign)
+            for em in half.edge_marks:
+                if em.kind == "binding":
+                    self.assertTrue(all((c[:, 0]*sign >= -1e-6).all() for c in em.curves))
+                    self.assertEqual(em.extra["edge_length"], next(m for m in full.edge_marks if m.kind == "binding").extra["edge_length"])
+
+    def test_printed_cut_is_the_allowance_line_without_refitting(self):
+        g = document.new_garment("Allowance")
+        p = editing.add_rectangle(g, "Curved", (0, 0), (.4, .5))
+        editing.bend_edge(g, p.outline[2].id, .5, (0, -.03))
+        seam_allowance.set_pieces(g, [p.id], .01)
+        mk = print_pattern.collect_piece_markings(g, p)
+        printed = np.vstack([*[c[:-1] for c in mk.cut_curves], mk.cut_curves[-1][-1:]])
+        np.testing.assert_array_equal(printed, seam_allowance.cutting_line(p))
+
+    def test_narrow_roll_requires_space_for_the_true_size_test_square(self):
+        g = document.new_garment("Narrow")
+        editing.add_rectangle(g, "Strip", (0, 0), (.02, .04))
+        for unit in ("CM", "IN"):
+            with self.assertRaisesRegex(print_pattern.PrintError, "test square"):
+                print_pattern.export_pattern_pdf(g, page_size="ROLL", roll_width=.09, unit=unit)
+
+    def test_scale_and_join_positions_in_both_units_all_sheet_sizes(self):
+        from unittest import mock
+        g = document.new_garment("Joins")
+        p = editing.add_rectangle(g, "Panel " + "LongName"*30, (0, 0), (1.3, .4))
+        seam_allowance.set_pieces(g, [p.id], .01)
+        for size in (*print_pattern.PAGE_SIZES, "ROLL"):
+            for unit in ("CM", "IN"):
+                circles = {}
+                heading_positions = {}
+                original_circle = pdf.PDFPage.draw_circle
+                original_text = pdf.PDFPage.draw_text
+                def circle(page, x, y, radius, **kwargs):
+                    if radius == 4.2:
+                        circles.setdefault(id(page), []).append(np.array([x, y]))
+                    return original_circle(page, x, y, radius, **kwargs)
+                def text(page, x, y, value, *args, **kwargs):
+                    if "(Row " in value:
+                        heading_positions[id(page)] = y
+                    return original_text(page, x, y, value, *args, **kwargs)
+                # Every mapped cut and sew segment retains its metric length.
+                original_markings = print_pattern.draw_piece_markings
+                def markings(page, mk, mapper, **kwargs):
+                    for c in mk.cut_curves + mk.sew_curves:
+                        mapped = mapper(c)
+                        np.testing.assert_allclose(np.linalg.norm(np.diff(mapped, axis=0), axis=1),
+                                                   np.linalg.norm(np.diff(c, axis=0), axis=1)*pdf.PT_PER_METER,
+                                                   rtol=1e-10, atol=1e-10)
+                    return original_markings(page, mk, mapper, **kwargs)
+                with mock.patch.object(pdf.PDFPage, "draw_circle", circle), \
+                        mock.patch.object(pdf.PDFPage, "draw_text", text), \
+                        mock.patch.object(print_pattern, "draw_piece_markings", markings):
+                    data, plan = print_pattern.export_pattern_pdf(g, page_size=size, roll_width=.3,
+                                                                  unit=unit, margin=0, overlap=0, compress=False)
+                self.assertTrue(plan.is_tiled)
+                info = pdf.validate_pdf(data)
+                square = 288 if unit == "IN" else .1*pdf.PT_PER_METER
+                self.assertTrue(any(abs(w-square) < .001 and abs(h-square) < .001
+                                    for _, _, w, h in _extract_rects(info["streams"][0])))
+                page_ids = list(circles)
+                tile_pages = {t.label: page_ids[i] for i, t in enumerate(plan.tiles)}
+                for tile in plan.tiles:
+                    pid = tile_pages[tile.label]
+                    trim_top = (plan.page_height - print_pattern.TILE_HEADER)*pdf.PT_PER_METER
+                    self.assertGreater(heading_positions[pid], trim_top)
+                    def world_marks(t):
+                        # With zero margins/overlap, trim origin is page origin.
+                        return [pt/pdf.PT_PER_METER + t.trim_lo for pt in circles[tile_pages[t.label]]]
+                    ours = world_marks(tile)
+                    for neighbor in plan.tiles:
+                        if (neighbor.row, neighbor.col) in ((tile.row+1, tile.col), (tile.row, tile.col+1)):
+                            theirs = world_marks(neighbor)
+                            self.assertEqual(sum(any(np.linalg.norm(a-b) < 1e-9 for b in theirs) for a in ours), 2)
 
 
 if __name__ == "__main__":

@@ -20,6 +20,12 @@ class PDFWriterTest(unittest.TestCase):
                 p2.draw_circle(100.0, 100.0, 25.0)
                 data = doc.to_bytes(compress=compress)
 
+                # PDF 1.4 section 3.4.3: each xref row is exactly 20 bytes.
+                table = data[data.rindex(b"\nxref\n") + 6:data.rindex(b"trailer\n")]
+                rows = table.splitlines(keepends=True)
+                self.assertEqual(len(rows[1:]), int(rows[0].split()[1]))
+                self.assertTrue(all(len(row) == 20 for row in rows[1:]))
+
                 info = pdf.validate_pdf(data)
                 self.assertEqual(info["page_count"], 2)
                 self.assertAlmostEqual(info["media_boxes"][0][2], 595.28, places=2)
@@ -84,6 +90,24 @@ class PDFWriterTest(unittest.TestCase):
             doc.to_bytes()
         with self.assertRaises(ValueError):
             doc.add_page(pdf.MAX_PAGE_PT + 10.0, 500.0)
+
+    def test_unicode_metadata_and_stream_delimiters_inside_text(self):
+        title = "€ 型紙 Выкройка (\\)"
+        for compress in (False, True):
+            doc = pdf.PDFDocument(title=title)
+            page = doc.add_page(600, 800)
+            page.draw_text(20, 50, "endobj stream endstream trailer startxref 0 %%EOF", 10)
+            data = doc.to_bytes(compress=compress)
+            self.assertIn(b"/Title <" + (b"\xfe\xff"+title.encode("utf-16-be")).hex().encode() + b">", data)
+            info = pdf.validate_pdf(data)
+            self.assertEqual(info["page_count"], 1)
+            self.assertIn("endobj stream endstream", info["streams"][0])
+
+    def test_wrap_long_words_and_non_latin_without_losing_text(self):
+        for text in ("VeryLongWord"*50, "型紙"*100, "Name (\\) & <>"):
+            lines = pdf.wrap_text(text, 160, 10)
+            self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
+            self.assertTrue(all(pdf.text_width_pt(line, 10) <= 160 for line in lines))
 
 
 if __name__ == "__main__":

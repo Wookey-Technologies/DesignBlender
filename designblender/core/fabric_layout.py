@@ -15,23 +15,26 @@ from typing import Optional
 
 import numpy as np
 
-from . import document, editing, pattern_files, pattern_svg, polylines, shaping
+from . import curves, document, pattern_files, polylines
 from .pdf import (
     MAX_PAGE_PT,
     PDFDocument,
     PDFPage,
     PT_PER_INCH,
     PT_PER_METER,
-    PT_PER_MM,
     TextOutlinesFn,
+    wrap_text,
 )
 from .print_pattern import (
     DEFAULT_MARGIN,
+    CUT_TOLERANCE,
     MAX_ROLL_SEGMENT,
     PieceMarkings,
     PrintError,
     _detect_darts_and_seam_letters,
     _pair_display_name,
+    _cutting_curves_and_poly,
+    _flatten_closed_curves,
     collect_piece_markings,
     draw_piece_markings,
     draw_test_square,
@@ -99,6 +102,24 @@ class FabricLayout:
     unplaced: list[UnplacedPiece] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     error: Optional[str] = None    # e.g. missing fabric width
+    open_buy_length: Optional[float] = None  # feasible open-cloth row layout, when clearly shorter
+
+
+def length_summary(lay: FabricLayout, unit: str = "CM") -> str:
+    """A length for placed pieces must never read as a complete purchase estimate."""
+    length = format_cloth_length(lay.buy_length, unit)
+    if lay.error:
+        return "Incomplete layout: no length available"
+    if lay.unplaced:
+        return f"Incomplete layout: {length} for placed pieces only"
+    return f"Buy {length}"
+
+
+def layout_notes(lay: FabricLayout) -> list[str]:
+    notes = [lay.error] if lay.error else []
+    notes.extend(f"Missing {p.name}: {p.reason}" for p in lay.unplaced)
+    notes.extend(w for w in lay.warnings if w not in notes and not any(w == p.reason for p in lay.unplaced))
+    return notes
 
 
 # --- Sensible length rounding & formatting ------------------------------------
@@ -140,6 +161,15 @@ def _rotate_poly(poly: np.ndarray, angle: float) -> np.ndarray:
     ca, sa = math.cos(angle), math.sin(angle)
     rot = np.array([[ca, -sa], [sa, ca]])
     return poly @ rot.T
+
+
+def _rotated_cut_bounds(cut_curves, angle):
+    boxes = [curves.bounds(_rotate_poly(c, angle)) for c in cut_curves if len(c) == 4]
+    lines = [c for c in cut_curves if len(c) == 2]
+    if lines:
+        points = _rotate_poly(np.concatenate(lines), angle)
+        boxes.append((points.min(axis=0), points.max(axis=0)))
+    return np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
 
 
 def _simplify_closed_poly(poly: np.ndarray, max_points: int = 96) -> np.ndarray:
@@ -257,8 +287,8 @@ class _NestItem:
     on_fold: bool
     layers: int
     cut_area: float
-    # Precomputed per-orientation variants: (angle, poly_shifted, exact_poly_shifted, w_len, h_width, mask, shift_from_rot)
-    variants: list[tuple[float, np.ndarray, np.ndarray, float, float, np.ndarray, np.ndarray]]
+    # angle, simplified outline, exact outline, length, width, mask, shift, markings
+    variants: list[tuple[float, np.ndarray, np.ndarray, float, float, np.ndarray, np.ndarray, PieceMarkings]]
 
 
 def _build_nest_item(
@@ -279,15 +309,18 @@ def _build_nest_item(
     """Precompute valid grain-aligned orientations and raster masks for one item."""
     exact_cut = markings.cut_polygon
     simp_cut = _simplify_closed_poly(exact_cut)
-    area = _polygon_area(exact_cut)
+    area = _polygon_area(exact_cut) - sum(_polygon_area(_flatten_closed_curves(line.curves, 0.0004))
+                                         for line in markings.internal_lines if line.hole)
 
     if on_fold:
         # Fold edge in local coords is along x = 0.
         # keep_sign = -1 (x <= 0) rotated by -pi/2 puts warp (+Y) along +X and cloth in y >= 0.
         # keep_sign = +1 (x >= 0) rotated by +pi/2 puts warp (+Y) along -X and cloth in y >= 0.
         base_angles = [(-math.pi / 2.0, markings)]
-        if not one_way and markings_alt is not None:
+        if markings_alt is not None:
             base_angles.append((math.pi / 2.0, markings_alt))
+        if one_way:
+            base_angles = [(a, mk) for a, mk in base_angles if math.cos(grain + math.pi/2 + a) > 0]
         variants = []
         min_height = math.inf
         for angle, mk in base_angles:
@@ -295,12 +328,11 @@ def _build_nest_item(
             sc = _simplify_closed_poly(ec)
             rot_exact = _rotate_poly(ec, angle)
             rot_simp = _rotate_poly(sc, angle)
-            lo = rot_exact.min(axis=0)
-            hi = rot_exact.max(axis=0)
+            lo, hi = _rotated_cut_bounds(mk.cut_curves, angle)
             w_len = float(hi[0] - lo[0])
             h_wid = float(hi[1] - lo[1])
             min_height = min(min_height, h_wid)
-            if h_wid <= effective_width + 1e-6:
+            if h_wid <= effective_width + 1e-10:
                 shift = np.array([-lo[0], -lo[1]], dtype=float)
                 shifted_s = rot_simp + shift
                 shifted_e = rot_exact + shift
@@ -308,8 +340,6 @@ def _build_nest_item(
                 variants.append((angle, shifted_s, shifted_e, w_len, h_wid, mask, shift, mk))
         if not variants:
             return None, f"{name} is wider than the folded cloth ({min_height * 100:.1f} cm > {effective_width * 100:.1f} cm)"
-        # Store markings per variant cleanly via a small wrapper below; if 180 alt chosen we update markings.
-        # Keep tuple shape uniform: (angle, simp, exact, w_len, h_wid, mask, shift, mk)
         return _NestItem(piece_id, partner_id, name, markings, True, layers, area, variants), None
 
     # Standard grain alignment: warp (-sin(grain), cos(grain)) along +X requires rotation -(grain + pi/2).
@@ -325,12 +355,11 @@ def _build_nest_item(
     for angle in angles:
         rot_exact = _rotate_poly(exact_cut, angle)
         rot_simp = _rotate_poly(simp_cut, angle)
-        lo = rot_exact.min(axis=0)
-        hi = rot_exact.max(axis=0)
+        lo, hi = _rotated_cut_bounds(markings.cut_curves, angle)
         w_len = float(hi[0] - lo[0])
         h_wid = float(hi[1] - lo[1])
         min_height = min(min_height, h_wid)
-        if h_wid <= effective_width + 1e-6:
+        if h_wid <= effective_width + 1e-10:
             shift = np.array([-lo[0], -lo[1]], dtype=float)
             shifted_s = rot_simp + shift
             shifted_e = rot_exact + shift
@@ -457,6 +486,9 @@ def _run_fft_pack(
     alternate_y: bool = False,
 ) -> tuple[float, list[LayoutPlacement]]:
     """Pack `ordered_items` using 2D FFT bottom-left-fill + exact polygon slide-in."""
+    # Two sampled curves can each bow beyond their chords by CUT_TOLERANCE.
+    if any(len(c) == 4 for item in ordered_items for c in item.markings.cut_curves):
+        gap += 2*CUT_TOLERANCE + 2e-6
     h_grid = max(1, int(math.floor((effective_width + 1e-9) / ds)))
     w_grid = max(32, int(math.ceil((max_length_est + 0.25) / ds)))
     h_fft = _next_fft_size(h_grid)
@@ -548,7 +580,7 @@ def _run_fft_pack(
         final_exact = exact_zero + np.array([sx, sy], dtype=float)
         placed_simp.append((final_simp, final_simp.min(axis=0), final_simp.max(axis=0)))
         placed_exact.append((final_exact, final_exact.min(axis=0), final_exact.max(axis=0)))
-        cur_max_x = max(cur_max_x, float(final_exact[:, 0].max()))
+        cur_max_x = max(cur_max_x, sx + w_len)
 
         ix_stamp = int(round(sx / ds))
         iy_stamp = int(round(sy / ds))
@@ -591,6 +623,27 @@ def _simple_row_pack_length(items: list[_NestItem], effective_width: float, gap:
             x_start = (cols[-1][0] + cols[-1][1] + gap) if cols else 0.0
             cols.append([x_start, w_len, h_wid + gap])
     return cols[-1][0] + cols[-1][1]
+
+
+def _open_row_length(pieces: list[document.Piece], width: float, gap: float) -> Optional[float]:
+    """Cheap feasible upper bound; boxes need no nesting search or label planning."""
+    sizes = []
+    for piece in pieces:
+        cut_curves, _, _ = _cutting_curves_and_poly(piece)
+        lo, hi = _rotated_cut_bounds(cut_curves, -(piece.grain + math.pi / 2))
+        length, across = hi - lo
+        if across > width + 1e-9:
+            return None
+        sizes.append((float(length), float(across)))
+    columns = []
+    for length, across in sorted(sizes, reverse=True):
+        for column in columns:
+            if length <= column[0] and column[1] + gap + across <= width:
+                column[1] += gap + across
+                break
+        else:
+            columns.append([length, across])
+    return sum(c[0] for c in columns) + max(0, len(columns) - 1) * gap
 
 
 # --- Public layout entry point ------------------------------------------------
@@ -662,6 +715,7 @@ def layout_garment(
                     area_lower_bound=0.0,
                     row_pack_length=0.0,
                     error=f"{fab.name}: no fabric width is set",
+                    unplaced=[UnplacedPiece(p.id, p.name, "no fabric width is set") for p in fab_pieces],
                     warnings=[f"{fab.name}: set a fabric width to compute a layout"],
                 )
             )
@@ -709,13 +763,13 @@ def layout_garment(
                     tilt_tolerance=tilt_tolerance, effective_width=eff_width, ds=ds,
                 )
                 if err:
-                    unplaced.append(UnplacedPiece(piece.id, name, err + " (try unfolding or wider cloth)"))
+                    unplaced.append(UnplacedPiece(piece.id, f"{piece.name} / {partner.name}", err + " (try unfolding or wider cloth)"))
                     warnings.append(err + " (try unfolding or wider cloth)")
                 else:
                     nest_items.append(item)
                 continue
 
-            # Folded cloth: symmetric piece whose grain matches symmetry axis sits on the fold!
+            # Symmetric pieces with grain along the symmetry axis sit on the fold.
             can_sit_on_fold = (
                 folded
                 and piece.symmetry is not None
@@ -734,7 +788,7 @@ def layout_garment(
                     text_outlines=text_outlines,
                     keep_sign=-1.0,
                 )
-                mk_pos = None if one_way else collect_piece_markings(
+                mk_pos = None if one_way and math.cos(piece.grain) >= 0 else collect_piece_markings(
                     garment,
                     piece,
                     cut_count=1,
@@ -840,6 +894,13 @@ def layout_garment(
         bolt_area = best_len * width
         share_used = (total_cut_area / bolt_area) if bolt_area > 1e-12 else 0.0
         area_lb = total_cut_area / width
+        open_buy = None
+        if folded and not unplaced:
+            open_length = _open_row_length(fab_pieces, width, gap)
+            if open_length is not None:
+                candidate = round_buy_length(open_length, unit)
+                if candidate <= buy_len * 0.9 and buy_len - candidate >= 0.05 - 1e-9:
+                    open_buy = candidate
 
         layouts.append(
             FabricLayout(
@@ -860,30 +921,66 @@ def layout_garment(
                 placements=best_placements,
                 unplaced=unplaced,
                 warnings=warnings,
+                open_buy_length=open_buy,
             )
         )
 
     return layouts
 
 
-# --- PDF export (scaled 1-page overview AND 1:1 on roll width) ----------------
+# --- PDF export (scaled overview and 1:1 on roll width) -----------------------
 
 
-def _draw_scaled_layout_page(page: PDFPage, garment_name: str, lay: FabricLayout, unit: str, idx: int, total: int) -> None:
+def _note_lines(lay, width, provider):
+    return [line for note in layout_notes(lay) for line in wrap_text(note, width, 8.5, text_outlines=provider)]
+
+
+def _draw_note_pages(doc, lay, lines, unit):
+    """Continue every note on as many sheets as needed."""
+    while lines:
+        page = doc.add_page(0.297 * PT_PER_METER, 0.210 * PT_PER_METER)
+        y = page.height_pt - 40
+        for heading in wrap_text(f"{lay.fabric_name} - Layout notes", page.width_pt - 64, 12,
+                                 bold=True, text_outlines=doc.text_outlines):
+            page.draw_text(32, y, heading, 12, bold=True)
+            y -= 16
+        page.draw_text(32, y - 2, length_summary(lay, unit), 10, bold=True)
+        y -= 26
+        count = max(1, int((y - 32) // 12))
+        for line in lines[:count]:
+            page.draw_text(32, y, line, 8.5, color=(0.65, 0.15, 0.15))
+            y -= 12
+        lines = lines[count:]
+
+
+def _draw_scaled_layout_page(page: PDFPage, garment_name: str, lay: FabricLayout, unit: str, idx: int, total: int) -> list[str]:
     pw, ph = page.width_pt, page.height_pt
     m = 32.0
 
     # Header.
-    page.draw_text(m, ph - m - 12.0, f"{garment_name} - Fabric Layout: {lay.fabric_name}", 13.0, bold=True)
-    page.draw_text(pw - m, ph - m - 12.0, f"Page {idx} / {total}", 9.0, align="right", color=(0.4, 0.4, 0.4))
+    title_y = ph - m - 12
+    for line in wrap_text(f"{garment_name} - Fabric Layout: {lay.fabric_name}", pw - 2*m - 100, 13,
+                          bold=True, text_outlines=page.doc.text_outlines):
+        page.draw_text(m, title_y, line, 13, bold=True)
+        title_y -= 16
+    page.draw_text(pw - m, ph - m - 12.0, f"Fabric {idx} / {total}", 9.0, align="right", color=(0.4, 0.4, 0.4))
+    notes = _note_lines(lay, pw - 2*m, page.doc.text_outlines)
+    shown_notes = notes[:6]
+    if len(notes) > 6:
+        shown_notes = notes[:5] + ["More missing pieces and notes on the following sheets."]
+    footer_h = 26.0 + 12.0 * len(shown_notes)
+    y_w = m + footer_h - 6
+    for line in shown_notes:
+        page.draw_text(m, y_w, line, 8.5, color=(0.65, 0.15, 0.15))
+        y_w -= 12
+    remaining_notes = notes[5:] if len(notes) > 6 else []
 
     if lay.error:
-        page.draw_text(m, ph - m - 42.0, lay.error, 11.0, bold=True, color=(0.65, 0.15, 0.15))
-        return
+        page.draw_text(m, title_y - 14, "Incomplete layout: no length available. See missing pieces below.", 11, bold=True)
+        return remaining_notes
 
     w_str = format_cloth_length(lay.fabric_width, unit)
     used_str = format_cloth_length(lay.used_length, unit)
-    buy_str = format_cloth_length(lay.buy_length, unit)
     mode_bits = []
     if lay.folded:
         mode_bits.append(f"Folded ({format_cloth_length(lay.effective_width, unit)} wide)")
@@ -894,16 +991,17 @@ def _draw_scaled_layout_page(page: PDFPage, garment_name: str, lay: FabricLayout
     mode_text = " | ".join(mode_bits) if mode_bits else "Open cloth, 0/180 deg grain"
 
     summary = (
-        f"Cloth width: {w_str}   |   Buy: {buy_str} (exact {used_str})   |   "
+        f"Cloth width: {w_str}   |   {length_summary(lay, unit)} (exact {used_str})   |   "
         f"Used: {lay.share_used * 100:.1f}%   |   {mode_text}"
     )
-    page.draw_text(m, ph - m - 29.0, summary, 8.8, color=(0.15, 0.15, 0.15))
+    for line in wrap_text(summary, pw - 2*m, 8.8, text_outlines=page.doc.text_outlines):
+        page.draw_text(m, title_y - 2, line, 8.8, color=(0.15, 0.15, 0.15))
+        title_y -= 12
 
-    footer_h = 26.0 + 11.0 * min(len(lay.warnings), 4)
     box_x = m + 18.0
     box_y = m + footer_h + 14.0
     box_w = pw - 2.0 * m - 24.0
-    box_h = ph - m - 52.0 - box_y
+    box_h = max(20.0, title_y - 18.0 - box_y)
 
     if lay.used_length <= 0.0 or lay.effective_width <= 0.0:
         page.draw_text(m, ph * 0.5, "No pieces fit on this cloth width.", 11.0, color=(0.6, 0.15, 0.15))
@@ -941,7 +1039,7 @@ def _draw_scaled_layout_page(page: PDFPage, garment_name: str, lay: FabricLayout
             page.draw_text(ox + 0.5 * draw_w, oy - 10.0, "FOLD LINE", 7.5, bold=True, align="center", color=(0.10, 0.45, 0.42))
             page.draw_text(ox + 0.5 * draw_w, oy + draw_h + 7.0, "SELVAGES", 7.0, align="center", color=(0.4, 0.4, 0.4))
         else:
-            page.draw_text(ox + 0.5 * draw_w, oy - 10.0, f"Length: {used_str} (buy {buy_str})", 8.0, align="center")
+            page.draw_text(ox + 0.5 * draw_w, oy - 10.0, length_summary(lay, unit), 8.0, align="center")
             page.draw_text(ox + 0.5 * draw_w, oy + draw_h + 7.0, "SELVAGE  --->  WARP / GRAIN", 7.0, align="center", color=(0.4, 0.4, 0.4))
 
         # Width dimension label on left edge.
@@ -972,11 +1070,7 @@ def _draw_scaled_layout_page(page: PDFPage, garment_name: str, lay: FabricLayout
                 text_scale=max(0.32, min(1.0, rel_scale * 2.2)),
             )
 
-    # Warnings / unplaced notes at bottom.
-    y_w = m + footer_h - 6.0
-    for warn in lay.warnings[:4]:
-        page.draw_text(m, y_w, f"Note: {warn}", 8.0, color=(0.65, 0.15, 0.15))
-        y_w -= 11.0
+    return remaining_notes
 
 
 def export_layout_pdf(
@@ -990,7 +1084,7 @@ def export_layout_pdf(
     text_outlines: Optional[TextOutlinesFn] = None,
     compress: bool = True,
 ) -> tuple[bytes, list[str]]:
-    """Export fabric layout(s) as PDF (`mode='SCALED'` 1 page/fabric, or `'ROLL'` 1:1 true size)."""
+    """Export fabric overviews or 1:1 roll pages, continuing notes on extra sheets."""
     if not layouts:
         raise PrintError("No fabric layouts to export")
     if mode not in ("SCALED", "ROLL"):
@@ -1006,7 +1100,8 @@ def export_layout_pdf(
             pw_pt, ph_pt = 0.297 * PT_PER_METER, 0.210 * PT_PER_METER
         for idx, lay in enumerate(layouts, start=1):
             page = doc.add_page(pw_pt, ph_pt)
-            _draw_scaled_layout_page(page, garment_name, lay, unit, idx, len(layouts))
+            remaining = _draw_scaled_layout_page(page, garment_name, lay, unit, idx, len(layouts))
+            _draw_note_pages(doc, lay, remaining, unit)
         return doc.to_bytes(compress=compress), list(doc.warnings)
 
     # 1:1 true-size ROLL mode: cloth width across page X, cloth length down page Y.
@@ -1018,10 +1113,13 @@ def export_layout_pdf(
         if lay.error or not lay.placements:
             # Plain message page so user isn't left with empty output.
             page = doc.add_page(0.297 * PT_PER_METER, 0.210 * PT_PER_METER)
-            _draw_scaled_layout_page(page, garment_name, lay, unit, 1, max(1, len(layouts)))
+            remaining = _draw_scaled_layout_page(page, garment_name, lay, unit, 1, max(1, len(layouts)))
+            _draw_note_pages(doc, lay, remaining, unit)
             continue
 
-        page_w = roll_width if (roll_width is not None and roll_width > 0) else (lay.effective_width + 2.0 * margin)
+        page_w = roll_width if (roll_width is not None and roll_width > 0) else (max(lay.effective_width, test_sq + 0.002) + 2.0 * margin)
+        if page_w < test_sq + 0.002 + 2.0 * margin:
+            raise PrintError("Roll width must fit the test square and printer margins")
         if page_w < lay.effective_width + 2.0 * margin - 1e-6:
             raise PrintError(
                 f"Roll width ({format_cloth_length(page_w, unit)}) is narrower than {lay.fabric_name} "
@@ -1030,15 +1128,25 @@ def export_layout_pdf(
         if page_w * PT_PER_METER > MAX_PAGE_PT:
             raise PrintError("Fabric/roll width exceeds PDF 1.4 limit (5.08 m)")
 
+        heading = f"{garment_name} - {lay.fabric_name} (1:1 cutting layout). {length_summary(lay, unit)}"
+        if layout_notes(lay):
+            heading += ". See missing pieces and notes on the following sheets."
+        header_lines = wrap_text(heading, (page_w - 2*margin)*PT_PER_METER, 10.5,
+                                 bold=True, text_outlines=text_outlines)
+        if lay.unplaced:
+            missing = "Missing: " + "; ".join(p.name for p in lay.unplaced)
+            header_lines += wrap_text(missing, (page_w - 2*margin)*PT_PER_METER, 10.5,
+                                      bold=True, text_outlines=text_outlines)[:4]
+        title_height = (14 * len(header_lines) + 14) / PT_PER_METER
         total_len = lay.used_length
         # Split into vertical segments if longer than MAX_ROLL_SEGMENT (~4.9 m).
-        seg_body = MAX_ROLL_SEGMENT - 2.0 * margin - header_m
+        seg_body = MAX_ROLL_SEGMENT - 2.0 * margin - header_m - title_height
         n_segs = max(1, int(math.ceil(total_len / seg_body)))
         for seg_i in range(n_segs):
             x_start = seg_i * seg_body
             x_end = min(total_len, (seg_i + 1) * seg_body)
             seg_len = max(0.20, x_end - x_start)
-            extra_top = header_m if (seg_i == 0 and first_page) else 0.025
+            extra_top = (header_m if (seg_i == 0 and first_page) else 0.01) + title_height
             page_h = seg_len + 2.0 * margin + extra_top
             page = doc.add_page(page_w * PT_PER_METER, page_h * PT_PER_METER)
 
@@ -1046,16 +1154,11 @@ def export_layout_pdf(
             pw_pt, ph_pt = page.width_pt, page.height_pt
 
             # Header + 1:1 test square on first sheet.
-            page.draw_text(
-                m_pt,
-                ph_pt - m_pt - 12.0,
-                f"{garment_name} - {lay.fabric_name} (1:1 cutting layout, buy {format_cloth_length(lay.buy_length, unit)})",
-                10.5,
-                bold=True,
-            )
+            for line_i, line in enumerate(header_lines):
+                page.draw_text(m_pt, ph_pt - m_pt - 12 - 14*line_i, line, 10.5, bold=True)
             if seg_i == 0 and first_page:
                 sq_pt = test_sq * PT_PER_METER
-                draw_test_square(page, m_pt + 2.0, ph_pt - m_pt - 24.0 - sq_pt, unit)
+                draw_test_square(page, m_pt + 2.0, ph_pt - m_pt - title_height*PT_PER_METER - 10 - sq_pt, unit)
                 first_page = False
 
             # Map bolt (x_bolt along length, y_bolt across width) -> page (X across width, Y down length).
@@ -1097,6 +1200,8 @@ def export_layout_pdf(
                 )
             page.restore()
 
+        _draw_note_pages(doc, lay, _note_lines(lay, 0.297*PT_PER_METER - 64, text_outlines), unit)
+
     return doc.to_bytes(compress=compress), list(doc.warnings)
 
 
@@ -1115,26 +1220,19 @@ def export_layout_svg(garment_name: str, layouts: list[FabricLayout], *, unit: s
     def el(parent, tag, **attrs):
         return ET.SubElement(parent, f"{{{_SVG_NS}}}{tag}", {k.replace("_", "-"): str(v) for k, v in attrs.items()})
 
-    def curves_d(curve_list, tx, ty, rot_angle, closed=False):
-        ca, sa = math.cos(rot_angle), math.sin(rot_angle)
-        rot = np.array([[ca, -sa], [sa, ca]])
-        cmds = []
-        for i, c in enumerate(curve_list):
-            w = np.asarray(c, dtype=float) @ rot.T + [tx, ty]
-            # SVG Y runs downward; flip Y within bolt.
-            pts = np.column_stack([w[:, 0] * 1000.0, w[:, 1] * 1000.0])
-            if i == 0:
-                cmds.append("M" + " ".join(map(fmt, pts[0])))
-            cmds.append(("L" if len(pts) == 2 else "C") + " ".join(fmt(v) for v in pts[1:].ravel()))
-        if closed:
-            cmds.append("Z")
-        return " ".join(cmds)
-
-    valid = [l for l in layouts if not l.error and l.effective_width > 0]
     pad_mm = 25.0
     gap_y_mm = 40.0
-    max_w_mm = max((max(l.buy_length, l.used_length, 0.3) * 1000.0 for l in valid), default=300.0)
-    total_h_mm = sum((l.effective_width * 1000.0 + gap_y_mm) for l in valid) + pad_mm * 2.0
+    max_w_mm = max((max(l.buy_length, l.used_length, 0.3) * 1000.0 for l in layouts), default=300.0)
+    sections = []
+    for lay in layouts:
+        title = f"{garment_name} - {lay.fabric_name}: {length_summary(lay, unit)}"
+        if lay.fabric_width is not None:
+            title += f"; width {format_cloth_length(lay.fabric_width, unit)} ({lay.share_used * 100:.1f}% used)"
+        headings = wrap_text(title, max_w_mm, 8)
+        notes = [line for note in layout_notes(lay) for line in wrap_text(note, max_w_mm, 8)]
+        sections.append((lay, headings, notes))
+    total_h_mm = 2*pad_mm + sum(l.effective_width*1000 + gap_y_mm + 5 + 10*(len(h)+len(n))
+                               for l, h, n in sections)
 
     root = ET.Element(
         f"{{{_SVG_NS}}}svg",
@@ -1146,19 +1244,22 @@ def export_layout_svg(garment_name: str, layouts: list[FabricLayout], *, unit: s
         },
     )
 
-    y_cursor_mm = pad_mm + 16.0
-    for lay in valid:
+    el(root, "title").text = f"{garment_name} - Fabric Layout"
+    y_cursor_mm = pad_mm
+    for lay, headings, notes in sections:
         bolt_len_mm = max(lay.buy_length, lay.used_length, 0.1) * 1000.0
         bolt_w_mm = lay.effective_width * 1000.0
         g = el(root, "g", data_fabric=lay.fabric_name)
 
-        # Header text.
-        title = (
-            f"{garment_name} - {lay.fabric_name}: width {format_cloth_length(lay.fabric_width, unit)}, "
-            f"buy {format_cloth_length(lay.buy_length, unit)} (used {lay.share_used * 100:.1f}%)"
-        )
-        t = el(g, "text", x=fmt(pad_mm), y=fmt(y_cursor_mm - 5.0), font_family="Helvetica, sans-serif", font_size="8", fill="#222")
-        t.text = title
+        for line in headings + notes:
+            t = el(g, "text", x=fmt(pad_mm), y=fmt(y_cursor_mm), font_family="Helvetica, sans-serif",
+                   font_size="8", fill="#a22" if lay.error or lay.unplaced else "#222")
+            t.text = line
+            y_cursor_mm += 10
+        y_cursor_mm += 5
+        if lay.error or lay.effective_width <= 0:
+            y_cursor_mm += gap_y_mm
+            continue
 
         # Bolt rectangle.
         el(
@@ -1194,9 +1295,10 @@ def export_layout_svg(garment_name: str, layouts: list[FabricLayout], *, unit: s
             for i, c in enumerate(curve_list):
                 w = pl.transform_points(c)
                 pts = np.column_stack([(w[:, 0] + x_base_m) * 1000.0, (y_base_m - w[:, 1]) * 1000.0])
-                if i == 0:
+                if i == 0 or np.linalg.norm(pts[0] - previous_end) > 1e-6:
                     cmds.append("M" + " ".join(map(fmt, pts[0])))
                 cmds.append(("L" if len(pts) == 2 else "C") + " ".join(fmt(v) for v in pts[1:].ravel()))
+                previous_end = pts[-1]
             if closed:
                 cmds.append("Z")
             return " ".join(cmds)
@@ -1221,6 +1323,16 @@ def export_layout_svg(garment_name: str, layouts: list[FabricLayout], *, unit: s
                     stroke="#69915a",
                     stroke_width="0.45",
                 )
+            for em in mk.edge_marks:
+                if em.kind not in ("piping", "binding"):
+                    continue
+                el(pg, "path", d=map_curves_svg(em.curves, pl), fill="none", stroke="#97621d",
+                   stroke_width="0.7", stroke_dasharray="3,1")
+                if em.points is not None:
+                    pos = pl.transform_points(em.points[len(em.points)//2])
+                    t = el(pg, "text", x=fmt((pos[0]+x_base_m)*1000), y=fmt((y_base_m-pos[1])*1000-4),
+                           font_family="Helvetica, sans-serif", font_size="6", text_anchor="middle")
+                    t.text = em.label
             center = pl.cut_polygon.mean(axis=0)
             lt = el(
                 pg,
@@ -1236,4 +1348,13 @@ def export_layout_svg(garment_name: str, layouts: list[FabricLayout], *, unit: s
 
         y_cursor_mm += bolt_w_mm + gap_y_mm
 
+    def xml_text(text):
+        return "".join(ch if ch in "\t\n\r" or 0x20 <= ord(ch) <= 0xD7FF
+                       or 0xE000 <= ord(ch) <= 0xFFFD or 0x10000 <= ord(ch) <= 0x10FFFF
+                       else "\ufffd" for ch in text)
+
+    for node in root.iter():
+        if node.text:
+            node.text = xml_text(node.text)
+        node.attrib.update({key: xml_text(value) for key, value in node.attrib.items()})
     return ET.tostring(root, encoding="unicode", xml_declaration=True)
