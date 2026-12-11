@@ -289,6 +289,53 @@ class JoinTest(unittest.TestCase):
 
 
 class JoinDetailTest(unittest.TestCase):
+    def test_topstitching_on_the_joined_edge_stays_on_its_own_cloth(self):
+        from designblender.core import stitches
+
+        def rows(g, moves=()):
+            found = []
+            for piece in g.pieces:
+                data = stitches.segments(g, piece.id).positions
+                for _, removed, rotation, offset, _, _ in moves:
+                    if piece.id == removed:
+                        data = data @ rotation.T + offset
+                found.append(data)
+            found = np.concatenate(found)
+            return found[np.lexsort(np.round(np.sort(found, axis=1).reshape(-1, 4), 6).T)].mean(axis=1)
+
+        for reverse in (False, True):
+            for swap in (False, True):
+                for offset in (0, .006):
+                    with self.subTest(reverse=reverse, swap=swap, offset=offset):
+                        g, a, b, seam = two_rectangles(reverse=reverse)
+                        if swap:
+                            seam.a, seam.b = seam.b, seam.a
+                            a, b = b, a
+                        for side in (seam.a, seam.b):
+                            stitches.add_stitch(g, [side[0].edge], rows=2, offset=offset, length=.01)
+                        both = stitches.add_stitch(g, [e.id for e in a.outline[:2]] + [seam.a[0].edge])
+                        before = copy.deepcopy(g)
+                        result = shaping.join(g, seam.id, keep_line=True)
+                        d.validate(g)
+                        g.stitches = [s for s in g.stitches if s.length == .01]
+                        before.stitches = [s for s in before.stitches if s.length == .01]
+                        old, new = rows(before, result['moves']), rows(g)
+                        gap = np.linalg.norm(old[:, None] - new, axis=2)
+                        self.assertLess(gap.min(axis=1).max(), 2e-4)
+                        if offset:  # thread right on an outline shows only once it is inside
+                            self.assertEqual(len(old), len(new))
+                            self.assertLess(gap.min(axis=0).max(), 2e-4)
+
+    def test_dropped_topstitching_is_reported(self):
+        from designblender.core import stitches
+        g, a, b, seam = two_rectangles()
+        kept = stitches.add_stitch(g, [e.id for e in a.outline])
+        stitches.add_stitch(g, [seam.b[0].edge])
+        result = shaping.join(g, seam.id)
+        d.validate(g)
+        self.assertEqual([s.id for s in g.stitches], [kept.id])
+        self.assertIn("Dropped the topstitching along the joined edge", result['messages'])
+
     def test_dart_and_partial_dart_seam_survive(self):
         g, a, lid = cut_fixture(details=False)
         dart_id = shaping.add_dart(g, a.outline[1].id, .4, .05, .08)

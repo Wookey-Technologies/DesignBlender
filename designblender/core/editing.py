@@ -211,12 +211,13 @@ def check_edges(garment, piece_ids):
 
 
 def _rewrite_spans(garment, rewrite):
-    """Replace every seam and attachment span by rewrite(span), a list of spans.
+    """Replace every seam, attachment and stitch span by rewrite(span).
 
     Neighboring spans that now continue each other are joined. Seams that lose
-    a whole side and attachments that lose all spans are removed.
+    a whole side and marks that lose all spans are removed.
     """
-    for collection, sides in ((garment.seams, ("a", "b")), (garment.attachments, ("spans",))):
+    for collection, sides in ((garment.seams, ("a", "b")), (garment.attachments, ("spans",)),
+                              (garment.stitches, ("spans",))):
         kept = []
         for item in collection:
             for side in sides:
@@ -357,6 +358,13 @@ def _copy_pieces(garment, piece_ids):
             for span in attachment.spans:
                 span.edge = new[span.edge]
             garment.attachments.append(attachment)
+    for stitch in list(garment.stitches):
+        if all(span.edge in new for span in stitch.spans):
+            other = copy.deepcopy(stitch)
+            other.id = garment.new_id("stitch")
+            for span in other.spans:
+                span.edge = new[span.edge]
+            garment.stitches.append(other)
     for pair in list(garment.pairs):
         if pair.a in new and pair.b in new:
             match = {new[a]: new[b] for a, b in pair.match.items() if a in new and b in new}
@@ -413,6 +421,9 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
                                              center + (np.array(piece.placement.location) - center) * factor)
     for attachment in work.attachments:
         attachment.width *= factor
+    for stitch in work.stitches:
+        stitch.offset *= factor
+        stitch.spacing *= factor
     # Remove allowed mirror noise before it can grow past the document tolerance.
     for piece in work.pieces:
         if piece.symmetry is not None:
@@ -437,6 +448,8 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
             piece.placement.location = scaled.placement.location
     for attachment, scaled in zip(garment.attachments, work.attachments):
         attachment.width = scaled.width
+    for stitch, scaled in zip(garment.stitches, work.stitches):
+        stitch.offset, stitch.spacing = scaled.offset, scaled.spacing
 
 
 def move_pieces(garment, piece_ids, offset):

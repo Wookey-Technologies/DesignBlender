@@ -360,6 +360,9 @@ def _unfold(garment, piece_id, edge_id):
     for attachment in garment.attachments:
         attachment.spans += [Span(ids[s.edge], 1 - s.end, 1 - s.start)
                              for s in reversed(attachment.spans) if s.edge in ids]
+    for stitch in garment.stitches:
+        stitch.spans += [Span(ids[s.edge], 1 - s.end, 1 - s.start)
+                         for s in reversed(stitch.spans) if s.edge in ids]
     piece.symmetry = {**ids, **{b: a for a, b in ids.items()}}
     exact(piece)
     return piece.id

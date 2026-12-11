@@ -290,6 +290,10 @@ class DESIGNBLENDER_OT_watch_fabric_field(Operator):
     bl_options = {"INTERNAL"}
 
     def invoke(self, context, event):
+        # Arrow clicks commit on release; a new modal handler would invalidate the button.
+        if event.value == 'RELEASE' or event.type in {'RET', 'NUMPAD_ENTER', 'TAB', 'ESC', 'RIGHTMOUSE'}:
+            bpy.app.timers.register(_forget_field_edit)
+            return {"CANCELLED"}
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 

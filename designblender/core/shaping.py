@@ -471,6 +471,9 @@ def _cut_open_one(garment, piece, line, sew, check):
     b_inner = [b_pt_map[p] for p in cut_inner]
     b_cut_edges = _copy_edges(garment, line.edges, b_pt_map)
 
+    from . import stitches
+    stitches.cut_spans(garment, piece, line, a_cut_edges, b_cut_edges)
+
     # Existing marks and seams follow the kept cut boundary, in reversed order.
     edge_map = {old.id: new.id for old, new in zip(line.edges, reversed(a_cut_edges))}
     editing._rewrite_spans(garment, lambda span:
@@ -577,6 +580,8 @@ def _cut_closed_one(garment, piece, line, sew, check):
 
     new_piece = _new_piece_like(garment, piece, points_b, outline_b, inner_lines, notches_b)
     garment.pieces.append(new_piece)
+    from . import stitches
+    stitches.closed_cut_spans(garment, piece, line, new_piece)
 
     if sew:
         seam = Seam(
@@ -743,7 +748,7 @@ def _join_graphics(first, second):
 
 
 def _join_one(garment, seam, keep_line):
-    from . import graphics, mirroring, symmetry
+    from . import graphics, mirroring, stitches, symmetry
     if not seam.enabled:
         raise EditError("Enable the seam before joining pieces")
     a, run_a = _join_run(garment, seam.a)
@@ -795,6 +800,7 @@ def _join_one(garment, seam, keep_line):
             edge.start_handle, edge.end_handle = editing._vec(rot @ edge.start_handle), editing._vec(rot @ edge.end_handle)
     graphics.reframe(b, -rot.T @ offset, -angle)
     rest_a, rest_b = _join_remaining(a, run_a), _join_remaining(b, run_b)
+    a_on_left = (_path_signed_area(a, a.outline) > 0) == (seam.a[0].start == 0)  # along the joined edge
     ends = [shape_a[0][0], shape_a[-1][-1]]
     path_a = lines._path(a, rest_a)
     # Snap only the shared endpoints, never the rest of the moving cloth.
@@ -866,6 +872,7 @@ def _join_one(garment, seam, keep_line):
         created.append(line.id)
     dropped_notches = sum(n.edge in removed for n in a.notches) if not keep_line else 0
     dropped_spans = sum(s.edge in removed for item in garment.attachments for s in item.spans) if not keep_line else 0
+    dropped_thread = sum(s.edge in removed for item in garment.stitches for s in item.spans) if not keep_line else 0
     def rewrite(span):
         if span.edge not in removed:
             return [span]
@@ -884,7 +891,16 @@ def _join_one(garment, seam, keep_line):
             notch.edge = canonical[j].id
             notch.position = float(np.clip((along - canonical_stops[j]) / (canonical_stops[j + 1] - canonical_stops[j]), 0, 1))
     a.notches[:] = [n for n in a.notches if keep_line or n.edge not in removed]
+    thread = garment.stitches
+    if keep_line:  # each side's rows stay on their own cloth
+        garment.stitches = []
     editing._rewrite_spans(garment, rewrite)
+    if keep_line:
+        garment.stitches = thread
+        stitches.join_spans(garment, {s.edge for s in old_a}, rewrite, a_on_left)
+        stitches.join_spans(garment, {s.edge for s in old_b}, rewrite, not a_on_left)
+    if dropped_thread:
+        messages.append("Dropped the topstitching along the joined edge")
     if dropped_notches or dropped_spans:
         notches = "notch" if dropped_notches == 1 else "notches"
         spans = "attachment span" if dropped_spans == 1 else "attachment spans"
@@ -1005,6 +1021,7 @@ def _insert_gap_in_seams(garment, before_edge_id, after_edge_id, gap_edge_id):
     """Extend sewn or held lines across a newly opened outline corner."""
     targets = [(s, side) for s in garment.seams for side in ("a", "b")]
     targets += [(a, "spans") for a in garment.attachments]
+    targets += [(s, "spans") for s in garment.stitches]
     for item, side in targets:
         old = getattr(item, side)
         if len(old) < 2:
@@ -1028,7 +1045,7 @@ def _insert_gap_in_seams(garment, before_edge_id, after_edge_id, gap_edge_id):
         setattr(item, side, updated)
 
 
-def _spread_one(garment, piece, line, start, end, move_part_1, check):
+def _spread_one(garment, piece, line, start, end, move_part_1, check, *, bridge=True, keep_line=False):
     start_pt, end_pt, chain_1, chain_2 = _split_outline_by_line(piece, line)
     if check:
         _check_piece_geometry(garment, piece)
@@ -1109,10 +1126,12 @@ def _spread_one(garment, piece, line, start, end, move_part_1, check):
             gap = Edge(garment.new_id("edge"), before[-1].end, after[0].start)
             outline.append(gap)
             created.extend((remap[pid], gap.id))
-            _insert_gap_in_seams(garment, before[-1].id, after[0].id, gap.id)
-    editing._drop_edges(garment, piece, {e.id for e in line.edges})
+            if bridge:
+                _insert_gap_in_seams(garment, before[-1].id, after[0].id, gap.id)
     piece.outline = outline
-    piece.lines.remove(line)
+    if not keep_line:
+        editing._drop_edges(garment, piece, {e.id for e in line.edges})
+        piece.lines.remove(line)
     piece.points = _collect_points(piece.points, piece_edges(piece))
     return tuple(created)
 
@@ -1124,6 +1143,176 @@ def _non_pivot_sample(loop, pivots):
         if all(float(np.hypot(*(mid - p))) > 1e-6 for p in pivots):
             return mid
     return None
+
+
+def pleat(garment, line_id, depth, kind="knife", flip=False, count=1, spacing=0.0, sew=True,
+          close="start"):
+    """Insert cloth at a straight outline-to-outline line; return fold IDs and moves.
+
+    Looking from start to end, cloth opens to the right (left with flip).
+    Repeats go that way too: spacing is their distance on the finished cloth,
+    so pattern pitch is spacing + 2 * depth (knife) or 4 * depth (box).
+    Spacing leaves 3 mm beyond the folded width: depth for knife, twice for box.
+    Knife folds are mountain then valley. A box has a front central panel;
+    flip makes it inverted. All folds are pi radians.
+
+    Existing seams and attachments skip the added cloth. Optional end seams
+    close start, end or both. Graphics move with the side holding their center.
+    Ends use straight gap edges, including on slanted or curved outlines.
+    """
+    depth = _size(depth, "depth")
+    spacing = _size(spacing, "spacing", True)
+    if kind not in ("knife", "box"):
+        raise EditError("Pleat kind must be knife or box")
+    if not isinstance(flip, bool) or not isinstance(sew, bool):
+        raise EditError("Flip and sew must be on or off")
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 100:
+        raise EditError("Pleat count must be a whole number from 1 to 100")
+    if count > 1 and spacing <= MIN_LENGTH:
+        raise EditError("Spacing must be positive for repeated pleats")
+    if close not in ("start", "end", "both"):
+        raise EditError("Close must be start, end or both")
+    width = depth * (2 if kind == "knife" else 4)
+    minimum_spacing = depth * (1 if kind == "knife" else 2) + .003
+    if count > 1 and spacing < minimum_spacing - 1e-9:
+        raise EditError(f"Use spacing of at least {minimum_spacing * 100:g} cm for this pleat depth")
+
+    def run(g, check):
+        from .symmetry import require_asymmetric
+        piece, source = _find_line(g, line_id)
+        require_asymmetric(piece)
+        _straight_pleat_line(piece, source)
+        a = np.array(piece.points[source.edges[0].start])
+        b = np.array(piece.points[source.edges[-1].end])
+        u = (b - a) / np.linalg.norm(b - a)
+        normal = np.array([u[1], -u[0]]) * (-1 if flip else 1)
+        move_part_1 = (_path_signed_area(piece, piece.outline) > 0) != flip
+        result = {"lines": [], "moves": []}
+        for i in range(count):
+            current = source.id
+            if i:
+                shift = i * (width + spacing) * normal
+                try:
+                    specs = [_offset_attachment(piece, p + shift, u)[0] for p in (a, b)]
+                    shape = [np.array([spec[2] for spec in specs])]
+                    if np.dot(shape[0][1] - shape[0][0], u) <= MIN_LENGTH:
+                        raise EditError("The pleat ends meet")
+                    lines._check_geometry(g, piece, shape, False, specs)
+                    current = lines._insert_line(g, piece, shape, False, specs)
+                except EditError as error:
+                    raise EditError(f"Pleat {i + 1} leaves the piece or crosses a line: {error}") from error
+
+            def change(target, ids, mirror):
+                target_line = next(l for l in target.lines if l.id == (ids[current] if mirror else current))
+                folds, created, move = _pleat_one(g, target, target_line, depth, kind, flip,
+                                                  sew, close, move_part_1, check)
+                result["lines"].extend(folds)
+                result["moves"].append(move)
+                return None, created
+            _linked_edit(g, piece, change)
+        return result
+
+    return _apply(garment, run)
+
+
+def _straight_pleat_line(piece, line):
+    _split_outline_by_line(piece, line)
+    a = np.array(piece.points[line.edges[0].start])
+    b = np.array(piece.points[line.edges[-1].end])
+    chord = b - a
+    length = float(np.linalg.norm(chord))
+    if length <= MIN_LENGTH:
+        raise EditError("The pleat line ends are too close together")
+    u = chord / length
+    for edge in line.edges:
+        curve = edge_curve(piece, edge)
+        across = (curve - a) @ np.array([u[1], -u[0]])
+        if np.abs(across).max() > 1e-9 or np.dot(curve[-1] - curve[0], u) <= MIN_LENGTH:
+            raise EditError("Select one straight open line for a pleat")
+        if edge.start_handle is not None:
+            along = (curve - a) @ u
+            if (np.diff(along) < -1e-9).any():
+                raise EditError("Select one straight open line for a pleat")
+    inner = _points(line.edges) - {line.edges[0].start, line.edges[-1].end}
+    if any(inner & _points(other.edges) for other in piece.lines if other is not line):
+        raise EditError("An internal line crosses or touches the pleat line")
+
+
+def _pleat_one(g, piece, line, depth, kind, flip, sew, close, move_part_1, check):
+    _straight_pleat_line(piece, line)
+    a = np.array(piece.points[line.edges[0].start])
+    b = np.array(piece.points[line.edges[-1].end])
+    u = (b - a) / np.linalg.norm(b - a)
+    winding = np.sign(_path_signed_area(piece, piece.outline))
+    side = -winding if move_part_1 else winding
+    normal = np.array([-side * u[1], side * u[0]])
+    width = depth * (2 if kind == "knife" else 4)
+    # Artwork keeps its rectangular frame and its anchor on the same cloth.
+    graphics_to_move = []
+    if piece.graphics:
+        _, _, first, second = _split_outline_by_line(piece, line)
+        boundary = [*first, *[_reverse_edge(e, e.id) for e in reversed(line.edges)]] if move_part_1 else [*second, *line.edges]
+        loop = lines._path(piece, boundary)
+        graphics_to_move = [graphic for graphic in piece.graphics
+                            if polylines.contains(loop, [graphic.position])[0]
+                            and abs((np.array(graphic.position) - a) @ normal) > 1e-9]
+    created = list(_spread_one(g, piece, line, width, width, move_part_1, check,
+                               bridge=False, keep_line=True))
+    for graphic in graphics_to_move:
+        graphic.position = editing._vec(np.array(graphic.position) + width * normal)
+
+    # Split each gap into depth-wide legs, walked in increasing x.
+    ends, legs = [], []
+    gap_ids = created[1::2]
+    for origin in (a, b):
+        gap = next(e for e in piece.outline if e.id in gap_ids
+                   and min(np.linalg.norm(np.array(piece.points[p]) - origin)
+                           for p in (e.start, e.end)) < 1e-9)
+        forward = (np.array(piece.points[gap.end]) - piece.points[gap.start]) @ normal > 0
+        parts, points, remaining = [gap], [], int(round(width / depth))
+        while remaining > 1:
+            index = piece.outline.index(gap)
+            pid, eid = editing._split_edge(g, piece, piece.outline, index, 1 / remaining)
+            created.extend((pid, eid))
+            points.append(pid)
+            gap = piece.outline[index + 1]
+            parts.append(gap)
+            remaining -= 1
+        boundary = [parts[0].start, *points, parts[-1].end]
+        ends.append(boundary if forward else boundary[::-1])
+        legs.append([Span(e.id) for e in parts] if forward else
+                    [Span(e.id, 1, 0) for e in reversed(parts)])
+
+    positions = (0, 1) if kind == "knife" else (0, 1, 3, 4)
+    directions = ("mountain", "valley") if kind == "knife" else (
+        ("mountain", "valley", "valley", "mountain") if flip else
+        ("valley", "mountain", "mountain", "valley"))
+    folds = []
+    for x, direction in zip(positions, directions):
+        if x == 0:
+            fold = line
+        else:
+            shape = [np.array([piece.points[ends[0][x]], piece.points[ends[1][x]]])]
+            fold, _ = lines._make_line(g, piece, shape, False, {0: ends[0][x], 1: ends[1][x]})
+            created.extend((fold.edges[0].id, fold.id))
+        fold.fold = Fold(math.pi, direction)
+        folds.append(fold.id)
+    if kind == "knife":
+        # Constrain the return to the old front, without authoring another fold.
+        shape = [np.array([piece.points[ends[0][-1]], piece.points[ends[1][-1]]])]
+        join, _ = lines._make_line(g, piece, shape, False, {0: ends[0][-1], 1: ends[1][-1]})
+        created.extend((join.edges[0].id, join.id))
+    if sew:
+        for index in (0, 1):
+            if close != "both" and close != ("start" if index == 0 else "end"):
+                continue
+            for j in range(0, len(legs[index]), 2):
+                first, second = legs[index][j:j + 2]
+                g.seams.append(Seam(g.new_id("seam"), [first],
+                                    [Span(second.edge, second.end, second.start)]))
+    move = dict(piece=piece.id, origin=a, end=b, normal=normal, depth=depth, width=width,
+                positions=positions, directions=directions)
+    return folds, tuple(created), move
 
 
 def offset_outline(garment, piece_id, distance):
