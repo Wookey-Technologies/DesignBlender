@@ -76,6 +76,28 @@ class OutfitInputTest(unittest.TestCase):
         self.assertEqual(data.elastics, [(3, 4, .09, 12)])
         np.testing.assert_array_equal(data.positions[:3], source.positions)
 
+    def test_thickness_rule_counts_only_fabrics_on_cloth(self):
+        pocket, coat = cloth(), cloth()
+        pocket.surface_names = ['Pocket']
+        coat.fabrics.append(Fabric('fabric-2', 'Unused wool', thickness=.004))
+        self.assertEqual(coat.thickness, coat.fabrics[0].thickness)
+        outfit.combine([('Shirt', pocket, False), ('Coat', coat, False)])
+        coat.triangle_fabric = np.ones(1, int)
+        self.assertEqual(coat.thickness, .004)
+        with self.assertRaisesRegex(solver.SolverError, 'Shirt: Pocket.*within 1 mm'):
+            outfit.combine([('Shirt', pocket, False), ('Coat', coat, False)])
+
+    def test_moving_holds_ignore_a_fabric_no_piece_uses(self):
+        data = cloth()
+        data.triangles = np.array([[0, 1, 2], [0, 2, 1]])
+        data.triangle_fabric = np.zeros(2, int)
+        data.layers = [0, 1]
+        body = solver.Body(np.array([[-1., -1, 0], [1, -1, 0], [0, 1, 0]]), np.array([[0, 1, 2]]))
+        before = Motion(data, [body], .001).holds.offsets
+        data.fabrics.append(Fabric('fabric-2', 'Unused wool', thickness=.004))
+        np.testing.assert_array_equal(Motion(data, [body], .001).holds.offsets, before)
+        np.testing.assert_allclose(before[:, 2], .001+data.fabrics[0].thickness+.0015)
+
     def test_new_solver_fields_cannot_silently_disappear(self):
         future = make_dataclass('FutureCloth', [('new_force', list, None)], bases=(solver.ClothInput,))
         with patch.object(outfit, 'ClothInput', future):

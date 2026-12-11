@@ -25,7 +25,7 @@ def combine(garments):
         data = garments[0][1]
         return data, [slice(0, len(data.positions))]
     sewn_on = [f'{name}: {piece}' for name, data, _ in garments for piece in data.surface_names]
-    thicknesses = [max(f.thickness for f in data.fabrics) for _, data, _ in garments]
+    thicknesses = [data.thickness for _, data, _ in garments]
     # The thickest fabric sets the space under every sewn-on piece. Seam checks
     # allow 2 mm, so a smaller difference leaves the garment's own seams closed.
     if sewn_on and max(thicknesses) - min(thicknesses) > .001:

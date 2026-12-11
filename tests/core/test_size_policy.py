@@ -39,7 +39,7 @@ _READERS = {
     'print_pattern': 'halve_symmetric_piece collect_piece_markings prepare_printable_pieces plan_print export_pattern_pdf',
     'quads': 'mesh build pair carry',
     'seam_allowance': 'amount has_allowance cutting_line notch_position',
-    'sewing': 'path_spans walk_path max_walk_distance path_distance place_position nearest_on_path path_points side_path continue_side side_length sewn_runs pick_seam',
+    'sewing': 'path_spans walk_path max_walk_distance path_distance place_position nearest_on_path path_points side_path continue_side side_length sewn_runs pick_seam check_cut crowded_pieces',
     'starters': 'prepare_for_save renew_ids',
     'stitches': 'find segments pick',
     'surface_mesh': 'coarsen',

@@ -692,6 +692,67 @@ class OffsetOutlineTest(ShapingTest):
         self.assertLess(piece_area(piece), area_before)
 
 
+class CutUnderSewnPiecesTest(unittest.TestCase):
+    def setUp(self):
+        self.g = doc.new_garment("Pocket over a cut")
+        self.front = add_rectangle(self.g, "Front", .4, .4)
+        self.pocket = add_rectangle(self.g, "Patch pocket", .4, .1)
+        self.lining = add_rectangle(self.g, "Lining", .4, .2)
+        ends = [editing.split_edge(self.g, self.front.outline[i].id, .5)[0] for i in (3, 1)]
+        self.line = lines.add_line(self.g, self.front.id, ends)
+        self.edge = self.front.lines[0].edges[0].id
+
+    def sew(self, edge, span=None):
+        return sewing.add_seam(self.g, [doc.Span(edge)], [span or doc.Span(self.edge)])
+
+    def refuse(self, sew, message):
+        before = doc.dumps(self.g)
+        with self.assertRaisesRegex(EditError, message):
+            shaping.cut(self.g, self.line, sew)
+        self.assertEqual(doc.dumps(self.g), before)
+
+    def test_sewn_cut_names_the_piece_on_the_line_and_changes_nothing(self):
+        seam = self.sew(self.pocket.outline[0].id)
+        self.refuse(True, "Patch pocket.*Remove.*turn off Sew the cut")
+        seam.enabled = False
+        shaping.cut(copy.deepcopy(self.g), self.line)
+        seam.enabled = True
+        shaping.cut(self.g, self.line, sew=False)
+        self.assertEqual(self.g.seams, [seam])
+        doc.validate(self.g)
+
+    def test_two_pieces_cannot_share_one_cut_edge(self):
+        self.sew(self.pocket.outline[0].id, doc.Span(self.edge, 0, .6))
+        other = self.sew(self.lining.outline[0].id, doc.Span(self.edge, .5, 1))
+        self.refuse(False, "Patch pocket and Lining.*one of these seams")
+        with self.assertRaises(EditError) as caught:
+            shaping.cut(self.g, self.line)
+        self.assertNotIn("turn off", str(caught.exception))
+        # Side by side they use different parts of the edge.
+        sewing.set_seam_side(self.g, other.id, "b", [doc.Span(self.edge, .6, 1)])
+        shaping.cut(self.g, self.line, sew=False)
+        self.assertEqual(len(self.g.seams), 2)
+
+    def test_lining_sewn_along_its_own_internal_line_allows_a_sewn_cut(self):
+        # The lining keeps its surface, so it never becomes a third cut edge.
+        sewn = lines.add_line(self.g, self.lining.id, [(.05, .1), (.35, .1)])
+        edge = next(l for l in self.lining.lines if l.id == sewn).edges[0].id
+        self.sew(edge)
+        shaping.cut(self.g, self.line)
+        self.assertEqual(len(self.g.seams), 2)
+        doc.validate(self.g)
+
+    def test_pocket_on_the_mirrored_side_also_refuses(self):
+        self.g = mirrored_panels()
+        front, back = self.g.pieces
+        ends = [editing.split_edge(self.g, front.outline[i].id, .5)[0] for i in (0, 2)]
+        self.line = lines.add_line(self.g, front.id, ends)
+        pocket = add_rectangle(self.g, "Back pocket", .1, .6)
+        self.edge = back.lines[0].edges[0].id
+        self.sew(pocket.outline[1].id)
+        self.refuse(True, "Back pocket")
+
+
 class ShapingRegressionTest(ShapingTest):
     def test_cut_preserves_notch_and_folded_seam_on_internal_edge(self):
         g = two_panels()
@@ -705,7 +766,7 @@ class ShapingRegressionTest(ShapingTest):
                         [doc.Span(back.outline[1].id)], fold=doc.Fold(.8, "valley"))
         g.seams.append(seam)
         before = edge_position(g, line.edges[0].id, .3)
-        shaping.cut(g, line_id)
+        shaping.cut(g, line_id, sew=False)
         self.assertIn(seam, g.seams)
         self.assertEqual(seam.fold, doc.Fold(.8, "valley"))
         notch = next(n for p in g.pieces for n in p.notches if n.id == notch_id)

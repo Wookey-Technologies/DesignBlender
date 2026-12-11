@@ -89,7 +89,7 @@ class Motion:
                 vertex_rank = np.zeros(len(data.positions), int)
                 np.maximum.at(vertex_rank, data.triangles.ravel(), np.repeat(ranks, 3))
                 held = np.concatenate([h.vertices for h in data.holds])
-                gap = max(f.thickness for f in data.fabrics) + .0015
+                gap = data.thickness + .0015
                 gaps = clearance + vertex_rank[held]*gap
             self.holds = Binding(np.concatenate([h.reference for h in data.holds]), bodies, gaps)
         self.pins = []
