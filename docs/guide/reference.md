@@ -168,7 +168,8 @@ The body may face any direction. Choose the mesh object in **Simulation > Body**
 For a body made from several primitives, join them into one mesh object first.
 The current pose, modifiers and object transforms are used for collision.
 Open volumetric parts receive collision caps; overlaps are combined; flat sheets
-receive a thin collision shell. This leaves the visible body unchanged. A repair
+receive a thin collision shell. This leaves the visible body unchanged. See
+[Dressing any avatar](../any-avatar.md) for how each kind of mesh is prepared. A repair
 message may appear on the first simulation. Keep the body still during the run.
 
 ## Simulating and fitting
