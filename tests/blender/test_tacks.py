@@ -10,7 +10,7 @@ import numpy as np
 from mathutils import Matrix
 
 import designblender
-from designblender.blender import (animation, animation_cache, finish_rebuild, finished_mesh, fit, shape_object, state, store,
+from designblender.blender import (animation, animation_cache, finish_rebuild, finished_mesh, fit, hidden_pieces, shape_object, state, store,
                                   surface_parts, tack_body, tack_tools, tack_view)
 from designblender.core import document, editing, tacks
 
@@ -123,6 +123,22 @@ class TacksBlenderTest(unittest.TestCase):
         np.testing.assert_allclose(marks[0][1][1], self.place, atol=1e-6)
         half = store.load(root).fabrics[0].thickness / 2
         np.testing.assert_allclose(marks[0][1][0], (-.05, -.05, .95 + half), atol=1e-6)
+
+    def test_hidden_pieces_hide_tack_marks_on_stopped_and_live_cloth(self):
+        root = self.root()
+        garment = store.load(root)
+        mesh = shape_object.read(shape_object.find(root))
+        area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+        region = next(r for r in area.regions if r.type == 'WINDOW')
+        with bpy.context.temp_override(area=area, region=region):
+            with patch.object(tack_view.view3d_utils, 'location_3d_to_region_2d', return_value=(100., 100.)):
+                for options in ({}, dict(mesh=mesh, positions=mesh.positions)):
+                    with self.subTest(live=bool(options)):
+                        self.assertEqual(len(tack_view.markers(bpy.context, garment, **options)), 2)
+                        hidden_pieces.choose(root, [garment.pieces[0].id])
+                        self.assertEqual(tack_view.markers(bpy.context, garment, **options), [])
+                        hidden_pieces.choose(root, [])
+                        self.assertEqual(len(tack_view.markers(bpy.context, garment, **options)), 2)
 
     def test_rebuild_updates_body_tacks_and_preserves_the_old_finish(self):
         root = self.root()

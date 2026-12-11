@@ -12,7 +12,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
 from ..core import buttons, tacks
-from . import cloth_drag, shape_object, state, surface_parts, tack_body
+from . import cloth_drag, hidden_pieces, shape_object, state, surface_parts, tack_body
 
 REACH = 14  # pixels
 _prints = {}  # body fingerprints, for drawing
@@ -100,9 +100,9 @@ def markers(context, garment, mesh=None, positions=None, root=None):
         surface = mesh.pieces, mesh.vertex_piece[mesh.triangles[:, 0]], mesh.rest[mesh.triangles], positions[mesh.triangles]
     if surface is None:
         return []
-    places = {}
+    places, hidden = {}, hidden_pieces.hidden(root)
     for piece in garment.pieces:
-        if piece.state == 'off' or not piece.tack_points:
+        if piece.state == 'off' or not piece.tack_points or piece.id in hidden:
             continue
         found = buttons._frames(surface, piece.id, [p.position for p in piece.tack_points])
         if found is not None:
