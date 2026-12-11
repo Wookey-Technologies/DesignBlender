@@ -205,7 +205,7 @@ are in the toolbar and **Pattern > Shape**. **Right-click** opens the Shape menu
 | --- | --- | --- |
 | **Dart** | Drag inward from an outline edge for depth and sideways for width. For a diamond dart, start inside the cloth and drag from its center. | Type `width x depth`; a single value sets depth. **Shift** uses 15° directions; **Ctrl** disables snapping. The opening must fit the edge and the tip must remain inside the cloth. |
 | **Offset** | Drag an outline or internal line to make a parallel line. | Type the distance. **O** toggles **Move outline**, which changes the boundary instead of adding an internal line. **Esc** cancels. Excessive offsets can fail at tight corners. This is different from seam allowance. |
-| **Cut** | Select internal lines and click Cut. **Sew the cut** adds a seam between the new edges. New pieces get an unused numbered name. | Open cuts must attach to the outline at both ends and only there. A closed line can cut out a separate piece. Existing holes and crossing details can block a cut. |
+| **Cut** | Select internal lines and click Cut. **Sew the cut** adds a seam between the new edges. New pieces get an unused numbered name. | Open cuts must attach to the outline at both ends and only there. A closed line can cut out a separate piece. Existing holes and crossing details can block a cut. A pocket or other edge sewn to the line also blocks a sewn cut: see [Pockets, loops and linings](#pockets-loops-and-linings). |
 | **Slash and Spread** | Draw an open internal line from outline to outline. Drag near one end to open that end, or near the middle to open both. | Type the opening distance; **Ctrl** disables snapping; **Esc** cancels. The new cloth must not overlap itself. |
 | **Join Pieces** | Select one seam, or its two outline edges, then click Join Pieces. **Keep join line** retains the old join as an internal line and preserves its fold. | Stop simulation first. Needs one continuous run of whole outline edges per side, on different pieces. Enable the seam and remove its zipper. Edge lengths and shapes must match within 0.1 mm after alignment. It cannot close a ring or make the pieces overlap elsewhere. |
 | **Pleat** | Select one straight open internal line attached to the outline at both ends. Set **Kind**, **Depth**, **Flip**, **Count** and **Spacing**, then click Pleat. | Turn off Edit Symmetrically first. Shape-linked partners follow. **Count** is at most 100. Stop simulation first. A repeat that leaves the cloth or touches a line or hole cancels the whole operation. |
@@ -376,6 +376,17 @@ starts on the supporting cloth's front. Use the layer to choose an inside
 pocket when the starting position is unclear. The choice follows the cloth
 as it moves. Several pockets can share one supporting piece.
 
+To sew two internal lines together, select the piece that should move before
+clicking **Place on Sewn Lines**; an inside lining on a lower layer goes behind its
+coat. If one of two joined pieces is frozen, the other moves to make room.
+
+Only two cloth edges can be sewn together in one place. **Cut** therefore
+refuses a line with a pocket edge sewn to it while **Sew the cut** is on, and
+names the pocket. Remove the pocket's seam first, or turn off **Sew the cut**:
+the pocket then stays on one of the new edges. Simulate names the pieces if
+other seams bring three edges together. Remove one of those seams, or sew one
+piece to an internal line beside the edge.
+
 These joins keep separate cloth surfaces with permanent stitches, including
 at corners. The supporting piece retains its own bending and any fold drawn
 on the internal line. The pocket can hinge at the stitching. A **Seam > Fold**
@@ -388,10 +399,11 @@ weights continue to follow their own piece. Sansar **Version 1** cannot represen
 these permanent joins and refuses them by piece name before writing a file.
 **Version 2 (draft)** keeps them as stitches.
 
-You can simulate garments with pockets together with other garments. If any
-garment has these joins, the thickest fabric of each garment must be within
-**1 mm** of the others. Otherwise the run names the pieces and asks you to
-match thicknesses or simulate the garments separately.
+You can simulate garments with pockets together with other garments. If a
+moving garment has these joins, the thickest fabric used by each garment must be
+within **1 mm** of the others. Otherwise the run names the pieces and asks you to
+match thicknesses or simulate the garments separately. Joins on a garment set
+to **Keep Still** do not move, so they set no limit.
 
 ## Simulating and fitting
 
