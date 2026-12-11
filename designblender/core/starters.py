@@ -2943,13 +2943,16 @@ def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_
     return collides, normals
 
 
-def _piece_outward_direction(garment, piece, p_verts, p_tris, root_matrix):
-    """Primary world-space outward unit normal of a placed cloth piece."""
+def _piece_outward_direction(garment, piece, p_verts, p_tris, root_matrix, straight=False):
+    """Primary world-space outward unit normal of a placed cloth piece.
+
+    `straight` leaves out the sideways lean of a piece that wraps its guide unevenly.
+    """
     pts = p_verts[p_tris]
     fn = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
     mean_n = fn.sum(axis=0)
     nlen = float(np.linalg.norm(mean_n))
-    if nlen > 1e-12:
+    if nlen > 1e-12 and not straight:
         return mean_n / nlen
     place = piece.placement
     if place.guide is not None:
@@ -2977,13 +2980,47 @@ def clear_pieces_from_body(
     guide and free placements). Returns `(unclear_names, moved_distances)`
     where `unclear_names` lists pieces that could not be cleared within a
     reasonable garment-scaled travel limit (left untouched rather than thrown
-    far away).
+    far away). If the moves leave pieces crossing each other, every piece moves
+    straight out from its guide instead.
     """
     bsurf = prepare_body_clearance(body_vertices, body_triangles)
     if bsurf is None or not mesh.pieces:
         return [], {}
 
     world = np.eye(4, dtype=float) if root_matrix is None else np.asarray(root_matrix, dtype=float)
+    placed = [p.placement for p in garment.pieces if p.placement is not None]
+
+    start = [p.location for p in placed]
+    result = _push_pieces(garment, mesh, bsurf, world, piece_ids, margin)
+    if result[1] and _pieces_cross(garment, mesh, world):
+        leaning = [p.location for p in placed]
+        for place, location in zip(placed, start):
+            place.location = location
+        straight = _push_pieces(garment, mesh, bsurf, world, piece_ids, margin, straight=True)
+        if set(straight[0]) <= set(result[0]) and not _pieces_cross(garment, mesh, world):
+            return straight
+        for place, location in zip(placed, leaning):
+            place.location = location
+    return result
+
+
+def _pieces_cross(garment, mesh, world):
+    """Whether any placed cloth crosses other placed cloth."""
+    from . import checks
+    points, ready = np.zeros((len(mesh.rest), 3)), np.zeros(len(mesh.pieces), bool)
+    for i, pid in enumerate(mesh.pieces):
+        piece = garment.piece(pid)
+        if piece.placement is not None:
+            own, ready[i] = mesh.vertex_piece == i, True
+            points[own] = placement.positions(garment, piece, mesh.rest[own])
+            if piece.placement.guide is None:
+                points[own] = points[own] @ world[:3, :3].T + world[:3, 3]
+    triangles = mesh.triangles[ready[mesh.vertex_piece[mesh.triangles[:, 0]]]]
+    return bool(checks.check_cloth_crossings(points, triangles).count)
+
+
+def _push_pieces(garment, mesh, bsurf, world, piece_ids, margin, straight=False):
+    """Move the overlapping pieces one by one; see `clear_pieces_from_body`."""
     inv_world = np.linalg.inv(world)
 
     spans = []
@@ -3033,9 +3070,9 @@ def clear_pieces_from_body(
         if not collides:
             continue
 
-        out_dir = _piece_outward_direction(garment, piece, pos, p_tris, world)
+        out_dir = _piece_outward_direction(garment, piece, pos, p_tris, world, straight)
         cand_dirs = [out_dir]
-        if hit_normals:
+        if hit_normals and not straight:
             all_n = np.vstack(hit_normals)
             avg_n = all_n.mean(axis=0)
             if float(np.linalg.norm(avg_n)) > 1e-6:

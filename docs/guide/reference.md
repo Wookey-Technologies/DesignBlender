@@ -1050,9 +1050,15 @@ means the body check is skipped. A skipped check has not passed.
 
 **Body crossings** appears when cloth triangles pass through the body, including
 between cloth points. **Cloth crossings** includes crossings beside sewn corners.
-Checks use the starting shape that Simulate will use after a pattern edit, and
+Checks use the starting shape after a pattern edit, and
 include other garments set to **Simulate Too** or **Keep Still**. Surface contact
 alone is allowed. Crossings are marked in orange in the 3D view.
+
+A dart, pleat or cut can leave sewn neighbours overlapping by a fraction of a
+millimeter along their shared seam. Check Garment lists these overlaps, but you
+can simulate: Simulate draws the cloth back from the seam, by no more than a
+tenth of a cloth triangle's edge, and sewing closes the gap. Your pattern and
+placement stay as they are. Check again on the finished drape.
 
 If Simulate refuses a starting crossing, it names the pieces or the piece and
 body. With several garments it also names the garment. Click **Show Crossing**

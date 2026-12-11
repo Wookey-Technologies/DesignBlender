@@ -13,7 +13,7 @@ from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
 from ..solver import outfit as cloth_scene
-from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, state, store, tack_body, wind
+from . import animation_cache, body, drape_record, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, start_clearance, state, store, tack_body, wind
 
 _job = None
 _message = ''
@@ -80,6 +80,7 @@ class Job:
             self.warnings.extend(lost)
             data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root),
                 hardware_footprints=hardware_mesh.footprints(root, garment), body_points=places)
+            start_clearance.prepare(scene, root, data, bodies)
             self.warnings.extend(w for w in warnings if w.startswith('Hardware '))
             warnings = [w for w in warnings if not w.startswith('Hardware ')]
             if warnings:
