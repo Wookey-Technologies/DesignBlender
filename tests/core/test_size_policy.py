@@ -27,6 +27,7 @@ _READERS = {
     'hardware': 'find problems is_image frames',
     'lines': 'check_line check_curved_line',
     'meshing': 'build',
+    'mirror_sewing': 'image side_image with_images mirrors_itself',
     'mirroring': 'find_pair',
     'pattern_dxf': 'dumps',
     'pattern_files': 'chosen',
@@ -78,6 +79,8 @@ EXEMPT.update((f'sizes.{name}', 'Size manager: explicitly records and validates 
               'switch add rename reorder set_base remove validate set_changes copy_changes from_percent change_length even_seam merge'.split())
 
 
+EXEMPT.update((f'mirror_sewing.{name}', 'Decides in the shown size what the image is, then calls shared edits.') for name in
+              'sew slide align_zippers add_stitch set_stitch add_attachment mirror_copy'.split())
 EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to colorways.merge and sizes.merge.'
 EXEMPT.update((f'colorways.{name}', 'Look-only edit: never writes geometry or size records.') for name in
               'sync switch add duplicate rename reorder remove use_fabric_in_all validate copy_looks'.split())

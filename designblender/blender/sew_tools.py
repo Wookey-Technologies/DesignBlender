@@ -9,7 +9,7 @@ import numpy as np
 from bpy.types import Operator, Panel, WorkSpaceTool
 
 from ..core import editing, picking, sewing
-from . import pattern_editor, state, store
+from . import mirror_sewing, pattern_editor, state, store
 from .edit_tools import (
     Command, DESIGNBLENDER_OT_delete, PatternWorkSpaceTool, _EditTool, hover_keymap,
 )
@@ -60,15 +60,15 @@ def _snap_on_path(garment, path_edge_id, pointer, reach, snap, match_place=None)
     return place, pos, False
 
 
-class DESIGNBLENDER_OT_sew(PatternTool, Operator):
+class DESIGNBLENDER_OT_sew(mirror_sewing.SwitchKey, PatternTool, Operator):
     """Click an edge, then the edge to sew it to"""
 
     bl_idname = "designblender.sew"
     bl_label = "Sew Edges"
     bl_options = {"UNDO"}
 
-    status = ("Click: edge, near the end to start from    Shift click: more edges on this side    "
-              "Enter: next side    Backspace: undo edge    Esc: cancel")
+    steps = ("Click: edge, near the end to start from    Shift click: more edges on this side    "
+             "Enter: next side    Backspace: undo edge    Esc: cancel")
 
     def begin(self, context):
         self.sides = [[]]
@@ -100,7 +100,7 @@ class DESIGNBLENDER_OT_sew(PatternTool, Operator):
         root = state.root(context)
         garment = store.load(root)
         try:
-            seam = sewing.add_seam(garment, *self.sides)
+            seam = mirror_sewing.sew(garment, *self.sides)
         except editing.EditError as error:
             self.report({"WARNING"}, str(error))
             return self.cancelled(context)
@@ -123,6 +123,8 @@ class DESIGNBLENDER_OT_sew(PatternTool, Operator):
         shown = [list(side) for side in self.sides]
         if span is not None:
             shown[-1].append(span)
+        if shown[0]:
+            mirror_sewing.preview(drawing, state.garment(context), *shown)
         if len(shown) == 2 and shown[1]:
             pattern_editor.add_seam(
                 drawing, *shown, owners, 5.0, _PREVIEW, partial(state.format_length, context))
@@ -132,15 +134,15 @@ class DESIGNBLENDER_OT_sew(PatternTool, Operator):
         return drawing
 
 
-class DESIGNBLENDER_OT_sew_part(PatternTool, Operator):
+class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
     """Click the start and end of each side along an outline or internal line"""
 
     bl_idname = "designblender.sew_part"
     bl_label = "Sew Part"
     bl_options = {"UNDO"}
 
-    status = ("Click: start and end of each side    Type: exact length    "
-              "Ctrl: no snapping    Backspace: step back    Esc: cancel")
+    steps = ("Click: start and end of each side    Type: exact length    "
+             "Ctrl: no snapping    Backspace: step back    Esc: cancel")
 
     def begin(self, context):
         self.sides = []
@@ -267,7 +269,7 @@ class DESIGNBLENDER_OT_sew_part(PatternTool, Operator):
         root = state.root(context)
         garment = store.load(root)
         try:
-            seam = sewing.add_seam(garment, self.sides[0], spans)
+            seam = mirror_sewing.sew(garment, self.sides[0], spans)
         except editing.EditError as error:
             self.report({"WARNING"}, str(error))
             return self.cancelled(context)
@@ -296,6 +298,8 @@ class DESIGNBLENDER_OT_sew_part(PatternTool, Operator):
         owners = garment.edge_owners()
         drawing = pattern_editor.Drawing()
         spans, end_pos, snapped = self._current_spans(context)
+        if self.sides or spans:
+            mirror_sewing.preview(drawing, garment, *self.sides, *([spans] if spans else []))
         if self.sides:
             if spans:
                 pattern_editor.add_seam(
@@ -335,6 +339,8 @@ class SeamEndDrag:
         other = getattr(seam, "b" if self.side == "a" else "a")
         self.other_length = sewing.side_length(garment, other)
         self.end_pos = np.array(hit.position, dtype=float)
+        self.both_ends = mirror_sewing.moves_both_ends(garment, self.seam_id, self.side)
+        self.length = sewing.side_length(garment, spans)
 
         info = sewing.side_path(garment, spans)
         if info is not None:
@@ -370,11 +376,17 @@ class SeamEndDrag:
             return None
         return self.prefix + middle + self.suffix
 
+    def _part_length(self, length, fixed):
+        """Length from the anchor that makes the whole side this long."""
+        if self.both_ends:  # the other end follows
+            length = (length + self.length) / 2.0
+        return length - fixed
+
     def _compute_spans(self, context, tool):
         fixed_len = sewing.side_length(self.base, self.prefix + self.suffix)
         typed = tool.typed_length(context)
         if typed is not None and typed > 0:
-            part_len = typed - fixed_len
+            part_len = self._part_length(typed, fixed_len)
             if part_len > 1e-6:
                 place = sewing.walk_path(self.base, self.anchor, part_len, self.dir_from_anchor)
                 self.end_pos = np.array(sewing.place_position(self.base, place))
@@ -383,7 +395,7 @@ class SeamEndDrag:
 
         match_place = None
         if not tool.ctrl:
-            part_target = self.other_length - fixed_len
+            part_target = self._part_length(self.other_length, fixed_len)
             limit = sewing.max_walk_distance(self.base, self.anchor, self.dir_from_anchor)
             if 1e-6 < part_target <= limit + 1e-9:
                 match_place = sewing.walk_path(self.base, self.anchor, part_target, self.dir_from_anchor)
@@ -417,12 +429,12 @@ class SeamEndDrag:
         spans = self._compute_spans(context, tool)
         if spans is not None:
             try:
-                sewing.set_seam_side(garment, self.seam_id, self.side, spans)
+                mirror_sewing.slide(garment, self.seam_id, self.side, spans)
                 self.last_spans = spans
                 return garment
             except editing.EditError:
                 pass
-        sewing.set_seam_side(garment, self.seam_id, self.side, self.last_spans)
+        mirror_sewing.slide(garment, self.seam_id, self.side, self.last_spans)
         return garment
 
     def draw(self, context, tool):
@@ -487,7 +499,8 @@ class _SeamCommand(Command):
         seams = _selected_seams(garment)
         if not seams:
             raise editing.EditError("Select a seam first")
-        self.change_seams(garment, seams)
+        ids = mirror_sewing.images(garment, [seam.id for seam in seams])
+        self.change_seams(garment, [seam for seam in garment.seams if seam.id in ids])
 
 
 class DESIGNBLENDER_OT_reverse_seam(_SeamCommand, Operator):
@@ -508,7 +521,7 @@ class DESIGNBLENDER_OT_toggle_seam(_SeamCommand, Operator):
     bl_label = "Seam On or Off"
 
     def change_seams(self, garment, seams):
-        enabled = not all(seam.enabled for seam in seams)
+        enabled = not all(seam.enabled for seam in _selected_seams(garment))
         for seam in seams:
             seam.enabled = enabled
 

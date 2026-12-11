@@ -6,8 +6,8 @@ from bpy.app.handlers import persistent
 from bpy.props import FloatProperty, FloatVectorProperty, PointerProperty
 from bpy.types import Operator, PropertyGroup
 
-from ..core import sewing
-from . import fabric_panels, sew_tools, state
+from ..core import mirror_sewing as core_mirror, sewing
+from . import fabric_panels, mirror_sewing, sew_tools, state
 from .field_edit import normalized
 
 _color_values = {}
@@ -37,6 +37,8 @@ def _property(field, kind, scale=1, **options):
         if not seams:
             return
         ids = tuple(s.id for s in seams)
+        zippers = {s.id for s in state.garment(context).seams if s.zipper is not None}
+        ids = tuple(i for i in mirror_sewing.images(state.garment(context), ids) if i in zippers)
         if kind == FloatVectorProperty:
             value = tuple(value)
             key = (state.root(context).session_uid, ids, field)
@@ -64,7 +66,13 @@ class DESIGNBLENDER_OT_toggle_zipper(sew_tools._SeamCommand, Operator):
     bl_label = 'Zipper'
 
     def change_seams(self, garment, seams):
-        sewing.set_zipper(garment, [s.id for s in seams], enabled=not all(s.zipper for s in seams))
+        # The selected seam decides where its image starts to close.
+        seams.sort(key=lambda s: s.id not in state.selection)
+        new = [s.id for s in seams if s.zipper is None]
+        enabled = not all(s.zipper for s in seams if s.id in state.selection)
+        sewing.set_zipper(garment, [s.id for s in seams], enabled=enabled)
+        if enabled and mirror_sewing.on():
+            core_mirror.align_zippers(garment, new)
 
 
 class DESIGNBLENDER_OT_flip_zipper(sew_tools._SeamCommand, Operator):
@@ -73,7 +81,7 @@ class DESIGNBLENDER_OT_flip_zipper(sew_tools._SeamCommand, Operator):
     bl_label = 'Flip'
 
     def change_seams(self, garment, seams):
-        sewing.flip_zipper(garment, [s.id for s in seams])
+        sewing.flip_zipper(garment, [s.id for s in seams if s.zipper or s.id in state.selection])
 
 
 def draw(layout, context, seams):
