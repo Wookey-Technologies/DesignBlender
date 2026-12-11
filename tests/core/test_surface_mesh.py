@@ -8,6 +8,31 @@ from surface_samples import tube
 
 
 class SurfaceMeshTest(unittest.TestCase):
+    def test_even_mesh_keeps_openings_winding_and_marked_paths(self):
+        vertices, faces = tube(24, 8, bend=1.2)
+        marked = {(24 * j, 24 * (j + 1)) for j in range(8)}
+        before = vertices.copy(), faces.copy()
+        points, triangles, seams = surface_mesh.even(vertices, faces, marked, target=700)
+        owners = surface_pattern._edges(triangles)
+        chart = surface_pattern._open(triangles, np.arange(len(triangles)), set())
+        self.assertEqual(len(chart.source), len(np.unique(triangles)))
+        self.assertEqual(len(chart.boundary), 2)
+        self.assertEqual(len(chart.source) - len(owners) + len(triangles), 0)
+        self.assertTrue(all(len(sides) <= 2 for sides in owners.values()))
+        self.assertTrue(seams <= owners.keys())
+        original = vertices[np.unique(list(marked))]
+        np.testing.assert_array_equal(points[np.unique(list(marked))], original)
+        for a, b in seams:
+            samples = points[[a, b]]
+            distance = []
+            for c, d in marked:
+                along = vertices[d] - vertices[c]
+                t = np.clip((samples - vertices[c]) @ along / (along @ along), 0, 1)
+                distance.append(np.linalg.norm(samples - vertices[c] - t[:, None] * along, axis=1))
+            self.assertLess(np.min(distance, axis=0).max(), 1e-10)
+        for a, b in zip(before, (vertices, faces)):
+            np.testing.assert_array_equal(a, b)
+
     def test_dense_curved_copy_keeps_boundaries_seams_and_topology(self):
         vertices, faces = tube(96, 64, bend=1.2)
         before = vertices.copy()

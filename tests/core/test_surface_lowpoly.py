@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 
 from designblender.core import curves, document, editing, flatten, sewing, surface_mesh, surface_panels, surface_pattern as surface
-from surface_samples import lowpoly, organic, tube
+from surface_samples import animal, lowpoly, organic, tube
 
 
 @lru_cache(maxsize=1)
@@ -18,6 +18,73 @@ def creature_pattern():
 
 
 class LowPolyTest(unittest.TestCase):
+    def test_a_sparse_rim_corner_is_not_recut_as_repeated_zigzags(self):
+        vertices, faces, body, normals = lowpoly()
+        chart = surface._open(faces, np.arange(len(faces)), set())
+        loops = [chart.source[l] for l in chart.boundary]
+        edges = np.array(list(surface._edges(faces)))
+        width = np.median(np.linalg.norm(vertices[edges[:, 0]] - vertices[edges[:, 1]], axis=1))
+        p, t, n = surface._fair_selection(vertices, faces, normals, loops, (), body, width)
+        np.testing.assert_array_equal(p, vertices)
+        np.testing.assert_array_equal(t, faces)
+        np.testing.assert_array_equal(n, normals)
+
+    def test_a_refused_broad_plan_keeps_the_valid_plain_pattern(self):
+        from designblender.core import surface_tailor
+        vertices, faces, body, normals, seams = animal("barrel-rug")
+        with patch.object(surface_tailor, "halves", side_effect=surface.SurfaceError("No broad plan")):
+            result = surface.build(vertices, faces, seams, normals=normals, body_triangles=body,
+                                   ease=.0163, collision_gap=.0013)
+        self.assertFalse(result.rounded)
+        self.assertTrue(all(surface._good_panel(c, .1) for c in result.charts))
+
+    def test_animal_coat_has_broad_panels_without_scraps_or_marked_seams(self):
+        vertices, faces, body, normals, seams = animal()
+        before = vertices.copy(), faces.copy(), normals.copy()
+        result = surface.build(vertices, faces, seams, normals=normals, body_triangles=body,
+                               ease=.0163, collision_gap=.0013)
+        self.assertTrue(result.rounded)
+        self.assertLessEqual(len(result.charts), 8)
+        self.assertLessEqual(result.worst_stretch, .1)
+        areas = []
+        garment = document.new_garment("Animal coat")
+        surface.add_to_garment(garment, result)
+        for chart, piece in zip(result.charts, garment.pieces):
+            self.assertTrue(surface._good_panel(chart, .1))
+            outline = np.concatenate([curves.flatten(editing.edge_curve(piece, e), .0005)[:-1]
+                                      for e in piece.outline])
+            self.assertFalse(flatten.outline_crosses(outline))
+            self.assertTrue(surface_panels.good_shape(outline))
+            self.assertLessEqual(len(piece.outline), 12)
+            areas.append(abs(np.cross(outline, np.roll(outline, -1, axis=0)).sum()) / 2)
+        self.assertGreater(min(areas), sum(areas) * .03)
+        for a, b in zip(before, (vertices, faces, normals)):
+            np.testing.assert_array_equal(a, b)
+
+    def test_new_cuts_keep_both_sides_of_marked_animal_seams_together(self):
+        for name in ("marked-back", "marked-rug", "marked-short"):
+            with self.subTest(name=name):
+                vertices, faces, body, normals, seams = animal(name)
+                result = surface.build(vertices, faces, seams, normals=normals, body_triangles=body,
+                                       ease=.0163, collision_gap=.0013, smooth_edges=False)
+                self.assertLessEqual(len(result.charts), 8)
+                boundary = np.array([e for e, sides in surface._edges(faces).items() if len(sides) == 1])
+                offset = vertices + .0163 * normals
+                a, b = offset[boundary[:, 0]], offset[boundary[:, 1]]
+                direction = b - a
+                paired = {side for pair in result.seams for side in pair}
+                for i, chart in enumerate(result.charts):
+                    for loop in chart.boundary:
+                        for u, v in zip(loop, np.roll(loop, -1)):
+                            if (i, int(u), int(v)) in paired:
+                                continue
+                            points = result.positions[chart.source[[u, v]]]
+                            fraction = np.clip(np.einsum('ijk,jk->ij', points[:, None] - a, direction)
+                                               / (direction**2).sum(axis=1), 0, 1)
+                            distance = np.linalg.norm(points[:, None] - a - fraction[:, :, None] * direction, axis=2)
+                            self.assertLess(distance.min(axis=1).max(), 1e-7,
+                                            "An internal cut was left as a free hem")
+
     def test_rotated_uneven_creature_keeps_the_limit_after_size_correction(self):
         vertices, faces, all_faces, _ = lowpoly()
         axis = np.array([.3, -.5, .8])
