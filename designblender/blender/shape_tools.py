@@ -8,8 +8,8 @@ import numpy as np
 from bpy.props import BoolProperty, PointerProperty
 from bpy.types import Menu, Operator, Panel, PropertyGroup, WorkSpaceTool
 
-from ..core import curves, drafting, editing, picking, shaping, symmetry
-from . import draw_tools, line_tools, pattern_editor, state, store
+from ..core import curves, drafting, editing, meshing, picking, placement, shaping, symmetry
+from . import draw_tools, line_tools, pattern_editor, shape_object, state, store
 from .edit_tools import Command, PatternWorkSpaceTool
 from .pattern_tool import PatternTool
 
@@ -261,6 +261,7 @@ class DESIGNBLENDER_OT_offset(_ShapeEdit, Operator):
 
 class ShapeSettings(PropertyGroup):
     sew_cut: BoolProperty(name="Sew the cut", default=True)
+    keep_join_line: BoolProperty(name="Keep join line", description="Keep the old edge as an internal line with its fold")
     move_outline: BoolProperty(name="Move outline", description="Move the outline instead of adding an internal line")
 
 
@@ -272,7 +273,22 @@ class DESIGNBLENDER_OT_cut(Command, Operator):
 
     def execute(self, context):
         self.sew = context.scene.designblender_shape.sew_cut
-        return super().execute(context)
+        self.sources = []
+        root = state.root(context)
+        garment = store.load(root)
+        try:
+            self.change(garment)
+            prepared = shape_object.cut_shape(root, garment, self.sources)
+        except (editing.EditError, meshing.MeshError, placement.PlacementError) as error:
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        store.save(root, garment)
+        if prepared is not None:
+            shape_object.show(root, *prepared)
+        state.hover = None
+        state.garment(context)
+        state.redraw(context)
+        return {"FINISHED"}
 
     def change(self, garment):
         ids = [line.id for line in line_tools._selected_lines(garment)]
@@ -287,7 +303,60 @@ class DESIGNBLENDER_OT_cut(Command, Operator):
             if link:
                 pending.discard(editing._partner_ids(link[0], piece)[line_id])
             pending.discard(line_id)
+            before = {p.id for p in garment.pieces}
             shaping.cut(garment, line_id, self.sew)
+            added = [p.id for p in garment.pieces if p.id not in before]
+            self.sources += list(zip(added, [piece.id] + ([link[1].id] if link else [])))
+
+
+def _join_seam(garment):
+    selected = state.selection
+    seams = [s for s in garment.seams if s.id in selected]
+    if len(selected) == 1 and len(seams) == 1:
+        return seams[0]
+    if len(selected) == 2:
+        outlines = {e.id for p in garment.pieces for e in p.outline}
+        if selected <= outlines:
+            matches = [s for s in garment.seams if any(x.edge in selected for x in s.a)
+                       and any(x.edge in selected for x in s.b)]
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                raise editing.EditError("These edges share more than one seam; select one seam")
+    raise editing.EditError("Select one seam, or two outline edges joined by a seam")
+
+
+class DESIGNBLENDER_OT_join_pieces(Command, Operator):
+    """Join sewn outline edges, keeping the piece on the seam's first side"""
+
+    bl_idname = "designblender.join_pieces"
+    bl_label = "Join Pieces"
+
+    def execute(self, context):
+        from . import simulate
+        if simulate.running():
+            self.report({"WARNING"}, "Stop simulation before joining pieces")
+            return {"CANCELLED"}
+        root = state.root(context)
+        garment = store.load(root)
+        try:
+            seam = _join_seam(garment)
+            result = shaping.join(garment, seam.id, context.scene.designblender_shape.keep_join_line)
+            prepared = shape_object.join_shape(root, garment, result['moves'])
+        except (editing.EditError, meshing.MeshError, placement.PlacementError) as error:
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        store.save(root, garment)
+        if prepared is not None:
+            shape_object.show(root, *prepared)
+        state.hover = None
+        state.garment(context)
+        state.selection.clear()
+        state.selection.update(result['pieces'])
+        state.redraw(context)
+        if result['messages']:
+            self.report({"INFO"}, "; ".join(result['messages']))
+        return {"FINISHED"}
 
 
 class DESIGNBLENDER_MT_shape(Menu):
@@ -296,6 +365,9 @@ class DESIGNBLENDER_MT_shape(Menu):
     def draw(self, context):
         self.layout.operator("designblender.cut")
         self.layout.prop(context.scene.designblender_shape, "sew_cut")
+        self.layout.separator()
+        self.layout.operator("designblender.join_pieces")
+        self.layout.prop(context.scene.designblender_shape, "keep_join_line")
 
 
 class DESIGNBLENDER_OT_shape_menu(Operator):
@@ -333,6 +405,9 @@ class DESIGNBLENDER_PT_shape(Panel):
         row = layout.row()
         row.enabled = bool(line_tools._selected_lines(state.garment(context)))
         row.operator("designblender.cut")
+        row = layout.row(align=True)
+        row.operator("designblender.join_pieces")
+        row.prop(context.scene.designblender_shape, "keep_join_line")
 
 
 class DartTool(PatternWorkSpaceTool, WorkSpaceTool):
@@ -366,7 +441,7 @@ class OffsetTool(PatternWorkSpaceTool, WorkSpaceTool):
 
 
 _CLASSES = (ShapeSettings, DESIGNBLENDER_OT_dart, DESIGNBLENDER_OT_shape_hover, DESIGNBLENDER_OT_spread,
-            DESIGNBLENDER_OT_offset, DESIGNBLENDER_OT_cut, DESIGNBLENDER_MT_shape,
+            DESIGNBLENDER_OT_offset, DESIGNBLENDER_OT_cut, DESIGNBLENDER_OT_join_pieces, DESIGNBLENDER_MT_shape,
             DESIGNBLENDER_OT_shape_menu, DESIGNBLENDER_PT_shape)
 _TOOLS = (DartTool, SpreadTool, OffsetTool)
 _menu_key = None
