@@ -234,6 +234,10 @@ def test_shape_panel_cut_button(ui):
     region = next(r for r in ui.area.regions if r.type == "UI")
     region.active_panel_category = "Pattern"
     yield
+    ui.at = region.x + 80, region.y + 80
+    for _ in range(35):
+        ui.send("WHEELUPMOUSE", "PRESS")
+        yield
     scale = bpy.context.preferences.system.ui_scale
     def click_panel(dx, dy):
         ui.at = (round(region.x + dx * scale), round(region.y + region.height - dy * scale))

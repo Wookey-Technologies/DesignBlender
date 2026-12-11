@@ -140,9 +140,11 @@ def _mirror_geometry(garment, piece, point_ids=None, edge_ids=None, handle=None)
     ids = _partner_ids(pair, piece)
     for point_id, (x, y) in piece.points.items():
         partner.points[ids[point_id]] = (-x, y)
+    partner.seam_allowance = piece.seam_allowance
     partner_edges = {e.id: e for e in piece_edges(partner)}
     for edge in piece_edges(piece):
         other = partner_edges[ids[edge.id]]
+        other.seam_allowance = edge.seam_allowance
         for name in ("start_handle", "end_handle"):
             handle = getattr(edge, name)
             setattr(other, name, None if handle is None else (-handle[0], handle[1]))
@@ -172,6 +174,7 @@ def _mirror_within(piece, point_ids=None, edge_ids=None, handle=None):
         if eid in done:
             continue
         edge, other = edges[eid], edges[ids[eid]]
+        other.seam_allowance = edge.seam_allowance
         if edge.id == other.id:
             if edge.start_handle is not None:
                 if ids[edge.start] == edge.start:
@@ -680,7 +683,7 @@ def _split_edge(garment, piece, path, i, fraction):
     first, second = curves.split(curve, float(curves.fraction_to_t(curve, fraction)))
     point_id = garment.new_id("point")
     piece.points[point_id] = _vec(second[0])
-    added = Edge(garment.new_id("edge"), point_id, edge.end)
+    added = Edge(garment.new_id("edge"), point_id, edge.end, seam_allowance=edge.seam_allowance)
     edge.end = point_id
     _set_handles(edge, first)
     _set_handles(added, second)
@@ -741,6 +744,12 @@ def delete_point(garment, point_id):
     elif len(path) == 1:
         raise EditError("This is the line's last edge. Delete the line instead")
 
+    before = next((e for e in path if e.end == point_id), None)
+    after = next((e for e in path if e.start == point_id), None)
+    if before and after:
+        from .seam_allowance import amount
+        if amount(piece, before) != amount(piece, after):
+            raise EditError("Cannot merge edges with different seam allowances; set them alike first")
     link = linked_partner(garment, piece)
     _delete_point(garment, piece, point_id)
     if link:

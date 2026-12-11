@@ -199,12 +199,12 @@ def _copy_edges(garment, edges, point_map, reverse=False):
     for edge in reversed(edges) if reverse else edges:
         a, b = (edge.end, edge.start) if reverse else (edge.start, edge.end)
         h0, h1 = (edge.end_handle, edge.start_handle) if reverse else (edge.start_handle, edge.end_handle)
-        result.append(Edge(garment.new_id("edge"), point_map[a], point_map[b], h0, h1))
+        result.append(Edge(garment.new_id("edge"), point_map[a], point_map[b], h0, h1, edge.seam_allowance))
     return result
 
 
 def _reverse_edge(edge, new_id):
-    return Edge(new_id, edge.end, edge.start, edge.end_handle, edge.start_handle)
+    return Edge(new_id, edge.end, edge.start, edge.end_handle, edge.start_handle, edge.seam_allowance)
 
 
 def _remap_edges(edges, ids):
@@ -339,9 +339,9 @@ def _add_dart_one(garment, piece, index, position, width, depth, check):
     old_end = edge.end
     edge.end = p_m0
     editing._set_handles(edge, before_curve)
-    leg1 = Edge(garment.new_id("edge"), p_m0, p_tip)
-    leg2 = Edge(garment.new_id("edge"), p_tip, p_m1)
-    after_edge = Edge(garment.new_id("edge"), p_m1, old_end)
+    leg1 = Edge(garment.new_id("edge"), p_m0, p_tip, seam_allowance=edge.seam_allowance)
+    leg2 = Edge(garment.new_id("edge"), p_tip, p_m1, seam_allowance=edge.seam_allowance)
+    after_edge = Edge(garment.new_id("edge"), p_m1, old_end, seam_allowance=edge.seam_allowance)
     editing._set_handles(after_edge, after_curve)
     piece.outline[index : index + 1] = [edge, leg1, leg2, after_edge]
 
@@ -693,6 +693,9 @@ def _join_corner(garment, piece, pid, redirects):
     after = next(e for e in piece.outline if e.start == pid)
     if before is after or len(piece.outline) <= 2:
         return
+    from .seam_allowance import amount
+    if amount(piece, before) != amount(piece, after):
+        return
     a, b = edge_curve(piece, before), edge_curve(piece, after)
     length_a, length_b = curves.length(a), curves.length(b)
     fraction = length_a / (length_a + length_b)
@@ -868,6 +871,11 @@ def _join_one(garment, seam, keep_line):
         mirroring._reverse_path(garment, b, rest_b)
         outline_b = rest_b
     a.points.update(b.points)
+    # Keep the moving cloth's real allowance when the piece defaults differ.
+    if a.seam_allowance != b.seam_allowance:
+        for edge in outline_b:
+            if edge.seam_allowance is None:
+                edge.seam_allowance = b.seam_allowance
     a.outline = rest_a + outline_b
     a.lines += b.lines
     a.notches += b.notches
@@ -877,6 +885,8 @@ def _join_one(garment, seam, keep_line):
     garment.seams[:] = [s for s in garment.seams if s.id != seam.id]
     if keep_line:
         from .document import InternalLine
+        for edge in canonical:
+            edge.seam_allowance = None
         line = InternalLine(garment.new_id("line"), canonical, fold=copy.deepcopy(seam.fold))
         a.lines.append(line)
         created.append(line.id)

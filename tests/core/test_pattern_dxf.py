@@ -132,7 +132,8 @@ class DXFTest(unittest.TestCase):
         text += lw([(20, 20), (40, 20), (40, 40), (20, 40)], '11')
         text += '0\nPOINT\n8\n4\n10\n50\n20\n0\n0\nLINE\n8\n7\n10\n50\n20\n50\n11\n50\n21\n150\n'
         r = dxf.loads(file(text))
-        self.assertIn('dropped seam allowance', r.message())
+        self.assertFalse(r.warnings, r.message())
+        self.assertEqual([round(e.seam_allowance, 6) for e in r.pieces[0].outline], [0, .02, .02, 0])
         np.testing.assert_allclose(bounds(r.pieces[0]), [.1, .2])
         self.assertTrue(r.pieces[0].lines[0].hole)
         self.assertEqual(len(r.pieces[0].notches), 1)

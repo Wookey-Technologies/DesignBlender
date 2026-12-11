@@ -7,9 +7,9 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from . import curves, document, editing
+from . import curves, document, editing, seam_allowance
 from .pattern_files import (MAX_ITEMS, MAX_PATH, MAX_PIECES, Fold, Path, PatternError, Result,
-                            arc as _arc, build_piece, check_text, chosen, classify, number, polyline, transform)
+                            arc as _arc, build_piece, check_text, chosen, classify, number, polyline, recover_allowance, transform)
 
 _NS = "http://www.w3.org/2000/svg"
 _NUM = r"[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?"
@@ -27,10 +27,11 @@ def _element(parent, tag, **attrs):
     return ET.SubElement(parent, f"{{{_NS}}}{tag}", {k.replace("_", "-"): str(v) for k, v in attrs.items()})
 
 
-def _path_text(piece, edges):
+def _path_text(piece, edges, shape=None):
     commands = []
-    for i, e in enumerate(edges):
-        c = editing.to_table(piece, editing.edge_curve(piece, e)) * [1000, -1000]
+    shape = [editing.edge_curve(piece, e) for e in edges] if shape is None else shape
+    for i, c in enumerate(shape):
+        c = editing.to_table(piece, c) * [1000, -1000]
         if i == 0:
             commands.append("M" + " ".join(map(_fmt, c[0])))
         commands.append(("L" if len(c) == 2 else "C") + " ".join(_fmt(v) for v in c[1:].ravel()))
@@ -40,21 +41,38 @@ def _path_text(piece, edges):
 def dumps(garment, piece_ids=None):
     """Return a true-size SVG of all pieces or the given piece IDs."""
     pieces = chosen(garment, piece_ids)
+    cutting = {}
+    for p in pieces:
+        if seam_allowance.has_allowance(p):
+            try:
+                cutting[p.id] = seam_allowance.cutting_line(p)
+            except editing.EditError as error:
+                raise PatternError(f'{p.name}: {error}') from error
     bounds = [curves.bounds(editing.to_table(p, editing.edge_curve(p, e)) * [1000, -1000])
               for p in pieces for e in p.outline]
+    bounds += [(v.min(axis=0), v.max(axis=0)) for p in pieces if p.id in cutting
+               for v in [editing.to_table(p, cutting[p.id]) * [1000, -1000]]]
     low, high = np.min([b[0] for b in bounds], axis=0) - 10, np.max([b[1] for b in bounds], axis=0) + 10
     root = ET.Element(f"{{{_NS}}}svg", {"version": "1.1", "width": _fmt(high[0] - low[0]) + "mm",
                                      "height": _fmt(high[1] - low[1]) + "mm",
                                      "viewBox": " ".join(map(_fmt, [*low, *(high - low)]))})
-    styles = {"boundary": "#222", "internal": "#3987a8", "cutout": "#ce4b59",
+    styles = {"sew": "#3987a8", "boundary": "#222", "internal": "#3987a8", "cutout": "#ce4b59",
               "notch": "#c48b12", "grain": "#69915a"}
     for p in pieces:
         name = "".join(c if (ord(c) >= 32 and not 0xD800 <= ord(c) <= 0xDFFF
                               and ord(c) not in (0xFFFE, 0xFFFF)) or c in "\t\n\r" else "�" for c in p.name)
         g = _element(root, "g", data_pattern_piece="1", data_name=name)
-        for kind, edges, closed, fold in [("boundary", p.outline, True, Fold()),
+        cut = cutting.get(p.id)
+        if cut is not None:
+            _element(g, 'path', d=_path_text(p, [], [cut[i:i + 2] for i in range(len(cut) - 1)]) + ' Z',
+                     **{'class': 'cutting'}, data_kind='boundary', fill='none', stroke=styles['boundary'], stroke_width='0.5')
+        for kind, edges, closed, fold in [("sew" if cut is not None else "boundary", p.outline, True, Fold()),
                 *(("cutout" if l.hole else "internal", l.edges, l.closed, l.fold) for l in p.lines)]:
-            _element(g, "path", d=_path_text(p, edges) + (" Z" if closed else ""),
+            attrs = {}
+            if edges is p.outline:
+                attrs['data-seam-allowance'] = _fmt(p.seam_allowance)
+                attrs['data-edge-allowances'] = ' '.join('default' if e.seam_allowance is None else _fmt(e.seam_allowance) for e in edges)
+            _element(g, "path", **attrs, d=_path_text(p, edges) + (" Z" if closed else ""),
                      **{"class": kind}, data_kind=kind, data_fold_angle=_fmt(fold.angle),
                      data_fold_direction=fold.direction, fill="none", stroke=styles[kind], stroke_width="0.5")
         edges = {e.id: (pi, ei, e) for pi, path in enumerate([p.outline, *(l.edges for l in p.lines)])
@@ -64,8 +82,10 @@ def dumps(garment, piece_ids=None):
             c = editing.to_table(p, editing.edge_curve(p, e)) * [1000, -1000]
             t = float(curves.fraction_to_t(c, n.position))
             pos, tangent = curves.evaluate(c, t), curves.tangent(c, t)
+            if cut is not None and pi == 0:
+                pos = editing.to_table(p, seam_allowance.notch_position(p, e, n.position, cut)) * [1000, -1000]
             normal = np.array([-tangent[1], tangent[0]]) * 3
-            _element(g, "path", d="M" + " ".join(map(_fmt, pos - normal)) + " L" + " ".join(map(_fmt, pos + normal)),
+            _element(g, "path", d="M" + " ".join(map(_fmt, pos)) + " L" + " ".join(map(_fmt, pos + normal)),
                      **{"class": "notch"}, data_kind="notch", data_path=pi, data_edge=ei,
                      data_position=_fmt(n.position), stroke=styles["notch"], stroke_width="0.7")
         low_p, high_p = np.min(list(p.points.values()), axis=0), np.max(list(p.points.values()), axis=0)
@@ -352,7 +372,14 @@ def _loads(text, pixel_size=.0254 / 96):
             raise PatternError("Invalid SVG fill rule")
         shapes = _shapes(node, pixel_size)
         kind = node.get("data-kind", "")
-        if kind not in {"", "boundary", "internal", "cutout", "grain", "notch"}:
+        if not kind:
+            classes = set(node.get('class', '').split())
+            if classes & {'sew', 'sew-line'}:
+                kind = 'sew'
+            elif classes & {'cutting', 'cutting-line'}:
+                kind = 'boundary'
+        kind = {'sew-line': 'sew', 'cutting-line': 'boundary'}.get(kind, kind)
+        if kind not in {"", "boundary", "sew", "internal", "cutout", "grain", "notch"}:
             raise PatternError("Invalid SVG pattern mark")
         for p in shapes:
             if not p.curves:
@@ -374,11 +401,16 @@ def _loads(text, pixel_size=.0254 / 96):
                     raise PatternError("Invalid SVG notch edge") from error
                 extras["notches"].append((pi, ei, number(node.get("data-position"))))
                 continue
+            if node.get('data-seam-allowance') is not None:
+                scale = np.linalg.norm(matrix[:2, 0]) * 1000
+                if np.allclose(matrix[:2, :2].T @ matrix[:2, :2], np.eye(2) * (scale / 1000) ** 2, rtol=1e-8, atol=1e-20):
+                    extras['allowance'] = (number(node.get('data-seam-allowance')) * scale,
+                        [None if v == 'default' else number(v) * scale for v in node.get('data-edge-allowances', '').split()])
             p.kind, p.source, p.rule = kind, count, rule
             p.fold = Fold(number(node.get("data-fold-angle", "0")), node.get("data-fold-direction", "mountain"))
             if not 0 <= p.fold.angle <= math.pi or p.fold.direction not in {"mountain", "valley"}:
                 raise PatternError("Invalid SVG fold")
-            if kind in {"boundary", "cutout"} and not p.closed:
+            if kind in {"boundary", "sew", "cutout"} and not p.closed:
                 raise PatternError("SVG boundary and cutout paths must be closed")
             names[id(p)] = name
             paths.append(p)
@@ -393,13 +425,29 @@ def _loads(text, pixel_size=.0254 / 96):
         boundaries = [p for p in paths if p.kind == "boundary"]
         if len(boundaries) != 1:
             raise PatternError(f"{name}: expected one SVG boundary")
-        tasks.append((name, boundaries[0], [p for p in paths if p.kind in {"internal", "cutout"}], marks))
-    tasks.extend((names[id(p)], p, inside, {"notches": [], "grain": 0.}) for p, inside in classify(generic))
+        sew = [p for p in paths if p.kind == 'sew']
+        if len(sew) > 1:
+            raise PatternError(f'{name}: expected one SVG sew line')
+        if sew:
+            marks['cutting'] = boundaries[0].curves
+        tasks.append((name, sew[0] if sew else boundaries[0], [p for p in paths if p.kind in {"internal", "cutout"}], marks))
+    sew_paths = [p for p in generic if p.kind == 'sew']
+    for boundary, inside in classify([p for p in generic if p.kind != 'sew']):
+        marks = {"notches": [], "grain": 0.}
+        sew = min(sew_paths, key=lambda p: np.linalg.norm(p.curves[0][0] - boundary.curves[0][0]), default=None)
+        if sew is not None and boundary.kind == 'boundary':
+            marks['cutting'] = boundary.curves
+            marks['allowance'] = None
+            sew_paths.remove(sew)
+            tasks.append((names[id(boundary)], sew, inside, marks))
+        else:
+            tasks.append((names[id(boundary)], boundary, inside, marks))
     if len(tasks) > MAX_PIECES:
         raise PatternError("SVG has too many pattern pieces")
     for name, boundary, inside, marks in tasks:
         try:
             piece = build_piece(garment, name, boundary.curves, inside, marks["grain"], marks["notches"])
+            recover_allowance(piece, marks.get('cutting'), result.warnings, marks.get('allowance'))
             result.pieces.append(piece)
         except (ValueError, np.linalg.LinAlgError) as error:
             result.warnings.append(f"{name}: {error}")

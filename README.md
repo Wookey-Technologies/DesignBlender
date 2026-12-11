@@ -22,6 +22,22 @@ The library has an ad hoc signature, without Apple notarization; a quarantined
 library can be blocked by Gatekeeper. See [packaging notes](native/PACKAGING.md)
 for the tested download behavior and the steps still needed for Windows/Linux.
 
+## Seam allowance
+
+Select pieces in the Pattern Editor and set **Pieces** in the **Seam Allowance**
+panel, in the garment's unit. The dashed line shows where to cut. Select outline
+edges to give them their own value; 0 means none on that edge, as on a fold, and
+the arrow button goes back to the piece's value. If a value is too large for the
+shape, the panel names the edge.
+
+The allowance is for cutting real cloth. It does not change the simulation, the
+finished mesh or the Sansar export, and it keeps its width when the garment is
+resized. DXF files put the cutting line on layer 1 and the sew line on layer 14;
+SVG files have a path for each. Notches start at the cutting line. Importing such
+a file reads the allowance back where the two lines are a constant distance
+apart. Across a dart that is narrower than its allowances, the cutting line runs
+straight over the opening.
+
 ## Topstitching
 
 Select outline edges, internal lines or a seam in the Pattern Editor, then
