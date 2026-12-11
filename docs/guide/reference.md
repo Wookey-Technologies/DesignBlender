@@ -69,6 +69,28 @@ off. Hiding only affects the working view: all pieces still simulate,
 finish and export. Hidden choices survive undo, a new drape and saving the
 Blender file. The finished mesh always shows every piece.
 
+## Draw on Cloth
+
+Choose **Draw on Cloth** in the 3D toolbar or **Selection** sidebar. Click the
+points of an open style line on the visible garment, then press **Enter**.
+The blue preview follows the cloth between clicks, including folds. **Backspace**
+removes the last point; **Esc** or right-click cancels. Turning the view or
+changing the cloth while drawing cancels the unfinished line.
+
+The result is selected internal lines in the flat pattern, split at sewn seams
+into continuous parts on each piece. Their positions are recovered from
+the cloth's flat coordinates, within 0.5 mm. Ends at an outline or internal
+sewing line attach to it. A line drawn from outside one outline to outside
+another is ready for **Cut** in the Selection sidebar or Pattern Editor.
+Other sizes and linked pattern pieces follow the existing internal-line rules.
+The complete stroke undoes in one step and keeps the drape.
+
+Draw across the visible layer. Hide or isolate pieces first to reach covered
+cloth. A line cannot jump across an open seam, a body covering the cloth or
+the hidden side of a fold. Crossings with existing internal lines are refused;
+cancel and draw each part separately, ending on the existing line. A pattern
+edit makes a recorded animation older, as with drawing in the Pattern Editor.
+
 ## Pattern from a surface
 
 Select mesh faces in **Edit Mode**, then click **3D View > N > DesignBlender >

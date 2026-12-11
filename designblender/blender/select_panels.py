@@ -69,6 +69,7 @@ class DESIGNBLENDER_PT_selection(Panel):
         layout, garment = self.layout, state.garment(context)
         layout.operator("wm.tool_set_by_id", text="Select on Cloth", icon="RESTRICT_SELECT_OFF",
                         depress=select_tools._tool_active(context)).name = select_tools.SelectTool.bl_idname
+        layout.operator("wm.tool_set_by_id", text="Draw on Cloth", icon="GREASEPENCIL").name = 'designblender.draw_cloth_tool'
         names = [name for name in (select_tools.describe(garment, item) for item in sorted(state.selection)) if name]
         for name in names[:_MAX_NAMES]:
             layout.label(text=name)

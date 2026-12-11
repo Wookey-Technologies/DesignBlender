@@ -100,11 +100,12 @@ def _check_paths(piece, poly, closed, specs, splits, spacing=None, junctions=())
     if polylines.collide(poly, outline, MIN_LENGTH, attached):
         raise EditError("The internal line cannot cross or touch the outline")
     for other in piece.lines:
-        path = _path(piece, other.edges, spacing=spacing)
+        path = _path(piece, other.edges, splits, spacing)
         if other.hole and polylines.contains(path, points).any():
             raise EditError("The internal line cannot enter a hole")
         other_points = {p for e in other.edges for p in (e.start, e.end)}
         shared = [pos for kind, ref, pos in specs if kind == "point" and ref in other_points and not other.hole]
+        shared += [pos for kind, ref, pos in specs if kind == "edge" and ref[0] in {e.id for e in other.edges} and not other.hole]
         shared += [piece.points[pid] for pid in junctions if pid in other_points and not other.hole]
         if polylines.collide(poly, path, MIN_LENGTH, shared):
             raise EditError("The internal line crosses another internal line")
@@ -155,14 +156,19 @@ def _check_geometry(garment, piece, local_curves, closed, specs=()):
 
 def check_line(garment, piece_id, places, closed=False):
     """Validate add_line arguments without changing the garment."""
+    return _check_line(garment, piece_id, places, closed)
+
+
+def _check_line(garment, piece_id, places, closed=False, internal=False):
     piece, _ = _find(garment, piece_id, "pieces")
     places = list(places)
     minimum = 3 if closed else 2
     if len(places) < minimum:
         raise EditError(f"A {'closed' if closed else 'internal'} line needs at least {minimum} points")
 
-    outline_points = {e.start for e in piece.outline}
-    outline_edges = {e.id: e for e in piece.outline}
+    edges = piece.outline + [e for line in piece.lines if internal and not line.hole for e in line.edges]
+    outline_points = {point for e in edges for point in (e.start, e.end)}
+    outline_edges = {e.id: e for e in edges}
     specs = []
     for index, place in enumerate(places):
         attachment = isinstance(place, str) or isinstance(place[0], str)
