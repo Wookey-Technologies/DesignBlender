@@ -6,7 +6,7 @@ keeps its exact place on the old cloth. One outside it, where the piece grew,
 continues the shape of the nearest cloth.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
@@ -22,6 +22,99 @@ class Shape:
     rest: np.ndarray  # (n, 2) position in the piece's own frame
     triangles: np.ndarray  # (m, 3)
     positions: np.ndarray  # (n, 3) world, meters
+    pattern: dict | None = None  # outline and interior landmarks when this cloth was made
+    topology: dict | None = None  # generated edge vertices and seam pairs
+
+
+def pattern(garment):
+    """Material landmarks, independent of meshing density and size names."""
+    from . import editing
+    from .document import piece_edges
+    result = {p.id: dict(points={key: list(point) for key, point in p.points.items()}, edges={e.id: editing.edge_curve(p, e).tolist()
+                         for e in piece_edges(p)},
+                         structure=[[[e.id, e.start, e.end] for e in p.outline],
+                                    [[line.id, line.closed, line.hole,
+                                      [[e.id, e.start, e.end] for e in line.edges]] for line in p.lines]])
+              for p in garment.pieces}
+    result['_seams'] = [asdict(seam) for seam in garment.seams]
+    for seam in result['_seams']:
+        if seam['zipper'] is not None:
+            seam['zipper']['color'] = list(seam['zipper']['color'])
+    return result
+
+
+def topology(mesh):
+    """The generated connectivity needed to keep a folded cloth intact."""
+    return dict(triangles=mesh.triangles.tolist(),
+                edges={key: value.tolist() for key, value in mesh.edge_vertices.items()},
+                chains=[dict(seam=c.seam, a=c.a.tolist(), b=c.b.tolist(),
+                             fractions=c.fractions.tolist() if c.fractions is not None else None)
+                        for c in mesh.chains])
+
+
+def reuse(shape, mesh):
+    """Keep existing folds when new diagonals would cut through the old cloth.
+
+    A material change can reuse triangles only while every piece, line and seam
+    has the same structure. The flat triangles must retain their orientation.
+    Hand-edited connectivity and structural edits use ordinary transfer instead.
+    """
+    from .meshing import SeamChain
+    if (not shape.pattern or not mesh.pattern or not shape.topology
+            or shape.pieces != mesh.pieces
+            or not np.array_equal(shape.triangles, shape.topology['triangles'])
+            or shape.pattern.get('_seams') != mesh.pattern.get('_seams')):
+        return None
+    rest = shape.rest.copy()
+    for i, piece in enumerate(mesh.pieces):
+        a, b = shape.pattern.get(piece), mesh.pattern.get(piece)
+        if (not a or not b or a['points'].keys() != b['points'].keys()
+                or a.get('structure') != b.get('structure')):
+            return None
+        own = shape.vertex_piece == i
+        rest[own] = _material_points(b, a, shape.rest[own])
+    points = rest[shape.triangles]
+    u, v = points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]
+    if (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0] <= 1e-16).any():
+        return None
+    chains = [SeamChain(c['seam'], np.array(c['a'], int), np.array(c['b'], int),
+                       np.array(c['fractions']) if c['fractions'] is not None else None)
+              for c in shape.topology['chains']]
+    return replace(mesh, rest=rest, vertex_piece=shape.vertex_piece.copy(),
+                   triangles=shape.triangles.copy(), triangle_piece=shape.vertex_piece[shape.triangles[:, 0]],
+                   chains=chains, edge_vertices={k: np.array(v, int) for k, v in shape.topology['edges'].items()})
+
+
+def _material_points(source, target, points):
+    """Match each outline's own fractions, then map its interior landmarks."""
+    from . import curves, sizes
+    if source['points'].keys() != target['points'].keys() or source['edges'].keys() != target['edges'].keys():
+        return points
+    if source == target:
+        return points
+    old, new = [], []
+    pairs = []
+    for key, value in target['edges'].items():
+        a, b = np.asarray(source['edges'][key]), np.asarray(value)
+        fractions = np.linspace(0, 1, 17 if len(b) == 4 else 2)
+        old.extend(curves.evaluate(a, curves.fraction_to_t(a, fractions)))
+        new.extend(curves.evaluate(b, curves.fraction_to_t(b, fractions)))
+        pairs.append((a, b))
+    for key in target['points']:
+        old.append(source['points'][key])
+        new.append(target['points'][key])
+    query = sizes._field(new, old, points)
+    # Boundary samples must stay on their own edge, including sewn edges.
+    remaining = np.ones(len(points), bool)
+    for a, b in pairs:
+        near = remaining & ((points >= b.min(0) - 2e-7) & (points <= b.max(0) + 2e-7)).all(1)
+        for index in np.flatnonzero(near):
+            t, _, gap = curves.nearest(b, points[index])
+            if gap <= 2e-7:
+                fraction = curves.t_to_fraction(b, t)
+                query[index] = curves.evaluate(a, curves.fraction_to_t(a, fraction))
+                remaining[index] = False
+    return query
 
 
 def transfer(shape, mesh):
@@ -43,7 +136,10 @@ def transfer(shape, mesh):
         if len(triangles) == 0:
             missing.append(piece)
         else:
-            result[new] = _carry(shape, triangles, mesh.rest[new])
+            points = mesh.rest[new]
+            if shape.pattern and getattr(mesh, 'pattern', None) and piece in shape.pattern and piece in mesh.pattern:
+                points = _material_points(shape.pattern[piece], mesh.pattern[piece], points)
+            result[new] = _carry(shape, triangles, points)
     return result, missing
 
 
@@ -70,6 +166,9 @@ def _locate(rest, triangles, points):
     doubled = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
     low, high = np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
     size = (high - low).max() * 1.01
+    # Meshing stores float32 coordinates. A rounded boundary point can fall
+    # just across a cell edge; keep its triangle among the candidates.
+    low, high = low - size * 1e-6, high + size * 1e-6
     origin = low.min(axis=0) - size
     # No triangle is wider than a cell, so it touches at most two each way.
     width = int((high[:, 0].max() - origin[0]) / size) + 3

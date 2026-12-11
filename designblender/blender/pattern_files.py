@@ -8,7 +8,7 @@ from bpy.props import BoolProperty, FloatProperty, StringProperty
 from bpy.types import Menu, Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from ..core import document, pattern_dxf, pattern_svg
+from ..core import document, pattern_dxf, pattern_svg, starters
 from ..core.pattern_files import MAX_TEXT, PatternError, append_pieces
 from . import pattern_editor, state, store
 
@@ -34,7 +34,15 @@ def import_file(context, filepath, codec, unit=.001, pixel_size=.0254 / 96):
     result = codec.loads(text, **({"unit": unit} if codec is pattern_dxf else {"pixel_size": pixel_size}))
     root = state.root(context)
     garment = store.load(root) if root else document.new_garment(Path(filepath).stem[:256] or "Pattern")
-    pieces = append_pieces(garment, result.pieces)
+    if result.garment is not None:
+        if root:
+            ids, _ = starters.merge_garment(garment, result.garment)
+            pieces = [garment.piece(i) for i in ids]
+        else:
+            garment = result.garment
+            pieces = garment.pieces
+    else:
+        pieces = append_pieces(garment, result.pieces)
     document.validate(garment)
     if root:
         store.save(root, garment)
@@ -47,14 +55,14 @@ def import_file(context, filepath, codec, unit=.001, pixel_size=.0254 / 96):
     return result.message()
 
 
-def export_file(context, filepath, codec, selected=False):
+def export_file(context, filepath, codec, selected=False, all_sizes=False):
     """Write pattern text. Nothing is written if the garment can't be exported."""
     root = state.root(context)
     if root is None:
         raise PatternError("Choose a garment to export")
     garment = store.load(root)
     ids = state.selection if selected else None
-    text = codec.dumps(garment, ids)
+    text = codec.dumps(garment, ids, all_sizes=all_sizes)
     try:
         Path(filepath).write_text(text, encoding="utf-8", newline="\n")
     except OSError as error:
@@ -111,10 +119,15 @@ class _Export:
 
     def execute(self, context):
         try:
-            export_file(context, self.filepath, self.codec, self.selected)
+            export_file(context, self.filepath, self.codec, self.selected, self.all_sizes)
         except (PatternError, document.DocumentError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        if state.garment(context).trims:
+            self.report({"WARNING"}, "Pattern files leave out piping and binding; save the garment to keep them")
+        names = [item.name for piece in state.garment(context).pieces for item in piece.hardware]
+        if names:
+            self.report({'WARNING'}, 'Pattern files leave out hardware: '+', '.join(names))
         self.report({"INFO"}, "Exported pattern")
         return {"FINISHED"}
 
@@ -127,6 +140,7 @@ class DESIGNBLENDER_OT_export_dxf_pattern(_Export, Operator, ExportHelper):
     filename_ext = ".dxf"
     filter_glob: StringProperty(default="*.dxf", options={"HIDDEN"})
     selected: BoolProperty(name="Selected Pieces Only", default=False)
+    all_sizes: BoolProperty(name="All Sizes", default=False)
     codec = pattern_dxf
 
 
@@ -138,6 +152,7 @@ class DESIGNBLENDER_OT_export_svg_pattern(_Export, Operator, ExportHelper):
     filename_ext = ".svg"
     filter_glob: StringProperty(default="*.svg", options={"HIDDEN"})
     selected: BoolProperty(name="Selected Pieces Only", default=False)
+    all_sizes: BoolProperty(name="All Sizes", default=False)
     codec = pattern_svg
 
 

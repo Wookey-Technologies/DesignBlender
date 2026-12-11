@@ -90,10 +90,10 @@ def _edit_field(context, key, current, value, read, mutate, reversible=True):
         original = _field_edit or FieldEdit(key, normalized(current), root[store.PROPERTY], stamp)
         try:
             mutate(garment)
-        except editing.EditError as error:
+            store.save(root, garment)
+        except ValueError as error:
             bpy.ops.designblender._fabric_report("EXEC_DEFAULT", message=str(error))
             return
-        store.save(root, garment)
         if reversible and _field_edit is None and context.region and context.region.type == "UI":
             bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT")
         _field_edit = original.advanced((root.session_uid, root[store.PROPERTY])) if reversible else None

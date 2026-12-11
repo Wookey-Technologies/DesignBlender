@@ -50,6 +50,6 @@ wrists and necks are covered by a checked-in fixture. Generated tests cover
 0.3 m and 5 m bodies, trousers, a skirt, a neck loop, overlapping parts, sheets,
 and a turned four-legged body with a long neck. They check inside points and
 triangle crossings during draping. Timings can be repeated with
-`Blender --background --python tests/measure_any_avatar.py` when the read-only
-Sansar reference checkout is available. Moving avatars during draping and
+`Blender --background --python tests/measure_any_avatar.py`, with `SANSAR_REPO`
+set to a Sansar checkout. Moving avatars during draping and
 other operating systems are not covered.

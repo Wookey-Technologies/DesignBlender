@@ -60,7 +60,7 @@ def _checked(garment, stitch, changes):
     return candidate
 
 
-def add_stitch(garment, edge_ids, name='Topstitching', **values):
+def add_stitch(garment, edge_ids, name='Topstitching', *, spans=None, **values):
     """Add selected edges, walking each connected run in document order."""
     wanted = set(edge_ids)
     owners = garment.edge_owners()
@@ -68,7 +68,8 @@ def add_stitch(garment, edge_ids, name='Topstitching', **values):
         raise EditError('Select edges, an internal line or a seam')
     if wanted - owners.keys():
         raise EditError(f'Unknown edge {min(wanted - owners.keys())}')
-    spans = attachments._ordered_spans([e for eid, (_, e) in owners.items() if eid in wanted])
+    spans = copy.deepcopy(spans) if spans is not None else attachments._ordered_spans(
+        [e for eid, (_, e) in owners.items() if eid in wanted])
     stitch = _checked(garment, Stitch('', name, spans), values)
     stitch.id = garment.new_id('stitch')
     garment.stitches.append(stitch)
@@ -377,3 +378,7 @@ def pick(garment, pointer, reach):
         if distance[index] <= reach and (best is None or distance[index] < best[0]):
             best = distance[index], Hit('stitch', str(data.ids[index]), piece.id, tuple(pointer))
     return best[1] if best else None
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_stitch', 'set_stitch', 'delete_stitches'))

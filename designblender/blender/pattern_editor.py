@@ -23,7 +23,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
 from ..core import (
-    bands, buttons, curves, document, editing, fabrics, graphics, picking, seam_allowance, sewing, stitches, zippers,
+    bands, buttons, curves, document, editing, fabrics, graphics, picking, seam_allowance, sewing, sizes, stitches, trims, zippers,
 )
 from ..core.document import piece_edges
 from . import fabric_look, graphic_look, state, store, stitch_draw
@@ -169,6 +169,27 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
                 handle = top + arm / np.linalg.norm(arm) * 0.025
                 drawing.lines.append((np.array([top, handle]), 1.5, _SELECTED))
                 drawing.points.append((np.array([handle]), 10.0, _SELECTED))
+        for trim in garment.trims:
+            for run in trims.paths(garment, trim, piece.id):
+                normals = np.column_stack((np.zeros((len(run.points), 2)), np.ones(len(run.points))))
+                path3 = np.column_stack((run.points, np.zeros(len(run.points))))
+                inward3 = np.column_stack((run.inward, np.zeros(len(run.points))))
+                closed = np.linalg.norm(run.points[0]-run.points[-1]) < 1e-9
+                mesh = trims.sweep(path3, normals, inward3, trim.width, trim.kind, closed=closed)
+                # Project the visible surface at its physical width.
+                ring = 16 if trim.kind == 'piping' else 22
+                verts = mesh.positions.reshape(-1, ring, 3)
+                if len(verts) < 2:
+                    continue
+                a, b = (0, 8) if trim.kind == 'piping' else (0, 5)
+                left, right = verts[:, a, :2], verts[:, b, :2]
+                stops = range(len(verts) if closed else len(verts)-1)
+                triangles = np.array([[left[i], right[i], right[(i+1)%len(verts)]] for i in stops]
+                                     + [[left[i], right[(i+1)%len(verts)], left[(i+1)%len(verts)]] for i in stops])
+                color = (*_fabric_fill(trim.color)[:3], 1)
+                drawing.fills.append((editing.to_table(piece, triangles.reshape(-1, 2)), color))
+                if trim.id in selection:
+                    drawing.lines.append((editing.to_table(piece, left), 1.5, _SELECTED))
         if garment.stitches:
             data = stitches.segments(garment, piece.id)
             if len(data.positions):
@@ -615,12 +636,40 @@ def _draw_garment(context):
     images = {g.id: graphic_look.image_for_graphic(root, g) for p in garment.pieces for g in p.graphics}
     image_key = tuple((gid, im.session_uid if im else None, tuple(im.size) if im else ()) for gid, im in images.items())
     key = (root.session_uid, state.revision(), frozenset(state.selection), state.hover,
-           context.scene.designblender.unit, look_key, image_key)
+           context.scene.designblender.unit, context.scene.designblender_sizes.nested, look_key, image_key)
     if _cache is None or _cache[0] != key:
         drawing = build(garment, state.selection, state.hover, partial(state.format_length, context), looks, images)
-        _cache = key, _batches(drawing), drawing.labels
+        nested = []
+        if context.scene.designblender_sizes.nested:
+            nested = _nested_batches(root, garment.current_size)
+        _cache = key, nested + _batches(drawing), drawing.labels
 
     _draw_batches(context, _cache[1])
+
+
+_nested_cache = None
+
+
+def _nested_batches(root, current):
+    global _nested_cache
+    # Other sizes stay unchanged during a drag, including structural previews.
+    key = root.session_uid, root[store.PROPERTY], current
+    if _nested_cache is None or _nested_cache[0] != key:
+        saved = store.load(root)
+        drawing = Drawing()
+        for index, size in enumerate(saved.sizes):
+            if size.name == current:
+                continue
+            color = (*colorsys.hsv_to_rgb((index * .618) % 1, .65, 1), .8)
+            view = sizes.at_size(saved, size.name)
+            for piece in view.pieces:
+                if piece.state == 'off':
+                    continue
+                for edge in piece_edges(piece):
+                    c = editing.edge_curve(piece, edge)
+                    drawing.lines.append((editing.to_table(piece, curves.flatten(c, .0001)), 1., color))
+        _nested_cache = key, _batches(drawing)
+    return _nested_cache[1]
 
 
 def _draw_batches(context, batches):
@@ -821,6 +870,12 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
         if box is None:
             return {"CANCELLED"}
         boxes = [box]
+        if context.scene.designblender_sizes.nested:
+            for size in garment.sizes:
+                if size.name != garment.current_size:
+                    other = picking.garment_bounds(sizes.at_size(garment, size.name), chosen or None)
+                    if other is not None:
+                        boxes.append(other)
         for piece in garment.pieces:
             if chosen and piece.id not in chosen:
                 continue
@@ -830,6 +885,11 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
                     boxes.append((cut.min(axis=0), cut.max(axis=0)))
                 except editing.EditError:
                     pass
+        if not chosen:
+            from . import print_tools
+            pbox = print_tools.preview_bounds(context)
+            if pbox is not None:
+                boxes.append(pbox)
         box = np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
         region = (context.region if context.region and context.region.type == "WINDOW"
                   else next(r for r in context.area.regions if r.type == "WINDOW"))
@@ -868,7 +928,9 @@ class DESIGNBLENDER_PT_garment(Panel):
     def draw(self, context):
         layout = self.layout
         layout.prop(context.scene.designblender, "garment", text="")
-        layout.operator(DESIGNBLENDER_OT_new_garment.bl_idname, icon="ADD")
+        row = layout.row(align=True)
+        row.operator(DESIGNBLENDER_OT_new_garment.bl_idname, icon="ADD")
+        row.menu("DESIGNBLENDER_MT_starters", text="Starter", icon="MOD_CLOTH")
         garment = state.garment(context)
         if garment is not None:
             from .placement_tools import draw_size
@@ -890,8 +952,8 @@ _handlers = []
 
 @persistent
 def _forget_textures(*_):
-    global _cache
-    _cache = None
+    global _cache, _nested_cache
+    _cache = _nested_cache = None
     _texture_batches.clear()
     _graphic_batches.clear()
 
@@ -911,7 +973,7 @@ def register():
 
 
 def unregister():
-    global _cache, _texture_shader, _graphic_shader, _artwork_buffer, _display_shader
+    global _cache, _nested_cache, _texture_shader, _graphic_shader, _artwork_buffer, _display_shader
     _artwork_buffer = None
     _display_shader = None
     for handlers in _TEXTURE_HANDLERS:

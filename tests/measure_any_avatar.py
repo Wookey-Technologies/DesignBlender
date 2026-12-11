@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run with Blender --background --python tests/measure_any_avatar.py."""
+"""Run with SANSAR_REPO=<Sansar checkout> Blender --background --python tests/measure_any_avatar.py."""
 
 from pathlib import Path
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -20,7 +21,7 @@ from test_any_avatar import avatar, closed
 
 def reference():
     source = "Plans/BlenderClothing/fixtures/any-avatar/male_body_collision.obj"
-    raw = subprocess.check_output(["git", "-C", "/Users/joecallahan/localDev/sansar", "show",
+    raw = subprocess.check_output(["git", "-C", os.environ["SANSAR_REPO"], "show",
                                    "origin/codex/blender-clothing:" + source])
     positions, triangles = [], []
     for line in raw.decode().splitlines():

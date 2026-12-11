@@ -6,10 +6,10 @@ import hashlib
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from ..core import drape, fabrics, finish, meshing, placement, sewing
+from ..core import drape, fabrics, finish, meshing, placement, quads, sewing
 from . import fabric_look, graphic_look, shape_object, simulate, state, store
 
 MARK = "designblender_finished"
@@ -124,8 +124,11 @@ def _set_density(self, value):
 
 
 def _clearance(obj):
-    from . import finish_clearance, surface_parts
-    finish_clearance.correct(obj)
+    from . import finish_armature, finish_clearance, surface_parts
+    if obj.get(finish_armature._RIG):
+        finish_armature.clearance(obj)
+    else:
+        finish_clearance.correct(obj)
     surface_parts.moved(obj.parent)
 
 
@@ -137,7 +140,25 @@ def _set_show(self, value):
     show(self.id_data, value == 1)
 
 
+def _quad_size(self):
+    return self.get("quad_size", store.load(self.id_data).particle_distance)
+
+
+def _set_quad_size(self, value):
+    self["quad_size"] = value
+
+
+def _topology_changed(self, context):
+    if self.topology == 'QUADS' and 'density' not in self:
+        self.density = 0
+
+
 class FinishSettings(PropertyGroup):
+    topology: EnumProperty(name="Faces", items=(("TRIANGLES", "Triangles", "Use the simulated triangles"),
+                                               ("QUADS", "Quads", "Follow the grain and outline")),
+                           update=_topology_changed)
+    quad_size: FloatProperty(name="Quad Size", min=.0001, soft_max=.1, subtype='DISTANCE', unit='LENGTH',
+                             get=_quad_size, set=_set_quad_size)
     thickness: BoolProperty(name="Thickness", get=_get_thickness, set=_set_thickness)
     density: IntProperty(name="Density", min=0, max=3, get=_get_density, set=_set_density)
     show: EnumProperty(name="Show", get=_get_show, set=_set_show,
@@ -146,6 +167,46 @@ class FinishSettings(PropertyGroup):
 
 
 def create(root, garment):
+    """Keep the last attached result if a changed pose cannot be inverted."""
+    from . import finish_armature, finish_clearance
+    obj = find(root)
+    backup = obj.copy() if obj and obj.get(finish_armature._RIG) else None
+    if backup:
+        backup.parent = None
+    visible = bool(root.get(_SHOW))
+    try:
+        return _create(root, garment)
+    except ValueError as error:
+        if backup:
+            changed = obj.data
+            collision = changed.get(finish_clearance._BODY)
+            obj.data = backup.data
+            if changed != obj.data and changed.users == 0:
+                bpy.data.meshes.remove(changed)
+                if collision and collision.users == 0:
+                    bpy.data.meshes.remove(collision)
+            for key in (_SOURCE, _DOCUMENT, _THICKNESS, _EVEN_OFFSET, 'designblender_quad_share'):
+                if key in backup:
+                    obj[key] = backup[key]
+            for modifier, previous in zip(obj.modifiers, backup.modifiers):
+                modifier.show_viewport, modifier.show_render = previous.show_viewport, previous.show_render
+                if modifier.type == 'SOLIDIFY':
+                    modifier.thickness = previous.thickness
+                    modifier.use_even_offset = previous.use_even_offset
+            show(root, visible)
+        raise placement.PlacementError(str(error)) from error
+    finally:
+        if backup:
+            old = backup.data
+            collision = old.get(finish_clearance._BODY)
+            bpy.data.objects.remove(backup, do_unlink=True)
+            if old.users == 0:
+                bpy.data.meshes.remove(old)
+                if collision and collision.users == 0:
+                    bpy.data.meshes.remove(collision)
+
+
+def _create(root, garment):
     """Replace only the finished object's geometry. Return it and the open seam count."""
     from . import animation_cache
     saved = animation_cache.record(shape_object.find(root))
@@ -155,15 +216,32 @@ def create(root, garment):
     if not mesh.pieces:
         raise placement.PlacementError("Place at least one piece in 3D first")
     shape, chains = _source(root, mesh, positions, sewing.sewn_runs(garment, mesh))
-    result = finish.build(garment, shape, chains)
+    original = shape
+    settings = root.designblender_finish
+    if settings.topology == 'QUADS':
+        from .delaunay import cdt
+        target = quads.mesh(garment, cdt, settings.quad_size, pieces=shape.pieces)
+        shape = quads.carry(shape, target, chains)
+        result = quads.build(garment, shape, target)
+    else:
+        result = finish.build(garment, shape, chains)
     if not len(result.faces):
         raise placement.PlacementError("The current cloth has no faces")
-    from . import finish_clearance
+    faces = [list(face) for face in result.faces]
+    corners = np.concatenate(faces)
+    uv = np.concatenate(result.uv)
+    rest = np.concatenate(result.rest)
+    triangles = np.array([[face[0], face[i], face[i+1]] for face in faces for i in range(1, len(face)-1)])
+    from . import finish_armature, finish_clearance
     collision = finish_clearance.read(shape_object.find(root))
     obj = find(root)
+    attached = obj.get(finish_armature._RIG) if obj else None
+    if attached:
+        rig, _ = finish_armature._body(bpy.context.scene.designblender.body)
+        if rig != attached:
+            raise placement.PlacementError("Choose the body this finished mesh follows before updating it.")
     if obj is not None:
         shape_object.check_transform(obj)
-    settings = root.designblender_finish
     thickness, density = settings.thickness, settings.density
     data = bpy.data.meshes.new(root.name + " Finished")
     if obj is None:
@@ -181,7 +259,7 @@ def create(root, garment):
         solid = obj.modifiers.new("Thickness", "SOLIDIFY")
         solid.solidify_mode = "EXTRUDE"
         solid.offset = 0
-        solid.use_even_offset = finish.even_offset_safe(result.positions, result.faces)
+        solid.use_even_offset = finish.even_offset_safe(result.positions, triangles)
         obj[_EVEN_OFFSET] = solid.use_even_offset
         solid.use_rim = True
         solid.vertex_group = _GROUP
@@ -208,18 +286,19 @@ def create(root, garment):
         actual = np.empty(len(result.faces), np.int32)
         obj.data.attributes[_ASSIGNED].data.foreach_get("value", previous)
         obj.data.polygons.foreach_get("material_index", actual)
-        old_uv = np.empty(result.uv.size, np.float32)
-        if len(obj.data.loops) == result.uv.size // 2 and obj.data.uv_layers.get("Pattern"):
+        old_uv = np.empty(uv.size, np.float32)
+        if len(obj.data.loops) == len(corners) and obj.data.uv_layers.get("Pattern"):
             obj.data.uv_layers["Pattern"].uv.foreach_get("vector", old_uv)
-            same = (old_uv.reshape(-1, 3, 2) == result.uv.astype(np.float32)).all(axis=(1, 2))
-            vertices = np.empty(result.faces.size, np.int32)
+            vertices = np.empty(len(corners), np.int32)
             obj.data.loops.foreach_get("vertex_index", vertices)
-            same |= (vertices.reshape(-1, 3) == result.faces).all(axis=1)
-            custom = same & (actual != previous)
-            result.face_fabric[custom] = actual[custom]
+            offsets = np.r_[0, np.cumsum([len(face) for face in faces])]
+            same = np.array([np.array_equal(old_uv.reshape(-1, 2)[a:b], uv[a:b].astype(np.float32))
+                             or np.array_equal(vertices[a:b], corners[a:b])
+                             for a, b in zip(offsets[:-1], offsets[1:])])
+            result.face_fabric[same & (actual != previous)] = actual[same & (actual != previous)]
     world = np.array(shape_object.world_matrix(obj).inverted())
     local = result.positions @ world[:3, :3].T + world[:3, 3]
-    data.from_pydata(local.tolist(), [], result.faces.tolist())
+    data.from_pydata(local.tolist(), [], faces)
     data.polygons.foreach_set("use_smooth", np.ones(len(result.faces), bool))
     # Creases keep subdivision from pulling seams toward the triangles beside them.
     edges = np.empty(len(data.edges) * 2, np.int32)
@@ -228,19 +307,50 @@ def create(root, garment):
     crease = [float(tuple(sorted(edge)) in sewn) for edge in edges.reshape(-1, 2).tolist()]
     data.attributes.new("crease_edge", "FLOAT", "EDGE").data.foreach_set("value", crease)
     # Sharp open edges keep the rim out of the cloth's smooth shading.
-    corners = np.sort(result.faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
-    ends, uses = np.unique(corners, axis=0, return_counts=True)
+    borders = np.sort(np.array([(a, b) for face in faces for a, b in zip(face, face[1:]+face[:1])]), axis=1)
+    ends, uses = np.unique(borders, axis=0, return_counts=True)
     hems = set(map(tuple, ends[uses == 1].tolist()))
     sharp = [tuple(sorted(edge)) in hems for edge in edges.reshape(-1, 2).tolist()]
     data.attributes.new("sharp_edge", "BOOLEAN", "EDGE").data.foreach_set("value", sharp)
+    if garment.trims:
+        from ..core import trims
+        # Hold actual binding corners during subdivision. Otherwise even a
+        # square cloth corner becomes a bevel under its mitred strip.
+        held = np.zeros(len(local), np.float32)
+        border_count = np.bincount(np.array(list(hems), int).ravel(), minlength=len(local))
+        face_piece = np.repeat(result.face_piece, [len(face) for face in faces])
+        covered = {}
+        owners = garment.edge_owners()
+        for trim in garment.trims:
+            if trim.kind != 'binding':
+                continue
+            for span in trim.spans:
+                edge = owners[span.edge][1]
+                for fraction in (span.start, span.end):
+                    point = edge.start if fraction == 0 else edge.end if fraction == 1 else None
+                    if point:
+                        covered.setdefault(point, set()).add(edge.id)
+        for pi, pid in enumerate(shape.pieces):
+            piece = garment.piece(pid)
+            targets = [p for p in trims._pattern_corners(piece)
+                       if any(len(covered.get(point_id, ())) > 1 and np.linalg.norm(np.array(pos)-p) < 1e-13
+                              for point_id, pos in piece.points.items())]
+            mask = face_piece == pi
+            if not mask.any():
+                continue
+            for point in targets:
+                hit = np.linalg.norm(rest[mask]-point, axis=1) < max(np.ptp(rest[mask], axis=0).max()*1e-7, 1e-13)
+                vertices = corners[mask][hit]
+                held[vertices[border_count[vertices] == 2]] = 1
+        data.attributes.new('crease_vert', 'FLOAT', 'POINT').data.foreach_set('value', held)
     for mat in materials:
         data.materials.append(mat)
     data[fabric_look.SLOTS] = result.fabrics
     data.polygons.foreach_set("material_index", result.face_fabric.astype(np.int32))
     data.attributes.new(_ASSIGNED, "INT", "FACE").data.foreach_set("value", assigned.astype(np.int32))
-    data.uv_layers.new(name="Pattern").uv.foreach_set("vector", result.uv.ravel().astype(np.float32))
+    data.uv_layers.new(name="Pattern").uv.foreach_set("vector", uv.ravel().astype(np.float32))
     data.attributes.new(shape_object._REST, 'FLOAT2', 'CORNER').data.foreach_set(
-        'vector', result.rest.ravel().astype(np.float32))
+        'vector', rest.ravel().astype(np.float32))
     cloth = shape_object.find(root)
     piece_ids = list(cloth.data[shape_object._MARK]) if cloth else shape.pieces
     indices = np.array([piece_ids.index(pid) if pid in piece_ids else -1 for pid in shape.pieces], np.int32)
@@ -253,10 +363,10 @@ def create(root, garment):
     if obj.data != data:
         groups = {}
         group_names = [group.name for group in obj.vertex_groups]
-        if len(obj.data.vertices) == len(local) and len(obj.data.loops) == result.faces.size:
-            corners = np.empty(result.faces.size, np.int32)
-            obj.data.loops.foreach_get('vertex_index', corners)
-            if np.array_equal(corners, result.faces.ravel()):
+        if len(obj.data.vertices) == len(local) and len(obj.data.loops) == len(corners):
+            previous_corners = np.empty(len(corners), np.int32)
+            obj.data.loops.foreach_get('vertex_index', previous_corners)
+            if np.array_equal(previous_corners, corners):
                 for vertex in obj.data.vertices:
                     for member in vertex.groups:
                         groups.setdefault((member.group, member.weight), []).append(vertex.index)
@@ -282,7 +392,7 @@ def create(root, garment):
     solid = _modifier(obj, "SOLIDIFY")
     if solid is not None:
         if _EVEN_OFFSET in obj and solid.use_even_offset == obj[_EVEN_OFFSET]:
-            solid.use_even_offset = finish.even_offset_safe(result.positions, result.faces)
+            solid.use_even_offset = finish.even_offset_safe(result.positions, triangles)
             obj[_EVEN_OFFSET] = solid.use_even_offset
         if graphic_look.SHELL not in obj.vertex_groups:
             obj.vertex_groups.new(name=graphic_look.SHELL)
@@ -304,6 +414,7 @@ def create(root, garment):
         vertices = np.flatnonzero((weights == weight) & ~painted)
         if len(vertices):
             group.add(vertices.tolist(), float(weight), "REPLACE")
+    obj['designblender_quad_share'] = sum(len(face) == 4 for face in faces) / len(faces)
     cloth = shape_object.find(root)
     stamp = _stamp(cloth) if cloth else ""
     if cloth:
@@ -311,8 +422,14 @@ def create(root, garment):
     obj[_SOURCE], obj[_DOCUMENT] = stamp, root[store.PROPERTY]
     show(root, True)
     data.update()
-    finish_clearance.capture(obj, collision, shape, result.vertex_map)
+    armature = _modifier(obj, 'ARMATURE')
+    if attached and armature:
+        armature.show_viewport = armature.show_render = False
+    finish_clearance.capture(obj, collision, shape, result.vertex_map,
+                             original=original if settings.topology == 'QUADS' else None)
     finish_clearance.correct(obj)
+    if attached:
+        finish_armature.apply(obj, finish_armature.prepare(obj, bpy.context.scene.designblender.body))
     from . import surface_parts
     surface_parts.refresh(root, garment)
     return obj, result.open_seams
@@ -360,7 +477,15 @@ class DESIGNBLENDER_OT_create_finished_mesh(Operator):
         except (meshing.MeshError, placement.PlacementError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Finished mesh created; {opened} open seam{'s' if opened != 1 else ''} left unwelded")
+        from ..core import trims
+        garment = store.load(state.root(context))
+        for trim in garment.trims:
+            problem = trims.geometry_problem(garment, trim)
+            if problem:
+                self.report({'WARNING'}, f'{trim.name} was left out: {problem}')
+        obj = find(state.root(context))
+        share = f"; {obj['designblender_quad_share']:.0%} quads" if state.root(context).designblender_finish.topology == 'QUADS' else ""
+        self.report({"INFO"}, f"Finished mesh created{share}; {opened} open seam{'s' if opened != 1 else ''} left unwelded")
         state.redraw(context)
         return {"FINISHED"}
 
@@ -378,6 +503,16 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
             self.layout.label(text="Choose a garment first")
             return
         settings, obj = root.designblender_finish, find(root)
+        self.layout.prop(settings, "topology", expand=True)
+        if settings.topology == 'QUADS':
+            self.layout.prop(settings, "quad_size")
+        row = self.layout.row()
+        row.enabled = obj is not None and not simulate.running()
+        row.operator(DESIGNBLENDER_OT_attach_finished_mesh.bl_idname)
+        if obj and obj.get('designblender_finish_rig'):
+            self.layout.label(text="Follows the avatar", icon='ARMATURE_DATA')
+        if obj and settings.topology == 'QUADS':
+            self.layout.label(text=f"{obj.get('designblender_quad_share', 0):.0%} quads")
         self.layout.prop(settings, "thickness")
         self.layout.prop(settings, "density")
         self.layout.operator(DESIGNBLENDER_OT_create_finished_mesh.bl_idname,
@@ -415,7 +550,36 @@ def _restore(*_):
         show(root, bool(root.get(_SHOW)))
 
 
-_CLASSES = (FinishSettings, DESIGNBLENDER_OT_create_finished_mesh, DESIGNBLENDER_PT_finished_mesh)
+class DESIGNBLENDER_OT_attach_finished_mesh(Operator):
+    """Copy the body’s weights and follow its armature from this drape"""
+
+    bl_idname = 'designblender.attach_finished_mesh'
+    bl_label = 'Attach to Avatar'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        root = state.root(context)
+        obj = find(root) if root else None
+        return obj is not None and obj.mode == 'OBJECT' and not simulate.running()
+
+    def execute(self, context):
+        from . import finish_armature, surface_parts
+        root = state.root(context)
+        try:
+            finish_armature.attach(find(root), context.scene.designblender.body)
+            surface_parts.refresh(root)
+        except ValueError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        surface_parts.moved(root)
+        self.report({'INFO'}, 'Finished mesh follows the avatar; the current drape is kept')
+        state.redraw(context)
+        return {'FINISHED'}
+
+
+_CLASSES = (FinishSettings, DESIGNBLENDER_OT_create_finished_mesh, DESIGNBLENDER_OT_attach_finished_mesh,
+            DESIGNBLENDER_PT_finished_mesh)
 _HANDLERS = (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""3D View Measure tool, garment Checks panel and live Show Stretch overlay."""
+"""3D View Measure tool and garment Checks panel."""
 
 import blf
 import bmesh
@@ -7,7 +7,7 @@ import bpy
 import gpu
 import numpy as np
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.props import EnumProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup, SpaceView3D, WorkSpaceTool
 from bpy_extras.view3d_utils import (
     location_3d_to_region_2d, region_2d_to_origin_3d, region_2d_to_vector_3d,
@@ -31,11 +31,6 @@ _draw_handlers = []
 _keymaps = []
 
 
-def _redraw(self=None, context=None):
-    if (ctx := context or bpy.context) is not None:
-        state.redraw(ctx)
-
-
 def clear_state(*_):
     """Drop in-memory measurements and check results."""
     global _measurement, _findings, _findings_stamp
@@ -56,14 +51,6 @@ class CheckSettings(PropertyGroup):
         description="Measure a girth around the body, or the length between two points",
         items=(("GIRTH", "Girth", "Click the body for a horizontal girth; drag to tilt"),
                ("LENGTH", "Length", "Click two points on the body for straight and surface length")),
-    )
-    show_stretch: BoolProperty(
-        name="Show Stretch", default=False, update=_redraw,
-        description="Color the cloth from blue (no stretch) through green to red at the limit",
-    )
-    stretch_limit: FloatProperty(
-        name="Stretch Limit", default=10.0, min=1.0, max=100.0, soft_min=1.0, soft_max=50.0,
-        subtype="PERCENTAGE", precision=0, update=_redraw, description="Stretch shown as red",
     )
 
 
@@ -321,7 +308,7 @@ class DESIGNBLENDER_PT_checks(Panel):
     bl_label = "Checks"
 
     def draw(self, context):
-        layout, settings = self.layout, context.scene.designblender_checks
+        layout = self.layout
         layout.operator(DESIGNBLENDER_OT_check_garment.bl_idname, icon="CHECKMARK")
         root = state.root(context)
         if root is not None and _findings is not None and _findings_stamp[0] == root.session_uid:
@@ -339,33 +326,9 @@ class DESIGNBLENDER_PT_checks(Panel):
                                  text="", icon="RESTRICT_SELECT_OFF").kind = finding.kind
                 if sep:
                     item.label(text=tail.rstrip(")"), icon="BLANK1")
-        layout.separator()
-        layout.prop(settings, "show_stretch", toggle=True, icon="COLOR")
-        sub = layout.row()
-        sub.enabled = settings.show_stretch
-        sub.prop(settings, "stretch_limit")
 
 
 # --- Viewport GPU and BLF drawing ---------------------------------------------
-
-
-def _stretch_rgba(stretch, limit, positions, triangles, view_out):
-    n = np.zeros_like(positions)
-    fn = np.cross(positions[triangles[:, 1]] - positions[triangles[:, 0]],
-                  positions[triangles[:, 2]] - positions[triangles[:, 0]])
-    for k in range(3):
-        np.add.at(n, triangles[:, k], fn)
-    ln = np.linalg.norm(n, axis=1)
-    n = np.divide(n, ln[:, None], out=np.tile([0.0, 0.0, 1.0], (len(n), 1)), where=ln[:, None] > 1e-18)
-    t = np.clip((stretch - 1.0) / max(limit, 1e-6), 0.0, 1.0)
-    rgb = np.empty((len(t), 3), dtype=np.float32)
-    low = t <= 0.5
-    u = (2.0 * t[low])[:, None]
-    rgb[low] = (1.0 - u) * (0.10, 0.30, 0.95) + u * (0.15, 0.85, 0.25)
-    u = (2.0 * (t[~low] - 0.5))[:, None]
-    rgb[~low] = (1.0 - u) * (0.15, 0.85, 0.25) + u * (0.95, 0.15, 0.10)
-    shade = (0.45 + 0.55 * np.abs(n @ view_out)).astype(np.float32)
-    return np.column_stack([rgb * shade[:, None], np.ones(len(t), dtype=np.float32)])
 
 
 def _draw_poly(shader, pts, closed, color, width, viewport):
@@ -382,29 +345,11 @@ def _draw_3d():
     context = bpy.context
     if context.region_data is None:
         return
-    settings, scale = context.scene.designblender_checks, context.preferences.system.ui_scale
+    scale = context.preferences.system.ui_scale
     viewport = gpu.state.viewport_get()[2:]
     view_out = np.array(context.region_data.view_rotation @ Vector((0.0, 0.0, 1.0)), float)
     prev = (gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get())
     try:
-        if settings.show_stretch:
-            root = state.root(context)
-            obj = shape_object.find(root) if root is not None else None
-            if obj is not None and obj.visible_get():
-                shape = shape_object.read(obj)
-                if len(shape.triangles):
-                    st = measure.stretch_map(shape.rest, shape.triangles, shape.positions)
-                    rgba = _stretch_rgba(st.vertex_stretch, settings.stretch_limit / 100.0,
-                                         shape.positions, shape.triangles, view_out)
-                    shader = gpu.shader.from_builtin("SMOOTH_COLOR")
-                    gpu.state.depth_test_set("LESS_EQUAL")
-                    gpu.state.depth_mask_set(True)
-                    gpu.state.blend_set("NONE")
-                    shader.bind()
-                    batch_for_shader(shader, "TRIS",
-                                     {"pos": (shape.positions + 2e-4 * view_out).astype(np.float32), "color": rgba},
-                                     indices=shape.triangles.astype(np.int32)).draw(shader)
-
         if _measurement is not None:
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set("ALPHA")
@@ -457,25 +402,6 @@ def _draw_2d():
                 blf.color(0, 1.0, 1.0, 1.0, 1.0)
                 blf.position(0, x, y, 0)
                 blf.draw(0, text)
-        settings = context.scene.designblender_checks
-        if settings.show_stretch and state.root(context) and shape_object.find(state.root(context)):
-            x0, y0, bw, bh = 24 * scale, 24 * scale, 140 * scale, 12 * scale
-            xm = x0 + bw / 2.0
-            v = ((x0, y0), (xm, y0), (xm, y0 + bh), (x0, y0 + bh), (x0 + bw, y0), (x0 + bw, y0 + bh))
-            c = ((0.10, 0.30, 0.95, 0.95), (0.15, 0.85, 0.25, 0.95), (0.15, 0.85, 0.25, 0.95),
-                 (0.10, 0.30, 0.95, 0.95), (0.95, 0.15, 0.10, 0.95), (0.95, 0.15, 0.10, 0.95))
-            bar = gpu.shader.from_builtin("SMOOTH_COLOR")
-            bar.bind()
-            batch_for_shader(bar, "TRIS", {"pos": v, "color": c},
-                             indices=((0, 1, 2), (0, 2, 3), (1, 4, 5), (1, 5, 2))).draw(bar)
-            blf.size(0, 11 * scale)
-            blf.color(0, 1.0, 1.0, 1.0, 0.95)
-            blf.enable(0, blf.SHADOW)
-            blf.shadow(0, 3, 0.0, 0.0, 0.0, 0.85)
-            for px, lbl in ((x0, "0%"), (x0 + bw - 24 * scale, f"{settings.stretch_limit:.0f}%+")):
-                blf.position(0, px, y0 + bh + 4 * scale, 0)
-                blf.draw(0, lbl)
-            blf.disable(0, blf.SHADOW)
     finally:
         gpu.state.blend_set(prev_blend)
 

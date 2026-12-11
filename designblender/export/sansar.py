@@ -135,6 +135,11 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
         warnings.append('Sansar export leaves out buttons and buttonholes.')
     if any(pin.enabled for piece in pieces if piece.state != 'off' for pin in piece.pins):
         warnings.append('Sansar v1 leaves out pins. The draped shape is kept; it will need support when simulated there.')
+    for piece in garment.pieces:
+        for item in piece.hardware:
+            warnings.append(f'Sansar export leaves out hardware: {item.name} ({piece.name}).')
+    if garment.trims:
+        warnings.append('Sansar export leaves out piping and binding geometry.')
     if any(s.zipper is not None for s in garment.seams):
         warnings.append('Sansar export leaves out zipper teeth and slider pulls.')
     owners = garment.edge_owners()

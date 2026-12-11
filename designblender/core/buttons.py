@@ -8,7 +8,7 @@ from dataclasses import replace
 import numpy as np
 
 from . import editing, graphics
-from .document import Button, Buttonhole
+from .document import Button, Buttonhole, Hardware
 from .editing import EditError, _rotation, _vec
 
 
@@ -30,7 +30,7 @@ def items(piece):
 
 def anchors(piece):
     """Parts whose positions follow pattern edits, including independent pins."""
-    return [*items(piece), *piece.pins]
+    return [*items(piece), *piece.pins, *piece.hardware]
 
 
 def find(garment, item_id):
@@ -183,7 +183,7 @@ def reconcile(garment):
     """Drop parts outside cloth and release references to missing or off pieces."""
     removed = set()
     for piece in garment.pieces:
-        for name in ('buttons', 'buttonholes', 'pins'):
+        for name in ('buttons', 'buttonholes', 'pins', 'hardware'):
             collection = getattr(piece, name)
             removed.update(item.id for item in collection if not on_cloth(piece, item.position))
     images = image_ids(garment)
@@ -192,6 +192,7 @@ def reconcile(garment):
         piece.buttons[:] = [b for b in piece.buttons if b.id not in removed]
         piece.buttonholes[:] = [h for h in piece.buttonholes if h.id not in removed]
         piece.pins[:] = [p for p in piece.pins if p.id not in removed]
+        piece.hardware[:] = [p for p in piece.hardware if p.id not in removed]
         if piece.symmetry is not None:
             piece.symmetry = {a: b for a, b in piece.symmetry.items() if a not in removed and b not in removed}
     for pair in garment.pairs:
@@ -314,8 +315,9 @@ def fastened_pairs(garment):
 def reframe(piece, origin, angle):
     for item in anchors(piece):
         item.position = _vec((np.array(item.position) - origin) @ _rotation(angle))
-        if isinstance(item, Buttonhole):
-            item.rotation = math.remainder(item.rotation - angle, math.pi)
+        if isinstance(item, (Buttonhole, Hardware)):
+            period = math.tau if isinstance(item, Hardware) else math.pi
+            item.rotation = math.remainder(item.rotation - angle, period)
 
 
 def transform(piece, matrix, pivot=(0, 0), offset=(0, 0), *, side=None):
@@ -328,14 +330,14 @@ def transform(piece, matrix, pivot=(0, 0), offset=(0, 0), *, side=None):
         if side is not None and abs(item.position[0]) < 1e-12:
             pos[0] = 0
         item.position = _vec(pos)
-        if isinstance(item, Buttonhole):
+        if isinstance(item, (Buttonhole, Hardware)):
             axis = own @ np.array([math.cos(item.rotation), math.sin(item.rotation)])
             item.rotation = math.atan2(axis[1], axis[0])
 
 
 def split(source, target):
     """An anchor goes to one cut half; a point on the cut is removed."""
-    for name in ('buttons', 'buttonholes', 'pins'):
+    for name in ('buttons', 'buttonholes', 'pins', 'hardware'):
         originals = getattr(source, name)
         setattr(target, name, [x for x in originals if on_cloth(target, x.position)
                                and not on_cloth(source, x.position)])
@@ -344,6 +346,8 @@ def split(source, target):
 
 def symmetrize(garment, piece, ids):
     """Match existing parts across the axis, making missing images when needed."""
+    from . import hardware
+    hardware.symmetrize(garment, piece, ids)
     for name in ('buttons', 'buttonholes'):
         collection = getattr(piece, name)
         remaining = list(collection)
@@ -598,3 +602,8 @@ def transform_selected(garment, item_ids, matrix, pivot, offset, angle=0):
             omitted.append(item_id)
         done.update((item_id, images.get(item_id)))
     return omitted
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), geometry=('transform_selected', 'space_evenly', 'set_parts'),
+            shared=('add', 'delete', 'duplicate', 'fasten', 'unfasten'))

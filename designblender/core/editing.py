@@ -121,7 +121,7 @@ def _forget_missing_matches(garment, pair):
     piece = garment.piece(pair.a)
     parts = set(piece.points) | {e.id for e in piece_edges(piece)}
     parts |= {line.id for line in piece.lines} | {n.id for n in piece.notches}
-    parts |= {item.id for item in piece.buttons + piece.buttonholes}
+    parts |= {item.id for item in piece.buttons + piece.buttonholes + piece.hardware}
     pair.match = {a: b for a, b in pair.match.items() if a in parts}
 
 
@@ -149,6 +149,8 @@ def _mirror_geometry(garment, piece, point_ids=None, edge_ids=None, handle=None)
             handle = getattr(edge, name)
             setattr(other, name, None if handle is None else (-handle[0], handle[1]))
 
+    from . import hardware
+    hardware.mirror(garment, piece)
     buttons.mirror(garment, piece)
     buttons.reconcile(garment)
 
@@ -200,7 +202,7 @@ def copy_pieces(garment, piece_ids):
     Only those pieces and their shape-linked partners are copied. Everything
     else is shared with the original, so do not add or remove anything.
     """
-    if any(p.buttons or p.buttonholes or p.pins for p in garment.pieces):
+    if any(p.buttons or p.buttonholes or p.pins or p.hardware for p in garment.pieces):
         return copy.deepcopy(garment)
     touched = set(piece_ids)
     for piece_id in piece_ids:
@@ -208,7 +210,8 @@ def copy_pieces(garment, piece_ids):
         if link:
             touched.add(link[1].id)
     pieces = [copy.deepcopy(p) if p.id in touched else p for p in garment.pieces]
-    return dataclasses.replace(garment, pieces=pieces)
+    return dataclasses.replace(garment, pieces=pieces,
+                               sizes=copy.deepcopy(garment.sizes), size_base=copy.deepcopy(garment.size_base))
 
 
 def check_edges(garment, piece_ids):
@@ -229,7 +232,7 @@ def _rewrite_spans(garment, rewrite):
     a whole side and marks that lose all spans are removed.
     """
     for collection, sides in ((garment.seams, ("a", "b")), (garment.attachments, ("spans",)),
-                              (garment.stitches, ("spans",)), (garment.elastics, ("spans",))):
+                              (garment.stitches, ("spans",)), (garment.elastics, ("spans",)), (garment.trims, ("spans",))):
         kept = []
         for item in collection:
             for side in sides:
@@ -352,7 +355,7 @@ def _copy_pieces(garment, piece_ids):
             notch.id, notch.edge = renew(notch.id), new[notch.edge]
         for graphic in piece.graphics:
             graphic.id = renew(graphic.id)
-        for item in piece.buttons + piece.buttonholes:
+        for item in piece.buttons + piece.buttonholes + piece.hardware:
             item.id = renew(item.id)
         piece.pins = []
         piece.placement = None
@@ -370,10 +373,10 @@ def _copy_pieces(garment, piece_ids):
             for span in seam.a + seam.b:
                 span.edge = new[span.edge]
             garment.seams.append(seam)
-    for collection, kind in ((garment.attachments, 'attachment'), (garment.elastics, 'elastic')):
+    for collection, kind in ((garment.attachments, 'attachment'), (garment.elastics, 'elastic'), (garment.trims, 'trim')):
         for item in list(collection):
             spans = [s for s in item.spans if s.edge in new]
-            if spans and (kind == 'elastic' or len(spans) == len(item.spans)):
+            if spans and (kind in ('elastic', 'trim') or len(spans) == len(item.spans)):
                 other = copy.deepcopy(item)
                 other.id = garment.new_id(kind)
                 other.spans = [Span(new[s.edge], s.start, s.end) for s in spans]
@@ -432,6 +435,9 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
                 edge.end_handle = _vec(np.multiply(edge.end_handle, factor))
         for item in buttons.anchors(piece):
             item.position = _vec(np.multiply(item.position, factor))
+        for item in piece.hardware:
+            item.scale = tuple(v * factor for v in item.scale)
+            item.lift *= factor
         for pin in piece.pins:
             if pin.target is not None:
                 pin.target = tuple(float(v) for v in center + (np.array(pin.target) - center) * factor)
@@ -470,6 +476,9 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
         buttons.delete(garment, lost)
     for piece, scaled in zip(garment.pieces, work.pieces):
         piece.pins[:] = [pin for pin in piece.pins if pin.id in places]
+        piece.hardware[:] = [item for item in piece.hardware if item.id in places]
+        for item, other in zip(piece.hardware, scaled.hardware):
+            item.scale, item.lift = other.scale, other.lift
         for item in buttons.anchors(piece):
             item.position = places[item.id]
         for pin, other in zip(piece.pins, scaled.pins):
@@ -928,3 +937,11 @@ def delete_line(garment, line_id):
         symmetry.rematch(piece, garment)
     if link:
         _forget_missing_matches(garment, link[0])
+
+
+# Public edits are the transaction boundaries for named sizes.
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(),
+    geometry=('scale_pieces', 'transform_points', 'set_point_position', 'set_edge_length', 'set_handles', 'bend_edge'),
+    shared=('add_polygon', 'add_rectangle', 'add_ellipse', 'delete_pieces', 'duplicate_pieces',
+            'scale_garment', 'set_curved', 'split_edge', 'delete_point', 'delete_line'))

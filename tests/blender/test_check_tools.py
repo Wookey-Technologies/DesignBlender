@@ -190,7 +190,7 @@ class CheckToolsTest(unittest.TestCase):
             self.assertNotEqual(check_tools._findings_stamp, check_tools._stamp(context, root))
             self.assertFalse(bpy.ops.designblender.select_check_finding.poll())
 
-    def test_show_stretch_keeps_scene_and_sansar_export_clean(self):
+    def test_fit_map_replaces_show_stretch_and_keeps_export_clean(self):
         cyl = _make_cylinder_object("Body", radius=0.18, depth=1.0, cap_ends=True)
         bpy.context.scene.designblender.body = cyl
         root, obj, _ = _make_draped_tube(radius=0.21)
@@ -198,14 +198,19 @@ class CheckToolsTest(unittest.TestCase):
         mats_before = list(obj.data.materials)
         attrs_before = set(obj.data.attributes.keys())
 
-        settings = bpy.context.scene.designblender_checks
-        settings.show_stretch = True
-        settings.stretch_limit = 15.0
+        from designblender.blender import fit_map
+        self.assertFalse(hasattr(bpy.context.scene.designblender_checks, 'show_stretch'))
+        settings = bpy.context.scene.designblender_fit_map
+        settings.mode = 'STRETCH'
+        settings.stretch = 15.0
+        display = fit_map.current(bpy.context)
+        self.assertIsNotNone(display)
+        self.assertTrue(display.prepare(settings))
         with tempfile.TemporaryDirectory() as folder:
             p_on = os.path.join(folder, "on.glb")
             p_off = os.path.join(folder, "off.glb")
             sansar_export.export(bpy.context, root, p_on)
-            settings.show_stretch = False
+            settings.mode = 'OFF'
             sansar_export.export(bpy.context, root, p_off)
             self.assertEqual(open(p_on, "rb").read(), open(p_off, "rb").read())
 

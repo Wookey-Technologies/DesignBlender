@@ -91,11 +91,12 @@ def _ids(garment):
     result = {seam.id for seam in garment.seams}
     result |= {attachment.id for attachment in garment.attachments}
     result |= {stitch.id for stitch in garment.stitches}
+    result |= {trim.id for trim in garment.trims}
     for piece in garment.pieces:
         result |= {piece.id, *piece.points}
         result |= {edge.id for edge in piece_edges(piece)}
         result |= {g.id for g in piece.graphics}
-        result |= {x.id for x in piece.buttons + piece.buttonholes}
+        result |= {x.id for x in piece.buttons + piece.buttonholes + piece.hardware}
         result |= {line.id for line in piece.lines} | {notch.id for notch in piece.notches}
     return result
 

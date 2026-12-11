@@ -535,7 +535,7 @@ def _cut_open_one(garment, piece, line, sew, check):
                (start_pt_b, end_pt_b, *b_inner, *(e.id for e in b_cut_edges)))
     moved_ids = (set(points_b) | {e.id for e in outline_b} | {l.id for l in lines_b}
                  | {e.id for l in lines_b for e in l.edges} | {n.id for n in notches_b}
-                 | {x.id for x in new_piece.buttons + new_piece.buttonholes})
+                 | {x.id for x in new_piece.buttons + new_piece.buttonholes + new_piece.hardware})
     return new_piece, cut_map, moved_ids
 
 
@@ -600,7 +600,7 @@ def _cut_closed_one(garment, piece, line, sew, check):
 
     cut_map = ((), (*new_pt_ids, *(e.id for e in outline_b)))
     moved_ids = (moved_pt_ids | {l.id for l in inner_lines} | inner_edge_ids | {n.id for n in notches_b}
-                 | {x.id for x in new_piece.buttons + new_piece.buttonholes})
+                 | {x.id for x in new_piece.buttons + new_piece.buttonholes + new_piece.hardware})
     return new_piece, cut_map, moved_ids
 
 
@@ -885,6 +885,7 @@ def _join_one(garment, seam, keep_line):
     a.lines += b.lines
     a.notches += b.notches
     a.graphics = _join_graphics(a.graphics, b.graphics)
+    a.hardware += b.hardware
     a.buttons += b.buttons
     a.buttonholes += b.buttonholes
     a.pins += b.pins
@@ -900,6 +901,7 @@ def _join_one(garment, seam, keep_line):
     dropped_spans = sum(s.edge in removed for item in garment.attachments for s in item.spans) if not keep_line else 0
     dropped_thread = sum(s.edge in removed for item in garment.stitches for s in item.spans) if not keep_line else 0
     dropped_elastic = sum(s.edge in removed for item in garment.elastics for s in item.spans) if not keep_line else 0
+    dropped_trim = sum(s.edge in removed for item in garment.trims for s in item.spans) if not keep_line else 0
     def rewrite(span):
         if span.edge not in removed:
             return [span]
@@ -926,6 +928,8 @@ def _join_one(garment, seam, keep_line):
         garment.stitches = thread
         stitches.join_spans(garment, {s.edge for s in old_a}, rewrite, a_on_left)
         stitches.join_spans(garment, {s.edge for s in old_b}, rewrite, not a_on_left)
+    if dropped_trim:
+        messages.append("Removed piping or binding along the joined edge")
     if dropped_thread:
         messages.append("Dropped the topstitching along the joined edge")
     if dropped_elastic:
@@ -1052,6 +1056,7 @@ def _insert_gap_in_seams(garment, before_edge_id, after_edge_id, gap_edge_id):
     targets += [(a, "spans") for a in garment.attachments]
     targets += [(s, "spans") for s in garment.stitches]
     targets += [(s, "spans") for s in garment.elastics]
+    targets += [(s, "spans") for s in garment.trims]
     for item, side in targets:
         old = getattr(item, side)
         if len(old) < 2:
@@ -1138,7 +1143,7 @@ def _spread_one(garment, piece, line, start, end, move_part_1, check, *, bridge=
         if polylines.contains(moving_loop, [item.position])[0]:
             item.position = editing._vec(move_pt(item.position))
             if hasattr(item, 'rotation'):
-                item.rotation = math.remainder(item.rotation + rot_angle, math.pi)
+                item.rotation = math.remainder(item.rotation + rot_angle, math.tau if item in piece.hardware else math.pi)
 
     moving_chain = chain_1 if move_part_1 else chain_2
     moving_lines = [other for other in piece.lines if other.id != line.id
@@ -1577,3 +1582,8 @@ def _offset_attachment(piece, point, tangent):
         raise EditError("The offset does not meet the outline")
     _, spec = min(hits, key=lambda hit: hit[0])
     return spec, spec[2]
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_dart', 'add_diamond_dart', 'cut', 'join', 'spread', 'pleat',
+                               'offset_outline', 'offset_line'))

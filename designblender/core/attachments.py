@@ -108,3 +108,7 @@ def delete_attachments(garment, attachment_ids):
     if missing:
         raise EditError(f"Unknown attachment {min(missing)}")
     garment.attachments[:] = [a for a in garment.attachments if a.id not in wanted]
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_attachment', 'set_attachment', 'delete_attachments'))

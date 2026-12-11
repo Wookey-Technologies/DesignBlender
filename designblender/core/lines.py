@@ -369,6 +369,12 @@ def line_to_piece(garment, line_id):
         spans = [Span(mapped[s.edge], s.start, s.end) for s in item.spans if s.edge in mapped]
         if spans:
             garment.elastics.append(Elastic(garment.new_id('elastic'), spans, item.relaxed, item.strength))
+    for item in list(garment.trims):
+        spans = [Span(mapped[s.edge], s.start, s.end) for s in item.spans if s.edge in mapped]
+        if spans:
+            other = copy.deepcopy(item)
+            other.id, other.spans = garment.new_id('trim'), spans
+            garment.trims.append(other)
     return new_piece.id
 
 
@@ -434,3 +440,8 @@ def delete_notches(garment, ids):
     for pair in garment.pairs:
         if pair.shape:
             editing._forget_missing_matches(garment, pair)
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_line', 'add_curved_line', 'add_rectangle', 'add_ellipse',
+                               'set_hole', 'set_fold', 'line_to_piece', 'add_notch', 'move_notch', 'delete_notches'))

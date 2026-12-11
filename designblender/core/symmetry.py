@@ -367,7 +367,7 @@ def _unfold(garment, piece_id, edge_id):
     for attachment in [*garment.attachments, *garment.elastics]:
         attachment.spans += [Span(ids[s.edge], 1 - s.end, 1 - s.start)
                              for s in reversed(attachment.spans) if s.edge in ids]
-    for stitch in garment.stitches:
+    for stitch in [*garment.stitches, *garment.trims]:
         stitch.spans += [Span(ids[s.edge], 1 - s.end, 1 - s.start)
                          for s in reversed(stitch.spans) if s.edge in ids]
     from . import buttons
@@ -424,3 +424,7 @@ def snap_axis(piece, position, reach):
         if abs(local[0]) <= reach:
             return editing.to_table(piece, (0.0, local[1]))
     return position
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('make_symmetric', 'clear_symmetry', 'unfold'))
