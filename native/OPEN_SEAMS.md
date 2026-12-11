@@ -40,8 +40,10 @@ The reference held skirt and sample two-panel garment still weld at step 181.
 Trousers start with 24 mm openings on a simple four-legged form, turned 40°
 about Z and tilted 23°: both inseams and both outside seams weld on the front
 pair at step 182 and the hind pair at step 181. These are separate fits on each
-leg pair, with gravity enabled after sewing. A gravity-from-start hind fit
-crossed itself at step 60; that workflow is not qualified here.
+leg pair, with gravity enabled after sewing. With gravity on from the first
+step, both pairs sew too. Two or three cloth crossings appear next to the open
+seams at step 87 (front) and 58 (hind) and are gone by step 100; the sewn cloth
+has none after 400 steps.
 
 Run from the checkout with Blender 5.3.1 (macOS arm64 measured):
 
