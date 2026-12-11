@@ -5,7 +5,7 @@ import hashlib
 
 import numpy as np
 
-from ..core import measure, tacks
+from ..core import measure, placement, tacks
 from ..core.document import BodyPoint
 from . import shape_object, store
 
@@ -40,6 +40,43 @@ def make(root, fingerprint, triangle, weights, point):
     weights = np.asarray(weights, float)
     return BodyPoint(fingerprint, tuple(int(v) for v in triangle), tuple(float(w) for w in weights / weights.sum()),
                      tuple(float(v) for v in inverse[:3, :3] @ point + inverse[:3, 3]))
+
+
+def flip_places(context, garment, piece_ids):
+    """Read the current body ends of tacks on cloth that is about to flip."""
+    held = [tack for tack in garment.tacks if tack.body is not None
+            and tacks.ends(garment, tack)[0][0].id in piece_ids]
+    if not held:
+        return None, {}
+    obj = context.scene.designblender.body
+    if obj is None:
+        raise placement.PlacementError('Choose the body before flipping cloth tacked to it')
+    found = surface(context, obj)
+    fingerprint, points, triangles = found
+    if not len(triangles) or any(tack.body.mesh != fingerprint for tack in held):
+        raise placement.PlacementError('Place the tacks on the selected body before flipping this cloth')
+    return found, {tack.a: tacks.place(tack.body, points) for tack in held}
+
+
+def keep_flipped(root, garment, found, places):
+    """Bind reflected body ends to their new triangles so they follow later poses."""
+    if not places:
+        return
+    fingerprint, points, triangles = found
+    corners = points[triangles]
+    size = np.ptp(corners.reshape(-1, 3), axis=0).max()
+    for tack in garment.tacks:
+        if tack.a not in places:
+            continue
+        target = places[tack.a]
+        feet, _ = measure.tri_closest_features(target, *corners.transpose(1, 0, 2))
+        distance = np.linalg.norm(feet - target, axis=1)
+        face = int(np.argmin(distance))
+        if distance[face] > NEAR * size:
+            raise placement.PlacementError('A flipped tack would miss the body. Remove it, flip the cloth, then place it again')
+        tri = corners[face]
+        uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
+        tack.body = make(root, fingerprint, triangles[face], np.r_[1 - uv.sum(), uv], feet[face])
 
 
 def resolve(context, root, garment, obj):
