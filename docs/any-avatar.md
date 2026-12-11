@@ -34,7 +34,7 @@ changes. **Check Garment** uses that same surface. Export's drape record hashes
 the collision copy actually used by the solver, including caps and unions.
 
 Collision searches and held-band sewing clearance follow garment particle
-spacing. Settling is measured against each piece's spacing. Fabric thickness,
+spacing. Settling is measured against the size of the garment's largest piece. Fabric thickness,
 the solver's 0.5 mm clearance, gravity and the optional floor remain physical
 measurements in meters and seconds. Small garments may need thinner fabric.
 

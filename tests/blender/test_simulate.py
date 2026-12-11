@@ -69,19 +69,22 @@ def wait(condition):
 
 
 class RunnerTest(unittest.TestCase):
-    def test_settling_follows_particle_spacing_at_both_sizes(self):
+    def test_settling_follows_the_garment_size_and_not_its_particle_spacing(self):
         for scale in (.15, 2.5):
-            fake = FakeSimulation()
-            spacing = .02 * scale
-            fake.positions = lambda: np.full((3, 3), fake.count * spacing * .001)
-            data = SimpleNamespace(locked=DATA.locked, triangles=DATA.triangles, rest=DATA.rest * scale)
-            runner = Runner(fake, data)
-            try:
-                wait(lambda: runner.steps > 130)
-                # Over a rest window this moves 10% of the particle spacing.
-                self.assertEqual(runner.state, "running")
-            finally:
-                runner.stop()
+            rest = DATA.rest * scale
+            size = np.linalg.norm(np.ptp(rest, axis=0))
+            # How far the cloth drifts over a rest window, as a part of its size.
+            for drift, expected in ((.003, "running"), (.0005, "settled")):
+                with self.subTest(scale=scale, drift=drift):
+                    fake = FakeSimulation()
+                    fake.positions = lambda: np.full((3, 3), fake.count * size * drift / 60 / 3 ** .5)
+                    data = SimpleNamespace(locked=DATA.locked, triangles=DATA.triangles, rest=rest)
+                    runner = Runner(fake, data)
+                    try:
+                        wait(lambda: runner.steps > 130)
+                        self.assertEqual(runner.state, expected)
+                    finally:
+                        runner.stop()
 
     def test_latest_grab_is_copied_and_applied_on_the_solver_thread(self):
         fake, ready = FakeSimulation(), threading.Event()
