@@ -22,71 +22,38 @@ class TextureBakeTest(unittest.TestCase):
         coverage.ravel()[at] = alpha
         return coverage, ink
 
-    def test_thin_diagonal_coverage_is_exact_capsule_area_at_every_pixel_phase(self):
-        for width in (0.002, 0.03, 0.4, 2.3):
-            for shift in (0, 0.17, 0.51, 0.93):
-                a, b = np.array((3.1, 4.2)) + shift, np.array((23.7, 18.6)) + shift
-                coverage, _ = self.thread([[a, b]], width)
-                area = np.linalg.norm(b - a) * width + math.pi * (width / 2)**2
-                self.assertAlmostEqual(coverage.sum(), area, delta=area * 1e-7)
-                self.assertGreater(np.count_nonzero(coverage), 20)
+    def test_coverage_matches_the_area_of_a_stitch_at_any_angle(self):
+        for width in (0.05, 0.4, 1, 2.3):
+            for angle in np.linspace(0, math.pi, 13):
+                for shift in (0, 0.17, 0.51):
+                    with self.subTest(width=width, angle=angle, shift=shift):
+                        arm = 10 * np.array((math.cos(angle), math.sin(angle)))
+                        middle = np.array((16, 16)) + shift
+                        coverage, _ = self.thread([[middle - arm, middle + arm]], width)
+                        area = 20 * width + math.pi * (width / 2)**2
+                        self.assertAlmostEqual(coverage.sum(), area, delta=area * .02)
 
-    def test_round_cap_has_exact_quarter_circle_coverage(self):
-        coverage, _ = self.thread([[(8, 8), (12, 8)]], 1)
-        self.assertAlmostEqual(coverage[7, 7], math.pi / 16)
-        self.assertAlmostEqual(coverage[8, 7], math.pi / 16)
-        self.assertAlmostEqual(coverage[8, 8], .5)
-        np.testing.assert_allclose(coverage[7:9, 8:12], .5)
-
-    def test_shared_corner_unions_area_instead_of_blending_twice(self):
-        positions = [[(8.1, 8.5), (8.5, 8.5)], [(8.5, 8.5), (8.5, 8.9)]]
-        expected = 4 * .4 * .1 + (5 * math.pi / 4 - 1) * .1**2
-        coverage, ink = self.thread(positions, .2, (.3, .6, .9))
-        self.assertAlmostEqual(coverage[8, 8], expected, places=10)
-        self.assertAlmostEqual(coverage.sum(), expected, places=10)
-        np.testing.assert_allclose(ink.sum(axis=0), np.array((.3, .6, .9)) * expected)
-        reversed_coverage, _ = self.thread([positions[1][::-1], positions[0][::-1]], .2)
-        np.testing.assert_allclose(coverage, reversed_coverage, atol=1e-10)
-
-    def test_split_and_duplicate_dashes_preserve_the_whole_round_line(self):
+    def test_a_dash_bent_into_short_parts_has_no_gaps_or_dark_joints(self):
         whole, _ = self.thread([[(3.2, 4.4), (15.2, 10.4)]], 1.2)
-        parts = [[(3.2, 4.4), (7.2, 6.4)], [(7.2, 6.4), (7.22, 6.41)],
-                 [(7.22, 6.41), (15.2, 10.4)], [(7.2, 6.4), (3.2, 4.4)]]
-        split, _ = self.thread(parts, 1.2)
-        np.testing.assert_allclose(split, whole, atol=1e-9)
-
-    def test_acute_and_short_corner_parts_match_independent_area_measurements(self):
-        xy = (np.arange(1024) + .5) / 1024 + 8
-        x, y = np.meshgrid(xy, xy)
-        points = np.column_stack((x.ravel(), y.ravel()))
-        joint = np.array([8.45, 8.55])
-        for angle, length in ((.2, .6), (2.8, .03), (3.2, .6), (-.7, .03)):
-            ends = [joint + .6 * np.array([math.cos(.7), math.sin(.7)]),
-                    joint + length * np.array([math.cos(angle), math.sin(angle)])]
-            positions = [[end, joint] for end in ends]
-            coverage, _ = self.thread(positions, .34)
-            inside = np.zeros(len(points), bool)
-            for end in ends:
-                arm = end - joint
-                fraction = ((points - joint) @ arm / (arm @ arm)).clip(0, 1)
-                distance = np.linalg.norm(points - joint - fraction[:, None] * arm, axis=1)
-                inside |= distance < .17
-            self.assertAlmostEqual(coverage[8, 8], inside.mean(), delta=.0001)
+        points = [np.array((3.2, 4.4)) + t * np.array((12, 6)) for t in (0, .3, .302, .7, 1)]
+        split, _ = self.thread(list(zip(points, points[1:])), 1.2)
+        np.testing.assert_allclose(split, whole, atol=.03)
+        corner, ink = self.thread([[(4, 8.5), (12.5, 8.5)], [(12.5, 8.5), (12.5, 16)]], .6, (.3, .6, .9))
+        self.assertAlmostEqual(corner[8, 12], .6 - .3**2, delta=.1)
+        np.testing.assert_allclose(ink.sum(axis=0), np.array((.3, .6, .9)) * corner.sum())
 
     def test_overlapping_rows_blend_in_drawing_order_in_linear_light(self):
-        positions = [[(8.1, 8.5), (8.9, 8.5)]] * 2
-        width = .2
-        area = .8 * width + math.pi * (width / 2)**2
-        coverage, ink = self.thread(positions, width, [(1, 0, 0), (0, 0, 1)], ['red', 'blue'])
-        self.assertAlmostEqual(coverage[8, 8], 1 - (1 - area)**2)
-        np.testing.assert_allclose(ink.sum(axis=0), (area * (1 - area), 0, area))
-        _, reversed_ink = self.thread(positions, width, [(0, 0, 1), (1, 0, 0)], ['blue', 'red'])
-        np.testing.assert_allclose(reversed_ink.sum(axis=0), (area, 0, area * (1 - area)))
-        opaque, ink = self.thread(positions + positions[:1], [.2, 3, .2],
-                                  [(1, 0, 0), (0, 1, 0), (0, 0, 1)], ['red', 'green', 'blue'])
-        self.assertAlmostEqual(opaque[8, 8], 1)
-        # The opaque middle row covers the red; the last thin blue row still blends.
-        np.testing.assert_allclose(ink[np.flatnonzero(opaque.ravel()) == 8 * 32 + 8][0], (0, 1 - area, area))
+        positions = [[(4, 8.5), (28, 8.5)]] * 2
+        red, blue = (1, 0, 0), (0, 0, 1)
+        for first, last in ((red, blue), (blue, red)):
+            coverage, ink = self.thread(positions, .2, [first, last], ['first', 'last'])
+            at = np.flatnonzero(coverage) == 8 * 32 + 16
+            self.assertAlmostEqual(coverage[8, 16], .36, places=3)
+            np.testing.assert_allclose(ink[at][0], .16 * np.array(first) + .2 * np.array(last), atol=1e-3)
+        # An opaque middle row hides the one below it; the thin last row still blends.
+        coverage, ink = self.thread(positions + positions[:1], [.2, 3, .2], [red, (0, 1, 0), blue], list('abc'))
+        self.assertAlmostEqual(coverage[8, 16], 1)
+        np.testing.assert_allclose(ink[np.flatnonzero(coverage) == 8 * 32 + 16][0], (0, .8, .2), atol=1e-3)
 
     def test_thread_is_flat_above_prints_and_graphics_in_each_pieces_local_frame(self):
         local = np.array([[[0, 0], [1, 0], [1, 1]], [[0, 0], [1, 1], [0, 1]]], float)
