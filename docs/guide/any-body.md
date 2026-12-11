@@ -146,3 +146,47 @@ four legs and an arbitrary facing. The same free-placement approach also
 works for bodies that do not resemble this one.
 
 ![The draped orange collar surrounds the tapered neck, above the four-legged form's trunk.](images/animal-draped.jpg)
+
+## Draw garment lines on the body
+
+In **Object Mode**, select any body mesh and open **3D View > N > DesignBlender >
+Draw on Body**. Click **Draw on Body**. Click points for a smooth line on its
+visible, posed surface. Orbit with the middle mouse button to continue around
+an arm, leg, wing or tail. **Enter** finishes an open line; clicking the first
+point closes a loop. **Shift-click** makes a corner, **Backspace** or **Undo** takes back a
+point and **Esc** cancels the unfinished line. Points snap to existing points
+and curves; hold **Ctrl** to draw without snapping.
+
+Use **Edit Body Lines** to drag points along the skin, click a curve to add a
+point, **Alt-click** a point to remove it, or **Shift-click** to change between
+a corner and a smooth point. Shared points keep joining lines together.
+**Undo** restores a completed line or edit. Choose **Choose Cloth**, then click
+inside each region you want to cover. Chosen regions appear green; clicking
+again leaves them out.
+
+**Mirror New Lines** uses a plane found from the mesh's shape. Its blue outline
+shows where it is. **Adjust Mirror Plane** selects the lines object: use
+Blender's **G** and **R** to move or turn it. Return to Draw Body Lines to draw.
+The plane follows the body object. Mirrored lines are projected onto its skin;
+a body need not be exactly symmetric. Turn it off to draw one-sided lines; existing mirrored lines stay in place.
+
+**Make Pattern** cuts a private surface at the lines and adds sewn, editable
+pieces already wrapped around the body. **F9** offers **Ease (mm)** and
+**Max Stretch (%)**, just like Pattern from Faces. Start with **15 mm** and
+**10%**. Curved regions may need extra sewn pieces to stay within that stretch.
+A tube needs a side line connecting its openings. If the tool asks for one,
+draw it and choose the cloth again. A flat patch can have a hole. Ease cannot fit every narrow fold: lower Ease
+or choose smaller regions if the tool asks.
+
+The lines stay on a separate object named **Body name Lines** in the .blend
+file. Drawing and editing them leave the saved garment alone. Change them and
+make a new pattern whenever needed, or turn off **Start New Garment** in F9
+to add pieces to the current garment. Hide or delete the previous garment before simulating a remake. Stop drawing,
+then use **Simulate** as usual.
+
+Drawing supports up to **200,000 evaluated triangles**; chosen cloth is limited
+to **40,000 cut triangles**. Separate intersecting parts stay separate: a line
+cannot jump between them. For joined cloth across them, use Voxel Remesh on a
+copy first. Repair faces without area, non-manifold joins and tight self
+intersections on a copy. A topology change may require redrawing points;
+ordinary poses with unchanged topology keep the lines attached.

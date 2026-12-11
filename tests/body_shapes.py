@@ -86,9 +86,18 @@ def low_poly(faces=200):
     obj = four_legged(.03)
     obj.name = obj.data.name = "Low poly"
     reduce = obj.modifiers.new("Reduce", "DECIMATE")
-    reduce.use_symmetry, reduce.symmetry_axis = True, "X"
+    # Symmetry-preserving collapse can leave pinched triangles on the plane.
+    reduce.use_symmetry = False
+    reduce.use_collapse_triangulate = True
     reduce.ratio = faces / sum(len(p.vertices) - 2 for p in obj.data.polygons)
     bpy.ops.object.modifier_apply(modifier=reduce.name)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.triangulate(bm, faces=list(bm.faces))
+    while len(bm.faces) < faces:
+        bmesh.ops.poke(bm, faces=[max(bm.faces, key=lambda face: face.calc_area())])
+    bm.to_mesh(obj.data)
+    bm.free()
     return obj
 
 
@@ -102,7 +111,7 @@ class Pen:
         self.obj = store.create(bpy.context, obj)
         self.obj[store.MIRROR] = mirror
         self.surface = store.surface(bpy.context, obj)
-        self.plane = store.plane(self.obj)
+        self.plane = store.plane(self.obj) if mirror else None
         self.drawing = body_lines.Drawing()
 
     def point(self, position, corner=False):
@@ -153,7 +162,10 @@ def human_top(obj):
     pen.line(pen.join(neck, (.07, 0, 1.47)), pen.join(arm, (.2, 0, 1.47)))
     pen.line(pen.join(arm, (.14, 0, 1.3)), (.15, 0, 1.12), pen.join(hem, (.17, 0, .95)))
     pen.line(pen.join(arm, (.14, 0, 1.3)), pen.join(cuff, (.3, 0, 1.24)))
-    for place in ((0, -.12, 1.2), (0, .12, 1.2), (.25, 0, 1.4)):
+    pen.line(pen.drawing.lines[neck].points[0], (0, -.12, 1.2), pen.drawing.lines[hem].points[0])
+    pen.line(pen.drawing.lines[neck].points[-1], (0, .12, 1.2), pen.drawing.lines[hem].points[-1])
+    pen.line(pen.join(arm, (.22, 0, 1.45)), pen.join(cuff, (.36, 0, 1.33)))
+    for place in ((.08, -.12, 1.2), (.08, .12, 1.2), (.25, -.05, 1.4), (.25, .05, 1.4)):
         pen.choose(place)
     return pen.save()
 
@@ -178,4 +190,32 @@ def trunk_and_tail(obj):
     pen.line((0, .28, .6), (.1, .25, .5), (0, .24, .38))
     pen.line((0, .52, .4), (.05, .48, .32), (0, .46, .24))
     pen.choose((0, .4, .5))
+    return pen.save()
+
+
+def winged_bands(obj):
+    """A belly band below the wings, plus a sewn tail sleeve."""
+    pen = Pen(obj)
+    upper = pen.line((0, -.22, .86), (.17, 0, .86), (0, .22, .86))
+    lower = pen.line((0, -.2, .69), (.15, 0, .69), (0, .2, .69))
+    pen.line(pen.join(upper, (.17, 0, .86)), pen.join(lower, (.15, 0, .69)))
+    pen.choose((0, -.22, .77))
+    first = pen.ring((0, .58, .27), (0, 1, -.25), .045)
+    last = pen.ring((0, .82, .22), (0, 1, -.15), .025)
+    pen.line(pen.join(first, (.045, .58, .27)), pen.join(last, (.025, .82, .22)))
+    pen.choose((0, .7, .25))
+    return pen.save()
+
+
+def human_wrap(obj):
+    """A fitted bodice below the armholes and matching forearm sleeves."""
+    pen = Pen(obj)
+    upper = pen.line((0, -.12, 1.30), (.16, 0, 1.30), (0, .12, 1.30))
+    lower = pen.line((0, -.12, .98), (.16, 0, .98), (0, .12, .98))
+    pen.line(pen.join(upper, (.16, 0, 1.30)), pen.join(lower, (.16, 0, .98)))
+    pen.choose((0, -.12, 1.16))
+    first = pen.ring((.46, -.005, 1.16), (1, 0, -1), .044)
+    last = pen.ring((.56, -.02, 1.06), (1, 0, -1), .034)
+    pen.line(pen.join(first, (.46, -.05, 1.16)), pen.join(last, (.56, -.055, 1.06)))
+    pen.choose((.51, -.045, 1.11))
     return pen.save()

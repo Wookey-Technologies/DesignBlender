@@ -152,6 +152,8 @@ class Run:
 def runs(drawing, line_id, plane):
     line = drawing.lines[line_id]
     names = list(line.points)
+    if len(names) < 2:
+        return []
     middle = [drawing.points[n.lstrip(IMAGE)].middle for n in names]
     ours = [(i, False) for i in range(len(names) - (not line.closed))]
     if not line.mirror or plane is None or all(middle):

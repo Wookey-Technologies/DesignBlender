@@ -131,9 +131,18 @@ class Surface:
     def __init__(self, vertices, triangles, nearest=None):
         self.vertices = np.asarray(vertices, float)
         self.triangles = np.asarray(triangles, int)
+        if (self.vertices.ndim != 2 or self.vertices.shape[1] != 3 or not np.isfinite(self.vertices).all()
+                or self.triangles.ndim != 2 or self.triangles.shape[1] != 3 or not len(self.triangles)
+                or self.triangles.min() < 0 or self.triangles.max() >= len(self.vertices)):
+            raise SurfaceError("The body has invalid points or faces; clean a copy before drawing")
         self.size = float(np.linalg.norm(np.ptp(self.vertices[np.unique(self.triangles)], axis=0)))
         self.normals = vertex_normals(self.vertices, self.triangles)
         edges, count, _, a, b = _pairs(self.triangles)
+        if (count > 2).any():
+            raise SurfaceError("The body has faces joined in more than two layers. Clean a copy before drawing")
+        p = self.vertices[self.triangles]
+        if (np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) < self.size**2 * 1e-14).any():
+            raise SurfaceError("The body has faces without area. Clean a copy before drawing")
         across = np.full(3 * len(self.triangles), -1)
         across[a], across[b] = b, a
         self._across = across.tolist()
@@ -421,7 +430,7 @@ def cut(surface, traces, cdt):
     life-size body.
     """
     vertices, triangles = surface.vertices, surface.triangles
-    small = surface.size * 5e-5
+    small = min(.0001, surface.size * 5e-5)
     extra, normals = [], []
     on_edge, inside, segments = {}, {}, {}
     line_edges = []

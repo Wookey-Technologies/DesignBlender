@@ -43,6 +43,7 @@ _READERS = {
     'stitches': 'find segments pick',
     'surface_mesh': 'coarsen',
     'surface_pattern': 'build',
+    'body_lines': 'add_point remove_point clean',
     'surface_seams': 'supports separate placements',
     'symmetry': 'require_asymmetric image_fraction snap_axis',
     'trims': 'problems find check_seam paths geometry_problem pick on_surface',
@@ -77,6 +78,8 @@ for modules, reason in (
 EXEMPT.update((f'sizes.{name}', 'Size manager: explicitly records and validates named geometry.') for name in
               'switch add rename reorder set_base remove validate set_changes copy_changes from_percent change_length even_seam merge'.split())
 
+
+EXEMPT['body_seams.synchronize'] = 'Changes an independent surface pattern before any garment is written.'
 
 EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to colorways.merge and sizes.merge.'
 EXEMPT.update((f'colorways.{name}', 'Look-only edit: never writes geometry or size records.') for name in

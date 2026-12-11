@@ -126,15 +126,13 @@ def save(obj, drawing):
 
 
 def plane(obj):
-    """The mirror plane in world meters, or None when mirroring is off."""
-    if not obj[MIRROR]:
-        return None
+    """The plane used by saved mirrored lines, also when new lines are one-sided."""
     return shown_plane(obj)
 
 
 def shown_plane(obj):
     world = obj.matrix_world
-    normal = world.to_3x3() @ Vector((1, 0, 0))
+    normal = world.inverted_safe().transposed().to_3x3() @ Vector((1, 0, 0))
     return body_lines.Plane(world.translation, normal if normal.length > 1e-9 else (1, 0, 0))
 
 
@@ -167,7 +165,7 @@ def found(context, obj):
     result = _found.get(obj.session_uid)
     key = bool(obj[MIRROR])
     if (result is None or result[0] != key or result[1].text != obj[PROPERTY]
-            or result[1].matrix != obj.matrix_world or obj[BODY].session_uid not in _surfaces):
+            or result[1].matrix != obj.matrix_world or result[1].surface is not surface(context, obj[BODY])):
         result = key, Found(context, obj)
         _found[obj.session_uid] = result
     return result[1]
