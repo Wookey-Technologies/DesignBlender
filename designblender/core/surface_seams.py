@@ -6,8 +6,12 @@ import numpy as np
 from .meshing import MeshError
 
 
-def supports(garment, mesh, positions, chains):
-    """Yield the sewn-on points, supporting points and chosen surface normals."""
+def supports(garment, mesh, positions, chains, selected=()):
+    """Yield the sewn-on points, supporting points and chosen surface normals.
+
+    Between two internal lines, the one selected piece is sewn on. Otherwise
+    the lower layer supports the higher one, as in the solver.
+    """
     chains = [c for c in chains if c.gap]
     if not chains:
         return
@@ -21,8 +25,12 @@ def supports(garment, mesh, positions, chains):
                     for side in sides]
         pieces = [garment.piece(mesh.pieces[mesh.vertex_piece[side[0]]]) for side in sides]
         base = 1 if any(len(f) == 2 for f in incident[1]) else 0
-        if all(any(len(f) == 2 for f in row) for row in incident) and pieces[0].layer != pieces[1].layer:
-            base = int(pieces[1].layer < pieces[0].layer)
+        if all(any(len(f) == 2 for f in row) for row in incident):
+            chosen = [piece.id in selected for piece in pieces]
+            if chosen[0] != chosen[1]:
+                base = int(chosen[0])
+            elif pieces[0].layer != pieces[1].layer:
+                base = int(pieces[1].layer < pieces[0].layer)
         if not incident[base] or any(not f for f in incident[base]):
             raise MeshError(f"{pieces[0].name} and {pieces[1].name}: the sewing line leaves the cloth. Move it inside the piece.")
         triangles = np.array([f[0] for f in incident[base]])
@@ -40,30 +48,36 @@ def supports(garment, mesh, positions, chains):
 
 
 def separate(garment, mesh, positions, chains):
-    """Lift coincident sewn-on pieces before collision chooses a side."""
+    """Part coincident sewn surfaces before collision chooses a side.
+
+    The sewn-on piece moves. If it is frozen, its support moves away instead;
+    those moves come first, so that other pieces can follow the support.
+    """
     positions = np.asarray(positions, float)
-    moves = {}
-    for chain, attached, base, normal in supports(garment, mesh, positions, chains):
-        owner = int(mesh.vertex_piece[attached[0]])
-        if owner == mesh.vertex_piece[base[0]] or garment.piece(mesh.pieces[owner]).state == 'frozen':
-            continue
-        delta = positions[attached]-positions[base]
-        height = np.einsum('ij,ij->i', delta, normal)
-        tangent = delta-height[:, None]*normal
-        if np.linalg.norm(tangent, axis=1).max() < 1e-5 and height.min() < chain.gap:
-            moves.setdefault(owner, []).extend(normal*(chain.gap-height)[:, None])
-    if not moves:
-        return positions
-    result = positions.copy()
-    for owner, values in moves.items():
-        result[mesh.vertex_piece == owner] += np.mean(values, axis=0)
-    return result
+    frozen = [garment.piece(pid).state == 'frozen' for pid in mesh.pieces]
+    for support_moves in (True, False):
+        moves = {}
+        for chain, attached, base, normal in supports(garment, mesh, positions, chains):
+            owner, support = int(mesh.vertex_piece[attached[0]]), int(mesh.vertex_piece[base[0]])
+            if owner == support or frozen[owner] != support_moves or frozen[owner] and frozen[support]:
+                continue
+            delta = positions[attached]-positions[base]
+            height = np.einsum('ij,ij->i', delta, normal)
+            tangent = delta-height[:, None]*normal
+            if np.linalg.norm(tangent, axis=1).max() < 1e-5 and height.min() < chain.gap:
+                lift = normal*(chain.gap-height)[:, None]
+                moves.setdefault(support if support_moves else owner, []).extend(-lift if support_moves else lift)
+        if moves:
+            positions = positions.copy()
+        for piece, values in moves.items():
+            positions[mesh.vertex_piece == piece] += np.mean(values, axis=0)
+    return positions
 
 
 def placements(garment, mesh, positions, selected):
     """Rigid pattern frames bringing selected pieces to their sewn internal lines."""
     groups = {}
-    for chain, attached, base, normal in supports(garment, mesh, positions, mesh.chains):
+    for chain, attached, base, normal in supports(garment, mesh, positions, mesh.chains, selected):
         pid = mesh.pieces[mesh.vertex_piece[attached[0]]]
         if pid in selected and mesh.vertex_piece[attached[0]] != mesh.vertex_piece[base[0]]:
             incident = mesh.triangles[np.isin(mesh.triangles, base[:2]).sum(axis=1) == 2][0]

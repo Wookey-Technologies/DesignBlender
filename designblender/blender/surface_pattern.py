@@ -158,6 +158,7 @@ def prepare(context, root, garment, name, surface, ease, max_stretch, detail, sm
         except document.DocumentError as error:
             raise surface_pattern.SurfaceError(
                 "Could not make clean outlines from these faces; mark simpler seams or select a smaller region") from error
+    solver.check_sewing(garment, mesh)
     data, _ = solver.cloth_input(garment, mesh, positions,
                                   pin_matrix=None if root is None else np.asarray(root.matrix_world))
     target = context.scene.designblender.body

@@ -8,6 +8,7 @@ import numpy as np
 
 from .. import solver
 from ..core import colorways, steam
+from ..core.meshing import SeamChain
 from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, store
 
 
@@ -26,9 +27,15 @@ def obstacle(root):
         own = shape.vertex_piece == index
         rest[own, 0] += left - rest[own, 0].min()
         left = rest[own, 0].max() + 1
+    chains = [SeamChain(c['seam'], np.array(c['a'], int), np.array(c['b'], int), gap=c.get('gap', 0))
+              for c in (shape.topology or {}).get('chains', [])]
+    solver.check_sewing(garment, shape, chains)
+    # Permanent joins do nothing between points that cannot move. Their gap is set by
+    # this garment's own fabric, so thicker cloth beside it would leave them open forever.
+    sewn = [(c.a, c.b) for c in chains if not c.gap]
     data = solver.ClothInput(shape.positions, rest, shape.triangles, shape.rest[shape.triangles],
         np.ones(len(rest), bool),
-        [(np.array(c['a'], int), np.array(c['b'], int)) for c in (shape.topology or {}).get('chains', [])], fabrics, np.asarray(assigned)[owners],
+        sewn, fabrics, np.asarray(assigned)[owners],
         layers=[pieces[i].layer for i in owners])
     return SimpleNamespace(root=root.name, root_uid=root.session_uid, shape=obj.name,
         mesh=obj.data.session_uid, count=len(rest), saved=root[store.PROPERTY], data=data,
@@ -45,6 +52,7 @@ def prepare(run, root, bodies, settings):
     run.mesh_data, run.positions, left_out = shape_object.starting_shape(root, run.garment)
     if not run.mesh_data.pieces:
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
+    solver.check_sewing(run.garment, run.mesh_data)
     run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
         hardware_footprints=hardware_mesh.footprints(root, run.garment))
     run.input_warning_count = len(warnings)

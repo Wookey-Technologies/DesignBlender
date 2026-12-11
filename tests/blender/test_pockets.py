@@ -275,13 +275,154 @@ class InteriorSewingTest(unittest.TestCase):
                 self.assertEqual(len(prepared.positions), len(mesh.rest), 'The two surfaces stay separate')
                 seams = prepared.extension['seams']
                 self.assertEqual({s['kind'] for s in seams}, {'stitched'})
-                self.assertFalse(any('fold' in s or 'restLength' in s for s in seams))
+                self.assertFalse(any('fold' in s for s in seams))
+                lengths = np.concatenate([listing(prepared, s, 'restLength') for s in seams])
+                np.testing.assert_allclose(lengths, mesh.chains[0].gap)
                 pairs = np.concatenate([listing(prepared, s, 'pairs') for s in seams])
                 sewn = {tuple(sorted(map(int, pair))) for c in mesh.chains for pair in zip(c.a, c.b)}
                 self.assertEqual({tuple(sorted(map(int, pair))) for pair in pairs}, sewn)
                 self.assertEqual(len(pairs), len(sewn), 'List a shared corner once')
                 doc, binary = render(prepared)
-                sansar_v2_check.check(sansar_v2.finish_glb(prepared, doc, binary))
+                data = sansar_v2.finish_glb(prepared, doc, binary)
+                saved = sansar_v2_check.check(data)
+                access = sansar_v2_check.Accessors(saved, sansar_v2.glb.read_glb(data)[1])
+                for seam in saved['extensions']['SANSAR_cloth']['seams']:
+                    written = access.read(seam['restLength'])
+                    self.assertEqual(len(written), len(access.read(seam['pairs'])))
+                    np.testing.assert_allclose(written, mesh.chains[0].gap)
+
+    def test_sansar_v2_gives_the_tip_of_an_internal_dart_no_rest_length(self):
+        from designblender.core.document import Seam, Span, new_garment
+        from designblender.export import sansar_v2, sansar_v2_check
+        from core.test_sansar_v2_export import listing, render
+        from samples import add_rectangle
+        g = new_garment('Dart between lines')
+        g.particle_distance = .025
+        front = add_rectangle(g, 'Front', .4, .4)
+        left, right = line(g, front, [(.15, .1), (.2, .25)]), line(g, front, [(.25, .1), (.2, .25)])
+        g.seams.append(Seam(g.new_id('seam'), [Span(left.edges[0].id)], [Span(right.edges[0].id)]))
+        mesh = meshing.build(g, cdt)
+        self.assertGreater(mesh.chains[0].gap, 0)
+        prepared = sansar_v2.prepare(g, mesh, np.column_stack((mesh.rest, np.ones(len(mesh.rest)))))
+        seam, = prepared.extension['seams']
+        pairs, lengths = listing(prepared, seam, 'pairs'), listing(prepared, seam, 'restLength')
+        same = pairs[:, 0] == pairs[:, 1]
+        self.assertEqual(same.sum(), 1)
+        np.testing.assert_allclose(lengths, np.where(same, 0, mesh.chains[0].gap))
+        doc, binary = render(prepared)
+        sansar_v2_check.check(sansar_v2.finish_glb(prepared, doc, binary))
+
+    def test_cut_under_a_pocket_simulates_without_sewing_the_cut(self):
+        from designblender.core import editing, lines, shaping
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        g = new_garment('Cut under a pocket')
+        g.particle_distance = .025
+        front, pocket = add_rectangle(g, 'Front', .3, .3), add_rectangle(g, 'Pocket', .3, .1)
+        ends = [editing.split_edge(g, front.outline[i].id, .5)[0] for i in (3, 1)]
+        lid = lines.add_line(g, front.id, ends)
+        g.seams.append(Seam(g.new_id('seam'), [Span(pocket.outline[0].id)], [Span(front.lines[0].edges[0].id)]))
+        shaping.cut(g, lid, sew=False)
+        mesh = meshing.build(g, cdt)
+        self.assertEqual([c.gap for c in mesh.chains], [0])
+        solver.check_sewing(g, mesh)
+        positions = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        positions[mesh.vertex_piece == 1] += (0, .15, .02)
+        data, _ = solver.cloth_input(g, mesh, positions)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(480):
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            self.assertEqual(checks.check_open_seams(sim.positions(), mesh.chains).count, 0)
+        finally:
+            sim.close()
+
+    def test_three_cloth_edges_in_one_seam_are_refused_by_name(self):
+        from designblender.core.document import Seam, Span, new_garment
+        from samples import add_rectangle
+        def sew(a, b):
+            g.seams.append(Seam(g.new_id('seam'), [a], [b]))
+            return g.seams[-1]
+        g = new_garment('Three edges')
+        g.particle_distance = .025
+        front, pocket, flap = [add_rectangle(g, name, .2, .2) for name in ('Front', 'Pocket', 'Flap')]
+        target = line(g, front, [(.05, .1), (.15, .1)])
+        first = sew(Span(pocket.outline[0].id), Span(target.edges[0].id))
+        second = sew(Span(flap.outline[0].id), Span(target.edges[0].id))
+        solver.check_sewing(g, meshing.build(g, cdt))  # two pieces share an internal line
+        second.b = [Span(pocket.outline[0].id)]
+        solver.check_sewing(g, meshing.build(g, cdt))  # on a line and on another edge
+        first.b = [Span(front.outline[2].id)]
+        with self.assertRaisesRegex(solver.SolverError, '^Front and Pocket and Flap: .*Remove one of those seams'):
+            solver.check_sewing(g, meshing.build(g, cdt))
+        # Only part of the edge is shared, and only once both seams are on.
+        first.a, second.b = [Span(pocket.outline[0].id, 0, .5)], [Span(pocket.outline[0].id, .4, 1)]
+        with self.assertRaisesRegex(solver.SolverError, 'more than two'):
+            solver.check_sewing(g, meshing.build(g, cdt))
+        second.b = [Span(pocket.outline[0].id, .5, 1)]
+        solver.check_sewing(g, meshing.build(g, cdt))
+        second.b, second.enabled = [Span(pocket.outline[0].id)], False
+        solver.check_sewing(g, meshing.build(g, cdt))
+
+    def inside_lining(self, coat='active', lining='active', layer=-1):
+        g, mesh, start = coupon('lining')
+        g.pieces[0].state, g.pieces[1].state, g.pieces[1].layer = coat, lining, layer
+        own = mesh.vertex_piece == 1
+        start[own, 2] = 1
+        return g, mesh, start, own
+
+    def test_place_an_inside_lining_behind_its_coat(self):
+        g, mesh, start, own = self.inside_lining()
+        for layer, side in ((-1, -1), (1, 1)):
+            g.pieces[1].layer = layer
+            frames = surface_seams.placements(g, mesh, start, [g.pieces[1].id])
+            self.assertEqual(list(frames), [g.pieces[1].id])
+            rotation, location = frames[g.pieces[1].id]
+            np.testing.assert_allclose(rotation, np.eye(3), atol=1e-7)
+            placed = start.copy()
+            placed[own] = np.column_stack((mesh.rest[own], np.zeros(own.sum()))) @ rotation.T + location
+            np.testing.assert_allclose(placed[own, 2], 1+side*mesh.chains[0].gap)
+
+    def test_frozen_cloth_stays_and_the_other_side_moves_off_it(self):
+        for layer in (-1, 0, 1):
+            for frozen in (0, 1):
+                with self.subTest(layer=layer, frozen=('coat', 'lining')[frozen]):
+                    states = ['active', 'active']
+                    states[frozen] = 'frozen'
+                    g, mesh, start, own = self.inside_lining(*states, layer)
+                    data, _ = solver.cloth_input(g, mesh, start)
+                    still = own if frozen else ~own
+                    np.testing.assert_array_equal(data.positions[still], start[still])
+                    sim = solver.backend().start(data, gravity=0)
+                    try:
+                        for _ in range(240):
+                            sim.step(STEP)
+                        self.assertTrue(sim.sewn())
+                        now = sim.positions()
+                    finally:
+                        sim.close()
+                    side = now[own, 2].mean()-now[~own, 2].mean()
+                    self.assertGreater(side*(layer or 1), 0)
+                    self.assertEqual(checks.check_cloth_crossings(now, mesh.triangles, mesh.chains).count, 0)
+
+    def test_a_piece_sewn_behind_follows_a_support_moved_off_frozen_cloth(self):
+        from designblender.core.document import Seam, Span
+        from samples import add_rectangle
+        g, _, _ = coupon()
+        g.pieces[1].state = 'frozen'
+        back = add_rectangle(g, 'Facing', .1, .1)
+        back.layer = -1
+        target = line(g, g.pieces[0], [(.05, .3), (.15, .3)])
+        g.seams.append(Seam(g.new_id('seam'), [Span(back.outline[0].id)], [Span(target.edges[0].id)]))
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        gap = mesh.chains[0].gap
+        start[mesh.vertex_piece == 1] += (.15, .1, 0)
+        start[mesh.vertex_piece == 2] += (.05, .3, -gap)
+        moved = surface_seams.separate(g, mesh, start, mesh.chains)
+        for piece, height in enumerate((1-gap, 1, 1-2*gap)):
+            np.testing.assert_allclose(moved[mesh.vertex_piece == piece, 2], height)
 
     def test_named_sizes_and_mirrored_pieces_keep_their_interior_sewing(self):
         from designblender.core import mirroring, sizes
