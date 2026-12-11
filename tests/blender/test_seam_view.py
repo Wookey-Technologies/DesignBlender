@@ -117,7 +117,7 @@ class SeamViewTest(unittest.TestCase):
         operator = SimpleNamespace(size=1, frozen=False)
         with patch.object(simulate, '_runner', runner), patch.object(simulate, '_operator', operator):
             text = self.panel_text()
-            self.assertIn('Fit: 97% of 104% reached', text)
+            self.assertIn('Fit: at 97%, going to 104%', text)
             self.assertIn('Sewing: 2 of 2 seams open', text)
             for step in range(0, 601, 15):
                 self.display.update(self.obj, self.positions, step, 0, False)

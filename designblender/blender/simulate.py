@@ -353,7 +353,7 @@ class DESIGNBLENDER_PT_simulate(Panel):
                 layout.label(text=f"Pattern resized to {_operator.size:.0%}")
             reached, requested = _runner.shown_scale, _runner.fit_target
             if abs(reached - requested) > 1e-8:
-                layout.label(text=f"Fit: {reached:.0%} of {requested:.0%} reached")
+                layout.label(text=f"Fit: at {reached:.0%}, going to {requested:.0%}")
             if _runner.tight:
                 layout.label(text=f"The garment is tight at {_runner.rest_scale:.0%}")
             if _operator.frozen:

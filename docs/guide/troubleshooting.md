@@ -66,7 +66,7 @@ or the shape before a simulation run.
 | Symptom or message | What to do |
 | --- | --- |
 | Fit is gray | Start Simulate. Disable Stop When Settled beforehand if it ends too quickly for editing. |
-| **Fit: … of … reached** | The first size is the one reached; the second is your request. Wait while they differ. If the tight message appears, give the cloth more room or edit the pattern. |
+| **Fit: at …, going to …** | The first size is the one reached; the second is your request. Wait while they differ. If the tight message appears, give the cloth more room or edit the pattern. |
 | Fit returns to 100% after stopping | This is expected. The reached size was saved to the pattern. The next run starts from that size. |
 | **The garment is tight at …** | Shrinking reached its stretch limit. Increase Fit for more room, or edit the affected pattern area after stopping. Do not keep shrinking to force trapped cloth through the body. |
 | A frozen piece did not move with Fit | Frozen shapes stay fixed during the run. Their patterns still resize when it stops. Use Active to simulate them. |

@@ -213,7 +213,7 @@ its number to type a percentage, or drag the slider. **100%** is the size at the
 start of this run. Below it shrinks; above it grows. The range is **30–150%**.
 Shrinking stops if cloth reaches the stretch limit of **20%**. Read
 **The garment is tight at …** if it cannot reach the requested size.
-While the size is changing, **Fit: 97% of 104% reached**, for example, shows
+While the size is changing, **Fit: at 97%, going to 104%**, for example, shows
 both the reached size and your request. Wait for them to match before judging
 the new fit, unless the tight message says shrinking has reached its limit.
 
