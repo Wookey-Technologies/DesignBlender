@@ -229,7 +229,7 @@ are in the toolbar and **Pattern > Shape**. **Right-click** opens the Shape menu
 | --- | --- | --- |
 | **Dart** | Drag inward from an outline edge for depth and sideways for width. For a diamond dart, start inside the cloth and drag from its center. | Type `width x depth`; a single value sets depth. **Shift** uses 15° directions; **Ctrl** disables snapping. The opening must fit the edge and the tip must remain inside the cloth. |
 | **Offset** | Drag an outline or internal line to make a parallel line. | Type the distance. **O** toggles **Move outline**, which changes the boundary instead of adding an internal line. **Esc** cancels. Excessive offsets can fail at tight corners. This is different from seam allowance. |
-| **Cut** | Select internal lines and click Cut. **Sew the cut** adds a seam between the new edges. New pieces get an unused numbered name. | Open cuts must attach to the outline at both ends and only there. A closed line can cut out a separate piece. Existing holes and crossing details can block a cut. A pocket or other edge sewn to the line also blocks a sewn cut: see [Pockets, loops and linings](#pockets-loops-and-linings). |
+| **Cut** | Select internal lines and click Cut. **Sew the cut** adds a seam between the new edges. New pieces get an unused numbered name. The smaller side moves a little away on the pattern table, so you can pick either new edge; a piece cut from the middle moves beside the old one. Seams and placed or draped cloth stay where they are. | Open cuts must attach to the outline at both ends and only there. A closed line can cut out a separate piece. Existing holes and crossing details can block a cut. A pocket or other edge sewn to the line also blocks a sewn cut: see [Pockets, loops and linings](#pockets-loops-and-linings). |
 | **Slash and Spread** | Draw an open internal line from outline to outline. Drag near one end to open that end, or near the middle to open both. | Type the opening distance; **Ctrl** disables snapping; **Esc** cancels. The new cloth must not overlap itself. |
 | **Join Pieces** | Select one seam, or its two outline edges, then click Join Pieces. **Keep join line** retains the old join as an internal line and preserves its fold. | Stop simulation first. Needs one continuous run of whole outline edges per side, on different pieces. Enable the seam and remove its zipper. Edge lengths and shapes must match within 0.1 mm after alignment. It cannot close a ring or make the pieces overlap elsewhere. |
 | **Pleat** | Select one straight open internal line attached to the outline at both ends. Set **Kind**, **Depth**, **Flip**, **Count** and **Spacing**, then click Pleat. | Turn off Edit Symmetrically first. Shape-linked partners follow. **Count** is at most 100. Stop simulation first. A repeat that leaves the cloth or touches a line or hole cancels the whole operation. |
@@ -525,6 +525,11 @@ for the next run. Frozen cloth stays fixed while running, but its pattern also
 resizes when stopping. Fit is a global size change; use Edit Shape to change
 only a neckline, armhole or other local fit.
 
+You can save the Blender file while the cloth is moving. The file holds what
+**Stop** would keep at that moment: the cloth as shown, the size Fit has reached
+and any new pins. The simulation goes on. After reopening the file, Fit starts
+at 100% of that size; type the rest of the change again if Fit had not finished.
+
 Open **3D View > DesignBlender > Fit Map** to color any saved drape. Choose **Off**,
 **Stretch**, **Along Grain**, **Across Grain** or **Distance to Body**.
 Each map remembers one **Range**, initially **10%** for stretch or **20 mm**
@@ -738,6 +743,13 @@ drape the stroke is saved immediately, and the cloth responds at the next
 shrink and negative values stretch. Fit Map's stretch measurements use the
 steamed rest size, including Shrinkage and Fit.
 
+Adding or removing a line, dart, point or seam leaves the stopped cloth on the
+old pattern. **Simulate** once before steaming it. Until then the Steam panel
+says **Simulate the edited pattern before steaming it**, and so does the status
+bar while you hold the Steam tool. Moving points or bending edges can keep using
+the old cloth if its triangles remain valid. A larger move can invalidate that
+mapping even with a valid outline; the same warning then asks for **Simulate**.
+
 One **Undo** removes one stroke. Undo during Simulate also stops the simulation.
 **Clear Selected** clears the pieces selected in the Pattern Editor; **Clear All**
 clears the active garment, including when several garments are running.
@@ -766,9 +778,10 @@ nearest body surface, found at each start. Without a Body, it stays in space.
 The selected pin is yellow.
 
 Pins are saved with the garment. Pins added or moved while simulating are saved
-when you stop, and one Undo removes them with that drape. Frozen cloth ignores
-pins. A pin cannot pull cloth through the body. Sansar export keeps the draped
-shape but leaves out the pins, so check that the garment stays up without them.
+when you stop or save the Blender file, and one Undo removes them with that
+drape. Frozen cloth ignores pins. A pin cannot pull cloth through the body.
+Sansar export keeps the draped shape but leaves out the pins, so check that the
+garment stays up without them.
 
 ## Fabric and graphics
 

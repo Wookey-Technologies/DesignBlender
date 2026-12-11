@@ -46,6 +46,30 @@ class FitMapTest(unittest.TestCase):
     def tearDown(self):
         fit_map.clear()
 
+    def test_pointer_reuses_a_moving_spot_but_reads_new_values_and_rechecks_on_stop(self):
+        self.settings.mode = 'STRETCH'
+        context = SimpleNamespace(scene=bpy.context.scene, region_data=None,
+                                  region=SimpleNamespace(as_pointer=lambda: 1))
+        point = self.positions[self.data.triangles[0]].mean(0)
+        with patch.object(fit_map.cloth_drag, 'hit', return_value=(None, point, 0)) as hit:
+            with patch.object(fit_map.time, 'perf_counter', return_value=10):
+                first = fit_map.at_pointer(context, 50, 50, self.display)
+                self.display.update(self.obj, self.positions, .8)
+                moving = fit_map.at_pointer(context, 50, 50, self.display)
+                self.assertEqual(hit.call_count, 1)
+                self.assertAlmostEqual(first[1], 0, places=5)
+                self.assertAlmostEqual(moving[1], 25, places=5)
+                fit_map.at_pointer(context, 51, 50, self.display)
+                self.assertEqual(hit.call_count, 2)
+            with patch.object(fit_map.time, 'perf_counter', return_value=10.2):
+                fit_map.at_pointer(context, 51, 50, self.display)
+                self.assertEqual(hit.call_count, 3)
+                self.display.stopped = True
+                fit_map.at_pointer(context, 51, 50, self.display)
+                self.assertEqual(hit.call_count, 4)
+        fit_map.clear()
+        self.assertIsNone(fit_map._spot)
+
     def test_off_does_no_measurement_or_worker_work_and_keeps_user_data(self):
         before = self.root[store.PROPERTY], len(self.obj.data.attributes), len(self.obj.data.materials)
         with patch.object(fit_map.measure, 'Stretch', side_effect=AssertionError('Off computed stretch')):

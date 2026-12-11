@@ -23,6 +23,8 @@ from . import animation_cache, body, cloth_drag, hidden_pieces, shape_object, st
 _display = None
 _others = {}
 _pointer = None
+_spot = None  # where the pointer last met moving cloth, and until when that holds
+_LOOK_AGAIN = .1  # seconds
 _shader = None
 _draw_handlers = []
 _MODES = (('OFF', 'Off', 'Show the cloth normally'),
@@ -225,7 +227,8 @@ def freeze(root, obj):
 
 @persistent
 def clear(*_):
-    global _display
+    global _display, _spot
+    _spot = None
     if _display is not None:
         _display.close()
     for display in _others.values():
@@ -460,15 +463,38 @@ def displays(current):
     return result
 
 
-def at_pointer(context, x, y, current):
+def spot(context, x, y, current):
+    """The display, face and corner weights under the pointer."""
     for display in displays(current):
         found = cloth_drag.hit(context, SimpleNamespace(mouse_x=x, mouse_y=y), bpy.data.objects[display.object])
         if found is not None and display.prepare(context.scene.designblender_fit_map):
             _, point, face = found
             if face < len(display.data.triangles):
-                value = display.read(face, point)
-                if value is not None:
-                    return display, value, display.known[display.measure.corners[face]].all()
+                weights = measure.weights(display.positions[display.data.triangles[face]], np.asarray(point))
+                if weights is not None:
+                    return display, face, weights
+
+
+def at_pointer(context, x, y, current):
+    """Follow one spot of moving cloth, and look for the spot again ten times a second.
+
+    Looking sorts all triangles again after each move, which costs more than the drawing.
+    """
+    global _spot
+    view = context.region_data
+    key = current, context.region and context.region.as_pointer(), x, y, view and view.perspective_matrix.copy()
+    now = time.perf_counter()
+    if (_spot is not None and _spot[0] == key and now < _spot[1] and not current.stopped
+            and (_spot[2] is None or (_spot[2][0] in displays(current)
+                 and _spot[2][0].prepare(context.scene.designblender_fit_map)))):
+        found = _spot[2]
+    else:
+        found = spot(context, x, y, current)
+        _spot = key, now + _LOOK_AGAIN, found
+    if found is not None:
+        display, face, weights = found
+        corners = display.measure.corners[face]
+        return display, float(weights @ display.values[corners]), display.known[corners].all()
 
 
 def draw():
@@ -517,6 +543,13 @@ def rectangle(x, y, width, height, colors):
     batch.draw(program)
 
 
+def ramp(x, y, width, height, colors):
+    """Colors side by side, each blending into the next."""
+    program = gpu.shader.from_builtin('SMOOTH_COLOR')
+    points = [(px, py) for px in np.linspace(x, x + width, len(colors)) for py in (y, y + height)]
+    batch_for_shader(program, 'TRI_STRIP', {'pos': points, 'color': np.repeat(colors, 2, axis=0)}).draw(program)
+
+
 def text(x, y, label):
     blf.position(0, x, y, 0)
     blf.color(0, .97, .97, .97, 1)
@@ -547,8 +580,7 @@ def draw_legend():
             return
         stops = np.linspace(-limit if distance or steamed else 0, limit, 33)
         colors = measure.colors(stops, limit, distance or steamed)
-        for i in range(32):
-            rectangle(40 + i * 9, 99, 9, 12, [colors[i], colors[i + 1], colors[i + 1], colors[i]])
+        ramp(40, 99, 32 * 9, 12, colors)
         text(40, 79, f'{-limit:g} mm' if distance else (f'{-limit:g}%' if steamed else '0% / compression'))
         text(276, 79, f'{limit:g}{" mm" if distance else "%"}')
         if distance or steamed:

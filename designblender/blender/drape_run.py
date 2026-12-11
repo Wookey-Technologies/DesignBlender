@@ -158,20 +158,11 @@ def show(run, positions, runner):
                        runner.shown_busy or runner.shown_revision != runner.revision)
 
 
-def finish(run, context, factor, settled):
-    root = bpy.data.objects.get(run.root)
-    obj = bpy.data.objects.get(run.shape)
-    if (root is None or not store.is_root(root)
-            or root.session_uid != run.root_uid
-            or (not store.same_cloth(run.saved, root[store.PROPERTY]) and factor == 1)
-            or obj is None or obj.type != 'MESH' or obj != shape_object.find(root)
-            or (obj.mode != 'OBJECT' and not (factor != 1 and obj.mode == 'EDIT'))
-            or obj.data.session_uid != run.mesh or len(obj.data.vertices) != run.count):
-        return False
-    mode = obj.mode
-    if mode == 'EDIT':
-        with context.temp_override(object=obj, active_object=obj):
-            bpy.ops.object.mode_set(mode='OBJECT')
+def keep(run, root, obj, factor, settled):
+    """Store new pins, the reached Fit size and the body beside the shown drape.
+
+    Returns whether the garment is still the one this run started with.
+    """
     positions = shape_object.read(obj).positions
     unchanged = store.same_cloth(run.saved, root[store.PROPERTY])
     if unchanged and run.pins_changed:
@@ -187,6 +178,40 @@ def finish(run, context, factor, settled):
             run.hold_key = hold_record.key(garment, mesh, run.simulated_body)
     drape_record.write(obj.data, run.simulated_body, positions, settled)
     hold_record.write(obj.data, run.hold_key, run.data, positions)
+    return unchanged
+
+
+def before_save(run):
+    """What `after_save` puts back, so that the run can go on."""
+    root, obj = bpy.data.objects[run.root], bpy.data.objects[run.shape]
+    return root[store.PROPERTY], shape_object.size_state(obj), run.saved, run.hold_key
+
+
+def after_save(run, state):
+    text, size, run.saved, run.hold_key = state
+    root, obj = bpy.data.objects[run.root], bpy.data.objects[run.shape]
+    shape_object.restore_size(obj, size)
+    drape_record.clear(obj.data)
+    hold_record.clear(obj.data)
+    if root[store.PROPERTY] != text:
+        store.restore(root, text)
+
+
+def finish(run, context, factor, settled):
+    root = bpy.data.objects.get(run.root)
+    obj = bpy.data.objects.get(run.shape)
+    if (root is None or not store.is_root(root)
+            or root.session_uid != run.root_uid
+            or (not store.same_cloth(run.saved, root[store.PROPERTY]) and factor == 1)
+            or obj is None or obj.type != 'MESH' or obj != shape_object.find(root)
+            or (obj.mode != 'OBJECT' and not (factor != 1 and obj.mode == 'EDIT'))
+            or obj.data.session_uid != run.mesh or len(obj.data.vertices) != run.count):
+        return False
+    mode = obj.mode
+    if mode == 'EDIT':
+        with context.temp_override(object=obj, active_object=obj):
+            bpy.ops.object.mode_set(mode='OBJECT')
+    unchanged = keep(run, root, obj, factor, settled)
     if mode == 'EDIT':
         with context.temp_override(object=obj, active_object=obj):
             bpy.ops.object.mode_set(mode='EDIT')

@@ -6,8 +6,9 @@ import bpy
 import numpy as np
 
 import designblender
-from designblender.blender import pattern_editor, shape_tools, state, store
-from designblender.core import document, editing, lines
+from designblender.blender import pattern_editor, shape_object, shape_tools, state, store
+from designblender.blender.delaunay import cdt
+from designblender.core import document, editing, lines, meshing, shaping
 from samples import pair_up, two_panels
 
 
@@ -28,6 +29,30 @@ class ShapeToolTest(unittest.TestCase):
         region = next(r for r in self.area.regions if r.type == "WINDOW")
         with bpy.context.temp_override(area=self.area, region=region):
             return bpy.ops.designblender.cut()
+
+    def test_cut_gap_keeps_the_same_drape_and_seams_as_a_cut_without_gap(self):
+        garment = document.new_garment('Draped cut')
+        piece = editing.add_rectangle(garment, 'Panel', (0, 0), (.4, .6))
+        garment.particle_distance = .04
+        lid = lines.add_line(garment, piece.id, [(piece.outline[0].id, .3), (piece.outline[2].id, .7)])
+        root = self.save(garment)
+        mesh = meshing.build(garment, cdt)
+        positions = np.column_stack((mesh.rest, .1 * np.sin(mesh.rest[:, 0] * 10)))
+        shape_object.show(root, mesh, positions)
+        ids = shaping.cut(garment, lid)
+        expected, draped = shape_object.cut_shape(root, garment, [(ids[1], ids[0])])
+        state.selection.add(lid)
+        self.assertEqual(self.cut(), {'FINISHED'})
+        result = store.load(root)
+        shape = shape_object.read(shape_object.find(root))
+        self.assertEqual(result.seams, garment.seams)
+        self.assertTrue(any(p.layout != q.layout for p, q in zip(result.pieces, garment.pieces)))
+        for p, q in zip(result.pieces, garment.pieces):
+            p.layout = q.layout
+        self.assertEqual(result, garment)
+        np.testing.assert_array_equal(shape.rest, expected.rest.astype(np.float32))
+        np.testing.assert_array_equal(shape.triangles, expected.triangles)
+        np.testing.assert_allclose(shape.positions, draped, atol=1e-7)
 
     def test_both_selected_closed_linked_lines_are_cut_once(self):
         garment = two_panels()

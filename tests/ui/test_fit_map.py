@@ -3,6 +3,7 @@ import bpy
 import gpu
 import numpy as np
 import time
+from gpu_extras.batch import batch_for_shader
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -180,6 +181,57 @@ def test_fit_map_tube_all_maps_pointer_fit_stop_edit_undo(ui):
     settings.gravity, settings.stop_when_settled = True, True
 
 
+def cost(obj, display, positions, name, look=False):
+    """How many times longer a map frame takes than a plain drawing of the same cloth.
+
+    With look, the map finds the cloth under the pointer, and the plain work casts one ray.
+    """
+    triangles = display.mesh.triangles
+    program = gpu.shader.from_builtin('SMOOTH_COLOR')
+
+    def ours(points):
+        started = time.perf_counter()
+        display.update(obj, points, 1)
+        updated = time.perf_counter() - started
+        bpy.context.view_layer.update()
+        if look:
+            fit_map._spot = None
+        started = time.perf_counter()
+        fit_map.draw()
+        fit_map.draw_legend()
+        return updated + time.perf_counter() - started
+
+    def plain(points):
+        display.update(obj, points, 1)
+        bpy.context.view_layer.update()
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        started = time.perf_counter()
+        corners = points[triangles]
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        shades = np.ones((len(points), 4), np.float32)
+        for k in range(3):
+            shades[:, k] = np.bincount(triangles.ravel(), np.repeat(normals[:, k], 3), len(points))
+        batch_for_shader(program, 'TRIS', {'pos': points.astype(np.float32), 'color': shades},
+                         indices=triangles.astype(np.int32)).draw(program)
+        if look:
+            assert bpy.context.scene.ray_cast(depsgraph, (.08, -1, .9), (0, 1, 0))[0]
+        return time.perf_counter() - started
+
+    seconds = []
+    for step in range(60):
+        pair = []
+        for work in (ours, plain):
+            points = positions + (0, 0, (len(seconds) * 2 + len(pair)) * 1e-6)
+            shape_object.move(obj, points)
+            pair.append(work(points))
+        seconds.append(pair)
+    frames, drawings = np.array(seconds[5:]).T
+    ratio = np.median(frames / drawings)
+    print(f'Fit map {name}: 10,000 points, median {np.median(frames) * 1000:.2f} ms, '
+          f'{ratio:.2f} times a plain drawing', flush=True)
+    return ratio, float(np.median(frames))
+
+
 def test_fit_map_depth_occlusion_and_ten_thousand_point_frame_cost(ui):
     garment = two_panels()
     root = store.create(bpy.context, garment)
@@ -240,45 +292,27 @@ def test_fit_map_depth_occlusion_and_ten_thousand_point_frame_cost(ui):
         ui.screenshot('fit-map-depth')
     finally:
         bpy.types.SpaceView3D.draw_handler_remove(handler, 'WINDOW')
-    # Include measurement, colors, batch upload and legend for each new frame.
+    # Include measurement, colors, batch upload and legend for each new frame. Time each
+    # frame beside plain work on the same cloth, so a busy machine slows both.
     ui.at = (0, 0)
     ui.send('MOUSEMOVE', 'NOTHING')
     yield
-    seconds = []
     with ui.context():
-        for step in range(25):
-            changed = positions + (0, 0, step * 1e-6)
-            shape_object.move(obj, changed)
-            started = time.perf_counter()
-            display.update(obj, changed, 1)
-            updated = time.perf_counter() - started
-            bpy.context.view_layer.update()
-            started = time.perf_counter()
-            fit_map.draw()
-            fit_map.draw_legend()
-            seconds.append(updated + time.perf_counter() - started)
-    median = np.median(seconds[5:])
-    print(f'Fit map shown frame: 10,000 points, median {median * 1000:.2f} ms', flush=True)
-    assert median < .005, median
+        frame = cost(obj, display, positions, 'without pointer')
     ui.at = _screen_of(ui, (.08, .02, .9))
     ui.send('MOUSEMOVE', 'NOTHING')
     yield
-    seconds = []
     with ui.context():
-        for step in range(25):
-            changed = positions + (0, 0, step * 1e-6)
-            shape_object.move(obj, changed)
-            started = time.perf_counter()
-            display.update(obj, changed, 1)
-            updated = time.perf_counter() - started
-            bpy.context.view_layer.update()
-            started = time.perf_counter()
-            fit_map.draw()
-            fit_map.draw_legend()
-            seconds.append(updated + time.perf_counter() - started)
-    median = np.median(seconds[5:])
-    print(f'Fit map with pointer: 10,000 points, median {median * 1000:.2f} ms', flush=True)
-    assert median < .005, median
+        resting = cost(obj, display, positions, 'with resting pointer')
+        assert fit_map._spot[2] is not None, 'the pointer missed the cloth'
+        looking = cost(obj, display, positions, 'looking under the pointer', look=True)
+    # These were about 1.6, 1.6 and 1.2 on a very busy machine.
+    assert frame[0] < 2.4, frame
+    assert resting[0] < 2.4, resting
+    assert looking[0] < 1.6, looking
+    # The ratios also need an absolute budget: both paths could slow together.
+    assert frame[1] < .005, frame
+    assert resting[1] < .005, resting
     maps.mode = 'OFF'
     fit_map.clear()
 

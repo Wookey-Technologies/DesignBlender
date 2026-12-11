@@ -369,7 +369,7 @@ class DESIGNBLENDER_OT_cut(Command, Operator):
                 pending.discard(editing._partner_ids(link[0], piece)[line_id])
             pending.discard(line_id)
             before = {p.id for p in garment.pieces}
-            shaping.cut(garment, line_id, self.sew)
+            shaping.cut(garment, line_id, self.sew, gap=True)
             added = [p.id for p in garment.pieces if p.id not in before]
             self.sources += list(zip(added, [piece.id] + ([link[1].id] if link else [])))
 
