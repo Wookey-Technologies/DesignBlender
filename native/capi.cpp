@@ -30,6 +30,7 @@ struct dbs_session
     cf::VbdScene scene;
     cf::MeshInput cloth;
     std::vector<uint8_t> locked;
+    std::vector<DesignBlender::ElasticSegment> elastics;
     std::string message;
     uint32_t clothMesh = cf::invalidId;
     std::vector<uint32_t> held; // cloth vertices, not solver particles
@@ -129,7 +130,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 10; }
+DBS_API uint32_t dbs_version() { return 11; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -213,6 +214,36 @@ DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest,
         cloth.bodySkinOffset = cloth.fabric.bodySkinOffset;
         s->locked.assign(locked, locked + vertices);
         s->cloth = std::move(cloth);
+    });
+}
+
+DBS_API int dbs_set_metric_rest(dbs_session* s)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "Set piece shrinkage before simulating.");
+        s->cloth.cornerRest.clear();
+        for (const auto& chart : s->cloth.charts)
+            s->cloth.cornerRest.push_back(chart.metric);
+    });
+}
+
+DBS_API int dbs_set_elastics(dbs_session* s, const uint32_t* ids, const double* values, uint32_t count)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "Add elastic before simulating.");
+        const auto edges = clothEdges(s->cloth);
+        std::vector<DesignBlender::ElasticSegment> springs;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto a = ids[2*i], b = ids[2*i+1];
+            require(edges.count(std::minmax(a,b)), "Elastic must follow an edge or internal line.");
+            const double relaxed = values[2*i], stiffness = values[2*i+1];
+            require(std::isfinite(relaxed) && relaxed > 0 && std::isfinite(stiffness) && stiffness > 0,
+                    "Elastic length and strength must be positive and finite.");
+            if (!(s->locked[a] && s->locked[b]))
+                springs.push_back({0, a, b, relaxed, stiffness});
+        }
+        s->elastics = std::move(springs);
     });
 }
 
@@ -368,6 +399,9 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
         s->cloth.bodySkinOffset = std::min({s->cloth.bodySkinOffset, .55 * radius,
                                             radius - 2 * s->cloth.halfThickness - .0005 - 1e-6});
         s->clothMesh = scene.addMesh(s->cloth, true);
+        scene.elasticSegments = s->elastics;
+        for (auto& spring : scene.elasticSegments)
+            spring.mesh = s->clothMesh;
         scene.parallelFor = [s](uint32_t first, uint32_t last, const std::function<void(uint32_t)>& kernel) {
             s->executor.run(first, last, kernel);
         };

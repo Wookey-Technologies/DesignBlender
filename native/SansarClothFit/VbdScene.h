@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Changed for DesignBlender: triangle fabrics and rest-area support; see native/README.md.
 #pragma once
+#include "../elastic.h"
 #include "BodyContactField.h"
 #include "BodyTrajectory.h"
 #include "FabricModel.h"
@@ -225,6 +226,12 @@ class VbdScene {
     SeamModel seams;
     Soa3 positions, rest, velocity, pinTargets;
     std::vector<double> masses, pinStrength;
+    std::vector<DesignBlender::ElasticSegment> elasticSegments;
+    std::vector<std::vector<DesignBlender::ElasticNeighbor>> elasticNeighbors;
+    double elasticRestScale = 1;
+    void cookElastics();
+    void elasticBlock(uint32_t, Vec3&, Mat3&) const;
+    double elasticEnergy(const Soa3&) const;
     std::vector<PinFrame> pinFrames;
     std::vector<uint8_t> pinBuyerHard;
     std::vector<BodyAttachment> attachments;

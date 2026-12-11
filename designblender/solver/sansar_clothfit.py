@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 10  # must equal dbs_version() in native/capi.cpp
+_VERSION = 11  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -36,6 +36,8 @@ def _load():
             ("set_cloth", ct.c_int,
              [session, array, array, array, count, array, array, count, array, ct.POINTER(_Fabric), count]),
             ("set_folds", ct.c_int, [session, array, array, count]),
+            ("set_elastics", ct.c_int, [session, array, array, count]),
+            ("set_metric_rest", ct.c_int, [session]),
             ("add_seam", ct.c_int, [session, array, array, count, real]),
             ("add_hold", ct.c_int, [session, array, array, array, array, count]),
             ("set_pins", ct.c_int, [session, array, array, array, count]),
@@ -86,7 +88,9 @@ def _rest_spacing(data):
     """The smallest piece's fifth-percentile triangle height, in meters."""
     if len(data.triangles) == 0:
         raise SolverError("The garment has no cloth to simulate.")
-    a, b, c = (data.rest[data.triangles[:, k]] for k in range(3))
+    # Shrinkage changes the cloth's own lengths but not the pattern in `rest`.
+    corners = data.metric if data.metric_rest else data.rest[data.triangles]
+    a, b, c = corners.transpose(1, 0, 2)
     u, v = b - a, c - a
     longest = np.max([np.linalg.norm(e, axis=1) for e in (u, v, c - b)], axis=0)
     height = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / np.maximum(longest, 1e-12)
@@ -151,6 +155,13 @@ class _Simulation:
             self._call("set_cloth", positions.ctypes.data, rest.ctypes.data, locked.ctypes.data, n,
                        triangles.ctypes.data, metric.ctypes.data, m, fabric_ids.ctypes.data,
                        fabrics, len(fabrics))
+            if data.metric_rest:
+                self._call('set_metric_rest')
+            if data.elastics:
+                springs = np.asarray(data.elastics)
+                ids = _array(springs[:, :2], np.uint32, len(springs), 2)
+                values = _array(springs[:, 2:], np.float64, len(springs), 2)
+                self._call('set_elastics', ids.ctypes.data, values.ctypes.data, len(ids))
             if data.folds:
                 edges = _array(list(data.folds), np.uint32, len(data.folds), 2)
                 angles = _array(list(data.folds.values()), np.float64, len(data.folds))

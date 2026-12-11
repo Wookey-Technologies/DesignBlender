@@ -12,7 +12,7 @@ import math
 import numpy as np
 
 from . import sansar_glb, sansar_payload
-from ..core import sewing
+from ..core import editing, sewing
 
 MAX_SEAM_GAP = 0.004  # meters (4 mm)
 MAX_COORDINATE = 100.0  # meters
@@ -125,6 +125,9 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
     materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric, material_sections)
+    if garment.elastics or any(p.shrink_warp or p.shrink_weft or p.interfacing for p in pieces):
+        warnings.append('Sansar has no elastic, piece shrinkage or interfacing settings. '
+                        'The draped shape and shrunk rest size are kept; the pull and stiffness will differ there.')
     if any(p.buttons or p.buttonholes for p in garment.pieces):
         warnings.append('Sansar export leaves out buttons and buttonholes.')
     if any(pin.enabled for piece in pieces if piece.state != 'off' for pin in piece.pins):
@@ -467,6 +470,17 @@ def _layout_pattern(pieces, mesh):
         )
 
     corner_rest_2d = centered_m[mesh.triangles]
+    for i, piece in enumerate(pieces):
+        if piece.shrink_warp or piece.shrink_weft:
+            own = mesh.triangle_piece == i
+            # Keep UVs on the original pattern; only the cloth rest size shrinks.
+            rotation = editing._rotation(piece.grain)
+            center = (mesh.rest[mesh.vertex_piece == i].min(axis=0)
+                      + mesh.rest[mesh.vertex_piece == i].max(axis=0)) / 2
+            local = mesh.rest[mesh.triangles[own]] - center
+            grain = local @ rotation
+            grain *= (1 - piece.shrink_weft / 100, 1 - piece.shrink_warp / 100)
+            corner_rest_2d[own] = grain @ rotation.T + center + offsets[i] - (total_w / 2, total_h / 2)
     corner_rest = np.concatenate([corner_rest_2d, np.zeros((len(mesh.triangles), 3, 1))], axis=2)
 
     # Check rest triangle degeneracy in float32 using the shared payload validator check.
