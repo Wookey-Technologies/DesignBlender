@@ -9,7 +9,7 @@ from ..core.held_points import attachment_points
 from ..core import curves, measure
 from ..core.editing import edge_curve
 
-DEFAULT_STIFFNESS = 3_000_000.0  # N/m³; includes the measured sewing/fit load margin
+DEFAULT_STIFFNESS = 30_000_000.0  # N/m³; firm hold compensates for few solver passes per step
 
 
 @dataclass

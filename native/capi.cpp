@@ -125,7 +125,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 7; }
+DBS_API uint32_t dbs_version() { return 8; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -306,6 +306,8 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
     return guarded(s, [&] {
         require(!s->started && !s->cloth.positions.empty(), "there is no garment to simulate");
         auto& scene = s->scene;
+        if (!s->holds.bands.empty() && std::isfinite(radius) && radius > 0)
+            radius = std::max(2 * s->cloth.halfThickness + .001002, std::min(radius, .006));
         // The gap to the body has to fit inside the radius, together with the
         // cloth and the solver's own .5 mm clearance.
         s->cloth.bodySkinOffset = std::min({s->cloth.bodySkinOffset, .55 * radius,
@@ -342,7 +344,6 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
         require(scene.recover(), scene.diagnostic.message);
         if (!s->holds.bands.empty())
         {
-            scene.balanceSoftPins = true;
             // Keep every spring soft, even for an unusually large authored value.
             double total = 0;
             for (const auto& band : s->holds.bands)
@@ -364,8 +365,7 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         const bool holding = !s->holds.bands.empty();
         if (holding)
             s->holds.apply(s->scene, s->clothMesh, s->held, seconds);
-        // Closing seams need extra local work before the coupled drape solve.
-        const unsigned iterations = holding && s->scene.constructionPending() ? 16 : 4;
+        const unsigned iterations = holding && s->scene.constructionPending() ? 1 : 4;
         require(s->scene.step(seconds, iterations) && !done(s->scene), s->scene.diagnostic.message);
         const auto after = s->scene.expand(s->clothMesh, s->scene.positions);
         s->motion = 0;
@@ -379,18 +379,6 @@ DBS_API int dbs_set_gravity(dbs_session* s, double gravity)
     return guarded(s, [&] {
         require(std::isfinite(gravity), "gravity must be a finite number");
         s->scene.gravity = gravity;
-        s->scene.gravityDirection = {0,0,1};
-        s->scene.resetDynamicWarmStart();
-    });
-}
-
-DBS_API int dbs_set_gravity_vector(dbs_session* s, double x, double y, double z)
-{
-    return guarded(s, [&] {
-        const cf::Vec3 acceleration{x,y,z};
-        require(cf::finite(acceleration), "gravity must be finite");
-        s->scene.gravity = cf::length(acceleration);
-        s->scene.gravityDirection = cf::unit(acceleration);
         s->scene.resetDynamicWarmStart();
     });
 }

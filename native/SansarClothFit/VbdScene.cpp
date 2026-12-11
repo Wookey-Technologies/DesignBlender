@@ -10,7 +10,6 @@
 #include "PlacementSize.h"
 #include "../fast_cloth.h" // DesignBlender: guard travel beyond the cloth query ball.
 #include "../cloth_translation.h"
-#include "../band_hessian.h"
 #include <map>
 #define EIGEN_MPL2_ONLY
 #include <Eigen/SparseCholesky>
@@ -973,8 +972,7 @@ double VbdScene::objective(const Soa3& x,const ContactBatch& batch,const Soa3& p
         e+=elasticLoading*membraneEnergy(material[face],{x.get(ids[0]),x.get(ids[1]),x.get(ids[2])});}
     for(uint32_t edge=0;edge<bendWeights.size();++edge)if(bendWeights[edge]>0)
         e+=bendingEnergy({x.get(topology.edgeA[edge]),x.get(topology.edgeB[edge]),x.get(topology.edgeOpp0[edge]),x.get(topology.edgeOpp1[edge])},restAngles[edge],bendWeights[edge]*elasticLoading);
-    for(uint32_t v=0;v<x.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){if(!recoveryGuess)e-=gravityDirection==Vec3{0,0,1}?
-        masses[v]*gravity*x.get(v).z:masses[v]*dot(gravityVector(gravity),x.get(v));
+    for(uint32_t v=0;v<x.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){if(!recoveryGuess)e-=masses[v]*gravity*x.get(v).z;
         if(pinStrength[v]>0&&pinStrength[v]<.999){Vec3 target=pinTargets.get(v);
             if(pinFrames[v]==PinFrame::BodyAttached)for(const auto& a:attachments)if(a.vertex==v){
                 target=bodyAttachmentTarget(a,topology,trajectory.analytic()?trajectory.target:x);break;}
@@ -987,7 +985,6 @@ double VbdScene::objective(const Soa3& x,const ContactBatch& batch,const Soa3& p
         e+=recoveryGuideSpring(guide.stiffness,guide.forceCap,length(d)).energy;}
     return e;
 }
-struct StaticBudgetError : std::runtime_error { using std::runtime_error::runtime_error; }; // DesignBlender
 bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
     SpeedScope profile(SpeedKernel::StaticSolve);
     // Each row is a scalar energy Jacobian, H_GN = sum k J^T J.
@@ -1000,7 +997,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
     size_t activeFaces=0,activeVertices=0;for(auto m:topology.meshes)if(m.active){activeFaces+=m.faceEnd-m.faceBegin;activeVertices+=m.vertexEnd-m.vertexBegin;}
     size_t rowBudget=10*activeFaces+bendWeights.size()+7*seams.stitches.size()+seams.bends.size()+3*batch.contacts.size()+6*activeVertices+3*recoveryGuidesFrozen.size();
     if(rowBudget*sizeof(Row)>256*1024*1024||rowBudget>reverseEntryBudget/10)
-        throw StaticBudgetError("static row scratch budget exceeded");
+        throw std::runtime_error("static row scratch budget exceeded");
     rows.reserve(rowBudget);entries.reserve(std::min(rowBudget*4,size_t(reverseEntryBudget)));
     auto add=[&](Row row){Row unique;unique.k=row.k;
         for(unsigned i=0;i<row.count;++i){unsigned j=0;for(;j<unique.count;++j)if(unique.ids[j]==row.ids[i])break;
@@ -1022,9 +1019,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
         double e0=.5*(dot(f0,f0)-1),e1=.5*(dot(f1,f1)-1),e2=dot(f0,f1);
         double s0=r.c00*e0+r.c01*e1,s1=r.c01*e0+r.c11*e1,s2=r.shear*e2;
         double angle=.5*std::atan2(2*s2,s0-s1),cs=std::cos(angle),sn=std::sin(angle);
-        // Band refinement uses the smaller Gauss-Newton system; the line
-        // search below still checks the full physical energy.
-        if(!balanceSoftPins)for(unsigned mode=0;mode<2;++mode){double u=mode?-sn:cs,w=mode?cs:sn;
+        for(unsigned mode=0;mode<2;++mode){double u=mode?-sn:cs,w=mode?cs:sn;
             double stress=std::max(0.,s0*u*u+2*s2*u*w+s1*w*w);
             for(unsigned axis=0;axis<3;++axis){Row row;row.k=r.area*elasticLoading*stress;row.count=3;
                 for(unsigned c=0;c<3;++c){row.ids[c]=ids[c];row.jac[c][axis]=u*r.g0[c]+w*r.g1[c];}add(row);}}}
@@ -1073,9 +1068,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
     Soa3 gradient;gradient.resize(positions.size());std::vector<Mat3> blocks(positions.size());
     auto kernel=[&](uint32_t v){if(!topology.meshes[topology.vertexMesh[v]].active||(pinStrength[v]>=.999&&pinFrames[v]!=PinFrame::BodyAttached))return;
         Vec3 f{};Mat3 ignored;physicalBlock(v,batch,frictionReference,dt,f,ignored);
-        if(recoveryGuess){ // Gravity is already in the inertial guess.
-            if(gravityDirection==Vec3{0,0,1})f.z-=masses[v]*gravity;
-            else f=f-gravityVector(masses[v]*gravity);
+        if(recoveryGuess){f.z-=masses[v]*gravity; // Gravity is already in the inertial guess.
             f+=(recoveryGuess->get(v)-positions.get(v))*(masses[v]/(dt*dt))+
                 (recoveryGoals.get(v)-positions.get(v))*recoveryGoalWeights[v];}gradient.set(v,-f);
         blocks[v]=Mat3::identity(std::max(masses[v]*100,1e-8));
@@ -1227,9 +1220,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
     return true;
 }
 void VbdScene::physicalBlock(uint32_t v,const ContactBatch& batch,const Soa3& previous,double dt,Vec3& f,Mat3& h) const {
-    if(gravityDirection==Vec3{0,0,1})f.z+=masses[v]*gravity;
-    else f+=gravityVector(masses[v]*gravity);
-    seams.block(v,positions,f,h);
+    f.z+=masses[v]*gravity;seams.block(v,positions,f,h);
     for(uint32_t j=topology.faces.offsets[v];j<topology.faces.offsets[v+1];++j){auto face=topology.faces.ids[j];auto ids=topology.face(face);
         Vec3 force{};Mat3 block;membraneBlock(material[face],{positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2])},ids[0]==v?0:ids[1]==v?1:2,force,block);
         f+=force*elasticLoading;for(unsigned a=0;a<3;++a)for(unsigned b=0;b<3;++b)h.a[a][b]+=block.a[a][b]*elasticLoading;}
@@ -1269,7 +1260,7 @@ void VbdScene::measureSettle(double dt,const std::vector<uint8_t>& limited) {
         for(uint32_t j=batch.participation.offsets[v];j<batch.participation.offsets[v+1];++j){auto c=batch.contacts[batch.participation.ids[j]];Vec3 all{},normal{};
             contactBlock(c,v,positions,frictionReference,dt,contactStiffness,all,ignored);c.friction=0;
             contactBlock(c,v,positions,frictionReference,dt,contactStiffness,normal,ignored);components[3]+=normal;components[4]+=all-normal;}
-        components[6]=gravityVector(masses[v]*gravity);Vec3 sum{};for(unsigned c=0;c<7;++c)if(c!=5)sum+=components[c];components[5]=f-sum;
+        components[6]={0,0,masses[v]*gravity};Vec3 sum{};for(unsigned c=0;c<7;++c)if(c!=5)sum+=components[c];components[5]=f-sum;
         for(unsigned c=0;c<7;++c)settleMetrics.forceComponentL2N[c]+=dot(components[c],components[c]);
         double r=length(f)/std::max(masses[v]*std::abs(gravity),settleForceFloor);residuals.push_back(r);settleMetrics.forceMax=std::max(settleMetrics.forceMax,r);}
     std::sort(residuals.begin(),residuals.end());settleMetrics.forceP95=residuals.empty()?0:residuals[size_t(std::ceil(.95*residuals.size()))-1];
@@ -1684,7 +1675,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 // arrangement while restoring the collider; ramp gravity with
                 // closure so free sleeve pieces cannot fall off before sewing.
                 double load=(fitSewnSeams&&!constructionPending_)||seams.stitches.empty()?1:seams.progress;
-                Vec3 y = quasiStatic?positions.get(v):positions.get(v) + velocity.get(v) * dt + gravityVector(gravity * load * dt * dt);
+                Vec3 y = quasiStatic?positions.get(v):positions.get(v) + velocity.get(v) * dt + Vec3{0, 0, gravity * load * dt * dt};
                 if (pinStrength[v] >= .999 && pinFrames[v] != PinFrame::BodyAttached)
                     y = pinTargets.get(v);
                 guess.set(v, y);
@@ -1706,7 +1697,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             // so hanging equilibrium is not kicked downward by g*dt^2 every step.
             if(settleDamp) {
                 if(dynamicEmaDisplacement.size()!=positions.size()) {
-                    dynamicEmaDisplacement.assign(positions.size(),gravityVector(gravity*dt*dt));
+                    dynamicEmaDisplacement.assign(positions.size(),Vec3{0,0,gravity*dt*dt});
                     dynamicWarmStartScale=1.0;
                     dynamicWarmStartSteps=0;
                 }
@@ -1716,7 +1707,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                         if(pinStrength[v]>=.999&&pinFrames[v]!=PinFrame::BodyAttached)
                             dx.set(v,guess.get(v)-positions.get(v));
                         else
-                            dx.set(v,(velocity.get(v)*dt+gravityVector(gravity*load*dt*dt))*dynamicWarmStartScale);
+                            dx.set(v,(velocity.get(v)*dt+Vec3{0,0,gravity*load*dt*dt})*dynamicWarmStartScale);
                     }
             } else {
                 for(const auto& mesh:topology.meshes)if(mesh.active)
@@ -2248,9 +2239,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                             unsigned corner=ids[0]==v?0u:ids[1]==v?1u:2u;
                             stretchRecoveryBlock(material[face],{positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2])},corner,fabricRecoveryStretch,f,h);}
                         if(blockObserver)components[3]+=f-priorRecovery;}
-                    if(balanceSoftPins)h=DesignBlender::bandHessian(h);
-                    auto solve=[&](Vec3 force){return solvePositive(h,force,recoverStrain||balanceSoftPins);};
-                    Vec3 d = solve(f);
+                    Vec3 d = solvePositive(h, f, recoverStrain);
                     double l = length(d);
                     double maxMove=.01*retryScale;
                     double cap=l>maxMove?maxMove/l:1;
@@ -2259,14 +2248,14 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     if(limitStrain){strainRequestedMoves[v]=length(d);if(!recoverStrain||constructionPending_){double strainScale=strainFraction(v,d);d=d*strainScale;cap*=strainScale;}}
                     if(blockObserver){auto& trace=blockTraces[v];trace.vertex=v;trace.iteration=iteration;trace.color=c;
                         trace.before=positions.get(v);trace.intended=d;trace.forces=components;
-                        for(unsigned term=0;term<components.size();++term)trace.moves[term]=solve(components[term])*cap;
+                        for(unsigned term=0;term<components.size();++term)trace.moves[term]=solvePositive(h,components[term],recoverStrain)*cap;
                         trace.contacts.clear();
                         if(std::find(contactTraceVertices.begin(),contactTraceVertices.end(),v)!=contactTraceVertices.end())
                             for(uint32_t j=b.participation.offsets[v];j<b.participation.offsets[v+1];++j){
                                 const auto& contact=b.contacts[b.participation.ids[j]];Vec3 force{},difference=-contact.offset;Mat3 ignored{};
                                 contactBlock(contact,v,positions,previous,dt,contactStiffness,force,ignored);
                                 for(unsigned i=0;i<4;++i)difference+=positions.get(contact.vertices[i])*contact.weights[i];
-                                trace.contacts.push_back({contact,force,solve(force)*cap,dot(difference,contact.normal)});}}
+                                trace.contacts.push_back({contact,force,solvePositive(h,force,recoverStrain)*cap,dot(difference,contact.normal)});}}
                     dx.set(v, d);
                     if(lean){dynamicIntent.set(v,d);uint32_t cause=0;
                         if(blockObserver){auto& trace=blockTraces[v];trace.rawDatFraction=dynamicBounds.fraction(v,positions.get(v),d,&trace.datCause);
@@ -2456,16 +2445,6 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             // establish convergence. Keep at least two certified iterations.
             if(iterationObserver)iterationObserver(iteration,iterationResidual);
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
-        }
-        if(balanceSoftPins&&wasExact&&!quasiStatic&&!constructionPending_){
-            // Resolve the garment's load through the soft band, including
-            // frozen boundaries, with the same inertial/contact energy.
-            recoveryGoals=positions;recoveryGoalWeights.assign(positions.size(),0);
-            recoveryGuess=&guess;frictionReference=previous;
-            // A garment too large for this solve keeps the local result: a softer band.
-            try{quasiStaticIteration(dt,stepLimited);}catch(const StaticBudgetError&){}
-            recoveryGuess=nullptr;
-            epochReady=false;dynamicEpochValid=false;candidateCache.valid=false;
         }
         const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&gravity!=0;
         if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation)){

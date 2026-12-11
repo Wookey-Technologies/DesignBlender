@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 7  # must equal dbs_version() in native/capi.cpp
+_VERSION = 8  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -41,7 +41,6 @@ def _load():
             ("start", ct.c_int, [session, real, real, real]),
             ("step", ct.c_int, [session, real]),
             ("set_gravity", ct.c_int, [session, real]),
-            ("set_gravity_vector", ct.c_int, [session, real, real, real]),
             ("grab", ct.c_int, [session, array, array, count]),
             ("release", None, [session]),
             ("positions", ct.c_int, [session, array]),
@@ -153,9 +152,6 @@ class _Simulation:
                     across = _array(hold.across, np.float64, len(ids), 3)
                     self._call("add_hold", ids.ctypes.data, stiffness.ctypes.data, reference.ctypes.data,
                                across.ctypes.data, len(ids))
-            if np.ndim(gravity):
-                self.set_gravity(gravity)
-                gravity = float(np.linalg.norm(gravity))
             self._call("start", float(gravity), -np.inf if floor is None else floor, radius)
         except BaseException:
             self.close()
@@ -183,10 +179,7 @@ class _Simulation:
         return self._library.dbs_motion(self._session) if self._session else 0.0
 
     def set_gravity(self, gravity):
-        if np.ndim(gravity) == 0:
-            self._call("set_gravity", gravity)
-        else:
-            self._call("set_gravity_vector", *_array(gravity, np.float64, 3))
+        self._call("set_gravity", gravity)
 
     def grab(self, vertices, targets):
         ids = _array(vertices, np.uint32, len(vertices))

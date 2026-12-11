@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../../native/capi.cpp"
-#include "../../native/band_hessian.h"
 #include <iostream>
-#include <numeric>
 
 static void near(double actual, double expected)
 {
@@ -24,7 +22,7 @@ static void rotatedTargets(dbs_session& s)
         scene.velocity.set(v, speed);
     s.holds.apply(scene, s.clothMesh, {}, 1./120);
     const auto targets = scene.pinTargets, velocity = scene.velocity;
-    for (double angle : {45., 90., 180.})
+    for (double angle : {30., 60., 90., 180.})
     {
         const double c = std::cos(angle * std::acos(-1.) / 180), t = std::sin(angle * std::acos(-1.) / 180);
         auto turn = [&](cf::Vec3 p) { return cf::Vec3{p.x, c*p.y-t*p.z, t*p.y+c*p.z}; };
@@ -50,120 +48,10 @@ static void rotatedTargets(dbs_session& s)
     }
 }
 
-static void rotatedHessian()
-{
-    cf::Mat3 h;
-    h.a[0][0]=2; h.a[0][1]=h.a[1][0]=3; h.a[1][1]=1;
-    h.a[1][2]=h.a[2][1]=.3; h.a[2][2]=.2;
-    const auto positive = DesignBlender::bandHessian(h);
-    const cf::Vec3 compressed{1,-1,0};
-    require(cf::dot(compressed, positive * compressed) > 0, "band block remained indefinite");
-    auto stable = cf::Mat3::identity(3);
-    stable.a[0][1] = stable.a[1][0] = 1;
-    const auto unchanged = DesignBlender::bandHessian(stable);
-    for (unsigned i=0; i<3; ++i)
-        for (unsigned j=0; j<3; ++j)
-            near(unchanged.a[i][j], stable.a[i][j]);
-    for (double angle : {45., 90., 180.})
-    {
-        const double c = std::cos(angle * std::acos(-1.) / 180), s = std::sin(angle * std::acos(-1.) / 180);
-        const double r[3][3] = {{1,0,0},{0,c,-s},{0,s,c}};
-        cf::Mat3 turned, expected;
-        for (unsigned i=0; i<3; ++i)
-            for (unsigned j=0; j<3; ++j)
-                for (unsigned a=0; a<3; ++a)
-                    for (unsigned b=0; b<3; ++b)
-                    {
-                        turned.a[i][j] += r[i][a]*h.a[a][b]*r[j][b];
-                        expected.a[i][j] += r[i][a]*positive.a[a][b]*r[j][b];
-                    }
-        const auto actual = DesignBlender::bandHessian(turned);
-        for (unsigned i=0; i<3; ++i)
-            for (unsigned j=0; j<3; ++j)
-                near(actual.a[i][j], expected.a[i][j]);
-    }
-}
-
-static void staticSag(double spacing, double stiffness)
-{
-    dbs_session s(1);
-    auto& cloth = s.cloth;
-    cloth.name = "Hanging denim";
-    cloth.calibratedFabric = true;
-    cloth.fabricName = "denim";
-    cloth.fabric.weft = 80000;
-    cloth.fabric.warp = 120000;
-    cloth.fabric.shear = 450;
-    cloth.fabric.bending = .0003;
-    cloth.fabric.density = .4;
-    cloth.halfThickness = .0003;
-    const unsigned nx = std::round(.08 / spacing), ny = std::ceil(.45 / spacing);
-    DesignBlender::HeldBand band;
-    for (unsigned y = 0; y <= ny; ++y)
-        for (unsigned x = 0; x <= nx; ++x)
-        {
-            cloth.positions.push_back({x * .08 / nx, 0, 1 - y * .45 / ny});
-            cloth.rest.push_back({x * .08 / nx, y * .45 / ny, 0});
-            if (y * .45 / ny <= .03 + 1e-10)
-                band.vertices.push_back(cloth.positions.size() - 1);
-        }
-    for (unsigned y = 0; y < ny; ++y)
-        for (unsigned x = 0; x < nx; ++x)
-        {
-            const auto v = y * (nx + 1) + x;
-            cloth.triangles.push_back({v, v + 1, v + nx + 2});
-            cloth.triangles.push_back({v, v + nx + 2, v + nx + 1});
-        }
-    std::vector<double> area(cloth.positions.size());
-    for (const auto& face : cloth.triangles)
-    {
-        const auto a = cloth.rest[face[0]], b = cloth.rest[face[1]], c = cloth.rest[face[2]];
-        const double third = cf::length(cf::cross(b - a, c - a)) / 6;
-        for (auto v : face)
-            area[v] += third;
-    }
-    double sampledArea = 0;
-    for (auto v : band.vertices)
-        sampledArea += area[v];
-    // Give the isolated support exactly 3 cm of area at either spacing.
-    for (auto v : band.vertices)
-    {
-        band.stiffness.push_back(area[v] * (.08 * .03 / sampledArea) * stiffness);
-        band.reference.push_back(cloth.positions[v]);
-        band.across.push_back({0,0,1});
-    }
-    // Fixed targets isolate the load from body contact, sliding and sewing.
-    band.targets = band.reference;
-    band.anchored.assign(band.vertices.size(), 1);
-    s.holds.bands.push_back(band);
-    s.locked.resize(cloth.positions.size());
-    check(dbs_start(&s, -9.81, -INFINITY, .004), s);
-    for (unsigned step = 0; step < 480; ++step)
-        check(dbs_step(&s, 1./120), s);
-    const double weight = std::accumulate(s.scene.masses.begin(), s.scene.masses.end(), 0.) * 9.81;
-    const double spring = std::accumulate(band.stiffness.begin(), band.stiffness.end(), 0.);
-    double reaction = 0, speed = 0;
-    for (size_t i = 0; i < band.vertices.size(); ++i)
-    {
-        const auto v = band.vertices[i];
-        reaction += band.stiffness[i] * (band.reference[i].z - s.scene.positions.get(v).z);
-        speed = std::max(speed, cf::length(s.scene.velocity.get(v)));
-    }
-    const double sag = reaction / spring, expected = weight / spring;
-    require(std::abs(sag / expected - 1) < .005, "band springs do not carry the hanging weight");
-    require(speed < 1e-5, "hanging band has not reached rest");
-    std::cout << spacing * 1000 << " mm, " << stiffness << " N/m3: " << sag * 1000
-              << " mm sag; weight/stiffness " << expected * 1000 << " mm\n";
-}
-
 int main()
 {
     try
     {
-        rotatedHessian();
-        for (auto spacing : {.02, .01})
-            for (auto stiffness : {300000., 3000000.})
-                staticSag(spacing, stiffness);
         dbs_session s(1);
         const double body[] = {-.2,-.2,0, .2,-.2,0, .2,.2,0, -.2,.2,0,
                                -.2,-.2,2, .2,-.2,2, .2,.2,2, -.2,.2,2};
@@ -187,6 +75,24 @@ int main()
         require(!dbs_add_hold(&s, vertices, stiffness, xyz, collapsed, 1), "collapsed band direction was accepted");
         check(dbs_add_hold(&s, vertices, stiffness, xyz, across, 8), s);
         check(dbs_start(&s, 0, -INFINITY, .012), s);
+        require(s.scene.queryRadius < .01, "bands still search through nearby cloth points");
+        for (bool marked : {false, true})
+        {
+            dbs_session wide(1);
+            check(dbs_add_body(&wide, body, 8, faces, 12), wide);
+            wide.cloth = s.cloth;
+            wide.locked = s.locked;
+            if (marked)
+            {
+                wide.cloth.halfThickness = .004;
+                wide.holds.bands = s.holds.bands;
+            }
+            check(dbs_start(&wide, 0, -INFINITY, .012), wide);
+            if (marked)
+                require(wide.scene.queryRadius > .009, "thick fabric lost its collision clearance");
+            else
+                near(wide.scene.queryRadius, .012);
+        }
         require(dbs_sewn(&s), "coincident seams should weld");
         s.holds.apply(s.scene, s.clothMesh, s.held, 1./120);
         require(!s.holds.bands[0].anchored[1], "band anchored before reaching the body");

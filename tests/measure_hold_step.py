@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare the unchanged path to a main library and backend saved in build/."""
+"""Alternate one-thread runs using process CPU time; main library/backend in build/."""
 
 import importlib.util
 import json
+from dataclasses import replace
 from pathlib import Path
 import statistics
 import sys
@@ -20,6 +21,13 @@ from designblender.core.document import new_garment
 from designblender.solver import sansar_clothfit
 from samples import add_rectangle
 from test_solver import STEP, ellipsoid
+from held_bands import skirt
+
+
+def single_thread(backend):
+    library = backend._load()
+    create = library.dbs_create
+    library.dbs_create = lambda _: create(1)
 
 
 def benchmark():
@@ -27,6 +35,8 @@ def benchmark():
     main = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(main)
     main.LIBRARY = str(ROOT / "build/main_solver.dylib")
+    single_thread(main)
+    single_thread(sansar_clothfit)
     garment = new_garment("Step comparison")
     garment.particle_distance = .01
     add_rectangle(garment, "Panel", .93, .93)
@@ -51,9 +61,9 @@ def benchmark():
                 costs = {label: [] for label, _ in sims}
                 for step in range(90):
                     for label, sim in sims[::(-1 if step % 2 else 1)]:
-                        began = time.perf_counter()
+                        began = time.process_time()
                         sim.step(STEP)
-                        costs[label].append((time.perf_counter() - began) * 1000)
+                        costs[label].append((time.process_time() - began) * 1000)
                 for label, sim in sims:
                     ms = statistics.mean(costs[label])
                     record = dict(case="body" if with_body else "fall", backend=label, repeat=repeat,
@@ -64,11 +74,53 @@ def benchmark():
         finally:
             for _, sim in sims:
                 sim.close()
-    (ROOT / "build/hold-step.json").write_text(json.dumps(records, indent=2) + "\n")
+
     for case in ("fall", "body"):
         values = [statistics.median([r["ms_per_step"] for r in records if r["case"] == case and r["backend"] == label])
                   for label in ("main", "held-band branch")]
         print(case, values, "ratio", values[1] / values[0], "bitwise identical positions", flush=True)
+    for distance, repeats in ((.02, 1), (.01, 3), (.006, 1)):
+        records.extend(held_costs(distance, repeats))
+    (ROOT / "build/hold-step.json").write_text(json.dumps(records, indent=2) + "\n")
+
+
+def held_costs(distance, repeats):
+    _, mesh, data, body = skirt(distance)
+    records = []
+    for repeat in range(repeats):
+        variants = [("unmarked", replace(data, holds=[])), ("held", data)]
+        sims = [(label, sansar_clothfit.start(cloth, [body])) for label, cloth in variants]
+        costs = {label: {"sewing": [], "draping": []} for label, _ in sims}
+        try:
+            for step in range(840):
+                for label, sim in sims[::(-1 if (step + repeat) % 2 else 1)]:
+                    phase = "draping" if sim.sewn() else "sewing"
+                    if phase == "draping" and len(costs[label][phase]) == 240:
+                        continue
+                    began = time.process_time()
+                    sim.step(STEP)
+                    costs[label][phase].append((time.process_time() - began) * 1000)
+                if all(len(costs[label]["draping"]) == 240 for label, _ in sims):
+                    break
+            for label, sim in sims:
+                assert len(costs[label]["draping"]) == 240, "skirt did not finish sewing and draping"
+                assert sim.sewn(), "skirt did not close"
+                for phase, values in costs[label].items():
+                    record = dict(case=phase, backend=label, repeat=repeat,
+                                  points=len(mesh.rest), steps=len(values), ms_per_step=statistics.mean(values))
+                    records.append(record)
+                    print(json.dumps(record), flush=True)
+        finally:
+            for _, sim in sims:
+                sim.close()
+    for phase, limit in (("sewing", 2), ("draping", 1.2)):
+        values = [statistics.median([r["ms_per_step"] for r in records
+                                    if r["case"] == phase and r["backend"] == label])
+                  for label in ("unmarked", "held")]
+        ratio = values[1] / values[0]
+        print(len(mesh.rest), "points", phase, values, "held/unmarked CPU ratio", ratio, flush=True)
+        assert ratio <= limit, f"held {phase} exceeded {limit} times unmarked CPU time"
+    return records
 
 
 if __name__ == "__main__":

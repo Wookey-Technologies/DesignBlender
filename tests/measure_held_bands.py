@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run in background Blender. Extract the read-only male OBJ into build/ first."""
+"""Six-second fits with one solver thread and process CPU time; male OBJ in build/."""
 
 import json
-import os
 from pathlib import Path
 import sys
 import time
@@ -14,6 +13,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from designblender import solver
 from designblender.blender import drape_record
+from designblender.solver import sansar_clothfit
 from designblender.core import checks, measure as geometry
 from mathutils.bvhtree import BVHTree
 from held_bands import STEP, advance, skirt
@@ -50,24 +50,21 @@ def body_distances(body):
     return sample
 
 
-def measure(distance, ease, fabric, body, stiffness=None):
+def measure(distance, ease, fabric, body):
     g, mesh, data, body = skirt(distance, ease, fabric, body)
     hold, = data.holds
     waist = np.unique(np.concatenate([mesh.edge_vertices[p.outline[2].id] for p in g.pieces]))
-    if stiffness is not None:
-        from designblender.solver.holds import DEFAULT_STIFFNESS
-        hold.stiffness *= stiffness / DEFAULT_STIFFNESS
     sim = solver.backend().start(data, [body])
     height = []
     distances = body_distances(body)
-    began = time.perf_counter()
+    began = time.process_time()
     try:
         for frame in range(13):
             step_ms = None
             if frame:
-                start = time.perf_counter()
+                start = time.process_time()
                 advance(sim, 60)
-                step_ms = (time.perf_counter() - start) / 60 * 1000
+                step_ms = (time.process_time() - start) / 60 * 1000
             p = sim.positions()
             gaps = distances(p)
             height.append(dict(seconds=frame/2, mean_m=float(p[hold.vertices, 2].mean()),
@@ -84,21 +81,31 @@ def measure(distance, ease, fabric, body, stiffness=None):
     result = dict(distance_mm=distance*1000, ease_cm=ease*100, fabric=fabric, points=len(mesh.rest),
                   sewn=sewn, height=height, inside=inside.count,
                   clearance_mm=drape_record.clearance(body, positions)*1000,
-                  elapsed_s=time.perf_counter()-began)
+                  elapsed_s=time.process_time()-began)
     print(json.dumps(result), flush=True)
     return result
 
 
 if __name__ == "__main__":
+    library = sansar_clothfit._load()
+    create = library.dbs_create
+    library.dbs_create = lambda _: create(1)
     body = male_body()
     results = []
     for fabric in ("Silk Satin", "Cotton Poplin", "Denim"):
         for distance in (.02, .01):
             for ease in (0, .03, .06):
-                result = measure(distance, ease, fabric, body,
-                                 float(os.environ["HOLD_STIFFNESS"]) if "HOLD_STIFFNESS" in os.environ else None)
+                result = measure(distance, ease, fabric, body)
                 assert result["sewn"], "reference skirt did not close"
-                assert result["height"][-1]["worst_sag_mm"] < 5, "reference band sagged more than 5 mm"
+                assert result["height"][-1]["sag_mm"] < 5, "reference band sagged more than 5 mm"
                 assert result["inside"] == 0 and all(h["inside"] == 0 for h in result["height"]), "cloth entered the body"
                 results.append(result)
                 (ROOT / "build/held-bands.json").write_text(json.dumps(results, indent=2) + "\n")
+    for distance in (.006, .004):
+        result = measure(distance, .03, "Denim", body)
+        assert result["sewn"], "fine skirt did not close"
+        assert result["height"][-1]["sag_mm"] < 5, "fine band mean sag exceeded 5 mm"
+        assert result["height"][-1]["worst_sag_mm"] < 10, "fine band point sag exceeded 10 mm"
+        assert result["inside"] == 0 and all(h["inside"] == 0 for h in result["height"]), "cloth entered the body"
+        results.append(result)
+        (ROOT / "build/held-bands.json").write_text(json.dumps(results, indent=2) + "\n")

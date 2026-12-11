@@ -7,7 +7,7 @@ from designblender.core import curves, held_points
 from designblender.core.document import Attachment, Span, new_garment
 from designblender.core.editing import edge_curve
 from designblender.core.meshing import GarmentMesh
-from designblender.solver.holds import DEFAULT_STIFFNESS, body_holds
+from designblender.solver.holds import body_holds
 from samples import add_rectangle
 
 
@@ -70,7 +70,7 @@ class HeldPointsTest(unittest.TestCase):
         self.mesh.triangle_piece = np.zeros(2, int)
         positions = np.column_stack([self.mesh.rest, np.ones(4)])
         hold, = body_holds(self.g, self.mesh, positions)
-        np.testing.assert_allclose(hold.stiffness / DEFAULT_STIFFNESS, [1/3, 1/6, 1/3, 1/6])
+        np.testing.assert_allclose(hold.stiffness, np.array([1/3, 1/6, 1/3, 1/6]) * 30_000_000)
         positions[:] = 0
         self.assertTrue((hold.reference[:, 2] == 1).all())
         self.hold.stiffness = 100
