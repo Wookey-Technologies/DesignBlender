@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fabric presets and editing operations for fabrics and piece properties.
 
-The preset numbers below are typical starting values for each kind of cloth,
-not measurements of one specific fabric.
-
 Each editing function checks document and mesher limits before changing
 anything, and raises EditError on bad input while leaving the garment intact.
 """
@@ -16,105 +13,13 @@ import numpy as np
 from . import curves, editing, meshing
 from .document import Fabric
 from .editing import EditError
+from .fabric_presets import PRESETS
 
 PIECE_STATES = ("active", "frozen", "off")
 
 _UNSET = object()
 
 _POSITIVE_FABRIC_FIELDS = ("density", "stretch_warp", "stretch_weft", "shear", "thickness")
-
-# Typical starting values in SI units (kg/m^2, N/m, N m, dimensionless, m) and
-# linear RGB. Not measurements of one specific cloth.
-PRESETS = {
-    "Cotton Poplin": {
-        "density": 0.12,
-        "stretch_warp": 3000.0,
-        "stretch_weft": 3000.0,
-        "shear": 25.0,
-        "bend_warp": 6e-6,
-        "bend_weft": 5e-6,
-        "friction": 0.30,
-        "thickness": 0.0004,
-        "color": (0.82, 0.80, 0.76),
-    },
-    "Linen": {
-        "density": 0.16,
-        "stretch_warp": 4000.0,
-        "stretch_weft": 3500.0,
-        "shear": 25.0,
-        "bend_warp": 1.2e-5,
-        "bend_weft": 1e-5,
-        "friction": 0.35,
-        "thickness": 0.0005,
-        "color": (0.64, 0.56, 0.42),
-    },
-    "Silk Satin": {
-        "density": 0.09,
-        "stretch_warp": 2500.0,
-        "stretch_weft": 2000.0,
-        "shear": 12.0,
-        "bend_warp": 3e-6,
-        "bend_weft": 2e-6,
-        "friction": 0.20,
-        "thickness": 0.0003,
-        "color": (0.76, 0.66, 0.58),
-    },
-    "Chiffon": {
-        "density": 0.04,
-        "stretch_warp": 1500.0,
-        "stretch_weft": 1500.0,
-        "shear": 6.0,
-        "bend_warp": 1e-6,
-        "bend_weft": 1e-6,
-        "friction": 0.25,
-        "thickness": 0.0003,
-        "color": (0.70, 0.65, 0.78),
-    },
-    "Wool Suiting": {
-        "density": 0.26,
-        "stretch_warp": 3000.0,
-        "stretch_weft": 2500.0,
-        "shear": 30.0,
-        "bend_warp": 1.2e-5,
-        "bend_weft": 9e-6,
-        "friction": 0.35,
-        "thickness": 0.0006,
-        "color": (0.10, 0.11, 0.13),
-    },
-    "Denim": {
-        "density": 0.40,
-        "stretch_warp": 6000.0,
-        "stretch_weft": 4500.0,
-        "shear": 80.0,
-        "bend_warp": 4.5e-5,
-        "bend_weft": 3e-5,
-        "friction": 0.40,
-        "thickness": 0.0010,
-        "color": (0.06, 0.11, 0.26),
-    },
-    "Jersey Knit": {
-        "density": 0.18,
-        "stretch_warp": 400.0,
-        "stretch_weft": 250.0,
-        "shear": 60.0,
-        "bend_warp": 3e-6,
-        "bend_weft": 2.5e-6,
-        "friction": 0.35,
-        "thickness": 0.0006,
-        "color": (0.28, 0.36, 0.42),
-    },
-    "Leather": {
-        "density": 0.70,
-        "stretch_warp": 8000.0,
-        "stretch_weft": 8000.0,
-        "shear": 2000.0,
-        "bend_warp": 1.5e-4,
-        "bend_weft": 1.5e-4,
-        "friction": 0.50,
-        "thickness": 0.0012,
-        "color": (0.18, 0.08, 0.04),
-    },
-}
 
 
 # --- Helpers ------------------------------------------------------------------
@@ -168,6 +73,17 @@ def add_fabric(garment, preset="Cotton Poplin"):
     """Add a new fabric from `PRESETS` with an unused name."""
     values = _preset_values(preset)
     fabric = Fabric(id=garment.new_id("fabric"), name=_unused_name(garment, preset), **values)
+    garment.fabrics.append(fabric)
+    from . import colorways
+    colorways.sync(garment)
+    return fabric
+
+
+def add_saved_fabric(garment, name, values):
+    """Add a new fabric with the `set_fabric` values it was saved with."""
+    fabric = Fabric(id="", name=_unused_name(garment, name))
+    set_fabric(replace(garment, fabrics=[fabric]), fabric.id, **values)
+    fabric.id = garment.new_id("fabric")
     garment.fabrics.append(fabric)
     from . import colorways
     colorways.sync(garment)

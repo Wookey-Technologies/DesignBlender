@@ -5,13 +5,8 @@ Around Body Part click-and-drag placement, and user-saved starters.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
-import os
-import re
-import tempfile
-import unicodedata
 from collections import OrderedDict
 from pathlib import Path
 
@@ -28,7 +23,7 @@ from mathutils.bvhtree import BVHTree
 from ..core import body_guides, colorways, document, meshing, placement, starters
 from ..core.editing import EditError
 from ..core.starters import AROUND_BODY_KINDS, HUMAN_GUIDE_KINDS, STARTER_IDS, STARTER_KINDS, StarterError
-from . import body, graphic_look, starter_looks, shape_object, state, store
+from . import body, graphic_look, saved_files, starter_looks, shape_object, state, store
 from .delaunay import cdt
 
 _SAVED_PREFIX = "saved:"
@@ -38,8 +33,8 @@ _AXIS_COLOR = (1.0, 0.85, 0.25, 0.85)
 _MAX_STARTER_BYTES = 8 * 1024 * 1024
 
 _starter_items_cache = []
-_saved_list_cache = None     # (folder_str, sig_tuple, [(display, Path), ...])
-_saved_name_cache = {}       # (path_str, ino, mtime_ns, size) -> display_name
+_saved_list_cache = None     # both kept by saved_files.listing
+_saved_name_cache = {}
 _clearance_cache = OrderedDict()  # (id_v, shape_v, id_t, shape_t) -> BodyClearanceSurface
 _custom_starters_dir = None  # optional override for tests
 
@@ -54,39 +49,16 @@ def starters_dir(create=False):
         if create:
             folder.mkdir(parents=True, exist_ok=True)
         return folder
-    root_pkg = __package__.rsplit(".blender", 1)[0]
-    try:
-        path = bpy.utils.extension_path_user(root_pkg, path="starters", create=create)
-        if path:
-            return Path(path)
-    except ValueError:
-        pass
-    fallback = bpy.utils.user_resource("DATAFILES", path="designblender/starters", create=create)
-    if fallback:
-        return Path(fallback)
-    folder = Path.home() / ".designblender" / "starters"
-    if create:
-        folder.mkdir(parents=True, exist_ok=True)
-    return folder
+    return saved_files.folder("starters", create)
 
 
 def _normalize_starter_name(name):
-    if not isinstance(name, str):
-        raise StarterError("Enter a name for the starter")
-    display = unicodedata.normalize("NFC", name.strip())
-    if not display or not any(ch.isalnum() for ch in display):
-        raise StarterError("Starter name must include letters or numbers")
-    return display
+    return saved_files.clean_name(name, "starter", StarterError)
 
 
 def _safe_stem(name):
     """Portable, collision-free ASCII filename stem for any Unicode starter name."""
-    display = _normalize_starter_name(name)
-    slug = re.sub(r"[^A-Za-z0-9-]+", "_", display).strip("_")[:48]
-    if not slug:
-        slug = "starter"
-    digest = hashlib.sha256(display.encode("utf-8")).hexdigest()[:12]
-    return f"{slug}-{digest}"
+    return saved_files.stem(_normalize_starter_name(name), "starter")
 
 
 def _starter_path(name, create_dir=False):
@@ -96,65 +68,14 @@ def _starter_path(name, create_dir=False):
 
 def _read_starter_display_name(path):
     """Read `starter_name` from a saved starter JSON file, regardless of key order."""
-    fallback = path.stem.replace("_", " ")
-    try:
-        if path.stat().st_size > _MAX_STARTER_BYTES:
-            return fallback
-        data = json.loads(path.read_bytes().decode("utf-8-sig"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return fallback
-    if isinstance(data, dict) and isinstance(data.get("starter_name"), str) and data["starter_name"].strip():
-        return data["starter_name"].strip()
-    return fallback
+    return saved_files.read_name(path, "starter_name", _MAX_STARTER_BYTES)
 
 
 def list_saved_starters():
     """Return sorted list of (display_name, Path) for saved starter files, cached by stat."""
     global _saved_list_cache
-    folder = starters_dir(create=False)
-    folder_str = str(folder)
-    if not folder.is_dir():
-        _saved_list_cache = None
-        return []
-
-    raw_entries = []
-    try:
-        with os.scandir(folder) as it:
-            for entry in it:
-                if not entry.name.endswith(".json") or entry.name.startswith("."):
-                    continue
-                try:
-                    st = entry.stat()
-                except OSError:
-                    continue
-                if not entry.is_file():
-                    continue
-                raw_entries.append((entry.name, st.st_ino, st.st_mtime_ns, st.st_size, Path(entry.path)))
-    except OSError:
-        return []
-
-    raw_entries.sort(key=lambda item: item[0])
-    sig = tuple((name, ino, mtime_ns, size) for name, ino, mtime_ns, size, _ in raw_entries)
-    if _saved_list_cache is not None and _saved_list_cache[0] == folder_str and _saved_list_cache[1] == sig:
-        return list(_saved_list_cache[2])
-
-    entries = []
-    live_keys = set()
-    for name, ino, mtime_ns, size, path in raw_entries:
-        fkey = (str(path), ino, mtime_ns, size)
-        live_keys.add(fkey)
-        display = _saved_name_cache.get(fkey)
-        if display is None:
-            display = _read_starter_display_name(path)
-            _saved_name_cache[fkey] = display
-        entries.append((display, path))
-
-    # Drop stale per-file cache entries from this folder.
-    for old_key in [k for k in _saved_name_cache if k[0].startswith(folder_str) and k not in live_keys]:
-        _saved_name_cache.pop(old_key, None)
-
-    entries.sort(key=lambda item: (item[0].casefold(), item[0], str(item[1])))
-    _saved_list_cache = (folder_str, sig, tuple(entries))
+    entries, _saved_list_cache = saved_files.listing(
+        starters_dir(), _saved_list_cache, _saved_name_cache, _read_starter_display_name)
     return entries
 
 
@@ -185,38 +106,14 @@ def save_starter_file(root, name, overwrite=False):
     if images_meta:
         payload["images"] = images_meta
 
-    tmp_path = None
     try:
         library = starter_looks.save(root, path)
         if library:
             payload["colorway_library"] = library
-        text = json.dumps(payload, indent=1, ensure_ascii=False, allow_nan=False)
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            newline="\n",
-            dir=path.parent,
-            prefix=".tmp-starter-",
-            suffix=".json",
-            delete=False,
-        ) as fh:
-            tmp_path = Path(fh.name)
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_path, path)
-        tmp_path = None
-        for previous in path.parent.glob(path.stem + '.*.looks.blend'):
-            if previous.name != library:
-                previous.unlink(missing_ok=True)
+        saved_files.write_json(path, payload, starter_looks.TEMPORARY)
+        saved_files.remove_companions(path, starter_looks.ENDING, keep=library)
     except OSError as error:
         raise StarterError(f"Could not save starter: {error}") from error
-    finally:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
     return path
 
 
@@ -257,7 +154,7 @@ def load_starter_file(path):
     images_meta = data.get("images") if isinstance(data.get("images"), dict) else {}
     library = data.get('colorway_library')
     if library:
-        if not isinstance(library, str) or not re.fullmatch(re.escape(path.stem) + r'\.[a-f0-9]{16}\.looks\.blend', library):
+        if not saved_files.owns(path, library, starter_looks.ENDING):
             raise StarterError('Saved colorway material library has an invalid name')
         images_meta[starter_looks.META] = str(path.parent / library)
     display_name = data.get("starter_name") if isinstance(data.get("starter_name"), str) else path.stem
@@ -1279,8 +1176,7 @@ class DESIGNBLENDER_OT_delete_saved_starter(Operator):
             settings.starter = STARTER_IDS[0]
         try:
             path.unlink()
-            for library in path.parent.glob(path.stem + '.*.looks.blend'):
-                library.unlink(missing_ok=True)
+            saved_files.remove_companions(path, starter_looks.ENDING)
         except OSError as error:
             self.report({"ERROR"}, f"Could not delete starter: {error}")
             return {"CANCELLED"}

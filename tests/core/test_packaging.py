@@ -35,6 +35,7 @@ class StagingTest(unittest.TestCase):
         self.write("build/native/solver.cpp.o.d", "solver.o: \\\n  " + escaped + "\n")
         self.write("designblender/__init__.py", "# add-on")
         self.write("designblender/solver/backend.py", "# backend")
+        self.write("designblender/blender/fabric_pictures/denim.jpg", "picture")
         self.write("designblender/" + str(package.LIBRARY), "native library")
 
     def write(self, name, text):
@@ -48,6 +49,7 @@ class StagingTest(unittest.TestCase):
         self.assertEqual(name, "designblender-1.2.3-macos-arm64.zip")
         self.assertEqual((self.folder / package.LIBRARY).read_text(), "native library")
         self.assertEqual((self.folder / "solver/backend.py").read_text(), "# backend")
+        self.assertEqual((self.folder / "blender/fabric_pictures/denim.jpg").read_text(), "picture")
         for name in ("LICENSE", "NOTICE"):
             self.assertEqual((self.folder / name).read_text(), "Our " + name)
             self.assertEqual((self.folder / "licenses/SansarClothFit" / name).read_text(), "Solver " + name)
@@ -61,11 +63,13 @@ class StagingTest(unittest.TestCase):
 
     def test_stale_binaries_tests_caches_and_native_sources_are_left_out(self):
         for name in ("solver/bin/stale.dll", "solver/bin/stale.py", "tests/test_old.py",
-                     "__pycache__/cached.py", ".hidden/tool.py", "core/cache.pyc", "solver/native.cpp"):
+                     "__pycache__/cached.py", ".hidden/tool.py", "core/cache.pyc", "solver/native.cpp",
+                     "blender/fabric_pictures/notes.txt", "blender/drawing.jpg"):
             self.write("designblender/" + name, "leave out")
         package.stage(self.root, self.folder, self.eigen)
         files = {str(p.relative_to(self.folder)) for p in self.folder.rglob("*") if p.is_file()}
         self.assertEqual(files, {"__init__.py", "solver/backend.py", str(package.LIBRARY),
+                                 "blender/fabric_pictures/denim.jpg",
                                  "blender_manifest.toml", "LICENSE", "NOTICE",
                                  "licenses/SansarClothFit/LICENSE", "licenses/SansarClothFit/NOTICE",
                                  "licenses/Eigen/NOTICE"}

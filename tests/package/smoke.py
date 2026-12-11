@@ -39,6 +39,10 @@ def main():
     print("Installed solver quarantine:", "com.apple.quarantine" in attributes, flush=True)
     assert backend.unavailable() is None, backend.unavailable()
 
+    library = installed("blender.fabric_library_tools")
+    for name in installed("core.fabrics").PRESETS:
+        assert (library.PICTURES / library.picture_file(name)).is_file(), f"No picture for {name}"
+
     garment = document.new_garment("Package fitting")
     garment.particle_distance = 0.025
     front, back = [editing.add_rectangle(garment, name, (0, 0), (0.5, 0.6))

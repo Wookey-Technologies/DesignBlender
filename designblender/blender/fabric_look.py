@@ -6,6 +6,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import document, fabrics
+from ..core.fabric_presets import DEFAULT_ROUGHNESS
 from . import graphic_look, shape_object, store
 
 image_for_graphic = graphic_look.image_for_graphic
@@ -58,7 +59,7 @@ def _new(fabric):
     surface = nodes.new("ShaderNodeBsdfPrincipled")
     surface.name, surface.location = SURFACE, (180, 0)
     surface.inputs["Base Color"].default_value = (*fabric.color, 1)
-    surface.inputs["Roughness"].default_value = 0.8
+    surface.inputs["Roughness"].default_value = DEFAULT_ROUGHNESS
     output = nodes.new("ShaderNodeOutputMaterial")
     output.location = (500, 0)
     links.new(uv.outputs["UV"], mapping.inputs["Vector"])
@@ -102,6 +103,12 @@ def duplicate(root, source, target):
     mat.name = target.name
     root[MATERIALS][target.id] = mat
     root[_COLORS][target.id] = target.color
+
+
+def set_roughness(mat, value):
+    surface = node(mat, SURFACE)
+    if surface:
+        surface.inputs["Roughness"].default_value = value
 
 
 def width(mat):

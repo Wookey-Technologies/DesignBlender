@@ -773,11 +773,32 @@ shape but leaves out the pins, so check that the garment stays up without them.
 ## Fabric and graphics
 
 In **Piece**, choose a **Fabric**, or leave **Default (…)** so it follows the
-garment's default. In **Fabric**, click the fabric to edit. **Add Preset** adds
-one; **Apply Preset** replaces the chosen fabric's values and color. The copy
-icon is **Duplicate Fabric**. The trash icon is **Delete Fabric**. **Make Default**
+garment's default. In **Fabric**, click the fabric to edit. The copy icon is
+**Duplicate Fabric**. The trash icon is **Delete Fabric**. **Make Default**
 assigns it to pieces without their own fabric. You cannot delete the default;
 make another fabric default first. Deleted fabric assignments return to the default.
+
+**Fabric Library** has 30 built-in fabrics and any you save. Click the large
+picture to see them all, then click one. To narrow the pictures, choose a group
+or type part of a name in **Search**. Every picture shows the same round cloth
+hung over a small plate, so you can compare folds and shine.
+
+| Fabric Library button | Meaning |
+| --- | --- |
+| **Add** | Add the pictured fabric to the garment. |
+| **Replace** | Turn the fabric you chose in the Fabric panel into the pictured one. Its name and pieces stay. A built-in fabric also keeps the **Texture** you chose; a saved fabric brings its own. |
+| **Save '…'** | Save the chosen fabric to **My Fabrics**, with its values, color, images and material, for use in any file. Making the picture takes a few seconds. To update a saved fabric, use its name and turn on **Replace Saved Fabric**. |
+| Pencil and trash icons | Rename or delete the pictured fabric of yours. Garments that already use it do not change. |
+
+Color, texture and material change only in the colorway you are editing;
+choose **Use in All Colorways** to copy them. How the cloth behaves is the same
+in every colorway. A saved fabric holds its own copy of each image, so you can
+move or delete the image file. If an image was already missing, the fabric still
+loads and says so. Lace, mesh and sheer fabrics are drawn solid.
+
+Saving includes unsaved texture paint and every UDIM tile. The original image
+and its files stay as they were. Rename and Delete keep the fabric named in
+their dialog, even if another window changes the library selection.
 
 | Fabric control | Meaning |
 | --- | --- |
@@ -790,7 +811,8 @@ make another fabric default first. Deleted fabric assignments return to the defa
 | **Warp Bend (µN·m)**, **Weft Bend (µN·m)** | Resistance to bending in those directions. |
 | **Friction**, **Thickness (mm)** | Sliding resistance and physical cloth thickness. Used pieces share the highest friction and thickness in the garment for contact. |
 
-Presets are starting points, not measured samples. Simulate again after changing
+Built-in fabrics are starting points, not measured samples;
+[their sources](../fabrics.md) are listed. Simulate again after changing
 physical settings. A custom Blender material can replace the generated material,
 but some appearance controls then become unavailable. Check export warnings for
 unsupported material effects. Pack or keep source images available with the file.

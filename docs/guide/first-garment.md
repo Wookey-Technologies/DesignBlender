@@ -106,8 +106,9 @@ wrong, use **Select Seam**, select it, and press **F** to reverse it.
 
 ## Choose fabric and place the pieces
 
-In **Fabric**, choose **Apply Preset > Cotton Poplin**. This sets how the cloth
-behaves. Set **Color** to a teal like the pictures. Under **Garment**, set
+In **Fabric**, open **Fabric Library**, click the picture, choose **Cotton
+Poplin** and click **Replace**. This sets how the cloth behaves. Set **Color** to
+a teal like the pictures. Under **Garment**, set
 **Particle Distance (mm)** to **20**. This is the spacing between simulation
 points. It keeps this first drape manageable; the finished surface will be smoothed.
 

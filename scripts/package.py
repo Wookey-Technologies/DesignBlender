@@ -13,6 +13,7 @@ import zipfile
 
 PLATFORM = "macos-arm64"
 LIBRARY = Path("solver/bin/designblender_solver.dylib")
+PICTURES = Path("blender/fabric_pictures")
 EIGEN_LICENSES = ("COPYING.MPL2", "COPYING.BSD", "COPYING.MINPACK", "COPYING.APACHE", "COPYING.README")
 
 
@@ -38,7 +39,7 @@ def stage(root, folder, eigen):
     manifest = tomllib.loads((source / "blender_manifest.toml").read_text())
     if manifest.get("platforms") != [PLATFORM]:
         raise ValueError("The package manifest must declare only macos-arm64")
-    for path in source.rglob("*.py"):
+    for path in [*source.rglob("*.py"), *(source / PICTURES).glob("*.jpg")]:
         relative = path.relative_to(source)
         if any(part.startswith(".") or part in ("tests", "__pycache__", "bin") for part in relative.parts):
             continue
