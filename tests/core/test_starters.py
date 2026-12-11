@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import dataclasses
 import math
 import unittest
 
@@ -693,6 +694,21 @@ class StarterHelpersTest(unittest.TestCase):
         self.assertEqual(len(unclear_b), 2)
         self.assertEqual(moved_b, {})
         self.assertEqual([p.placement.location for p in g_buried.pieces], orig_locs)
+
+    def test_merging_knows_every_kind_of_garment_data(self):
+        # A new field must be carried over in merge_garment before it is added here.
+        self.assertEqual({f.name for f in dataclasses.fields(document.Garment)}, {
+            "name", "default_fabric", "fabrics", "pieces", "seams", "pairs", "guides",
+            "particle_distance", "next_id", "attachments", "stitches", "elastics"})
+
+    def test_merged_pieces_keep_their_own_particle_distance(self):
+        target, source = starters.draft("tube"), starters.draft("scarf")
+        target.particle_distance, source.particle_distance = .02, .007
+        source.pieces[0].particle_distance = .005
+        before = [p.particle_distance for p in target.pieces]
+        ids, _ = starters.merge_garment(target, source)
+        self.assertEqual([target.piece(i).particle_distance for i in ids], [.005, .007, .007])
+        self.assertEqual([p.particle_distance for p in target.pieces[:len(before)]], before)
 
 
 if __name__ == "__main__":

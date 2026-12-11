@@ -3396,6 +3396,8 @@ def merge_garment(target, source, replace_default_fabric=False):
         elif not replace_default_fabric:
             # Keep imported piece's own fabric instead of silently switching to target's default.
             piece.fabric = src_default_fab
+        if piece.particle_distance is None and src.particle_distance != target.particle_distance:
+            piece.particle_distance = src.particle_distance
         if piece.placement is not None and piece.placement.guide is not None:
             piece.placement.guide = id_map[piece.placement.guide]
         piece.layout.position = _vec(np.add(piece.layout.position, offset))
