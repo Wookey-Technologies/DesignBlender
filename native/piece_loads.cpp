@@ -141,6 +141,25 @@ std::vector<int32_t> vertexLayers(const cf::Topology& t, uint32_t mesh,
 }
 
 namespace DesignBlender {
+bool layerCornersOrdered(const cf::VbdScene& scene)
+{
+    const auto& layers = scene.triangleLayers;
+    if (layers.empty())
+        return true;
+    const auto mesh = scene.pieceLoadMesh;
+    const auto range = scene.topology.meshes[mesh];
+    LayerSurface surface(scene.topology, scene.positions, mesh, layers);
+    for (uint32_t f = range.faceBegin; f < range.faceEnd; ++f)
+        for (auto v : scene.topology.face(f))
+        {
+            cf::Vec3 goal;
+            if (surface.target(scene.positions.get(v), layers[f-range.faceBegin],
+                               2 * range.halfThickness + .0015, 0, goal, true, scene.queryRadius))
+                return false;
+        }
+    return true;
+}
+
 void arrangeLayers(cf::VbdScene& scene)
 {
     const auto& layers = scene.triangleLayers;

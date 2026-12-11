@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Walking, worn outfits through the same animation job used by the button."""
 from dataclasses import replace
+from pathlib import Path
 import time
 
 import bpy
@@ -140,3 +141,21 @@ def animate(roots, target, data, mode='SIMULATE'):
         reports.append(dict(frame=frame, inside=0, crossings=0, reversed_order=reversed_order, touching=near))
     return dict(mode=mode, points=[len(shape_object.find(r).data.vertices) for r in roots],
                 seconds_per_frame=float(np.mean(elapsed[1:])), frames=reports)
+
+
+def recorded(root):
+    settings = bpy.context.scene.designblender_simulation
+    return np.array([animation_cache.positions(shape_object.find(root), frame)
+                     for frame in range(settings.start_frame, settings.end_frame+1)])
+
+
+def keep_still(roots, target, data):
+    """Check every frame and preserve the lower garment's recording byte for byte."""
+    lower = shape_object.find(roots[0])
+    previous = lower[animation_cache.PROPERTY]
+    path = Path(animation_cache.record(lower)['path'])
+    contents = path.read_bytes()
+    print(animate(roots, target, data, 'STILL'), flush=True)
+    assert lower[animation_cache.PROPERTY] == previous
+    assert path.read_bytes() == contents
+    return recorded(roots[1])

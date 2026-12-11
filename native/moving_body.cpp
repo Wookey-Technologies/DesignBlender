@@ -45,25 +45,6 @@ static void limitCloth(const VbdScene& scene, Soa3& next)
     }
 }
 
-static bool validCarryPath(const VbdScene& scene, const Soa3& from, const Soa3& to)
-{
-    if (!validElementPath(scene.topology, from, to, true, scene.parallelFor))
-        return false;
-    Soa3 displacement;
-    displacement.resize(from.size());
-    for (auto v : scene.topology.colors.ids)
-        displacement.set(v, to.get(v) - from.get(v));
-    Bvh tree;
-    tree.build(scene.topology, from, false, scene.animatedCloth ? 5 : 1);
-    std::vector<double> fractions(from.size(), 1);
-    DesignBlender::limitFastCloth(scene.topology, from, displacement, fractions, 0,
-        from, tree, from, scene.parallelFor, 0, checkedIndex(scene.topology.colors.ids.size()));
-    for (auto v : scene.topology.colors.ids)
-        if (fractions[v] < 1)
-            return false;
-    return true;
-}
-
 // Carry first; the ordinary solve then applies world-space inertia from a
 // valid starting position, rather than asking a collider to wait for cloth.
 void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
@@ -253,7 +234,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
             }
             std::string reason;
             if (validateSeed(topology, moved, reason, 1, parallelFor) &&
-                validCarryPath(*this, rigidStart, moved))
+                DesignBlender::validCarryPath(*this, rigidStart, moved))
             {
                 accepted = true;
                 break;
@@ -274,7 +255,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         // Touching layers rest microns apart, so a small difference between
         // their carries would cross. Separate them; only a checked path is used.
         const auto safe = [&] {
-            return validateSeed(topology, moved, reason, 1, parallelFor) && validCarryPath(*this, before, moved);
+            return validateSeed(topology, moved, reason, 1, parallelFor) && DesignBlender::validCarryPath(*this, before, moved);
         };
         if (!safe())
         {

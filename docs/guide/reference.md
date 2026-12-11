@@ -476,8 +476,8 @@ once, then keep it while trying different jackets. Its recording must be current
 and cover the whole requested range; otherwise choose **Simulate Too** or animate
 it first. A kept garment pushes the others but is never pushed back, so a tight
 jacket does not squeeze the shirt below it; choose **Simulate Too** for that.
-If no safe path exists, such as cloth caught between two recordings that cross,
-the run stops, keeps every earlier recording and asks you to choose
+If a safe motion cannot be found, such as cloth caught between two recordings
+that cross, the run stops, keeps every earlier recording and asks you to choose
 **Simulate Too**.
 
 Stop keeps the same completed frames for every moving garment. A failed run,

@@ -231,6 +231,8 @@ class AnimationOutfitTest(unittest.TestCase):
         animation_cache.attach(coat, obj, cache, 1, [])
         cache.close()
         previous = [shape_object.find(r)[animation_cache.PROPERTY] for r in self.roots]
+        files = {Path(animation_cache.record(shape_object.find(r))['path']): None for r in self.roots}
+        files = {path: path.read_bytes() for path in files}
         for other in (shirt, coat):
             outfit.choose(jacket, other, 'STILL')
         job = self.job()
@@ -240,6 +242,8 @@ class AnimationOutfitTest(unittest.TestCase):
         job.close(message)
         self.assert_records(previous)
         self.assertEqual(inner[animation_cache.PROPERTY], previous[0])
+        for path, contents in files.items():
+            self.assertEqual(path.read_bytes(), contents)
 
     def test_changing_a_cached_shirts_color_keeps_the_running_outfit_current(self):
         self.record()

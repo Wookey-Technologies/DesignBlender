@@ -356,6 +356,85 @@ static void cachedClothSeparation()
     }
 }
 
+// A collar fold from the 15 mm jacket. Opening its layer gap used to
+// fold two jacket triangles through each other.
+static void cachedLayerStart()
+{
+    dbs_session s(1);
+    const double xyz[]={-0.177636817098,0.052508447319,1.466247081757,
+        -0.177336990833,0.067452616990,1.464577436447,
+        -0.176589697599,0.081717886031,1.460097193718,
+        -0.173763558269,0.094226755202,1.452398896217,
+        -0.166040122509,0.069753646851,1.467549085617,
+        -0.164866030216,0.094082206488,1.462692141533,
+        -0.182794377208,0.064553968608,1.457596778870,
+        -0.182086870074,0.098684959114,1.434176445007,
+        -0.181305006146,0.080304011703,1.453063011169,
+        -0.179406061769,0.095747873187,1.447528004646,
+        -0.179147064686,0.109737336636,1.441707968712,
+        -0.177635446191,0.111071094871,1.441523790359,
+        -0.175911366940,0.059278786182,1.468766331673,
+        -0.175389900804,0.075437121093,1.465240597725,
+        -0.173988744617,0.090602263808,1.459911227226,
+        -0.169642820954,0.107752114534,1.430463790894};
+    const double rest[]={0.488236144185,0.230932861567,0.000000000000,
+        0.487208873034,0.216062083840,0.000000000000,
+        0.486437812448,0.201175823808,0.000000000000,
+        0.485921949148,0.186278536916,0.000000000000,
+        0.475304752588,0.216080576181,0.000000000000,
+        0.472946107388,0.191600263119,0.000000000000,
+        3.667500082403,0.172187380493,0.000000000000,
+        3.660000078380,0.133216235787,0.000000000000,
+        3.660000078380,0.159197006375,0.000000000000,
+        3.652500074357,0.146206621081,0.000000000000,
+        3.667500082403,0.120225861669,0.000000000000,
+        3.645000081509,0.133216235787,0.000000000000,
+        3.659485384822,0.184533778578,0.000000000000,
+        3.652098659426,0.171477869153,0.000000000000,
+        3.645201839507,0.158612675965,0.000000000000,
+        3.652500074357,0.120225861669,0.000000000000};
+    const uint32_t faces[]={3,2,5,1,0,4,10,7,15,9,11,7,14,9,8,13,14,8,12,13,6};
+    const uint32_t fabrics[7]{};
+    const uint8_t locked[]={1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0};
+    const int32_t layers[]={-1000,-1000,-999,-999,-999,-999,-999};
+    std::vector<double> metric;
+    for(uint32_t f=0;f<7;++f)
+        for(unsigned k=0;k<3;++k)for(unsigned a=0;a<2;++a)metric.push_back(rest[3*faces[3*f+k]+a]);
+    const dbs_fabric fabric{3000,3000,25,.0000055,.12,.3,.0004};
+    require(dbs_set_cloth(&s,xyz,rest,locked,16,faces,metric.data(),7,fabrics,&fabric,1),s.message);
+    require(dbs_set_outfit(&s)&&dbs_set_animation_obstacles(&s)&&dbs_set_layers(&s,layers,7),s.message);
+    const bool started=dbs_start_animation(&s,-9.81,-INFINITY,.0054);
+    auto before=s.scene.positions;
+    for(uint32_t v=0;v<16;++v)before.set(s.scene.particle(s.clothMesh,v),{xyz[3*v],xyz[3*v+1],xyz[3*v+2]});
+    std::string why;
+    require(cf::validateSeed(s.scene.topology,before,why,1),"The worn collar must start clear: "+why);
+    require(started,s.message);
+    require(cf::validateSeed(s.scene.topology,s.scene.positions,why,1),why);
+    require(DesignBlender::validCarryPath(s.scene,before,s.scene.positions),"Opening the collar crossed its cloth");
+    for(uint32_t v=0;v<6;++v)
+        require(s.scene.positions.get(s.scene.particle(s.clothMesh,v))==before.get(s.scene.particle(s.clothMesh,v)),
+                "Starting the jacket changed the cached shirt");
+}
+
+static void cachedLayerArrangement()
+{
+    dbs_session s(1);
+    const double xyz[]={-.1,-.1,0,.1,-.1,0,0,.1,0,-.08,-.08,-.001,.08,-.08,-.001,0,.08,-.001};
+    const double rest[]={-.1,-.1,0,.1,-.1,0,0,.1,0,.92,-.08,0,1.08,-.08,0,1,.08,0};
+    const double metric[]={-.1,-.1,.1,-.1,0,.1,.92,-.08,1.08,-.08,1,.08};
+    const uint32_t faces[]={0,1,2,3,4,5}, fabrics[2]{};
+    const uint8_t locked[]={1,1,1,0,0,0};
+    const int32_t layers[]={-1000,-999};
+    const dbs_fabric fabric{3000,3000,25,.0000055,.12,.3,.0004};
+    require(dbs_set_cloth(&s,xyz,rest,locked,6,faces,metric,2,fabrics,&fabric,1),s.message);
+    require(dbs_set_outfit(&s)&&dbs_set_animation_obstacles(&s)&&dbs_set_layers(&s,layers,2),s.message);
+    require(dbs_start_animation(&s,0,-INFINITY,.04),s.message);
+    double result[18];require(dbs_positions(&s,result),s.message);
+    for(uint32_t v=0;v<6;++v)
+        require(v<3?result[3*v+2]==0:result[3*v+2]>0,
+                "Arrange an unworn upper layer above the cached cloth before starting");
+}
+
 // Cloth riding on a cached garment at rest must not be held back in the world.
 static void cachedClothSettling()
 {
@@ -519,6 +598,8 @@ int main()
         animationRestSearch();
         cachedClothCarry();
         cachedClothSeparation();
+        cachedLayerStart();
+        cachedLayerArrangement();
         cachedClothSettling();
         retainedBroadMargin();
         steamOutfitRest();

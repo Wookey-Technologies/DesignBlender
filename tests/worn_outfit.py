@@ -74,7 +74,7 @@ def solve(data, collider, sewing=0, hanging=600):
     limit = .0015*max(np.linalg.norm(np.ptp(data.rest[own], axis=0)) for own in moving)
     start = time.perf_counter()
     try:
-        for step in range(sewing+hanging+1200):
+        for step in range(sewing+hanging+2400):
             if step == sewing:
                 sim.set_gravity(-9.81)
             sim.step(1/120)

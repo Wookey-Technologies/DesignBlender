@@ -10,6 +10,7 @@
 #include "body_holds.h"
 #include "point_holds.h"
 #include "piece_loads.h"
+#include "cloth_separation.h"
 #include "thread_priority.h"
 #include "threads.h"
 
@@ -549,9 +550,24 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
             }
         if (!s->layers.empty())
         {
-            DesignBlender::arrangeLayers(scene);
-            scene.cook();
             std::string reason;
+            const auto before = scene.animatedCloth ? scene.positions : cf::Soa3{};
+            const bool worn = scene.animatedCloth && cf::validateSeed(scene.topology, before, reason, 1) &&
+                DesignBlender::layerCornersOrdered(scene);
+            DesignBlender::arrangeLayers(scene);
+            if (worn)
+            {
+                const auto safe = [&] {
+                    return cf::validateSeed(scene.topology, scene.positions, reason, 1) &&
+                        DesignBlender::validCarryPath(scene, before, scene.positions);
+                };
+                if (!safe())
+                {
+                    DesignBlender::separateCarry(scene, before, scene.positions);
+                    require(safe(), "Spread the layered pieces apart before simulating.");
+                }
+            }
+            scene.cook();
             const bool valid = cf::validateSeed(scene.topology, scene.positions, reason, 1);
             require(valid, "Spread the layered pieces apart before simulating. " + reason);
         }

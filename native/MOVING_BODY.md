@@ -294,11 +294,13 @@ failures, missing/stale/short/damaged recordings, deletion and independent
 Clear/drape behavior. `test_animated_worn_outfit.py` checks every stored frame
 of sewn tops on a walking body with arms and a band over a walking four-legged
 blanket with both garments moving, then again over the recording of the lower
-one. It also records each lower garment alone and adds a loose jacket, and a
-band at a fast walk. See "Following cached cloth" below for how they stay apart.
+one. `test_animated_outfit_trials.py` records the lower garment alone and adds
+a loose jacket, or a band at a fast walk; `test_animated_fine_blanket.py` uses
+15 mm cloth. See "Following cached cloth" below for how they stay apart.
 `render_animated_outfit.py` reproduces three views of each mode under `build/`.
 
-The two runs with both garments moving each store 13 frames at 12 fps over one second.
+The earlier runs with both garments moving each stored 13 frames at 12 fps over
+one second.
 All 26 frames have zero body penetrations, conservative cloth crossing warnings,
 independent transverse crossings and reversed touching points. The tops have
 1,096 shirt points and 903 jacket points at 25 mm; the blanket and band have
@@ -334,9 +336,9 @@ element and swept checks above still decide, then the step is halved up to five
 times, and then the run refuses. It runs only with cached cloth and only when
 the plain carry fails a check.
 
-A contact keeps the gap it had, and never less than 0.01 mm. Opening the gaps
-further each step was tried: it unloads the tightest contacts, and a band slid
-37 mm back along its blanket, against 4 mm when the gaps were kept.
+Against cached cloth, a contact with the full contact band available keeps its
+previous gap, capped at a quarter band with a 0.01 mm floor. Opening wider gaps
+each step unloads the tightest contacts and lets the upper garment slip.
 
 Settling damping also needed a frame. It judges motion against the carried
 pose but slowed the cloth in the world, so a light garment resting on a moving
@@ -345,7 +347,44 @@ relative to the carry; the ordinary velocity retention still applies in the
 world. Other animation keeps its earlier damping, bit for bit, and so still has
 some of this drag.
 
-RESULTS
+The small native regressions fail independently without separation and without
+relative settling damping. A rising cached tent must lift a triangle resting
+3 microns above its peak; adding a fixed triangle above it must refuse. Another
+test catches settling damping slowing a carried garment in world space. The
+Blender refusal test traps a jacket between crossing shirt and coat recordings
+and checks that all three earlier cache files remain byte-identical.
+
+The default shirt/jacket and blanket/band now each record all 13 frames in both
+modes: 52 frames with zero body points inside, conservative crossings,
+independent transverse crossings or reversed touching points. Frames 1, 4 and
+10 were rendered in both modes and inspected. The jacket stays outside the
+shirt at its neck and hem, and the band follows the blanket without changing
+sides. The same fast blanket gait also passes 49 frames at 24 fps over two
+seconds (1.2 m/s travel, twice the original gait frequency and 1.5 times the
+stride), as does a 7-frame 15 mm blanket/band run. A jacket with 150 mm extra
+chest and hem circumference follows a shirt recorded alone for 7 frames.
+
+The 15 mm sewn jacket exposed a separate startup problem. Its input was valid,
+but one collar-face centroid was 0.603 mm behind its nearest shirt facet. Layer
+arrangement moved the jacket up to 2.743 mm and introduced a self-crossing.
+Over cached cloth, a valid outfit whose corners already follow the layer order
+keeps a checked path during that arrangement too, using the same separation
+pass when needed. Unarranged pieces first receive ordinary layer arrangement;
+preserving their wrong starting side would invert the chosen order. A 16-point,
+7-face native regression fails without this fix. The dense shirt (2,978 points)
+and jacket (2,452) then pass all seven frames at 24 fps, including both crossing
+checks and contact order. Frames 1, 4 and 7 were rendered and inspected under
+`build/animated-fine-jacket-*`. `tests/measure_animated_jacket.py` reproduces
+this longer check; its sewing and draping alone exceed the runner's ten-minute
+file limit on this machine.
+
+Full validation passed 1,697 core/Blender tests (0 skipped, 1,668.2 seconds,
+two jobs) and 253 UI tests. The final worn-corner guard then passed 18 focused
+core/Blender tests and six animation UI tests; the dense starting pose remained
+bitwise equal to its checked seven-frame run. Each of the four new native
+regressions was confirmed to fail without its corresponding fix. Single and
+simultaneous animation comparisons remained bitwise equal, and legacy boundary
+sewing matched version 16 for all 360 compared steps.
 
 ## Limited moving-body follow-up (#141)
 

@@ -129,17 +129,18 @@ garment's recording, whether it was made together or alone. The lower recording
 is never changed. `MOVING_BODY.md` describes how the layers are kept apart and
 lists the cases checked.
 
-The two runs with both garments moving each store 13 frames at 12 fps over one second.
-All 26 frames have zero body penetrations, conservative cloth crossing warnings,
+Both modes now each store 13 frames at 12 fps over one second for both outfits.
+All 52 frames have zero body penetrations, conservative cloth crossing warnings,
 independent transverse crossings and reversed touching points. The tops have
 1,096 shirt points and 903 jacket points at 25 mm; the blanket and band have
-945 and 211 points at 40 mm. Mean completed-frame times are 10.242 s for the
-tops and 0.613 s for the blanket and band. These include evaluated-body reads,
-worker diagnostics and the main-thread handoff, but exclude initial draping,
+945 and 211 points at 40 mm. Earlier mean completed-frame times with both moving
+were 10.242 s for the tops and 0.613 s for the blanket and band. These include
+evaluated-body reads, worker diagnostics and the main-thread handoff, but
+exclude initial draping,
 publication, rendering and the independent final checks. The machine was shared
 with a trousers profile, so these are not quiet performance comparisons.
 
-Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-simulate-*.png`
+Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-{simulate,still}-*.png`
 and inspected. The blue cropped jacket is visibly outside the gold shirt at
 the neckline and hem; the red band lies over the teal blanket while the legs
 move.

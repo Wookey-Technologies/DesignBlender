@@ -5,6 +5,8 @@
 #include "cloth_separation.h"
 #include "SansarClothFit/Bvh.h"
 #include "SansarClothFit/Geometry.h"
+#include "SansarClothFit/SurfaceValidation.h"
+#include "fast_cloth.h"
 #include <algorithm>
 #include <tuple>
 
@@ -45,6 +47,25 @@ Closest closest(const Feature& f, const std::array<cf::Vec3, 4>& x)
     const auto q = cf::closestTriangle(x[0], x[1], x[2], x[3]);
     return {cf::length(x[0] - q.point), x[0] - q.point, {1, -q.bary[0], -q.bary[1], -q.bary[2]}};
 }
+}
+
+bool validCarryPath(const cf::VbdScene& scene, const cf::Soa3& from, const cf::Soa3& to)
+{
+    if (!cf::validElementPath(scene.topology, from, to, true, scene.parallelFor))
+        return false;
+    cf::Soa3 displacement;
+    displacement.resize(from.size());
+    for (auto v : scene.topology.colors.ids)
+        displacement.set(v, to.get(v) - from.get(v));
+    cf::Bvh tree;
+    tree.build(scene.topology, from, false, scene.animatedCloth ? 5 : 1);
+    std::vector<double> fractions(from.size(), 1);
+    limitFastCloth(scene.topology, from, displacement, fractions, 0,
+        from, tree, from, scene.parallelFor, 0, cf::checkedIndex(scene.topology.colors.ids.size()));
+    for (auto v : scene.topology.colors.ids)
+        if (fractions[v] < 1)
+            return false;
+    return true;
 }
 
 void separateCarry(const cf::VbdScene& scene, const cf::Soa3& from, cf::Soa3& to)
