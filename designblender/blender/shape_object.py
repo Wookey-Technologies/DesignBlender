@@ -167,6 +167,24 @@ def remember_size(obj, mesh):
     obj.data.update()
 
 
+def size_state(obj):
+    """The pattern coordinates `remember_size` replaces."""
+    rest = np.empty(2 * len(obj.data.vertices), np.float32)
+    obj.data.attributes[_REST].data.foreach_get("vector", rest)
+    return rest, {key: obj.data[key] for key in (_TOPOLOGY, _PATTERN, _CONNECTIVITY) if key in obj.data}
+
+
+def restore_size(obj, state):
+    rest, properties = state
+    obj.data.attributes[_REST].data.foreach_set("vector", rest)
+    for key in (_TOPOLOGY, _PATTERN, _CONNECTIVITY):
+        if key in properties:
+            obj.data[key] = properties[key]
+        elif key in obj.data:
+            del obj.data[key]
+    obj.data.update()
+
+
 def find(root):
     """The garment's mesh object, or None if it has no 3D shape."""
     return next((o for o in root.children if o.type == "MESH" and _MARK in o.data), None)

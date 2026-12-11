@@ -21,6 +21,7 @@ _runner = None  # the running simulation
 _operator = None
 _timer = None  # wakes its operator
 _message = ""  # how the last one ended
+_before_saving = []  # what the running garments get back once the file is written
 _keymaps = []
 _draw_handler = None
 
@@ -415,11 +416,32 @@ def _before_replacing_data(*_):
 
 
 @persistent
+def _before_save(*_):
+    """Write the file as Stop would leave it: one size for the pattern and the drape."""
+    if _operator is None or _before_saving:  # saving animation files saves twice
+        return
+    scene = bpy.data.scenes[_operator.scene]
+    for member in _operator.members:
+        if drape_run.changed(member, scene):  # this run is about to end
+            continue
+        _before_saving.append((member, drape_run.before_save(member)))
+        drape_run.keep(member, bpy.data.objects[member.root], bpy.data.objects[member.shape],
+                       _runner.shown_scale, _operator.settled)
+
+
+@persistent
+def _after_save(*_):
+    while _before_saving:
+        drape_run.after_save(*_before_saving.pop())
+
+
+@persistent
 def _after_geometry(scene, depsgraph):
     seam_view.changed(scene, depsgraph)
 
 
 _HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
+_SAVED = (bpy.app.handlers.save_post, bpy.app.handlers.save_post_fail)
 
 
 _CLASSES = (SimulationSettings, DESIGNBLENDER_OT_simulate, DESIGNBLENDER_OT_grab_cloth,
@@ -441,6 +463,9 @@ def register():
                     "but their patterns resize when you stop. Simulate Too garments resize together")
     for handlers in _HANDLERS:
         handlers.append(_before_replacing_data)
+    bpy.app.handlers.save_pre.append(_before_save)
+    for handlers in _SAVED:
+        handlers.append(_after_save)
     bpy.app.handlers.depsgraph_update_post.append(_after_geometry)
     _draw_handler = bpy.types.SpaceView3D.draw_handler_add(seam_view.draw, (), 'WINDOW', 'POST_VIEW')
     keyconfig = bpy.context.window_manager.keyconfigs.addon
@@ -463,6 +488,9 @@ def unregister():
     _keymaps.clear()
     for handlers in _HANDLERS:
         handlers.remove(_before_replacing_data)
+    bpy.app.handlers.save_pre.remove(_before_save)
+    for handlers in _SAVED:
+        handlers.remove(_after_save)
     bpy.app.handlers.depsgraph_update_post.remove(_after_geometry)
     bpy.types.SpaceView3D.draw_handler_remove(_draw_handler, 'WINDOW')
     _draw_handler = None

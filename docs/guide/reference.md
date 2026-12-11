@@ -525,6 +525,11 @@ for the next run. Frozen cloth stays fixed while running, but its pattern also
 resizes when stopping. Fit is a global size change; use Edit Shape to change
 only a neckline, armhole or other local fit.
 
+You can save the Blender file while the cloth is moving. The file holds what
+**Stop** would keep at that moment: the cloth as shown, the size Fit has reached
+and any new pins. The simulation goes on. After reopening the file, Fit starts
+at 100% of that size; type the rest of the change again if Fit had not finished.
+
 Open **3D View > DesignBlender > Fit Map** to color any saved drape. Choose **Off**,
 **Stretch**, **Along Grain**, **Across Grain** or **Distance to Body**.
 Each map remembers one **Range**, initially **10%** for stretch or **20 mm**
@@ -766,9 +771,10 @@ nearest body surface, found at each start. Without a Body, it stays in space.
 The selected pin is yellow.
 
 Pins are saved with the garment. Pins added or moved while simulating are saved
-when you stop, and one Undo removes them with that drape. Frozen cloth ignores
-pins. A pin cannot pull cloth through the body. Sansar export keeps the draped
-shape but leaves out the pins, so check that the garment stays up without them.
+when you stop or save the Blender file, and one Undo removes them with that
+drape. Frozen cloth ignores pins. A pin cannot pull cloth through the body.
+Sansar export keeps the draped shape but leaves out the pins, so check that the
+garment stays up without them.
 
 ## Fabric and graphics
 
