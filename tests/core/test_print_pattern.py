@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: Apache-2.0
+import math
+import re
+import unittest
+
+import numpy as np
+
+from designblender.core import (
+    buttons,
+    document,
+    editing,
+    elastic,
+    lines,
+    mirroring,
+    pdf,
+    print_pattern,
+    seam_allowance,
+    sewing,
+    shaping,
+    starters,
+    symmetry,
+)
+
+
+def _extract_rects(stream: str) -> list[tuple[float, float, float, float]]:
+    return [
+        tuple(float(m.group(i)) for i in range(1, 5))
+        for m in re.finditer(r"([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)\s+re", stream)
+    ]
+
+
+class PrintPatternTest(unittest.TestCase):
+    def test_exact_scale_on_every_page_size_and_test_square(self):
+        g = document.new_garment("Scale Check")
+        editing.add_rectangle(g, "Square", (0.0, 0.0), (0.08, 0.08))
+
+        for size_name, (w_m, h_m) in print_pattern.PAGE_SIZES.items():
+            with self.subTest(page_size=size_name):
+                data, plan = print_pattern.export_pattern_pdf(g, page_size=size_name, unit="CM", compress=False)
+                info = pdf.validate_pdf(data)
+                self.assertEqual(info["page_count"], 1)
+                box = info["media_boxes"][0]
+                expected = sorted([w_m * pdf.PT_PER_METER, h_m * pdf.PT_PER_METER])
+                actual = sorted([box[2], box[3]])
+                self.assertAlmostEqual(actual[0], expected[0], places=2)
+                self.assertAlmostEqual(actual[1], expected[1], places=2)
+                # 10 cm test square must appear with exact side = 0.10 * PT_PER_METER.
+                rects = _extract_rects(info["streams"][0])
+                expected_sq = 0.10 * pdf.PT_PER_METER
+                self.assertTrue(
+                    any(abs(rw - expected_sq) < 0.05 and abs(rh - expected_sq) < 0.05 for _, _, rw, rh in rects),
+                    f"Missing exact 10 cm test square on {size_name}",
+                )
+
+        # Custom roll width + 4 inch test square when scene uses inches.
+        data_roll, plan_roll = print_pattern.export_pattern_pdf(
+            g, page_size="ROLL", roll_width=0.60, unit="IN", compress=False
+        )
+        info_roll = pdf.validate_pdf(data_roll)
+        self.assertAlmostEqual(info_roll["media_boxes"][0][2], 0.60 * pdf.PT_PER_METER, places=2)
+        rects_in = _extract_rects(info_roll["streams"][0])
+        self.assertTrue(
+            any(abs(rw - 288.0) < 0.05 and abs(rh - 288.0) < 0.05 for _, _, rw, rh in rects_in),
+            "Missing exact 4 in (288 pt) test square",
+        )
+        self.assertIn("4 in x 4 in", info_roll["streams"][0])
+
+    def test_tiling_joins_orientation_and_blank_pages_skipped(self):
+        # Diagonal strip spans multiple rows and columns while leaving empty corners to skip.
+        g = document.new_garment("Diagonal Sash")
+        p = editing.add_rectangle(g, "Sash", (0.0, 0.0), (0.65, 0.12))
+        p.points = {
+            pid: (
+                x * math.cos(math.radians(40)) - y * math.sin(math.radians(40)),
+                x * math.sin(math.radians(40)) + y * math.cos(math.radians(40)),
+            )
+            for pid, (x, y) in p.points.items()
+        }
+        data, plan = print_pattern.export_pattern_pdf(g, page_size="A4", compress=False)
+        info = pdf.validate_pdf(data)
+        self.assertTrue(plan.is_tiled)
+        self.assertEqual(info["page_count"], 1 + len(plan.tiles))
+        # Diagonal geometry skips empty corner tiles.
+        self.assertLess(len(plan.tiles), plan.rows * plan.cols)
+        # Page 1 has Sheet Map and test square.
+        self.assertIn("Sheet Map", info["streams"][0])
+        self.assertIn("10 cm x 10 cm", info["streams"][0])
+
+        # Adjacent tiles must share exact trim boundary coordinates and carry matching join mark labels.
+        by_rc = {(t.row, t.col): (idx + 1, t) for idx, t in enumerate(plan.tiles)}
+        found_join = False
+        for (r, c), (s_idx, tile) in by_rc.items():
+            if (r, c + 1) in by_rc:
+                nb_idx, nb = by_rc[(r, c + 1)]
+                self.assertAlmostEqual(tile.trim_hi[0], nb.trim_lo[0], places=9)
+                self.assertAlmostEqual(tile.trim_lo[1], nb.trim_lo[1], places=9)
+                tag = f"{tile.label}-{nb.label}"
+                self.assertIn(tag, info["streams"][s_idx])
+                self.assertIn(tag, info["streams"][nb_idx])
+                found_join = True
+        self.assertTrue(found_join)
+
+    def test_portrait_vs_landscape_chooses_fewer_sheets(self):
+        # Wide short rectangle needs fewer sheets in landscape than portrait on A4.
+        g = document.new_garment("Wide Band")
+        editing.add_rectangle(g, "Band", (0.0, 0.0), (0.50, 0.16))
+        plan = print_pattern.plan_print(g, page_size="A4")
+        self.assertEqual(plan.orientation, "landscape")
+        self.assertEqual(len(plan.tiles), 2)
+
+    def test_all_markings_allowance_notches_pairs_and_seam_letters(self):
+        g = document.new_garment("Full Detail")
+        g.fabrics[0].name = "Cotton Twill"
+        p1 = editing.add_rectangle(g, "Left Bodice", (0.0, 0.0), (0.34, 0.44))
+        editing.bend_edge(g, p1.outline[2].id, 0.5, (0.0, -0.03))
+        shaping.add_dart(g, p1.outline[0].id, 0.5, 0.04, 0.10)
+        shaping.add_diamond_dart(g, p1.id, (0.08, 0.25), 0.03, 0.09)
+        hole_id = lines.add_rectangle(g, p1.id, (0.22, 0.26), (0.28, 0.32))
+        next(l for l in p1.lines if l.id == hole_id).hole = True
+        p1.notches.append(document.Notch(g.new_id("notch"), p1.outline[1].id, 0.5))
+        buttons.add(g, p1.id, (-0.11, -0.04), diameter=0.015)
+        buttons.add(g, p1.id, (0.11, -0.08), buttonhole=True, length=0.018)
+
+        # Linked mirror partner -> collapsed to Cut 2 (1 pair).
+        p1_mirror = mirroring.mirror_copy(g, [p1.id])[0]
+
+        p2 = editing.add_rectangle(g, "Pleat Panel", (0.8, 0.0), (1.1, 0.44))
+        pline = lines.add_line(g, p2.id, [(p2.outline[0].id, 0.3), (p2.outline[2].id, 0.7)])
+        shaping.pleat(g, pline, depth=0.018, kind="knife", count=1, spacing=0.03)
+
+        s_zip = sewing.add_seam(g, [document.Span(p1.outline[1].id)], [document.Span(p2.outline[3].id, 1.0, 0.0)])
+        s_zip.zipper = document.Zipper(closed=0.8, width=0.006)
+        elastic.set_edges(g, [p2.outline[2].id], relaxed=80.0)
+        seam_allowance.set_pieces(g, [p1.id, p2.id], 0.010)
+
+        pieces = print_pattern.prepare_printable_pieces(g, seam_letters=True)
+        # 3 pieces in garment, 2 linked -> 2 printable pieces.
+        self.assertEqual(len(pieces), 2)
+        bodice = next(m for m in pieces if m.is_pair)
+        pleat_m = next(m for m in pieces if not m.is_pair)
+
+        self.assertEqual(bodice.cut_count, 2)
+        self.assertEqual(bodice.cut_text, "Cut 2 (1 pair)")
+        self.assertEqual(bodice.fabric_name, "Cotton Twill")
+        self.assertTrue(bodice.has_allowance)
+        self.assertGreaterEqual(len(bodice.darts), 2)
+        self.assertEqual(len(bodice.buttons), 1)
+        self.assertEqual(len(bodice.buttonholes), 1)
+        self.assertTrue(any(lm.hole for lm in bodice.internal_lines))
+        # Notch reaches from sew line to cut line (distance ~= 10 mm).
+        self.assertEqual(len(bodice.notches), 1)
+        notch_reach = float(np.linalg.norm(bodice.notches[0].cut_point - bodice.notches[0].sew_point))
+        self.assertAlmostEqual(notch_reach, 0.010, delta=0.001)
+        # Matching seam letter on both sides of the zipper seam.
+        bodice_letters = {em.label for em in bodice.edge_marks if em.kind == "seam_letter"}
+        pleat_letters = {em.label for em in pleat_m.edge_marks if em.kind == "seam_letter"}
+        self.assertTrue(bodice_letters & pleat_letters)
+        # Zipper, elastic, pleats all collected.
+        self.assertTrue(any(em.kind == "zipper" for em in bodice.edge_marks))
+        self.assertTrue(any(em.kind == "elastic" for em in pleat_m.edge_marks))
+        self.assertGreaterEqual(len(pleat_m.pleats), 1)
+
+        data, _ = print_pattern.export_pattern_pdf(g, page_size="A4", compress=False)
+        info = pdf.validate_pdf(data)
+        joined = "\n".join(info["streams"])
+        self.assertIn("Cut 2 \\(1 pair\\)", joined)
+        self.assertIn("Cotton Twill", joined)
+        self.assertIn(" c\n", joined)  # real cubic Bezier curves
+
+    def test_fold_halves_zero_allowance_on_fold(self):
+        g = starters.draft("tshirt")
+        seam_allowance.set_pieces(g, [p.id for p in g.pieces], 0.010)
+        for p in g.pieces:
+            try:
+                seam_allowance.cutting_line(p)
+            except editing.EditError:
+                seam_allowance.set_pieces(g, [p.id], 0.0)
+
+        pieces_full = print_pattern.prepare_printable_pieces(g, on_fold=False)
+        pieces_fold = print_pattern.prepare_printable_pieces(g, on_fold=True)
+        front_full = next(m for m in pieces_full if m.name == "Front")
+        front_fold = next(m for m in pieces_fold if m.name == "Front")
+
+        self.assertTrue(front_fold.on_fold)
+        self.assertEqual(front_fold.cut_text, "Cut 1 on fold")
+        self.assertIsNotNone(front_fold.fold_bracket)
+        # Half width should be roughly half of full width (minus one side's seam allowance).
+        full_w = float(front_full.cut_polygon[:, 0].max() - front_full.cut_polygon[:, 0].min())
+        fold_w = float(front_fold.cut_polygon[:, 0].max() - front_fold.cut_polygon[:, 0].min())
+        self.assertAlmostEqual(fold_w, full_w * 0.5, delta=0.015)
+        # Fold edge at x = 0 has zero seam allowance (min x of cut polygon is 0.0, not -0.01).
+        self.assertAlmostEqual(float(front_fold.cut_polygon[:, 0].min()), 0.0, places=5)
+
+    def test_small_5cm_piece_no_overlapping_labels(self):
+        g = document.new_garment("Tiny")
+        p1 = editing.add_rectangle(g, "Tab 5cm", (0.0, 0.0), (0.05, 0.05))
+        p2 = editing.add_rectangle(g, "Tab 2", (0.10, 0.0), (0.15, 0.05))
+        sewing.add_seam(g, [document.Span(p1.outline[0].id)], [document.Span(p2.outline[0].id, 1.0, 0.0)])
+        sewing.add_seam(g, [document.Span(p1.outline[1].id)], [document.Span(p2.outline[1].id, 1.0, 0.0)])
+        buttons.add(g, p1.id, (0.0, 0.0), diameter=0.012)
+        seam_allowance.set_pieces(g, [p1.id, p2.id], 0.010)
+
+        pieces = print_pattern.prepare_printable_pieces(g, seam_letters=True)
+        for mk in pieces:
+            for i in range(len(mk.labels)):
+                for j in range(i + 1, len(mk.labels)):
+                    self.assertFalse(
+                        print_pattern._boxes_overlap(mk.labels[i].box, mk.labels[j].box, pad=0.0),
+                        f"Overlapping labels on {mk.name}: {mk.labels[i].lines} vs {mk.labels[j].lines}",
+                    )
+
+    def test_huge_3m_piece_tiled_and_roll(self):
+        g = document.new_garment("Huge 3m")
+        editing.add_rectangle(g, "Runner", (0.0, 0.0), (3.0, 0.35))
+        data_a4, plan_a4 = print_pattern.export_pattern_pdf(g, page_size="A4")
+        info_a4 = pdf.validate_pdf(data_a4)
+        self.assertTrue(plan_a4.is_tiled)
+        self.assertEqual(info_a4["page_count"], plan_a4.page_count)
+
+        data_roll, plan_roll = print_pattern.export_pattern_pdf(g, page_size="ROLL", roll_width=0.9144)
+        info_roll = pdf.validate_pdf(data_roll)
+        self.assertEqual(info_roll["page_count"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
