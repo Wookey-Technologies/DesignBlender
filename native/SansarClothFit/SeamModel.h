@@ -17,6 +17,9 @@ struct SeamChain {
     // arclength correspondence even when the two rest edge lengths differ.
     bool pairedSamples = false;
     bool closed = false; // periodic boundary; no repeated endpoint particle
+    bool permanent = false; // interior joins remain separate sheets
+    unsigned surfaceSide = 2; // supporting side, chosen from interior edges
+    double side = 0; // sign of a-b along the supporting front; zero chooses the starting side
 };
 struct Stitch {
     std::array<uint32_t,4> vertices{invalidId,invalidId,invalidId,invalidId};
@@ -24,7 +27,17 @@ struct Stitch {
     uint32_t chain = 0;
     double gap = 0, initialGap = 0, stiffness = 0;
     Vec3 initialDifference{};
+    std::array<uint32_t,4> surface{invalidId,invalidId,invalidId,invalidId};
+    double side = 0, surfaceSign = 1;
 };
+struct SurfaceStitchRow {
+    std::array<uint32_t,8> vertices;
+    std::array<Vec3,8> gradient;
+    double residual = 0;
+};
+std::array<SurfaceStitchRow,3> surfaceStitchRows(const Stitch&, const Soa3&, double progress,
+                                               uint32_t moved = invalidId, Vec3 target = {});
+Vec3 surfaceStitchNormal(const Stitch&, const Soa3&);
 struct SeamHinge {
     // Four virtual corners, up to ten physical DoFs (barycentric N:M edges).
     std::array<uint32_t,10> vertices{};
@@ -52,6 +65,7 @@ class SeamModel {
     void reweight(const Topology&, const Soa3& rest);
     void block(uint32_t, const Soa3&, Vec3&, Mat3&) const;
     double energy(const Soa3&) const;
+    double surfaceEnergy(uint32_t, const Soa3&, Vec3) const;
     std::vector<SeamGap> gaps(const Soa3&) const;
     Soa3 normals(const Topology&, const Soa3&) const;
 };

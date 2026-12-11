@@ -129,7 +129,9 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
         raise ExportError('The cloth has invalid coordinates. Check the pattern and simulate again.')
     pieces = [garment.piece(pid) for pid in mesh.pieces]
     chains = sewing.sewn_runs(garment, mesh)
-    closed = [c for c in chains if (np.linalg.norm(positions[c.a] - positions[c.b], axis=1) <= MAX_SEAM_GAP).all()]
+    # Pieces sewn onto an internal line stay separate surfaces: a welded line
+    # there would give one edge three triangles.
+    closed = [c for c in chains if not c.gap and (np.linalg.norm(positions[c.a] - positions[c.b], axis=1) <= MAX_SEAM_GAP).all()]
     binding, welded_pos = sansar._weld(pieces, mesh, positions, closed)
     if facing == '-Y':
         welded_pos[:, :2] *= -1
@@ -160,7 +162,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
                        for p, f in zip(pieces, assigned)])
     if body is not None:
         ext['body'] = dict(kind='custom', pose='bind', **{k: body[k] for k in ('meshSha256', 'clearance') if k in body})
-    seams = []
+    seams, sewn = [], set()
     seam_by_id = {s.id: s for s in garment.seams}
     closed_ids = {id(c) for c in closed}
     for chain in chains:
@@ -172,7 +174,23 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             for path in _runs(zip(a[:-1], a[1:])):
                 seams.append(dict(item, kind='welded', particles=listing(path)))
         else:
-            seams.append(dict(item, kind='stitched', pairs=listing(np.column_stack((a, b)), 'VEC2')))
+            pairs = np.column_stack((a, b))
+            # Seams that meet at a corner share its pair; the format lists it once.
+            kept = []
+            for i, pair in enumerate(pairs):
+                key = tuple(sorted(map(int, pair)))
+                if key not in sewn:
+                    sewn.add(key)
+                    kept.append(i)
+            if not (pairs[kept, 0] != pairs[kept, 1]).any():
+                continue
+            if chain.gap or (len(kept) < len(pairs) and (len(kept) < 2 or np.ptp(kept) != len(kept) - 1)):
+                del item['fold']
+            item.update(kind='stitched', pairs=listing(pairs[kept], 'VEC2'))
+            if chain.gap:
+                lengths = np.where(pairs[kept, 0] == pairs[kept, 1], 0, chain.gap)
+                item['restLength'] = listing(lengths, component=5126)
+            seams.append(item)
     folds = []
     for piece in pieces:
         for line in piece.lines:

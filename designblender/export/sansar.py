@@ -107,6 +107,11 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     pieces = [garment.piece(pid) for pid in mesh.pieces]
     chains = sewing.sewn_runs(garment, mesh)
+    for chain in chains:
+        if chain.gap:
+            names = [pieces[i].name for i in sorted(set(mesh.vertex_piece[np.r_[chain.a, chain.b]]))]
+            raise ExportError(f"{' and '.join(names)}: Sansar v1 cannot keep sewing to an internal line. "
+                              "Keep the finished mesh or use an export that supports separate stitched surfaces.")
     vertex_to_particle, welded_pos = _weld(pieces, mesh, positions, chains)
 
     if facing == "-Y":
