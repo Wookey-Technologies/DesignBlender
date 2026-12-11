@@ -428,3 +428,7 @@ def pick_seam(garment, position, radius, selected=()):
             if distance <= radius and (best is None or distance < best[0] - 1e-9):
                 best = distance, Hit("seam", seam.id, "", (float(where[0]), float(where[1])))
     return None if best is None else best[1]
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_seam', 'set_seam_side', 'reverse_seam', 'set_zipper', 'flip_zipper', 'delete_seams'))

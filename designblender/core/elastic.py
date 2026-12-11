@@ -94,3 +94,7 @@ def drawing(garment, piece):
                 curve = editing.edge_curve(piece, owners[span.edge])
                 a, b = curves.fraction_to_t(curve, [span.start, span.end])
                 yield curves.flatten(curves.subcurve(curve, float(a), float(b)), .0001)
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('set_edges', 'remove', 'set_values', 'set_pieces'))

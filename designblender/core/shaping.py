@@ -1582,3 +1582,8 @@ def _offset_attachment(piece, point, tangent):
         raise EditError("The offset does not meet the outline")
     _, spec = min(hits, key=lambda hit: hit[0])
     return spec, spec[2]
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_dart', 'add_diamond_dart', 'cut', 'join', 'spread', 'pleat',
+                               'offset_outline', 'offset_line'))

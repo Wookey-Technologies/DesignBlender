@@ -25,11 +25,17 @@ class TrimTest(unittest.TestCase):
         self.assertEqual(d.loads(d.dumps(self.g)), self.g)
         data = json.loads(d.dumps(self.g))
         self.assertEqual(data['schema_version'], d.SCHEMA_VERSION)
-        for version in range(1, 12):
+        for version in range(1, 12):  # trims were added in schema 12
             old = copy.deepcopy(data)
             old['schema_version'] = version
             del old['garment']['trims']
             self.assertEqual(d.loads(json.dumps(old)).trims, [])
+        data['schema_version'] = 12
+        self.assertEqual(d.loads(json.dumps(data)).trims, [t])
+        missing = copy.deepcopy(data)
+        del missing['garment']['trims']
+        with self.assertRaises(d.DocumentError):
+            d.loads(json.dumps(missing))
         data['schema_version'] = d.SCHEMA_VERSION+1
         with self.assertRaises(d.DocumentError):
             d.loads(json.dumps(data))

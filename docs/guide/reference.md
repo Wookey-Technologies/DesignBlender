@@ -196,6 +196,69 @@ The Region choices are **Neck**, **Shoulders**, **Chest**, **Waist**, **Hips**,
 **Wrists**, **Ankles** and **Other**. They label the hold; they do not reposition
 the garment for you.
 
+## Sizes
+
+The Pattern Editor's **Sizes** panel keeps an ordered list of named sizes.
+The header and panel show the current size. Add, rename, duplicate, reorder or
+remove sizes there; **Use Current as Base** keeps every shape while choosing a
+new base. The last size cannot be removed. Size names must differ beyond leading/trailing spaces and case.
+Non-Latin names are supported. Old garments start with one size.
+
+Edit the current size with the normal point and curve tools. In the base size,
+edits change the drawn pattern and the other sizes keep their changes from it.
+In another size, edits record changes from the base. Unchosen outline points
+interpolate by distance along the base edge loop between chosen points; one
+chosen point translates the loop. Interior points and marks follow an affine
+map with local correction from the outline. Curve handles share a local map at
+each corner, so smooth tangents stay smooth. A structural edit records the
+result at all points to preserve existing shapes. Invalid edits are refused
+with the affected size's name.
+
+**Set Selected Points** sets X and Y changes from the base in each piece's local
+axes, independent of its table layout. **Each Size Step**
+multiplies them by the signed number of places from the base in the list.
+Select one point and click **Copy Selected Point Change**, then select the
+receiving points and click **Paste Change to Selected Points**. The copied
+change can be reflected in X or Y before pasting. **Set Selected Edge Length Change**
+sets the growth of a whole edge or connected chain by scaling that chain about
+its start. Its shared end points and neighboring edges move too. **Make Sizes
+from Percent** scales each piece about its own origin as a starting point.
+
+Notches retain fractions along edges. Seam, attachment, stitch, elastic,
+zipper and trim spans follow their edges; their physical widths stay fixed.
+Graphics, buttons, buttonholes and pins move with the cloth; image dimensions,
+hardware dimensions, pin radii and hold targets stay fixed. Internal lines,
+darts and pleats use the same moved points and handles as the outline. Linked
+mirrors and symmetric editing remain mirrored in each size. Adding, deleting,
+splitting, cutting and joining apply to every size in one transaction.
+
+**Show All Sizes** draws thin colored outlines behind the current pattern.
+Seam differences name the pieces on both sides and show the signed difference
+(side B minus A), above 1 mm. Click a difference to select that seam in its size. **Even Side B** scales its whole piece, keeping the first seam point
+fixed (the origin for a symmetric piece); side B must be on a separate piece.
+Check other seams afterward. Size
+switches carry the existing drape to the new cloth mesh and take one undo step;
+press **Simulate** to let it settle on a matching body. Matching outlines and
+interior points carry material positions. If new triangles cut across old
+folds, unchanged pattern structure can keep the existing cloth triangles and
+sewn edges. This retains the previous sampling density; use **Placement >
+Reset** to build fresh cloth after large growth. Placement is shared.
+
+A switch that would leave crossing cloth is refused before changing the
+pattern or drape. Select all affected pieces and click **Reset** in the
+**Placement** panel, then switch and simulate again. Adjust placement if the
+starting pieces overlap. A file with a damaged outline still opens for repair;
+saving checks all sizes. If another size is damaged, **Make Sizes from Percent**
+can replace that size's changes from a valid base. Drag previews check the
+current edit; release checks every affected size before saving.
+
+DXF and SVG export the current size, or **All Sizes**. Our all-size files keep
+a document record for restoring the size list on import. Other software sees
+named DXF size layers and piece annotations or SVG size groups. Finished mesh and Sansar export use the
+current size. When merging garments, size names are combined in order; a name
+missing from either garment uses that garment's base. An empty garment adopts
+the imported size list. See [Three sizes of a T-shirt](three-sizes.md).
+
 ## Placement
 
 Use **3D View > DesignBlender > Placement**. When whole pieces are selected in
@@ -434,7 +497,7 @@ The separate **Piping and Binding** mesh has its own material slots and can be
 selected in 3D. Include it with the finished cloth when using Blender's GLB or
 FBX exporter. Sansar's cloth export omits trim geometry and reports this beside
 its other omissions. DXF and SVG keep the pattern outlines and omit trims;
-save the garment or Blender file to keep them. Garment schema 12 stores trims;
+save the garment or Blender file to keep them. Garment schema 13 stores trims and sizes;
 older documents load with none.
 
 ## Zippers
@@ -620,12 +683,13 @@ measurement. It creates no saved measuring object.
 Use **Pattern Files** in the Pattern Editor header, or **File > Import/Export**:
 **Import DXF Pattern**, **Import SVG Pattern**, **Export DXF Pattern** and
 **Export SVG Pattern**. Import adds pieces to the current garment; it does not
-replace them. Export offers **Selected Pieces Only**. Check imported size before
+replace them. Export offers **Selected Pieces Only** and **All Sizes**. Check imported size before
 sewing. **Fallback Unit (m)** supplies meters per DXF drawing unit when units
 are missing. **Pixel Size (m)** supplies meters per SVG pixel.
 
-These are flat pattern exchanges. They do not preserve seams, fabrics, mirror
-pairs, symmetry or 3D placement. Keep the .blend file as the editable master.
+Ordinary flat pattern exchanges do not preserve seams, fabrics, mirror pairs,
+symmetry or 3D placement. Our **All Sizes** files include a document record to
+restore these along with sizes. Keep the .blend file as the editable master.
 DXF export uses an R12 drawing with separate piece blocks; curves are sampled.
 SVG export uses physical millimeter dimensions. Internal lines, holes, grain,
 notches and suitable seam allowances are supported. DXF cutting lines use
@@ -636,6 +700,45 @@ entities; read its message. Input text is limited to 8 MB.
 **DXF files from other garment programs are untested.** Try a copy, measure it,
 and inspect every outline and internal line. These tools do not guarantee a
 complete exchange of another program's pattern format.
+
+## Printable patterns and fabric layout
+
+Open **Print > Print & Fabric Layout** in the Pattern Editor sidebar, or use
+**Pattern Files** and **File > Export** for **Export PDF Pattern**, **Export
+Fabric Layout PDF** and **Export Fabric Layout SVG**. The panel shows the sheet
+count and required cloth length after editing pauses. During edits, previous
+results say **Out of date**. Exports always read the current garment. Settings are saved with your
+Blender file and do not change your pattern pieces or their positions on the
+pattern table.
+
+| Control | Use and notes |
+| --- | --- |
+| **Page**, **Roll Width** | Choose **A4**, **US Letter**, **A3**, **A0**, or a custom **Roll Width**. Portrait or landscape is chosen automatically for fewer sheets, and blank sheets are skipped. |
+| **Margin (mm)**, **Overlap (mm)** | Set printer border and tape overlap for tiled pages. Tiled sheets include trim lines, matching join marks (such as `A1-B1`), row/column labels, and page numbers. |
+| **Seam Letters**, **Symmetric Pieces on Fold**, **Selected Pieces Only** | Show matching letters on both sides of each seam, print symmetric pieces as halves marked **ON FOLD** (with zero seam allowance on the fold), or export only selected pieces. |
+| **Cloth Width**, **Gap (mm)**, **Tilt (°)** | Compute one non-overlapping cutting layout per fabric using the true cut outlines (including seam allowance). Set width to `0` to clear it; pieces wider than the cloth or without a fabric width are reported plainly. |
+| **Folded Cloth**, **One-Way / Nap** | Folded cloth cuts linked mirror pairs together and places symmetric pieces on the fold. One-Way keeps all pieces facing the same direction along the grain instead of turning 180°. |
+| **Preview Layout** | Draws the fabric layout beside the pattern table without moving your pieces. Export as a scaled PDF overview per fabric, a 1:1 roll PDF, or a true-size SVG. PDFs add note sheets when needed. |
+
+An **Incomplete layout** lists the missing pieces. Its length covers only the
+placed pieces; it is not enough to buy for the whole garment. Set each fabric's
+width and resolve missing pieces before using the purchase estimate. On folded
+cloth, symmetric pieces share the fold and can need more length. When simple
+rows on open cloth would fit in clearly less length, the panel shows that option.
+
+Printed pieces mark piping and binding as well as zippers and elastic. Trim
+labels give the whole trim's length along the edges, counting sewn piping once.
+Add length for joins and ends; this is not a strip width or a final cutting length.
+
+**Printing at true size (100%):**
+
+1. Open the exported PDF in Preview, Acrobat, or your system PDF reader.
+2. In the print dialog, choose **100% scale** or **Actual Size** (turn off *Fit to Page* or *Shrink to Fit*).
+3. Print **Page 1** first and measure the test square with a ruler (`10 cm × 10 cm`, or `4 in × 4 in` when **Garment > Unit** is Inches).
+4. Once the square measures accurately, print the remaining pages, trim along the dashed border, align the matching crosshair circles (such as `A1-B1`), and tape the sheets together using the sheet map on Page 1.
+
+Standard PDF fonts handle Latin text with accents; scripts outside standard PDF
+fonts are drawn as vector outlines from Blender's built-in font.
 
 ## Finished mesh
 

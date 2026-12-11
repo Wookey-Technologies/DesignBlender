@@ -906,3 +906,7 @@ def on_surface(garment, surface, cache):
     mesh = Mesh(np.concatenate(positions) if positions else np.empty((0, 3)), faces,
                 np.concatenate(uv) if uv else np.empty((0, 2)))
     return mesh, material
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('add_trim', 'set_trim', 'delete_trims'))

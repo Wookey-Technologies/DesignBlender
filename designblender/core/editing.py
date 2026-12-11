@@ -210,7 +210,8 @@ def copy_pieces(garment, piece_ids):
         if link:
             touched.add(link[1].id)
     pieces = [copy.deepcopy(p) if p.id in touched else p for p in garment.pieces]
-    return dataclasses.replace(garment, pieces=pieces)
+    return dataclasses.replace(garment, pieces=pieces,
+                               sizes=copy.deepcopy(garment.sizes), size_base=copy.deepcopy(garment.size_base))
 
 
 def check_edges(garment, piece_ids):
@@ -936,3 +937,11 @@ def delete_line(garment, line_id):
         symmetry.rematch(piece, garment)
     if link:
         _forget_missing_matches(garment, link[0])
+
+
+# Public edits are the transaction boundaries for named sizes.
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(),
+    geometry=('scale_pieces', 'transform_points', 'set_point_position', 'set_edge_length', 'set_handles', 'bend_edge'),
+    shared=('add_polygon', 'add_rectangle', 'add_ellipse', 'delete_pieces', 'duplicate_pieces',
+            'scale_garment', 'set_curved', 'split_edge', 'delete_point', 'delete_line'))

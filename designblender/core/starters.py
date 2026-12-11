@@ -3274,6 +3274,15 @@ def renew_ids(garment):
 
 
 def merge_garment(target, source, replace_default_fabric=False):
+    """Merge sizes by name; missing names use that garment's base geometry."""
+    if (target.size_base is not None or source.size_base is not None
+            or target.base_size != source.base_size):
+        from . import sizes
+        return sizes.merge(target, source, replace_default_fabric, _merge_garment)
+    return _merge_garment(target, source, replace_default_fabric)
+
+
+def _merge_garment(target, source, replace_default_fabric=False):
     """Merge `source` into `target` with new IDs, shifting 2D layouts apart.
 
     Returns `(new_piece_ids, id_map)` where `id_map` maps every old ID in

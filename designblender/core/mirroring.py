@@ -313,3 +313,7 @@ def unpair(garment, piece_ids):
     """Remove pairs touching these pieces, keeping their shapes."""
     chosen = set(piece_ids)
     garment.pairs[:] = [p for p in garment.pairs if not chosen.intersection((p.a, p.b))]
+
+
+from .sizes import bind as _bind_sizes
+_bind_sizes(globals(), shared=('mirror_copy', 'pair_pieces', 'set_link', 'unpair'))
