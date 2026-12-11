@@ -404,6 +404,68 @@ def sewn_runs(garment, mesh):
     return result
 
 
+def check_cut(garment, edges, sew):
+    """Raise EditError if pieces sewn to these internal edges prevent a cut along them.
+
+    Cloth sewn onto an internal line keeps its own surface. Along a cut edge it
+    joins the other cloth instead, and only two edges can be joined. `sew` means
+    that the two sides of the cut will also be sewn together.
+    """
+    edges = set(edges)
+    owners = garment.edge_owners()
+    boundary = edges | {e.id for piece in garment.pieces
+                        for path in [piece.outline, *(line.edges for line in piece.lines if line.hole)] for e in path}
+    uses = []
+    for seam in garment.seams:
+        spans = seam.a + seam.b
+        ours = [s for s in spans if s.edge in edges]
+        if seam.enabled and ours and all(s.edge in boundary for s in spans):
+            names = [owners[s.edge][0].name for s in spans if s.edge not in edges]
+            uses.append((dict.fromkeys(names or [owners[ours[0].edge][0].name]), ours))
+    crowded = [i for i, (_, spans) in enumerate(uses)
+               if any(_overlap(x, y) for j, (_, others) in enumerate(uses) if i != j for x in spans for y in others)]
+    blocking = uses if sew else [uses[i] for i in crowded]
+    if not blocking:
+        return
+    names = " and ".join(dict.fromkeys(name for found, _ in blocking for name in found))
+    if sew:
+        remedy = "." if crowded else ", or turn off Sew the cut."
+        raise EditError(f"Sewn to this line: {names}. A sewn cut can join only its own two edges. "
+                        f"Remove the other sewing from the line first{remedy}")
+    raise EditError(f"Sewn to the same part of this line: {names}. A cut edge can hold only one of these seams. "
+                    "Remove the others first.")
+
+
+def crowded_pieces(garment, mesh, chains=None):
+    """Names of pieces whose seams would join more than two cloth edges into one; empty if none.
+
+    Seams onto internal lines keep their surfaces apart, so they do not count.
+    """
+    parent = {}
+
+    def root(edge):
+        parent.setdefault(edge, edge)
+        while parent[edge] != edge:
+            parent[edge] = parent[parent[edge]]
+            edge = parent[edge]
+        return edge
+
+    for chain in sewn_runs(garment, mesh) if chains is None else chains:
+        if chain.gap:
+            continue
+        sides = [[tuple(sorted(pair)) for pair in zip(ids.tolist(), ids[1:].tolist())] for ids in (chain.a, chain.b)]
+        for a, b in zip(*sides):
+            parent[root(b)] = root(a)
+    groups = {}
+    for edge in parent:
+        groups.setdefault(root(edge), []).append(edge)
+    for edges in groups.values():
+        if len(edges) > 2:
+            owners = sorted({int(mesh.vertex_piece[a]) for a, _ in edges})
+            return [garment.piece(mesh.pieces[i]).name for i in owners]
+    return []
+
+
 def delete_seams(garment, seam_ids):
     garment.seams[:] = [s for s in garment.seams if s.id not in seam_ids]
 
