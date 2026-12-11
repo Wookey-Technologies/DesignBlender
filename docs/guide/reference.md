@@ -139,8 +139,8 @@ or a manual **Stiffness (N/m³)**. **Enabled** turns the hold on or off;
 
 Region names are intended for human garments. Free placement and ordinary body
 collision work without them. Place the band near the surface it should hold.
-With no Body chosen, marked bands do not hold anything. Buttons do not replace
-these holds.
+With no Body chosen, marked bands do not hold anything. To hold a small spot
+instead of a band, use a [pin](#pins).
 
 The Region choices are **Neck**, **Shoulders**, **Chest**, **Waist**, **Hips**,
 **Wrists**, **Ankles** and **Other**. They label the hold; they do not reposition
@@ -187,7 +187,8 @@ current shape. Undo restores the shape before that run.
 
 While running, drag visible cloth with the left mouse button to hold and pull
 it. Release to let go. **Esc** releases a hold; middle mouse releases it for
-navigation. This is temporary handling, not a saved pin.
+navigation. This is temporary. Press **P** while holding the cloth to leave a
+[pin](#pins) there.
 
 **Fit** changes the whole pattern's size gradually during simulation. Double-click
 its number to type a percentage, or drag the slider. **100%** is the size at the
@@ -199,6 +200,30 @@ When you stop, the reached size is saved into the pattern. Fit returns to 100%
 for the next run. Frozen cloth stays fixed while running, but its pattern also
 resizes when stopping. Fit is a global size change; use Edit Shape to change
 only a neckline, armhole or other local fit.
+
+## Pins
+
+A pin holds a small spot of cloth, as a dressmaker's pin does on a dress form.
+Use pins to hang a cape, keep a scarf from sliding, or hold a garment up while
+you shrink it with Fit. Pins work on any body, and without one. Their controls are
+in **3D View > DesignBlender > Pins**.
+
+| To do this | Steps |
+| --- | --- |
+| Add a pin while simulating | Drag the cloth to where you want it, then press **P** before releasing the mouse. |
+| Add a pin when stopped | Point at the cloth and press **P**. Or click **Add Pin** in the panel, then click the cloth. |
+| Move a pin | Drag its round mark. During simulation the cloth follows. **Esc** puts it back. When stopped, the cloth moves at the next **Simulate**. |
+| Remove a pin | **Alt-click** its mark. |
+| Choose how it holds | Click its mark, then choose **Stay in place** or **Stay on the body** in the panel. |
+
+A mark with an **S** stays at its place in space. A mark with a **B** stays on the
+nearest body surface, found at each start. Without a Body, it stays in space.
+The selected pin is yellow.
+
+Pins are saved with the garment. Pins added or moved while simulating are saved
+when you stop, and one Undo removes them with that drape. Frozen cloth ignores
+pins. A pin cannot pull cloth through the body. Sansar export keeps the draped
+shape but leaves out the pins, so check that the garment stays up without them.
 
 ## Fabric and graphics
 
@@ -289,9 +314,10 @@ least three on one piece for **Space Evenly**.
 Select buttons and holes, then **Fasten**. Pairing follows piece order, then
 bottom to top within each piece. Read the message for parts left unpaired.
 **Unfasten** removes the pairing. A fastened button displays on its hole when
-they are within 3 cm; otherwise it displays on its own piece. Fastening currently
-changes appearance only. It does not hold a garment closed during simulation.
-Use a seam for a simulated closure.
+they are within 3 cm; otherwise it displays on its own piece. During simulation,
+a fastened button pulls its spot of cloth to its buttonhole and holds it there.
+Unfasten it to let the front open. Place the two pieces close together before
+simulating, with the buttonhole side on the outside.
 
 Parts retain their physical size when the garment resizes. Parts that leave a
 piece during shape editing are removed. Deleting or turning a piece Off
