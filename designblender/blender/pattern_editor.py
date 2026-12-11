@@ -26,7 +26,7 @@ from ..core import (
     bands, buttons, curves, document, editing, fabrics, graphics, picking, seam_allowance, sewing, sizes, stitches, trims, zippers,
 )
 from ..core.document import piece_edges
-from . import fabric_look, graphic_look, state, store, stitch_draw
+from . import fabric_look, graphic_look, pictures, state, store, stitch_draw
 
 TREE_TYPE = "DesignBlenderPattern"
 
@@ -55,6 +55,7 @@ _BAND_OFF = (0.27, 0.33, 0.31, 1.0)
 _RAIL = (0.25, 0.9, 0.75, 0.8)
 _RAIL_OFF = (0.4, 0.5, 0.45, 0.5)
 _RAIL_SELECTED = (1.0, 0.65, 0.2, 1.0)
+_CASING = (0.03, 0.03, 0.03, 0.9)
 
 # With more edges than this selected, their lengths would only be clutter.
 _MAX_LENGTHS = 12
@@ -615,12 +616,18 @@ def _draw():
     context = bpy.context
     if not is_pattern_editor(context):
         return
-    _draw_garment(context)
-    if state.overlay is not None:
-        _draw_batches(context, _batches(state.overlay))
+    root = state.root(context)
+    over_picture = root is not None and pictures.draw(root, UNITS)
+    _draw_garment(context, over_picture)
+    overlays = [state.overlay] if state.overlay is not None else []
+    if over_picture:
+        from . import picture_tools
+        overlays.insert(0, picture_tools.handles(context))
+    for overlay in overlays:
+        _draw_batches(context, _batches(overlay), over_picture)
 
 
-def _draw_garment(context):
+def _draw_garment(context, over_picture=False):
     from . import mirror_sewing
     global _cache
     garment = state.garment(context)
@@ -648,7 +655,7 @@ def _draw_garment(context):
             nested = _nested_batches(root, garment.current_size)
         _cache = key, nested + _batches(drawing), drawing.labels
 
-    _draw_batches(context, _cache[1])
+    _draw_batches(context, _cache[1], over_picture)
 
 
 _nested_cache = None
@@ -676,8 +683,19 @@ def _nested_batches(root, current):
     return _nested_cache[1]
 
 
-def _draw_batches(context, batches):
+def _with_casing(batches):
+    """Add dark edges below pale lines and points, so they show on white paper."""
+    lines = [b for b in batches if (b[3] is not None or b[4] is not None) and b[0] != stitch_draw._shader]
+    return ([b for b in batches if b[3] is None and b[4] is None]
+            + [(shader, batch, (*_CASING[:3], _CASING[3] * color[3]), None if width is None else width + 3.0,
+                None if size is None else size + 3.0, None) for shader, batch, color, width, size, _ in lines]
+            + [b for b in batches if b[3] is not None or b[4] is not None])
+
+
+def _draw_batches(context, batches, over_picture=False):
     global _artwork_buffer, _display_shader
+    if over_picture:
+        batches = _with_casing(batches)
     if not any(shader == _graphic_shader for shader, *_ in batches):
         return _draw_raw(context, batches)
     # Blend artwork in linear light before converting the complete cloth to display RGB.
@@ -852,6 +870,33 @@ def _zoom_border_rect(region_width, region_height, box_pixels, clear_rect):
     )
 
 
+def frame(context, boxes):
+    """Fit boxes, each given by its lowest and highest corner, in the view."""
+    box = np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
+    region = (context.region if context.region and context.region.type == "WINDOW"
+              else next(r for r in context.area.regions if r.type == "WINDOW"))
+    margin = 36.0 * context.preferences.system.ui_scale
+    clear = _clear_rect(context.area, region, margin)
+    # Zooming to a rectangle given in the current view's pixels. A second pass
+    # cleans up integer rounding when starting zoomed far out.
+    for _ in range(2):
+        (x0, y0), (x1, y1) = to_region(region, box[0]), to_region(region, box[1])
+        xmin, xmax, ymin, ymax = _zoom_border_rect(region.width, region.height, (x0, y0, x1, y1), clear)
+        if context.region == region:
+            bpy.ops.view2d.zoom_border(
+                xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, wait_for_input=False, zoom_out=False)
+        else:
+            with context.temp_override(region=region):
+                bpy.ops.view2d.zoom_border(
+                    xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, wait_for_input=False, zoom_out=False)
+        (nx0, ny0), (nx1, ny1) = to_region(region, box[0]), to_region(region, box[1])
+        left, bottom, right, top = clear
+        if nx0 >= left - 1 and nx1 <= right + 1 and ny0 >= bottom - 1 and ny1 <= top + 1 and xmax - xmin >= 100:
+            break
+    context.area.tag_redraw()
+    return {"FINISHED"}
+
+
 class DESIGNBLENDER_OT_frame_pattern(Operator):
     """Fit the selected pieces, or all of them, in the view"""
 
@@ -871,9 +916,10 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
         garment = state.garment(context)
         chosen = None if self.everything else state.selection & {p.id for p in garment.pieces}
         box = picking.garment_bounds(garment, chosen or None)
+        boxes = [] if chosen else pictures.bounds(state.root(context))
         if box is None:
-            return {"CANCELLED"}
-        boxes = [box]
+            return frame(context, boxes) if boxes else {"CANCELLED"}
+        boxes.append(box)
         if context.scene.designblender_sizes.nested:
             for size in garment.sizes:
                 if size.name != garment.current_size:
@@ -894,29 +940,7 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
             pbox = print_tools.preview_bounds(context)
             if pbox is not None:
                 boxes.append(pbox)
-        box = np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
-        region = (context.region if context.region and context.region.type == "WINDOW"
-                  else next(r for r in context.area.regions if r.type == "WINDOW"))
-        margin = 36.0 * context.preferences.system.ui_scale
-        clear = _clear_rect(context.area, region, margin)
-        # Zooming to a rectangle given in the current view's pixels. A second pass
-        # cleans up integer rounding when starting zoomed far out.
-        for _ in range(2):
-            (x0, y0), (x1, y1) = to_region(region, box[0]), to_region(region, box[1])
-            xmin, xmax, ymin, ymax = _zoom_border_rect(region.width, region.height, (x0, y0, x1, y1), clear)
-            if context.region == region:
-                bpy.ops.view2d.zoom_border(
-                    xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, wait_for_input=False, zoom_out=False)
-            else:
-                with context.temp_override(region=region):
-                    bpy.ops.view2d.zoom_border(
-                        xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, wait_for_input=False, zoom_out=False)
-            (nx0, ny0), (nx1, ny1) = to_region(region, box[0]), to_region(region, box[1])
-            left, bottom, right, top = clear
-            if nx0 >= left - 1 and nx1 <= right + 1 and ny0 >= bottom - 1 and ny1 <= top + 1 and xmax - xmin >= 100:
-                break
-        context.area.tag_redraw()
-        return {"FINISHED"}
+        return frame(context, boxes)
 
 
 class DESIGNBLENDER_PT_garment(Panel):
