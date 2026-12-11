@@ -85,7 +85,7 @@ repository, branch `codex/blender-clothing`, commit
   cooked; Fit and welds retain the original point mapping. Weighted seam welds
   conserve momentum. The existing moving-body carry and contact certificates
   stay unchanged; the subsequent solve uses full mass. See `HARDWARE_WEIGHT.md`.
-- Combined outfits opt in through C API version 15. `Topology`, `Bvh`, contact
+- Combined outfits opt in through C API version 16. `Topology`, `Bvh`, contact
   gathering and surface validation omit pairs with no movable cloth. Kept
   garments also leave the automatic worker budget unchanged. The single-garment
   path retains its original pin, contact-area and search behavior.

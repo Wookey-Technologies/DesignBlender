@@ -25,7 +25,7 @@ constraints or crossing tests. The automatic worker budget counts movable
 points. Layer placement queries prune whole branches without a lower layer,
 instead of finding and rejecting their triangles afterward.
 
-These changes opt in for combined garments through C API version 15.
+These changes opt in for combined garments through C API version 16.
 Single garments retain their contact band, frozen-panel behavior and worker
 budget. Reference comparisons cover untreated cloth and equal layers for
 600 steps, plus a frozen-panel trajectory compared at every step.

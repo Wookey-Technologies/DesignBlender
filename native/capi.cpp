@@ -52,6 +52,7 @@ struct dbs_session
     std::vector<std::vector<double>> holdStiffness;
     double motion = 0;
     double restScale = 1;
+    std::vector<double> triangleScales;
     uint32_t animationRefusals = 0, profileSteps = 0;
     bool started = false;
 };
@@ -145,7 +146,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 15; }
+DBS_API uint32_t dbs_version() { return 16; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -689,7 +690,7 @@ DBS_API int dbs_set_rest_scale(dbs_session* s, double scale, double spacing)
         if (!s->holds.bands.empty())
             radius = std::max(smallest, .5 * radius);
         const double skin = s->scene.topology.meshes[s->clothMesh].bodySkinOffset;
-        s->scene.resizeRest(s->clothMesh, s->cloth, scale, radius);
+        s->scene.resizeRest(s->clothMesh, s->cloth, scale, radius, s->triangleScales);
         for (size_t b = 0; b < s->holds.bands.size(); ++b)
         {
             for (size_t i = 0; i < s->holds.bands[b].stiffness.size(); ++i)
@@ -698,6 +699,45 @@ DBS_API int dbs_set_rest_scale(dbs_session* s, double scale, double spacing)
                 std::fill(s->holds.bands[b].anchored.begin(), s->holds.bands[b].anchored.end(), 0);
         }
         s->restScale = scale;
+    });
+}
+
+// Absolute triangle sizes relative to start. Return the small step actually used.
+DBS_API int dbs_set_triangle_rest_scales(dbs_session* s, double* scales, uint32_t count, double spacing)
+{
+    return guarded(s, [&] {
+        require(s->started, "the simulation has not started");
+        require(scales && count == s->cloth.triangles.size(), "Steam needs one size for each cloth triangle");
+        for (uint32_t i = 0; i < count; ++i)
+            require(std::isfinite(scales[i]) && scales[i] >= .5 && scales[i] <= 2,
+                    "Steam is outside its cloth size limits");
+        auto next = s->triangleScales;
+        if (next.empty())
+            next.assign(count, 1);
+        bool changed = false;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto tri = s->cloth.triangles[i];
+            const bool locked = s->locked[tri[0]] && s->locked[tri[1]] && s->locked[tri[2]];
+            const double value = locked ? 1 : next[i] + std::clamp(scales[i] - next[i], -.001, .001);
+            changed = changed || value != next[i];
+            scales[i] = next[i] = value;
+        }
+        if (!changed)
+            return;
+        require(std::isfinite(spacing) && spacing > 0, "Steam needs a positive cloth spacing");
+        const double smallest = 2 * s->cloth.halfThickness + .001002;
+        double radius = std::max(.6 * spacing * s->restScale, smallest);
+        if (!s->holds.bands.empty())
+            radius = std::max(smallest, .5 * radius);
+        const double skin = s->scene.topology.meshes[s->clothMesh].bodySkinOffset;
+        if (std::all_of(next.begin(), next.end(), [](double value) { return value == 1; }))
+            next.clear();
+        s->scene.resizeRest(s->clothMesh, s->cloth, s->restScale, radius, next);
+        if (skin != s->scene.topology.meshes[s->clothMesh].bodySkinOffset)
+            for (auto& band : s->holds.bands)
+                std::fill(band.anchored.begin(), band.anchored.end(), 0);
+        s->triangleScales = std::move(next);
     });
 }
 

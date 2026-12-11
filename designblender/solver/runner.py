@@ -41,6 +41,8 @@ class Runner:
         self._latest = None
         self._latest_scale = 1.0
         self._latest_progress = (0, 0, False)
+        self._steam = self.shown_steam = self._latest_steam = None
+        self._steam_locked = np.all(data.locked[data.triangles], axis=1)
         self._fit = None
         self._frame = self._completed_frame = None
         self._frame_busy = False
@@ -57,6 +59,7 @@ class Runner:
             latest, self._latest = self._latest, None
             if latest is not None:
                 self.shown_scale = self._latest_scale
+                self.shown_steam = self._latest_steam
                 self.shown_steps, self.shown_revision, self.shown_busy = self._latest_progress
         return latest
 
@@ -72,6 +75,19 @@ class Runner:
                 self.tight = False
                 if self.state == "settled":
                     self.state = "running"
+
+    def set_steam(self, scales):
+        values = np.array(scales, dtype=float, copy=True)
+        if values.shape != self._steam_locked.shape:
+            raise SolverError('Steam needs one size for each cloth triangle')
+        values[self._steam_locked] = 1
+        with self._lock:
+            if self._stopping.is_set() or self.state in {'failed', 'stopped'}:
+                return
+            self._steam = values
+            self.revision += 1
+            if self.state == 'settled':
+                self.state = 'running'
 
     def set_gravity(self, gravity):
         with self._lock:
@@ -198,12 +214,14 @@ class Runner:
             still = _STILL * max((np.linalg.norm(np.ptp(data.rest[groups == k], axis=0)) for k in active), default=0)
             before, since = None, 0
             target = scale = 1.0
+            steam_target = steam_scale = None
             while not self._stopping.is_set():
                 with self._lock:
                     revision, held = self.revision, self._held
                     gravity, self._gravity = self._gravity, None
                     grab, self._grab = self._grab, None
                     fit, self._fit = self._fit, None
+                    steam, self._steam = self._steam, None
                     pins, self._pins = self._pins, None
                     if grab is not None:
                         vertices, targets = grab
@@ -221,6 +239,12 @@ class Runner:
                 if fit is not None:
                     target = fit
                     before = None
+                if steam is not None:
+                    steam_target = steam
+                steaming = steam_target is not None and (steam_scale is None or not np.array_equal(steam_target, steam_scale))
+                if steaming:
+                    steam_scale = simulation.set_triangle_rest_scales(steam_target)
+                    before = None
                 fitting = False
                 if target != scale:
                     requested = scale + float(np.clip(target - scale, -_FIT_RATE * STEP, _FIT_RATE * STEP))
@@ -236,7 +260,8 @@ class Runner:
                 with self._lock:
                     self._latest = positions
                     self._latest_scale = self.rest_scale = scale
-                    self._latest_progress = (self.steps, revision, held or fitting)
+                    self._latest_steam = steam_scale
+                    self._latest_progress = (self.steps, revision, held or fitting or steaming)
                 since += 1
                 if before is None:
                     before, since = positions, 0
@@ -248,7 +273,8 @@ class Runner:
                         resting = (resting and self._gravity is None
                                    and self._grab is None and not self._held
                                    and self._pins is None
-                                   and self._fit is None and not fitting)
+                                   and self._fit is None and not fitting
+                                   and self._steam is None and not steaming)
                         self.state = "settled" if resting else "running"
                     before, since = positions, 0
             self.state = "stopped"

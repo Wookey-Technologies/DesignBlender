@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 
 from .. import solver
-from ..core import colorways
+from ..core import colorways, steam
 from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, store
 
 
@@ -94,6 +94,8 @@ def begin(run, bodies):
     run.shape_matrix = shape_object.world_matrix(obj)
     run.sewing = seam_view.Display(root, obj, run.garment, run.mesh_data, run.positions)
     run.fit_display = fit_map.Display(root, obj, run.data, run.mesh_data, run.positions, bodies)
+    run.steam_start = 1 - steam.triangle_values(run.garment, run.mesh_data) / 100
+    run.steam_metric = run.data.metric.copy()
 
 
 def changed(run, scene):
@@ -119,6 +121,7 @@ class Hand:
 
 
 def attach(run, runner, region):
+    run.runner = runner
     run.region = region
     run.drag = cloth_drag.Drag(runner if region.start == 0 else Hand(runner, region.start),
                                run.mesh_data, run.data.locked, run.positions)
@@ -128,6 +131,11 @@ def show(run, positions, runner):
     obj = bpy.data.objects[run.shape]
     shape_object.move(obj, positions)
     run.drag.positions = positions
+    if runner.shown_steam is not None:
+        run.data.metric = run.steam_metric * runner.shown_steam[run.triangle_region, None, None]
+        run.fit_display.measure = run.fit_display.key = None
+        run.fit_display.revision += 1
+        run.fit_display.steaming = True
     run.fit_display.update(obj, positions, runner.shown_scale)
     run.sewing.update(obj, positions, runner.shown_steps, runner.shown_revision,
                        runner.shown_busy or runner.shown_revision != runner.revision)

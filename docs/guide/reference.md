@@ -60,7 +60,7 @@ Use **F9** immediately afterward to change:
 | --- | --- |
 | **Ease (mm)** | Outward room, initially **15 mm**, plus a small collision gap. |
 | **Max Stretch (%)** | Allowed length change when flattening, initially **10%**. A lower value can require more panels. |
-| **Smooth Edges** | Smooth selection steps within one face width, keeping corners and marked seams. On by default. |
+| **Smooth Edges** | Smooth selection steps and the joins between free hems and seams within about one face width, keeping marked corners. On by default. |
 | **Outline Detail (mm)** | Curve fitting detail, initially **1 mm**. Smooth Edges also removes small mesh steps. |
 | **Start New Garment** | Turn off to add to the current garment. Apply its scale first. Joins to older pieces are manual. |
 
@@ -70,6 +70,27 @@ shapes, more than **64 pieces**, seam differences over **1%**, and cloth that
 cannot start clear of the body are refused before saving. Try simpler marked
 seams, a smaller selection, or more Ease. A strip too narrow for the fabric
 thickness is also refused.
+
+The plain surface is tried first, including deliberate facets and corners.
+Coarse surfaces also get a private rounded plan when the plain plan fails,
+has many pieces, or has scraps, complicated outlines or poorly matched sides.
+The tool compares the plans by piece count, scrap size, outline turning and
+matching sides, and keeps the better valid plan. Exact developments stay plain.
+Pattern size is corrected from the original body, and the placed cloth clears
+that body with the requested Ease. Moving or turning the body does not set
+the rounded plan's axes; its collision gap does not set its cuts.
+
+With Smooth Edges on, a stepped selection rim that lies within one face width
+of a plane can be cut again as a whole curve on the original body. This removes
+broad waves without folding the old tiny boundary triangles. Marked boundaries
+and the body's own openings keep their paths. Other rims keep the local step
+cleanup. The source is never subdivided, cut or smoothed. If a coarse plan's
+fitted outlines fail validation, other planned cuts are tried before refusing.
+
+Very strict stretch limits can stop the panel search before a pattern is
+found. The search counts mesh work, so the same input gives the same result
+regardless of machine speed. Mark simpler seams or select a smaller region
+when this happens.
 
 Edit the result in the Pattern Editor. Check **Simulation > Body**, leave Edit
 Mode, and simulate with gravity. Use pins or a smaller **Fit** if it slides off.
@@ -346,7 +367,7 @@ legend. Viewport Overlays must be on.
 compression; green through yellow means increasing extension. Folds and ease
 are not colored as tightness. Measurements use the simulation's fabric rest
 size saved with the drape, including the reached Fit size, and the document's
-current grain and Shrinkage settings. Later pattern edits leave the saved
+current grain, Shrinkage and Steam settings. Later pattern edits leave the saved
 drape's rest coordinates in use until the cloth is rebuilt. Elastic pulls the cloth
 with its own relaxed length; gathered fabric can remain neutral while its
 stretched neighbors light up. Values are averaged by rest area within each
@@ -398,6 +419,8 @@ The same controls work with any body, including non-human bodies, or no body.
 You can pull any **Simulate Too** garment by hand, add or move its pins, and
 see its seams and fit colors. Check Garment also checks crossings against the
 chosen other garments. Live buttons and details follow their own cloth.
+Steam changes only the frontmost garment you brush; it must be moving in this
+run. Each garment keeps its own Steam when you brush another one.
 
 **Fit resizes all Simulate Too garments together**, so the outfit keeps its
 relative sizes while fitting. Each saves the reached change into its own
@@ -496,6 +519,41 @@ The range reports inside points, cloth crossing warnings and limited movement;
 inspect those frames before using the drape. The measured 45 cm jerk is a
 stress test, not a useful animation key. Release pinches and use gradual keys
 when preparing motion for a garment.
+
+## Steam small areas
+
+Open **3D View > DesignBlender > Steam** and choose **Steam**, or choose it in
+the 3D toolbar. Drag on the front of the cloth to shrink a small area. Hold
+**Ctrl** to stretch it, or **Shift** to smooth its Steam back toward none.
+Try short strokes around a flared hem, a loose neckline, collar or sleeve cap.
+The brush follows the cloth across sewn edges and leaves nearby layers alone.
+Make frozen cloth **Active** before steaming it.
+
+With several garments in **Simulate**, brush the frontmost cloth under the
+pointer, even if another garment is active. Only the garment you brush changes.
+A nearer garment blocks the ones behind it. Cloth set to **Keep Still** cannot
+be steamed during that run; choose **Simulate Too** before starting if you want
+to steam it. Each garment keeps its own Steam and its own Fit Map colors.
+
+**Radius** is the reach along the cloth. Zero chooses a radius from the garment
+size; the panel shows that automatic radius. **Strength (%)** controls each
+brush dab. **Limit (%)** caps the result: shrinkage stops at 40% and stretching
+at −20%, or at your smaller Limit. Use a finer particle distance if a small
+brush looks uneven on coarse triangles.
+
+During **Simulate**, the cloth responds gradually as you brush. On a stopped
+drape the stroke is saved immediately, and the cloth responds at the next
+**Simulate**. Choose **Fit Map > Steam** to see the saved areas: positive values
+shrink and negative values stretch. Fit Map's stretch measurements use the
+steamed rest size, including Shrinkage and Fit.
+
+One **Undo** removes one stroke. Undo during Simulate also stops the simulation.
+**Clear Selected** clears the pieces selected in the Pattern Editor; **Clear All**
+clears the active garment, including when several garments are running.
+Clear can be undone. Save the .blend file to keep Steam with
+the pieces. Copies, cuts, joins, mirror pairs, symmetry, starters and named
+sizes retain it; sizes share one field in the base size's frame. Animation uses
+the saved Steam, and Sansar export includes its changed cloth rest size.
 
 ## Pins
 
@@ -867,6 +925,8 @@ pattern table.
 
 | Control | Use and notes |
 | --- | --- |
+| **Sizes** (PDF pattern) | With several named sizes, choose **Current Size** or **All Sizes Nested**. The first page has the line-style key and true-size test square. Each piece carries all cutting lines in the same local frame; fold pieces share the fold axis. |
+| **Sizes** (Fabric Layout) | Choose **Current Size** or **All Sizes Separately**. The panel gives cloth to buy for each size. PDF has a titled page set per size; SVG writes one file per size with a safe, distinct size suffix. Layouts update after edits pause. |
 | **Page**, **Roll Width** | Choose **A4**, **US Letter**, **A3**, **A0**, or a custom **Roll Width**. Portrait or landscape is chosen automatically for fewer sheets, and blank sheets are skipped. |
 | **Margin (mm)**, **Overlap (mm)** | Set printer border and tape overlap for tiled pages. Tiled sheets include trim lines, matching join marks (such as `A1-B1`), row/column labels, and page numbers. |
 | **Seam Letters**, **Symmetric Pieces on Fold**, **Selected Pieces Only** | Show matching letters on both sides of each seam, print symmetric pieces as halves marked **ON FOLD** (with zero seam allowance on the fold), or export only selected pieces. |
@@ -884,12 +944,21 @@ Printed pieces mark piping and binding as well as zippers and elastic. Trim
 labels give the whole trim's length along the edges, counting sewn piping once.
 Add length for joins and ends; this is not a strip width or a final cutting length.
 
+Nested PDFs use black-and-white line styles and repeated size names. Shared
+edges are solid and name every size that uses them; long names use numbered
+callouts and the key. Common markings appear once. Holes, darts, notches, pleats,
+button positions and fold lines that move are marked by size. Sewing lines
+and assembly details are omitted, as stated on the key. Missing or unprintable
+pieces name the affected size and piece. The Sizes controls are hidden for
+one size. Export choices never switch the garment's size or alter cloth or
+recorded animation.
+
 **Printing at true size (100%):**
 
 1. Open the exported PDF in Preview, Acrobat, or your system PDF reader.
 2. In the print dialog, choose **100% scale** or **Actual Size** (turn off *Fit to Page* or *Shrink to Fit*).
 3. Print **Page 1** first and measure the test square with a ruler (`10 cm × 10 cm`, or `4 in × 4 in` when **Garment > Unit** is Inches).
-4. Once the square measures accurately, print the remaining pages, trim along the dashed border, align the matching crosshair circles (such as `A1-B1`), and tape the sheets together using the sheet map on Page 1.
+4. Once the square measures accurately, print the remaining pages, trim along the dashed border, align the matching crosshair circles (such as `A1-B1`), and tape the sheets together using the sheet map (after the key for nested sizes).
 
 Standard PDF fonts handle Latin text with accents; scripts outside standard PDF
 fonts are drawn as vector outlines from Blender's built-in font.

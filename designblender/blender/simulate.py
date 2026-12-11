@@ -4,6 +4,7 @@
 from types import SimpleNamespace
 
 import bpy
+import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
@@ -30,6 +31,10 @@ def running():
 
 def participates(root):
     return _operator is not None and any(member.root == root.name for member in _operator.members)
+
+
+def member(root):
+    return next((m for m in _operator.members if m.root == root.name), None) if _operator and root else None
 
 
 def _stop():
@@ -136,6 +141,14 @@ class DESIGNBLENDER_OT_simulate(Operator):
                 self.report({'WARNING'}, f'{member.root}: {warning}' if multiple else warning)
         entries = [(name, next((m.data for m in self.members if m.root == name), data), still)
                    for name, data, still in entries]
+        face = 0
+        for name, data, still in entries:
+            moving = next((m for m in self.members if m.root == name), None)
+            if moving is not None:
+                moving.triangle_region = slice(face, face + len(data.triangles))
+            face += len(data.triangles)
+        self.steam_scales = np.ones(face)
+        self.steam_changed = False
         combined, ranges = cloth_scene.combine(entries)
         outfit.remember(root, rows)
         self.combined = combined
@@ -184,6 +197,9 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if self.runner is not _runner:  # ended by undo or loading a file
             return {"CANCELLED"}  # unlike FINISHED, adds no undo step
         undo = event.type == "Z" and (event.ctrl or event.oskey)
+        if undo and event.value == 'PRESS' and self.steam_changed:
+            _stop()
+            return {'CANCELLED', 'PASS_THROUGH'}
         if event.value == "PRESS" and (event.type == "ESC" or undo):
             _runner.stop()
         elif event.type != "TIMER":
@@ -259,6 +275,9 @@ class DESIGNBLENDER_OT_grab_cloth(Operator):
                 and _runner.state in {"running", "settled"})
 
     def invoke(self, context, event):
+        tool = context.workspace.tools.from_space_view3d_mode('OBJECT', create=False)
+        if tool is not None and tool.idname == 'designblender.steam_tool':
+            return {'CANCELLED', 'PASS_THROUGH'}
         if not _operator._changed(context):
             result = bpy.ops.designblender.move_pin('INVOKE_DEFAULT')
             if 'CANCELLED' not in result:

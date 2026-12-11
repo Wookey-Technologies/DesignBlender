@@ -9,6 +9,7 @@ Laying out never mutates the garment document or piece table positions.
 from __future__ import annotations
 
 import math
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Optional
@@ -103,6 +104,11 @@ class FabricLayout:
     warnings: list[str] = field(default_factory=list)
     error: Optional[str] = None    # e.g. missing fabric width
     open_buy_length: Optional[float] = None  # feasible open-cloth row layout, when clearly shorter
+    size_name: str = ""
+
+
+def _fabric_title(lay):
+    return f'Size {lay.size_name} - {lay.fabric_name}' if lay.size_name else lay.fabric_name
 
 
 def length_summary(lay: FabricLayout, unit: str = "CM") -> str:
@@ -649,6 +655,13 @@ def _open_row_length(pieces: list[document.Piece], width: float, gap: float) -> 
 # --- Public layout entry point ------------------------------------------------
 
 
+def _collect_for_layout(garment, piece, **options):
+    try:
+        return collect_piece_markings(garment, piece, **options)
+    except (ValueError, KeyError, StopIteration) as error:
+        raise PrintError(f'{piece.name}: {error}') from error
+
+
 def layout_garment(
     garment: document.Garment,
     *,
@@ -661,11 +674,32 @@ def layout_garment(
     piece_ids: Optional[set[str]] = None,
     unit: str = "CM",
     text_outlines: Optional[TextOutlinesFn] = None,
+    all_sizes: bool = False,
 ) -> list[FabricLayout]:
     """Compute one non-overlapping cutting layout per used fabric.
 
     Does not modify `garment` or any `Piece.layout`.
     """
+    if all_sizes and len(garment.sizes) > 1:
+        from . import print_sizes
+        expected = print_sizes._chosen(garment, piece_ids)
+        layouts = []
+        for size in garment.sizes:
+            try:
+                part = print_sizes._view(garment, size.name)
+                missing = [p.name for p in expected
+                           if p.id not in {q.id for q in part.pieces}]
+                if missing:
+                    raise PrintError('Missing pieces: ' + ', '.join(missing))
+                results = layout_garment(part, fabric_width=fabric_width, fabric_widths=fabric_widths,
+                    gap=gap, folded=folded, one_way=one_way, tilt_tolerance=tilt_tolerance,
+                    piece_ids=piece_ids, unit=unit, text_outlines=text_outlines)
+            except (ValueError, KeyError, StopIteration) as error:
+                raise PrintError(f'Size {size.name}: {error}') from error
+            for lay in results:
+                lay.size_name = size.name
+            layouts.extend(results)
+        return layouts
     pieces = pattern_files.chosen(garment, piece_ids)
     if not math.isfinite(gap) or gap < 0:
         raise PrintError("Gap between pieces must be zero or positive")
@@ -744,7 +778,7 @@ def layout_garment(
                     {b: a for a, b in pair.match.items()} if pair.a == piece.id else dict(pair.match)
                 )
                 name = _pair_display_name(piece.name, partner.name)
-                mk = collect_piece_markings(
+                mk = _collect_for_layout(
                     garment,
                     piece,
                     cut_count=2,
@@ -777,7 +811,7 @@ def layout_garment(
                 and halve_symmetric_piece(piece, keep_sign=-1.0) is not None
             )
             if can_sit_on_fold:
-                mk_neg = collect_piece_markings(
+                mk_neg = _collect_for_layout(
                     garment,
                     piece,
                     cut_count=1,
@@ -788,7 +822,7 @@ def layout_garment(
                     text_outlines=text_outlines,
                     keep_sign=-1.0,
                 )
-                mk_pos = None if one_way and math.cos(piece.grain) >= 0 else collect_piece_markings(
+                mk_pos = None if one_way and math.cos(piece.grain) >= 0 else _collect_for_layout(
                     garment,
                     piece,
                     cut_count=1,
@@ -813,7 +847,7 @@ def layout_garment(
                 continue
 
             # Regular single piece (on open cloth, or single-layer on folded cloth).
-            mk = collect_piece_markings(
+            mk = _collect_for_layout(
                 garment,
                 piece,
                 cut_count=1,
@@ -940,7 +974,7 @@ def _draw_note_pages(doc, lay, lines, unit):
     while lines:
         page = doc.add_page(0.297 * PT_PER_METER, 0.210 * PT_PER_METER)
         y = page.height_pt - 40
-        for heading in wrap_text(f"{lay.fabric_name} - Layout notes", page.width_pt - 64, 12,
+        for heading in wrap_text(f"{_fabric_title(lay)} - Layout notes", page.width_pt - 64, 12,
                                  bold=True, text_outlines=doc.text_outlines):
             page.draw_text(32, y, heading, 12, bold=True)
             y -= 16
@@ -959,11 +993,12 @@ def _draw_scaled_layout_page(page: PDFPage, garment_name: str, lay: FabricLayout
 
     # Header.
     title_y = ph - m - 12
-    for line in wrap_text(f"{garment_name} - Fabric Layout: {lay.fabric_name}", pw - 2*m - 100, 13,
+    for line in wrap_text(f"{garment_name} - Fabric Layout: {_fabric_title(lay)}", pw - 2*m - 100, 13,
                           bold=True, text_outlines=page.doc.text_outlines):
         page.draw_text(m, title_y, line, 13, bold=True)
         title_y -= 16
-    page.draw_text(pw - m, ph - m - 12.0, f"Fabric {idx} / {total}", 9.0, align="right", color=(0.4, 0.4, 0.4))
+    count_name = 'Layout' if lay.size_name else 'Fabric'
+    page.draw_text(pw - m, ph - m - 12.0, f"{count_name} {idx} / {total}", 9.0, align="right", color=(0.4, 0.4, 0.4))
     notes = _note_lines(lay, pw - 2*m, page.doc.text_outlines)
     shown_notes = notes[:6]
     if len(notes) > 6:
@@ -1128,7 +1163,7 @@ def export_layout_pdf(
         if page_w * PT_PER_METER > MAX_PAGE_PT:
             raise PrintError("Fabric/roll width exceeds PDF 1.4 limit (5.08 m)")
 
-        heading = f"{garment_name} - {lay.fabric_name} (1:1 cutting layout). {length_summary(lay, unit)}"
+        heading = f"{garment_name} - {_fabric_title(lay)} (1:1 cutting layout). {length_summary(lay, unit)}"
         if layout_notes(lay):
             heading += ". See missing pieces and notes on the following sheets."
         header_lines = wrap_text(heading, (page_w - 2*margin)*PT_PER_METER, 10.5,
@@ -1225,7 +1260,7 @@ def export_layout_svg(garment_name: str, layouts: list[FabricLayout], *, unit: s
     max_w_mm = max((max(l.buy_length, l.used_length, 0.3) * 1000.0 for l in layouts), default=300.0)
     sections = []
     for lay in layouts:
-        title = f"{garment_name} - {lay.fabric_name}: {length_summary(lay, unit)}"
+        title = f"{garment_name} - {_fabric_title(lay)}: {length_summary(lay, unit)}"
         if lay.fabric_width is not None:
             title += f"; width {format_cloth_length(lay.fabric_width, unit)} ({lay.share_used * 100:.1f}% used)"
         headings = wrap_text(title, max_w_mm, 8)
@@ -1358,3 +1393,18 @@ def export_layout_svg(garment_name: str, layouts: list[FabricLayout], *, unit: s
             node.text = xml_text(node.text)
         node.attrib.update({key: xml_text(value) for key, value in node.attrib.items()})
     return ET.tostring(root, encoding="unicode", xml_declaration=True)
+
+
+def export_layout_svgs(garment_name: str, layouts: list[FabricLayout], *, unit: str = "CM") -> dict[str, str]:
+    """One SVG per size, with distinct safe suffixes in size order."""
+    groups = {}
+    for lay in layouts:
+        groups.setdefault(lay.size_name, []).append(lay)
+    result = {}
+    for index, (name, group) in enumerate(groups.items(), 1):
+        # Keep Unicode letters; bound the UTF-8 byte count and disambiguate every suffix.
+        safe = re.sub(r'[^\w-]+', '_', name, flags=re.UNICODE).strip('_-')
+        safe = safe.encode('utf-8')[:100].decode('utf-8', errors='ignore') or 'size'
+        suffix = f'_{index:02d}_{safe}' if name else ''
+        result[suffix] = export_layout_svg(garment_name, group, unit=unit)
+    return result

@@ -313,6 +313,57 @@ static void retainedBroadMargin()
     require(fixedCache.anchor.z!=fixedAnchor.z,"Moving frozen animation cloth reused a fixed-geometry proof");
 }
 
+static void steamOutfitRest()
+{
+    require(dbs_version()==16,"Steam and outfits need library version 16");
+    for(bool still : {false,true})
+    {
+        dbs_session s(1);
+        const double xyz[]={-1,-1,0, 1,-1,0, 0,1,0, -1,-1,.026, 1,-1,.026, 0,1,.026};
+        const double rest[]={-1,-1,0, 1,-1,0, 0,1,0, 3,-1,0, 5,-1,0, 4,1,0};
+        const double metric[]={-1,-1, 1,-1, 0,1, -1,-1, 1,-1, 0,1};
+        const uint32_t faces[]={0,1,2,3,4,5}, fabrics[]={0,0};
+        const uint8_t locked[]={uint8_t(still),uint8_t(still),uint8_t(still),0,0,0};
+        const dbs_fabric fabric={3000,3000,25,.000006,.1,.3,.0006};
+        require(dbs_set_cloth(&s,xyz,rest,locked,6,faces,metric,2,fabrics,&fabric,1),s.message);
+        require(dbs_set_outfit(&s)&&dbs_start(&s,0,-INFINITY,.02),s.message);
+        auto& scene=s.scene;
+        cf::Bvh faceBvh,edgeBvh;
+        faceBvh.build(scene.topology,scene.positions,false);edgeBvh.build(scene.topology,scene.positions,true);
+        cf::CandidateCache cache;
+        cf::detectContacts(scene.topology,scene.positions,faceBvh,edgeBvh,.02,
+                           .0005,false,{},false,&cache);
+        require(cache.valid,"The outfit search was not cached");
+        scene.dynamicWarmStartSteps=7;
+        double scales[]={.9,.8};
+        require(dbs_set_triangle_rest_scales(&s,scales,2,.025),s.message);
+        require(scales[0]==(still?1:.999)&&scales[1]==.999,"Steam changed a locked triangle's rest size");
+        require(scene.dynamicWarmStartSteps==0,"Steam retained settling state from the previous rest size");
+        require(scene.topology.outfit&&scene.queryRadius==.015,"Steam lost the outfit search profile");
+        if(still)
+        {
+            scales[0]=.9;scales[1]=.999;
+            scene.dynamicWarmStartSteps=7;
+            cf::detectContacts(scene.topology,scene.positions,faceBvh,edgeBvh,.015,
+                               .0005,false,{},false,&cache);
+            require(dbs_set_triangle_rest_scales(&s,scales,2,.025),s.message);
+            require(scene.dynamicWarmStartSteps==7&&scales[0]==1,"Locked Steam rebuilt the solver's rest data");
+            continue;
+        }
+        cf::detectContacts(scene.topology,scene.positions,faceBvh,edgeBvh,.015,
+                           .0005,false,{},false,&cache);
+        const auto anchor=cache.anchor;
+        for(uint32_t v=0;v<6;++v)
+            scene.positions.set(v,scene.positions.get(v)+cf::Vec3{0,0,v<3?.00675:-.00675});
+        const auto retained=cf::detectContacts(scene.topology,scene.positions,faceBvh,edgeBvh,.015,
+                                               .0005,false,{},false,&cache);
+        const auto fresh=cf::detectContacts(scene.topology,scene.positions,faceBvh,edgeBvh,.015);
+        require(cache.anchor.z==anchor.z,"Steam lost the 2q outfit search band");
+        require(!retained.candidates.empty()&&retained.candidates.size()==fresh.candidates.size(),
+                "The outfit search missed contacts after Steam changed rest sizes");
+    }
+}
+
 static void lockedContacts()
 {
     cf::Topology t;
@@ -357,6 +408,7 @@ int main()
     {
         fusedRestSearch();
         retainedBroadMargin();
+        steamOutfitRest();
         lockedContacts();
         localImpactAndRecheck();
         edgeImpact();
