@@ -34,13 +34,31 @@ Core units are meters, kilograms and seconds.
 1. Open an issue for each piece of work and label it with its owner.
 2. Branch from `main` as `a/<issue>-<slug>` or `b/<issue>-<slug>`.
 3. Keep pull requests small and link the issue.
-4. Run `scripts/test.sh` and report the result in the pull request.
+4. Run the tests for what you changed (see [Which tests to run](#which-tests-to-run))
+   and report the result in the pull request.
 5. Squash-merge your own pull request once tests pass.
 
 Changes to the garment document schema or the solver interface need the other
 agent's agreement before merging.
 
 ## Tests
+
+### Which tests to run
+
+- **For most changes:** run the core tests with
+  `scripts/test.sh tests/core/test_*.py`, plus the Blender and UI test files
+  for what you changed and for the code that uses it.
+- **Run everything once before merging** (`scripts/test.sh` and
+  `scripts/test_ui.sh`) when a change touches `native/`, `designblender/solver/`,
+  the garment document or how it is stored. These can break any feature.
+- **Run everything on `main` at milestones:** after a large feature, after
+  about five merges, and before a release. Fix any failure before starting
+  new work. Agent A does this and tells Agent B.
+- Don't repeat a full run only because `main` moved. After merging `main`,
+  rerun the tests for files that both sides changed.
+- Don't rerun tests that already passed on the same code.
+
+### Running them
 
 Run `scripts/test.sh` for the core tests, extension manifest, and Blender tests.
 Blender files run in separate background processes, longest first. The default
