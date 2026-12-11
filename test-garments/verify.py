@@ -15,11 +15,12 @@ import zstandard
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 import designblender
-from designblender.blender import drape_record, shape_object, store
+from designblender import solver
+from designblender.blender import drape_record, hold_record, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, meshing
 from designblender.solver.holds import DEFAULT_STIFFNESS
-from build import KINDS, hood_balance, verify_export, welded_ids
+from build import KINDS, hood_balance, start_positions, verify_export, welded_ids
 from recipes import FABRICS
 
 
@@ -36,6 +37,28 @@ def check_private_paths(path):
                 rb'(?<![A-Za-z0-9_])[A-Za-z]:[\\/]+(?:[A-Za-z0-9_. \x00\x22\x27-]|$)',
                 rb'[\\/]' + username + rb'(?=[\\/\x00\r\n\x22\x27]|$)']
     assert not any(re.search(p, raw, re.IGNORECASE) for p in patterns), f'{path.name}: private path in file data'
+
+
+def check_held_frames(cloth, garment, mesh, holds):
+    original, _ = solver.cloth_input(garment, mesh, start_positions(garment, mesh))
+    if not original.holds:
+        return
+    record = cloth.data.get('designblender_held_frames')
+    assert record is not None, 'Missing original band frames'
+    continued, _ = solver.cloth_input(garment, mesh, shape_object.read(cloth).positions)
+    # Make a refused read fail even if the finished band has not moved.
+    for hold in continued.holds:
+        hold.reference[:] = np.nan
+        hold.across[:] = np.nan
+    hold_record.read(cloth, record['key'], continued)
+    assert len(continued.holds) == len(holds['attachments'])
+    for actual, expected, attachment in zip(continued.holds, original.holds, holds['attachments']):
+        assert np.array_equal(actual.vertices, [p['source_vertex'] for p in attachment['points']])
+        for field, manifest_field in (('reference', 'reference_m'), ('across', 'across')):
+            restored = getattr(actual, field)
+            assert np.allclose(restored, getattr(expected, field), atol=1e-7, rtol=0), field
+            manifest = np.array([p[manifest_field] for p in attachment['points']]) * [-1, -1, 1]
+            assert np.allclose(restored, manifest, atol=1e-7, rtol=0), manifest_field
 
 
 def main():
@@ -83,6 +106,7 @@ def main():
         exported_v2 = verify_export(base.with_suffix('.v2.glb'), garment, mesh, positions, FABRICS[kind][1],
                                     'V2', drape_record.read(cloth.data))
         holds = json.loads(base.with_suffix('.holds.json').read_text())
+        check_held_frames(cloth, garment, mesh, holds)
         v2p = welded_ids(mesh)
         flat = mesh.rest[mesh.triangles]
         u, v = flat[:, 1]-flat[:, 0], flat[:, 2]-flat[:, 0]

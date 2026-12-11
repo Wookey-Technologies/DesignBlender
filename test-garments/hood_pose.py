@@ -3,6 +3,7 @@
 import numpy as np
 
 from designblender import solver
+from designblender.core import drape
 
 
 def hood_edges(g, mesh):
@@ -40,21 +41,15 @@ def mirror_targets(g, mesh, p, welded):
     hood, a, b = hood_edges(g, mesh)
     target = p.copy()
     selected = np.flatnonzero(np.isin(mesh.vertex_piece, hood))
+    shape = drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, p)
     # Interpolate each panel on its partner's flat triangles. Their meshes
     # have different interior points, so nearest-vertex pairing is not enough.
     for index in hood:
         own = np.flatnonzero(mesh.vertex_piece == index)
         other = hood[1] if index == hood[0] else hood[0]
         triangles = mesh.triangles[np.all(mesh.vertex_piece[mesh.triangles] == other, axis=1)]
-        flat = mesh.rest[triangles]
         query = mesh.rest[own]*(-1,1)
-        matrix = np.stack((flat[:,1]-flat[:,0], flat[:,2]-flat[:,0]), axis=2)
-        uv = np.einsum('tij,qtj->qti', np.linalg.inv(matrix), query[:,None]-flat[None,:,0])
-        bary = np.concatenate((1-uv.sum(2,keepdims=True), uv), axis=2)
-        nearest = np.maximum(-bary,0).sum(2).argmin(1)
-        weights = np.maximum(bary[np.arange(len(own)),nearest],0)
-        weights /= weights.sum(1)[:,None]
-        reflected = (p[triangles[nearest]]*weights[:,:,None]).sum(1)*(-1,1,1)
+        reflected = drape._carry(shape, triangles, query)*(-1,1,1)
         target[own] = (p[own]+reflected)/2
     target[a,0] = target[b,0] = 0
     _, first, inverse = np.unique(welded[selected], return_index=True, return_inverse=True)

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 import designblender
 from designblender import solver
-from designblender.blender import body, drape_record, sansar_export, shape_object, store
+from designblender.blender import body, drape_record, hold_record, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import body_guides, checks, curves, document, editing, measure, meshing, placement, starters
 from designblender.export import sansar, sansar_glb, sansar_v2_check
@@ -373,6 +373,12 @@ def clear_body_seams(sim, g, mesh, snapshot):
     return len(ids),names
 
 
+def record_drape(root, garment, mesh, data, snapshot, positions, settled):
+    cloth = shape_object.show(root, mesh, positions)
+    drape_record.write(cloth.data, snapshot, positions, settled)
+    hold_record.write(cloth.data, hold_record.key(garment, mesh, snapshot), data, positions)
+
+
 def save_cloth_document(path, root, mesh):
     cloth = shape_object.find(root)
     for obj in list(bpy.data.objects):
@@ -518,8 +524,7 @@ def main():
         metrics['continued_hood_balance'] = hood_balance(g,mesh,continued)
         metrics['pose_events'] = pose_events
         metrics['pose_stages'] = pose_stages
-    shape_object.show(root,mesh,final)
-    drape_record.write(shape_object.find(root).data,snapshot,final,settled)
+    record_drape(root,g,mesh,data,snapshot,final,settled)
     metrics['sewing_events']=sewing_events
     metrics['body_record']=drape_record.read(shape_object.find(root).data)
     metrics['body_file_sha256']=hashlib.sha256((args.bodies/metrics['body_file']).read_bytes()).hexdigest()

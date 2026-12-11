@@ -12,6 +12,8 @@ For each sample, `.glb` and `.v2.glb` are the v1 and v2 import tests, `.jpg` sho
 
 The Blender files are scene-only library writes. They omit screens, workspaces and saved file browsers; FileGlobal has an empty filename. Verification decompresses every Blender frame and scans all delivered assets for home, user and temporary paths. It then reopens each Blender scene and checks its document, cloth and export.
 
+The skirts and cape also keep their original band reference positions and directions in the Blender mesh. Selecting the same reference body and continuing the saved drape reuses those frames. The verifier checks them against the original placement and the v1 support manifest.
+
 The reference bodies are the published `av2-high-male.fbx` and `av2-high-female.fbx`, using `def_male_fullbody` and `def_female_fullbody` in their imported poses. Units are meters, with no rescaling or posing of the bodies. Body geometry is never saved. The saved drape record uses the prepared body's hash; the current add-on's stock-body ID registry is empty.
 
 ## Rebuild
