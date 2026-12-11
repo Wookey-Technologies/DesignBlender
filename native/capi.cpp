@@ -114,6 +114,7 @@ struct ClothEdge
 {
     uint32_t index, face;
     int direction;
+    unsigned faces = 1;
 };
 
 // Cooked edges are sorted by their vertex pair. Their first triangle sets
@@ -125,7 +126,9 @@ static std::map<EdgeKey, ClothEdge> clothEdges(const cf::MeshInput& cloth)
         for (unsigned k = 0; k < 3; ++k)
         {
             const auto a = cloth.triangles[f][k], b = cloth.triangles[f][(k + 1) % 3];
-            edges.emplace(std::minmax(a, b), ClothEdge{0, f, a < b ? 1 : -1});
+            auto inserted = edges.emplace(std::minmax(a, b), ClothEdge{0, f, a < b ? 1 : -1});
+            if (!inserted.second)
+                ++inserted.first->second.faces;
         }
     uint32_t index = 0;
     for (auto& edge : edges)
@@ -145,8 +148,8 @@ static bool done(const cf::VbdScene& scene)
            scene.diagnostic.status != cf::FitStatus::TargetReached;
 }
 
-// Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 16; }
+// Increase whenever a function, struct or behavior contract here changes.
+DBS_API uint32_t dbs_version() { return 17; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -338,7 +341,7 @@ DBS_API int dbs_set_folds(dbs_session* s, const uint32_t* ids, const double* ang
     });
 }
 
-// Vertex a[i] is sewn to b[i]. Neighbors in each list share a boundary edge.
+// Vertex a[i] is sewn to b[i]. Neighbors share a cloth edge, including interior lines.
 // angle uses the same sign and units as dbs_set_folds.
 DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, uint32_t count, double angle)
 {
@@ -348,13 +351,38 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
         chain.name = "seam " + std::to_string(s->cloth.seams.size());
         chain.a.assign(a, a + count);
         chain.b.assign(b, b + count);
+        if (count > 3 && a[0] == a[count-1] && b[0] == b[count-1])
+        {
+            chain.closed = true;
+            chain.a.pop_back();
+            chain.b.pop_back();
+        }
         chain.pairedSamples = true;
         chain.distributed = true;
         require(count > 1, "A seam needs at least two cloth points.");
         const auto edges = clothEdges(s->cloth);
         const auto ea = edges.find(std::minmax(a[0], a[1]));
         const auto eb = edges.find(std::minmax(b[0], b[1]));
-        require(ea != edges.end() && eb != edges.end(), "A seam does not follow the cloth edge.");
+        require(ea != edges.end() && eb != edges.end(), "A sewing line does not follow the cloth mesh. Move the line inside the piece.");
+        bool interior[2] = {};
+        for (uint32_t i = 1; i < count; ++i)
+            for (unsigned side = 0; side < 2; ++side)
+            {
+                const auto ids = side ? b : a;
+                const auto edge = edges.find(std::minmax(ids[i - 1], ids[i]));
+                require(edge != edges.end(), "A sewing line does not follow the cloth mesh.");
+                interior[side] |= edge->second.faces == 2;
+            }
+        chain.permanent = interior[0] || interior[1];
+        if (chain.permanent)
+        {
+            chain.surfaceSide = interior[1] ? 1 : 0;
+            if (interior[0] && interior[1] && !s->layers.empty())
+                chain.surfaceSide = s->layers[ea->second.face] < s->layers[eb->second.face] ? 0 : 1;
+            if (!s->layers.empty() && s->layers[ea->second.face] != s->layers[eb->second.face])
+                chain.side = s->layers[ea->second.face] > s->layers[eb->second.face] ? 1 : -1;
+            chain.gap = 2 * s->cloth.halfThickness + .0015;
+        }
         const auto& materials = s->cloth.triangleFabrics;
         const auto& fa = materials.empty() ? s->cloth.fabric : materials[ea->second.face];
         const auto& fb = materials.empty() ? s->cloth.fabric : materials[eb->second.face];
@@ -362,14 +390,14 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
         chain.stiffness = 100 * std::max(std::sqrt(fa.weft * fa.warp), std::sqrt(fb.weft * fb.warp)) / .001;
         chain.bending = cf::joinedRigidity(fa.bending, fb.bending);
         checkAngle(angle);
-        if (angle != 0)
+        if (angle != 0 && !chain.permanent)
         {
             s->cloth.foldAngles.resize(edges.size(), 0);
             for (uint32_t i = 1; i < count; ++i)
             {
                 const auto ea = edges.find(std::minmax(a[i - 1], a[i]));
                 const auto eb = edges.find(std::minmax(b[i - 1], b[i]));
-                require(ea != edges.end() && eb != edges.end(), "A seam does not follow the cloth edge.");
+                require(ea != edges.end() && eb != edges.end(), "A sewing line does not follow the cloth mesh. Move the line inside the piece.");
                 if (i == 1)
                     chain.restAngle = angle * ea->second.direction * (a[0] < a[1] ? 1 : -1);
                 // Once sewn, both boundaries become one hinge. Preserve its
@@ -615,7 +643,9 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         }
         if (!s->points.pins.empty() || !s->points.buttons.empty())
             s->points.apply(s->scene, s->clothMesh, s->held, seconds);
-        const unsigned iterations = holding && s->scene.constructionPending() ? 1 : 4;
+        const bool pullingSurface = !s->held.empty() && std::any_of(s->scene.seams.chains.begin(), s->scene.seams.chains.end(),
+            [](const cf::SeamChain& chain) { return chain.permanent; });
+        const unsigned iterations = pullingSurface ? 16 : holding && s->scene.constructionPending() ? 1 : 4;
         const auto animationBefore = s->scene.animatedBody ? s->scene.positions : cf::Soa3{};
         if (s->scene.animatedBody)
             for (auto v : s->scene.topology.colors.ids)
@@ -812,8 +842,17 @@ DBS_API int dbs_positions(dbs_session* s, double* xyz)
     });
 }
 
-// 1 when every seam is closed and joined.
-DBS_API int dbs_sewn(const dbs_session* s) { return s->started && !s->scene.constructionPending(); }
+// Interior joins stay stitched; measure their separation without requiring a weld.
+DBS_API int dbs_sewn(const dbs_session* s) {
+    if (!s->started || s->scene.constructionPending()) return 0;
+    for (const auto& stitch : s->scene.seams.stitches) if (stitch.side != 0) {
+        double error = 0;
+        for (const auto& row : cf::surfaceStitchRows(stitch, s->scene.positions, 1))
+            error += row.residual * row.residual;
+        if (error > .002 * .002) return 0;
+    }
+    return 1;
+}
 
 // Furthest any point moved in the last step, in meters.
 DBS_API double dbs_motion(const dbs_session* s) { return s->motion; }

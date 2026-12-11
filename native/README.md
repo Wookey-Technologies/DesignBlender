@@ -18,6 +18,7 @@ See [layers and pressure](LAYERS.md) for outside selection, recovery and inflati
 See [hardware weight](HARDWARE_WEIGHT.md) for added mass, limits and measurements.
 See [thread measurements](THREADS.md) for automatic thread counts and Blender's core budget.
 See [outfit measurements](OUTFITS.md) for kept cloth, moving layers and worn examples.
+See [interior sewing](POCKETS.md) for patch pockets, lining joins, side selection and measurements.
 
 ## Fast cloth motion
 
@@ -70,6 +71,15 @@ repository, branch `sansar-source`, commit
   crease. `VbdScene.cpp` and `SeamModel.cpp` add it to internal, welded, and
   open seam hinges, scaled by rest edge length. Zero-angle edges keep their
   original stiffness. See `FOLDS.md` for the chosen value and measured limits.
+- Interior sewing paths keep distinct particles and permanent surface stitches.
+  Their offset follows the bisector of the two supporting faces; its normal
+  derivatives participate in both vertex blocks and the static solve. The
+  dynamic line search includes this same energy. No hinge is added between
+  the sheets, and the supporting mesh's bending and authored folds remain.
+  `VbdScene` closes these joins without welding them. C API behavior version 17
+  admits interior mesh edges, derives their thickness/contact gap, selects a
+  side using layers or arrangement, and measures `dbs_sewn` at that gap. See
+  `POCKETS.md` for the scope and reproducible checks.
 - `VbdScene.cpp` calls the DesignBlender fast-motion check for guesses and
   color corrections, guards a stalled translation correction, and excludes
   frozen and hand-held points from the free cloth settling estimate, as described above.
@@ -100,7 +110,7 @@ repository, branch `sansar-source`, commit
   `ELASTIC.md` for the force law and measurements.
 
 Make changes in `capi.cpp` where possible, so the copy stays easy to update.
-When a C function signature or public struct layout in `capi.cpp` changes, raise `dbs_version()` there
+When a C function signature, public struct layout or behavior contract in `capi.cpp` changes, raise `dbs_version()` there
 and `_VERSION` in the Python backend.
 
 ## Mixed fabrics

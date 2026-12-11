@@ -131,14 +131,16 @@ def fitted_mesh(root, garment, shape, vertices, all_faces, margin):
 def prepare(context, root, garment, name, surface, ease, max_stretch, detail, smooth_edges=True):
     """Prepare and check both the document and starting cloth before saving."""
     vertices, all_faces, selected, seams, normals = surface
-    margin = max(f.thickness for f in garment.fabrics) / 2 + .001
+    used = {garment.default_fabric} | {p.fabric or garment.default_fabric for p in garment.pieces if p.state != 'off'}
+    thickness = max(f.thickness for f in garment.fabrics if f.id in used)
+    margin = thickness / 2 + .001
     if root is None:
         offset = vertices + (ease + margin) * normals
         a, b, c = (offset[selected[:, k]] for k in range(3))
         area = np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2
         garment.particle_distance = max(float(np.sqrt(area / 6000)),
                                         float(np.ptp(vertices[np.unique(selected)], axis=0).max()) / 250,
-                                        max(.004, 6 * max(f.thickness for f in garment.fabrics)))
+                                        max(.004, 6 * thickness))
     frame = np.eye(4) if root is None else np.asarray(root.matrix_world.inverted())
     before_fit = document.dumps(garment)
     result = surface_pattern.build(vertices, selected, seams, ease + margin, max_stretch, normals,

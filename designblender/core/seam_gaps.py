@@ -31,7 +31,7 @@ class SeamGaps:
         chains = list(chains)
         self.seams = list(dict.fromkeys(c.seam for c in chains if len(c.a)))
         indices = {sid: i for i, sid in enumerate(self.seams)}
-        parent, links, direct = {}, [], {}
+        parent, links, direct, surface = {}, [], {}, []
 
         def find(v):
             parent.setdefault(v, v)
@@ -42,6 +42,9 @@ class SeamGaps:
 
         for chain in chains:
             for a, b in zip(chain.a.tolist(), chain.b.tolist()):
+                if chain.gap:
+                    surface.append((tuple(sorted((a, b))), indices[chain.seam], chain.gap))
+                    continue
                 ra, rb = find(a), find(b)
                 parent[rb] = ra
                 links.append((a, b, indices[chain.seam]))
@@ -62,6 +65,13 @@ class SeamGaps:
                 drawing.append((direct[pair], direct[pair]) if pair in direct
                                else (min(owners[root]), max(owners[root])))
                 memberships.extend((seam, index) for seam in sorted(owners[root]))
+        designed = [0.] * len(pairs)
+        for pair, seam, gap in surface:
+            memberships.append((seam, len(pairs)))
+            pairs.append(pair)
+            drawing.append((seam, seam))
+            designed.append(gap)
+        self.designed = np.array(designed)
         self.pairs = np.array(pairs, dtype=int).reshape(-1, 2)
         self.drawing = np.array(drawing, dtype=int).reshape(-1, 2)
         members = np.array(memberships, dtype=int).reshape(-1, 2)
@@ -77,6 +87,7 @@ class SeamGaps:
         pos = np.asarray(positions)
         delta = pos[self.pairs[:, 0]] - pos[self.pairs[:, 1]]
         distances = np.sqrt(np.einsum('ij,ij->i', delta, delta))
+        distances = np.abs(distances - self.designed)
         maxima = np.zeros(len(self.seams))
         means = np.zeros(len(self.seams))
         if len(self._pair):

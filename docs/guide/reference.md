@@ -159,7 +159,7 @@ are in the toolbar and **Pattern > Shape**. **Right-click** opens the Shape menu
 | --- | --- | --- |
 | **Dart** | Drag inward from an outline edge for depth and sideways for width. For a diamond dart, start inside the cloth and drag from its center. | Type `width x depth`; a single value sets depth. **Shift** uses 15° directions; **Ctrl** disables snapping. The opening must fit the edge and the tip must remain inside the cloth. |
 | **Offset** | Drag an outline or internal line to make a parallel line. | Type the distance. **O** toggles **Move outline**, which changes the boundary instead of adding an internal line. **Esc** cancels. Excessive offsets can fail at tight corners. This is different from seam allowance. |
-| **Cut** | Select internal lines and click Cut. **Sew the cut** adds a seam between the new edges. New pieces get an unused numbered name. | Open cuts must attach to the outline at both ends and only there. A closed line can cut out a separate piece. Existing holes and crossing details can block a cut. |
+| **Cut** | Select internal lines and click Cut. **Sew the cut** adds a seam between the new edges. New pieces get an unused numbered name. | Open cuts must attach to the outline at both ends and only there. A closed line can cut out a separate piece. Existing holes and crossing details can block a cut. A pocket or other edge sewn to the line also blocks a sewn cut: see [Pockets, loops and linings](#pockets-loops-and-linings). |
 | **Slash and Spread** | Draw an open internal line from outline to outline. Drag near one end to open that end, or near the middle to open both. | Type the opening distance; **Ctrl** disables snapping; **Esc** cancels. The new cloth must not overlap itself. |
 | **Join Pieces** | Select one seam, or its two outline edges, then click Join Pieces. **Keep join line** retains the old join as an internal line and preserves its fold. | Stop simulation first. Needs one continuous run of whole outline edges per side, on different pieces. Enable the seam and remove its zipper. Edge lengths and shapes must match within 0.1 mm after alignment. It cannot close a ring or make the pieces overlap elsewhere. |
 | **Pleat** | Select one straight open internal line attached to the outline at both ends. Set **Kind**, **Depth**, **Flip**, **Count** and **Spacing**, then click Pleat. | Turn off Edit Symmetrically first. Shape-linked partners follow. **Count** is at most 100. Stop simulation first. A repeat that leaves the cloth or touches a line or hole cancels the whole operation. |
@@ -185,8 +185,8 @@ the edit. Undo restores the pattern and its prior 3D shape together.
 
 ## Sewing
 
-A seam is a join between two paths in cloth. Sewing makes their points meet
-during simulation. It does not add a visible thread row; use Topstitching for that.
+A seam joins two paths in cloth. Sewing brings them together during simulation;
+internal joins leave room for cloth thickness. Use Topstitching to add a visible thread row.
 
 | Tool or panel | Steps | Keys and limits |
 | --- | --- | --- |
@@ -296,6 +296,7 @@ are selected, it shows **Placing (none selected):** and the **Piece** list.
 | **Guide** and guided controls | For a guided piece, adjust **Around**, **Height**, **Tilt**, **Wrap** and **Distance**. **Wrap** goes from flat at 0 to fully bent around the guide at 1. | **Distance** moves outward from the guide. Choose **None** for free placement. |
 | **Show Guides** | Show or hide the guide outlines. | Hiding them does not remove the placement. |
 | **Reset** | Return the targeted pieces to their stored starting placement. | Discards those pieces' simulated shapes. |
+| **Place on Sewn Lines** | Bring selected pockets, loops or linings to their internal sewing on a placed garment. | Gives one flat starting frame; Simulate conforms it to curved cloth. |
 | **Remove** | Take the targeted pieces out of 3D. | Keeps their flat patterns. Unplaced pieces are left out of simulation. |
 
 The body may face any direction. Choose the mesh object in **Simulation > Body**.
@@ -305,6 +306,58 @@ Open volumetric parts receive collision caps; overlaps are combined; flat sheets
 receive a thin collision shell. This leaves the visible body unchanged. See
 [Dressing any avatar](../any-avatar.md) for how each kind of mesh is prepared. A repair
 message may appear on the first simulation. Keep the body still during the run.
+
+## Pockets, loops and linings
+
+Sew an outline to an internal line for a patch pocket, flap or belt-loop end.
+You can also sew two internal lines together for a lining or a stitched pleat.
+The line must follow cloth throughout its length. It may end inside a piece,
+turn corners or close into a loop. For a pocket, sew the sides and bottom and
+leave the top unsewn. Unequal lengths keep their usual ease or gathering.
+
+Place the supporting garment first. Select the pocket and click **Placement >
+Place on Sewn Lines** to bring it to its sewing. This also works after fitting
+the garment to a body. It gives the pocket one flat starting placement; use
+Simulate to conform it to a curved garment. A loop can use two separate seams
+for its ends. For a pocket across a panel join or a dart, end each internal
+line at the joined outline and sew the corresponding parts of the pocket edge.
+Do not draw a line across the empty opening of an unsewn dart.
+
+Different piece **Layers** decide the side: the higher layer goes toward the
+supporting cloth's front, and the lower layer toward its back. With equal
+layers, the pocket keeps the side it starts on. If both sides coincide, it
+starts on the supporting cloth's front. Use the layer to choose an inside
+pocket when the starting position is unclear. The choice follows the cloth
+as it moves. Several pockets can share one supporting piece.
+
+To sew two internal lines together, select the piece that should move before
+clicking **Place on Sewn Lines**; an inside lining on a lower layer goes behind its
+coat. If one of two joined pieces is frozen, the other moves to make room.
+
+Only two cloth edges can be sewn together in one place. **Cut** therefore
+refuses a line with a pocket edge sewn to it while **Sew the cut** is on, and
+names the pocket. Remove the pocket's seam first, or turn off **Sew the cut**:
+the pocket then stays on one of the new edges. Simulate names the pieces if
+other seams bring three edges together. Remove one of those seams, or sew one
+piece to an internal line beside the edge.
+
+These joins keep separate cloth surfaces with permanent stitches, including
+at corners. The supporting piece retains its own bending and any fold drawn
+on the internal line. The pocket can hinge at the stitching. A **Seam > Fold**
+setting is ignored for this join, with a message naming the pieces; put the
+fold on the supporting **Line** instead.
+
+Check Garment measures closure from the stitch gap. Finished meshes and quads
+keep the two surfaces separate; topstitching, buttons and transferred armature
+weights continue to follow their own piece. Sansar **Version 1** cannot represent
+these permanent joins and refuses them by piece name before writing a file.
+**Version 2 (draft)** keeps them as stitches.
+
+You can simulate garments with pockets together with other garments. If a
+moving garment has these joins, the thickest fabric used by each garment must be
+within **1 mm** of the others. Otherwise the run names the pieces and asks you to
+match thicknesses or simulate the garments separately. Joins on a garment set
+to **Keep Still** do not move, so they set no limit.
 
 ## Simulating and fitting
 
@@ -320,8 +373,10 @@ or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
 current shape. Undo restores the shape before that run.
 
 The panel reports how many sewn seams are still open and the widest gap.
-**All seams are closed** means every sewn join is within **2 mm**, the same
-limit used by Check Garment and Sansar export. Disabled seams, unplaced pieces
+**All seams are closed** means every sewn join is within **2 mm** of its intended
+separation, the same limit used by Check Garment. Ordinary edge seams meet; sewing onto an internal
+line keeps a gap equal to the thickest assigned fabric plus **1.5 mm**, so the
+stitches leave room for cloth contact. Disabled seams, unplaced pieces
 and the open part of a zipper do not count. Thin lines in each seam's Pattern
 Editor color show only gaps over that limit. The result stays after Stop;
 editing, moving, rotating or scaling that shape clears the old feedback.
