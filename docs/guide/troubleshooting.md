@@ -22,6 +22,11 @@ or the shape before a simulation run.
 
 | Message or problem | What to do |
 | --- | --- |
+| **Unlock the picture first** | Click the lock beside the picture's name in Reference Pictures. |
+| **Blender can't read this picture** | Save it as PNG or JPEG. Phones often save photos as HEIC, which Blender can't open. |
+| **Picture file not found** | The image file was moved or deleted. Click the folder button below the message to find it again; the picture keeps its place and size. Packing images into the Blender file avoids this. |
+| A photo comes in sideways | Choose the **Pictures** tool, press **R**, type `90` and press **Enter**. |
+| **Mark the four corners of a rectangle** | Two corners are too close together, or three lie on one line. Click near a wrong mark to move it. |
 | **A piece needs at least 3 corners** | Add another corner before Enter. Esc discards the unfinished piece. |
 | **The outline crosses itself** | Backspace removes the last corner. Continue around the outline in order without crossing an earlier edge. |
 | **Two corners are at the same place** or an edge shrinks to nothing | Separate the corners, or cancel the edit. Zoom in before placing short edges. |
@@ -91,6 +96,7 @@ or the shape before a simulation run.
 | A check says **not checked** | Supply the missing input, such as Body, and check again. It is not a pass. |
 | **Inside body**, **Body crossings** or **Cloth crossings** finds vertices | Use its selection icon to inspect the orange mark. Body crossings can occur between cloth points. Return to Object Mode, fix the placement or pattern and simulate again. |
 | Simulate names crossing pieces or a crossing with the body | Click **Show Crossing** to select and frame the mark. Move the cloth apart in 3D or place the pieces again, then simulate. This also applies after editing a draped pattern. |
+| **Cloth crossings** finds triangles along a seam before the first drape | Simulate anyway. It opens overlaps of a fraction of a millimeter beside seams. If they are deeper, it names the crossing pieces instead. |
 | **Open seams** finds gaps | Let sewing finish. Check pairing, enabled state and zipper closure. Unsewn necklines and hems are intentional openings; this check concerns sewn paths. |
 | **Seam lengths** finds a difference | Decide whether you intended gathering. Otherwise adjust the longer or shorter flat edge before sewing. |
 | **Inside-out seams** finds a problem | Inspect the pairing and which face is outward. Reverse a wrongly paired seam and reset tangled placement. |

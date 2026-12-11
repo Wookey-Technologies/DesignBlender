@@ -175,3 +175,36 @@ def test_unplaced_garment_is_refused(ui):
             assert "Place at least one piece" in str(error), error
     bpy.context.scene.designblender_simulation.floor = False
     yield
+
+
+def test_simulate_opens_a_small_overlap_beside_a_seam(ui):
+    from designblender.core import checks, document, editing, sewing
+
+    bpy.context.scene.designblender.body = None
+    g = document.new_garment('Small overlap')
+    g.particle_distance = .04
+    a = editing.add_rectangle(g, 'Leg', (0, 0), (.1, .1))
+    b = editing.add_rectangle(g, 'Band', (.2, 0), (.3, .1))
+    sewing.add_seam(g, [sewing.edge_span(a.outline[1].id, 0)], [sewing.edge_span(b.outline[3].id, 1)])
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    g = store.load(root)
+    mesh = meshing.build(g, cdt)
+    positions = np.column_stack([mesh.rest, np.zeros(len(mesh.rest))])
+    own = mesh.vertex_piece == 1
+    positions[own, 0] += .0996  # each piece is centred on its own origin
+    positions[own, 2] = positions[own, 0] - .0498
+    assert checks.check_cloth_crossings(positions, mesh.triangles).count
+    shape_object.show(root, mesh, positions)
+    settings = bpy.context.scene.designblender_simulation
+    settings.gravity = False
+    saved = root[store.PROPERTY]
+    start(ui)
+    yield from until(lambda: not simulate.running() or simulate._runner.steps > 3, 'the first steps')
+    assert simulate.running(), simulate._message
+    yield from ui.key('ESC')
+    yield from until(lambda: not simulate.running(), 'stopping', 200)
+    assert 'Stopped' in simulate._message, simulate._message
+    assert root[store.PROPERTY] == saved
+    settings.gravity = True
+    yield

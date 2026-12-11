@@ -1,0 +1,272 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Starts with small overlaps beside seams, and starters on several bodies."""
+from types import SimpleNamespace
+import time
+import unittest
+from unittest.mock import patch
+
+import bpy
+import numpy as np
+
+import designblender
+from designblender import solver
+from designblender.blender import animation, body, check_tools, drape_run, outfit, shape_object, shape_tools, simulate, start_clearance, state, store
+from designblender.blender.delaunay import cdt
+from designblender.core import checks, document, editing, lines, meshing, sewing, shaping
+from test_placement_tools import make_standing_body
+from test_start_checks import submitted_run
+from test_outfit import Run
+
+
+def overlapping_bands(overlap=.0004):
+    g = document.new_garment('Sewn bands')
+    g.particle_distance = .04
+    a = editing.add_rectangle(g, 'Leg', (0, 0), (.1, .1))
+    b = editing.add_rectangle(g, 'Band', (.2, 0), (.3, .1))
+    sewing.add_seam(g, [sewing.edge_span(a.outline[1].id, 0)], [sewing.edge_span(b.outline[3].id, 1)])
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    g = store.load(root)
+    mesh = meshing.build(g, cdt)
+    positions = np.column_stack([mesh.rest, np.zeros(len(mesh.rest))])
+    own = mesh.vertex_piece == 1
+    positions[own, 0] += .1 - overlap
+    positions[own, 2] = positions[own, 0] - .05 + overlap / 2
+    shape_object.show(root, mesh, positions)
+    bpy.context.scene.designblender_simulation.gravity = False
+    return root
+
+
+def overlapping_outfit(mode):
+    secondary = overlapping_bands()
+    secondary.name = 'Secondary'
+    backup = overlapping_bands()
+    backup.name = 'Backup'
+    primary = overlapping_bands(-.01)
+    primary.name = 'Primary'
+    primary.location.x = 1
+    outfit.choose(primary, secondary, 'SIMULATE')
+    outfit.choose(primary, backup, mode)
+    if mode != 'IGNORE':
+        outfit.choose(secondary, backup, 'IGNORE')
+    return primary, secondary, backup
+
+
+class SeamClearanceBlenderTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+
+    def step(self, data, bodies):
+        session = solver.backend().start(data, bodies, 0.)
+        try:
+            session.step(1 / 120)
+        finally:
+            session.close()
+
+    def simulation(self):
+        run = Run()
+        self.addCleanup(simulate._stop)
+        run._start(bpy.context)
+        simulate._stop()
+        return run
+
+    def resize(self, run):
+        drape_run.resize(run)
+        bodies = [run.simulated_body] if run.simulated_body is not None else []
+        start_clearance.prepare([(run.root, run.data, False)], bodies)
+
+    def test_simulate_secondary_uses_the_primary_ignore_choice(self):
+        primary, secondary, backup = overlapping_outfit('IGNORE')
+        self.assertEqual(dict(outfit.choices(bpy.context.scene, secondary))[backup], 'STILL')
+        for order in ([primary, secondary, backup], [secondary, primary, backup], [secondary, backup, primary]):
+            with self.subTest(order=[r.name for r in order]):
+                outfit.order(order)
+                with patch.object(shape_object, 'starting_shape', wraps=shape_object.starting_shape) as start:
+                    run = self.simulation()
+                self.assertEqual([call.args[0] for call in start.call_args_list],
+                                 [r for r in order if r != backup])
+                self.assertEqual({m.root for m in run.members}, {primary.name, secondary.name})
+                self.assertEqual(checks.check_cloth_crossings(run.combined.positions, run.combined.triangles).count, 0)
+                self.step(run.combined, [])
+
+    def test_simulate_secondary_checks_the_actual_still_and_moving_participants(self):
+        primary, secondary, backup = overlapping_outfit('STILL')
+        before = shape_object.read(shape_object.find(secondary)).positions
+        for mode in ('STILL', 'SIMULATE'):
+            with self.subTest(mode=mode):
+                outfit.choose(primary, backup, mode)
+                run = self.simulation()
+                member = next(m for m in run.members if m.root == secondary.name)
+                np.testing.assert_array_equal(member.data.positions, before)
+                self.assertGreater(checks.check_cloth_crossings(member.data.positions, member.data.triangles).count, 0)
+
+    def test_animation_secondary_uses_the_primary_ignore_choice(self):
+        primary, secondary, backup = overlapping_outfit('IGNORE')
+        self.assertEqual(dict(outfit.choices(bpy.context.scene, secondary))[backup], 'STILL')
+        settings = bpy.context.scene.designblender_simulation
+        settings.start_frame, settings.end_frame = 1, 2
+        with patch.object(shape_object, 'starting_shape', wraps=shape_object.starting_shape) as start:
+            job = animation.Job(bpy.context)
+        message = None
+        try:
+            self.assertEqual([call.args[0] for call in start.call_args_list], [secondary, primary])
+            self.assertEqual({m.root for m in job.members}, {primary, secondary})
+            for member in job.members:
+                self.assertEqual(checks.check_cloth_crossings(member.data.positions, member.data.triangles).count, 0)
+            while message is None:
+                message = job.tick(bpy.context)
+                time.sleep(.002)
+            self.assertTrue(message.startswith('Animation complete'), message)
+        finally:
+            job.close(message or 'Stopped')
+
+    def test_animation_secondary_checks_the_actual_moving_participants(self):
+        primary, secondary, backup = overlapping_outfit('SIMULATE')
+        before = shape_object.read(shape_object.find(secondary)).positions
+        settings = bpy.context.scene.designblender_simulation
+        settings.start_frame, settings.end_frame = 1, 2
+        job = animation.Job(bpy.context)
+        try:
+            member = next(m for m in job.members if m.root == secondary)
+            np.testing.assert_array_equal(member.data.positions, before)
+            self.assertGreater(checks.check_cloth_crossings(member.data.positions, member.data.triangles).count, 0)
+        finally:
+            job.close('Stopped')
+
+    def test_small_overlap_opens_without_changing_the_pattern_or_the_shape(self):
+        root = overlapping_bands()
+        before = root[store.PROPERTY]
+        obj = shape_object.find(root)
+        saved = shape_object.read(obj).positions.copy()
+        run = SimpleNamespace()
+        drape_run.prepare(run, root, [], bpy.context.scene.designblender_simulation)
+        self.assertGreater(checks.check_cloth_crossings(run.data.positions, run.data.triangles).count, 0)
+        self.resize(run)
+        self.assertEqual(checks.check_cloth_crossings(run.data.positions, run.data.triangles).count, 0)
+        self.assertEqual(root[store.PROPERTY], before)
+        np.testing.assert_array_equal(shape_object.read(obj).positions, saved)
+        self.step(run.data, [])
+
+    def test_deep_crossing_keeps_the_existing_refusal_and_mark(self):
+        root = overlapping_bands(.025)
+        run = SimpleNamespace()
+        drape_run.prepare(run, root, [], bpy.context.scene.designblender_simulation)
+        before = run.data.positions.copy()
+        self.resize(run)
+        np.testing.assert_array_equal(run.data.positions, before)
+        with self.assertRaisesRegex(solver.SolverError, 'surface checkpoint refused') as caught:
+            self.step(run.data, [])
+        submitted = submitted_run(root, run.garment, run.mesh_data, run.positions)
+        message = check_tools.simulation_refusal(bpy.context, submitted, str(caught.exception))
+        self.assertIn('Leg crosses Band', message)
+        self.assertGreater(len(check_tools._marks[0]), 0)
+
+    def test_clear_start_positions_are_bit_identical(self):
+        root = overlapping_bands(-.01)
+        run = SimpleNamespace()
+        drape_run.prepare(run, root, [], bpy.context.scene.designblender_simulation)
+        before = run.data.positions.tobytes()
+        self.resize(run)
+        self.assertEqual(run.data.positions.tobytes(), before)
+
+    def test_animation_also_opens_the_starting_overlap(self):
+        root = overlapping_bands()
+        saved = root[store.PROPERTY]
+        settings = bpy.context.scene.designblender_simulation
+        settings.start_frame, settings.end_frame = 1, 2
+        job = animation.Job(bpy.context)
+        message = None
+        try:
+            self.assertEqual(checks.check_cloth_crossings(job.data.positions, job.data.triangles).count, 0)
+            while message is None:
+                message = job.tick(bpy.context)
+                time.sleep(.002)
+            self.assertTrue(message.startswith('Animation complete'), message)
+            self.assertEqual(root[store.PROPERTY], saved)
+        finally:
+            job.close(message or 'Stopped')
+
+    def test_cut_band_above_darts_starts_on_a_curved_body(self):
+        """The cut edge is sewn back to itself, but the darts give one side other points."""
+        target = make_standing_body()
+        bpy.context.view_layer.objects.active = target
+        target.select_set(True)
+        target.data.remesh_voxel_size = .02
+        bpy.ops.object.voxel_remesh()
+        bpy.context.scene.designblender.body = target
+        g = document.new_garment('Panel')
+        g.particle_distance = .02
+        g.guides = [document.Guide('guide-1', 'Torso', (0, 0, .85), (1, 0, 0, 0), .6, .2, .2)]
+        panel = editing.add_rectangle(g, 'Panel', (-.2, 0), (.2, .4))
+        panel.placement = document.Placement(guide='guide-1', around=0., height=0., wrap=1.)
+        root = store.create(bpy.context, g)
+        bpy.context.scene.designblender.garment = root
+        g = store.load(root)
+        shape_object.sync(root, g)
+        panel = g.pieces[0]
+        left, right = panel.outline[3], panel.outline[1]
+        line = lines.add_line(g, panel.id, [(left.id, .12), (right.id, .88)])
+        state.selection.clear()
+        state.selection.add(line)
+        command = SimpleNamespace(sew=True, sources=[])
+        shape_tools.DESIGNBLENDER_OT_cut.change(command, g)
+        shape = shape_object.cut_shape(root, g, command.sources)
+        store.save(root, g)
+        shape_object.show(root, *shape)
+        g = store.load(root)
+        lower = min(g.pieces, key=lambda p: min(y for _, y in p.points.values()))
+        top = max(lower.outline, key=lambda e: lower.points[e.start][1] + lower.points[e.end][1])
+        shaping.add_dart(g, top.id, .4, .02, .1)
+        store.save(root, g)
+        bpy.context.scene.designblender_simulation.gravity = False
+        run = SimpleNamespace()
+        surface = body.read(bpy.context, target)
+        drape_run.prepare(run, root, [surface], bpy.context.scene.designblender_simulation)
+        self.assertIs(run.simulated_body, surface)
+        before = run.data.positions.copy()
+        self.assertGreater(checks.check_cloth_crossings(before, run.data.triangles).count, 0)
+        run = self.simulation()
+        self.assertIs(run.simulated_body, surface)
+        self.assertEqual(checks.check_cloth_crossings(run.data.positions, run.data.triangles).count, 0)
+        self.assertEqual(checks.check_surface_crossings(run.data.positions, run.data.triangles,
+            surface.positions, surface.triangles).count, 0)
+        self.assertLess(np.linalg.norm(run.data.positions - before, axis=1).max(), .002)
+        self.step(run.data, run.bodies)
+
+    def test_starters_start_clear_on_other_body_widths_and_facings(self):
+        for kind, width, facing, setting in (('trousers', 1., 1, 'AUTO'), ('trousers', 1.25, -1, 'AUTO'),
+                                             ('trousers', .8, -1, 'NEG_Y'), ('scarf', 1.25, -1, 'AUTO')):
+            with self.subTest(kind=kind, width=width, facing=facing, setting=setting):
+                bpy.ops.object.select_all(action='DESELECT')
+                target = make_standing_body(facing_y=facing)
+                for vertex in target.data.vertices:
+                    vertex.co.x *= width
+                    vertex.co.y *= width
+                bpy.context.view_layer.objects.active = target
+                target.select_set(True)
+                target.data.remesh_voxel_size = .02
+                bpy.ops.object.voxel_remesh()
+                bpy.context.scene.designblender.body = target
+                bpy.context.scene.designblender_placement.facing = setting
+                self.assertEqual(bpy.ops.designblender.add_starter(kind=kind), {'FINISHED'})
+                root = state.root(bpy.context)
+                garment = store.load(root)
+                mesh, positions, _ = shape_object.starting_shape(root, garment)
+                data, _ = solver.cloth_input(garment, mesh, positions)
+                surface = body.read(bpy.context, target)
+                self.assertEqual(checks.check_cloth_crossings(data.positions, data.triangles).count, 0)
+                self.assertEqual(checks.check_surface_crossings(data.positions, data.triangles,
+                    surface.positions, surface.triangles).count, 0)
+                if kind == 'trousers':
+                    front = [garment.piece(p).name.startswith('Front') for p in mesh.pieces]
+                    front = np.array(front)[mesh.vertex_piece]
+                    self.assertGreater((data.positions[front, 1].mean() - data.positions[~front, 1].mean()) * facing, 0)
+                self.step(data, [surface])
+                for obj in list(bpy.context.scene.objects):
+                    bpy.data.objects.remove(obj, do_unlink=True)
+
+
+if __name__ == '__main__':
+    unittest.main()
