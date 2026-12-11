@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prepare a replacement on private objects before changing a finished garment."""
 
+from contextlib import contextmanager
+
 import bpy
 from bpy.types import Operator
 
 from ..core import colorways, placement
-from . import finish_armature, finished_mesh, shape_object, simulate, state, store, surface_parts, tack_body
+from . import (finish_armature, finish_clearance, finished_mesh, shape_object, simulate,
+               state, store, surface_parts, tack_body)
 
 BACKUP = 'designblender_before_body_change'
 
@@ -35,6 +38,181 @@ def _set_visibility(obj, values):
     obj.hide_set(values[2])
 
 
+def _ids():
+    return {kind: set(getattr(bpy.data, kind)) for kind in ('objects', 'meshes', 'materials', 'node_groups')}
+
+
+def _remove_unused(before):
+    """Remove only data made since `before` that nothing uses."""
+    for kind in ('meshes', 'materials', 'node_groups'):
+        data = getattr(bpy.data, kind)
+        while True:
+            unused = [item for item in set(data) - before[kind] if item.users == 0]
+            if not unused:
+                break
+            for item in unused:
+                data.remove(item)
+
+
+def hide_copy(obj, name):
+    obj.name = name
+    obj.hide_viewport = obj.hide_render = True
+
+
+def discard(obj):
+    """Remove a copy with the mesh and collision surface that only it uses."""
+    mesh = obj.data
+    collision = mesh.get(finish_clearance._BODY)
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if mesh.users == 0:
+        bpy.data.meshes.remove(mesh)
+        if collision and collision.users == 0:
+            bpy.data.meshes.remove(collision)
+
+
+def _install_part(obj, spare, root):
+    """Publish prepared detail geometry while keeping the user's object ID."""
+    from . import finish_edits
+    old = obj.data
+    empty = bpy.data.meshes.new('Prepared Detail')
+    groups = [(group.name, group.lock_weight) for group in spare.vertex_groups]
+    obj.data = empty
+    obj.vertex_groups.clear()
+    for name, locked in groups:
+        obj.vertex_groups.new(name=name).lock_weight = locked
+    obj.data = spare.data
+    bpy.data.meshes.remove(empty)
+    for modifier in list(obj.modifiers):
+        if modifier.name not in spare.modifiers:
+            obj.modifiers.remove(modifier)
+    for index, source in enumerate(spare.modifiers):
+        target = obj.modifiers.get(source.name) or obj.modifiers.new(source.name, source.type)
+        finish_edits._settings(source, target)
+        obj.modifiers.move(list(obj.modifiers).index(target), index)
+    for key in list(obj.keys()):
+        del obj[key]
+    for key in spare.keys():
+        obj[key] = finish_edits._plain(spare[key])
+    obj.parent = root
+    obj.matrix_world = spare.matrix_world.copy()
+    _set_visibility(obj, _visibility(spare))
+    if old.users == 0:
+        bpy.data.meshes.remove(old)
+
+
+@contextmanager
+def restoring(root, *, looks=False):
+    """Change the finished mesh in place, and put everything back if that fails.
+
+    Gives a spare object that still has the old mesh, modifiers and settings,
+    or None if there was no finished mesh.
+    """
+    from . import finish_edits
+    obj, cloth = finished_mesh.find(root), shape_object.find(root)
+    before = _ids()
+    # Keeping a private root also makes detail materials copy on write, as in
+    # Rebuild for Chosen Body. Failed detail generation cannot change a shader.
+    saved_root = root.copy()
+    visible = [(item, _visibility(item)) for item in (obj, cloth) if item]
+    active = obj.active_shape_key_index if obj else 0
+    saved = None
+    materials = list(obj.data.materials) if obj else []
+    marks = [kind.MARK for kind in surface_parts.kinds()]
+    from . import hardware_mesh
+    marks.append(hardware_mesh._PROBE)
+    details = []
+    for item in list(root.children):
+        if not any(item.get(mark) for mark in marks):
+            continue
+        spare = item.copy()
+        details.append((item, spare, spare.as_pointer(), item.name, _visibility(item)))
+        if not looks:
+            spare.data = item.data.copy()
+            for collection in item.users_collection:
+                collection.objects.link(spare)
+            spare.parent = root
+            item.parent = None
+            item.hide_viewport = item.hide_render = True
+    if not looks:
+        for key in list(surface_parts._cache):
+            if key[0] == root.name:
+                del surface_parts._cache[key]
+    if obj:
+        saved = obj.copy()
+        saved.parent = None
+        del saved[finished_mesh.MARK]
+    try:
+        yield saved
+    except Exception:
+        spares = {spare for _, spare, _, _, _ in details} if looks else set()
+        made = set(bpy.data.objects) - before['objects'] - {saved, saved_root} - spares
+        for item in made:
+            bpy.data.objects.remove(item, do_unlink=True)
+        if obj:
+            changed = obj.data
+            # Mesh replacement can rebuild the object's group list. Recreate
+            # that list on an empty mesh, without touching the saved weights.
+            empty = bpy.data.meshes.new('Cancelled Update')
+            obj.data = empty
+            obj.vertex_groups.clear()
+            for group in saved.vertex_groups:
+                copy = obj.vertex_groups.new(name=group.name)
+                copy.lock_weight = group.lock_weight
+            obj.data = saved.data
+            bpy.data.meshes.remove(empty)
+            if changed != obj.data:
+                finish_edits.follow_keys(changed.shape_keys, obj.data.shape_keys)
+                if changed.users == 0:
+                    bpy.data.meshes.remove(changed)
+            obj.active_shape_key_index = active
+            for key in set(obj.keys()) | set(saved.keys()):
+                if key in saved:
+                    obj[key] = saved[key]
+                elif key != finished_mesh.MARK:
+                    del obj[key]
+            for modifier in list(obj.modifiers):
+                if modifier.name in saved.modifiers:
+                    finish_edits._settings(saved.modifiers[modifier.name], modifier)
+                else:
+                    obj.modifiers.remove(modifier)
+            obj.data.materials.clear()
+            for material in materials:
+                obj.data.materials.append(material)
+            discard(saved)
+        for key in list(root.keys()):
+            del root[key]
+        for key in saved_root.keys():
+            root[key] = finish_edits._plain(saved_root[key])
+        for item, spare, _, name, visibility in details:
+            if looks:
+                item.data = spare.data
+                discard(spare)
+                continue
+            item.parent = root
+            item.name = name
+            _set_visibility(item, visibility)
+        for item, values in visible:
+            _set_visibility(item, values)
+        bpy.data.objects.remove(saved_root, do_unlink=True)
+        _remove_unused(before)
+        surface_parts.moved(root)
+        raise
+    live = {item.as_pointer(): item for item in bpy.data.objects}
+    for item, spare, pointer, name, visibility in details:
+        if looks:
+            discard(spare)
+        else:
+            if pointer in live:
+                _install_part(item, live[pointer], root)
+                discard(live[pointer])
+            else:
+                discard(item)
+    bpy.data.objects.remove(saved_root, do_unlink=True)
+    if saved and not saved.get(finish_edits.BEFORE):
+        discard(saved)
+    _remove_unused(before)
+
+
 def rebuild(root, target):
     """Keep the old finish and details hidden, including all hand-made edits."""
     if target is None or not needed(root, target):
@@ -43,7 +221,7 @@ def rebuild(root, target):
     if old.mode != 'OBJECT':
         raise placement.PlacementError('Leave Edit Mode before rebuilding.')
     # No public object is changed until geometry, clearance, weights and details succeed.
-    before = {kind: set(getattr(bpy.data, kind)) for kind in ('objects', 'meshes', 'materials', 'node_groups')}
+    before = _ids()
     stage = None
     stage_name = None
     installed = False
@@ -114,11 +292,10 @@ def rebuild(root, target):
         for obj in originals:
             values = {mark: obj[mark] for mark in marks if mark in obj}
             snapshots.append((obj, obj.name, _visibility(obj), values))
-            obj.name = 'Before Body Change ' + obj.name
             for mark in values:
                 del obj[mark]
             obj[BACKUP] = True
-            obj.hide_viewport = obj.hide_render = True
+            hide_copy(obj, 'Before Body Change ' + obj.name)
         for obj in staged:
             obj.parent = root
         replacement.name = name
@@ -165,14 +342,7 @@ def rebuild(root, target):
             bpy.data.objects.remove(obj, do_unlink=True)
         if stage is not None:
             bpy.data.objects.remove(stage, do_unlink=True)
-        for kind in ('meshes', 'materials', 'node_groups'):
-            data = getattr(bpy.data, kind)
-            while True:
-                unused = [item for item in set(data) - before[kind] if item.users == 0]
-                if not unused:
-                    break
-                for item in unused:
-                    data.remove(item)
+        _remove_unused(before)
         if stage_name is not None:
             for pending in (surface_parts._dirty, surface_parts._busy, surface_parts._active):
                 pending.discard(stage_name)

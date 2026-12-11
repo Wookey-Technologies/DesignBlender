@@ -2,6 +2,7 @@
 """A separate, welded garment surface with editable density and thickness."""
 
 import hashlib
+import textwrap
 from functools import lru_cache
 
 import bpy
@@ -158,11 +159,12 @@ def _set_density(self, value):
 
 
 def _clearance(obj):
-    from . import finish_armature, finish_clearance, surface_parts
-    if obj.get(finish_armature._RIG):
-        finish_armature.clearance(obj)
-    else:
-        finish_clearance.correct(obj)
+    from . import finish_armature, finish_clearance, finish_edits, surface_parts
+    with finish_edits.automatic(obj):
+        if obj.get(finish_armature._RIG):
+            finish_armature.clearance(obj)
+        else:
+            finish_clearance.correct(obj)
     surface_parts.moved(obj.parent)
 
 
@@ -206,55 +208,39 @@ class FinishSettings(PropertyGroup):
 
 
 def create(root, garment, colorway=None):
-    """Keep the last attached result if a changed pose cannot be inverted."""
-    from . import finish_armature, finish_clearance
+    """Make or update the finished mesh, keeping hand changes. A failure changes nothing."""
+    from . import finish_edits, finish_rebuild
     obj = find(root)
-    backup = obj.copy() if obj and obj.get(finish_armature._RIG) else None
-    if backup:
-        backup.parent = None
-    visible = bool(root.get(_SHOW))
+    if obj and obj.mode in {'EDIT', 'SCULPT'}:
+        raise placement.PlacementError('Return to Object Mode before updating the finished mesh.')
     try:
-        current = store.load(root)
-        if any(colorway_look.material(root, f.id, c.id) is None
-               for c in current.colorways for f in current.fabrics):
-            fabric_look.refresh(root, current)
         chosen = colorway or root.designblender_finish.colorway
         if chosen != 'CURRENT':
             garment = colorways.at_colorway(garment, chosen)
-        if _look_only(root, garment):
-            return _update_look(root, garment), 0
-        return _create(root, garment)
-    except ValueError as error:
-        if backup:
-            changed = obj.data
-            collision = changed.get(finish_clearance._BODY)
-            obj.data = backup.data
-            if changed != obj.data and changed.users == 0:
-                bpy.data.meshes.remove(changed)
-                if collision and collision.users == 0:
-                    bpy.data.meshes.remove(collision)
-            for key in (_SOURCE, _DOCUMENT, _THICKNESS, _EVEN_OFFSET, _TOPOLOGY, _QUAD_SIZE,
-                        _COLORWAY, _MATERIALS, _BODY, 'designblender_quad_share'):
-                if key in backup:
-                    obj[key] = backup[key]
-                elif key in obj:
-                    del obj[key]
-            for modifier, previous in zip(obj.modifiers, backup.modifiers):
-                modifier.show_viewport, modifier.show_render = previous.show_viewport, previous.show_render
-                if modifier.type == 'SOLIDIFY':
-                    modifier.thickness = previous.thickness
-                    modifier.use_even_offset = previous.use_even_offset
-            show(root, visible)
+        looks = _look_only(root, garment)
+        with finish_rebuild.restoring(root, looks=looks) as saved:
+            current = store.load(root)
+            if any(colorway_look.material(root, f.id, c.id) is None
+                   for c in current.colorways for f in current.fabrics):
+                fabric_look.refresh(root, current)
+            if looks:
+                with finish_edits.automatic(obj):
+                    return _update_look(root, garment), 0
+            edits = finish_edits.read(obj) if obj else None
+            obj, opened = _create(root, garment, edits=edits)
+            if saved:
+                for group in saved.vertex_groups:
+                    if group.name in obj.vertex_groups:
+                        obj.vertex_groups[group.name].lock_weight = group.lock_weight
+                active = saved.vertex_groups.active
+                if active and active.name in obj.vertex_groups:
+                    obj.vertex_groups.active_index = obj.vertex_groups[active.name].index
+                if obj.data.shape_keys:
+                    obj.active_shape_key_index = min(saved.active_shape_key_index, len(obj.data.shape_keys.key_blocks) - 1)
+            finish_edits.publish(root, obj, saved, edits)
+            return obj, opened
+    except Exception as error:
         raise placement.PlacementError(str(error)) from error
-    finally:
-        if backup:
-            old = backup.data
-            collision = old.get(finish_clearance._BODY)
-            bpy.data.objects.remove(backup, do_unlink=True)
-            if old.users == 0:
-                bpy.data.meshes.remove(old)
-                if collision and collision.users == 0:
-                    bpy.data.meshes.remove(collision)
 
 
 def _look_only(root, garment):
@@ -293,9 +279,9 @@ def _update_look(root, garment):
     return obj
 
 
-def _create(root, garment, *, refresh_parts=True):
+def _create(root, garment, *, refresh_parts=True, edits=None):
     """Replace only the finished object's geometry. Return it and the open seam count."""
-    from . import animation_cache, finish_rebuild
+    from . import animation_cache, finish_edits, finish_rebuild
     if finish_rebuild.needed(root, bpy.context.scene.designblender.body):
         raise placement.PlacementError('Use Rebuild for Chosen Body to replace this finish and keep a copy of its hand edits.')
     saved = animation_cache.record(shape_object.find(root))
@@ -360,8 +346,9 @@ def _create(root, garment, *, refresh_parts=True):
     else:
         materials = [slot.material for slot in obj.material_slots]
         if not same_colorway:
+            previous = obj.get(_MATERIALS, {})
             for index, fid in enumerate(obj.data.get(fabric_look.SLOTS, ())):
-                if index < len(materials) and fid:
+                if index < len(materials) and fid and materials[index] == previous.get(fid):
                     materials[index] = colorway_look.material(root, fid, garment.current_colorway) or materials[index]
         old_ids = list(obj.data.get(fabric_look.SLOTS, ()))[:len(materials)]
         old_ids += [""] * (len(materials) - len(old_ids))
@@ -520,15 +507,21 @@ def _create(root, garment, *, refresh_parts=True):
                        for fid in result.fabrics if colorway_look.material(root, fid, garment.current_colorway)}
     show(root, True)
     data.update()
-    armature = _modifier(obj, 'ARMATURE')
-    if attached and armature:
-        armature.show_viewport = armature.show_render = False
+    armatures = [(m, m.show_viewport, m.show_render) for m in obj.modifiers if attached and m.type == 'ARMATURE']
+    for modifier, _, _ in armatures:
+        modifier.show_viewport = modifier.show_render = False
     finish_clearance.capture(obj, collision, shape, result.vertex_map,
                              original=original if settings.topology == 'QUADS' else None)
     finish_clearance.correct(obj)
     if attached:
-        finish_armature.apply(obj, finish_armature.prepare(obj, bpy.context.scene.designblender.body))
+        painted = edits.painted_bones(data, garment) if edits else None
+        finish_armature.apply(obj, finish_armature.prepare(obj, bpy.context.scene.designblender.body, painted))
         obj[_BODY] = bpy.context.scene.designblender.body
+        for modifier, viewport, render in armatures:
+            modifier.show_viewport, modifier.show_render = viewport, render
+    finish_edits.remember(obj, painted if attached else None)
+    if edits:
+        finish_edits.carry(obj, garment, edits)
     from . import surface_parts
     if refresh_parts:
         surface_parts.refresh(root, garment)
@@ -592,6 +585,12 @@ class DESIGNBLENDER_OT_create_finished_mesh(Operator):
         obj = find(state.root(context))
         share = f"; {obj['designblender_quad_share']:.0%} quads" if state.root(context).designblender_finish.topology == 'QUADS' else ""
         self.report({"INFO"}, f"Finished mesh created{share}; {opened} open seam{'s' if opened != 1 else ''} left unwelded")
+        from . import finish_edits
+        kept, lost, copy = obj.get(finish_edits.KEPT), obj.get(finish_edits.NOTES), finish_edits.copy(state.root(context))
+        if kept:
+            self.report({'INFO'}, f'Your changes were fitted to the update: {kept}. {copy.name} keeps the mesh as you last edited it')
+        if lost:
+            self.report({'WARNING'}, f"Not carried over, only in the hidden {copy.name}: {'; '.join(lost)}")
         state.redraw(context)
         return {"FINISHED"}
 
@@ -634,6 +633,19 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
         row = self.layout.row()
         row.enabled = obj is not None and not simulate.running()
         row.prop(settings, "show", expand=True)
+        from . import finish_edits
+        copy = finish_edits.copy(root)
+        if copy:
+            box = self.layout.box()
+            if obj and obj.get(finish_edits.NOTES):
+                box.label(text='Not carried over by the update:', icon='ERROR')
+                width = max(20, int(context.region.width / (7.5 * context.preferences.system.ui_scale)) - 5)
+                for note in obj[finish_edits.NOTES]:
+                    for line in textwrap.wrap(note, width):
+                        box.label(text=line)
+            box.prop(copy, 'hide_viewport', text='Show Before Update Copy', invert_checkbox=True)
+            box.label(text='New hand edits replace this copy')
+            box.label(text='Rename or edit it to keep it')
         if stale(root):
             self.layout.label(text="Older than the simulated shape", icon="FILE_REFRESH")
 
