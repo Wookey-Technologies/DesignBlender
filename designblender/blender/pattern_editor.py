@@ -851,6 +851,11 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
                     boxes.append((cut.min(axis=0), cut.max(axis=0)))
                 except editing.EditError:
                     pass
+        if not chosen:
+            from . import print_tools
+            pbox = print_tools.preview_bounds(context)
+            if pbox is not None:
+                boxes.append(pbox)
         box = np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
         region = (context.region if context.region and context.region.type == "WINDOW"
                   else next(r for r in context.area.regions if r.type == "WINDOW"))

@@ -7,7 +7,8 @@ such as a T-shirt, skirt, cape or tube in the **Starters** panel, and click
 flat cloth pieces from scratch, sew their edges, arrange them around a body and
 simulate the cloth so it drapes, or hangs over the body.
 Then add surface details and make a finished mesh. You can also exchange flat
-patterns and export a garment GLB for Sansar.
+patterns, print true-size PDF patterns with fabric cutting layouts, and export
+a garment GLB for Sansar.
 
 You need basic Blender selection, movement and scaling. The tutorials explain
 the sewing terms as you meet them. They use bodies made from Blender primitives.
