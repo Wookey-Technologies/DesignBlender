@@ -123,11 +123,13 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
     triangles = vertex_to_particle[mesh.triangles]
     _check_topology(pieces, mesh, welded_pos, triangles)
 
-    corner_rest, corner_uvs = _layout_pattern(pieces, mesh)
+    corner_rest, corner_uvs = _layout_pattern(garment, pieces, mesh)
     materials, triangle_material, warnings = _materials(garment, pieces, mesh, fabric, material_sections)
     if any((p.layer or p.pressure) and p.state != 'off' for p in pieces):
         warnings.append('Sansar v1 has no layer or pressure settings. The draped shape is kept; '
                         'layer order and inflation will need support when simulated there.')
+    if any((p.steam is not None and bool(p.steam.values)) for p in pieces):
+        warnings.append('Steam is included in the exported cloth rest size.')
     if garment.elastics or any(p.shrink_warp or p.shrink_weft or p.interfacing for p in pieces):
         warnings.append('Sansar has no elastic, piece shrinkage or interfacing settings. '
                         'The draped shape and shrunk rest size are kept; the pull and stiffness will differ there.')
@@ -420,7 +422,7 @@ def _piece_list_name(pieces, indices):
 # --- Pattern layout: corner rest & UVs ----------------------------------------
 
 
-def _layout_pattern(pieces, mesh):
+def _layout_pattern(garment, pieces, mesh):
     """Shelf-pack pieces without rotation or overlap; build corner_rest and corner_uvs."""
     boxes = []
     for i in range(len(pieces)):
@@ -485,6 +487,11 @@ def _layout_pattern(pieces, mesh):
             grain = local @ rotation
             grain *= (1 - piece.shrink_weft / 100, 1 - piece.shrink_warp / 100)
             corner_rest_2d[own] = grain @ rotation.T + center + offsets[i] - (total_w / 2, total_h / 2)
+    if any((p.steam is not None and bool(p.steam.values)) for p in pieces):
+        from ..core.steam import triangle_values
+        scales = (1 - triangle_values(garment, mesh) / 100)[:, None, None]
+        center = corner_rest_2d.mean(axis=1, keepdims=True)
+        corner_rest_2d = center + (corner_rest_2d - center) * scales
     corner_rest = np.concatenate([corner_rest_2d, np.zeros((len(mesh.triangles), 3, 1))], axis=2)
 
     # Check rest triangle degeneracy in float32 using the shared payload validator check.

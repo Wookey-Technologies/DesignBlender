@@ -17,4 +17,8 @@ def rest_metric(garment, mesh):
     corners = mesh.rest[mesh.triangles]
     x, y = corners[..., 0], corners[..., 1]
     metric = np.stack((x * cos + y * sin, y * cos - x * sin), axis=-1)
-    return metric * np.asarray(shrink)[mesh.triangle_piece, None, :]
+    metric = metric * np.asarray(shrink)[mesh.triangle_piece, None, :]
+    if any((p.steam is not None and bool(p.steam.values)) for p in garment.pieces):
+        from .steam import triangle_values
+        metric *= (1 - triangle_values(garment, mesh) / 100)[:, None, None]
+    return metric

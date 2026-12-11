@@ -225,7 +225,7 @@ def _view(garment, name):
                      base_size=name, current_size=name)
     result.pieces = []
     for piece in garment.pieces:
-        result.pieces.append(replace(piece, points=dict(piece.points),
+        result.pieces.append(replace(piece, points=dict(piece.points), steam=copy.deepcopy(piece.steam),
             outline=[copy.copy(e) for e in piece.outline],
             lines=[replace(line, edges=[copy.copy(e) for e in line.edges]) for line in piece.lines],
             graphics=[copy.copy(a) for a in piece.graphics], buttons=[copy.copy(a) for a in piece.buttons],
@@ -311,6 +311,17 @@ def _difference(base, geometry):
 
 
 def _pack(garment, views, base_name, current):
+    # Steam is shared in the base frame, including after a cut or join.
+    if base_name != garment.base_size and garment.pieces:
+        from . import steam
+        old = at_size(garment, garment.base_size)
+        for piece in views[base_name].pieces:
+            if piece.id in {p.id for p in old.pieces}:
+                steam.rebase(piece, old.piece(piece.id))
+    fields = {p.id: p.steam for p in views[base_name].pieces}
+    for view in views.values():
+        for piece in view.pieces:
+            piece.steam = copy.deepcopy(fields[piece.id])
     # A merge can make a straight base edge curved in another size. Store both
     # as cubics, with exact straight handles where needed.
     curved = {e.id for view in views.values() for p in view.pieces
@@ -513,6 +524,9 @@ def edit(function=None, *, shared=False):
                     _check_view(own, name)
                 _pack(garment, views, garment.base_size, garment.current_size)
                 return result
+            if garment.current_size != garment.base_size:
+                for piece in view.pieces:
+                    piece.steam = copy.deepcopy(garment.piece(piece.id).steam)
             view.sizes, view.size_base = copy.deepcopy((garment.sizes, garment.size_base))
             view.base_size, view.current_size = garment.base_size, garment.current_size
             _record(view, before, view)

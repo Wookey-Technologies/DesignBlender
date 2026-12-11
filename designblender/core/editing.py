@@ -152,6 +152,8 @@ def _mirror_geometry(garment, piece, point_ids=None, edge_ids=None, handle=None)
     from . import hardware
     hardware.mirror(garment, piece)
     buttons.mirror(garment, piece)
+    from . import steam
+    steam.mirror(garment, piece)
     buttons.reconcile(garment)
 
 
@@ -427,7 +429,9 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
     # Check the entire result before changing the caller's document.
     work = copy.deepcopy(garment)
     work.particle_distance *= factor
+    from . import steam
     for piece in work.pieces:
+        steam.transform(piece, np.eye(2) * factor)
         piece.points = {i: _vec(np.multiply(p, factor)) for i, p in piece.points.items()}
         for edge in piece_edges(piece):
             if edge.start_handle is not None:
@@ -485,6 +489,7 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
             item.position = places[item.id]
         for pin, other in zip(piece.pins, scaled.pins):
             pin.target = other.target
+        piece.steam = scaled.steam
         piece.points = scaled.points
         piece.layout.position = scaled.layout.position
         piece.particle_distance = scaled.particle_distance

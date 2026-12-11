@@ -28,8 +28,9 @@ _MODES = (('OFF', 'Off', 'Show the cloth normally'),
           ('STRETCH', 'Stretch', 'Largest extension in any direction'),
           ('ALONG', 'Along Grain', 'Extension along the grain'),
           ('ACROSS', 'Across Grain', 'Extension across the grain'),
-          ('DISTANCE', 'Distance to Body', 'Gap to the collision surface; negative where inside is known'))
-_RANGES = {'STRETCH': 'stretch', 'ALONG': 'along', 'ACROSS': 'across', 'DISTANCE': 'distance'}
+          ('DISTANCE', 'Distance to Body', 'Gap to the collision surface; negative where inside is known'),
+          ('STEAM', 'Steam', 'Local shrinkage; negative values stretch the cloth'))
+_RANGES = {'STEAM': 'steam', 'STRETCH': 'stretch', 'ALONG': 'along', 'ACROSS': 'across', 'DISTANCE': 'distance'}
 
 
 class Distance:
@@ -95,7 +96,14 @@ class Display:
         self.batch = self.hover = None
 
     def freeze(self, root, obj):
-        self.update(obj, shape_object.read(obj).positions, self.scale)
+        shape = shape_object.read(obj)
+        if getattr(self, 'steaming', False):
+            shape.triangle_piece = shape.vertex_piece[shape.triangles[:, 0]]
+            self.mesh = shape
+            self.data = SimpleNamespace(metric=rest_metric(store.load(root), shape), triangles=shape.triangles)
+            self.measure = self.key = None
+            self.scale = 1
+        self.update(obj, shape.positions, self.scale)
         self.stopped = True
         self.document = root[store.PROPERTY]
         self.mesh_uid = obj.data.session_uid
@@ -162,7 +170,15 @@ class Display:
                 self.pending = self.revision
                 self.future = self.worker.submit(self.distance.run, self.positions)
             return self.values is not None
-        self.values = self.measure.measure(self.positions, settings.mode, self.scale)
+        if settings.mode == 'STEAM':
+            from ..core.steam import vertex_values
+            garment = store.load(bpy.data.objects[self.root])
+            from . import simulate
+            if simulate._operator is not None and simulate._operator.root == self.root:
+                garment = simulate._operator.garment
+            self.values = vertex_values(garment, self.mesh)[self.measure.vertices]
+        else:
+            self.values = self.measure.measure(self.positions, settings.mode, self.scale)
         self.known = np.ones(len(self.values), bool)
         self.batch = None
         self.key = key
@@ -197,6 +213,12 @@ def begin(root, obj, data, mesh, positions, bodies):
 
 def update(obj, positions, scale):
     if _display is not None:
+        from . import simulate
+        operator = simulate._operator
+        if operator is not None and operator.runner.shown_steam is not None:
+            _display.data.metric = operator.steam_metric * operator.runner.shown_steam[:, None, None]
+            _display.measure = _display.key = None
+            _display.steaming = True
         _display.update(obj, positions, scale)
 
 
@@ -314,6 +336,7 @@ def recolor(self, context):
 
 class FitMapSettings(PropertyGroup):
     mode: EnumProperty(name='Fit Map', items=_MODES, default='OFF', update=refresh)
+    steam: FloatProperty(name='Range (%)', default=40, min=.1, max=40, update=recolor)
     stretch: FloatProperty(name='Range (%)', default=10, min=.1, soft_max=100, update=recolor)
     along: FloatProperty(name='Range (%)', default=10, min=.1, soft_max=100, update=recolor)
     across: FloatProperty(name='Range (%)', default=10, min=.1, soft_max=100, update=recolor)
@@ -436,7 +459,7 @@ def draw():
     program = shader()
     if display.batch is None:
         colors = measure.colors(display.values, getattr(settings, _RANGES[settings.mode]),
-                                settings.mode == 'DISTANCE')
+                                settings.mode in {'DISTANCE', 'STEAM'})
         display.batch = batch_for_shader(program, 'TRIS', {
             'pos': np.asarray(display.positions[display.measure.vertices], np.float32),
             'color': colors}, indices=display.measure.corners)
@@ -477,6 +500,7 @@ def draw_legend():
         return
     ready = display.prepare(settings)
     distance = settings.mode == 'DISTANCE'
+    steamed = settings.mode == 'STEAM'
     limit = getattr(settings, _RANGES[settings.mode])
     label = dict((m[0], m[1]) for m in _MODES)[settings.mode]
     depth, blend = gpu.state.depth_test_get(), gpu.state.blend_get()
@@ -490,15 +514,17 @@ def draw_legend():
             text(40, 102, (display.error or 'Choose a body for Distance.')
                  if distance and not display.bodies else 'Updating fit map…')
             return
-        stops = np.linspace(-limit if distance else 0, limit, 33)
-        colors = measure.colors(stops, limit, distance)
+        stops = np.linspace(-limit if distance or steamed else 0, limit, 33)
+        colors = measure.colors(stops, limit, distance or steamed)
         for i in range(32):
             rectangle(40 + i * 9, 99, 9, 12, [colors[i], colors[i + 1], colors[i + 1], colors[i]])
-        text(40, 79, f'{-limit:g} mm' if distance else '0% / compression')
+        text(40, 79, f'{-limit:g} mm' if distance else (f'{-limit:g}%' if steamed else '0% / compression'))
         text(276, 79, f'{limit:g}{" mm" if distance else "%"}')
-        if distance:
+        if distance or steamed:
             text(174, 79, '0')
-        caption = ('− inside · + gap' if display.known.all() else 'Unsigned gap where side is unknown') if distance else 'Point at cloth to read its stretch'
+        caption = ('− stretch · + shrink' if steamed else 'Point at cloth to read its stretch')
+        if distance:
+            caption = ('− inside · + gap' if display.known.all() else 'Unsigned gap where side is unknown')
         display.hover = None
         if _pointer is not None and _pointer.window == context.window:
             x, y = _pointer.mouse
