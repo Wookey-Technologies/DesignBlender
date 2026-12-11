@@ -33,7 +33,7 @@ void PreparedDat::prepare(const Topology& t,const Soa3& ref,const ContactBatch& 
     partitions.resize(count);
     for(auto& part:partitions){part.entries.clear();part.frozen.clear();part.uncertified=0;part.counts.assign(ref.size()+1,0);}
     std::vector<uint8_t> movable(ref.size(),0);
-    for(uint32_t v=0;v<ref.size();++v)movable[v]=t.meshes[t.vertexMesh[v]].active!=0;
+    for(uint32_t v=0;v<ref.size();++v)movable[v]=t.movingVertex(v);
     for(auto v:movingColliders)movable.at(v)=1;
     auto active=[&](uint32_t v){return movable[v]!=0;};
     auto add=[&](Partition& part,uint32_t v,Vec3 n,double slack,uint32_t pairIndex=invalidId){if(active(v)){

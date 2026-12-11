@@ -30,10 +30,10 @@ def pick(context, event):
     return pieces[owners[index]], tuple(position)
 
 
-def markers(context, garment, mesh=None, positions=None):
+def markers(context, garment, mesh=None, positions=None, root=None):
     if not any(pin.enabled for piece in garment.pieces for pin in piece.pins):
         return []
-    root = state.root(context)
+    root = root or state.root(context)
     obj = surface_parts._source(root) if root else None
     if obj is None or obj.mode != 'OBJECT' or not obj.visible_get() or not obj.visible_in_viewport_get(context.space_data):
         return []
@@ -66,7 +66,12 @@ def draw():
     context = bpy.context
     if context.region_data is None or state.root(context) is None:
         return
-    garment, mesh, positions = pin_tools.display(context)
+    from . import simulate
+    if simulate._operator is not None:
+        rows = [(m.garment, m.drag.mesh, m.drag.positions, bpy.data.objects.get(m.root))
+                for m in simulate._operator.members]
+    else:
+        rows = [(*pin_tools.display(context), state.root(context))]
     shader = gpu.shader.from_builtin('UNIFORM_COLOR')
     depth = gpu.state.depth_test_get()
     width = gpu.state.line_width_get()
@@ -75,7 +80,9 @@ def draw():
     gpu.state.line_width_set(2)
     gpu.state.blend_set('ALPHA')
     try:
-        for pin, _, screen in markers(context, garment, mesh, positions):
+        marks = [mark for garment, mesh, positions, root in rows
+                 for mark in markers(context, garment, mesh, positions, root)]
+        for pin, _, screen in marks:
             color = (1, .75, .1, 1) if pin.id == pin_tools.selection(context) else ((.3, .85, 1, 1) if pin.hold == 'body' else (1, .4, .3, 1))
             angle = np.linspace(0, 2*np.pi, 25)
             ring = (screen + np.column_stack((np.cos(angle), np.sin(angle))) * 9).astype(np.float32)

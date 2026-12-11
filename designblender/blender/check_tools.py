@@ -16,7 +16,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector, geometry
 
 from ..core import checks, measure, meshing, placement
-from . import body, shape_object, simulate, state, store
+from . import body, outfit, shape_object, simulate, state, store
 from .pattern_tool import MouseTool
 
 _TAPE_COLOR = (1.0, 0.85, 0.15, 1.0)
@@ -42,7 +42,9 @@ def _stamp(context, root):
     obj, target = shape_object.find(root), context.scene.designblender.body
     return (root.session_uid, root[store.PROPERTY],
             shape_object.read(obj).positions.tobytes() if obj is not None else None,
-            (target.session_uid, tuple(map(tuple, target.matrix_world))) if target is not None else None)
+            (target.session_uid, tuple(map(tuple, target.matrix_world))) if target is not None else None,
+            tuple((other.session_uid, mode, shape_object.read(shape_object.find(other)).positions.tobytes())
+                  for other, mode in outfit.choices(context.scene, root) if other != root and mode != 'IGNORE'))
 
 
 class CheckSettings(PropertyGroup):
@@ -245,7 +247,14 @@ class DESIGNBLENDER_OT_check_garment(Operator):
         root = state.root(context)
         garment = store.load(root)
         try:
-            mesh, positions, _ = shape_object.starting_shape(root, garment)
+            if simulate._operator is not None:
+                member = next((m for m in simulate._operator.members if m.root == root.name), None)
+            else:
+                member = None
+            if member is not None:
+                garment, mesh, positions = member.garment, member.drag.mesh, member.drag.positions
+            else:
+                mesh, positions, _ = shape_object.starting_shape(root, garment)
             if not mesh.pieces:
                 raise placement.PlacementError("Place at least one piece in 3D first")
             target = context.scene.designblender.body
@@ -255,6 +264,8 @@ class DESIGNBLENDER_OT_check_garment(Operator):
             return {"CANCELLED"}
         _findings = checks.run_all(garment, mesh, positions,
                                    b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
+        if len(outfit.choices(context.scene, root)) > 1:
+            _findings.append(outfit.crossings(context.scene, root, mesh, positions))
         _findings_stamp = _stamp(context, root)
         state.redraw(context)
         return {"FINISHED"}

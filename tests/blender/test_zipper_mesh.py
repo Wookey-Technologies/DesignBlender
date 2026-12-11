@@ -271,7 +271,7 @@ class ZipperMeshTest(unittest.TestCase):
         g = panels()
         root, cloth = self.root(g)
         obj = zipper_mesh.find(root)
-        with mock.patch.object(simulate, 'running', return_value=True):
+        with mock.patch.object(simulate, 'participates', return_value=True):
             zipper_mesh.moved(root)
             self.assertTrue(obj.hide_viewport and obj.hide_render)
         zipper_mesh.refresh(root, g)

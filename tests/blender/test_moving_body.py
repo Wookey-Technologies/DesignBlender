@@ -9,7 +9,7 @@ import numpy as np
 
 import designblender
 from designblender import solver
-from designblender.blender import animation, animation_cache, body, finished_mesh, shape_object, state, store
+from designblender.blender import animation, animation_cache, body, finished_mesh, outfit, shape_object, state, store
 from designblender.solver.moving import Binding, diagnostics
 from held_bands import skirt
 
@@ -225,6 +225,9 @@ class AnimationBodyTest(unittest.TestCase):
         root = store.create(bpy.context, garment)
         bpy.context.scene.designblender.garment = root
         shape_object.show(root, mesh, data.positions)
+        for other in store.roots(bpy.context.scene):
+            if other != root:
+                outfit.choose(root, other, 'IGNORE')
         settings = bpy.context.scene.designblender_simulation
         settings.gravity = False
         settings.start_frame, settings.end_frame = start, end

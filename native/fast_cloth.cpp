@@ -152,7 +152,7 @@ bool limitFastCloth(const cf::Topology& topology, const cf::Soa3& positions,
             {
                 const auto i = stack[--size];
                 const auto& node = tree.nodes[i];
-                if (!(node.kinds & 1) || !query.overlaps(node.box))
+                if (!(node.kinds & (topology.movingFace(f) ? 5 : 1)) || !query.overlaps(node.box))
                     continue;
                 if (node.primitive == cf::invalidId)
                 {

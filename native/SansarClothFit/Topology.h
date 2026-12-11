@@ -35,6 +35,7 @@ struct MeshInput {
     std::vector<std::array<Vec3,3>> cornerRest; // optional sewn pattern rest
     std::vector<Triangle> triangles;
     std::vector<double> pins;
+    std::vector<uint8_t> locked; // prescribed cloth, independent of temporary pin tools
     std::vector<double> pointMasses; // optional added kg per original point
     double density = .2, young = 15000, halfThickness = .0015, friction = .3, bending = .0002;
     double bodySkinOffset = 0; // raw coupons opt out; garment conversion supplies the fabric default
@@ -68,6 +69,7 @@ struct Topology {
     // Strict trajectory seed/target checks certify wear-order sides.
     // Private push-out handoff and runtime/final order are warnings.
     bool requireWornLayerOrder = true;
+    bool outfit = false; // independent garments; keep the single-garment trajectory unchanged
     Soa3 contactRest; // Immutable material-space rest, never refitted/current positions.
     static constexpr double sewnRestContactScale = .5;
     bool scaledSewnRestGap = false; // S1.3i experiment, explicit opt-in only.
@@ -75,6 +77,10 @@ struct Topology {
     double restStitchRadius = 0;
     std::vector<uint32_t> faceA, faceB, faceC, faceMesh, edgeA, edgeB, edgeMesh, edgeOpp0, edgeOpp1,
         vertexMesh;
+    std::vector<uint8_t> vertexLocked;
+    bool movingVertex(uint32_t v) const { return meshes[vertexMesh[v]].active && !vertexLocked[v]; }
+    bool movingFace(uint32_t f) const { return movingVertex(faceA[f]) || movingVertex(faceB[f]) || movingVertex(faceC[f]); }
+    bool movingEdge(uint32_t e) const { return movingVertex(edgeA[e]) || movingVertex(edgeB[e]); }
     std::vector<MeshRange> meshes;
     std::vector<MeshTopologyDiagnostic> meshDiagnostics; // reported, not body admission gates
     std::vector<std::shared_ptr<const ArbitraryCollider>> arbitraryColliders;

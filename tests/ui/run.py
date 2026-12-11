@@ -127,6 +127,10 @@ def run_all():
         area.spaces.active.show_region_toolbar = True
         area.spaces.active.show_region_ui = False
         bpy.context.scene.designblender.garment = None
+        for root in store.roots(bpy.context.scene):
+            for obj in list(root.children_recursive):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            bpy.data.objects.remove(root, do_unlink=True)
         state.selection.clear()
         yield
         ui = UI(window, area)

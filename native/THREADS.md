@@ -148,3 +148,7 @@ macOS checks also exercise caller and worker priority restoration and preservati
 Timing and UI validation: `scripts/test.sh` passed 884 tests, 0 skipped and 0 failed jobs in 132.5 s. The initial 878-test baseline took 132.7 s; the saved original library with the same 884-test suite took 137.5 s. Contended development runs ranged from 148.6 to 198.8 s. `scripts/test_ui.sh` passed all 125 tests (`UI TESTS PASSED`); the strengthened native checks also passed after review.
 
 Other CPU models, real 1/2/4-core hardware and CPU affinity were not benchmarked; low-core budgets are unit-tested.
+
+Combined outfits count only points that can move when selecting automatic workers.
+Single garments retain their existing budgets. The native thread tests cover
+partly and completely kept outfits as well as explicit worker counts.

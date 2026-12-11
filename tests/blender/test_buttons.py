@@ -106,7 +106,7 @@ class ButtonMeshTest(unittest.TestCase):
         bpy.context.view_layer.update()
         surface_parts.refresh(self.root)
         self.assertGreater(obj.data.vertices[0].co.z, .006)
-        with mock.patch.object(simulate, 'running', return_value=True), mock.patch.object(buttons, 'hardware') as build:
+        with mock.patch.object(simulate, 'participates', return_value=True), mock.patch.object(buttons, 'hardware') as build:
             shape_object.move(self.cloth, shape_object.read(self.cloth).positions)
             surface_parts._tick()
             self.assertTrue(obj.hide_viewport and obj.hide_render)

@@ -21,6 +21,7 @@ from ..core.fabric_metric import rest_metric
 from . import animation_cache, body, cloth_drag, shape_object, state, store
 
 _display = None
+_others = {}
 _pointer = None
 _shader = None
 _draw_handlers = []
@@ -174,8 +175,9 @@ class Display:
             from ..core.steam import vertex_values
             garment = store.load(bpy.data.objects[self.root])
             from . import simulate
-            if simulate._operator is not None and simulate._operator.root == self.root:
-                garment = simulate._operator.garment
+            member = simulate.member(bpy.data.objects[self.root])
+            if member is not None:
+                garment = member.garment
             self.values = vertex_values(garment, self.mesh)[self.measure.vertices]
         else:
             self.values = self.measure.measure(self.positions, settings.mode, self.scale)
@@ -213,12 +215,6 @@ def begin(root, obj, data, mesh, positions, bodies):
 
 def update(obj, positions, scale):
     if _display is not None:
-        from . import simulate
-        operator = simulate._operator
-        if operator is not None and operator.runner.shown_steam is not None:
-            _display.data.metric = operator.steam_metric * operator.runner.shown_steam[:, None, None]
-            _display.measure = _display.key = None
-            _display.steaming = True
         _display.update(obj, positions, scale)
 
 
@@ -232,6 +228,9 @@ def clear(*_):
     global _display
     if _display is not None:
         _display.close()
+    for display in _others.values():
+        display.close()
+    _others.clear()
     _display = None
     if _pointer is not None:
         _pointer.cancel(bpy.context)
@@ -239,8 +238,12 @@ def clear(*_):
 
 def current(context):
     global _display
-    previous = _display
     root = state.root(context)
+    if root is not None and root.name in _others:
+        display = _others[root.name]
+        if display.valid():
+            return display
+    previous = _display
     obj = shape_object.find(root) if root is not None else None
     frame = context.scene.frame_current_final if animation_cache.enabled(obj) else None
     if _display is not None and _display.animation_frame != frame:
@@ -448,11 +451,37 @@ def visible(context):
     return display if obj.visible_get() and obj.visible_in_viewport_get(context.space_data) else None
 
 
+def displays(current):
+    result = [current]
+    for display in ([_display] if _display else []) + list(_others.values()):
+        if display not in result and display.valid():
+            result.append(display)
+    return result
+
+
+def at_pointer(context, x, y, current):
+    for display in displays(current):
+        found = cloth_drag.hit(context, SimpleNamespace(mouse_x=x, mouse_y=y), bpy.data.objects[display.object])
+        if found is not None and display.prepare(context.scene.designblender_fit_map):
+            _, point, face = found
+            if face < len(display.data.triangles):
+                value = display.read(face, point)
+                if value is not None:
+                    return display, value, display.known[display.measure.corners[face]].all()
+
+
 def draw():
     context = bpy.context
     display = visible(context)
     if display is None:
         return
+    for item in displays(display):
+        obj = bpy.data.objects.get(item.object)
+        if obj.visible_get() and obj.visible_in_viewport_get(context.space_data):
+            _draw(context, item)
+
+
+def _draw(context, display):
     settings = context.scene.designblender_fit_map
     if not display.prepare(settings):
         return
@@ -530,20 +559,16 @@ def draw_legend():
             x, y = _pointer.mouse
             if (context.region.x <= x < context.region.x + context.region.width
                     and context.region.y <= y < context.region.y + context.region.height):
-                from types import SimpleNamespace
-                found = cloth_drag.hit(context, SimpleNamespace(mouse_x=x, mouse_y=y),
-                                       bpy.data.objects[display.object])
+                found = at_pointer(context, x, y, display)
                 if found is not None:
-                    _, point, face = found
-                    if face < len(display.data.triangles):
-                        value = display.read(face, point)
-                        known = display.known[display.measure.corners[face]].all()
-                        if value is not None:
-                            suffix = (' inside' if value < 0 else ' gap') if distance and known else ''
-                            if distance and not known:
-                                suffix = ' gap (side unknown)'
-                            caption = f'{value:.1f}{" mm" if distance else "%"}{suffix}'
-                            display.hover = value, caption
+                    source, value, known = found
+                    suffix = (' inside' if value < 0 else ' gap') if distance and known else ''
+                    if distance and not known:
+                        suffix = ' gap (side unknown)'
+                    caption = f'{value:.1f}{" mm" if distance else "%"}{suffix}'
+                    if _others:
+                        caption = source.root + ': ' + caption
+                    display.hover = value, caption
         text(40, 56, caption)
     finally:
         gpu.state.depth_test_set(depth)

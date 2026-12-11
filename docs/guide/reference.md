@@ -390,6 +390,48 @@ cloth facing the view matches the legend. **Off** stops measurements. Changes to
 document or body refresh the measurements. Leave Edit Mode to see the map.
 Maps change only the view, leaving the garment's materials and colors intact.
 
+### Wear several garments together
+
+Choose the garment you are working on in **Simulation > Garment**. **Other
+Garments** lists the other 3D garments in this scene, from inside to outside.
+Each keeps its own Empty, pattern, named sizes and fabrics.
+Collision thickness and friction use the largest assigned values across the
+outfit, as they do for mixed fabrics within one garment.
+
+- **Ignore** leaves a garment out of this run.
+- **Keep Still** makes its current drape an obstacle. Its mesh, pattern, fabrics
+  and saved drape remain unchanged.
+- **Simulate Too** sews and drapes it in the same run, using its own pins,
+  held bands, elastic, pressure and fabrics. Stop saves each garment's drape;
+  one Undo restores them all.
+
+Visible garments whose bounds overlap or come within **25 mm** start as **Keep
+Still**, under the active garment. Hidden garments are ignored. Choose **Under**
+or **Over** to move a garment beside the active one; use the arrows to order
+three or more garments. This order applies before each garment's piece layers.
+The order is shared across the scene; participation choices belong to the active
+garment. Choices are saved on the Empties, including through renaming and
+save/reopen. A deleted garment is simply left out.
+
+The solver tries to separate crossed starting layers. If a fold cannot be
+untangled, the message names the garments: move them apart and try again.
+The same controls work with any body, including non-human bodies, or no body.
+You can pull any **Simulate Too** garment by hand, add or move its pins, and
+see its seams and fit colors. Check Garment also checks crossings against the
+chosen other garments. Live buttons and details follow their own cloth.
+Steam changes only the frontmost garment you brush; it must be moving in this
+run. Each garment keeps its own Steam when you brush another one.
+
+**Fit resizes all Simulate Too garments together**, so the outfit keeps its
+relative sizes while fitting. Each saves the reached change into its own
+pattern and sizes on Stop. **Keep Still** garments never resize.
+
+**Simulate Animation** writes a separate playback cache for each **Simulate
+Too** garment, in that garment's own coordinates. **Keep Still** is refused
+for animation, including garments with playback: moving garment obstacles
+are not supported. Choose **Simulate Too** or
+**Ignore** before starting.
+
 ## Moving bodies
 
 Animate the **Body** with Blender's usual tools: an armature, shape keys,
@@ -487,6 +529,12 @@ Try short strokes around a flared hem, a loose neckline, collar or sleeve cap.
 The brush follows the cloth across sewn edges and leaves nearby layers alone.
 Make frozen cloth **Active** before steaming it.
 
+With several garments in **Simulate**, brush the frontmost cloth under the
+pointer, even if another garment is active. Only the garment you brush changes.
+A nearer garment blocks the ones behind it. Cloth set to **Keep Still** cannot
+be steamed during that run; choose **Simulate Too** before starting if you want
+to steam it. Each garment keeps its own Steam and its own Fit Map colors.
+
 **Radius** is the reach along the cloth. Zero chooses a radius from the garment
 size; the panel shows that automatic radius. **Strength (%)** controls each
 brush dab. **Limit (%)** caps the result: shrinkage stops at 40% and stretching
@@ -501,7 +549,8 @@ steamed rest size, including Shrinkage and Fit.
 
 One **Undo** removes one stroke. Undo during Simulate also stops the simulation.
 **Clear Selected** clears the pieces selected in the Pattern Editor; **Clear All**
-clears the garment. Clear can be undone. Save the .blend file to keep Steam with
+clears the active garment, including when several garments are running.
+Clear can be undone. Save the .blend file to keep Steam with
 the pieces. Copies, cuts, joins, mirror pairs, symmetry, starters and named
 sizes retain it; sizes share one field in the base size's frame. Animation uses
 the saved Steam, and Sansar export includes its changed cloth rest size.
