@@ -47,6 +47,52 @@ Smaller **Particle Distance (mm)** adds more cloth points. It captures smaller
 curves and folds but takes longer to simulate. The piece can override the
 garment's spacing in **Piece**. The arrow beside it is **Use Garment Default**.
 
+## Select on Cloth
+
+Choose **Select on Cloth** in the 3D toolbar, or in **N > Selection**. Hovering
+highlights the piece, edge, internal line or seam a click will select. This is
+the same selection as the Pattern Editor's, in both directions. Placed pieces
+work before their first drape, and recorded frames can be selected too.
+
+**Shift-click** adds or removes an item. Where sewing covers an edge, a normal
+click takes the seam first. Hold **Ctrl** to preview the next item underneath;
+keep Ctrl-clicking in the same place to cycle through the edges, piece, pocket,
+other garments and far side. The label names the next choice. A normal click
+returns to the visible surface. Clicking another garment makes it the garment
+being edited. The **Selection** sidebar offers the same fabric, layer, sewing,
+elastic and finishing controls as the Pattern Editor for the chosen items.
+
+Select pieces and press **H** to hide them or **Shift H** to isolate them in
+their garment. **Alt H**, or **Show All** in the Selection sidebar, restores
+every garment's pieces. An amber label lists hidden pieces even with overlays
+off. Hiding only affects the working view: all pieces still simulate,
+finish and export. Hidden choices survive undo, a new drape and saving the
+Blender file. The finished mesh always shows every piece.
+
+## Draw on Cloth
+
+Choose **Draw on Cloth** in the 3D toolbar or **Selection** sidebar. Click the
+points of an open style line on the visible garment, then press **Enter**.
+The blue preview follows the cloth between clicks, including folds. **Backspace**
+removes the last point; **Esc** or right-click cancels. Turning the view or
+changing the cloth while drawing cancels the unfinished line.
+
+The result is selected internal lines in the flat pattern, split at sewn seams
+into continuous parts on each piece. Their positions are recovered from
+the cloth's flat coordinates, within 0.5 mm. Ends at an outline or internal
+sewing line attach to it. A line drawn from outside one outline to outside
+another is ready for **Cut** in the Selection sidebar or Pattern Editor.
+Other sizes and linked pattern pieces follow the existing internal-line rules.
+The complete stroke undoes in one step and keeps the drape.
+After resizing a pattern, drawing on its retained drape follows the edited
+pattern. A matching stroke across linked mirror pieces creates each line once.
+
+Draw across the visible layer. Hide or isolate pieces first to reach covered
+cloth. A line cannot jump across an open seam, a body covering the cloth or
+the hidden side of a fold. Crossings with existing internal lines are refused;
+cancel and draw each part separately, ending on the existing line. A pattern
+edit makes a recorded animation older, as with drawing in the Pattern Editor.
+
 ## Pattern from a surface
 
 Select mesh faces in **Edit Mode**, then click **3D View > N > DesignBlender >

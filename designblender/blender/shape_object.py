@@ -266,7 +266,8 @@ def show(root, mesh, positions):
     fabric_look.make_local(root)
     garment = store.load(root)
     fabric_look.refresh(root, garment)
-    from . import surface_parts
+    from . import hidden_pieces, surface_parts
+    hidden_pieces.refresh(root)
     surface_parts.refresh(root, garment)
     return obj
 
