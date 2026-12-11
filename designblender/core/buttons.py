@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Buttons and stitched buttonholes in each piece's flat frame."""
 import copy
+import functools
 import math
 from dataclasses import replace
 
@@ -425,6 +426,7 @@ def material_items(garment):
 
 
 def _frames(surface, piece_id, points, angle=0):
+    """Center, right, up and front at each flat point, and which points are on the cloth."""
     from . import drape
     pieces, own, rest, cloth = surface
     if piece_id not in pieces:
@@ -435,8 +437,6 @@ def _frames(surface, piece_id, points, angle=0):
         return None
     triangles = np.arange(flat.size//2).reshape(-1, 3)
     found, weights = drape._locate(flat.reshape(-1, 2), triangles, np.asarray(points).reshape(-1, 2))
-    if (found < 0).any():
-        return None
     corners = solid[found]
     centers = (corners * weights[..., None]).sum(axis=1)
     normal = np.cross(corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0])
@@ -446,104 +446,132 @@ def _frames(surface, piece_id, points, angle=0):
     coefficients = np.linalg.solve(delta.transpose(0, 2, 1), axis[..., None])[..., 0]
     along = (coefficients[..., None] * (corners[:, 1:]-corners[:, :1])).sum(axis=1)
     along /= np.maximum(np.linalg.norm(along, axis=1, keepdims=True), 1e-30)
-    return centers, along, np.cross(normal, along), normal
+    return np.stack((centers, along, np.cross(normal, along), normal), axis=1), found >= 0
+
+
+def _tubes(points, normals, radius):
+    """Six-sided tubes through points shaped (tubes, points, 3): vertices and faces."""
+    count, steps = points.shape[:2]
+    tangent = np.gradient(points, axis=1)
+    side = np.cross(tangent, normals)
+    side /= np.maximum(np.linalg.norm(side, axis=2, keepdims=True), 1e-30)
+    angles = np.arange(6)*math.tau/6
+    vertices = points[:, :, None] + radius*(side[:, :, None]*np.cos(angles)[:, None]
+                                           + normals[:, :, None]*np.sin(angles)[:, None])
+    faces = [[6*i+k, 6*i+(k+1) % 6, 6*(i+1)+(k+1) % 6, 6*(i+1)+k] for i in range(steps-1) for k in range(6)]
+    faces += [[*reversed(range(6))], [6*(steps-1)+k for k in range(6)]]
+    return vertices.reshape(-1, 3), [[6*steps*t+v for v in face] for t in range(count) for face in faces]
+
+
+@functools.cache
+def _button_shape():
+    """A button one unit across: vertices (right, up, front), faces and their parts."""
+    count, rings = 64, 16
+    angles = np.arange(count)*math.tau/count
+    unit = np.column_stack((np.cos(angles), np.sin(angles)))
+    wells = np.array([(-1, -1), (1, -1), (-1, 1), (1, 1)])*.135
+    radius = .065
+    xy = np.concatenate([unit*(.5*r/rings) for r in range(1, rings+1)])
+    height = .115 - .055*np.maximum(0, 1-(np.linalg.norm(xy[:, None]-wells, axis=2).min(axis=1)/radius)**2)**2
+    height += .045*np.maximum(0, 1-((np.linalg.norm(xy, axis=1)/.5-.91)/.09)**2)
+    vertices = np.concatenate(([[0, 0, .115]], np.column_stack((xy, height)), np.column_stack((unit*.5, np.zeros(count)))))
+    following = [*range(1, count), 0]
+    faces = [[0, 1+k, 1+n] for k, n in enumerate(following)]
+    parts = [''] * count
+    for ring in range(rings-1):
+        for k, n in enumerate(following):
+            indices = [ring*count+k, ring*count+n, (ring+1)*count+n, (ring+1)*count+k]
+            dark = np.linalg.norm(xy[indices].mean(axis=0)-wells, axis=1).min() < radius*.75
+            faces.append([1+i for i in indices])
+            parts.append('.holes' if dark else '')
+    top, bottom = 1+(rings-1)*count, 1+rings*count
+    faces += [[top+k, bottom+k, bottom+n, top+n] for k, n in enumerate(following)]
+    faces.append([bottom+k for k in reversed(range(count))])
+    parts += [''] * (count+1)
+    ends = np.array([[[*wells[a], .135], [*wells[b], .135]] for a, b in ((0, 3), (1, 2))])
+    thread, thread_faces = _tubes(ends, np.broadcast_to([0., 0, 1], ends.shape), .0147)
+    faces += [[len(vertices)+v for v in face] for face in thread_faces]
+    parts += ['.thread'] * len(thread_faces)
+    return np.concatenate((vertices, thread)), faces, parts
+
+
+def _buttonhole(hole):
+    """Flat paths of a buttonhole: its rounded border, short stitches and slit."""
+    width = min(.0012, hole.length/4)
+    half = hole.length/2-width
+    angle = np.linspace(-math.pi/2, math.pi/2, 9)
+    ends = np.column_stack((half+width*np.cos(angle), width*np.sin(angle)))
+    border = np.concatenate((ends, -ends, ends[:1]))
+    # Follow curved cloth along the straight sides.
+    border = np.concatenate([np.linspace(a, b, max(1, math.ceil(np.linalg.norm(b-a)/.001)), endpoint=False)
+                             for a, b in zip(border[:-1], border[1:])] + [border[-1:]])
+    x = np.arange(-half, half+.00001, .0012)
+    stitches = np.array([[[v, side*width*.65], [v, side*(width+.0007)]] for side in (-1, 1) for v in x])
+    cut = np.linspace([-hole.length/2, 0], [hole.length/2, 0], max(2, int(hole.length/.001)+1))
+    return border[None], stitches, cut[None]
 
 
 def hardware(garment, surface):
-    """Disks, dimples, thread and surface slits, in world meters."""
+    """Vertices in world meters, faces and material indices of every button and buttonhole."""
     vertices, faces, materials = [], [], []
     slots = {sid: i for i, (sid, _, _) in enumerate(material_items(garment))}
     keys = material_keys(garment)
-    holes = {h.id: (p, h) for p in garment.pieces if p.state != 'off' for h in p.buttonholes}
+    used = 0
 
-    def face(indices, material):
-        faces.append(indices)
-        materials.append(material)
+    def put(points, polygons, slot_list):
+        nonlocal used
+        vertices.append(points)
+        faces.extend([[used+v for v in face] for face in polygons])
+        materials.extend(slot_list)
+        used += len(points)
 
-    def tube(points, normals, radius, material):
-        tangent = np.gradient(points, axis=0)
-        side = np.cross(tangent, normals)
-        side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-30)
-        angles = np.arange(6)*math.tau/6
-        ring = points[:, None] + radius*(side[:, None]*np.cos(angles)[None, :, None]
-                                        + normals[:, None]*np.sin(angles)[None, :, None])
-        base = len(vertices)
-        vertices.extend(ring.reshape(-1, 3))
-        for i in range(len(points)-1):
-            for k in range(6):
-                face([base+6*i+k, base+6*i+(k+1)%6, base+6*(i+1)+(k+1)%6, base+6*(i+1)+k], material)
-        face([base+k for k in reversed(range(6))], material)
-        face([base+6*(len(points)-1)+k for k in range(6)], material)
+    cloth = {}  # piece ID to its parts' frames, by part ID
+    for piece in garment.pieces:
+        if piece.state == 'off' or not items(piece):
+            continue
+        found = _frames(surface, piece.id, [item.position for item in items(piece)])
+        if found is not None:
+            for item, frame, valid in zip(items(piece), *found):
+                if valid:
+                    cloth[item.id] = frame
+    turned = {}
+    for piece in garment.pieces:
+        for hole in piece.buttonholes:
+            if hole.id in cloth:
+                center, x, y, normal = cloth[hole.id]
+                c, s = math.cos(hole.rotation), math.sin(hole.rotation)
+                turned[hole.id] = np.stack((center, c*x+s*y, c*y-s*x, normal))
 
+    shape, polygons, parts = _button_shape()
     for piece in garment.pieces:
         if piece.state == 'off':
             continue
         for button in piece.buttons:
-            frame = _frames(surface, piece.id, [button.position])
+            frame = cloth.get(button.id)
             if frame is None:
                 continue
-            if button.fastened and button.hole in holes:
-                hp, hole = holes[button.hole]
-                target = _frames(surface, hp.id, [hole.position], hole.rotation)
-                if target is not None and np.linalg.norm(frame[0]-target[0]) <= .03:
+            if button.fastened and button.hole in turned:
+                target = turned[button.hole]
+                if np.linalg.norm(frame[0]-target[0]) <= .03:
                     frame = target
-            center, x, y, normal = (a[0] for a in frame)
-            center = center + normal*.0005
-            diameter, count, rings = button.diameter, 96, 20
-            angles = np.arange(count)*math.tau/count
-            unit = np.column_stack((np.cos(angles), np.sin(angles)))
-            wells = np.array([(-1, -1), (1, -1), (-1, 1), (1, 1)])*diameter*.135
-            radius = diameter*.065
-            xy = np.concatenate([unit*(diameter*.5*r/rings) for r in range(1, rings+1)])
-            distance = np.linalg.norm(xy[:, None]-wells, axis=2).min(axis=1)
-            height = np.full(len(xy), diameter*.115)
-            height -= diameter*.055*np.maximum(0, 1-(distance/radius)**2)**2
-            r = np.linalg.norm(xy, axis=1)/(diameter*.5)
-            height += diameter*.045*np.maximum(0, 1-((r-.91)/.09)**2)
-            base = len(vertices)
-            vertices.append(center+normal*diameter*.115)
-            vertices.extend(center+xy[:, :1]*x+xy[:, 1:]*y+height[:, None]*normal)
-            for k in range(count):
-                face([base, base+1+k, base+1+(k+1)%count], slots[keys[button.id]])
-            for ring in range(rings-1):
-                for k in range(count):
-                    indices = [ring*count+k, ring*count+(k+1)%count,
-                               (ring+1)*count+(k+1)%count, (ring+1)*count+k]
-                    mid = xy[indices].mean(axis=0)
-                    dark = np.linalg.norm(mid-wells, axis=1).min() < radius*.75
-                    face([base+1+i for i in indices], slots[keys[button.id]+('.holes' if dark else '')])
-            bottom = len(vertices)
-            vertices.extend(center+(unit*diameter*.5) @ np.stack((x, y)))
-            for k in range(count):
-                top = base+1+(rings-1)*count
-                face([top+k, bottom+k, bottom+(k+1)%count, top+(k+1)%count], slots[keys[button.id]])
-            face([bottom+k for k in reversed(range(count))], slots[keys[button.id]])
-            for a, b in ((0, 3), (1, 2)):
-                xy_thread = np.linspace(wells[a], wells[b], 8)
-                points = center+xy_thread[:, :1]*x+xy_thread[:, 1:]*y+normal*diameter*.135
-                tube(points, np.tile(normal, (len(points), 1)), min(.00022, diameter*.018), slots[keys[button.id]+'.thread'])
+            put(frame[0] + frame[3]*.0005 + button.diameter * shape @ frame[1:], polygons,
+                [slots[keys[button.id]+part] for part in parts])
         for hole in piece.buttonholes:
-            # A rounded stitched border and short bars sit just above the cloth.
-            width = min(.0012, hole.length/4)
-            half = hole.length/2-width
-            angle = np.linspace(-math.pi/2, math.pi/2, 17)
-            loop = np.concatenate((np.column_stack((half+width*np.cos(angle), width*np.sin(angle))),
-                                   np.column_stack((-half-width*np.cos(angle), -width*np.sin(angle)))))
-            loop = np.concatenate((loop, loop[:1]))
-            paths = [loop]
-            for x0 in np.arange(-half, half+.00001, .0012):
-                paths += [np.array([[x0, side*width*.65], [x0, side*(width+.0007)]]) for side in (-1, 1)]
-            for path in paths:
-                path = np.concatenate([np.linspace(a, b, max(2, int(np.ceil(np.linalg.norm(b-a)/.001))+1))[:-1]
-                                       for a, b in zip(path[:-1], path[1:])] + [path[-1:]])
-                flat = path @ _rotation(hole.rotation).T + hole.position
-                frame = _frames(surface, piece.id, flat, hole.rotation)
-                if frame is not None:
-                    tube(frame[0]+frame[3]*.00025, frame[3], .00022, slots[keys[hole.id]])
-            frame = _frames(surface, piece.id, np.linspace(*slit(hole), max(2, int(hole.length/.001)+1)), hole.rotation)
-            if frame is not None:
-                tube(frame[0]+frame[3]*.00008, frame[3], .0001, slots[keys[hole.id]+'.slit'])
-    return np.array(vertices).reshape(-1, 3), faces, materials
+            paths = _buttonhole(hole)
+            flat = np.concatenate([p.reshape(-1, 2) for p in paths]) @ _rotation(hole.rotation).T + hole.position
+            found = _frames(surface, piece.id, flat)
+            if found is None:
+                continue
+            frames, valid = found
+            start = 0
+            for path, lift, radius, part in zip(paths, (.00025, .00025, .00008), (.00022, .00022, .0001), ('', '', '.slit')):
+                rows = slice(start, start + path.shape[0]*path.shape[1])
+                start = rows.stop
+                own, on = frames[rows].reshape(*path.shape[:2], 4, 3), valid[rows].reshape(path.shape[:2]).all(axis=1)
+                if on.any():
+                    points, polygon = _tubes(own[on, :, 0]+own[on, :, 3]*lift, own[on, :, 3], radius)
+                    put(points, polygon, [slots[keys[hole.id]+part]] * len(polygon))
+    return (np.concatenate(vertices) if vertices else np.empty((0, 3))), faces, materials
 
 
 def transform_selected(garment, item_ids, matrix, pivot, offset, angle=0):

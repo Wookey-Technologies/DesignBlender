@@ -11,7 +11,6 @@ import designblender
 from designblender.blender import button_mesh, button_tools, edit_tools, fabric_panels, finished_mesh, pattern_editor, shape_object, simulate, state, store, surface_parts
 from designblender.core import buttons, document as doc, editing, mirroring, sewing, stitches
 
-TEMP = '/private/tmp/claude-501/s/714793932895/scratchpad/button-1'
 
 
 class ButtonMeshTest(unittest.TestCase):
@@ -63,7 +62,7 @@ class ButtonMeshTest(unittest.TestCase):
         obj = button_mesh.find(self.root)
         self.assertTrue(obj.hide_select)
         self.assertEqual(obj.parent, self.root)
-        self.assertGreater(len(obj.data.vertices), 2000)
+        self.assertGreater(len(obj.data.vertices), 1000)
         vertices = np.array([v.co[:] for v in obj.data.vertices])
         self.assertAlmostEqual(vertices[0, 0], .005, places=6)
         self.assertGreater(vertices[0, 2], .003)
@@ -211,7 +210,7 @@ class ButtonMeshTest(unittest.TestCase):
         custom = bpy.data.materials.new('Saved button')
         obj.data.materials[0] = custom
         surface_parts.refresh(self.root)
-        with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder, 'buttons.blend'))
             bpy.ops.wm.save_as_mainfile(filepath=path)
             bpy.ops.wm.open_mainfile(filepath=path)
@@ -244,7 +243,7 @@ class ButtonMeshTest(unittest.TestCase):
         obj = button_mesh.find(self.root)
         obj.hide_select = False
         obj.select_set(True)
-        with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'buttons.glb')
             warnings = sansar_export.export(bpy.context, self.root, str(path))
             self.assertIn('Sansar export leaves out buttons and buttonholes.', warnings)
@@ -258,7 +257,7 @@ class ButtonMeshTest(unittest.TestCase):
         shape_object.apply_size(self.root)
         obj = button_mesh.find(self.root)
         matrix = np.array(shape_object.world_matrix(obj))
-        vertices = np.array([v.co[:] for v in obj.data.vertices[:1921]])
+        vertices = np.array([v.co[:] for v in obj.data.vertices[:1025]])
         world = vertices @ matrix[:3, :3].T + matrix[:3, 3]
         self.assertAlmostEqual(float(np.ptp(world[:, 0])), .015, places=6)
         self.assertEqual(store.load(self.root).pieces[0].buttons[0].diameter, .015)

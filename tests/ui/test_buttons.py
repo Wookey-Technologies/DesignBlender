@@ -17,7 +17,6 @@ from test_attachment_tools import click_pixel
 from test_fabric_panels import _drag_slider, _find_slider, _open_sidebar
 from test_stitches import _scroll
 
-TEMP = '/private/tmp/claude-501/s/714793932895/scratchpad/button-1'
 
 
 def text():
@@ -145,7 +144,7 @@ def test_buttons_panel_slider_multi_edit_cancel_save_reload(ui):
     yield from _drag_slider(ui, *pos, dx=35, cancel=True)
     assert text() == changed
     root_name = state.root(bpy.context).name
-    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+    with tempfile.TemporaryDirectory() as folder:
         path = str(Path(folder, 'buttons-ui.blend'))
         with ui.context():
             bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
