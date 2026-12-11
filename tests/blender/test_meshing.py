@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from designblender.blender.delaunay import cdt
-from designblender.core import meshing
+from designblender.core import document, meshing
 from designblender.core.document import Edge, InternalLine, Seam, Span, new_garment
 from samples import add_rectangle, two_panels
 from small_details import pattern
@@ -39,6 +39,22 @@ def add_line(garment, piece, coordinates, closed=False, hole=False):
 
 
 class MeshingTest(unittest.TestCase):
+    def test_saved_document_keeps_particle_order_and_seams(self):
+        garment = two_panels()
+        for piece in garment.pieces:
+            piece.points = dict(reversed(list(piece.points.items())))
+        saved = document.loads(document.dumps(garment))
+        self.assertNotEqual(list(garment.pieces[0].points), list(saved.pieces[0].points))
+        before = meshing.build(garment, cdt)
+        after = meshing.build(saved, cdt)
+        np.testing.assert_array_equal(before.rest, after.rest)
+        np.testing.assert_array_equal(before.triangles, after.triangles)
+        self.assertEqual(len(before.chains), len(after.chains))
+        for first, second in zip(before.chains, after.chains):
+            self.assertEqual(first.seam, second.seam)
+            np.testing.assert_array_equal(first.a, second.a)
+            np.testing.assert_array_equal(first.b, second.b)
+
     def build(self, garment):
         mesh = meshing.build(garment, cdt)
         self.assertGreater(areas(mesh).min(), 0)  # all face the front

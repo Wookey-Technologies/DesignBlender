@@ -19,6 +19,7 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 - [Trace a paper pattern](trace-a-picture.md) — bring a photo or scan to real size and draw over it.
 - [Dress any body](any-body.md) — a neck tube on a four-legged form, with free placement.
 - [Make three colorways](colorways.md) — compare looks on one drape and choose them for export.
+- [Loose Sansar test garments](../../test-garments/README.md) — sample patterns, cloth-only v1 and v2 files and rebuild steps for the published reference bodies.
 - [Three sizes of a T-shirt](three-sizes.md) — make and check a set of named sizes.
 - [Wind and tacks](wind-and-tacks.md) — catch a corner, hang a swag and blow a skirt sideways.
 - [Tool and panel reference](reference.md) — controls, steps, keys and limits, grouped by task.

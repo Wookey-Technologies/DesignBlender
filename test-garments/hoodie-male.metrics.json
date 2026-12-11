@@ -1,0 +1,591 @@
+{
+  "name": "hoodie-male",
+  "body_file": "av2-high-male.fbx",
+  "settled": true,
+  "steps": 4620,
+  "residual_max_speed_m_per_s": 0.00362934047026076,
+  "continued_steps": 60,
+  "continued_sewn": true,
+  "continued_max_move_m": 0.0038717332913319703,
+  "continued_p95_move_m": 0.0007033814755448941,
+  "checks": [
+    {
+      "code": "body_penetration",
+      "count": 0,
+      "message": "No vertices inside body"
+    },
+    {
+      "code": "cloth_crossing",
+      "count": 0,
+      "message": "No crossing cloth triangles"
+    },
+    {
+      "code": "open_seam",
+      "count": 0,
+      "message": "All seams are closed"
+    },
+    {
+      "code": "seam_length",
+      "count": 0,
+      "message": "All seam lengths match within 5%"
+    },
+    {
+      "code": "flipped_seam",
+      "count": 0,
+      "message": "No inside-out seams"
+    }
+  ],
+  "continued_checks": [
+    {
+      "code": "body_penetration",
+      "count": 0,
+      "message": "No vertices inside body"
+    },
+    {
+      "code": "cloth_crossing",
+      "count": 0,
+      "message": "No crossing cloth triangles"
+    },
+    {
+      "code": "open_seam",
+      "count": 0,
+      "message": "All seams are closed"
+    },
+    {
+      "code": "seam_length",
+      "count": 0,
+      "message": "All seam lengths match within 5%"
+    },
+    {
+      "code": "flipped_seam",
+      "count": 0,
+      "message": "No inside-out seams"
+    }
+  ],
+  "measured": {
+    "surface_min_gap_m": 0.00250000000002795,
+    "sample_min_gap_m": 0.0025026509538292885,
+    "samples": 20590,
+    "body_edge_crossings": 0,
+    "body_edges_through_cloth": 0,
+    "largest_stretch_ratio": 1.1226684714774868,
+    "max_seam_gap_m": 0.0
+  },
+  "continued_measured": {
+    "surface_min_gap_m": 0.0025000000000838032,
+    "sample_min_gap_m": 0.0025034048594534397,
+    "samples": 20590,
+    "body_edge_crossings": 0,
+    "body_edges_through_cloth": 0,
+    "largest_stretch_ratio": 1.1207953297226456,
+    "max_seam_gap_m": 0.0
+  },
+  "placement_clearance": {
+    "unclear": [],
+    "moved": {},
+    "raised_start_m": 0.06000005162701579,
+    "center_seam_falloff_m": 0.12000010325403158
+  },
+  "drape_fabric": {
+    "id": "fabric-1",
+    "name": "Default",
+    "density": 0.18,
+    "stretch_warp": 400.0,
+    "stretch_weft": 250.0,
+    "shear": 60.0,
+    "bend_warp": 3e-06,
+    "bend_weft": 2.5e-06,
+    "friction": 0.35,
+    "thickness": 0.0006,
+    "color": [
+      0.28,
+      0.36,
+      0.42
+    ]
+  },
+  "warnings": [],
+  "hood_balance": {
+    "center_seam_max_abs_x_m": 0.01258401787609134,
+    "center_seam_p95_abs_x_m": 0.009701057928495075,
+    "panel_extent_difference_m": [
+      0.007616001002403422,
+      0.013308552598369494,
+      0.0010200363256551714
+    ],
+    "left_reach_m": 0.13522251120172224,
+    "right_reach_m": 0.1300237167869061
+  },
+  "continued_hood_balance": {
+    "center_seam_max_abs_x_m": 0.012518625195260135,
+    "center_seam_p95_abs_x_m": 0.00973375238403569,
+    "panel_extent_difference_m": [
+      0.008290295072853227,
+      0.013388821882665491,
+      0.000982986745708514
+    ],
+    "left_reach_m": 0.13562760018323597,
+    "right_reach_m": 0.12967762822556964
+  },
+  "pose_events": [
+    {
+      "phase": "lower_hood",
+      "step": 61,
+      "action": "grab",
+      "vertices": 129
+    },
+    {
+      "phase": "lower_hood",
+      "step": 481,
+      "action": "release"
+    },
+    {
+      "phase": "mirror_hood",
+      "step": 60,
+      "action": "grab",
+      "vertices": 755
+    },
+    {
+      "phase": "mirror_hood",
+      "step": 180,
+      "action": "release"
+    }
+  ],
+  "pose_stages": [
+    {
+      "phase": "sew_and_drape",
+      "steps": 1620,
+      "settled": true
+    },
+    {
+      "phase": "lower_hood",
+      "steps": 1980,
+      "settled": true
+    },
+    {
+      "phase": "mirror_hood",
+      "steps": 1020,
+      "settled": true
+    }
+  ],
+  "sewing_events": [
+    {
+      "step": 180,
+      "action": "lift_body",
+      "vertices": 38,
+      "pieces": [
+        "Back",
+        "Left Sleeve Back",
+        "Left Sleeve Front",
+        "Right Sleeve Back",
+        "Right Sleeve Front"
+      ]
+    },
+    {
+      "step": 240,
+      "action": "release"
+    },
+    {
+      "step": 300,
+      "action": "lift_body",
+      "vertices": 12,
+      "pieces": [
+        "Right Sleeve Back",
+        "Right Sleeve Front"
+      ]
+    },
+    {
+      "step": 360,
+      "action": "release"
+    },
+    {
+      "step": 418,
+      "action": "gravity_on"
+    }
+  ],
+  "body_record": {
+    "kind": "custom",
+    "pose": "bind",
+    "meshSha256": "7e4d0e4efaa91fcebcf7233e58de9136e59b52a630da3a15cbdef1f52d96e104",
+    "clearance": 0.0025161430295184565,
+    "settled": true
+  },
+  "body_file_sha256": "4d7d939b9c3ec5feafe8a26b9b8a65683ee76f86b2dc30e202c70db3d3ee3363",
+  "export": {
+    "particles": 3389,
+    "triangles": 6650,
+    "extent_m": [
+      0.9771282076835632,
+      0.4507046937942505,
+      0.6756415963172913
+    ],
+    "fabric": {
+      "density": 0.18000000715255737,
+      "stretch": 3000.0,
+      "bend": 0.009999999776482582,
+      "damping": 1.0,
+      "thickness": 0.003000000026077032,
+      "friction": 0.3499999940395355
+    },
+    "bytes": 711000,
+    "extension": {
+      "schemaVersion": 1,
+      "payloadBufferView": 5,
+      "mesh": 0,
+      "particleCount": 3389,
+      "renderVertexCount": 3649,
+      "triangleCount": 6650,
+      "seamCount": 0,
+      "restMetricSource": "designblender_pattern",
+      "payloadVersion": 2,
+      "particleAttribute": "_SANSAR_PARTICLE",
+      "fabricPreset": "jersey",
+      "restSource": "arranged",
+      "arrangedSource": "designblender_shape",
+      "pinSource": "none",
+      "exporter": {
+        "name": "DesignBlender",
+        "version": "0.1.0",
+        "blender": "5.3.1"
+      }
+    }
+  },
+  "export_v2": {
+    "particles": 3389,
+    "triangles": 6650,
+    "bytes": 222420,
+    "extension": {
+      "schemaVersion": 2,
+      "mesh": 0,
+      "particleCount": 3389,
+      "fabrics": [
+        {
+          "name": "Default",
+          "density": 0.18,
+          "stretchWarp": 400.0,
+          "stretchWeft": 250.0,
+          "shear": 60.0,
+          "bendWarp": 3e-06,
+          "bendWeft": 2.5e-06,
+          "poisson": 0.32,
+          "friction": 0.35,
+          "thickness": 0.0006
+        }
+      ],
+      "pieces": [
+        {
+          "name": "Front",
+          "id": "piece-20",
+          "fabric": 0,
+          "grain": 0.0,
+          "layer": 0,
+          "pressure": 0.0
+        },
+        {
+          "name": "Back",
+          "id": "piece-42",
+          "fabric": 0,
+          "grain": 0.0,
+          "layer": 0,
+          "pressure": 0.0
+        },
+        {
+          "name": "Left Sleeve Front",
+          "id": "piece-56",
+          "fabric": 0,
+          "grain": 0.0,
+          "layer": 0,
+          "pressure": 0.0
+        },
+        {
+          "name": "Right Sleeve Front",
+          "id": "piece-58",
+          "fabric": 0,
+          "grain": 0.0,
+          "layer": 0,
+          "pressure": 0.0
+        },
+        {
+          "name": "Left Sleeve Back",
+          "id": "piece-77",
+          "fabric": 0,
+          "grain": 0.0,
+          "layer": 0,
+          "pressure": 0.0
+        },
+        {
+          "name": "Right Sleeve Back",
+          "id": "piece-80",
+          "fabric": 0,
+          "grain": 0.0,
+          "layer": 0,
+          "pressure": 0.0
+        },
+        {
+          "name": "Hood 1",
+          "id": "piece-112",
+          "fabric": 0,
+          "grain": 0.0,
+          "layer": 0,
+          "pressure": 0.0
+        },
+        {
+          "name": "Hood 2",
+          "id": "piece-113",
+          "fabric": 0,
+          "grain": 0.0,
+          "layer": 0,
+          "pressure": 0.0
+        }
+      ],
+      "body": {
+        "kind": "custom",
+        "pose": "bind",
+        "meshSha256": "7e4d0e4efaa91fcebcf7233e58de9136e59b52a630da3a15cbdef1f52d96e104",
+        "clearance": 0.0025161430295184565
+      },
+      "seams": [
+        {
+          "name": "seam-92",
+          "id": "seam-92",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 7
+        },
+        {
+          "name": "seam-93",
+          "id": "seam-93",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 8
+        },
+        {
+          "name": "seam-94",
+          "id": "seam-94",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 9
+        },
+        {
+          "name": "seam-95",
+          "id": "seam-95",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 10
+        },
+        {
+          "name": "seam-96",
+          "id": "seam-96",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 11
+        },
+        {
+          "name": "seam-97",
+          "id": "seam-97",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 12
+        },
+        {
+          "name": "seam-98",
+          "id": "seam-98",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 13
+        },
+        {
+          "name": "seam-99",
+          "id": "seam-99",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 14
+        },
+        {
+          "name": "seam-100",
+          "id": "seam-100",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 15
+        },
+        {
+          "name": "seam-101",
+          "id": "seam-101",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 16
+        },
+        {
+          "name": "seam-102",
+          "id": "seam-102",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 17
+        },
+        {
+          "name": "seam-103",
+          "id": "seam-103",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 18
+        },
+        {
+          "name": "seam-123",
+          "id": "seam-123",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 19
+        },
+        {
+          "name": "seam-124",
+          "id": "seam-124",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 20
+        },
+        {
+          "name": "seam-124",
+          "id": "seam-124",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 21
+        },
+        {
+          "name": "seam-125",
+          "id": "seam-125",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 22
+        },
+        {
+          "name": "seam-125",
+          "id": "seam-125",
+          "fold": {
+            "angle": 0.0,
+            "direction": "mountain"
+          },
+          "kind": "welded",
+          "particles": 23
+        }
+      ],
+      "exporter": {
+        "name": "DesignBlender",
+        "version": "0.1.0",
+        "blender": "5.3.1"
+      }
+    },
+    "effective_damping_per_s": [
+      5
+    ],
+    "supports": []
+  },
+  "pattern_area_m2": 1.2081988088803697,
+  "drape_mass_kg": 0.21747578559846653,
+  "elapsed_seconds": 7.914350540959276,
+  "validation": {
+    "base_commit": "5f9474f",
+    "drape_solver_library": 16,
+    "checked_solver_library": 21,
+    "saved_continuation_rechecked": true
+  },
+  "restart_library20": {
+    "library": 20,
+    "sewn": true,
+    "max_move_m": 0.05012156443585694,
+    "checks": [
+      {
+        "code": "body_penetration",
+        "count": 0,
+        "message": "No vertices inside body"
+      },
+      {
+        "code": "cloth_crossing",
+        "count": 0,
+        "message": "No crossing cloth triangles"
+      },
+      {
+        "code": "open_seam",
+        "count": 0,
+        "message": "All seams are closed"
+      },
+      {
+        "code": "seam_length",
+        "count": 0,
+        "message": "All seam lengths match within 5%"
+      },
+      {
+        "code": "flipped_seam",
+        "count": 0,
+        "message": "No inside-out seams"
+      }
+    ],
+    "measured": {
+      "surface_min_gap_m": 0.002500000000000267,
+      "sample_min_gap_m": 0.002500000409781933,
+      "samples": 20590,
+      "body_edge_crossings": 0,
+      "body_edges_through_cloth": 0,
+      "largest_stretch_ratio": 1.1481692006028932,
+      "max_seam_gap_m": 0.0
+    },
+    "hood_balance": {
+      "center_seam_max_abs_x_m": 0.018547046927553823,
+      "center_seam_p95_abs_x_m": 0.00941559009844242,
+      "panel_extent_difference_m": [
+        0.016643456813254243,
+        0.0045037018578587,
+        0.0008501759400958431
+      ],
+      "left_reach_m": 0.135373621982749,
+      "right_reach_m": 0.12958220167585155
+    },
+    "within_5mm_movement_limit": false
+  }
+}
