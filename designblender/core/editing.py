@@ -200,7 +200,7 @@ def copy_pieces(garment, piece_ids):
     Only those pieces and their shape-linked partners are copied. Everything
     else is shared with the original, so do not add or remove anything.
     """
-    if any(p.buttons or p.buttonholes for p in garment.pieces):
+    if any(p.buttons or p.buttonholes or p.pins for p in garment.pieces):
         return copy.deepcopy(garment)
     touched = set(piece_ids)
     for piece_id in piece_ids:
@@ -354,6 +354,7 @@ def _copy_pieces(garment, piece_ids):
             graphic.id = renew(graphic.id)
         for item in piece.buttons + piece.buttonholes:
             item.id = renew(item.id)
+        piece.pins = []
         piece.placement = None
         if piece.symmetry is not None:
             piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
@@ -408,6 +409,7 @@ def duplicate_pieces(garment, piece_ids, offset):
 def scale_garment(garment, factor, center=(0, 0, 0)):
     """Resize the pattern, spacing and free placements. Body and fabric stay put."""
     from .document import DocumentError, validate
+    from . import buttons
     try:
         if np.ndim(factor) != 0 or isinstance(factor, (bool, str)):
             raise ValueError
@@ -427,8 +429,11 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
             if edge.start_handle is not None:
                 edge.start_handle = _vec(np.multiply(edge.start_handle, factor))
                 edge.end_handle = _vec(np.multiply(edge.end_handle, factor))
-        for item in piece.buttons + piece.buttonholes:
+        for item in buttons.anchors(piece):
             item.position = _vec(np.multiply(item.position, factor))
+        for pin in piece.pins:
+            if pin.target is not None:
+                pin.target = tuple(float(v) for v in center + (np.array(pin.target) - center) * factor)
         piece.layout.position = _vec(np.multiply(piece.layout.position, factor))
         if piece.particle_distance is not None:
             piece.particle_distance *= factor
@@ -451,7 +456,6 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
     for pair in work.pairs:
         if pair.shape:
             _mirror_geometry(work, work.piece(pair.a))
-    from . import buttons
     buttons.reconcile(work)
     try:
         validate(work)
@@ -459,13 +463,16 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
         raise EditError(str(error)) from error
     garment.particle_distance = work.particle_distance
     # One within rounding of an edge can be lost, like in any other edit.
-    places = {item.id: item.position for piece in work.pieces for item in buttons.items(piece)}
+    places = {item.id: item.position for piece in work.pieces for item in buttons.anchors(piece)}
     lost = [item.id for piece in garment.pieces for item in buttons.items(piece) if item.id not in places]
     if lost:
         buttons.delete(garment, lost)
     for piece, scaled in zip(garment.pieces, work.pieces):
-        for item in buttons.items(piece):
+        piece.pins[:] = [pin for pin in piece.pins if pin.id in places]
+        for item in buttons.anchors(piece):
             item.position = places[item.id]
+        for pin, other in zip(piece.pins, scaled.pins):
+            pin.target = other.target
         piece.points = scaled.points
         piece.layout.position = scaled.layout.position
         piece.particle_distance = scaled.particle_distance

@@ -92,6 +92,7 @@ def apply_size(root):
         return
     if obj is not None:
         old_mesh = meshing.build(garment, cdt, piece_ids(root))
+    targets = {pin.id: pin.target for piece in garment.pieces for pin in piece.pins if pin.target is not None}
     editing.scale_garment(garment, factor)
     if obj is not None:
         mesh = meshing.build(garment, cdt, piece_ids(root))
@@ -114,6 +115,11 @@ def apply_size(root):
     root.scale = (1, 1, 1)
     bpy.context.view_layer.update()
     compensation = root.matrix_world.inverted() @ old_world
+    frame = np.array(compensation)
+    for piece in garment.pieces:
+        for pin in piece.pins:
+            if pin.id in targets:
+                pin.target = tuple(float(v) for v in frame[:3, :3] @ targets[pin.id] + frame[:3, 3])
     for child, inverse in zip(children, inverses):
         child.matrix_parent_inverse = compensation @ inverse
     result = finished_mesh.find(root)

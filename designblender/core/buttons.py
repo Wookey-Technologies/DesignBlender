@@ -28,6 +28,11 @@ def items(piece):
     return [*piece.buttons, *piece.buttonholes]
 
 
+def anchors(piece):
+    """Parts whose positions follow pattern edits, including independent pins."""
+    return [*items(piece), *piece.pins]
+
+
 def find(garment, item_id):
     for piece in garment.pieces:
         for item in items(piece):
@@ -178,7 +183,7 @@ def reconcile(garment):
     """Drop parts outside cloth and release references to missing or off pieces."""
     removed = set()
     for piece in garment.pieces:
-        for name in ('buttons', 'buttonholes'):
+        for name in ('buttons', 'buttonholes', 'pins'):
             collection = getattr(piece, name)
             removed.update(item.id for item in collection if not on_cloth(piece, item.position))
     images = image_ids(garment)
@@ -186,6 +191,7 @@ def reconcile(garment):
     for piece in garment.pieces:
         piece.buttons[:] = [b for b in piece.buttons if b.id not in removed]
         piece.buttonholes[:] = [h for h in piece.buttonholes if h.id not in removed]
+        piece.pins[:] = [p for p in piece.pins if p.id not in removed]
         if piece.symmetry is not None:
             piece.symmetry = {a: b for a, b in piece.symmetry.items() if a not in removed and b not in removed}
     for pair in garment.pairs:
@@ -306,14 +312,14 @@ def fastened_pairs(garment):
 
 
 def reframe(piece, origin, angle):
-    for item in items(piece):
+    for item in anchors(piece):
         item.position = _vec((np.array(item.position) - origin) @ _rotation(angle))
         if isinstance(item, Buttonhole):
             item.rotation = math.remainder(item.rotation - angle, math.pi)
 
 
 def transform(piece, matrix, pivot=(0, 0), offset=(0, 0), *, side=None):
-    for item in items(piece):
+    for item in anchors(piece):
         own, center, shift = matrix, pivot, offset
         if side is not None and item.position[0] * side < 0:
             flip = np.diag([-1.0, 1.0])
@@ -329,7 +335,7 @@ def transform(piece, matrix, pivot=(0, 0), offset=(0, 0), *, side=None):
 
 def split(source, target):
     """An anchor goes to one cut half; a point on the cut is removed."""
-    for name in ('buttons', 'buttonholes'):
+    for name in ('buttons', 'buttonholes', 'pins'):
         originals = getattr(source, name)
         setattr(target, name, [x for x in originals if on_cloth(target, x.position)
                                and not on_cloth(source, x.position)])
