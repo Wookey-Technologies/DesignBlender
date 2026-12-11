@@ -69,13 +69,16 @@ def save(root, garment, undo_message=None):
                     and b.id in current and not current[b.id].fastened]
         if released:
             bpy.ops.designblender._fabric_report('EXEC_DEFAULT', message='Unfastened buttons: ' + ', '.join(released))
-    accepted = None
+    accepted = []
     if root[PROPERTY] != text:
         from ..core import colorways
-        from . import animation_cache, simulate
+        from . import animation, animation_cache, simulate
         before = document.loads(root[PROPERTY])
         same_cloth = colorways.physical_key(before) == colorways.physical_key(garment)
-        if not same_cloth:
+        if same_cloth:
+            animation_cache.accept(root, root[PROPERTY], text)
+            accepted.append(animation.accept(root, root[PROPERTY], text))
+        else:
             animation_cache.invalidate(root)
         fabric_look.make_local(root)
         # The running solver watches document text. Accept look-only saves at
@@ -85,13 +88,14 @@ def save(root, garment, undo_message=None):
                 and running.saved == root[PROPERTY]):
             running.saved = text
             colorways.copy_looks(running.garment, garment)
-            accepted = running
+            accepted.append(running)
         root[PROPERTY] = text
     fabric_look.refresh(root, garment)
     surface_parts.refresh(root, garment)
-    if accepted is not None:
-        from . import shape_object
-        accepted.mesh = shape_object.find(root).data.session_uid
+    for job in accepted:
+        if job is not None:
+            from . import shape_object
+            job.mesh = shape_object.find(root).data.session_uid
     if undo_message is not None:
         bpy.ops.ed.undo_push(message=undo_message)
 

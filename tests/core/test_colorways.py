@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 
-from designblender.core import colorways as cw, document as d, editing, fabrics, graphics, shaping, sizes, starters
+from designblender.core import colorways as cw, document as d, editing, fabrics, graphics, hardware, shaping, sizes, starters
 from samples import two_panels
 
 
@@ -36,6 +36,26 @@ class ColorwaysTest(unittest.TestCase):
         for size in g.sizes:
             for look in g.colorways:
                 d.validate(cw.at_colorway(sizes.at_size(g, size.name), look.id))
+
+    def test_schema_15_file_with_hardware_opens_as_one_base_colorway(self):
+        g = garment()
+        hardware.add(g, g.pieces[0].id, g.new_id('mesh'), (.1, .15), 'Buckle', lift=.004)
+        sizes.from_percent(g, {'Large': 110})
+        data = json.loads(d.dumps(g))
+        data['schema_version'] = 15
+        del data['garment']['colorways'], data['garment']['current_colorway']
+        for piece in data['garment']['pieces']:
+            for graphic in piece['graphics']:
+                graphic.pop('visible', None)
+        opened = d.loads(json.dumps(data))
+        self.assertEqual([c.name for c in opened.colorways], ['Base'])
+        self.assertEqual(opened.pieces[0].hardware, g.pieces[0].hardware)
+        self.assertEqual(cw.physical_key(opened), cw.physical_key(g))
+        red = cw.add(opened, 'Red')
+        cw.switch(opened, red.id)
+        for size in ('Large', 'Base'):
+            self.assertEqual(sizes.at_size(opened, size).pieces[0].hardware,
+                             sizes.at_size(g, size).pieces[0].hardware)
 
     def test_switch_all_parts_and_sizes_in_both_orders(self):
         g = garment()
