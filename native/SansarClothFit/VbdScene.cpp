@@ -969,6 +969,7 @@ bool VbdScene::resumeAtTarget() {
 double VbdScene::objective(const Soa3& x,const ContactBatch& batch,const Soa3& previous,double dt) const {
     SpeedScope profile(SpeedKernel::Objective);
     double e=seams.energy(x);
+    if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(x);
     if(!elasticSegments.empty())e+=elasticEnergy(x);
     for(uint32_t face=0;face<material.size();++face)if(topology.meshes[topology.faceMesh[face]].active){auto ids=topology.face(face);
         e+=elasticLoading*membraneEnergy(material[face],{x.get(ids[0]),x.get(ids[1]),x.get(ids[2])});}
@@ -1224,6 +1225,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
 void VbdScene::physicalBlock(uint32_t v,const ContactBatch& batch,const Soa3& previous,double dt,Vec3& f,Mat3& h) const {
     f.z+=masses[v]*gravity;seams.block(v,positions,f,h);
     if(!elasticSegments.empty())elasticBlock(v,f,h);
+    if(!trianglePressures.empty()||!triangleLayers.empty())pieceLoadBlock(v,f,h);
     for(uint32_t j=topology.faces.offsets[v];j<topology.faces.offsets[v+1];++j){auto face=topology.faces.ids[j];auto ids=topology.face(face);
         Vec3 force{};Mat3 block;membraneBlock(material[face],{positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2])},ids[0]==v?0:ids[1]==v?1:2,force,block);
         f+=force*elasticLoading;for(unsigned a=0;a<3;++a)for(unsigned b=0;b<3;++b)h.a[a][b]+=block.a[a][b]*elasticLoading;}
@@ -1484,6 +1486,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         diagnostic.status != FitStatus::TargetReached)
         return false;
     if(!trajectory.exact()&&!recoveryBudgetAvailable())return false;
+    preparePieceLoads();
     if(constructionPending_&&!trajectory.exact())
         return fail(FitStatus::SeedFailed,"open-panel construction requires certified exact-body clearance");
     unsigned dynamicColliders=0;bool dynamicSolid=true;
@@ -2117,6 +2120,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     Vec3 prior=f;
                     seams.block(v,positions,f,h);
                     if(!elasticSegments.empty())elasticBlock(v,f,h);
+                    if(!trianglePressures.empty()||!triangleLayers.empty())pieceLoadBlock(v,f,h);
                     if(blockObserver)components[1]=f-prior;
                     std::vector<RecoveryGuideBudget> coloredBudget;
                     if(guideReady)coloredBudget.resize(1);
@@ -2303,6 +2307,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                         if(settleDamp&&length(d)>1e-6) {
                             auto localEnergy=[&](Vec3 xv) {
                                 double e=.5*inertia*dot(xv-guess.get(v),xv-guess.get(v));
+                                if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(v,xv);
                                 if(!elasticNeighbors.empty())for(const auto& spring:elasticNeighbors[v]) {
                                     const double extension=std::max(0.,length(xv-positions.get(spring.vertex))-spring.relaxed);
                                     e+=.5*spring.stiffness*extension*extension;
@@ -2461,7 +2466,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
         }
         const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&gravity!=0;
-        if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation||!elasticSegments.empty())){
+        if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation||!elasticSegments.empty()||!trianglePressures.empty())){
             auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
             bool moving=false;
             for(auto v:topology.colors.ids)moving|=length(dx.get(v))>1e-12;
@@ -2694,6 +2699,7 @@ double VbdScene::energy() const {
         e+=.5*bendWeights[edge]*d*d;
     }
     if(!elasticSegments.empty())e+=elasticEnergy(positions);
+    if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(positions);
     return e+seams.energy(positions);
 }
 } // namespace SansarClothFit

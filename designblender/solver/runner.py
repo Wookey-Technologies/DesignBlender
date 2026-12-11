@@ -116,9 +116,12 @@ class Runner:
         try:
             simulation = backend.start(data, bodies, gravity, floor)
             self.state = "running"
-            labels = np.where(data.locked, -1, components(len(data.locked), data.triangles))
-            moving = [np.flatnonzero(labels == k) for k in np.unique(labels[labels >= 0])]
-            still = _STILL * max((np.linalg.norm(np.ptp(data.rest[piece], axis=0)) for piece in moving), default=0)
+            groups = components(len(data.locked), data.triangles)
+            labels = np.where(data.locked, -1, groups)
+            active = np.unique(labels[labels >= 0])
+            moving = [np.flatnonzero(labels == k) for k in active]
+            # Frozen edges still give a panel its size.
+            still = _STILL * max((np.linalg.norm(np.ptp(data.rest[groups == k], axis=0)) for k in active), default=0)
             before, since = None, 0
             target = scale = 1.0
             while not self._stopping.is_set():

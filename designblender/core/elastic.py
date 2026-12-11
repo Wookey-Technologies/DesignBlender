@@ -69,7 +69,7 @@ def set_values(garment, edge_ids, **values):
 
 
 def set_pieces(garment, piece_ids, **values):
-    if values.keys() - {'shrink_warp', 'shrink_weft', 'interfacing'}:
+    if values.keys() - {'shrink_warp', 'shrink_weft', 'interfacing', 'layer', 'pressure'}:
         raise EditError('Unknown piece treatment')
     targets = set(piece_ids)
     for pid in list(targets):

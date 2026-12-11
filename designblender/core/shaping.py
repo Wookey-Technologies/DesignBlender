@@ -799,6 +799,8 @@ def _join_one(garment, seam, keep_line):
         messages.append(f"Fabrics differ; kept {a.name}'s fabric")
     if (a.shrink_warp, a.shrink_weft, a.interfacing) != (b.shrink_warp, b.shrink_weft, b.interfacing):
         messages.append(f"Piece treatments differ; kept {a.name}'s shrinkage and interfacing")
+    if (a.layer, a.pressure) != (b.layer, b.pressure):
+        messages.append(f"Layers or pressures differ; kept {a.name}'s layer and pressure")
     if abs(math.remainder(a.grain - b.grain - angle, math.pi)) > 1e-8:
         messages.append(f"Grains differ after turning; kept {a.name}'s grain")
     if (a.particle_distance or garment.particle_distance) != (b.particle_distance or garment.particle_distance):
