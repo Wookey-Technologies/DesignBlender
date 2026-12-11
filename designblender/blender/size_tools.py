@@ -5,7 +5,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from ..core import document, editing, sizes
+from ..core import checks, document, editing, sizes
 from . import edit_tools, pattern_editor, shape_object, state, store
 
 
@@ -21,6 +21,10 @@ class SizeSettings(PropertyGroup):
     length: FloatProperty(name='Length Change', subtype='DISTANCE', unit='LENGTH', precision=4)
     mirror_x: BoolProperty(name='Mirror X')
     mirror_y: BoolProperty(name='Mirror Y')
+    copied_x: FloatProperty()
+    copied_y: FloatProperty()
+    copied_root: StringProperty()
+    copied: BoolProperty()
 
 
 class DESIGNBLENDER_OT_size(Operator):
@@ -31,7 +35,7 @@ class DESIGNBLENDER_OT_size(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     action: EnumProperty(items=tuple((s, s.title(), '') for s in
-        ('SWITCH', 'ADD', 'DUPLICATE', 'RENAME', 'REMOVE', 'UP', 'DOWN', 'BASE', 'POINTS', 'LENGTH', 'COPY', 'EVEN')))
+        ('SWITCH', 'ADD', 'DUPLICATE', 'RENAME', 'REMOVE', 'UP', 'DOWN', 'BASE', 'POINTS', 'LENGTH', 'COPY', 'PASTE', 'SELECT_SEAM', 'EVEN')))
     name: StringProperty(name='Size Name')
     seam: StringProperty()
     source: StringProperty(name='Copy From Point')
@@ -84,20 +88,44 @@ class DESIGNBLENDER_OT_size(Operator):
                 sizes.change_length(garment, [document.Span(e) for e in edges], settings.length,
                                     each_step=settings.each_step)
             elif self.action == 'COPY':
-                points = sorted(edit_tools._selected_points(garment), key=lambda p: int(p.split('-')[1]))
-                if len(points) < 2:
-                    raise document.DocumentError('Select the source point and at least one other point')
-                source = self.source or points[0]
-                sizes.copy_changes(garment, source, [p for p in points if p != source],
-                                   mirror_x=settings.mirror_x, mirror_y=settings.mirror_y)
+                points = edit_tools._selected_points(garment)
+                if len(points) != 1:
+                    raise document.DocumentError('Select one point to copy its change')
+                if garment.current_size == garment.base_size:
+                    raise document.DocumentError('Choose another size to copy changes from the base')
+                point = next(iter(points))
+                current_point = sizes.capture(garment).points[point]
+                base_point = garment.size_base.points[point]
+                settings.copied_x, settings.copied_y = (a - b for a, b in zip(current_point, base_point))
+                settings.copied_root, settings.copied = str(root.session_uid), True
+                state.redraw(context)
+                return {'FINISHED'}
+            elif self.action == 'PASTE':
+                if not settings.copied or settings.copied_root != str(root.session_uid):
+                    raise document.DocumentError('Copy a point change in this garment first')
+                sizes.set_changes(garment, edit_tools._selected_points(garment),
+                    settings.copied_x * (-1 if settings.mirror_x else 1),
+                    settings.copied_y * (-1 if settings.mirror_y else 1))
+            elif self.action == 'SELECT_SEAM':
+                sizes.switch(garment, self.name)
             elif self.action == 'EVEN':
                 sizes.even_seam(garment, self.name, self.seam)
             # Build before saving, so an invalid mesh leaves the document untouched.
-            shape_object.sync(root, garment)
+            document.validate(garment)
+            starting = shape_object.starting_shape(root, garment)
+            mesh, positions, _ = starting
+            if garment.current_size != current and checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count:
+                raise ValueError(f'Cloth would cross itself in size {garment.current_size!r}. '
+                    'In Placement, select all pieces and click Reset, then switch size again. '
+                    'Adjust Placement if pieces still overlap.')
+            shape_object.sync(root, garment, starting=starting)
             store.save(root, garment)
         except (ValueError, KeyError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
+        if self.action == 'SELECT_SEAM':
+            state.selection.clear()
+            state.selection.add(self.seam)
         state.redraw(context)
         return {'FINISHED'}
 
@@ -195,17 +223,26 @@ class DESIGNBLENDER_PT_sizes(Panel):
         row = box.row(align=True)
         row.prop(settings, 'mirror_x')
         row.prop(settings, 'mirror_y')
-        _button(box, "Copy First Point's Change", 'COPY')
-        box.label(text='First point: lowest point ID')
-        key = state.root(context).session_uid, state.revision()
+        _button(box, 'Copy Selected Point Change', 'COPY')
+        row = box.row()
+        row.enabled = settings.copied and settings.copied_root == str(state.root(context).session_uid)
+        _button(row, 'Paste Change to Selected Points', 'PASTE')
+        root = state.root(context)
+        key = root.session_uid, root[store.PROPERTY]
         if _seam_cache is None or _seam_cache[0] != key:
-            _seam_cache = key, sizes.seam_differences(garment)
+            saved = store.load(root)
+            owners = saved.edge_owners()
+            labels = {seam.id: tuple(' + '.join(dict.fromkeys(owners[s.edge][0].name for s in side))
+                                    for side in (seam.a, seam.b)) for seam in saved.seams}
+            _seam_cache = key, sizes.seam_differences(saved), labels
         differences = _seam_cache[1]
         if differences:
             box = layout.box()
             box.label(text='Seam length differences')
             for name, seam, difference in differences:
-                box.label(text=f'{name}, {seam}: {state.format_length(context, difference)}')
+                a, b = _seam_cache[2][seam]
+                _button(box, f'{name}: {a} / {b}: {state.format_length(context, difference)}',
+                        'SELECT_SEAM', name=name, seam=seam)
                 _button(box, 'Even Side B', 'EVEN', name=name, seam=seam)
 
 

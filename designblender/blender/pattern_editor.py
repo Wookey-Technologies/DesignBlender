@@ -639,23 +639,37 @@ def _draw_garment(context):
            context.scene.designblender.unit, context.scene.designblender_sizes.nested, look_key, image_key)
     if _cache is None or _cache[0] != key:
         drawing = build(garment, state.selection, state.hover, partial(state.format_length, context), looks, images)
+        nested = []
         if context.scene.designblender_sizes.nested:
-            nested = []
-            for index, size in enumerate(garment.sizes):
-                if size.name == garment.current_size:
-                    continue
-                color = (*colorsys.hsv_to_rgb((index * .618) % 1, .65, 1), .8)
-                view = sizes.at_size(garment, size.name)
-                for piece in view.pieces:
-                    if piece.state == 'off':
-                        continue
-                    for edge in piece_edges(piece):
-                        c = editing.edge_curve(piece, edge)
-                        nested.append((editing.to_table(piece, curves.flatten(c, .0001)), 1., color))
-            drawing.lines[:0] = nested
-        _cache = key, _batches(drawing), drawing.labels
+            nested = _nested_batches(root, garment.current_size)
+        _cache = key, nested + _batches(drawing), drawing.labels
 
     _draw_batches(context, _cache[1])
+
+
+_nested_cache = None
+
+
+def _nested_batches(root, current):
+    global _nested_cache
+    # Other sizes stay unchanged during a drag, including structural previews.
+    key = root.session_uid, root[store.PROPERTY], current
+    if _nested_cache is None or _nested_cache[0] != key:
+        saved = store.load(root)
+        drawing = Drawing()
+        for index, size in enumerate(saved.sizes):
+            if size.name == current:
+                continue
+            color = (*colorsys.hsv_to_rgb((index * .618) % 1, .65, 1), .8)
+            view = sizes.at_size(saved, size.name)
+            for piece in view.pieces:
+                if piece.state == 'off':
+                    continue
+                for edge in piece_edges(piece):
+                    c = editing.edge_curve(piece, edge)
+                    drawing.lines.append((editing.to_table(piece, curves.flatten(c, .0001)), 1., color))
+        _nested_cache = key, _batches(drawing)
+    return _nested_cache[1]
 
 
 def _draw_batches(context, batches):
@@ -938,8 +952,8 @@ _handlers = []
 
 @persistent
 def _forget_textures(*_):
-    global _cache
-    _cache = None
+    global _cache, _nested_cache
+    _cache = _nested_cache = None
     _texture_batches.clear()
     _graphic_batches.clear()
 
@@ -959,7 +973,7 @@ def register():
 
 
 def unregister():
-    global _cache, _texture_shader, _graphic_shader, _artwork_buffer, _display_shader
+    global _cache, _nested_cache, _texture_shader, _graphic_shader, _artwork_buffer, _display_shader
     _artwork_buffer = None
     _display_shader = None
     for handlers in _TEXTURE_HANDLERS:

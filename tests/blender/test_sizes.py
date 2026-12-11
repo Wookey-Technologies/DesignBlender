@@ -116,3 +116,108 @@ class SizesBlenderTest(unittest.TestCase):
             self.assertTrue(np.isfinite(final).all())
             self.assertLess(final[:, 2].mean(), positions[:, 2].mean())
             shape_object.show(self.root, mesh, final)
+
+    def test_graphic_drag_modes_record_positions_and_keep_other_size_positions(self):
+        from types import SimpleNamespace
+        from designblender.blender import graphic_tools
+        from designblender.core import graphics
+        for size in ('M', 'L'):
+            for mode, corner in (('MOVE', None), ('ROTATE', None), ('SCALE', None), ('SCALE', 2)):
+                with self.subTest(size=size, mode=mode, corner=corner):
+                    g = store.load(self.root)
+                    sizes.switch(g, size)
+                    if not g.pieces[0].graphics:
+                        graphic = graphics.add_graphic(g, g.pieces[0].id)
+                    else:
+                        graphic = g.pieces[0].graphics[0]
+                    p = g.pieces[0]
+                    old = {s.name: sizes.capture(sizes.at_size(g, s.name)) for s in g.sizes}
+                    start = editing.to_table(p, graphic.position) + (.05, .05)
+                    tool = SimpleNamespace(pointer=start + (.02, .01), ctrl=False, shift=False)
+                    action = graphic_tools.GraphicDrag(g, graphic.id, start, mode, corner)
+                    edited = action.apply(bpy.context, tool)
+                    store.save(self.root, edited)
+                    loaded = store.load(self.root)
+                    captured = sizes.capture(loaded)
+                    for _ in range(2):
+                        sizes.switch(loaded, 'S')
+                        sizes.switch(loaded, size)
+                        self.assertEqual(sizes.capture(loaded), captured)
+                    if size != g.base_size:
+                        self.assertEqual(sizes.capture(sizes.at_size(loaded, 'M')), old['M'])
+
+    def test_copy_then_paste_uses_the_chosen_source_and_seam_selection(self):
+        from designblender.blender import edit_tools
+        from designblender.core import sewing
+        g = store.load(self.root)
+        sizes.switch(g, 'L')
+        p = g.pieces[0]
+        source, target = p.outline[0].start, p.outline[2].start
+        seam = sewing.add_seam(g, [document.Span(p.outline[0].id)], [document.Span(p.outline[2].id)])
+        store.save(self.root, g)
+        before = self.root[store.PROPERTY]
+        state.selection.clear(); state.selection.add(source)
+        self.assertEqual(bpy.ops.designblender.size(action='COPY'), {'FINISHED'})
+        self.assertEqual(self.root[store.PROPERTY], before)
+        delta = np.subtract(g.pieces[0].points[source], g.size_base.points[source])
+        state.selection.clear(); state.selection.add(target)
+        self.assertEqual(bpy.ops.designblender.size(action='PASTE'), {'FINISHED'})
+        pasted = store.load(self.root)
+        np.testing.assert_allclose(np.subtract(pasted.pieces[0].points[target], pasted.size_base.points[target]), delta)
+        self.assertEqual(bpy.ops.designblender.size(action='SELECT_SEAM', name='L', seam=seam.id), {'FINISHED'})
+        self.assertEqual(state.selection, {seam.id})
+
+    def test_size_switch_crossing_refusal_is_atomic_and_names_the_reset_button(self):
+        from unittest.mock import patch
+        from designblender.core import checks
+        old = self.root[store.PROPERTY]
+        shape = shape_object.read(shape_object.find(self.root))
+        bad = checks.Finding('cloth_crossing', 'Cloth crossings', 'Crossing', 2, np.array([0, 1]))
+        # The switch boundary must refuse before it changes scene geometry.
+        with patch.object(checks, 'check_cloth_crossings', return_value=bad):
+            with self.assertRaisesRegex(RuntimeError, 'Placement.*Reset'):
+                bpy.ops.designblender.size(action='SWITCH', name='L')
+        self.assertEqual(self.root[store.PROPERTY], old)
+        np.testing.assert_array_equal(shape_object.read(shape_object.find(self.root)).positions, shape.positions)
+
+    def test_nested_outlines_do_not_rebuild_other_sizes_during_a_drag(self):
+        from unittest.mock import patch
+        from designblender.blender import edit_tools
+        g = store.load(self.root)
+        point = g.pieces[0].outline[0].start
+        state.selection.clear(); state.selection.add(point)
+        # Batch creation needs a window; cache lifetime does not.
+        with patch.object(pattern_editor, '_batches', return_value=[]):
+            pattern_editor._nested_cache = None
+            pattern_editor._nested_batches(self.root, g.current_size)
+            with patch.object(sizes, 'at_size', side_effect=AssertionError('Rebuilt another size during drag')):
+                for distance in (.001, .002, .003):
+                    preview = editing.copy_pieces(g, [g.pieces[0].id])
+                    with sizes.preview():
+                        editing.transform_points(preview, [point], offset=(distance, 0))
+                    state.set_preview(preview)
+                    pattern_editor._nested_batches(self.root, preview.current_size)
+        state.set_preview(None)
+
+    def test_seam_panel_uses_saved_names_during_an_unfinished_structural_preview(self):
+        import copy
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from designblender.blender import size_tools
+        from designblender.core import sewing
+        g = store.load(self.root)
+        p = g.pieces[0]
+        sewing.add_seam(g, [document.Span(p.outline[0].id)], [document.Span(p.outline[1].id)])
+        store.save(self.root, g)
+        panel = SimpleNamespace(layout=MagicMock())
+        size_tools._seam_cache = None
+        size_tools.DESIGNBLENDER_PT_sizes.draw(panel, bpy.context)
+        preview = copy.deepcopy(g)
+        preview.seams.clear()
+        preview.pieces[0].outline.clear()
+        state.set_preview(preview)
+        try:
+            with patch.object(sizes, 'seam_differences', side_effect=AssertionError('Checked other sizes during preview')):
+                size_tools.DESIGNBLENDER_PT_sizes.draw(panel, bpy.context)
+        finally:
+            state.set_preview(None)

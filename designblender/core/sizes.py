@@ -11,7 +11,9 @@ so splitting, cutting and joining cannot change an existing size's shape.
 """
 
 import copy
-from dataclasses import fields
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import fields, replace
 from functools import wraps
 import inspect
 
@@ -104,17 +106,74 @@ def _outline_changes(piece, changes):
     return ids, result
 
 
+# Entries contain snapshots, never references to a mutable document.
+_geometry_cache = {}
+_piece_geometry_cache = {}
+_piece_checks = {}
+_preview = ContextVar('size_preview', default=False)
+
+
+@contextmanager
+def preview():
+    """Defer size recording and checking until a mouse tool commits its edit."""
+    token = _preview.set(True)
+    try:
+        yield
+    finally:
+        _preview.reset(token)
+
+
+def _remember(cache, key, value):
+    if len(cache) >= 256:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+    return value
+
+
 def _geometry(garment, name):
-    from . import editing
+    if garment.size_base is None:
+        return capture(garment)
+    key = repr((garment.size_base, _size(garment, name),
+                [(p.id, tuple(p.points), [(e.id, e.start, e.end) for e in piece_edges(p)],
+                  [e.id for e in p.outline], [a.id for a in _anchors(p)]) for p in garment.pieces]))
+    if key not in _geometry_cache:
+        _remember(_geometry_cache, key, _make_geometry(garment, name))
+    return _geometry_cache[key]
+
+
+def _copy_geometry(base):
+    return replace(base, points={i: tuple(p) for i, p in base.points.items()},
+                   handles={i: tuple(tuple(h) for h in pair) for i, pair in base.handles.items()},
+                   positions={i: tuple(p) for i, p in base.positions.items()},
+                   notches=dict(base.notches), spans=copy.deepcopy(base.spans))
+
+
+def _make_geometry(garment, name):
     base = garment.size_base
     if base is None:
         return capture(garment)
     if name == garment.base_size:
-        return copy.deepcopy(base)
+        return _copy_geometry(base)
     change = _size(garment, name).changes
-    geometry = copy.deepcopy(base)
+    geometry = _copy_geometry(base)
     for current in garment.pieces:
-        piece = copy.deepcopy(current)
+        edges, anchors = list(piece_edges(current)), _anchors(current)
+        keys = (list(current.points), [e.id for e in edges if e.id in base.handles], [a.id for a in anchors])
+        parts = tuple({i: getattr(base, attr)[i] for i in ids}
+                      for attr, ids in zip(('points', 'handles', 'positions'), keys))
+        changes = tuple({i: getattr(change, attr)[i] for i in ids if i in getattr(change, attr)}
+                        for attr, ids in zip(('points', 'handles', 'positions'), keys))
+        key = repr((parts, changes, [(e.id, e.start, e.end) for e in edges],
+                    [e.id for e in current.outline]))
+        if key in _piece_geometry_cache:
+            saved = _piece_geometry_cache.pop(key)
+            _piece_geometry_cache[key] = saved
+            for attr, values in zip(('points', 'handles', 'positions'), saved):
+                getattr(geometry, attr).update(values)
+            continue
+        piece = copy.copy(current)
+        piece.outline = [copy.copy(e) for e in current.outline]
+        piece.lines = [replace(line, edges=[copy.copy(e) for e in line.edges]) for line in current.lines]
         piece.points = {i: base.points[i] for i in piece.points}
         for e in piece_edges(piece):
             e.start_handle, e.end_handle = base.handles.get(e.id, (None, None))
@@ -152,9 +211,30 @@ def _geometry(garment, name):
             for a, pos in zip(anchors, positions):
                 geometry.positions[a.id] = (_vec(np.add(base.positions[a.id], change.positions[a.id]))
                                              if a.id in change.positions else _vec(pos))
+        _remember(_piece_geometry_cache, key,
+                  tuple({i: getattr(geometry, attr)[i] for i in ids}
+                        for attr, ids in zip(('points', 'handles', 'positions'), keys)))
     geometry.notches.update(change.notches)
     geometry.spans.update(copy.deepcopy(change.spans))
     return geometry
+
+
+def _view(garment, name):
+    """A read-only view: copy geometry containers, share fabrics and settings."""
+    result = replace(garment, sizes=[Size(name)], size_base=None,
+                     base_size=name, current_size=name)
+    result.pieces = []
+    for piece in garment.pieces:
+        result.pieces.append(replace(piece, points=dict(piece.points),
+            outline=[copy.copy(e) for e in piece.outline],
+            lines=[replace(line, edges=[copy.copy(e) for e in line.edges]) for line in piece.lines],
+            graphics=[copy.copy(a) for a in piece.graphics], buttons=[copy.copy(a) for a in piece.buttons],
+            buttonholes=[copy.copy(a) for a in piece.buttonholes], pins=[copy.copy(a) for a in piece.pins],
+            notches=[copy.copy(n) for n in piece.notches]))
+    for attr in ('seams', 'attachments', 'stitches', 'elastics', 'trims'):
+        setattr(result, attr, [copy.copy(item) for item in getattr(garment, attr)])
+    _put(result, _geometry(garment, name))
+    return result
 
 
 def at_size(garment, name):
@@ -164,7 +244,7 @@ def at_size(garment, name):
     has one size, so existing meshers and exporters need no size logic.
     """
     _size(garment, name)
-    result = copy.deepcopy(garment)
+    result = copy.deepcopy(replace(garment, sizes=[Size(name)], size_base=None))
     geometry = _geometry(garment, name)
     result.sizes = [Size(name)]
     result.base_size = result.current_size = name
@@ -189,7 +269,7 @@ def switch(garment, name):
 def _name(garment, name, ignore=None):
     if not isinstance(name, str) or not name.strip() or len(name) > 80:
         raise DocumentError('Use a size name of 1 to 80 characters')
-    if any(s.name == name and s.name != ignore for s in garment.sizes):
+    if any(s.name.strip().casefold() == name.strip().casefold() and s.name != ignore for s in garment.sizes):
         raise DocumentError(f'Size {name!r} already exists')
 
 
@@ -267,19 +347,26 @@ def remove(garment, name):
         garment.sizes[0].changes = SizeGeometry()
 
 
-def _check_view(view, name):
+def _check_view(view, name, *, geometry=True):
     from . import document, shaping
     try:
         document.validate(view)
-        for piece in view.pieces:
-            shaping._check_piece_geometry(view, piece)
+        if geometry:
+            for piece in view.pieces:
+                key = (piece.particle_distance or view.particle_distance,
+                       repr((piece.points, piece.outline, piece.lines)))
+                if key not in _piece_checks:
+                    shaping._check_piece_geometry(view, piece)
+                    _remember(_piece_checks, key, True)
+                else:
+                    _piece_checks[key] = _piece_checks.pop(key)
     except (ValueError, KeyError, np.linalg.LinAlgError) as error:
         raise DocumentError(f'Size {name!r}: {error}') from error
 
 
-def validate(garment):
+def validate(garment, *, check_geometry=True):
     names = [s.name for s in garment.sizes]
-    if not names or len(set(names)) != len(names):
+    if not names or len({n.strip().casefold() for n in names}) != len(names):
         raise DocumentError('Keep a nonempty list of unique size names')
     for name in names:
         if not name.strip() or len(name) > 80:
@@ -301,7 +388,7 @@ def validate(garment):
                 raise DocumentError(f'Size {size.name!r}: unknown {attr}')
         if size.name == garment.base_size and any(vars(size.changes).values()):
             raise DocumentError('The base size cannot have changes')
-        _check_view(at_size(garment, size.name), size.name)
+        _check_view(_view(garment, size.name), size.name, geometry=check_geometry)
     expected = _geometry(garment, garment.current_size)
     for attr in ('points', 'handles', 'positions', 'notches', 'spans'):
         a, b = getattr(actual, attr), getattr(expected, attr)
@@ -318,21 +405,24 @@ def _record(garment, before, edited):
     base = garment.size_base
     after = capture(edited)
     if any(set(getattr(before, a)) != set(getattr(after, a)) for a in ('points', 'handles', 'positions', 'notches', 'spans')):
-        raise DocumentError('This edit changes structure; use a shared size edit')
+        raise DocumentError('This move would remove a part in one size. Move its buttons or pins farther inside the cloth first')
     if garment.current_size == garment.base_size:
-        for attr in ('points', 'handles', 'positions'):
+        for attr in ('points', 'handles', 'positions', 'notches', 'spans'):
             old, new, dest = getattr(before, attr), getattr(after, attr), getattr(base, attr)
             for key in old:
-                if not np.allclose(old[key], new[key], rtol=0, atol=1e-12):
+                if old[key] != new[key]:
                     dest[key] = new[key]
     else:
         change = _size(garment, garment.current_size).changes
-        for attr in ('points', 'handles', 'positions'):
+        for attr in ('points', 'handles', 'positions', 'notches', 'spans'):
             old, new = getattr(before, attr), getattr(after, attr)
             for key in old:
-                if not np.allclose(old[key], new[key], rtol=0, atol=1e-12):
-                    difference = np.subtract(new[key], getattr(base, attr)[key])
-                    getattr(change, attr)[key] = tuple(_vec(v) for v in difference) if attr == 'handles' else _vec(difference)
+                if old[key] != new[key]:
+                    if attr in ('notches', 'spans'):
+                        getattr(change, attr)[key] = copy.deepcopy(new[key])
+                    else:
+                        difference = np.subtract(new[key], getattr(base, attr)[key])
+                        getattr(change, attr)[key] = tuple(_vec(v) for v in difference) if attr == 'handles' else _vec(difference)
     _put(garment, _geometry(garment, garment.current_size))
 
 
@@ -379,7 +469,7 @@ def edit(function=None, *, shared=False):
         return lambda fn: edit(fn, shared=shared)
     @wraps(function)
     def wrapped(garment, *args, **kwargs):
-        if garment.size_base is None:
+        if garment.size_base is None or _preview.get():
             return function(garment, *args, **kwargs)
         from .editing import EditError
         try:
@@ -403,19 +493,27 @@ def edit(function=None, *, shared=False):
                         raise DocumentError(f'Size {name!r}: the edit would give sizes different structure')
                 _pack(garment, views, garment.base_size, garment.current_size)
                 return result
-            work = copy.deepcopy(garment)
             view = at_size(garment, garment.current_size)
             before = capture(view)
             result = function(view, *args, **kwargs)
-            view.sizes, view.size_base = work.sizes, work.size_base
-            view.base_size, view.current_size = work.base_size, work.current_size
-            _commit(work, view)
-            _record(work, before, view)
-            validate(work)
-            _commit(garment, work)
+            if before.handles.keys() != capture(view).handles.keys():
+                # Bending a straight edge adds a shared cubic representation,
+                # but only the selected size receives the bend.
+                views = {s.name: at_size(garment, s.name) for s in garment.sizes}
+                views[garment.current_size] = view
+                for name, own in views.items():
+                    _check_view(own, name)
+                _pack(garment, views, garment.base_size, garment.current_size)
+                return result
+            view.sizes, view.size_base = copy.deepcopy((garment.sizes, garment.size_base))
+            view.base_size, view.current_size = garment.base_size, garment.current_size
+            _record(view, before, view)
+            validate(view)
+            _commit(garment, view)
             return result
         except (DocumentError, np.linalg.LinAlgError) as error:
             raise EditError(str(error)) from error
+    wrapped.size_edit = 'shared' if shared else 'geometry'
     return wrapped
 
 
@@ -510,7 +608,7 @@ def seam_differences(garment, tolerance=.001):
     from . import sewing
     result = []
     for size in garment.sizes:
-        view = at_size(garment, size.name)
+        view = _view(garment, size.name)
         for seam in view.seams:
             difference = sewing.side_length(view, seam.b) - sewing.side_length(view, seam.a)
             if seam.enabled and abs(difference) > tolerance:
@@ -604,6 +702,8 @@ def merge(target, source, replace_default_fabric, merge_one):
     base = source.base_size if empty else target.base_size
     current = source.current_size if empty else target.current_size
     target_names, source_names = {s.name for s in target.sizes}, {s.name for s in source.sizes}
+    if len({name.strip().casefold() for name in names}) != len(names):
+        raise DocumentError('Size names in the two garments differ only in spaces or case; rename them before merging')
     views, result = {}, None
     for name in names:
         view = at_size(target, name if name in target_names else target.base_size)

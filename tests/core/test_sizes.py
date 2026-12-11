@@ -403,3 +403,142 @@ class SizesTest(unittest.TestCase):
         self.assertEqual([s.name for s in target.sizes], ['cat'])
         self.assertEqual(target.base_size, 'cat')
         doc.validate(target)
+
+
+class SizeReviewTest(unittest.TestCase):
+    def test_damaged_outline_loads_for_repair_like_a_single_size_file(self):
+        g, pid = box()
+        p = g.piece(pid)
+        point = p.outline[0].start
+        opposite = p.points[p.outline[2].start]
+        data = json.loads(doc.dumps(g))
+        large = next(s for s in data['garment']['sizes'] if s['name'] == 'L')
+        large['changes']['points'][point] = list(np.subtract(np.array(opposite) * 1.1, g.size_base.points[point]))
+        damaged = doc.loads(json.dumps(data))
+        self.assertEqual(len(damaged.sizes), 3)
+        with self.assertRaisesRegex(ValueError, 'L'):
+            doc.dumps(damaged)
+        sizes.from_percent(damaged, {'L': 110})
+        doc.dumps(damaged)
+        single = json.loads(doc.dumps(sizes.at_size(g, 'M')))
+        single['garment']['pieces'][0]['points'][point] = list(opposite)
+        self.assertEqual(len(doc.loads(json.dumps(single)).pieces), 1)
+
+    def test_unchanged_piece_checks_are_reused_and_direct_edits_invalidate_them(self):
+        from unittest.mock import patch
+        g, pid = box()
+        editing.add_rectangle(g, 'Other', (.7, 0), (1, .4))
+        sizes._piece_checks.clear()
+        doc.validate(g)
+        sizes.switch(g, 'L')
+        p = g.piece(pid)
+        point = p.outline[0].start
+        original = shaping._check_piece_geometry
+        with patch.object(shaping, '_check_piece_geometry', wraps=original) as check:
+            editing.set_point_position(g, point, np.add(p.points[point], (.001, 0)))
+            self.assertEqual(len(check.call_args_list), 1)
+            doc.dumps(g)
+            self.assertEqual(len(check.call_args_list), 1)
+        # A direct change to a saved size cannot hide behind a previous check.
+        sizes._size(g, 'S').changes.points[point] = (10, -10)
+        with self.assertRaisesRegex(ValueError, 'S'):
+            doc.dumps(g)
+
+    def test_drag_defers_other_sizes_but_release_refuses_the_whole_edit(self):
+        from unittest.mock import patch
+        g = doc.new_garment('Drag')
+        p = editing.add_rectangle(g, 'Box', (0, 0), (.4, .6))
+        sizes.from_percent(g, {'tiny': 10, 'L': 110, 'XL': 120, 'XXL': 130})
+        before = doc.dumps(g)
+        point = p.outline[0].start
+        preview = editing.copy_pieces(g, [p.id])
+        with patch.object(sizes, '_check_view', side_effect=AssertionError('Checked another size during drag')):
+            with sizes.preview():
+                editing.set_point_position(preview, point, (-.18, -.2))
+        self.assertEqual(doc.dumps(g), before)
+        with self.assertRaisesRegex(ValueError, 'tiny'):
+            editing.set_point_position(g, point, (-.18, -.2))
+        self.assertEqual(doc.dumps(g), before)
+
+    def test_names_escaping_and_non_latin_round_trip(self):
+        g, pid = box()
+        for name in (' m ', 'l', ' L ', 'M'):
+            with self.assertRaisesRegex(ValueError, 'already exists'):
+                sizes.add(g, name)
+        for name in ('猫', '大型犬', 'XL <&> "雪" /:*?\\', 'é'):
+            sizes.add(g, name, source='L')
+        text = doc.dumps(g)
+        for codec in (pattern_dxf, pattern_svg):
+            restored = codec.loads(codec.dumps(g, all_sizes=True)).garment
+            self.assertEqual(doc.dumps(restored), text)
+        for name in [s.name for s in g.sizes] * 2:
+            before = sizes.capture(sizes.at_size(g, name))
+            sizes.switch(g, name)
+            self.assertEqual(sizes.capture(g), before)
+
+    def test_features_together_nonuniform_and_animal_growth(self):
+        g = doc.new_garment('Features')
+        p = editing.add_rectangle(g, 'Panel', (-.5, -.5), (.5, .5))
+        line = lines.add_rectangle(g, p.id, (-.1, -.1), (.1, .1))
+        lines.set_hole(g, [line], True)
+        shaping.add_dart(g, p.outline[0].id, .5, .04, .06)
+        pleat_line = lines.add_line(g, p.id, [(p.outline[-1].id, .3), (p.outline[1].id, .7)])
+        shaping.pleat(g, pleat_line, .01)
+        p = g.piece(p.id)
+        buttons.add(g, p.id, (.25, .25))
+        buttons.add(g, p.id, (.3, .25), buttonhole=True)
+        pins.add(g, p.id, (-.3, .3))
+        graphics.add_graphic(g, p.id)
+        lines.add_notch(g, p.outline[1].id, .5)
+        stitches.add_stitch(g, [p.outline[1].id])
+        elastic.set_edges(g, [p.outline[1].id])
+        trims.add_trim(g, [p.outline[1].id])
+        attachments.add_attachment(g, [p.outline[1].id], 'other')
+        q = editing.add_rectangle(g, 'Symmetric', (-.3, .8), (.3, 1.2))
+        symmetry.make_symmetric(g, q.id)
+        mirrored = mirroring.mirror_copy(g, [p.id])[0]
+        seam = sewing.add_seam(g, [doc.Span(p.outline[1].id)], [doc.Span(mirrored.outline[1].id)])
+        sewing.set_zipper(g, [seam.id], True)
+        sizes.from_percent(g, {'cat': 50, 'horse': 250})
+        # A zero anchor and a far different movement give nonuniform growth.
+        sizes.set_changes(g, [q.outline[0].start], 0, -.1, name='horse')
+        for name in ('Base', 'cat', 'horse'):
+            sizes.switch(g, name)
+            own = g.piece(p.id)
+            editing.transform_points(g, [own.outline[-1].start], offset=(.0001, 0))
+            own = g.piece(p.id)
+            graphics.set_graphic(g, own.graphics[0].id, position=np.add(own.graphics[0].position, (.0001, 0)))
+            own = g.piece(p.id)
+            pins.set(g, [own.pins[0].id], position=np.add(own.pins[0].position, (.0001, 0)))
+            doc.validate(g)
+            before = doc.dumps(g)
+            for codec in (pattern_dxf, pattern_svg):
+                self.assertEqual(doc.dumps(codec.loads(codec.dumps(g, all_sizes=True)).garment), before)
+
+    def test_first_bend_promotes_straight_edges_without_bending_other_sizes(self):
+        for current in ('M', 'L'):
+            with self.subTest(size=current):
+                g, pid = box()
+                edge = g.piece(pid).outline[0].id
+                sizes.switch(g, current)
+                expected = {s.name: editing.edge_curve(sizes.at_size(g, s.name).piece(pid),
+                            sizes.at_size(g, s.name).edge_owners()[edge][1]) for s in g.sizes}
+                editing.bend_edge(g, edge, .5, (0, .01))
+                for size in g.sizes:
+                    p, e = sizes.at_size(g, size.name).edge_owners()[edge]
+                    curve = editing.edge_curve(p, e)
+                    if size.name == current:
+                        self.assertGreater(np.linalg.norm(curves.evaluate(curve, .5)
+                            - curves.evaluate(expected[size.name], .5)), .009)
+                    else:
+                        np.testing.assert_allclose(curve, curves.line_to_cubic(expected[size.name]), atol=1e-9)
+                doc.dumps(g)
+
+    def test_ambiguous_merge_names_refuse_before_changing_the_target(self):
+        a, _ = box()
+        b, _ = box()
+        sizes.rename(b, 'M', ' m ')
+        before = doc.dumps(a)
+        with self.assertRaisesRegex(ValueError, 'spaces or case'):
+            starters.merge_garment(a, b)
+        self.assertEqual(doc.dumps(a), before)

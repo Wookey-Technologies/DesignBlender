@@ -86,3 +86,50 @@ def test_sizes_starters_nested_five_and_three_animal_sizes(ui):
             yield
         ui.screenshot('sizes_nested_' + kind)
         assert len(ui.garment().sizes) == (3 if kind == 'tube' else 5)
+
+
+def test_sizes_draped_switch_undo_redo_preserves_cloth_and_pattern(ui):
+    from designblender import solver
+    g = starters.draft_tube(start_girth=.3, end_girth=.3, length=.15)
+    sizes.rename(g, g.base_size, 'L')
+    sizes.from_percent(g, {'S': 95, 'XL': 105})
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    mesh, positions, _ = shape_object.starting_shape(root, g)
+    data, _ = solver.cloth_input(g, mesh, positions, pin_matrix=np.eye(4))
+    simulation = solver.backend().start(data, [], 0, None)
+    try:
+        for _ in range(20):
+            simulation.step(1 / 60)
+        positions = simulation.positions()
+    finally:
+        simulation.close()
+    shape_object.show(root, mesh, positions)
+    original = shape_object.read(shape_object.find(root))
+    before = root[store.PROPERTY]
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Draped L')
+        assert bpy.ops.designblender.size('EXEC_DEFAULT', True, action='SWITCH', name='XL') == {'FINISHED'}
+    yield
+    root = state.root(bpy.context)
+    after = root[store.PROPERTY]
+    large = shape_object.read(shape_object.find(root))
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    root = state.root(bpy.context)
+    assert root[store.PROPERTY] == before
+    np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, original.positions)
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    root = state.root(bpy.context)
+    assert root[store.PROPERTY] == after
+    np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, large.positions)
+    np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).rest, large.rest)
+    for _ in range(3):
+        with ui.context():
+            bpy.ops.designblender.size(action='SWITCH', name='L')
+            bpy.ops.designblender.size(action='SWITCH', name='XL')
+        yield
+        assert state.root(bpy.context)[store.PROPERTY] == after

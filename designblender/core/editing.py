@@ -208,7 +208,8 @@ def copy_pieces(garment, piece_ids):
         if link:
             touched.add(link[1].id)
     pieces = [copy.deepcopy(p) if p.id in touched else p for p in garment.pieces]
-    return dataclasses.replace(garment, pieces=pieces)
+    return dataclasses.replace(garment, pieces=pieces,
+                               sizes=copy.deepcopy(garment.sizes), size_base=copy.deepcopy(garment.size_base))
 
 
 def check_edges(garment, piece_ids):

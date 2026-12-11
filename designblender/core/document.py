@@ -448,7 +448,7 @@ def piece_edges(piece: Piece):
 # --- Validation ---------------------------------------------------------------
 
 
-def validate(garment: Garment) -> None:
+def validate(garment: Garment, *, size_geometry=True) -> None:
     """Raise DocumentError listing every structural problem."""
     problems: list[str] = []
     say = problems.append
@@ -703,7 +703,8 @@ def validate(garment: Garment) -> None:
     if not problems:
         from . import sizes
         try:
-            sizes.validate(garment)
+            if not sizes._preview.get():
+                sizes.validate(garment, check_geometry=size_geometry)
         except DocumentError as error:
             problems.extend(error.problems)
     if problems:
@@ -905,7 +906,12 @@ def _check_numbers(value, where, say):
 
 def dumps(garment: Garment) -> str:
     """Validate and serialize. Equal garments always give identical text."""
-    validate(garment)
+    from .sizes import _preview
+    token = _preview.set(False)
+    try:
+        validate(garment)
+    finally:
+        _preview.reset(token)
     # Parsing our own output checks types and turns 0 and -0.0 into 0.0.
     garment = _parse(Garment, json.loads(json.dumps(asdict(garment))), "garment")
     data = {"schema_version": SCHEMA_VERSION, "garment": asdict(garment)}
@@ -990,7 +996,8 @@ def loads(text: str) -> Garment:
         data['garment'].update(sizes=[asdict(Size())], base_size="Base",
                                current_size="Base", size_base=None)
     garment = _parse(Garment, data.get("garment"), "garment")
-    validate(garment)
+    # As for single-size files, allow damaged outlines to open for repair.
+    validate(garment, size_geometry=False)
     return garment
 
 

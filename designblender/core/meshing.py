@@ -48,6 +48,7 @@ class GarmentMesh:
     triangle_piece: np.ndarray  # (m,)
     chains: list  # SeamChain
     edge_vertices: dict  # edge ID -> vertices from its start to its end
+    pattern: dict | None = None  # material landmarks for carrying a drape
 
 
 def build(garment, cdt, pieces=None, *, piece_mesher=None):
@@ -96,6 +97,8 @@ def build(garment, cdt, pieces=None, *, piece_mesher=None):
         chains,
         edge_vertices,
     )
+    from . import drape
+    mesh.pattern = drape.pattern(garment)
     _separate_sewn_edges(mesh)
     return mesh
 

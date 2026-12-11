@@ -15,3 +15,11 @@ A size name carries no numeric meaning.
 Click **Simulate** after switching to let the carried cloth settle. Use a body
 that matches the chosen size. In **Export DXF Pattern** or **Export SVG Pattern**,
 turn on **All Sizes** to export the set.
+
+To reuse a point change, select that point and click **Copy Selected Point
+Change**, then select the receiving points and click **Paste Change to Selected
+Points**. A seam difference names both pieces; click it to select the seam.
+
+If switching reports crossing cloth, select the pieces and click **Reset** in
+**Placement** before switching again. Reset returns the pieces to their starting
+places and builds fresh cloth. Adjust those places if they overlap.
