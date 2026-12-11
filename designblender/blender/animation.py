@@ -40,6 +40,14 @@ def accept(root, before, after):
     return None
 
 
+def relocated(obj, before):
+    """Keep a running outfit current when Save As moves its recording."""
+    if _job is not None:
+        for member in _job.participants:
+            if member.still and member.obj == obj and member.saved_cache == before:
+                member.saved_cache = obj[animation_cache.PROPERTY]
+
+
 class Job:
     def __init__(self, context):
         self.timer = None
@@ -114,6 +122,8 @@ class Job:
             member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
             member.reports = []
         for member in self.members:
+            inverse = member.pending_inverse
+            member.local_positions = member.positions @ inverse[:3, :3].T + inverse[:3, 3]
             member.cache = animation_cache.writer(len(member.positions))
         self.combined = data
         data.cached_regions = [m.region for m in self.participants if m.still]

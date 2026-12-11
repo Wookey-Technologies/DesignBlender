@@ -103,7 +103,9 @@ def publish(members, start):
         previous.append((obj, obj.data.copy(), obj.get(PROPERTY), playback))
     try:
         for member in members:
-            shape_object.show(member.root, member.mesh_data, member.positions)
+            matrix = np.asarray(shape_object.world_matrix(member.obj))
+            positions = member.local_positions @ matrix[:3, :3].T + matrix[:3, 3]
+            shape_object.show(member.root, member.mesh_data, positions)
             attach(member.root, member.obj, member.cache, start, member.reports)
     except Exception:
         for obj, mesh, saved, playback in previous:
@@ -172,6 +174,7 @@ def changed(scene, depsgraph):
 def saved(*_):
     if not bpy.data.filepath:
         return
+    from . import animation
     for obj in bpy.data.objects:
         if PROPERTY not in obj:
             continue
@@ -188,7 +191,9 @@ def saved(*_):
             shutil.copyfile(source, destination)
         modifier.filepath = bpy.path.relpath(str(destination))
         entry['path'] = str(destination)
+        before = obj[PROPERTY]
         obj[PROPERTY] = json.dumps(entry)
+        animation.relocated(obj, before)
 
 
 @persistent

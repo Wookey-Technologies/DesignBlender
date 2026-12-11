@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import time
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -63,6 +64,57 @@ class AnimationOutfitTest(unittest.TestCase):
         message = job.close('Stopped')
         self.assertIn('Kept frames 1–2', message)
         self.assertEqual([animation_cache.record(shape_object.find(r))['end'] for r in self.roots], [2, 2])
+
+    def test_moving_roots_keep_the_starting_drapes_under_playback(self):
+        self.scene.frame_set(1)
+        before = [shape_object.read(shape_object.find(root)).positions for root in self.roots]
+        for index, root in enumerate(self.roots):
+            root.keyframe_insert('location', frame=1)
+            root.keyframe_insert('rotation_euler', frame=1)
+            root.location.x += .4*(index+1)
+            root.rotation_euler.z += .2*(index+1)
+            root.keyframe_insert('location', frame=4)
+            root.keyframe_insert('rotation_euler', frame=4)
+        job = self.job()
+        self.assertEqual(complete(job), 'Animation complete')
+        # Publication must use its captured start pose even after scrubbing.
+        self.scene.frame_set(2)
+        job.close('Animation complete')
+        self.scene.frame_set(1)
+        for root, expected in zip(self.roots, before):
+            obj = shape_object.find(root)
+            self.assertTrue(animation_cache.enabled(obj))
+            animation_cache.clear(obj)
+            np.testing.assert_allclose(shape_object.read(obj).positions, expected, atol=1e-6)
+
+    def test_first_save_and_save_as_keep_a_running_cached_outfit(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            directory = Path(directory)
+            with patch.object(animation_cache, 'folder', return_value=directory/'unsaved'):
+                self.record()
+            outfit.choose(self.roots[1], self.roots[0], 'STILL')
+            job = self.job()
+            with patch.object(animation, '_job', job):
+                for name in ('First save', 'Save as'):
+                    old_path = animation_cache.record(job.participants[0].obj)['path']
+                    bpy.ops.wm.save_as_mainfile(filepath=str(directory/(name+'.blend')), check_existing=False)
+                    self.assertNotEqual(animation_cache.record(job.participants[0].obj)['path'], old_path)
+                    self.assertFalse(job.changed(bpy.context), name)
+                self.assertEqual(complete(job), 'Animation complete')
+                job.close('Animation complete')
+
+    def test_replacing_a_kept_recording_still_stops_the_outfit(self):
+        self.record()
+        outfit.choose(self.roots[1], self.roots[0], 'STILL')
+        job = self.job()
+        member = job.participants[0]
+        cache = animation_cache.writer(len(member.obj.data.vertices))
+        for _ in range(4):
+            cache.append(np.array([v.co[:] for v in member.obj.data.vertices]))
+        animation_cache.attach(member.root, member.obj, cache, 1, member.reports)
+        cache.close()
+        self.assertTrue(job.changed(bpy.context))
+        job.close('Stopped', keep=False)
 
     def test_worker_failure_leaves_both_previous_caches_and_files_untouched(self):
         previous = self.record()
