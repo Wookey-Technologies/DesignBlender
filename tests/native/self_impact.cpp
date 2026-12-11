@@ -271,6 +271,51 @@ static void fusedRestSearch()
                 "Sharing the search changed a rest-near contact plane");}
 }
 
+static void animationRestSearch()
+{
+    if (!cf::speedProfileEnabled())
+        return; // The core suite enables these counters.
+    for(bool animation:{false,true})
+    {
+        dbs_session s(1);
+        const double xyz[]={0,0,1,.1,0,1,0,.1,1};
+        const double metric[]={0,0,.1,0,0,.1};
+        const uint32_t ids[]={0,1,2}, fabricIds[]={0};
+        const uint8_t locked[3]{};
+        const dbs_fabric fabric{3000,3000,25,0,.15,0,.0006};
+        require(dbs_set_cloth(&s,xyz,xyz,locked,3,ids,metric,1,fabricIds,&fabric,1),s.message);
+        const auto before=cf::speedTotals.nanos[size_t(cf::SpeedKernel::RestNearBounds)].load();
+        require(animation?dbs_start_animation(&s,0,-INFINITY,.02):dbs_start(&s,0,-INFINITY,.02),s.message);
+        require(dbs_step(&s,1./120),s.message);
+        const auto after=cf::speedTotals.nanos[size_t(cf::SpeedKernel::RestNearBounds)].load();
+        require(animation?after==before:after>before,
+                "Animation repeated its rest-near search, or static cloth changed its search path.");
+    }
+}
+
+static void cachedClothCarry()
+{
+    dbs_session s(1);
+    const double xyz[]={0,0,0,.1,0,0,0,.1,0,0,0,.004,.1,0,.004,0,.1,.004};
+    const double rest[]={0,0,0,.1,0,0,0,.1,0,1,0,0,1.1,0,0,1,.1,0};
+    const double metric[]={0,0,.1,0,0,.1,0,0,.1,0,0,.1};
+    const uint32_t ids[]={0,1,2,3,4,5}, fabrics[]={0,0};
+    const uint8_t locked[]={1,1,1,0,0,0};
+    const dbs_fabric fabric{3000,3000,25,0,.15,0,.0006};
+    require(dbs_set_cloth(&s,xyz,rest,locked,6,ids,metric,2,fabrics,&fabric,1),s.message);
+    require(dbs_set_outfit(&s)&&dbs_set_animation_obstacles(&s),s.message);
+    require(dbs_start_animation(&s,0,-INFINITY,.02),s.message);
+    auto targets=readPoints(xyz,6);
+    for(uint32_t v=0;v<3;++v)targets[v].z+=.01;
+    double frozen[18];
+    for(uint32_t v=0;v<6;++v)for(unsigned k=0;k<3;++k)frozen[3*v+k]=targets[v][k];
+    require(dbs_animation_pose(&s,nullptr,0,frozen),s.message);
+    double result[18];require(dbs_positions(&s,result),s.message);
+    for(uint32_t v=0;v<6;++v)
+        require(std::abs(result[3*v+2]-(v<3?.01:.014))<1e-14,
+                "Cached cloth must carry its upper garment even without a moving body.");
+}
+
 static void retainedBroadMargin()
 {
     MovingCloth cloth;
@@ -407,6 +452,8 @@ int main()
     try
     {
         fusedRestSearch();
+        animationRestSearch();
+        cachedClothCarry();
         retainedBroadMargin();
         steamOutfitRest();
         lockedContacts();

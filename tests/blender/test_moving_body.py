@@ -162,6 +162,13 @@ class MovingBodyTest(unittest.TestCase):
                     self.assertLess(max(r.get('offset', 0) for r in reports), .05)
                     self.assertLessEqual(max(r.get('steps', 0) for r in reports), 5)
 
+    def test_bounded_frame_relief_clears_the_coarse_running_figure(self):
+        from moving_body import armature, run
+        result, _ = run(armature(.04), frames=90, fps=60, seconds=True,
+                        gravity=-9.81, transverse=True)
+        self.assertFalse(any(r['inside'] or r['crossings'] or r['crossing_edges'] for r in result['frames']))
+        self.assertEqual(result['frames'][-1]['limited'], 0)
+
     def test_a_loose_hem_keeps_inertia(self):
         from moving_body import fast_tube, run
         sample = fast_tube()

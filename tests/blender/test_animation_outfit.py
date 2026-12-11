@@ -128,6 +128,18 @@ class AnimationOutfitTest(unittest.TestCase):
     def test_deleting_the_active_garment_discards_the_whole_staged_range(self):
         self.deleted(1)
 
+    def test_deleting_a_garment_empty_discards_its_pending_diagnostics_too(self):
+        previous = self.record()
+        job = self.job()
+        complete(job, 2)
+        job.members[0].reports[0]['inside'] = 1
+        remaining = shape_object.find(self.roots[1])
+        bpy.data.objects.remove(self.roots[0], do_unlink=True)
+        message = job.tick(bpy.context)
+        self.assertIn('changed', message)
+        job.close(message)
+        self.assertEqual(remaining[animation_cache.PROPERTY], previous[1])
+
     def test_keep_still_uses_every_cached_frame_without_replacing_the_shirt(self):
         target = self.scene.designblender.body
         target.keyframe_insert('location', frame=1)
@@ -218,3 +230,23 @@ class AnimationOutfitTest(unittest.TestCase):
         self.assertEqual(bpy.ops.designblender.clear_animation(), {'FINISHED'})
         self.assertIsNone(animation_cache.record(shape_object.find(self.roots[1])))
         self.assertEqual(inner[animation_cache.PROPERTY], previous[0])
+
+    def test_inside_warning_names_the_affected_garment_with_frame_and_point_counts(self):
+        job = self.job()
+        complete(job, 2)
+        job.members[0].reports[0]['inside'] = 2
+        job.members[0].reports[1]['inside'] = 3
+        message = job.close('Stopped')
+        self.assertIn('Shirt: Cloth inside the body on 2 frames (up to 3 points per frame)', message)
+        self.assertIn('Use a smaller particle distance', message)
+        self.assertNotIn('Jacket: Cloth inside', message)
+
+    def test_inside_warning_also_names_a_kept_garment_without_replacing_its_cache(self):
+        previous = self.record()
+        outfit.choose(self.roots[1], self.roots[0], 'STILL')
+        job = self.job()
+        complete(job, 2)
+        job.participants[0].reports[0]['inside'] = 1
+        message = job.close('Stopped')
+        self.assertIn('Shirt: Cloth inside the body on 1 frame (up to 1 point per frame)', message)
+        self.assertEqual(shape_object.find(self.roots[0])[animation_cache.PROPERTY], previous[0])

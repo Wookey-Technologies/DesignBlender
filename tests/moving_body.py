@@ -150,6 +150,13 @@ def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_s
             elapsed = time.perf_counter()-began
             cpu = time.process_time()-cpu
             positions = sim.positions()
+            finding = report(target, positions)
+            if finding['inside']:
+                relief_start, relief_cpu = time.perf_counter(), time.process_time()
+                positions = sim.relieve_frame()
+                elapsed += time.perf_counter()-relief_start
+                cpu += time.process_time()-relief_cpu
+                finding = report(target, positions)
             assert np.isfinite(positions).all()
             assert np.abs(positions).max() < 10, 'Cloth escaped the scene'
             speed = max((np.linalg.norm(a.positions-b.positions, axis=1).max(initial=0)*fps
@@ -165,7 +172,7 @@ def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_s
             previous = target
             reports.append(dict(frame=frame, seconds=elapsed, cpu_seconds=cpu, steps=steps,
                                 body_speed=float(speed), drift=float(drift), offset=float(np.linalg.norm((positions.mean(axis=0)-center)[:2])),
-                                limited=sim.animation_refusals(), **report(target, positions)))
+                                limited=sim.animation_refusals(), **finding))
         return dict(points=len(data.positions), fps=fps, frames=reports), positions
     finally:
         sim.close()

@@ -143,3 +143,28 @@ Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-simulate-*.png`
 and inspected. The blue cropped jacket is visibly outside the gold shirt at
 the neckline and hem; the red band lies over the teal blanket while the legs
 move. No images from a refused cached-cloth run are presented as new results.
+
+## Shared search and frame relief (#141)
+
+Animation now reuses the outfit's rest-near contact search for a single garment
+too. Static single garments retain their original path. The 8,334-point walking
+trousers comparison over 12 frames at 24 fps takes 8.594 s/frame on main and
+8.315 s/frame here, with maximum coordinate difference 0 m and identical cache
+bits. This is a small removal of repeated work, not a new solver design.
+
+Before recording a frame with cloth inside the body, the backend tries one
+existing bounded outward correction. Swept cloth, element and endpoint
+checks remain in place. Already clean frames are untouched. The coarse running
+figure now stays outside in all 90 frames; the released-arm case also recovers.
+An impossible prescribed pinch can still enclose cloth. Warnings name the
+affected garment and give frame and point counts, with advice to reduce the
+particle distance. Brief order reversals at 10 mm remain documented, not fixed.
+
+Final validation for #155 and #141: `DESIGNBLENDER_TEST_JOBS=2 scripts/test.sh`
+passed 1,612 tests, zero skipped and zero failed jobs in 1,057.7 seconds.
+`scripts/test_ui.sh` passed all 249 tests with no logged tracebacks; Blender's
+elapsed time was 468.37 seconds. The unchanged 10,000-point Fit Map pointer
+check passed at 3.59 ms. The main reference libraries were built locally so the
+three optional static bitwise checks ran too. Native checks pass with and
+without profile counters. Other platforms, production character animations,
+long ranges and the complete moving-body stress grid were not rerun.

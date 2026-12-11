@@ -297,6 +297,14 @@ class _Simulation:
         self.step(seconds)
         self._bodies, self._matrix = bodies, matrix
 
+    def relieve_frame(self):
+        from .moving import surface
+        vertices, _ = surface(self._bodies)
+        xyz = _array(vertices, np.float64, len(vertices), 3)
+        positions = self.positions()
+        self._call('animation_pose', xyz.ctypes.data, len(xyz), positions.ctypes.data)
+        return self.positions()
+
     def animation_refusals(self):
         return self._library.dbs_animation_refusals(self._session)
 

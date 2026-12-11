@@ -191,6 +191,11 @@ class Runner:
                         raise SolverError(f"Frame {frame}: the cloth has invalid coordinates.")
                     from .moving import diagnostics
                     report = diagnostics(data, bodies, positions)
+                    if report['inside']:
+                        positions = simulation.relieve_frame()
+                        if not np.isfinite(positions).all():
+                            raise SolverError(f"Frame {frame}: the cloth has invalid coordinates.")
+                        report = diagnostics(data, bodies, positions)
                     limited = simulation.animation_refusals()
                     report['limited'] = limited - refusals
                     refusals = limited

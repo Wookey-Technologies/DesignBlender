@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from designblender.solver import Body
-from designblender.solver.moving import Binding, Motion, PosePath
+from designblender.solver.moving import Binding, Motion, PosePath, diagnostics
 from designblender.solver.sansar_clothfit import _Simulation
 
 
@@ -76,3 +76,12 @@ class MovingFrameTest(unittest.TestCase):
         after = Body(before.positions.copy(), before.triangles)
         after.positions[2] = (np.sqrt(2), np.sqrt(2), 0)
         self.assertGreater(PosePath(before, after).deformation(np.ones(3, bool), .01), .1)
+
+    def test_inside_counts_belong_to_their_own_garment(self):
+        points = np.array(((.1, .1, .1), (.2, .1, .1), (.1, .2, .1),
+                           (5, 0, 0), (6, 0, 0), (5, 1, 0)))
+        data = SimpleNamespace(triangles=np.array(((0, 1, 2), (3, 4, 5))), seams=[],
+                               garments=[slice(0, 3), slice(3, 6)])
+        report = diagnostics(data, [self.body], points)
+        self.assertEqual(report['inside'], 3)
+        self.assertEqual(report['garment_inside'], [3, 0])

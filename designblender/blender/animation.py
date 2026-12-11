@@ -100,8 +100,8 @@ class Job:
             entries.append((root.name, data, False))
         data, ranges = cloth_scene.combine(entries)
         outfit.remember(self.root, choices)
-        for member, region in zip(self.participants, ranges):
-            member.region = region
+        for index, (member, region) in enumerate(zip(self.participants, ranges)):
+            member.index, member.region = index, region
             if not member.still:
                 member.obj = shape_object.find(member.root)
                 if member.obj is None:
@@ -159,11 +159,15 @@ class Job:
             return
         frame, positions, report = result
         # Use the submitted pose even if the designer scrubbed while waiting.
-        for member in self.members:
-            inverse = member.pending_inverse
-            own = positions[member.region]
-            member.cache.append(own @ inverse[:3, :3].T + inverse[:3, 3])
-            member.reports.append(dict(frame=frame, **report))
+        for member in self.participants:
+            own_report = {key: value for key, value in report.items() if key != 'garment_inside'}
+            if 'garment_inside' in report:
+                own_report['inside'] = report['garment_inside'][member.index]
+            member.reports.append(dict(frame=frame, **own_report))
+            if not member.still:
+                inverse = member.pending_inverse
+                own = positions[member.region]
+                member.cache.append(own @ inverse[:3, :3].T + inverse[:3, 3])
         self.completed = frame
 
     def tick(self, context):
@@ -227,13 +231,18 @@ class Job:
             from . import surface_parts
             for member in self.members:
                 surface_parts.refresh(member.root)
-        inside = [str(r['frame']) for r in self.reports if r['inside']]
-        crossings = [str(r['frame']) for r in self.reports if r['crossings']]
-        if inside:
-            message += '. Cloth inside the body on frames ' + ', '.join(inside)
+        for member in self.participants if keep else []:
+            inside = [r for r in member.reports if r['inside']]
+            if inside:
+                count, points = len(inside), max(r['inside'] for r in inside)
+                message += (f'. {member.root.name}: Cloth inside the body on {count} '
+                    + ('frame' if count == 1 else 'frames') + f' (up to {points} '
+                    + ('point' if points == 1 else 'points')
+                    + ' per frame). Use a smaller particle distance')
+        crossings = [str(r['frame']) for r in self.reports if keep and r['crossings']]
         if crossings:
             message += '. Cloth crossings on frames ' + ', '.join(crossings)
-        limited = [str(r['frame']) for r in self.reports if r.get('limited')]
+        limited = [str(r['frame']) for r in self.reports if keep and r.get('limited')]
         if limited:
             message += '. Cloth movement was limited on frames ' + ', '.join(limited)
         return message
@@ -292,7 +301,7 @@ class DESIGNBLENDER_OT_simulate_animation(Operator):
             _message = 'Stopped: ' + str(error)
         finally:
             _job = None
-        warning = _message.startswith('Stopped:') or any(r['inside'] or r['crossings'] for r in self.job.reports)
+        warning = _message.startswith('Stopped:') or any(r['inside'] or r['crossings'] for m in self.job.participants for r in m.reports)
         self.report({'WARNING'} if warning else {'INFO'}, _message)
         state.redraw(context)
 

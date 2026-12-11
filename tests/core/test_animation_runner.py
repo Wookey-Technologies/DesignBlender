@@ -116,6 +116,32 @@ class AnimationRunnerTest(unittest.TestCase):
         idle.stop()
         self.assertFalse(idle.alive())
 
+    def test_only_a_frame_with_inside_points_requests_bounded_relief(self):
+        class Relief(Simulation):
+            corrections = 0
+
+            def relieve_frame(self):
+                self.corrections += 1
+                self.positions_now[:, 0] += 3
+                return self.positions()
+
+        sim = Relief()
+        sim.positions_now += (.2, .2, .2)
+        body = Body(np.array(((0, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 2)), float),
+                    np.array(((0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3))))
+        runner = Runner(sim, self.data(sim), [body], animation=True)
+        try:
+            for frame in (1, 2):
+                runner.submit_frame(frame, [body], np.eye(4), 1/24)
+                wait(lambda: runner._completed_frame is not None or runner.state == 'failed')
+                self.assertNotEqual(runner.state, 'failed', runner.error)
+                _, points, report = runner.take_frame()
+                self.assertEqual(report['inside'], 0)
+                self.assertGreater(points[:, 0].min(), 3)
+                self.assertEqual(sim.corrections, 1)
+        finally:
+            runner.stop()
+
     def test_changed_connectivity_is_refused_before_it_reaches_the_worker(self):
         sim = Simulation()
         before = Body(sim.positions(), np.array(((0, 1, 2),)))
@@ -125,5 +151,20 @@ class AnimationRunnerTest(unittest.TestCase):
             with self.assertRaisesRegex(SolverError, 'topology'):
                 runner.submit_frame(2, [after], np.eye(4), 1/24)
             self.assertEqual(sim.steps, 0)
+        finally:
+            runner.stop()
+
+    def test_invalid_relief_cannot_publish_a_completed_frame(self):
+        sim = Simulation()
+        sim.positions_now += (.2, .2, .2)
+        sim.relieve_frame = lambda: np.full((3, 3), np.nan)
+        body = Body(np.array(((0, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 2)), float),
+                    np.array(((0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3))))
+        runner = Runner(sim, self.data(sim), [body], animation=True)
+        try:
+            runner.submit_frame(2, [body], np.eye(4), 1/24)
+            wait(lambda: runner.state == 'failed')
+            self.assertIn('invalid coordinates', runner.error)
+            self.assertIsNone(runner.take_frame())
         finally:
             runner.stop()

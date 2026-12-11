@@ -93,6 +93,9 @@ class Simulation(Protocol):
     def set_pins(self, pins) -> None:
         """Replace the persistent patch holds while the cloth keeps running."""
         ...
+    def relieve_frame(self) -> np.ndarray:
+        """Bounded, collision-checked relief after a frame left points inside."""
+        ...
     def close(self) -> None: ...
 
 

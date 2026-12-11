@@ -316,3 +316,68 @@ Frames 1, 4 and 10 were rendered to `build/animated-outfit-*-simulate-*.png`
 and inspected. The blue cropped jacket is visibly outside the gold shirt at
 the neckline and hem; the red band lies over the teal blanket while the legs
 move. No images from a refused cached-cloth run are presented as new results.
+
+## Limited moving-body follow-up (#141)
+
+Timed body poses deliberately use cloth-only endpoint validation, so an
+intersecting arm can continue through a pinch. That validation does not prove
+that cloth is outside a solid body. The existing outward relief ran before the
+cloth solve; world inertia and a coarse surface could leave points inside again
+at the completed frame. Later rejected solves retained that carried pose.
+
+Completed frames now receive a volume check before recording. Only a frame with
+inside points asks the backend for bounded relief: one application
+of the existing half-query-radius correction.
+Each application keeps the existing smoothing, swept cloth, element and endpoint
+checks. No body pose, frame time, damping or query radius changes. Cloth that
+was already outside receives no correction. Remaining inside points produce a
+plain per-garment warning with affected frame and point counts and advice to
+use a smaller particle distance.
+
+The original 40 mm runner at 60 fps was reproduced: seven of 316 points remained
+inside, 28.274 mm deep, across 17 frames. Simply doubling the pose steps made
+this worse: 38 final points, 35.311 mm deep, 28 affected frames and 2,933 refusals.
+It was not adopted. Bounded completed-frame relief leaves all 90 stored frames
+outside, with zero conservative crossing warnings, independent transverse
+crossings or refusals. The ordinary step budget remains 8.478 steps/frame.
+The 40 mm/24 fps pressed-arm example changes from one final inside point to
+zero, with its last inside frame at 21 of 36 instead of 36. The prescribed
+pinch still encloses up to 31 points on 18 frames; those frames remain warned.
+Its conservative and transverse crossing counts are both zero after this pass.
+`build/issue-141-*.json` retains the before, doubled-step and relief results.
+Eight repeated corrections were also tried, but regressed a faster 25 mm pinch
+at 60 fps. The single correction clears that pinch and keeps the 40 mm runner
+clean, so the repeated correction was rejected.
+
+The 8,334-point trousers profile covered the original 36 frames at 24 fps.
+It made 6,157 separate rest-near searches, including the initial static drape;
+these took 22.662 seconds of the instrumented run. Ordinary contact gathering
+also searched the same geometry (45.574 seconds). Animation now uses the
+outfit's existing combined search and keeps the original vertex-then-edge
+constraint order. Static single garments retain their old search path.
+The one-thread tube and walking-skirt comparisons still match every native
+coordinate bit and float32 cache bit over 37 frames each (maximum difference
+0 m). The native regression verifies that animation no longer calls the extra
+search and that static simulation still does.
+
+A separate paired trousers comparison alternates main and this branch for
+12 frames at 24 fps, without profile timers. It measures 8.594 versus 8.315
+seconds/frame, with maximum coordinate difference 0 m and identical float32
+cache bits on every frame. Every checked frame is outside the body with zero
+cloth crossing warnings. This removes clear repeated work; it does not solve
+the remaining articulated-motion cost. The 36-frame profile shared the machine
+with rendering, and the paired run overlapped a small motion experiment.
+`tests/measure_trousers.py` and `build/trousers-comparison.json` retain the check.
+
+The 10 mm layer-order issue is documented only: the earlier measured reversals
+of 0.251 mm at 24 fps and 4.306 mm at 60 fps remain unresolved. No layer-order
+solver change or full spacing/frame-rate stress grid was made for #141.
+
+Final validation for #155 and #141: `DESIGNBLENDER_TEST_JOBS=2 scripts/test.sh`
+passed 1,612 tests, zero skipped and zero failed jobs in 1,057.7 seconds.
+`scripts/test_ui.sh` passed all 249 tests with no logged tracebacks; Blender's
+elapsed time was 468.37 seconds. The unchanged 10,000-point Fit Map pointer
+check passed at 3.59 ms. The main reference libraries were built locally so the
+three optional static bitwise checks ran too. Native checks pass with and
+without profile counters. Other platforms, production character animations,
+long ranges and the complete moving-body stress grid were not rerun.

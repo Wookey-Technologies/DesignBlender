@@ -432,7 +432,9 @@ follows that garment's existing playback as a moving obstacle. Animate a shirt
 once, then keep it while trying different jackets. Its recording must be current
 and cover the whole requested range; otherwise choose **Simulate Too** or animate
 it first. If its motion cannot pass safely through the outfit, the run stops and
-asks you to choose **Simulate Too**.
+asks you to choose **Simulate Too**. Some sewn tops and draped blankets still
+need **Simulate Too**: their cached motion may be refused even when animating
+them together works.
 
 Stop keeps the same completed frames for every moving garment. A failed run,
 changed garment, Undo or file load leaves previous recordings untouched. New
@@ -492,9 +494,15 @@ follow the garment's Empty when it is animated. Fastened buttons, elastic,
 shrinkage and the size saved by Fit continue to work.
 
 Keep the body's evaluated points and faces the same throughout the range.
-A modifier that changes their number or order stops at that frame and keeps
-earlier frames. Openings keep the same closing triangles throughout the run;
+A modifier that changes their number or order stops the run and leaves previous
+recordings unchanged. Openings keep the same closing triangles throughout the run;
 intersecting shells are not joined together for animation.
+
+After a run, a warning names any garment left inside the body and gives the
+number of affected frames and the largest point count in a frame. Use a smaller
+particle distance for coarse cloth on fast limbs or a released pinch. Inspect
+close layers too: at 10 mm, layers can briefly reverse order even without a
+cloth crossing warning.
 
 Detailed parts can slow playback. On a 10,000-point garment with one of each
 treatment, measured frame updates took the times below on an Apple M4 Max

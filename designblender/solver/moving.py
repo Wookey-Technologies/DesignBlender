@@ -40,7 +40,10 @@ def diagnostics(data, bodies, positions):
                 inside.update(finding.vertices.tolist())
                 deepest = max(deepest, finding.detail['deepest'])
     crossing = checks.check_cloth_crossings(positions, data.triangles, data.seams)
-    return dict(inside=len(inside), crossings=crossing.detail['pairs'], deepest_mm=deepest*1000)
+    report = dict(inside=len(inside), crossings=crossing.detail['pairs'], deepest_mm=deepest*1000)
+    if getattr(data, 'garments', []):
+        report['garment_inside'] = [sum(region.start <= v < region.stop for v in inside) for region in data.garments]
+    return report
 
 
 def basis(corners):
