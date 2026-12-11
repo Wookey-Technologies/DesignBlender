@@ -276,6 +276,17 @@ class DiamondDartTest(ShapingTest):
 
 
 class CutTest(ShapingTest):
+    def test_cut_uses_an_unused_piece_name(self):
+        g = doc.new_garment("Cut names")
+        piece = add_rectangle(g, "Front", 0.4, 0.5)
+        add_rectangle(g, "Front 2", 0.2, 0.3)
+        line = add_internal_line(
+            g, piece, [(0, 0), (0, 0)],
+            attach_ends={0: piece.outline[0].start, -1: piece.outline[2].start},
+        )
+        _, new_id = shaping.cut(g, line.id)
+        self.assertEqual(g.piece(new_id).name, "Front 3")
+
     def test_open_cut_preserves_area_ids_seams_lines_and_placement(self):
         g = two_panels()
         front, back = g.pieces
