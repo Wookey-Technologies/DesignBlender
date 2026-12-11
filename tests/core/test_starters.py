@@ -699,7 +699,33 @@ class StarterHelpersTest(unittest.TestCase):
         # A new field must be carried over in merge_garment before it is added here.
         self.assertEqual({f.name for f in dataclasses.fields(document.Garment)}, {
             "name", "default_fabric", "fabrics", "pieces", "seams", "pairs", "guides",
-            "particle_distance", "next_id", "attachments", "stitches", "elastics"})
+        "particle_distance", "next_id", "attachments", "stitches", "elastics", "trims"})
+
+    def test_trim_starter_round_trip_renewal_and_merge(self):
+        from designblender.core import fabrics, trims
+        source = starters.draft_sleeveless_top()
+        piece = source.pieces[0]
+        fabric = fabrics.add_fabric(source)
+        trim = trims.add_trim(source, spans=[document.Span(piece.outline[0].id, .2, .8)],
+                              kind='binding', width=.006, fabric=fabric.id, color=(.2, .3, .4))
+        saved = starters.prepare_for_save(source)
+        loaded = document.loads(document.dumps(saved))
+        self.assertEqual(loaded.trims, source.trims)
+        fresh = starters.renew_ids(loaded)
+        self.assertEqual(len(fresh.trims), 1)
+        document.validate(fresh)
+        target = starters.draft_skirt()
+        before = document.dumps(source)
+        _, mapping = starters.merge_garment(target, loaded)
+        copied, = target.trims
+        self.assertEqual(copied.id, mapping[trim.id])
+        self.assertNotEqual(copied.id, trim.id)
+        self.assertEqual(copied.spans, [document.Span(mapping[piece.outline[0].id], .2, .8)])
+        self.assertEqual(copied.fabric, mapping[fabric.id])
+        self.assertEqual((copied.kind, copied.width, copied.color), (trim.kind, trim.width, trim.color))
+        self.assertEqual(document.dumps(source), before)
+        self.assertEqual(document.loads(document.dumps(target)), target)
+        document.validate(target)
 
     def test_merged_pieces_keep_their_own_particle_distance(self):
         target, source = starters.draft("tube"), starters.draft("scarf")

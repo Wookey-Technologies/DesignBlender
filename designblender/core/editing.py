@@ -229,7 +229,7 @@ def _rewrite_spans(garment, rewrite):
     a whole side and marks that lose all spans are removed.
     """
     for collection, sides in ((garment.seams, ("a", "b")), (garment.attachments, ("spans",)),
-                              (garment.stitches, ("spans",)), (garment.elastics, ("spans",))):
+                              (garment.stitches, ("spans",)), (garment.elastics, ("spans",)), (garment.trims, ("spans",))):
         kept = []
         for item in collection:
             for side in sides:
@@ -370,10 +370,10 @@ def _copy_pieces(garment, piece_ids):
             for span in seam.a + seam.b:
                 span.edge = new[span.edge]
             garment.seams.append(seam)
-    for collection, kind in ((garment.attachments, 'attachment'), (garment.elastics, 'elastic')):
+    for collection, kind in ((garment.attachments, 'attachment'), (garment.elastics, 'elastic'), (garment.trims, 'trim')):
         for item in list(collection):
             spans = [s for s in item.spans if s.edge in new]
-            if spans and (kind == 'elastic' or len(spans) == len(item.spans)):
+            if spans and (kind in ('elastic', 'trim') or len(spans) == len(item.spans)):
                 other = copy.deepcopy(item)
                 other.id = garment.new_id(kind)
                 other.spans = [Span(new[s.edge], s.start, s.end) for s in spans]

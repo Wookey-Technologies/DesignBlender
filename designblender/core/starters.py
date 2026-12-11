@@ -3218,7 +3218,7 @@ def prepare_for_save(garment, root_matrix=None):
     """Return a clean copy ready to save as a starter (free placements, no guides).
 
     Preserves fabrics, graphics image keys, seams, pairs, symmetry, stitches,
-    buttons, buttonholes, attachments, elastics and pins. Any guide placement
+    buttons, buttonholes, attachments, elastics, trims and pins. Any guide placement
     is converted to an equivalent free placement so the starter is portable.
     """
     copy_g = copy.deepcopy(garment)
@@ -3412,7 +3412,7 @@ def merge_garment(target, source, replace_default_fabric=False):
                 if btn.hole is None:
                     btn.fastened = False
 
-    # Seams, pairs, attachments, stitches, elastics.
+    # Seams, pairs and edge treatments.
     for seam in src.seams:
         seam.id = renew(seam.id)
         seam.a = [Span(id_map[s.edge], s.start, s.end) for s in seam.a]
@@ -3436,6 +3436,12 @@ def merge_garment(target, source, replace_default_fabric=False):
         el.id = renew(el.id)
         el.spans = [Span(id_map[s.edge], s.start, s.end) for s in el.spans]
         target.elastics.append(el)
+    for trim in src.trims:
+        trim.id = renew(trim.id)
+        trim.spans = [Span(id_map[s.edge], s.start, s.end) for s in trim.spans]
+        if trim.fabric is not None:
+            trim.fabric = id_map[trim.fabric]
+        target.trims.append(trim)
 
     document.validate(target)
     return new_piece_ids, id_map
