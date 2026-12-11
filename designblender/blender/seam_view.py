@@ -180,7 +180,7 @@ def labels(layout, context, text, rows=0):
 
 def panel(layout, context):
     display = current(context)
-    if display is None:
+    if display is None or not display.measure.seams:
         return
     box = layout.column(align=True)
     gaps = display.gaps
