@@ -63,3 +63,53 @@ def test_print_and_fabric_layout_ui(ui):
     s.show_layout_preview = False
     yield
     assert state.root(bpy.context)[store.PROPERTY] == before_json
+
+
+def test_print_sizes_choice_with_real_clicks(ui):
+    from designblender.core import sizes
+    g = starters.draft('tshirt')
+    sizes.rename(g, g.base_size, 'M')
+    sizes.from_percent(g, {'S': 95, 'L': 105})
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    before = root[store.PROPERTY]
+    s = bpy.context.scene.designblender_print
+    s.print_sizes = 'CURRENT'
+    s.layout_sizes = 'CURRENT'
+    ui.area.spaces.active.show_region_ui = True
+    state.redraw(bpy.context)
+    yield
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    sidebar.active_panel_category = 'Print'
+    for _ in range(8):
+        yield
+    ui.screenshot('print_sizes_before_click')
+    # Click the Sizes field, then the second entry in its popup.
+    ui.at = (sidebar.x + int(sidebar.width*.68), sidebar.y + sidebar.height - 81)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    ui.send('LEFTMOUSE', 'PRESS')
+    yield
+    ui.send('LEFTMOUSE', 'RELEASE')
+    yield
+    ui.screenshot('print_sizes_popup')
+    ui.at = (ui.at[0], ui.at[1] - 42)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    ui.send('LEFTMOUSE', 'PRESS')
+    yield
+    ui.send('LEFTMOUSE', 'RELEASE')
+    for _ in range(5):
+        yield
+    assert s.print_sizes == 'ALL', 'The Sizes dropdown did not choose All Sizes Nested'
+    print_tools.cached_print_plan(bpy.context)
+    while print_tools.summary_is_stale(bpy.context, 0):
+        yield
+    plan, error = print_tools.cached_print_plan(bpy.context)
+    assert error is None and plan.size_names == ['M', 'S', 'L']
+    with ui.context():
+        bpy.ops.designblender.frame_pattern(everything=True)
+    yield
+    ui.screenshot('print_sizes_after_click')
+    assert root[store.PROPERTY] == before
+    assert state.garment(bpy.context).current_size == 'M'
