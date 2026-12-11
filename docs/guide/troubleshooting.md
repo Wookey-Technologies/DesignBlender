@@ -22,6 +22,11 @@ or the shape before a simulation run.
 
 | Message or problem | What to do |
 | --- | --- |
+| **Unlock the picture first** | Click the lock beside the picture's name in Reference Pictures. |
+| **Blender can't read this picture** | Save it as PNG or JPEG. Phones often save photos as HEIC, which Blender can't open. |
+| **Picture file not found** | The image file was moved or deleted. Click the folder button below the message to find it again; the picture keeps its place and size. Packing images into the Blender file avoids this. |
+| A photo comes in sideways | Choose the **Pictures** tool, press **R**, type `90` and press **Enter**. |
+| **Mark the four corners of a rectangle** | Two corners are too close together, or three lie on one line. Click near a wrong mark to move it. |
 | **A piece needs at least 3 corners** | Add another corner before Enter. Esc discards the unfinished piece. |
 | **The outline crosses itself** | Backspace removes the last corner. Continue around the outline in order without crossing an earlier edge. |
 | **Two corners are at the same place** or an edge shrinks to nothing | Separate the corners, or cancel the edit. Zoom in before placing short edges. |

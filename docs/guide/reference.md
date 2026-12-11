@@ -93,6 +93,30 @@ the hidden side of a fold. Crossings with existing internal lines are refused;
 cancel and draw each part separately, ending on the existing line. A pattern
 edit makes a recorded animation older, as with drawing in the Pattern Editor.
 
+## Reference pictures
+
+Open **Reference Pictures** in the Pattern Editor sidebar to draw over a scan,
+photo or sketch. [Trace a paper pattern](trace-a-picture.md) shows the whole
+job. A garment can have several pictures. They lie behind the pieces, and no
+drawing or selecting tool can touch them.
+
+| Control | Use and steps | Keys and limits |
+| --- | --- | --- |
+| **Add Picture** | Choose an image file. Without a garment, this also creates one. A new picture is 1 m along its longer side until you set its size. | PNG, JPEG, TIFF, TGA, EXR, BMP and WebP. Transparent parts show as white paper. The newest picture lies on top. |
+| List | Click a picture to choose it. Double-click to rename it. The eye hides it; the lock keeps it from being moved, resized or removed. **−** removes it. | The controls below the list work on the chosen picture. |
+| **Opacity** | How strongly the picture shows. | Also works on a locked picture. |
+| **Set Real Size** | Click the two ends of a length you know, type the real distance and press **Enter**. | Distances are in **Garment > Unit**, or type a unit, such as `4in`. Click again to move the nearer mark. The wheel zooms on the pointer. **Backspace** takes back a typed character, then a mark. **Esc** cancels. Without typing, it shows the distance between the marks, so it can also check a size. |
+| **Straighten** | Click the two ends of a line that should be level or upright, then press **Enter**. | Uses the nearer direction. **X** makes the line level and **Y** upright. |
+| **Correct Perspective** | For a photo taken at an angle. Click the four corners of a flat rectangle in any order, type its `width x height` and press **Enter**. | This also sets the size and makes the rectangle level. The sides show which one gets which number. Parts of the photo much farther from the camera than the rectangle are left out. It can't correct a bent page or a lens that curves straight lines. |
+| **Width (mm)**, **Rotation** | Resize or turn the whole picture about its middle. | Use **Set Real Size** for an exact size. |
+| **Pictures** tool | Drag a picture to move it, a corner to resize it, or the round handle to turn it. Or use **G**, **R** and **S**. | Type a distance, degrees or a factor. **X** or **Y** moves along one axis. **Shift** uses 15° steps. **Ctrl** resizes from the middle. **X** or **Delete** removes the chosen picture. |
+
+Pictures are saved with the garment in the Blender file and are copied and
+appended with it. All sizes and colorways share them. They are ordinary Blender images: use **File > External
+Data** to pack them into the file. They never appear in prints, pattern files,
+Sansar exports, saved starters or the fabric. **Home** frames them along with
+the pieces; hide a picture to leave it out.
+
 ## Pattern from a surface
 
 Select mesh faces in **Edit Mode**, then click **3D View > N > DesignBlender >
