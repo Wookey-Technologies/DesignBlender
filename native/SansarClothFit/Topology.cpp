@@ -32,6 +32,8 @@ uint32_t Topology::addInPlace(const MeshInput& m, bool active, Soa3& p, Soa3& r)
     if(!std::isfinite(m.bending)||m.bending<0||m.bending>1e9)throw std::runtime_error("invalid bending stiffness");
     if (!m.pins.empty() && m.pins.size() != m.positions.size())
         throw std::runtime_error("pin/position count mismatch");
+    if (!m.locked.empty() && m.locked.size() != m.positions.size())
+        throw std::runtime_error("locked/position count mismatch");
     for (auto p : m.pins)
         if (!std::isfinite(p) || p < 0 || p > 1)
             throw std::runtime_error("pin weight outside [0,1]");
@@ -65,6 +67,7 @@ uint32_t Topology::addInPlace(const MeshInput& m, bool active, Soa3& p, Soa3& r)
         r.push(m.rest.empty() ? m.positions[i] : m.rest[i]);
         contactRest.push(m.rest.empty() ? m.positions[i] : m.rest[i]);
         vertexMesh.push_back(id);
+        vertexLocked.push_back(!m.locked.empty() && m.locked[i]);
     };
     std::shared_ptr<ArbitraryCollider> arbitrary;
     std::vector<uint32_t> compact;
@@ -209,6 +212,9 @@ double Topology::vertexFaceContactGap(uint32_t v, Triangle f, double gap) const 
     auto mesh=vertexMesh[v];
     if(mesh!=vertexMesh[f[0]]||meshes[mesh].solid)return gap;
     Vec3 p=contactRest.get(v),a=contactRest.get(f[0]),b=contactRest.get(f[1]),c=contactRest.get(f[2]);
+    if(!scaledSewnRestGap)for(unsigned axis=0;axis<3;++axis)
+        if(p[axis]<std::min({a[axis],b[axis],c[axis]})-1.1*gap-1e-12 ||
+           p[axis]>std::max({a[axis],b[axis],c[axis]})+1.1*gap+1e-12)return gap;
     double distance=length(p-closestTriangle(p,a,b,c).point);
     if(!scaledSewnRestGap)return distance<1.1*gap?0:gap;
     auto path=[&](uint32_t i) {
@@ -227,6 +233,9 @@ double Topology::edgeContactGap(uint32_t a,uint32_t b,uint32_t c,uint32_t d,doub
     auto mesh=vertexMesh[a];
     if(mesh!=vertexMesh[c]||meshes[mesh].solid)return gap;
     Vec3 pa=contactRest.get(a),pb=contactRest.get(b),pc=contactRest.get(c),pd=contactRest.get(d);
+    if(!scaledSewnRestGap)for(unsigned axis=0;axis<3;++axis)
+        if(std::max(pa[axis],pb[axis])<std::min(pc[axis],pd[axis])-1.1*gap-1e-12 ||
+           std::max(pc[axis],pd[axis])<std::min(pa[axis],pb[axis])-1.1*gap-1e-12)return gap;
     auto cp=closestEdges(pa,pb,pc,pd);double distance=length(cp.a-cp.b);
     if(!scaledSewnRestGap)return distance<1.1*gap?0:gap;
     auto path=[&](uint32_t i) {

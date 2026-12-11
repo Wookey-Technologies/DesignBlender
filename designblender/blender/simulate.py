@@ -127,13 +127,13 @@ class DESIGNBLENDER_OT_simulate(Operator):
                 entries.append((other.name, obstacle.data, True))
                 continue
             member = self if other == root else SimpleNamespace()
-            drape_run.prepare(member, other, bodies, settings,
-                              lambda message, name=other.name: self.report(
-                                  {'WARNING'}, f'{name}: {message}' if multiple else message))
+            drape_run.prepare(member, other, bodies, settings)
             self.members.append(member)
             entries.append((other.name, member.data, False))
         for member in self.members:
             drape_run.resize(member)
+            for warning in member.warnings:
+                self.report({'WARNING'}, f'{member.root}: {warning}' if multiple else warning)
         entries = [(name, next((m.data for m in self.members if m.root == name), data), still)
                    for name, data, still in entries]
         combined, ranges = cloth_scene.combine(entries)
@@ -169,7 +169,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if self.body != (target and (target.name, target.matrix_world)):
             return "body"
         root = state.root(context)
-        if root is None or root.name != self.root or root[store.PROPERTY] != self.saved:
+        if root is None or root.name != self.root or not store.same_cloth(self.saved, root[store.PROPERTY]):
             return "garment"
         for member in self.members:
             changed = drape_run.changed(member, context.scene)

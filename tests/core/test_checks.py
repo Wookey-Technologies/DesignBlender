@@ -93,6 +93,24 @@ def make_two_piece_tube(radius=0.22, height=0.5, segs=12, rings=8, flip_back=Fal
 
 
 class BodyPenetrationTest(unittest.TestCase):
+    def test_folded_remesh_sliver_does_not_report_exterior_cloth_inside(self):
+        # Opposite normals on a zero-volume fin used to normalize roundoff.
+        vertices = np.array([
+            [.00029778757016174495, .17401334643363953, 1.1202151775360107],
+            [-.0008157692500390112, .1743803471326828, 1.1302424669265747],
+            [-.0002977890253532678, .17401334643363953, 1.1202151775360107],
+            [.0008157711126841605, .1743803471326828, 1.1302424669265747],
+            [-1,-1,0], [1,-1,0], [0,.6,2], [0,.5,2]])
+        triangles = np.array([[1,3,0], [3,2,0], [0,2,1], [2,3,1],
+                              [4,6,5], [4,5,7], [4,7,6], [5,6,7]])
+        points = np.array([[.00331207,.1873844,1.1200315], [0,-.225,1]])
+        for perturbation in (0., -1e-15):
+            with self.subTest(perturbation=perturbation):
+                perturbed = vertices.copy()
+                perturbed[0, 1] += perturbation
+                finding = checks.check_body_penetration(perturbed, triangles, points)
+                np.testing.assert_array_equal(finding.vertices, [1])
+
     def test_sheet_pushed_into_sphere(self):
         sv, st = make_uv_sphere(radius=0.20, u_segs=32, v_segs=20)
         # Sheet at x = 0.16 (4 cm inside the sphere at center) spanning y, z in [-0.25, 0.25].

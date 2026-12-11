@@ -30,9 +30,11 @@ def stop():
 
 def accept(root, before, after):
     """Let a running job carry on after a save that changed only colors."""
-    if _job is not None and _job.root == root and _job.document == before:
-        _job.document = after
-        return _job
+    if _job is not None:
+        for member in _job.members:
+            if member.root == root and store.same_cloth(member.document, before):
+                member.document = after
+                return member
     return None
 
 
@@ -125,7 +127,7 @@ class Job:
                 or self.scene.designblender.body != self.target
                 or (self.target is not None and self.target.name not in self.scene.objects)
                 or any(member.root.name not in self.scene.objects
-                    or member.root[store.PROPERTY] != member.document
+                    or not store.same_cloth(member.document, member.root[store.PROPERTY])
                     or shape_object.find(member.root) != member.obj
                     or member.obj.data.session_uid != member.mesh or member.obj.mode != 'OBJECT'
                     or animation_cache.stamp(member.obj) != member.shape for member in self.members))

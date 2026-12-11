@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Time one and two 5,000-point garments with the same solver settings."""
+"""Time 5,000-point garments alone, over kept cloth, and moving together."""
 import json
 from pathlib import Path
 import sys
@@ -27,8 +27,11 @@ def sheet(height):
 
 def main():
     results = {}
-    for count in (1, 2):
-        data, _ = combine([(name, sheet(1+.004*index), False) for index, name in enumerate(('Shirt', 'Jacket')[:count])])
+    for key, entries in (
+            ('1', [('Jacket', sheet(1.004), False)]),
+            ('still', [('Shirt', sheet(1), True), ('Jacket', sheet(1.004), False)]),
+            ('2', [('Shirt', sheet(1), False), ('Jacket', sheet(1.004), False)])):
+        data, _ = combine(entries)
         samples = []
         for repeat in range(3):
             sim = solver.backend().start(data, gravity=-9.81)
@@ -41,9 +44,10 @@ def main():
                 samples.append((time.perf_counter()-start)/60)
             finally:
                 sim.close()
-        results[str(count)] = dict(points=len(data.positions), steps_per_repeat=60, repeats=3,
+        results[key] = dict(points=len(data.positions), moving_points=int((~data.locked).sum()), steps_per_repeat=60, repeats=3,
                                   seconds_per_step=float(np.median(samples)), samples=samples)
     results['ratio'] = results['2']['seconds_per_step']/results['1']['seconds_per_step']
+    results['still_ratio'] = results['still']['seconds_per_step']/results['1']['seconds_per_step']
     output = ROOT/'build'/'outfit-timing.json'
     output.write_text(json.dumps(results, indent=2)+'\n')
     print(json.dumps(results, indent=2), flush=True)

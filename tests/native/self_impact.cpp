@@ -190,7 +190,11 @@ static void oneSolvePerStep()
     const dbs_fabric fabric = {3000,3000,25,.000006,.1,.3,.0006};
     require(dbs_set_cloth(&s,xyz.data(),rest.data(),locked.data(),count,faces.data(),metric.data(),
                           triangles,fabrics.data(),&fabric,1),s.message);
+    require(s.cloth.locked.empty()&&!s.scene.topology.outfit,"Single garments unexpectedly opted into outfit contacts");
+    require(dbs_set_outfit(&s),s.message);
     require(dbs_start(&s,-9.81,-INFINITY,.006),s.message);
+    require(s.scene.topology.vertexLocked[s.scene.particle(s.clothMesh,0)],
+            "The garment adapter dropped its locked collision mask");
     const auto targets = s.scene.pinTargets;
     const auto recoveryWork = s.scene.recoveryWorkUsed();
     unsigned guesses = 0;
@@ -244,10 +248,116 @@ static void translatedBodyBound()
     require(checked > 0,"Body-bound reuse was not exercised");
 }
 
+static void fusedRestSearch()
+{
+    cf::MeshInput input;
+    input.positions=flat(0);auto upper=flat(.002);
+    input.positions.insert(input.positions.end(),upper.begin(),upper.end());
+    input.rest=flat(0);auto rest=flat(0);input.rest.insert(input.rest.end(),rest.begin(),rest.end());
+    input.triangles={{0,1,2},{3,4,5}};
+    cf::Topology t;cf::Soa3 x,r;t.add(input,true,x,r);t.cook();
+    cf::Bvh faces,edges;faces.build(t,x,false);edges.build(t,x,true);
+    cf::CandidateCache cache;
+    auto reference=cf::detectContacts(t,x,faces,edges,.02,.0005,false,{},false,&cache);
+    cf::appendRestNearSelfBounds(t,x,faces,edges,reference);
+    auto fused=cf::detectContacts(t,x,faces,edges,.02,.0005,false,{},false,&cache,nullptr,0,cf::separationEpsilon,nullptr,true);
+    require(!reference.candidates.empty()&&fused.candidates.size()==reference.candidates.size(),
+            "Sharing the search dropped rest-near self constraints");
+    for(size_t i=0;i<reference.candidates.size();++i){const auto& a=reference.candidates[i];const auto& b=fused.candidates[i];
+        require(a.type==b.type&&a.a==b.a&&a.b==b.b&&a.distance==b.distance&&a.gap==b.gap,
+                "Sharing the search reordered rest-near constraints");
+        const auto& p=reference.datPlanes[i];const auto& q=fused.datPlanes[i];
+        require(p.normal.x==q.normal.x&&p.normal.y==q.normal.y&&p.normal.z==q.normal.z&&p.supports==q.supports,
+                "Sharing the search changed a rest-near contact plane");}
+}
+
+static void retainedBroadMargin()
+{
+    MovingCloth cloth;
+    cloth.triangle(flat(0));
+    cloth.triangle(flat(.035));
+    auto& t=cloth.topology;auto& x=cloth.positions;
+    t.outfit=true;
+    t.cook();cf::Bvh faces,edges;faces.build(t,x,false);edges.build(t,x,true);
+    cf::CandidateCache cache;
+    auto before=cf::detectContacts(t,x,faces,edges,.02,.0005,false,{},false,&cache);
+    require(before.candidates.empty(),"The separated surfaces already own near pairs");
+    auto anchor=cache.anchor;
+    for(uint32_t v=0;v<6;++v)x.set(v,x.get(v)+cf::Vec3{0,0,v<3?.009:-.009});
+    auto retained=cf::detectContacts(t,x,faces,edges,.02,.0005,false,{},false,&cache);
+    require(cache.anchor.z==anchor.z,"A safe broad margin was rebuilt before being spent");
+    auto fresh=cf::detectContacts(t,x,faces,edges,.02);
+    require(!retained.candidates.empty()&&retained.candidates.size()==fresh.candidates.size(),
+            "Two moving surfaces entered contact outside the retained broad search");
+    for(size_t i=0;i<fresh.candidates.size();++i){const auto& a=retained.candidates[i];const auto& b=fresh.candidates[i];
+        require(a.type==b.type&&a.a==b.a&&a.b==b.b&&a.distance==b.distance&&a.gap==b.gap,
+                "Retained broad search changed a near pair");}
+    t.outfit=false;
+    cf::CandidateCache legacyCache;
+    cf::detectContacts(t,x,faces,edges,.02,.0005,false,{},false,&legacyCache);
+    auto legacyAnchor=legacyCache.anchor;
+    for(uint32_t v=0;v<6;++v)x.set(v,x.get(v)+cf::Vec3{0,0,.003});
+    cf::detectContacts(t,x,faces,edges,.02,.0005,false,{},false,&legacyCache);
+    require(legacyCache.anchor.z!=legacyAnchor.z,"Single garments changed their retained search margin");
+    MovingCloth fixed;
+    fixed.triangle(flat(0));fixed.triangle(flat(.1),{0,0,-.2});
+    for(uint32_t v=0;v<3;++v)fixed.topology.vertexLocked[v]=1;
+    require(fixed.limit(),"A fast moving triangle missed locked cloth");
+    require(fixed.fractions[3]<.5,"Fast collision checking let cloth through a locked triangle");
+    cf::Bvh fixedEdges;fixedEdges.build(fixed.topology,fixed.positions,true);
+    cf::CandidateCache fixedCache;
+    cf::detectContacts(fixed.topology,fixed.positions,fixed.tree,fixedEdges,.02,.0005,false,{},false,&fixedCache,nullptr,.85);
+    auto fixedAnchor=fixedCache.anchor;
+    fixed.positions.set(0,fixed.positions.get(0)+cf::Vec3{0,0,.0001});
+    cf::detectContacts(fixed.topology,fixed.positions,fixed.tree,fixedEdges,.02,.0005,false,{},false,&fixedCache,nullptr,.85);
+    require(fixedCache.anchor.z!=fixedAnchor.z,"Moving frozen animation cloth reused a fixed-geometry proof");
+}
+
+static void lockedContacts()
+{
+    cf::Topology t;
+    cf::Soa3 x, rest;
+    cf::MeshInput cloth;
+    cloth.positions = flat(0);
+    cloth.triangles = {{0,1,2}};
+    cloth.locked = {1,1,1};
+    t.add(cloth,true,x,rest);
+    // An immutable crossing needs neither a search result nor a constraint.
+    cloth.positions = {{0,-.5,-.1},{0,.5,-.1},{0,0,.1}};
+    t.add(cloth,true,x,rest);
+    t.cook();
+    cf::Bvh faces, edges;
+    faces.build(t,x,false);edges.build(t,x,true);
+    uint32_t visits=0;
+    cf::Aabb box;for(uint32_t v=0;v<x.size();++v)box.add(x.get(v));
+    faces.query(box,[&](uint32_t){++visits;},true);
+    require(visits==0,"Locked triangles were searched as moving cloth");
+    auto batch=cf::detectContacts(t,x,faces,edges,.02);
+    require(batch.candidates.empty()&&batch.contacts.empty(),"Locked pairs created constraints");
+    cf::appendRestNearSelfBounds(t,x,faces,edges,batch);
+    require(batch.candidates.empty(),"Locked pairs created rest-near constraints");
+    std::string why;
+    require(cf::validateRuntimeSurface(t,x,why),"Locked crossings failed validation: "+why);
+    // Keep collisions on both sides of the fixed/moving boundary.
+    cloth.positions = flat(.001);
+    cloth.locked = {0,0,0};
+    t.add(cloth,true,x,rest);t.cook();
+    faces.build(t,x,false);edges.build(t,x,true);
+    batch=cf::detectContacts(t,x,faces,edges,.02);
+    require(!batch.contacts.empty(),"Moving cloth lost contacts with locked triangles");
+    for(const auto& pair:batch.candidates)
+        require(pair.type==cf::PairType::VertexFace?
+            t.movingVertex(pair.a)||t.movingFace(pair.b):t.movingEdge(pair.a)||t.movingEdge(pair.b),
+            "An all-locked candidate survived gathering");
+}
+
 int main()
 {
     try
     {
+        fusedRestSearch();
+        retainedBroadMargin();
+        lockedContacts();
         localImpactAndRecheck();
         edgeImpact();
         returnedInsideBound();

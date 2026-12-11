@@ -13,10 +13,10 @@ from mathutils.bvhtree import BVHTree
 import designblender
 from designblender import solver
 from designblender.blender import (
-    animation, animation_cache, cloth_drag, drape_record, drape_run, fit_map, outfit, pin_tools,
+    animation, animation_cache, cloth_drag, hardware_mesh, drape_record, drape_run, fit_map, outfit, pin_tools,
     seam_view, shape_object, simulate, state, store, surface_parts,
 )
-from designblender.core import checks, elastic, measure, pins, sizes
+from designblender.core import colorways, document, checks, elastic, measure, pins, sizes
 from designblender.solver import outfit as cloth_scene
 from held_bands import four_legged_body, rotation
 from outfit_samples import garments
@@ -206,6 +206,79 @@ class OutfitTest(unittest.TestCase):
             self.assertIsNotNone(drape_record.read(shape_object.find(root).data))
             self.assertEqual(store.load(root).current_size, 'Large' if root == jacket else 'Base')
         self.assertEqual(next(p for piece in store.load(jacket).pieces for p in piece.pins).target, (0, 0, 1.1))
+
+    def test_colorways_keep_every_running_member_and_obstacle_current(self):
+        for mode in ('STILL', 'SIMULATE'):
+            with self.subTest(mode=mode):
+                roots, _ = garments()
+                shirt, jacket = roots
+                outfit.choose(jacket, shirt, mode)
+                run = self.start()
+                runner = run.runner
+                for root in roots:
+                    garment = store.load(root)
+                    look = colorways.add(garment, 'Blue')
+                    colorways.switch(garment, look.id)
+                    garment.fabrics[0].color = (.01, .1, .4)
+                    store.save(root, garment)
+                    self.assertIs(run.runner, runner)
+                    self.assertIsNone(run._changed(bpy.context))
+                # A look-only text replacement must also preserve live pin edits.
+                garment = store.load(jacket)
+                garment.fabrics[0].color = (.02, .2, .5)
+                jacket[store.PROPERTY] = document.dumps(garment)
+                run.pins_changed = True
+                self.assertIsNone(run._changed(bpy.context))
+                run._finish(bpy.context, 'Stopped')
+                self.assertEqual(store.load(jacket).fabrics[0].color, (.02, .2, .5))
+                self.assertEqual(store.load(shirt).fabrics[0].color, (.01, .1, .4))
+                # A physical edit must still stop the next run.
+                run = self.start()
+                garment = store.load(shirt)
+                garment.fabrics[0].density *= 2
+                store.save(shirt, garment)
+                self.assertEqual(run._changed(bpy.context), 'garment')
+                run._finish(bpy.context, 'Stopped')
+                for root in store.roots(bpy.context.scene):
+                    bpy.data.objects.remove(root, do_unlink=True)
+
+    def test_each_moving_garment_supplies_its_hardware_footprint_after_resize_and_for_animation(self):
+        roots, _ = garments()
+        outfit.choose(roots[-1], roots[0], 'SIMULATE')
+        for root in roots:
+            root.scale = (1.01,)*3
+        def footprints(root, garment):
+            return {root.name: np.array([[.01, .02]])}
+        original = solver.cloth_input
+        def cloth_input(garment, *args, **kwargs):
+            self.assertIn(garment.name, kwargs['hardware_footprints'])
+            data, warnings = original(garment, *args, **kwargs)
+            data.point_masses = [.001]*len(data.positions)
+            return data, warnings
+        with patch.object(hardware_mesh, 'footprints', side_effect=footprints) as read, patch.object(solver, 'cloth_input', side_effect=cloth_input):
+            run = self.start()
+            self.assertEqual(read.call_count, 4)
+            self.assertEqual(set(run.combined.point_masses), {.001})
+            run._finish(bpy.context, 'Stopped')
+            for root in roots:
+                garment = store.load(root)
+                garment.attachments.clear()
+                store.save(root, garment)
+            scene = bpy.context.scene
+            scene.designblender_simulation.start_frame = scene.designblender_simulation.end_frame = 1
+            read.reset_mock()
+            job = animation.Job(bpy.context)
+            try:
+                self.assertEqual(read.call_count, 2)
+                self.assertTrue(all(set(m.data.point_masses) == {.001} for m in job.members))
+                with patch.object(animation, '_job', job):
+                    for root in roots:
+                        garment = store.load(root)
+                        colorways.switch(garment, colorways.add(garment, 'Ivory').id)
+                        store.save(root, garment)
+                        self.assertFalse(job.changed(bpy.context))
+            finally:
+                job.close('Stopped', keep=False)
 
     def test_moved_or_deleted_participant_stops_before_publishing_into_it(self):
         roots, _ = garments()

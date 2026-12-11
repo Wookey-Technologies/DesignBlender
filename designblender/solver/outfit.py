@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Combine independent garments without changing their source data."""
 
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import numpy as np
 
@@ -26,7 +26,7 @@ def combine(garments):
         return data, [slice(0, len(data.positions))]
     positions, rest, triangles, metric, locked, materials = [], [], [], [], [], []
     fabrics, seams, angles, holds, pins, buttons, elastics, layers, pressures = ([] for _ in range(9))
-    folds, ranges, level, offset, left = {}, [], 0, 0, 0.
+    folds, ranges, masses, level, offset, left = {}, [], [], 0, 0, 0.
     for index, (name, data, still) in enumerate(garments):
         count, faces = len(data.positions), len(data.triangles)
         ranges.append(slice(offset, offset + count))
@@ -48,6 +48,7 @@ def combine(garments):
         layers.extend((np.searchsorted(levels, authored) + level).tolist())
         level += len(levels)
         pressures.extend([0.] * faces if still or not len(data.pressures) else data.pressures)
+        masses.extend([0.] * count if still or not len(data.point_masses) else data.point_masses)
         if not still:
             holds.extend(replace(h, vertices=h.vertices + offset) for h in data.holds)
             pins.extend(pin(p, offset, index) for p in data.pins)
@@ -56,10 +57,15 @@ def combine(garments):
         offset += count
     if level > 2001:
         raise SolverError('Too many cloth layers. Use fewer layers within each garment.')
-    result = ClothInput(np.concatenate(positions), np.concatenate(rest), np.concatenate(triangles),
-        np.concatenate(metric), np.concatenate(locked), seams, fabrics, np.concatenate(materials),
-        folds, angles, holds, pins, buttons, elastics, any(d.metric_rest for _, d, _ in garments),
-        (np.asarray(layers) - 1000).tolist(), pressures if any(pressures) else [])
+    values = dict(positions=np.concatenate(positions), rest=np.concatenate(rest),
+        triangles=np.concatenate(triangles), metric=np.concatenate(metric), locked=np.concatenate(locked),
+        seams=seams, fabrics=fabrics, triangle_fabric=np.concatenate(materials), folds=folds,
+        seam_angles=angles, holds=holds, pins=pins, buttons=buttons, elastics=elastics,
+        metric_rest=any(d.metric_rest for _, d, _ in garments), layers=(np.asarray(layers) - 1000).tolist(),
+        pressures=pressures if any(pressures) else [], point_masses=masses if any(masses) else [], garments=ranges)
+    if values.keys() != {f.name for f in fields(ClothInput)}:
+        raise RuntimeError('Handle every ClothInput field when combining garments')
+    result = ClothInput(**values)
     return result, ranges
 
 

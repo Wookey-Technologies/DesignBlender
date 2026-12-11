@@ -95,7 +95,7 @@ struct CandidateCache {
     bool scaledRestGap = false;
     std::vector<Bucket> buckets;
     double radius = 0, clearance = 0;
-    bool animated = false, activeOnly = false, valid = false;
+    bool animated = false, activeOnly = false, restNear = false, valid = false;
 };
 bool vertexFeasible(Vec3, const Topology&, const Soa3&, uint32_t);
 bool edgeFeasible(Vec3, const Topology&, const Soa3&, uint32_t);
@@ -104,7 +104,7 @@ ContactBatch detectContacts(const Topology&, const Soa3&, Bvh&, Bvh&, double que
                             const ContactExecutor& executor = {}, bool activeOnly = false,
                             CandidateCache* cache = nullptr, ContactBatch* recycle = nullptr,
                             double preparedGamma = 0, double reserve = separationEpsilon,
-                            const ContactBandPolicy* = nullptr);
+                            const ContactBandPolicy* = nullptr, bool restNear = false);
 void contactBlock(const Contact&, uint32_t vertex, const Soa3&, const Soa3& previous, double dt,
                   double stiffness, Vec3& force, Mat3& hessian);
 void lagFriction(ContactBatch&, const Soa3&, double stiffness);

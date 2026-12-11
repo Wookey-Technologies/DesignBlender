@@ -63,6 +63,7 @@ class ClothInput:
     layers: list = field(default_factory=list)  # one integer per triangle; empty: same layer
     pressures: list = field(default_factory=list)  # Pa per triangle toward its current front
     point_masses: list = field(default_factory=list)  # optional added kg per point, independent of fabric
+    garments: list = field(default_factory=list)  # point slices for independent garments sharing a solve
 
 
 class Simulation(Protocol):

@@ -6,6 +6,7 @@
 // used from two threads at once.
 #include "SansarClothFit/CpuExecutor.h"
 #include "SansarClothFit/VbdScene.h"
+#include "SansarClothFit/SpeedProfile.h"
 #include "body_holds.h"
 #include "point_holds.h"
 #include "piece_loads.h"
@@ -26,6 +27,7 @@
 #endif
 
 namespace cf = SansarClothFit;
+static cf::SpeedReport speedReport;
 
 struct dbs_session
 {
@@ -50,7 +52,7 @@ struct dbs_session
     std::vector<std::vector<double>> holdStiffness;
     double motion = 0;
     double restScale = 1;
-    uint32_t animationRefusals = 0;
+    uint32_t animationRefusals = 0, profileSteps = 0;
     bool started = false;
 };
 
@@ -143,7 +145,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function or struct here changes.
-DBS_API uint32_t dbs_version() { return 14; }
+DBS_API uint32_t dbs_version() { return 15; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -227,6 +229,16 @@ DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest,
         cloth.bodySkinOffset = cloth.fabric.bodySkinOffset;
         s->locked.assign(locked, locked + vertices);
         s->cloth = std::move(cloth);
+    });
+}
+
+// Opt in only for combined garments; frozen pieces in one garment keep their trajectory.
+DBS_API int dbs_set_outfit(dbs_session* s)
+{
+    return guarded(s, [&] {
+        require(!s->started && !s->cloth.positions.empty(), "Set the garments before starting the outfit.");
+        s->scene.topology.outfit = true;
+        s->cloth.locked = s->locked;
     });
 }
 
@@ -454,7 +466,7 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
         require(!s->started && !s->cloth.positions.empty(), "there is no garment to simulate");
         if (!s->executor)
             s->executor.emplace(
-                DesignBlender::clothThreads(uint32_t(s->cloth.positions.size()), std::thread::hardware_concurrency()));
+                DesignBlender::clothThreads(uint32_t(s->scene.topology.outfit ? std::count(s->locked.begin(), s->locked.end(), 0) : s->locked.size()), std::thread::hardware_concurrency()));
         auto& scene = s->scene;
         if (!s->holds.bands.empty() && std::isfinite(radius) && radius > 0)
             radius = std::max(2 * s->cloth.halfThickness + .001002, .5 * radius);
@@ -626,6 +638,15 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         if (s->scene.animatedBody)
             for (auto v : s->scene.topology.colors.ids)
                 s->scene.animationDisplacement.set(v, {});
+        if (cf::speedProfileEnabled() && ++s->profileSteps % 120 == 0)
+        {
+            double gap = 0;
+            for (const auto& seam : s->scene.seams.gaps(s->scene.positions))
+                gap = std::max(gap, seam.errorMax);
+            std::cerr << "OUTFIT step=" << s->profileSteps << " epochs=" << s->scene.metrics.epochs
+                      << " candidates=" << s->scene.metrics.currentCandidates << " contacts=" << s->scene.metrics.currentContacts
+                      << " seam_mm=" << 1000*gap << " " << s->scene.diagnostic.message << "\n";
+        }
         const auto after = s->scene.expand(s->clothMesh, s->scene.positions);
         s->motion = 0;
         for (size_t i = 0; i < before.size(); ++i)

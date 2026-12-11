@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
+from dataclasses import make_dataclass
+from unittest.mock import patch
 import unittest
 
 import numpy as np
@@ -21,7 +23,7 @@ def cloth():
         [(np.array([0, 1]), np.array([1, 2]))], [Fabric('fabric-1', 'Cotton')], np.zeros(1, int),
         {(0, 1): .4}, [.2], [BodyHold(np.array([0]), np.ones(1), positions[:1], np.array([[1., 0, 0]]))],
         [PinHold('pin-1', patch, positions.mean(0), positions-positions.mean(0), False)],
-        [ButtonHold(patch, patch, .002)], [(0, 1, .09, 12)], True, [800], [4.])
+        [ButtonHold(patch, patch, .002)], [(0, 1, .09, 12)], True, [800], [4.], [.01, 0., .02])
 
 
 class OutfitInputTest(unittest.TestCase):
@@ -30,6 +32,7 @@ class OutfitInputTest(unittest.TestCase):
         combined, regions = outfit.combine([('Shirt', source, False)])
         self.assertIs(combined, source)
         self.assertEqual(regions, [slice(0, 3)])
+        self.assertEqual(combined.garments, [])
 
     def test_all_references_fabrics_and_forces_keep_their_garment(self):
         a, b, c = cloth(), cloth(), cloth()
@@ -39,9 +42,11 @@ class OutfitInputTest(unittest.TestCase):
         before = copy.deepcopy(sources)
         data, regions = outfit.combine(sources)
         self.assertEqual(regions, [slice(0, 3), slice(3, 6), slice(6, 9)])
+        self.assertEqual(data.garments, regions)
         np.testing.assert_array_equal(data.triangles, [[0, 1, 2], [3, 4, 5], [6, 7, 8]])
         self.assertEqual(data.layers, [-1000, -999, -998])
         self.assertEqual(data.pressures, [4., 4., 4.])
+        self.assertEqual(data.point_masses, [.01, 0., .02]*3)
         self.assertEqual(data.seam_angles, [.2]*3)
         self.assertEqual(data.folds[(3, 4)], .4)
         self.assertEqual(data.elastics[1], (3, 4, .09, 12))
@@ -64,11 +69,27 @@ class OutfitInputTest(unittest.TestCase):
         self.assertTrue(data.locked[:3].all())
         self.assertFalse(source.locked.any())
         self.assertEqual(data.pressures, [0., 4.])
+        self.assertEqual(data.point_masses, [0., 0., 0., .01, 0., .02])
         self.assertEqual(len(data.pins), 1)
         self.assertEqual(len(data.holds), 1)
         self.assertEqual(len(data.buttons), 1)
         self.assertEqual(data.elastics, [(3, 4, .09, 12)])
         np.testing.assert_array_equal(data.positions[:3], source.positions)
+
+    def test_new_solver_fields_cannot_silently_disappear(self):
+        future = make_dataclass('FutureCloth', [('new_force', list, None)], bases=(solver.ClothInput,))
+        with patch.object(outfit, 'ClothInput', future):
+            with self.assertRaisesRegex(RuntimeError, 'every ClothInput field'):
+                outfit.combine([('Shirt', cloth(), False), ('Jacket', cloth(), False)])
+
+    def test_missing_masses_are_zero_and_all_zero_masses_stay_optional(self):
+        a, b = cloth(), cloth()
+        a.point_masses = []
+        data, _ = outfit.combine([('Shirt', a, False), ('Jacket', b, False)])
+        self.assertEqual(data.point_masses, [0., 0., 0., .01, 0., .02])
+        b.point_masses = []
+        data, _ = outfit.combine([('Shirt', a, False), ('Jacket', b, False)])
+        self.assertEqual(data.point_masses, [])
 
     def test_animation_uses_each_garments_own_transform_for_pins_and_frozen_cloth(self):
         data, regions = outfit.combine([('Shirt', cloth(), False), ('Jacket', cloth(), False)])

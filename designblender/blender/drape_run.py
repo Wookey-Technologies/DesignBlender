@@ -7,6 +7,7 @@ import bpy
 import numpy as np
 
 from .. import solver
+from ..core import colorways
 from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, store
 
 
@@ -38,7 +39,7 @@ def obstacle_changed(run, scene):
     return changed(run, scene) is not None
 
 
-def prepare(run, root, bodies, settings, report):
+def prepare(run, root, bodies, settings):
     run.size = shape_object.size_factor(root)
     run.garment = store.load(root)
     run.mesh_data, run.positions, left_out = shape_object.starting_shape(root, run.garment)
@@ -46,6 +47,7 @@ def prepare(run, root, bodies, settings, report):
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
     run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
         hardware_footprints=hardware_mesh.footprints(root, run.garment))
+    run.input_warning_count = len(warnings)
     run.hold_key = None
     run.simulated_body = bodies[0] if bodies else None
     if not bodies:
@@ -60,8 +62,7 @@ def prepare(run, root, bodies, settings, report):
             warnings.append('No body is selected. Body pins will stay in place for this drape.')
     if left_out:
         warnings.append('Left out because they are not placed: ' + ', '.join(p.name for p in left_out))
-    for warning in warnings:
-        report(warning)
+    run.warnings = warnings
     run.root, run.saved = root.name, root[store.PROPERTY]
     run.pins_changed = False
     run.root_uid = root.session_uid
@@ -76,8 +77,9 @@ def resize(run):
     if run.size != 1:
         run.garment = store.load(root)
         run.mesh_data, run.positions, _ = shape_object.starting_shape(root, run.garment)
-        run.data = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
-        hardware_footprints=hardware_mesh.footprints(root, run.garment))[0]
+        run.data, prepared = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
+            hardware_footprints=hardware_mesh.footprints(root, run.garment))
+        run.warnings[:run.input_warning_count] = prepared
     if run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.key(run.garment, run.mesh_data, run.simulated_body)
         hold_record.read(shape_object.find(root), run.hold_key, run.data)
@@ -97,7 +99,7 @@ def begin(run, bodies):
 def changed(run, scene):
     root, obj = bpy.data.objects.get(run.root), bpy.data.objects.get(run.shape)
     if (root is None or root.name not in scene.objects or root.session_uid != run.root_uid
-            or root.get(store.PROPERTY) != run.saved or shape_object.world_matrix(root) != run.root_matrix
+            or not store.same_cloth(run.saved, root.get(store.PROPERTY)) or shape_object.world_matrix(root) != run.root_matrix
             or obj is None or obj != shape_object.find(root) or obj.data.session_uid != run.mesh
             or len(obj.data.vertices) != run.count or shape_object.world_matrix(obj) != run.shape_matrix):
         return 'garment'
@@ -136,7 +138,7 @@ def finish(run, context, factor, settled):
     obj = bpy.data.objects.get(run.shape)
     if (root is None or not store.is_root(root)
             or root.session_uid != run.root_uid
-            or (root[store.PROPERTY] != run.saved and factor == 1)
+            or (not store.same_cloth(run.saved, root[store.PROPERTY]) and factor == 1)
             or obj is None or obj.type != 'MESH' or obj != shape_object.find(root)
             or (obj.mode != 'OBJECT' and not (factor != 1 and obj.mode == 'EDIT'))
             or obj.data.session_uid != run.mesh or len(obj.data.vertices) != run.count):
@@ -146,8 +148,9 @@ def finish(run, context, factor, settled):
         with context.temp_override(object=obj, active_object=obj):
             bpy.ops.object.mode_set(mode='OBJECT')
     positions = shape_object.read(obj).positions
-    unchanged = root[store.PROPERTY] == run.saved
+    unchanged = store.same_cloth(run.saved, root[store.PROPERTY])
     if unchanged and run.pins_changed:
+        colorways.copy_looks(run.garment, store.load(root))
         store.save(root, run.garment)
         if run.simulated_body is not None and run.data.holds:
             run.hold_key = hold_record.key(run.garment, run.drag.mesh, run.simulated_body)
