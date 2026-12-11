@@ -855,6 +855,8 @@ pattern table.
 
 | Control | Use and notes |
 | --- | --- |
+| **Sizes** (PDF pattern) | With several named sizes, choose **Current Size** or **All Sizes Nested**. The first page has the line-style key and true-size test square. Each piece carries all cutting lines in the same local frame; fold pieces share the fold axis. |
+| **Sizes** (Fabric Layout) | Choose **Current Size** or **All Sizes Separately**. The panel gives cloth to buy for each size. PDF has a titled page set per size; SVG writes one file per size with a safe, distinct size suffix. Layouts update after edits pause. |
 | **Page**, **Roll Width** | Choose **A4**, **US Letter**, **A3**, **A0**, or a custom **Roll Width**. Portrait or landscape is chosen automatically for fewer sheets, and blank sheets are skipped. |
 | **Margin (mm)**, **Overlap (mm)** | Set printer border and tape overlap for tiled pages. Tiled sheets include trim lines, matching join marks (such as `A1-B1`), row/column labels, and page numbers. |
 | **Seam Letters**, **Symmetric Pieces on Fold**, **Selected Pieces Only** | Show matching letters on both sides of each seam, print symmetric pieces as halves marked **ON FOLD** (with zero seam allowance on the fold), or export only selected pieces. |
@@ -872,12 +874,21 @@ Printed pieces mark piping and binding as well as zippers and elastic. Trim
 labels give the whole trim's length along the edges, counting sewn piping once.
 Add length for joins and ends; this is not a strip width or a final cutting length.
 
+Nested PDFs use black-and-white line styles and repeated size names. Shared
+edges are solid and name every size that uses them; long names use numbered
+callouts and the key. Common markings appear once. Holes, darts, notches, pleats,
+button positions and fold lines that move are marked by size. Sewing lines
+and assembly details are omitted, as stated on the key. Missing or unprintable
+pieces name the affected size and piece. The Sizes controls are hidden for
+one size. Export choices never switch the garment's size or alter cloth or
+recorded animation.
+
 **Printing at true size (100%):**
 
 1. Open the exported PDF in Preview, Acrobat, or your system PDF reader.
 2. In the print dialog, choose **100% scale** or **Actual Size** (turn off *Fit to Page* or *Shrink to Fit*).
 3. Print **Page 1** first and measure the test square with a ruler (`10 cm × 10 cm`, or `4 in × 4 in` when **Garment > Unit** is Inches).
-4. Once the square measures accurately, print the remaining pages, trim along the dashed border, align the matching crosshair circles (such as `A1-B1`), and tape the sheets together using the sheet map on Page 1.
+4. Once the square measures accurately, print the remaining pages, trim along the dashed border, align the matching crosshair circles (such as `A1-B1`), and tape the sheets together using the sheet map (after the key for nested sizes).
 
 Standard PDF fonts handle Latin text with accents; scripts outside standard PDF
 fonts are drawn as vector outlines from Blender's built-in font.

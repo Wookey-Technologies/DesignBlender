@@ -180,6 +180,7 @@ class PieceMarkings:
     fold_bracket: Optional[tuple[np.ndarray, np.ndarray, np.ndarray]] = None  # (p0, p1, inward)
     labels: list[PlacedLabel] = field(default_factory=list)
     bounds: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(2), np.zeros(2)))
+    nested: list[tuple[str, "PieceMarkings"]] = field(default_factory=list)
 
     @property
     def cut_text(self) -> str:
@@ -1516,6 +1517,8 @@ class PrintPlan:
     sheet_hi: np.ndarray
     unit: str = "CM"
     warnings: list[str] = field(default_factory=list)
+    size_names: list[str] = field(default_factory=list)
+    key_pages: int = 0
 
 
 def _pack_for_print(
@@ -1611,8 +1614,8 @@ def _tile_has_content(sheet_pieces: list[SheetPiece], r_lo: np.ndarray, r_hi: np
         p_lo, p_hi = sp.world_box()
         if p_hi[0] < r_lo[0] or p_lo[0] > r_hi[0] or p_hi[1] < r_lo[1] or p_lo[1] > r_hi[1]:
             continue
-        cut_world = sp.transform_points(sp.markings.cut_polygon)
-        if _poly_intersects_rect(cut_world, r_lo, r_hi):
+        outlines = [m.cut_polygon for _, m in sp.markings.nested] or [sp.markings.cut_polygon]
+        if any(_poly_intersects_rect(sp.transform_points(poly), r_lo, r_hi) for poly in outlines):
             return True
         # Also include outside callout labels.
         for lbl in sp.markings.labels:
@@ -1674,7 +1677,7 @@ def _build_tiles(
     return rows, cols, tiles
 
 
-def plan_print(
+def _plan_print(
     garment: document.Garment,
     *,
     page_size: str = "A4",
@@ -1686,6 +1689,7 @@ def plan_print(
     piece_ids: Optional[set[str]] = None,
     unit: str = "CM",
     text_outlines: Optional[TextOutlinesFn] = None,
+    all_sizes: bool = False,
 ) -> PrintPlan:
     """Plan pages, orientation, and non-blank tiles without rendering PDF bytes."""
     if page_size not in PAGE_SIZE_CHOICES:
@@ -1695,13 +1699,13 @@ def plan_print(
     if not math.isfinite(overlap) or overlap < 0:
         raise PrintError("Tape overlap must be zero or positive")
 
-    markings_list = prepare_printable_pieces(
-        garment,
-        piece_ids=piece_ids,
-        on_fold=on_fold,
-        seam_letters=seam_letters,
-        text_outlines=text_outlines,
-    )
+    if all_sizes and len(garment.sizes) > 1:
+        from . import print_sizes
+        markings_list = print_sizes._prepare(garment, piece_ids, on_fold, text_outlines)
+    else:
+        markings_list = prepare_printable_pieces(
+            garment, piece_ids=piece_ids, on_fold=on_fold,
+            seam_letters=seam_letters, text_outlines=text_outlines)
     warnings: list[str] = []
 
     test_sq = 4.0 * 0.0254 if unit == "IN" else 0.10
@@ -1869,6 +1873,32 @@ def plan_print(
     return candidates[0][3]
 
 
+def plan_print(
+    garment: document.Garment,
+    *,
+    page_size: str = "A4",
+    roll_width: float = DEFAULT_ROLL_WIDTH,
+    margin: float = DEFAULT_MARGIN,
+    overlap: float = DEFAULT_OVERLAP,
+    on_fold: bool = False,
+    seam_letters: bool = True,
+    piece_ids: Optional[set[str]] = None,
+    unit: str = "CM",
+    text_outlines: Optional[TextOutlinesFn] = None,
+    all_sizes: bool = False,
+) -> PrintPlan:
+    """Plan the current size or nested sizes without changing the source."""
+    plan = _plan_print(garment, page_size=page_size, roll_width=roll_width, margin=margin,
+                       overlap=overlap, on_fold=on_fold, seam_letters=seam_letters,
+                       piece_ids=piece_ids, unit=unit, text_outlines=text_outlines, all_sizes=all_sizes)
+    if all_sizes and len(garment.sizes) > 1:
+        from . import print_sizes
+        plan.size_names = [s.name for s in garment.sizes]
+        plan.key_pages = len(print_sizes._key_rows(plan, text_outlines))
+        plan.page_count += plan.key_pages
+    return plan
+
+
 # --- Drawing helpers (all meters -> PDF points via map_pt) --------------------
 
 
@@ -1886,6 +1916,10 @@ def draw_piece_markings(
 
     `map_pts(arr)` maps `(..., 2)` piece-local meters to `(..., 2)` PDF points.
     """
+    if markings.nested:
+        from . import print_sizes
+        print_sizes._draw(page, markings, map_pts, scale_pt_per_m, rotation, line_scale, text_scale)
+        return
     lw = max(0.25, line_scale)
 
     def m_curves(curve_list):
@@ -2252,7 +2286,7 @@ def _draw_overview_page(page: PDFPage, plan: PrintPlan) -> None:
         f"{len(plan.tiles)} pattern sheets ({plan.rows} rows x {plan.cols} cols, blank sheets skipped)"
     )
     page.draw_text(m, ph - m - 29.0, info_line, 8.5, color=_COLOR_MUTED)
-    page.draw_text(pw - m, ph - m - 14.0, f"Page 1 / {plan.page_count}", 9.0, align="right", color=_COLOR_MUTED)
+    page.draw_text(pw - m, ph - m - 14.0, f"Page {1 + plan.key_pages} / {plan.page_count}", 9.0, align="right", color=_COLOR_MUTED)
     page.draw_text(
         m,
         ph - m - 42.0,
@@ -2496,7 +2530,7 @@ def _draw_single_page(page: PDFPage, plan: PrintPlan) -> None:
     page.draw_text(
         pw - margin_pt,
         ph - margin_pt - 11.0,
-        f"Scale 1:1 - {plan.page_size} - Page 1 / 1",
+        f"Scale 1:1 - {plan.page_size} - Page {1 + plan.key_pages} / {plan.page_count}",
         8.0,
         align="right",
         color=_COLOR_MUTED,
@@ -2553,6 +2587,7 @@ def export_pattern_pdf(
     unit: str = "CM",
     text_outlines: Optional[TextOutlinesFn] = None,
     compress: bool = True,
+    all_sizes: bool = False,
 ) -> tuple[bytes, PrintPlan]:
     """Build a true-size 1:1 PDF of the garment pattern and return `(pdf_bytes, plan)`."""
     plan = plan_print(
@@ -2566,10 +2601,15 @@ def export_pattern_pdf(
         piece_ids=piece_ids,
         unit=unit,
         text_outlines=text_outlines,
+        all_sizes=all_sizes,
     )
     doc = PDFDocument(title=garment.name, text_outlines=text_outlines)
     pw_pt = plan.page_width * PT_PER_METER
     ph_pt = plan.page_height * PT_PER_METER
+
+    if plan.key_pages:
+        from . import print_sizes
+        print_sizes._draw_key(doc, plan)
 
     if not plan.is_tiled:
         page = doc.add_page(pw_pt, ph_pt)
@@ -2578,7 +2618,7 @@ def export_pattern_pdf(
         overview = doc.add_page(pw_pt, ph_pt)
         _draw_overview_page(overview, plan)
         tile_grid = {(t.row, t.col): t for t in plan.tiles}
-        for idx, tile in enumerate(plan.tiles, start=2):
+        for idx, tile in enumerate(plan.tiles, start=2 + plan.key_pages):
             page = doc.add_page(pw_pt, ph_pt)
             _draw_tile_page(page, plan, tile, idx, tile_grid)
 
