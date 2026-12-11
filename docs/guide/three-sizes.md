@@ -23,3 +23,15 @@ Points**. A seam difference names both pieces; click it to select the seam.
 If switching reports crossing cloth, select the pieces and click **Reset** in
 **Placement** before switching again. Reset returns the pieces to their starting
 places and builds fresh cloth. Adjust those places if they overlap.
+
+To print a paper pattern, open **Print > Print & Fabric Layout** and set
+**Sizes** to **All Sizes Nested**. Each piece carries all three cutting lines;
+follow M's name and style in the first-page key. Shared edges name all sizes
+that use them. Sewing lines are omitted to keep the nested pattern clear.
+**Symmetric Pieces on Fold** keeps all sizes on the same fold. Print at 100%
+and measure the test square before cutting.
+
+For cloth estimates, set Fabric Layout's **Sizes** to **All Sizes Separately**.
+The panel shows what to buy for each size. PDF contains a page set per size;
+SVG saves a separate file for each size. These choices leave the current size,
+drape and recorded animation alone. The choices are hidden for one size.

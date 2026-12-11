@@ -3,13 +3,16 @@ import os
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from unittest import mock
 
 import bpy
+import numpy as np
 
 import designblender
-from designblender.blender import print_tools, state, store
-from designblender.core import document, editing, fabrics, pdf, seam_allowance, starters
+from designblender.blender import animation_cache, drape_record, print_tools, shape_object, state, store
+from designblender.core import document, editing, fabrics, pdf, seam_allowance, sizes, starters
+from designblender.export import point_cache
 
 
 class PrintToolsTest(unittest.TestCase):
@@ -246,6 +249,75 @@ class PrintToolsTest(unittest.TestCase):
         self.assertFalse(bpy.app.timers.is_registered(print_tools._update_summaries))
         self.assertIsNone(print_tools._pending)
         print_tools.register()
+
+    def test_all_size_exports_keep_drape_animation_and_deferred_summaries(self):
+        g = document.new_garment('All sizes')
+        g.particle_distance = .04
+        p = editing.add_rectangle(g, 'Panel', (0, 0), (.12, .16))
+        p.placement = document.Placement(location=(0, 0, 1))
+        sizes.rename(g, g.base_size, 'M')
+        sizes.from_percent(g, {'S': 90, 'L': 110, 'XL': 120, 'XXL': 130})
+        sizes.switch(g, 'S')
+        root = self.activate(g)
+        shape_object.sync(root, g)
+        obj = shape_object.find(root)
+        shape = shape_object.read(obj)
+        drape_record.restore(obj.data, {'kept': 7})
+        cache = point_cache.Writer(self.path('frames.pc2'), len(shape.positions))
+        cache.append(shape.positions)
+        cache.append(shape.positions + (0, 0, .01))
+        cache.close()
+        animation_cache.attach(root, obj, cache, 1, [])
+        record = animation_cache.record(obj)
+        cache_bytes = Path(cache.path).read_bytes()
+        before = root[store.PROPERTY]
+        coordinates = np.array([v.co[:] for v in obj.data.vertices])
+        s = bpy.context.scene.designblender_print
+        s.print_sizes = s.layout_sizes = 'ALL'
+        with mock.patch.object(print_tools.print_pattern, 'plan_print', side_effect=AssertionError('during draw')), \
+                mock.patch.object(print_tools.fabric_layout, 'layout_garment', side_effect=AssertionError('during draw')):
+            print_tools.cached_print_plan(bpy.context)
+            print_tools.cached_fabric_layouts(bpy.context)
+        self.finish_summaries()
+        self.assertEqual(len(print_tools.cached_fabric_layouts(bpy.context)[0]), 5)
+        self.assertEqual(len(print_tools.cached_print_plan(bpy.context)[0].size_names), 5)
+        for extension, operator in (('pdf', bpy.ops.designblender.export_pdf_pattern),
+                                    ('layout.pdf', bpy.ops.designblender.export_fabric_layout_pdf),
+                                    ('svg', bpy.ops.designblender.export_fabric_layout_svg)):
+            self.assertEqual(operator(filepath=self.path('all.' + extension)), {'FINISHED'})
+        self.assertEqual(len(list(Path(self.folder.name).glob('all_*.svg'))), 5)
+        self.assertFalse(Path(self.path('all.svg')).exists())
+        self.assertEqual(root[store.PROPERTY], before)
+        self.assertEqual(store.load(root).current_size, 'S')
+        np.testing.assert_array_equal(np.array([v.co[:] for v in obj.data.vertices]), coordinates)
+        np.testing.assert_array_equal(shape_object.read(obj).positions, shape.positions)
+        self.assertEqual(drape_record.read(obj.data), {'kept': 7})
+        self.assertEqual(animation_cache.record(obj), record)
+        self.assertTrue(animation_cache.enabled(obj))
+        self.assertEqual(Path(cache.path).read_bytes(), cache_bytes)
+
+    def test_size_settings_survive_save_without_changing_document_and_hide_for_one_size(self):
+        from types import SimpleNamespace
+        root = self.activate(starters.draft('tshirt'))
+        before = root[store.PROPERTY]
+        s = bpy.context.scene.designblender_print
+        s.print_sizes = s.layout_sizes = 'ALL'
+        panel = SimpleNamespace(layout=mock.MagicMock())
+        context = SimpleNamespace(scene=bpy.context.scene, region=SimpleNamespace(width=400))
+        with mock.patch.object(print_tools, 'cached_print_plan', return_value=(None, None)), \
+                mock.patch.object(print_tools, 'cached_fabric_layouts', return_value=(None, None)), \
+                mock.patch.object(print_tools, 'summary_is_stale', return_value=False), \
+                mock.patch.object(state, 'garment', return_value=store.load(root)):
+            print_tools.DESIGNBLENDER_PT_print.draw(panel, context)
+        props = [call.args[1] for call in panel.layout.mock_calls if call[0].endswith('.prop')]
+        self.assertNotIn('print_sizes', props)
+        self.assertNotIn('layout_sizes', props)
+        path = self.path('sizes.blend')
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        self.assertEqual(bpy.context.scene.designblender_print.print_sizes, 'ALL')
+        self.assertEqual(bpy.context.scene.designblender_print.layout_sizes, 'ALL')
+        self.assertEqual(state.root(bpy.context)[store.PROPERTY], before)
 
 
 if __name__ == "__main__":

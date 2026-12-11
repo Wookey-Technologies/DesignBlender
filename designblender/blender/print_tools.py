@@ -304,6 +304,17 @@ def _on_setting_update(self, context):
 class PrintSettings(PropertyGroup):
     """Scene settings for true-size PDF printing and fabric layout."""
 
+    print_sizes: EnumProperty(
+        name="Sizes", items=(("CURRENT", "Current Size", "Print the current size"),
+                             ("ALL", "All Sizes Nested", "Nest every named size on each piece")),
+        default="CURRENT", update=_on_setting_update,
+    )
+    layout_sizes: EnumProperty(
+        name="Sizes", items=(("CURRENT", "Current Size", "Lay out the current size"),
+                             ("ALL", "All Sizes Separately", "Make a separate layout for each named size")),
+        default="CURRENT", update=_on_setting_update,
+    )
+
     page_size: EnumProperty(
         name="Page Size",
         description="Sheet size for true-size 1:1 pattern export",
@@ -442,11 +453,11 @@ def _summary_inputs(context):
               frozenset(ids) if ids is not None else None, unit)
     plan_args = dict(page_size=s.page_size, roll_width=s.roll_width_m, margin=s.margin_m,
                      overlap=s.overlap_m, on_fold=s.on_fold, seam_letters=s.seam_letters,
-                     piece_ids=ids, unit=unit)
+                     piece_ids=ids, unit=unit, all_sizes=s.print_sizes == "ALL")
     layout_args = dict(fabric_widths=widths, gap=s.gap_m, folded=s.folded, one_way=s.one_way,
-                       tilt_tolerance=s.tilt_tolerance, piece_ids=ids, unit=unit)
-    plan_key = common + (s.page_size, s.roll_width_m, s.margin_m, s.overlap_m, s.on_fold, s.seam_letters)
-    layout_key = common + (tuple(sorted(widths.items())), s.gap_m, s.folded, s.one_way, s.tilt_tolerance)
+                       tilt_tolerance=s.tilt_tolerance, piece_ids=ids, unit=unit, all_sizes=s.layout_sizes == "ALL")
+    plan_key = common + (s.page_size, s.roll_width_m, s.margin_m, s.overlap_m, s.on_fold, s.seam_letters, s.print_sizes)
+    layout_key = common + (tuple(sorted(widths.items())), s.gap_m, s.folded, s.one_way, s.tilt_tolerance, s.layout_sizes)
     return garment, plan_key, layout_key, plan_args, layout_args
 
 
@@ -582,6 +593,7 @@ class DESIGNBLENDER_OT_export_pdf_pattern(Operator, ExportHelper):
                 piece_ids=ids,
                 unit=unit,
                 text_outlines=blender_text_outlines,
+                all_sizes=s.print_sizes == "ALL",
             )
             Path(self.filepath).write_bytes(pdf_bytes)
         except (PrintError, PatternError, document.DocumentError, OSError, ValueError) as error:
@@ -638,6 +650,7 @@ class DESIGNBLENDER_OT_export_fabric_layout_pdf(Operator, ExportHelper):
                 piece_ids=ids,
                 unit=unit,
                 text_outlines=blender_text_outlines,
+                all_sizes=s.layout_sizes == "ALL",
             )
             pdf_bytes, warnings = fabric_layout.export_layout_pdf(
                 garment.name,
@@ -652,7 +665,8 @@ class DESIGNBLENDER_OT_export_fabric_layout_pdf(Operator, ExportHelper):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         notes = [w for l in layouts for w in l.warnings] + warnings
-        msg = f"Exported fabric layout PDF ({len(layouts)} fabric{'s' if len(layouts) != 1 else ''})"
+        noun = 'layout' if any(l.size_name for l in layouts) else 'fabric'
+        msg = f"Exported fabric layout PDF ({len(layouts)} {noun}{'s' if len(layouts) != 1 else ''})"
         if notes:
             msg += "; " + "; ".join(notes[:3])
         self.report({"INFO"}, msg)
@@ -699,9 +713,14 @@ class DESIGNBLENDER_OT_export_fabric_layout_svg(Operator, ExportHelper):
                 tilt_tolerance=s.tilt_tolerance,
                 piece_ids=ids,
                 unit=unit,
+                all_sizes=s.layout_sizes == "ALL",
             )
-            svg_text = fabric_layout.export_layout_svg(garment.name, layouts, unit=unit)
-            Path(self.filepath).write_text(svg_text, encoding="utf-8", newline="\n")
+            files = fabric_layout.export_layout_svgs(garment.name, layouts, unit=unit)
+            path = Path(self.filepath)
+            for suffix, svg_text in files.items():
+                stem = path.stem.encode('utf-8')[:240-len(suffix.encode('utf-8'))-4].decode('utf-8', errors='ignore')
+                target = path.with_name(stem + suffix + '.svg') if suffix else path
+                target.write_text(svg_text, encoding="utf-8", newline="\n")
         except (PrintError, PatternError, document.DocumentError, OSError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -721,6 +740,8 @@ def _preview_origin(garment):
 
 def _preview_headings(lay, unit, stale=False):
     heading = f"{lay.fabric_name}: {fabric_layout.length_summary(lay, unit)}"
+    if lay.size_name:
+        heading = f"Size {lay.size_name} - " + heading
     if stale:
         heading = "Out of date - " + heading
     notes = fabric_layout.layout_notes(lay)
@@ -928,6 +949,8 @@ class DESIGNBLENDER_PT_print(Panel):
         # --- True-Size PDF section ---
         pdf_box = layout.box()
         pdf_box.label(text="True-Size PDF (1:1)")
+        if len(garment.sizes) > 1:
+            pdf_box.prop(s, "print_sizes", text="Sizes")
         pdf_box.prop(s, "page_size", text="Page")
         if s.page_size == "ROLL":
             pdf_box.prop(s, "roll_width", text=f"Roll Width ({unit_name})")
@@ -944,8 +967,11 @@ class DESIGNBLENDER_PT_print(Panel):
         if plan_err:
             _note(pdf_box, plan_err, wrap_w, "INFO")
         elif plan is not None:
+            key_text = f"{plan.key_pages} key + " if plan.key_pages else ""
             if plan.is_tiled:
-                summary = f"{plan.page_count} sheets ({plan.page_size} {plan.orientation}, 1 map + {len(plan.tiles)} tiled)"
+                summary = f"{plan.page_count} sheets ({plan.page_size} {plan.orientation}, {key_text}1 map + {len(plan.tiles)} tiled)"
+            elif plan.key_pages:
+                summary = f"{plan.page_count} sheets ({plan.page_size} {plan.orientation}, {key_text}1 pattern)"
             else:
                 summary = f"1 sheet ({plan.page_size} {plan.orientation})"
             _note(pdf_box, summary, wrap_w, "FILE_TEXT")
@@ -955,6 +981,8 @@ class DESIGNBLENDER_PT_print(Panel):
         # --- Fabric Layout section ---
         lay_box = layout.box()
         lay_box.label(text="Fabric Layout")
+        if len(garment.sizes) > 1:
+            lay_box.prop(s, "layout_sizes", text="Sizes")
         if len(garment.fabrics) > 1:
             active = fabric_panels.active_fabric(context, garment)
             lay_box.prop(s, "fabric_width", text=f"{active.name} Width ({unit_name})")
@@ -974,6 +1002,8 @@ class DESIGNBLENDER_PT_print(Panel):
             _note(lay_box, lay_err, wrap_w, "INFO")
         elif layouts:
             for lay in layouts:
+                if lay.size_name:
+                    _note(lay_box, f"Size {lay.size_name}", wrap_w, "FILE_TEXT")
                 if lay.error:
                     _note(lay_box, fabric_layout.length_summary(lay, unit), wrap_w, "ERROR")
                 else:
