@@ -428,6 +428,9 @@ def cut(garment, line_id, sew=True):
         from .symmetry import require_asymmetric
         require_asymmetric(piece)
         link = linked_partner(g, piece)
+        if check:
+            from . import sewing
+            sewing.check_cut(g, [e.id for _, target in lines._targets(g, [line_id], "lines") for e in target.edges], sew)
         operation = _cut_closed_one if line.closed else _cut_open_one
         new_piece, cut_map, moved_ids = operation(g, piece, line, sew, check)
         if link:

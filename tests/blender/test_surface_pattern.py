@@ -210,6 +210,22 @@ class SurfaceOperatorTest(unittest.TestCase):
         self.assertIsNone(bpy.context.scene.designblender.body)
         self.assertEqual(obj.mode, "EDIT")
 
+    def test_unused_fabric_does_not_change_surface_clearance_or_mesh_spacing(self):
+        vertices = np.array(((0, 0, 1), (.2, 0, 1), (.2, .2, 1), (0, .2, 1)))
+        faces = np.array(((0, 1, 2), (0, 2, 3)))
+        surface = vertices, faces, faces, [], np.tile((0., 0, 1), (4, 1))
+        results = []
+        for unused in (False, True):
+            g = document.new_garment('From surface')
+            if unused:
+                g.fabrics.append(document.Fabric(g.new_id('fabric'), 'Unused wool', thickness=.004))
+            garment, _, _, mesh, positions = surface_pattern.prepare(
+                bpy.context, None, g, 'Front', surface, .005, .05, .04)
+            results.append((garment.particle_distance, mesh.triangles, positions))
+        self.assertEqual(results[0][0], results[1][0])
+        np.testing.assert_array_equal(results[0][1], results[1][1])
+        np.testing.assert_array_equal(results[0][2], results[1][2])
+
     def test_y_branch_and_long_neck_on_a_four_legged_form(self):
         obj = branched()
         self.make(obj, lambda face: .25 < (obj.matrix_world @ face.calc_center_median()).z < 1.12)

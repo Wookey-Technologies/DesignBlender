@@ -122,7 +122,7 @@ def _search_radius(data):
     """
     low = _rest_spacing(data)
     # The cloth, the solver's clearance and the smallest useful gap to the body.
-    thickness = max(data.fabrics[i].thickness for i in np.unique(data.triangle_fabric))
+    thickness = data.thickness
     smallest = thickness + 0.0005 + 0.0005 + 2e-6
     if smallest > 0.8 * low:
         raise SolverError(
@@ -142,7 +142,7 @@ class _Simulation:
         radius = _search_radius(data)
         self._spacing = _rest_spacing(data)
         self._bodies = bodies
-        thickness = max(f.thickness for f in data.fabrics)
+        thickness = data.thickness
         hold_radius = max(thickness + .001002, .5*radius) if bodies and data.holds else radius
         self._clearance = min(.0025, .55 * hold_radius, hold_radius - thickness - .000501) + thickness / 2 + .0005
         self._library = _load()
