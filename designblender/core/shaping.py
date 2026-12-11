@@ -471,6 +471,9 @@ def _cut_open_one(garment, piece, line, sew, check):
     b_inner = [b_pt_map[p] for p in cut_inner]
     b_cut_edges = _copy_edges(garment, line.edges, b_pt_map)
 
+    from . import stitches
+    stitches.cut_spans(garment, piece, line, a_cut_edges, b_cut_edges)
+
     # Existing marks and seams follow the kept cut boundary, in reversed order.
     edge_map = {old.id: new.id for old, new in zip(line.edges, reversed(a_cut_edges))}
     editing._rewrite_spans(garment, lambda span:
@@ -577,6 +580,8 @@ def _cut_closed_one(garment, piece, line, sew, check):
 
     new_piece = _new_piece_like(garment, piece, points_b, outline_b, inner_lines, notches_b)
     garment.pieces.append(new_piece)
+    from . import stitches
+    stitches.closed_cut_spans(garment, piece, line, new_piece)
 
     if sew:
         seam = Seam(
@@ -743,7 +748,7 @@ def _join_graphics(first, second):
 
 
 def _join_one(garment, seam, keep_line):
-    from . import graphics, mirroring, symmetry
+    from . import graphics, mirroring, stitches, symmetry
     if not seam.enabled:
         raise EditError("Enable the seam before joining pieces")
     a, run_a = _join_run(garment, seam.a)
@@ -795,6 +800,7 @@ def _join_one(garment, seam, keep_line):
             edge.start_handle, edge.end_handle = editing._vec(rot @ edge.start_handle), editing._vec(rot @ edge.end_handle)
     graphics.reframe(b, -rot.T @ offset, -angle)
     rest_a, rest_b = _join_remaining(a, run_a), _join_remaining(b, run_b)
+    a_on_left = (_path_signed_area(a, a.outline) > 0) == (seam.a[0].start == 0)  # along the joined edge
     ends = [shape_a[0][0], shape_a[-1][-1]]
     path_a = lines._path(a, rest_a)
     # Snap only the shared endpoints, never the rest of the moving cloth.
@@ -866,6 +872,7 @@ def _join_one(garment, seam, keep_line):
         created.append(line.id)
     dropped_notches = sum(n.edge in removed for n in a.notches) if not keep_line else 0
     dropped_spans = sum(s.edge in removed for item in garment.attachments for s in item.spans) if not keep_line else 0
+    dropped_thread = sum(s.edge in removed for item in garment.stitches for s in item.spans) if not keep_line else 0
     def rewrite(span):
         if span.edge not in removed:
             return [span]
@@ -884,7 +891,16 @@ def _join_one(garment, seam, keep_line):
             notch.edge = canonical[j].id
             notch.position = float(np.clip((along - canonical_stops[j]) / (canonical_stops[j + 1] - canonical_stops[j]), 0, 1))
     a.notches[:] = [n for n in a.notches if keep_line or n.edge not in removed]
+    thread = garment.stitches
+    if keep_line:  # each side's rows stay on their own cloth
+        garment.stitches = []
     editing._rewrite_spans(garment, rewrite)
+    if keep_line:
+        garment.stitches = thread
+        stitches.join_spans(garment, {s.edge for s in old_a}, rewrite, a_on_left)
+        stitches.join_spans(garment, {s.edge for s in old_b}, rewrite, not a_on_left)
+    if dropped_thread:
+        messages.append("Dropped the topstitching along the joined edge")
     if dropped_notches or dropped_spans:
         notches = "notch" if dropped_notches == 1 else "notches"
         spans = "attachment span" if dropped_spans == 1 else "attachment spans"
@@ -1005,6 +1021,7 @@ def _insert_gap_in_seams(garment, before_edge_id, after_edge_id, gap_edge_id):
     """Extend sewn or held lines across a newly opened outline corner."""
     targets = [(s, side) for s in garment.seams for side in ("a", "b")]
     targets += [(a, "spans") for a in garment.attachments]
+    targets += [(s, "spans") for s in garment.stitches]
     for item, side in targets:
         old = getattr(item, side)
         if len(old) < 2:

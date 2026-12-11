@@ -20,7 +20,7 @@ class GraphicsTest(unittest.TestCase):
         self.a.position = (3.0, -1.0)
         self.assertEqual(document.loads(document.dumps(self.g)), self.g)
         data = json.loads(document.dumps(self.g))
-        self.assertEqual(data['schema_version'], 4)
+        self.assertEqual(data['schema_version'], document.SCHEMA_VERSION)
         self.assertNotIn('filepath', document.dumps(self.g))
         for version in (1, 2, 3):
             old = copy.deepcopy(data)

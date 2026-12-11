@@ -54,14 +54,14 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
     yield
     ui.screenshot("attachment_sidebar_bottom")
     top = sidebar.y + sidebar.height
-    yield from click_pixel(ui, sidebar.x + 22, top - 707)
+    yield from click_pixel(ui, sidebar.x + 22, sidebar.y + 70)
     ui.at = (sidebar.x + 80, sidebar.y + 80)
     for _ in range(25):
         ui.send("WHEELDOWNMOUSE", "PRESS")
         yield
     yield
     ui.screenshot("attachment_sidebar_open")
-    top += 32  # The Graphics header shifts controls when scrolled to the bottom.
+    top += 56  # The Graphics and Topstitching headers stay below these controls.
     x = sidebar.x + sidebar.width * .55
     # Choose Hips in the region menu, then create with the actual sidebar button.
     yield from click_pixel(ui, x, top - 692)

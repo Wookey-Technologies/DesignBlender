@@ -19,6 +19,24 @@ The library has an ad hoc signature, without Apple notarization; a quarantined
 library can be blocked by Gatekeeper. See [packaging notes](native/PACKAGING.md)
 for the tested download behavior and the steps still needed for Windows/Linux.
 
+## Topstitching
+
+Select outline edges, internal lines or a seam in the Pattern Editor, then
+open **Pattern > Topstitching** and choose **Add Topstitching**. A seam adds
+thread on both sides. Use **Select Topstitching** to click a row and edit its
+name, offset, rows, spacing, stitch length, gap, thickness and color. Lengths
+in this panel are millimeters. Delete removes the selected stitching.
+
+Outline offsets go into the cloth. Internal offsets are positive to the left
+of the edge's direction and negative to its right; additional rows continue
+on that side. Rows stop at cloth boundaries and holes. Applying garment size
+scales the offset and row spacing while keeping the thread dimensions.
+
+Thread is a separate child mesh on the front of the simulated or finished
+cloth. Its material can be replaced in the Topstitching panel and is kept
+when geometry updates. Thread hides during simulation and returns when it
+stops. Sansar texture export does not include topstitching yet.
+
 ## Exporting to Sansar
 
 Once a garment has a draped 3D shape with closed seams (within 4 mm), choose

@@ -19,6 +19,9 @@ def create(context, garment):
     root = bpy.data.objects.new(garment.name, None)
     root[PROPERTY] = text
     context.collection.objects.link(root)
+    if garment.stitches:
+        from . import stitch_mesh
+        stitch_mesh.refresh(root, garment)
     return root
 
 
@@ -44,6 +47,8 @@ def save(root, garment, undo_message=None):
         fabric_look.make_local(root)
         root[PROPERTY] = text
     fabric_look.refresh(root, garment)
+    from . import stitch_mesh
+    stitch_mesh.refresh(root, garment)
     if undo_message is not None:
         bpy.ops.ed.undo_push(message=undo_message)
 
