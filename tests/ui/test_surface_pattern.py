@@ -29,6 +29,12 @@ def test_surface_pattern_sidebar_button_undo_redo_and_shape(ui):
     ui.screenshot("surface_selected_faces")
     with ui.context():
         bpy.ops.ed.undo_push(message="Selected surface")
+    # An earlier test may have left the sidebar scrolled down.
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(35):
+        ui.send("WHEELUPMOUSE", "PRESS")
+        yield
+    yield
     # The surface panel is first in this tab: heading, hint, then button.
     yield from panel_click(ui, sidebar, 120, 65)
     yield
