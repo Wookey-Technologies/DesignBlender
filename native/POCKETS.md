@@ -106,16 +106,18 @@ library with its own Python wrapper and uses one solver thread.
 
 Sansar v1 refuses permanent interior joins before writing; welding them would
 put three triangles along an edge. Sansar v2 keeps the two surfaces separate and
-writes each join as stitched pairs without a fold or rest length. A corner
-shared by two seams is listed once.
+writes each join as stitched pairs without a fold, with the designed gap as each
+pair's rest length. A corner shared by two seams is listed once.
 A path must stay on cloth: split sewing at a panel join or dart opening
 instead of drawing a line across missing material. Messages name the pieces.
 The placement control computes one rigid flat frame; simulation conforms it
 to curved cloth rather than storing a new type of placement.
 
 Combined garments share one conservative collision thickness, so the thickest
-garment sets the gap under every sewn-on piece. Seam checks on the garment
-alone allow 2 mm from its own designed gap. Garments whose thickest fabrics
-differ by up to 1 mm therefore still pass those checks; a larger difference is
-refused before simulation, with the affected pieces named. Mixed fabrics
-within one garment retain the documented maximum-thickness rule.
+garment, moving or kept still, sets the gap under every sewn-on piece. Permanent
+joins of a kept-still garment are left out of the run, because nothing in them
+can move. Seam checks on the garment alone allow 2 mm from its own designed gap.
+Garments whose thickest fabrics differ by up to 1 mm therefore still pass those
+checks; a larger difference is refused before simulation, with the affected
+pieces named. Mixed fabrics within one garment retain the documented
+maximum-thickness rule.

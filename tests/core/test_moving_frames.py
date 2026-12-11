@@ -4,7 +4,8 @@ import unittest
 
 import numpy as np
 
-from designblender.solver import Body
+from designblender.core.document import Fabric
+from designblender.solver import Body, ClothInput
 from designblender.solver.moving import Binding, Motion, PosePath, diagnostics
 from designblender.solver.sansar_clothfit import _Simulation
 
@@ -63,10 +64,10 @@ class MovingFrameTest(unittest.TestCase):
         binding = Binding(points, [self.body], np.array((.01, .02)))
         np.testing.assert_allclose(binding.positions([self.body])[:, 2], (-.01, -.02), atol=1e-14)
         points = np.tile(points[0], (6, 1))
-        data = SimpleNamespace(positions=points, layers=[-1000, 1000],
-                               triangles=np.array(((0, 1, 2), (3, 4, 5))), pins=[],
-                               fabrics=[SimpleNamespace(thickness=.0006)],
-                               holds=[SimpleNamespace(vertices=np.arange(6), reference=points)])
+        triangles = np.array(((0, 1, 2), (3, 4, 5)))
+        data = ClothInput(points, points[:, :2], triangles, points[triangles, :2], np.zeros(6, bool), [],
+                          [Fabric('fabric-1', 'Cotton', thickness=.0006)], np.zeros(2, int),
+                          layers=[-1000, 1000], holds=[SimpleNamespace(vertices=np.arange(6), reference=points)])
         targets = Motion(data, [self.body], .01).holds.positions([self.body])
         np.testing.assert_allclose(targets[:3, 2], -.01, atol=1e-14)
         np.testing.assert_allclose(targets[3:, 2], -.0121, atol=1e-14)

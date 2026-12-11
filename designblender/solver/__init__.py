@@ -66,6 +66,11 @@ class ClothInput:
     garments: list = field(default_factory=list)  # point slices for independent garments sharing a solve
     surface_names: list = field(default_factory=list)  # pieces in permanent sewn-on joins, for refusals
 
+    @property
+    def thickness(self):
+        """The thickest fabric on any triangle, in meters. Collision treats all cloth as this thick."""
+        return max(self.fabrics[i].thickness for i in np.unique(self.triangle_fabric))
+
 
 class Simulation(Protocol):
     """A running simulation. Use it from one thread at a time."""
@@ -186,6 +191,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
                 folds.update((tuple(sorted((a, b))), angle(line.fold)) for a, b in zip(ids, ids[1:]))
     seams = {s.id: s for s in garment.seams}
     chains = sewn_runs(garment, mesh)
+    check_sewing(garment, mesh, chains)
     for chain in chains:
         if chain.gap and seams[chain.seam].fold.angle:
             names = [pieces[i].name for i in sorted(set(mesh.vertex_piece[np.r_[chain.a, chain.b]]))]
@@ -210,6 +216,16 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
         if any(p.pressure and p.state == 'active' for p in pieces) else [], masses,
         surface_names=[pieces[i].name for i in sorted({int(mesh.vertex_piece[v]) for c in chains if c.gap
                                                       for v in np.r_[c.a, c.b]})]), warnings
+
+
+def check_sewing(garment, mesh, chains=None):
+    """Refuse seams that bring three or more cloth edges together, which no solver step can join."""
+    from ..core.sewing import crowded_pieces
+
+    names = crowded_pieces(garment, mesh, chains)
+    if names:
+        raise SolverError(f"{' and '.join(names)}: more than two cloth edges are sewn together in the same place. "
+                          "Remove one of those seams, or sew one piece to an internal line drawn beside the edge.")
 
 
 def _elastic_segments(garment, mesh):
