@@ -54,8 +54,9 @@ class InputTest(unittest.TestCase):
     def test_collision_search_follows_the_garment_spacing(self):
         rest = np.array([[0, 0], [.1, 0], [0, .1]])
         triangles = np.array([[0, 1, 2]])
-        data = solver.ClothInput(np.zeros((3, 3)), rest, triangles, rest[triangles],
-                                 np.zeros(3, bool), [], new_garment("Fabric").fabrics, np.array([0]))
+        data = solver.ClothInput(positions=np.column_stack((rest, np.zeros(3))), rest=rest,
+                                 triangles=triangles, metric=rest[triangles], locked=np.zeros(3, bool),
+                                 seams=[], fabrics=[new_garment("Fabric").fabrics[0]], triangle_fabric=np.array([0]))
         coarse = sansar_clothfit._search_radius(data)
         data.rest *= .1
         fine = sansar_clothfit._search_radius(data)
