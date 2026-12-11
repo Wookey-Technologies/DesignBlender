@@ -11,6 +11,12 @@ def organic(name):
         return tuple(data[name + "_" + key].copy() for key in ("v", "t", "normals"))
 
 
+def lowpoly(name="creature"):
+    # Original Blender primitives, remeshed and decimated for coarse-body tests.
+    with np.load(Path(__file__).parent / "data" / "surface_lowpoly.npz") as data:
+        return tuple(data[name + "_" + key].copy() for key in ("v", "t", "allf", "normals"))
+
+
 def tube(segments=32, rings=8, taper=0.0, bend=0.0, slit=False):
     columns = segments + int(slit)
     vertices, faces = [], []

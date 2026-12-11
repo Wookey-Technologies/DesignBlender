@@ -80,13 +80,18 @@ def clear_surface(positions, vertices, triangles, margin):
     """Keep remeshed cloth outside the source, including coarse source corners."""
     tree = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist(), all_triangles=True)
     result = positions.copy()
-    for i, point in enumerate(result):
-        nearest, normal, _, distance = tree.find_nearest(Vector(point))
-        if nearest is None:
-            raise surface_pattern.SurfaceError("Could not find the source surface for the starting cloth")
-        signed = (Vector(point) - nearest).dot(normal)
-        if signed < margin:
-            result[i] += np.array(normal) * (margin - signed)
+    for _ in range(8):
+        moved = False
+        for i, point in enumerate(result):
+            nearest, normal, _, distance = tree.find_nearest(Vector(point))
+            if nearest is None:
+                raise surface_pattern.SurfaceError("Could not find the source surface for the starting cloth")
+            signed = (Vector(point) - nearest).dot(normal)
+            if signed < margin - margin * 1e-5:
+                result[i] += np.array(normal) * (margin - signed)
+                moved = True
+        if not moved:
+            break
     return result, tree
 
 
@@ -137,18 +142,22 @@ def prepare(context, root, garment, name, surface, ease, max_stretch, detail, sm
     frame = np.eye(4) if root is None else np.asarray(root.matrix_world.inverted())
     before_fit = document.dumps(garment)
     result = surface_pattern.build(vertices, selected, seams, ease + margin, max_stretch, normals,
-                                   smooth_edges=smooth_edges)
+                                   smooth_edges=smooth_edges, body_triangles=all_faces, collision_gap=margin)
     for refinement in range(4):
         garment = document.loads(before_fit)
         try:
             shape = surface_pattern.add_to_garment(garment, result, name, detail / 4**refinement, frame)
             garment = document.loads(document.dumps(garment))
-            mesh, positions = fitted_mesh(root, garment, shape, vertices, all_faces, margin)
+            mesh, positions = fitted_mesh(root, garment, shape, vertices, all_faces,
+                                          margin + ease if result.rounded else margin)
             break
         except (meshing.MeshError, editing.EditError) as error:
             # A garment with several sizes checks the outlines while adding them.
             if refinement == 3 or not any(word in str(error) for word in ("crosses itself", "cross itself", "touches itself")):
                 raise
+        except document.DocumentError as error:
+            raise surface_pattern.SurfaceError(
+                "Could not make clean outlines from these faces; mark simpler seams or select a smaller region") from error
     data, _ = solver.cloth_input(garment, mesh, positions,
                                   pin_matrix=None if root is None else np.asarray(root.matrix_world))
     target = context.scene.designblender.body

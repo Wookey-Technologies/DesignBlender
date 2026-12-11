@@ -40,6 +40,7 @@ class SurfacePattern:
     smooth_edges: bool = True
     marked: frozenset = frozenset()
     edge_width: float = 0.
+    rounded: bool = False
 
 
 def _edges(triangles):
@@ -197,13 +198,13 @@ def _dart_tip(chart, positions, limit):
     return int(chart.source[tip]) if curvature[tip] > max(.1, limit * math.tau * .7) else None
 
 
-def _cut_field(positions, triangles, regions, cuts, explicit, distance, active=None):
+def _cut_field(positions, triangles, regions, cuts, explicit, distance, active=None, *, snap=True):
     """Split the whole region on a continuous field, through triangle interiors."""
     distance = distance.copy()
     scale = float(np.ptp(positions[np.unique(triangles)], axis=0).max())
     edges = np.array(list(_edges(triangles)), int)
     epsilon = np.median(np.abs(distance[edges[:,0]]-distance[edges[:,1]])) * .08
-    distance[np.abs(distance) < max(epsilon, scale * 1e-8)] = 0
+    distance[np.abs(distance) < max(epsilon if snap else 0, scale * 1e-8)] = 0
     own = np.ones(len(triangles), bool) if active is None else active
     available = {e for e in _edges(triangles[own])}
     crossing = np.array([e for e in edges if tuple(e) in available and distance[e[0]] * distance[e[1]] < 0], int).reshape(-1, 2)
@@ -254,6 +255,68 @@ def _cut_field(positions, triangles, regions, cuts, explicit, distance, active=N
                 faces.append(np.array([[polygon[k] for k in corners]], int))
                 labels.append(np.array([regions[index] + stride * positive], int))
     return positions, np.concatenate(faces), np.concatenate(labels), updated_cuts, updated_explicit
+
+
+def _fair_selection(vertices, triangles, normals, loops, seams, body_triangles, width):
+    """Replace nearly planar stair-step rims with sections of the real body."""
+    body_edges = _edges(body_triangles)
+    fixed = {v for e, sides in body_edges.items() if len(sides) == 1 for v in e}
+    fixed.update(v for edge in seams for v in edge)
+    original = vertices
+    for loop in loops:
+        if len(loop) < 24 or set(map(int, loop)) & fixed:
+            continue
+        rim = original[loop]
+        center = rim.mean(axis=0)
+        _, _, axes = np.linalg.svd(rim - center, full_matrices=False)
+        normal = axes[-1]
+        distance = (vertices - center) @ normal
+        if np.abs(distance[loop]).max() > width * .95 or np.std(distance[loop]) < width * .12:
+            continue
+        inside = float(np.median((vertices[triangles].mean(axis=1) - center) @ normal))
+        if inside < 0:
+            distance *= -1
+        near = np.isin(body_triangles, loop).any(axis=1)
+        if np.isin(body_triangles[near], list(fixed)).any():
+            continue
+        selected = {tuple(sorted(f)) for f in triangles}
+        extra = body_triangles[near & np.array([tuple(sorted(f)) not in selected for f in body_triangles])]
+        available = np.r_[triangles, extra]
+        active = np.isin(available, loop).any(axis=1)
+        labels = (~active).astype(int)
+        try:
+            p, t, regions, _, _ = _cut_field(vertices, available, labels, set(seams), set(seams),
+                                             distance, active, snap=False)
+            t = t[regions > 0]
+            charts = [_open(t, component, set()) for component in _components(np.arange(len(t)), _edges(t), set())]
+        except SurfaceError:
+            continue
+        border = np.concatenate([c.source[l] for c in charts for l in c.boundary])
+        changed = border[np.abs((p[border] - center) @ normal) < width * 1e-6]
+        if not len(changed):
+            continue
+        a, b = rim, np.roll(rim, -1, axis=0)
+        d = b - a
+        points = p[changed]
+        fraction = np.clip(np.einsum('ijk,jk->ij', points[:, None] - a, d) / (d**2).sum(axis=1), 0, 1)
+        closest = a + fraction[:, :, None] * d
+        if np.linalg.norm(points[:, None] - closest, axis=2).min(axis=1).max() > width:
+            continue
+        edges = np.array(list(_edges(available)), int)
+        a, b = vertices[edges[:, 0]], vertices[edges[:, 1]]
+        d = b - a
+        added = []
+        for point in p[len(vertices):]:
+            fraction = np.clip(((point - a) * d).sum(axis=1) / np.maximum((d**2).sum(axis=1), 1e-30), 0, 1)
+            nearest = int(np.linalg.norm(point - a - fraction[:, None] * d, axis=1).argmin())
+            x, y = edges[nearest]
+            added.append(normals[x] * (1 - fraction[nearest]) + normals[y] * fraction[nearest])
+        if added:
+            added = np.array(added)
+            added /= np.maximum(np.linalg.norm(added, axis=1)[:, None], 1e-30)
+            normals = np.r_[normals, added]
+        vertices, triangles = p, t
+    return vertices, triangles, normals
 
 
 def vertex_normals(vertices, triangles):
@@ -361,13 +424,43 @@ def _panel_score(charts, limit):
                + 2 * flatten.outline_crosses(c.flat.points[c.boundary[0]]) for c in charts)
 
 
-def _plan(positions, triangles, cuts, limit, geometry):
+def _sew_score(charts, positions, symmetry=()):
+    """Count pieces, with extra cost for scraps and complicated outlines."""
+    outlines = [_panel_outline(c) for c in charts]
+    areas = np.array([abs(np.cross(p, np.roll(p, -1, axis=0)).sum()) / 2 for p in outlines])
+    typical = max(float(np.median(areas)), 1e-30)
+    scraps = np.maximum(0, 1 - areas / (typical * .2)).sum()
+    turning = sum(max(0, surface_panels.shape(p)[2] / math.tau - 1) for p in outlines)
+    centers = np.array([positions[c.source].mean(axis=0) for c in charts])
+    size = max(float(np.linalg.norm(np.ptp(centers, axis=0))), 1e-30)
+    mismatch = 0.
+    for center, axis in symmetry:
+        reflected = centers - 2 * ((centers - center) @ axis)[:, None] * axis
+        distance = np.linalg.norm(reflected[:, None] - centers, axis=2) / size
+        difference = np.abs(areas[:, None] - areas) / np.maximum(areas[:, None], areas)
+        mismatch += float(((distance + difference).min(axis=1) * areas).sum() / areas.sum())
+    return len(charts) + 4 * scraps + .15 * turning + 2 * mismatch
+
+
+def _paired(charts):
+    boundary = {}
+    for i, chart in enumerate(charts):
+        for loop in chart.boundary:
+            for a, b in zip(loop, np.roll(loop, -1)):
+                key = tuple(sorted((int(chart.source[a]), int(chart.source[b]))))
+                boundary.setdefault(key, []).append((i, int(a), int(b)))
+    return [sides for sides in boundary.values() if len(sides) == 2]
+
+
+def _plan(positions, triangles, cuts, limit, geometry, rounded=False, accept=None, fallbacks=False):
     exact = _flatten_panels(positions, triangles, cuts, min(limit, .001))
-    if exact is not None and all(_safe_flat(c, min(limit, .001)) for c in exact):
+    if (exact is not None and all(_safe_flat(c, min(limit, .001)) for c in exact)
+            and (accept is None or accept(exact, positions, cuts))):
         return exact, positions, triangles, cuts, cuts.copy()
     source = _open(triangles, np.arange(len(triangles)), cuts)
     loops = [geometry[source.source[loop]] for loop in source.boundary]
-    center, axes, openings = surface_panels.frame(geometry[np.unique(triangles)], loops)
+    frame = surface_panels._rounded_frame if rounded else surface_panels.frame
+    center, axes, openings = frame(geometry[np.unique(triangles)], loops)
     axis, wide, thin = axes
 
     def plane(normal, offset=0.):
@@ -398,16 +491,27 @@ def _plan(positions, triangles, cuts, limit, geometry):
         if len(loops) == 2:
             lengths = [np.linalg.norm(rim - np.roll(rim, 1, axis=0), axis=1).sum() for rim in loops]
             small, large = np.argsort(lengths)
-            if lengths[large] > lengths[small] * 2:
+            if lengths[large] > lengths[small] * (1.4 if rounded else 2):
                 rim = loops[small]
                 _, _, rim_axes = np.linalg.svd(rim - rim.mean(axis=0), full_matrices=False)
                 normal = rim_axes[-1]
                 target = openings[small] * .35 + openings[large] * .65
                 plans.append(([primary, plane(normal, (target - center) @ normal)], None))
+                if rounded:
+                    for fraction in (.45, .55, .25):
+                        target = openings[small] * fraction + openings[large] * (1 - fraction)
+                        plans.append(([primary, plane(normal, (target - center) @ normal)], None))
         if len(loops) == 2:
             plans.append(([primary], None))
             plans.append(([secondary], None))
         if len(loops) == 4:
+            if rounded:
+                heights = [(rim - center) @ axis for rim in loops]
+                span = float(np.ptp((geometry[np.unique(triangles)] - center) @ axis))
+                middle = sorted(range(4), key=lambda i: float(np.mean(heights[i])))[1:3]
+                shoulder = min(float(heights[i].min()) for i in middle)
+                for offset in (0., -.04, .04):
+                    plans.append(([primary, secondary, plane(axis, shoulder + span * offset)], "shoulders"))
             height = (openings - center) @ axis
             groups = []
             for k in np.argsort(height):
@@ -437,7 +541,12 @@ def _plan(positions, triangles, cuts, limit, geometry):
         plans.append(([lambda p, t: vertex_normals(p, t) @ thin, secondary], None))
     plans.append(([plane(wide), plane(thin), plane((wide + thin) / 2**.5), plane((wide - thin) / 2**.5)], None))
     best, best_score = None, math.inf
+    candidates = []
+    work = len(triangles)
+    budget = 16000 if limit <= .05 else 32000 if rounded else math.inf
     for fields, kind in plans:
+        if work >= budget and best is not None:
+            break
         p, t, c, explicit = positions, triangles, cuts.copy(), cuts.copy()
         regions = np.zeros(len(t), int)
         try:
@@ -445,9 +554,12 @@ def _plan(positions, triangles, cuts, limit, geometry):
                 p, t, regions, c, explicit = _cut_field(p, t, regions, c, explicit, field(p, t))
             if kind == "yoke":
                 regions = np.where(regions >= 4, 8 + regions % 2, regions)
+            if kind == "shoulders":
+                regions = np.where(regions < 4, regions % 2, regions)
             c.update(edge for edge, sides in _edges(t).items() if len(sides) == 2
                      and regions[sides[0][0]] != regions[sides[1][0]])
             charts = _flatten_panels(p, t, c, limit)
+            work += len(t)
             if charts is None:
                 continue
             if len(charts) > MAX_PIECES:
@@ -455,48 +567,72 @@ def _plan(positions, triangles, cuts, limit, geometry):
             if not any(ch.flat.flipped for ch in charts):
                 if not all(_safe_flat(ch, limit) for ch in charts) or _seam_error(charts) > .005:
                     surface_relax.relax(p, charts, limit)
-                if all(_good_panel(ch, limit) for ch in charts) and _seam_error(charts) < .01:
+                if (all(_good_panel(ch, limit) for ch in charts) and _seam_error(charts) < .01
+                        and (accept is None or accept(charts, p, explicit))):
                     return charts, p, t, c, explicit
-            score = _panel_score(charts, limit)
+            score = _panel_score(charts, limit) + (len(charts) * .15 if rounded else 0)
+            candidates.append((score, (charts, p, t, c, regions, explicit)))
             if score < best_score:
                 best, best_score = (charts, p, t, c, regions, explicit), score
         except flatten.FlattenError:
             continue
     if best is None:
         raise SurfaceError(f"This surface needs more than {MAX_PIECES} pieces at {limit * 100:g}% stretch; mark simpler seams")
-    charts, p, t, c, regions, explicit = best
-    # Refine a planned panel, retaining every earlier seam. Never join scraps.
-    for _ in range(MAX_PIECES):
-        bad = [ch for ch in charts if not _good_panel(ch, limit)]
-        if not bad and _seam_error(charts) < .01:
-            return charts, p, t, c, explicit
-        if not bad:
-            bad = charts
-        if len(charts) >= MAX_PIECES:
-            break
-        chart = max(bad, key=lambda ch: _panel_score([ch], limit))
-        cloud = p[chart.source]
-        _, _, local_axes = np.linalg.svd(cloud - cloud.mean(axis=0), full_matrices=False)
-        normal = local_axes[0] if not surface_panels.good_shape(_panel_outline(chart)) else local_axes[1]
-        offset = float(np.median(cloud @ normal))
-        active = np.zeros(len(t), bool)
-        active[chart.faces] = True
-        p, t, regions, c, explicit = _cut_field(p, t, regions, c, explicit, p @ normal - offset, active)
-        c.update(edge for edge, sides in _edges(t).items() if len(sides) == 2
-                 and regions[sides[0][0]] != regions[sides[1][0]])
-        charts = _flatten_panels(p, t, c, limit)
-        if charts is None:
-            break
-        if not any(ch.flat.flipped for ch in charts):
-            surface_relax.relax(p, charts, limit)
-    raise SurfaceError(f"Could not find simple panels at {limit * 100:g}% stretch; mark simpler seams or select a smaller region")
+    refinements = min(MAX_PIECES, 12) if rounded or limit <= .05 else MAX_PIECES
+    choices = sorted(candidates, key=lambda item: item[0])[:4] if fallbacks else [(best_score, best)]
+    for _, (charts, p, t, c, regions, explicit) in choices:
+        # Refine a planned panel, retaining every earlier seam. Never join scraps.
+        for _ in range(refinements):
+            bad = [ch for ch in charts if not _good_panel(ch, limit)]
+            if not bad and _seam_error(charts) < .01:
+                if accept is None or accept(charts, p, explicit):
+                    return charts, p, t, c, explicit
+                # Try the next family before adding cuts to a refused outline.
+                break
+            if not bad:
+                bad = charts
+            if len(charts) >= MAX_PIECES:
+                break
+            if work + len(t) > budget:
+                break
+            work += len(t)
+            chart = max(bad, key=lambda ch: _panel_score([ch], limit))
+            cloud = p[chart.source]
+            _, _, local_axes = np.linalg.svd(cloud - cloud.mean(axis=0), full_matrices=False)
+            bad_shape = not surface_panels.good_shape(_panel_outline(chart))
+            normal = local_axes[0] if bad_shape else local_axes[1]
+            offset = float(np.median(cloud @ normal))
+            active = np.zeros(len(t), bool)
+            active[chart.faces] = True
+            previous_faces, previous_cuts = t, c.copy()
+            p, t, regions, c, explicit = _cut_field(p, t, regions, c, explicit, p @ normal - offset, active)
+            c.update(edge for edge, sides in _edges(t).items() if len(sides) == 2
+                     and regions[sides[0][0]] != regions[sides[1][0]])
+            charts = _flatten_panels(p, t, c, limit)
+            if charts is None:
+                break
+            if not any(ch.flat.flipped for ch in charts):
+                surface_relax.relax(p, charts, limit)
+            # Stop only if the next choice would repeat this same unchanged cut.
+            if np.array_equal(t, previous_faces) and c == previous_cuts:
+                bad = [ch for ch in charts if not _good_panel(ch, limit)]
+                if (not bad and _seam_error(charts) < .01
+                        and (accept is None or accept(charts, p, explicit))):
+                    return charts, p, t, c, explicit
+                following = max(bad or charts, key=lambda ch: _panel_score([ch], limit))
+                if (np.array_equal(following.faces, chart.faces)
+                        and (not surface_panels.good_shape(_panel_outline(following))) == bad_shape):
+                    break
+    raise SurfaceError(f"Stopped the panel search at {limit * 100:g}% stretch; mark simpler seams or select a smaller region")
 
 
-def build(vertices, triangles, seams=(), ease=.015, max_stretch=.1, normals=None, *, smooth_edges=True):
+def build(vertices, triangles, seams=(), ease=.015, max_stretch=.1, normals=None, *, smooth_edges=True,
+          body_triangles=None, collision_gap=0.):
     """Cut and flatten a manifold selection in evaluated world meters.
 
     `seams` contains original vertex pairs, `normals` may come from the whole
-    source mesh. The source arrays are never changed.
+    source mesh. `collision_gap` is placement room, excluded from the rounded
+    plan's metric. The source arrays are never changed.
     """
     vertices, triangles = np.asarray(vertices, float), np.asarray(triangles, int)
     if not len(triangles):
@@ -509,6 +645,8 @@ def build(vertices, triangles, seams=(), ease=.015, max_stretch=.1, normals=None
         raise SurfaceError("The selected surface has invalid coordinates or faces")
     if not 0 <= ease or not .0001 <= max_stretch <= .5 or not np.isfinite([ease, max_stretch]).all():
         raise SurfaceError("Ease must be positive and Max Stretch must be between 0.01% and 50%")
+    if not np.isfinite(collision_gap) or not 0 <= collision_gap <= ease:
+        raise SurfaceError("The collision gap must be between zero and Ease")
     owners = _edges(triangles)
     source_edges = np.array(list(owners), int)
     edge_width = float(np.median(np.linalg.norm(vertices[source_edges[:, 1]] - vertices[source_edges[:, 0]], axis=1)))
@@ -548,15 +686,92 @@ def build(vertices, triangles, seams=(), ease=.015, max_stretch=.1, normals=None
         curvature = np.abs(angles[interior] - math.tau)
         developable = np.sort(curvature)[:-4].sum() < .05
         if planar or not developable:
-            geometry = surface_panels.smooth_boundary(vertices, triangles, normals, loops, seams)
+            fixed = (() if body_triangles is None else
+                     {v for e, sides in _edges(body_triangles).items() if len(sides) == 1 for v in e})
+            if body_triangles is not None and not planar:
+                original_count = len(vertices)
+                vertices, triangles, normals = _fair_selection(vertices, triangles, normals, loops, seams,
+                                                                body_triangles, edge_width)
+                initial = _components(np.arange(len(triangles)), _edges(triangles), set())
+                loops = [chart.source[loop] for faces in initial
+                         for chart in [_open(triangles, faces, set())] for loop in chart.boundary]
+                fixed = set(fixed) | {int(v) for loop in loops if (loop >= original_count).any() for v in loop}
+                used = np.unique(triangles)
+            geometry = surface_panels.smooth_boundary(vertices, triangles, normals, loops, seams, fixed)
     positions = geometry + ease * normals
     cuts = {tuple(sorted(map(int, edge))) for edge in seams}
     protected = {v for edge in cuts for v in edge}
+    source_triangles = triangles
     positions, triangles = surface_mesh.coarsen(positions, triangles, protected)
     owners = _edges(triangles)
     charts, pieces_faces, marked_edges = [], [], set()
+    rounded_used = False
     for component in _components(np.arange(len(triangles)), owners, cuts):
-        planned, positions, faces, _, marked = _plan(positions, triangles[component], cuts, max_stretch, geometry)
+        selected = triangles[component]
+        source_faces = source_triangles[np.isin(source_triangles, selected).any(axis=1)]
+        coarse = surface_mesh._coarse(vertices, source_faces)
+        symmetry = surface_panels._symmetries(geometry[np.unique(selected)]) if coarse else ()
+
+        def acceptable(charts, points, marked):
+            trial = SurfacePattern(charts, points, _paired(charts), 0., 0., smooth_edges,
+                                   frozenset(marked), edge_width)
+            try:
+                add_to_garment(document.new_garment("Surface"), trial)
+                return True
+            except (document.DocumentError, SurfaceError):
+                return False
+
+        plain, failure = None, None
+        try:
+            plain = _plan(positions, selected, cuts, max_stretch, geometry,
+                          accept=acceptable if coarse else None)
+        except SurfaceError as error:
+            failure = error
+        poor = plain is None
+        if plain is not None and coarse and max(c.flat.stretch.max() for c in plain[0]) > .001:
+            score = _sew_score(plain[0], plain[1], symmetry)
+            poor = len(plain[0]) > 8 or score > len(plain[0]) + 1
+        chosen = plain
+        if coarse and poor:
+            center, axes = surface_mesh._frame(geometry, np.unique(selected))
+            local = (geometry - center) @ axes.T
+            size_unit = float(np.linalg.norm(np.ptp(local[np.unique(selected)], axis=0)))
+            local = np.round(local / size_unit, 12) * size_unit
+            directions = normals @ axes.T
+            rounded, refined, directions, marked, size = surface_mesh._rounded(local, selected, directions, cuts)
+            try:
+                retry = _plan(rounded + (ease - collision_gap) * directions, refined, marked,
+                              max_stretch, rounded, rounded=True, accept=acceptable)
+                planned, fitted, faces, _, marked = retry
+                if any(flatten.distortion(fitted[c.source], c.triangles, c.flat.points * size)[0].max() > max_stretch
+                       for c in planned):
+                    surface_relax.relax(fitted, planned, max_stretch, scale=size)
+                for chart in planned:
+                    points = chart.flat.points * size
+                    error, mean, flipped = flatten.distortion(fitted[chart.source], chart.triangles, points)
+                    chart.flat = flatten.Flat(points, error, mean, flipped)
+                if (all(_good_panel(chart, max_stretch) for chart in planned)
+                        and acceptable(planned, fitted, marked)
+                        and (plain is None or _sew_score(planned, fitted @ axes + center, symmetry)
+                             < _sew_score(plain[0], plain[1], symmetry))):
+                    rounded_used = True
+                    # Keep earlier components and source vertex numbers intact.
+                    shift = len(positions)
+                    for chart in planned:
+                        chart.source = chart.source + shift
+                    fitted = fitted @ axes + center
+                    positions = np.r_[positions, fitted]
+                    faces = faces + shift
+                    marked = {tuple(v + shift for v in edge) for edge in marked}
+                    chosen = planned, positions, faces, set(), marked
+            except SurfaceError as error:
+                failure = error
+        if chosen is None:
+            if not coarse:
+                raise failure
+            chosen = _plan(positions, selected, cuts, max_stretch, geometry,
+                           accept=acceptable, fallbacks=True)
+        planned, positions, faces, _, marked = chosen
         charts.extend(planned)
         pieces_faces.append(faces)
         marked_edges.update(marked)
@@ -583,13 +798,7 @@ def build(vertices, triangles, seams=(), ease=.015, max_stretch=.1, normals=None
         c, s = math.cos(angle), math.sin(angle)
         chart.flat.points = (uv - uv.mean(axis=0)) @ np.array([[c, s], [-s, c]])
         chart.boundary.sort(key=lambda loop: -abs(np.sum(np.cross(chart.flat.points[loop], np.roll(chart.flat.points[loop], -1, axis=0)))))
-    boundary = {}
-    for i, chart in enumerate(charts):
-        for loop in chart.boundary:
-            for a, b in zip(loop, np.roll(loop, -1)):
-                key = tuple(sorted((int(chart.source[a]), int(chart.source[b]))))
-                boundary.setdefault(key, []).append((i, int(a), int(b)))
-    paired = [sides for sides in boundary.values() if len(sides) == 2]
+    paired = _paired(charts)
     all_errors = np.concatenate([c.flat.stretch for c in charts])
     areas = []
     for chart in charts:
@@ -597,7 +806,7 @@ def build(vertices, triangles, seams=(), ease=.015, max_stretch=.1, normals=None
         areas.append(np.linalg.norm(np.cross(b - a, c - a), axis=1))
     area = np.concatenate(areas)
     return SurfacePattern(charts, positions, paired, float(all_errors.max()),
-                          float(all_errors @ area / area.sum()), smooth_edges, frozenset(marked_edges), edge_width)
+                          float(all_errors @ area / area.sum()), smooth_edges, frozenset(marked_edges), edge_width, rounded_used)
 
 
 def _fit(points, tolerance):
@@ -658,6 +867,64 @@ def fit_pair(a, b=None, tolerance=.001):
 
     fit(0, len(a) - 1)
     return result
+
+
+def _hem(points, start, end, width):
+    """Meet a sewn cut squarely so its two free hems join without a cusp."""
+    if start is None and end is None:
+        return None
+    p = np.asarray(points)
+    distance = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    if distance[-1] == 0:
+        return None
+    t = distance / distance[-1]
+    directions = []
+    for seam, tangent in ((start, p[1] - p[0]), (end, p[-1] - p[-2])):
+        direction = tangent if seam is None else np.array([-seam[1], seam[0]])
+        direction = direction / max(np.linalg.norm(direction), 1e-20)
+        directions.append(direction if direction @ tangent >= 0 else -direction)
+    a, b = directions
+    straight = p[-1] - p[0]
+    direction = straight / max(np.linalg.norm(straight), 1e-20)
+    deviation = p - p[0] - ((p - p[0]) @ direction)[:, None] * direction
+    if (np.linalg.norm(deviation, axis=1).max() < distance[-1] * 1e-10
+            and min(a @ direction, b @ direction) > 1 - 1e-10):
+        return p[[0, -1]].copy()
+    left, right = 3 * (1 - t)**2 * t, 3 * (1 - t) * t**2
+    base = ((1 - t)**3 + left)[:, None] * p[0] + (t**3 + right)[:, None] * p[-1]
+    matrix = np.stack([left[:, None] * a, -right[:, None] * b], axis=2).reshape(-1, 2)
+    lengths = np.linalg.lstsq(matrix, (p - base).ravel(), rcond=None)[0]
+    lengths = np.clip(lengths, 0, distance[-1] / 2)
+    # A zero handle loses the sewn edge's end direction.
+    lengths[lengths <= distance[-1] * 1e-12] = min(width * .01, distance[-1] * .005)
+    curve = np.array([p[0], p[0] + a * lengths[0], p[-1] - b * lengths[1], p[-1]])
+    if np.linalg.norm(curves.evaluate(curve, t) - p, axis=1).max() > width:
+        return None
+    return curve
+
+
+def _fit_hem(points, start, end, width, detail):
+    curve = _hem(points, start, end, width)
+    if curve is not None:
+        return [(0, len(points) - 1, curve, None)]
+    distance = np.r_[0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
+    reach = min(width * 3, distance[-1] * .3)
+    first, last = 0, len(points) - 1
+    before, after = [], []
+    if start is not None:
+        k = min(int(np.searchsorted(distance, reach)), len(points) - 2)
+        if k >= 2:
+            curve = _hem(points[:k + 1], start, None, width)
+            if curve is not None:
+                before, first = [(0, k, curve, None)], k
+    if end is not None:
+        k = max(int(np.searchsorted(distance, distance[-1] - reach)), first + 1)
+        if k <= len(points) - 3:
+            curve = _hem(points[k:], None, end, width)
+            if curve is not None:
+                after, last = [(k, len(points) - 1, curve, None)], k
+    middle = [(a + first, b + first, ca, cb) for a, b, ca, cb in fit_pair(points[first:last + 1], tolerance=detail)]
+    return before + middle + after
 
 
 def map_to_mesh(shape, mesh):
@@ -863,6 +1130,8 @@ def add_to_garment(garment, result, name="Surface", tolerance=.001, world_to_loc
             if end == len(vertices) - 1 or (i, vertices[end]) in stops:
                 pending.append((i, vertices[start:end + 1]))
                 start = end
+    # Fit sewn edges first; free hems use their actual saved end tangents.
+    pending.sort(key=lambda item: (item[0], item[1][0], item[1][1]) not in mates)
     for i, vertices in pending:
         keys = [(i, a, b) for a, b in zip(vertices, vertices[1:])]
         if keys[0] in done:
@@ -880,7 +1149,30 @@ def add_to_garment(garment, result, name="Surface", tolerance=.001, world_to_loc
             marked = any(tuple(sorted((int(charts[i].source[x]), int(charts[i].source[y])))) in result.marked for x, y in zip(vertices, vertices[1:]))
             if not marked:
                 detail = max(tolerance, min(size * .008 * tolerance / .001, result.edge_width * .65))
-        for first, last, ca, cb in fit_pair(a, b, detail):
+        hem = None
+        if result.smooth_edges and other is None and not marked:
+            chart = charts[i]
+            loop = next(loop for loop in chart.boundary if vertices[0] in loop)
+            first, last = list(loop).index(vertices[0]), list(loop).index(vertices[-1])
+            before, after = int(loop[(first - 1) % len(loop)]), int(loop[(last + 1) % len(loop)])
+            start = a[0] - chart.flat.points[before] if (i, before, vertices[0]) in mates else None
+            end = chart.flat.points[after] - a[-1] if (i, vertices[-1], after) in mates else None
+            piece = pieces[i]
+            for (index, _), edge in half_edges.items():
+                if index != i:
+                    continue
+                straight = np.subtract(piece.points[edge.end], piece.points[edge.start])
+                if start is not None and edge.end == point_ids.get((i, vertices[0])):
+                    start = straight if edge.end_handle is None else -np.array(edge.end_handle)
+                if end is not None and edge.start == point_ids.get((i, vertices[-1])):
+                    end = straight if edge.start_handle is None else np.array(edge.start_handle)
+            if int(chart.source[vertices[0]]) in protected:
+                start = None
+            if int(chart.source[vertices[-1]]) in protected:
+                end = None
+            hem = _fit_hem(a, start, end, result.edge_width * .9, detail)
+        fitted = fit_pair(a, b, detail) if hem is None else hem
+        for first, last, ca, cb in fitted:
             edge = add_curve(i, vertices[first], vertices[last], ca)
             half_edges[i, vertices[first]] = edge
             if other is not None:

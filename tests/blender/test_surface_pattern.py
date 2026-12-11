@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import bmesh
 import bpy
@@ -16,6 +17,7 @@ from designblender import solver
 from designblender.blender import body, check_tools, shape_object, state, store, surface_pattern
 from designblender.core import checks, document, drape, editing, meshing, sewing
 from designblender.blender.delaunay import cdt
+from surface_samples import lowpoly
 
 
 def select_faces(obj, predicate=lambda face: True):
@@ -170,6 +172,43 @@ class SurfaceOperatorTest(unittest.TestCase):
             x, y = v.co.x, v.co.y
             v.co = ((.6 + x) * math.cos(q), y, (.6 + x) * math.sin(q))
         self.make(obj)
+
+    def test_coarse_creature_recovers_clear_cloth_and_keeps_the_source(self):
+        vertices, selected, faces, _ = lowpoly()
+        mesh = bpy.data.meshes.new("Coarse creature")
+        mesh.from_pydata(vertices.tolist(), [], faces.tolist())
+        obj = bpy.data.objects.new("Coarse creature", mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        selected = {tuple(sorted(f)) for f in selected}
+        _, garment, cloth, positions = self.make(
+            obj, lambda face: tuple(sorted(v.index for v in face.verts)) in selected)
+        self.assertLessEqual(len(garment.pieces), 6)
+        collision = body.read(bpy.context, obj)
+        tree = BVHTree.FromPolygons(collision.positions.tolist(), collision.triangles.tolist(), all_triangles=True)
+        self.assertGreater(min(tree.find_nearest(Vector(p))[3] for p in positions), .016)
+        data, _ = solver.cloth_input(garment, cloth, positions)
+        simulation = solver.backend().start(data, [collision])
+        try:
+            for _ in range(6):
+                simulation.step(1 / 120)
+            end = simulation.positions()
+            self.assertTrue(simulation.sewn())
+        finally:
+            simulation.close()
+        self.assertFalse(tree.overlap(BVHTree.FromPolygons(end.tolist(), cloth.triangles.tolist(), all_triangles=True)))
+        self.assertTrue(all(not c.count and not c.skipped for c in checks.run_all(
+            garment, cloth, end, collision.positions, collision.triangles)))
+
+    def test_failed_generated_outline_has_a_useful_atomic_refusal(self):
+        obj = cylinder()
+        select_faces(obj)
+        with patch.object(surface_pattern.surface_pattern, "add_to_garment",
+                          side_effect=document.DocumentError("A seam uses a missing edge")):
+            with self.assertRaisesRegex(RuntimeError, "clean outlines.*mark simpler seams.*smaller region"):
+                bpy.ops.designblender.pattern_from_faces()
+        self.assertIsNone(bpy.context.scene.designblender.garment)
+        self.assertIsNone(bpy.context.scene.designblender.body)
+        self.assertEqual(obj.mode, "EDIT")
 
     def test_y_branch_and_long_neck_on_a_four_legged_form(self):
         obj = branched()
