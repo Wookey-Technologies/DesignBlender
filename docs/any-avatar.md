@@ -5,6 +5,18 @@ to dress, and press **Simulate**. The body can face any direction or have any
 pose. Body guides are optional and are intended for standing humans.
 Garment sizing is separate from preparing the body.
 
+To reuse an already finished garment on another body, choose the new **Body**,
+adjust the pattern size and placement for its shape, then simulate and stop.
+Use **Finished Mesh > Rebuild for Chosen Body**. The dialog explains the
+replacement before applying it. The finish keeps its materials and edits,
+name, collections, thickness, density, triangle or quad choice, colorway and
+visibility, and follows the new body's rig. A body without a rig gets an
+unattached finish. Hidden **Before Body Change** copies keep the previous
+finish and its hand-edited geometry and weights. The old body, its rig and
+other garments are untouched; the rebuild and attachment undo in one step.
+The old body and rig can already be deleted. See the
+[finished mesh reference](guide/reference.md#finished-mesh) for recovery details.
+
 The collision surface follows the avatar's current pose, shape keys, modifiers
 and object transform. The avatar's mesh, materials and modifiers are never
 edited. Clean closed surfaces without overlaps retain exactly their original

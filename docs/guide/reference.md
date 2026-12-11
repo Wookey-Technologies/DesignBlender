@@ -476,7 +476,10 @@ Simulate Animation uses the current size and animates only the chosen garment;
 other garments keep their own drapes or playback.
 **Finished Mesh shows the drape**, not animated playback. Choose a drape frame
 before creating a finished mesh for another pose; its body-clearance copy
-belongs to that pose only.
+belongs to that pose only. Changing the finished mesh's **Colorway** and clicking
+**Update Finished Mesh** keeps the recording and every cloth vertex in place.
+Changes to the pattern, drape, face choice or quad size still need **Use Frame
+as Drape** before rebuilding.
 
 Held bands and body pins follow the body surface. Space pins and frozen cloth
 follow the garment's Empty when it is animated. Fastened buttons, elastic,
@@ -1000,6 +1003,11 @@ colorway when you switch the editing look. Edits to that colorway's material
 still appear on the finished mesh. Choose another colorway and update to change
 its look. If you remove its colorway, its existing materials remain on the mesh.
 Look changes alone do not make the mesh older than its drape.
+Changing only the colorway updates material links, including graphic looks,
+without rebuilding geometry or bone weights. This also works with a recorded
+animation at any frame and keeps the recording. Hand-replaced material slots
+and face assignments stay as they are. To change the shape while a recording
+is valid, choose **Use Frame as Drape**, then update.
 
 Choose **Quads** for cells that follow each piece's grain. **Quad Size** is in
 scene units and starts at the particle distance. Corners, holes, internal lines
@@ -1018,6 +1026,24 @@ Preserve Volume setting are respected. Restore collapsed bone scales if
 attachment is refused. Attachment and mesh creation each undo in one step.
 After a new drape, updating the finished mesh copies weights again. Changing
 the body's shape keys calls for another drape and update.
+
+To fit another body, choose it under **Simulation > Body**, place and drape the
+cloth around it, then click **Rebuild for Chosen Body**. This replaces Update
+and Attach when the existing finish follows a different body. The confirmation
+explains that geometry and bone weights are replaced from the current drape.
+Materials and their edits, the name, collections, thickness, density, face
+choice, quad size, finished colorway and visibility are kept. The new finish
+follows the chosen rig, including a different rig or a non-human rig. With an
+unrigged body, the dialog says that the rebuilt finish will stay unattached.
+The old body and rig need not still exist.
+
+The old finished object and surface details remain hidden in their collections
+as **Before Body Change** copies. These keep sculpting, shape keys, painted
+weights, extra UV layers and other hand work that cannot be carried to new
+geometry. Reveal a copy in the Outliner to recover that work. The current
+simulated cloth remains editable. Other garments and both bodies keep their
+data and poses. The rebuild and attachment undo together in one step; a failed
+rebuild keeps the old result.
 
 **Show > Simulated / Finished** switches the visible surface. Starting Simulate
 returns to Simulated. After changing the drape or pattern, click **Update
