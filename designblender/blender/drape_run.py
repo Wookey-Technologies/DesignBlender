@@ -92,7 +92,6 @@ def resize(run):
         run.data, prepared = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
             hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places)
         run.warnings[:run.input_warning_count] = prepared
-    start_clearance.prepare(bpy.context.scene, root, run.data, [run.simulated_body] if run.simulated_body else [])
     if run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.key(run.garment, run.mesh_data, run.simulated_body)
         hold_record.read(shape_object.find(root), run.hold_key, run.data)
@@ -101,6 +100,11 @@ def resize(run):
 
 
 def begin(run, bodies):
+    if hasattr(run, 'entries'):
+        # The primary run now has every resized member and Keep Still surface.
+        start_clearance.prepare(run.entries, bodies)
+        if len(run.entries) > 1:
+            run.combined.positions = np.concatenate([data.positions for _, data, _ in run.entries])
     root = bpy.data.objects[run.root]
     obj = shape_object.show(root, run.mesh_data, run.positions)
     run.shape, run.mesh, run.count = obj.name, obj.data.session_uid, len(run.positions)

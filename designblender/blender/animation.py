@@ -80,7 +80,6 @@ class Job:
             self.warnings.extend(lost)
             data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root),
                 hardware_footprints=hardware_mesh.footprints(root, garment), body_points=places)
-            start_clearance.prepare(scene, root, data, bodies)
             self.warnings.extend(w for w in warnings if w.startswith('Hardware '))
             warnings = [w for w in warnings if not w.startswith('Hardware ')]
             if warnings:
@@ -90,6 +89,7 @@ class Job:
             member.data, member.mesh_data, member.positions = data, mesh, positions
             self.members.append(member)
             entries.append((root.name, data, False))
+        start_clearance.prepare(entries, bodies)
         data, ranges = cloth_scene.combine(entries)
         outfit.remember(self.root, choices)
         for member, region in zip(self.members, ranges):

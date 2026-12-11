@@ -1059,6 +1059,9 @@ millimeter along their shared seam. Check Garment lists these overlaps, but you
 can simulate: Simulate draws the cloth back from the seam, by no more than a
 tenth of a cloth triangle's edge, and sewing closes the gap. Your pattern and
 placement stay as they are. Check again on the finished drape.
+Simulate and animation use the active garment's **Other Garments** list for
+this clearance. Ignored garments do not block it; participating cloth and
+the chosen body do.
 
 If Simulate refuses a starting crossing, it names the pieces or the piece and
 body. With several garments it also names the garment. Click **Show Crossing**

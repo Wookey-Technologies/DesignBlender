@@ -4,30 +4,22 @@
 Only the solver's input changes. The pattern, placement and 3D shape stay.
 """
 
-from .. import solver
 from ..core import seam_clearance
-from . import shape_object, store
 
 
-def prepare(scene, root, data, bodies):
-    data.positions = seam_clearance.separate(
-        data.positions, data.rest, data.triangles, data.seams,
-        locked=data.locked, obstacles=_obstacles(scene, root, bodies))
+def prepare(entries, bodies):
+    """Use the active run's prepared (name, cloth, keep still) entries."""
+    for _, data, still in entries:
+        if not still:
+            data.positions = seam_clearance.separate(
+                data.positions, data.rest, data.triangles, data.seams,
+                locked=data.locked, obstacles=_obstacles(data, entries, bodies))
 
 
-def _obstacles(scene, root, bodies):
+def _obstacles(data, entries, bodies):
     """Read only if the cloth crosses, so a clear start does no extra work."""
-    from . import outfit
     for surface in bodies:
         yield surface.positions, surface.triangles
-    for other, mode in outfit.choices(scene, root):
-        if other == root or mode == 'IGNORE':
-            continue
-        if mode == 'STILL':
-            shape = shape_object.read(shape_object.find(other))
-            yield shape.positions, shape.triangles
-        else:
-            garment = store.load(other)
-            mesh, positions, _ = shape_object.starting_shape(other, garment)
-            data, _ = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(other))
-            yield data.positions, data.triangles
+    for _, other, _ in entries:
+        if other is not data:
+            yield other.positions, other.triangles
