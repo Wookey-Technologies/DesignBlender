@@ -519,7 +519,7 @@ def _create(root, garment, *, refresh_parts=True, edits=None):
         obj[_BODY] = bpy.context.scene.designblender.body
         for modifier, viewport, render in armatures:
             modifier.show_viewport, modifier.show_render = viewport, render
-    finish_edits.remember(obj)
+    finish_edits.remember(obj, painted if attached else None)
     if edits:
         finish_edits.carry(obj, garment, edits)
     from . import surface_parts

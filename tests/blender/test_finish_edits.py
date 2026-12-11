@@ -263,6 +263,38 @@ class FinishEditsTest(unittest.TestCase):
             self.assertIn(copy, set(bpy.data.objects))
             self.assertNotIn(finish_edits.BEFORE, copy)
 
+    def test_moving_rotating_or_scaling_backup_keeps_it_as_a_separate_object(self):
+        for change in ('location', 'rotation_euler', 'scale'):
+            with self.subTest(change=change):
+                g, root, cloth, obj = self.fixture()
+                sculpt(obj)
+                finished_mesh.create(root, g)
+                copy = finish_edits.copy(root)
+                copy.hide_viewport = False
+                getattr(copy, change).x += 1
+                transform = copy.matrix_basis.copy()
+                mesh = copy.data
+                obj.data.vertices[0].co.z += .007
+                finished_mesh.create(root, g)
+                self.assertIn(copy, set(bpy.data.objects))
+                self.assertIs(copy.data, mesh)
+                self.assertEqual(copy.matrix_basis, transform)
+                self.assertIsNot(finish_edits.copy(root), copy)
+                self.assertNotIn(finish_edits.BEFORE, copy)
+
+    def test_sculpt_far_from_origin_survives_repeated_updates(self):
+        g, root, cloth, obj = self.fixture()
+        shape_object.move(cloth, shape_object.read(cloth).positions + (1000, 0, 0))
+        finished_mesh.create(root, g)
+        self.assertIsNone(finish_edits.read(obj))
+        obj.data.vertices[0].co.z += .001
+        before = positions(obj.data).copy()
+        for _ in range(2):
+            finished_mesh.create(root, g)
+            np.testing.assert_allclose(positions(obj.data), before, atol=1e-8, rtol=0)
+            self.assertIsNotNone(finish_edits.copy(root))
+            np.testing.assert_array_equal(positions(finish_edits.copy(root).data), before)
+
     def test_transfer_between_mesh_densities_and_pattern_growth_keeps_a_welded_seam(self):
         g, root, cloth, obj = self.fixture()
         sculpt(obj)
@@ -318,6 +350,164 @@ class FinishEditsTest(unittest.TestCase):
         self.assertTrue((np.isclose(total, 0, atol=2e-6) | np.isclose(total, 1, atol=2e-6)).all())
         self.assertGreater(np.count_nonzero(total > .99), .9 * len(total))
         self.assertGreater(np.linalg.norm(positions(obj.data) - finish_edits.base(obj.data), axis=1).max(), .006)
+
+    def test_painted_and_unweighted_vertices_survive_repeated_attached_updates(self):
+        from blender.test_finish_rebuild import fixture
+        root, cloth, obj, rig, body = fixture()
+        g = store.load(root)
+        names = [bone.name for bone in rig.data.bones if bone.use_deform]
+        obj.vertex_groups[names[0]].add([0], .2, 'REPLACE')
+        obj.vertex_groups[names[1]].add([0], .8, 'REPLACE')
+        for name in names:
+            obj.vertex_groups[name].remove([1])
+        for _ in range(3):
+            shape_object.move(cloth, shape_object.read(cloth).positions + (.001, 0, 0))
+            finished_mesh.create(root, g)
+            table = finish_edits._weight_table(finish_edits._members(obj.data), len(obj.data.vertices),
+                                             finish_edits._bone_groups(obj, names))
+            np.testing.assert_allclose(table[0, :2], (.2, .8), atol=1e-7)
+            np.testing.assert_array_equal(table[1], 0)
+            self.assertIsNotNone(finish_edits.read(obj).bones)
+        root.designblender_finish.topology = 'QUADS'
+        root.designblender_finish.quad_size = .04
+        finished_mesh.create(root, g)
+        before = finish_edits._weight_table(finish_edits._members(obj.data), len(obj.data.vertices),
+                                          finish_edits._bone_groups(obj, names))
+        self.assertIsNotNone(finish_edits.read(obj).bones)
+        for _ in range(2):
+            finished_mesh.create(root, g)
+            after = finish_edits._weight_table(finish_edits._members(obj.data), len(obj.data.vertices),
+                                             finish_edits._bone_groups(obj, names))
+            np.testing.assert_allclose(after, before, atol=1e-7)
+
+    def test_key_property_driver_and_control_metadata_survive_layout_change(self):
+        g, root, cloth, obj = self.fixture()
+        obj.shape_key_add(name='Basis')
+        key = obj.shape_key_add(name='Fold')
+        for point in key.data:
+            point.co.z += .02
+        old = obj.data.shape_keys
+        old['strength'] = .75
+        old['labels'] = {'fold': 'Hem', 'gains': [.2, .4]}
+        old.id_properties_ui('strength').update(min=-1, max=2, description='Fold strength')
+        old.property_overridable_library_set('["strength"]', True)
+        driver = key.driver_add('value').driver
+        driver.type = 'SUM'
+        target = driver.variables.new().targets[0]
+        target.id_type, target.id, target.data_path = 'KEY', old, '["strength"]'
+        bpy.context.view_layer.update()
+        self.assertAlmostEqual(key.value, .75)
+        root.designblender_finish.topology = 'QUADS'
+        root.designblender_finish.quad_size = .03
+        finished_mesh.create(root, g)
+        new = obj.data.shape_keys
+        bpy.context.view_layer.update()
+        self.assertAlmostEqual(new['strength'], .75)
+        self.assertEqual(new['labels'].to_dict(), old['labels'].to_dict())
+        self.assertEqual(new.id_properties_ui('strength').as_dict(), old.id_properties_ui('strength').as_dict())
+        self.assertTrue(new.is_property_overridable_library('["strength"]'))
+        self.assertTrue(new.animation_data.drivers[0].driver.is_valid)
+        self.assertIs(new.animation_data.drivers[0].driver.variables[0].targets[0].id, new)
+        self.assertAlmostEqual(new.key_blocks['Fold'].value, .75)
+        new['strength'] = .4
+        new.update_tag()
+        bpy.context.view_layer.update()
+        self.assertAlmostEqual(new.key_blocks['Fold'].value, .4)
+        self.assertAlmostEqual(old['strength'], .75)
+
+    def test_absolute_keys_keep_times_and_evaluated_shapes_after_layout_change(self):
+        g, root, cloth, obj = self.fixture()
+        root.designblender_finish.thickness = False
+        obj.shape_key_add(name='Basis')
+        old = obj.data.shape_keys
+        old.use_relative = False
+        for name, time, height in (('First', 37, .01), ('Second', 93, .03)):
+            old.eval_time = time
+            key = obj.shape_key_add(name=name, from_mix=False)
+            for point in key.data:
+                point.co.z += height
+        old.eval_time = 37
+        old.keyframe_insert('eval_time', frame=1)
+        old.eval_time = 93
+        old.keyframe_insert('eval_time', frame=30)
+
+        def heights():
+            result = []
+            for frame in (1, 15, 30):
+                bpy.context.scene.frame_set(frame)
+                bpy.context.view_layer.update()
+                evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                mesh = evaluated.to_mesh()
+                try:
+                    result.append(float(positions(mesh)[:, 2].mean()))
+                finally:
+                    evaluated.to_mesh_clear()
+            return result
+
+        before = heights()
+        root.designblender_finish.topology = 'QUADS'
+        root.designblender_finish.quad_size = .03
+        finished_mesh.create(root, g)
+        new = obj.data.shape_keys
+        self.assertFalse(new.use_relative)
+        self.assertEqual([key.frame for key in new.key_blocks], [0, 37, 93])
+        self.assertIs(new.animation_data.action, old.animation_data.action)
+        np.testing.assert_allclose(heights(), before, atol=1e-7, rtol=0)
+
+    def test_nla_influence_and_time_curves_and_modifiers_survive_layout_change(self):
+        for path, sampled in (('influence', False), ('strip_time', False), ('influence', True)):
+            with self.subTest(path=path, sampled=sampled):
+                g, root, cloth, obj = self.fixture()
+                obj.shape_key_add(name='Basis')
+                key = obj.shape_key_add(name='Fold')
+                for point in key.data:
+                    point.co.z += .02
+                for frame, value in ((1, .25), (30, 1)):
+                    key.value = value
+                    key.keyframe_insert('value', frame=frame)
+                animation = obj.data.shape_keys.animation_data
+                action = animation.action
+                animation.action = None
+                strip = animation.nla_tracks.new().strips.new('Animated fold', 1, action)
+                setattr(strip, 'use_animated_influence' if path == 'influence' else 'use_animated_time', True)
+                for frame, value in ((1, .2 if path == 'influence' else 5),
+                                     (30, .8 if path == 'influence' else 25)):
+                    setattr(strip, path, value)
+                    strip.keyframe_insert(path, frame=frame)
+                curve = strip.fcurves.find(path)
+                if sampled:
+                    curve.convert_to_samples(start=1, end=30)
+                modifier = curve.modifiers.new('GENERATOR')
+                modifier.use_additive = True
+                modifier.coefficients = (.01, .001)
+                envelope = curve.modifiers.new('ENVELOPE')
+                for frame in (1, 30):
+                    point = envelope.control_points.add(frame)
+                    point.min, point.max = 0, 1
+
+                def values():
+                    result = []
+                    for frame in (1, 10, 20, 30):
+                        bpy.context.scene.frame_set(frame)
+                        bpy.context.view_layer.update()
+                        result.append(obj.data.shape_keys.key_blocks['Fold'].value)
+                    return result
+
+                before = values()
+                root.designblender_finish.topology = 'QUADS'
+                root.designblender_finish.quad_size = .03
+                finished_mesh.create(root, g)
+                copy = obj.data.shape_keys.animation_data.nla_tracks[0].strips[0]
+                copied_curve = copy.fcurves.find(path)
+                self.assertEqual(len(copied_curve.keyframe_points), len(curve.keyframe_points))
+                self.assertEqual(len(copied_curve.sampled_points), len(curve.sampled_points))
+                self.assertEqual(len(copied_curve.modifiers), 2)
+                self.assertEqual(tuple(copied_curve.modifiers[0].coefficients), tuple(modifier.coefficients))
+                self.assertEqual([(point.frame, point.min, point.max) for point in copied_curve.modifiers[1].control_points],
+                                 [(point.frame, point.min, point.max) for point in envelope.control_points])
+                for frame in (1, 10, 20, 30):
+                    self.assertAlmostEqual(copied_curve.evaluate(frame), curve.evaluate(frame))
+                np.testing.assert_allclose(values(), before, atol=1e-6, rtol=0)
 
     def test_nla_self_drivers_and_other_objects_follow_new_keys(self):
         g, root, cloth, obj = self.fixture()

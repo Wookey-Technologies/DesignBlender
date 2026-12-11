@@ -224,7 +224,7 @@ def apply(obj, prepared):
         base_rest = unpose(base)
     automatic = finish_edits.base(mesh)
     if automatic is not None:
-        if np.abs(automatic-base).max(initial=0) <= finish_edits.tolerance(base):
+        if (np.abs(automatic-base) <= finish_edits.tolerance(base)).all():
             automatic = base_rest
         else:
             automatic = unpose(automatic)

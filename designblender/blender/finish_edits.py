@@ -20,6 +20,7 @@ from . import finish_clearance, graphic_look, shape_object
 
 _BASE = 'designblender_finish_automatic'  # on points: the shape before body clearance and hand changes
 _BONES = 'designblender_finish_bones'  # on points: a checksum of the avatar's weights
+_BONE_PAINT = 'designblender_finish_bone_paint'  # on points: painting carried through earlier updates
 _PIECE = 'designblender_finish_piece'  # the original face piece, before live graphics remap it
 _STAMPS = 'designblender_finish_stamps'
 _LAST = 'designblender_finish_last_edit'  # on the mesh: hand work as it was after the last update
@@ -112,8 +113,8 @@ def base(mesh):
 
 
 def tolerance(positions):
-    """Well above the rounding of repeated updates, far below visible sculpting."""
-    return max(float(np.abs(positions).max(initial=0)) * 5e-6, 1e-12)
+    """Allow a few float32 rounding steps in each coordinate independently."""
+    return np.maximum(4 * np.spacing(np.abs(positions).astype(np.float32)).astype(float), 1e-12)
 
 
 def _members(mesh):
@@ -165,14 +166,16 @@ def _user_modifiers(obj):
     return [modifier for modifier in obj.modifiers if modifier not in automatic]
 
 
-def remember_bones(obj):
+def remember_bones(obj, painted=None):
     names = _bone_names(obj)
     if names and _BASE in obj.data.attributes:
         table = _weight_table(_members(obj.data), len(obj.data.vertices), _bone_groups(obj, names))
         _set(obj.data, _BONES, 'INT', 'POINT', _checksums(table))
+        if painted is not None:
+            _set(obj.data, _BONE_PAINT, 'BOOLEAN', 'POINT', painted[0][:, None])
 
 
-def remember(obj):
+def remember(obj, painted_bones=None):
     """Record the automatic result, before any hand change is added to it."""
     mesh = obj.data
     _set(mesh, _BASE, 'FLOAT_VECTOR', 'POINT', finish_clearance.shape(mesh) - _offsets(mesh))
@@ -181,7 +184,7 @@ def remember(obj):
     mesh[_STAMPS] = {'faces': _faces_stamp(mesh), 'uv': _pattern_stamp(mesh),
                      'pieces': list(mesh[finished_mesh._PIECES]),
                      **{name: _mark_stamp(mesh, name) for name in _MARKS}}
-    remember_bones(obj)
+    remember_bones(obj, painted_bones)
 
 
 def _user_layers(mesh):
@@ -235,8 +238,11 @@ def _work_stamp(obj):
 
 def _copy_stamp(obj):
     settings = [[_properties(modifier) for modifier in obj.modifiers],
+                [_properties(constraint) for constraint in obj.constraints],
+                (obj.parent.name_full if obj.parent else '', obj.parent_type, obj.parent_bone),
                 [(key, repr(_plain(obj[key]))) for key in sorted(obj.keys()) if not key.startswith(_OURS)]]
-    return _hash(np.array([_work_stamp(obj), repr(settings)], 'U'))
+    return _hash(np.array([_work_stamp(obj), repr(settings)], 'U'),
+                 np.array(obj.matrix_basis), np.array(obj.matrix_parent_inverse))
 
 
 def _properties(source, skip=()):
@@ -317,7 +323,7 @@ def read(obj):
     moved = np.zeros((count, 3))
     if start is not None:
         moved = now - start
-        moved[np.linalg.norm(moved, axis=1) <= tolerance(now)] = 0
+        moved[np.abs(moved) <= tolerance(np.maximum(np.abs(now), np.abs(start)))] = 0
     cut = not unknown and stamps['faces'] != _faces_stamp(mesh)
     members = _members(mesh)
     thick, names = _thickness_group(obj), _bone_names(obj)
@@ -338,6 +344,9 @@ def read(obj):
     if names and checks:
         weights = _weight_table(members, count, _bone_groups(obj, names))
         painted = _checksums(weights) != _get(checks)[:, 0]
+        carried = mesh.attributes.get(_BONE_PAINT)
+        if carried:
+            painted |= _get(carried)[:, 0].astype(bool)
         if painted.any():
             bones = painted, names, weights
     assigned = mesh.attributes.get(finished_mesh._ASSIGNED)
@@ -539,14 +548,41 @@ def _continuous(mesh, values):
     return (high - low).max() <= 1e-4 * max(np.ptp(values, axis=0).max(), 1e-12)
 
 
-def _settings(source, target):
+def _settings(source, target, skip=()):
     # Twice, since some settings limit others.
     for prop in [*source.bl_rna.properties] * 2:
-        if not prop.is_readonly and prop.identifier != 'name':
+        if not prop.is_readonly and prop.identifier not in {'name', *skip}:
             try:
                 setattr(target, prop.identifier, getattr(source, prop.identifier))
             except (AttributeError, TypeError, RuntimeError):
                 pass  # settings that do not apply to this kind
+
+
+def _copy_modifiers(source, target):
+    for modifier in list(target):
+        target.remove(modifier)
+    for modifier in source:
+        copy = target.new(modifier.type)
+        _settings(modifier, copy)
+        if modifier.type == 'ENVELOPE':
+            for point in modifier.control_points:
+                _settings(point, copy.control_points.add(point.frame))
+
+
+def _copy_curve(source, target):
+    _settings(source, target, {'group'})
+    target.keyframe_points.clear()
+    target.keyframe_points.add(len(source.keyframe_points))
+    for point, copy in zip(source.keyframe_points, target.keyframe_points):
+        _settings(point, copy)
+    if source.sampled_points:
+        for point in source.sampled_points:
+            target.keyframe_points.insert(*point.co, options={'FAST'})
+        target.update()
+        target.convert_to_samples(start=round(source.sampled_points[0].co.x),
+                                  end=round(source.sampled_points[-1].co.x) + 1)
+    target.update()
+    _copy_modifiers(source.modifiers, target.modifiers)
 
 
 def _copy_animation(source, target):
@@ -562,7 +598,14 @@ def _copy_animation(source, target):
         copy.name = track.name
         for strip in track.strips:
             if strip.action:
-                _settings(strip, copy.strips.new(strip.name, round(strip.frame_start), strip.action))
+                added = copy.strips.new(strip.name, round(strip.frame_start), strip.action)
+                _settings(strip, added)
+                for curve in strip.fcurves:
+                    target_curve = added.fcurves.find(curve.data_path, index=curve.array_index)
+                    if target_curve is None:
+                        added.keyframe_insert(curve.data_path, index=curve.array_index)
+                        target_curve = added.fcurves.find(curve.data_path, index=curve.array_index)
+                    _copy_curve(curve, target_curve)
         _settings(track, copy)
 
 
@@ -713,6 +756,9 @@ def _grain_changed(before, garment):
 def _add_keys(obj, source):
     old = source.shape_keys
     for key in old.key_blocks:
+        if obj.data.shape_keys:
+            obj.data.shape_keys.use_relative = old.use_relative
+            obj.data.shape_keys.eval_time = key.frame
         obj.shape_key_add(name=key.name, from_mix=False)
     new = obj.data.shape_keys
     new.use_relative = old.use_relative
@@ -720,6 +766,14 @@ def _add_keys(obj, source):
         _settings(key, copy)
         copy.relative_key = new.key_blocks[key.relative_key.name]
     new.eval_time = old.eval_time
+    for name in old.keys():
+        new[name] = _plain(old[name])
+        try:
+            new.id_properties_ui(name).update_from(old.id_properties_ui(name))
+        except TypeError:
+            pass  # groups and ID links have no UI settings
+        path = f'["{bpy.utils.escape_identifier(name)}"]'
+        new.property_overridable_library_set(path, old.is_property_overridable_library(path))
     _copy_animation(old, new)
 
 
@@ -747,7 +801,7 @@ def carry(obj, garment, edits):
         result = np.einsum('nij,nkj->nki', turn, places.points(work.reshape(len(work), -1)).reshape(-1, len(fields), 3))
         if not places.same:
             result = hand_edits.spread(result.reshape(len(result), -1), places.known, edges).reshape(result.shape)
-            if places.lost(np.abs(work).max(axis=(1, 2)) > tolerance(edits.base)):
+            if places.lost((np.abs(work) > tolerance(edits.base)[:, None, :]).any(axis=(1, 2))):
                 edits.notes.append('Sculpting or shape keys on cloth that the pattern no longer has')
     if places.same:
         if (edits.layers or edits.marks or edits.uv or edits.multires or work.any() or keys):
@@ -758,6 +812,8 @@ def carry(obj, garment, edits):
             _add_keys(obj, old)
             if keys.animation_data and any(strip.type != 'CLIP' for track in keys.animation_data.nla_tracks for strip in track.strips):
                 edits.notes.append('Shape key NLA transition or meta strips')
+            if keys.animation_data and any(strip.modifiers for track in keys.animation_data.nla_tracks for strip in track.strips):
+                edits.notes.append('Shape key NLA strip modifiers')
     mesh = obj.data
     if edits.unknown:
         edits.notes.append('Any sculpting or edge marks: an older version made this mesh and did not track them')
@@ -820,7 +876,6 @@ def publish(root, obj, saved, edits):
         obj[NOTES] = list(dict.fromkeys([*previous[NOTES], *edits.notes]))
     work = _work_stamp(obj) if edits.copy or stays else None
     if edits.copy and not stays:
-        saved_work = _copy_stamp(saved)
         replace = None
         if previous is not None:
             about = previous[BEFORE]
@@ -832,7 +887,7 @@ def publish(root, obj, saved, edits):
         for collection in obj.users_collection:
             collection.objects.link(saved)
         finish_rebuild.hide_copy(saved, 'Before Update ' + obj.name)
-        saved[BEFORE] = {'name': saved.name, 'work': saved_work}
+        saved[BEFORE] = {'name': saved.name, 'work': _copy_stamp(saved)}
         if edits.notes:
             saved[NOTES] = edits.notes
         stays = True

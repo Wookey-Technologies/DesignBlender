@@ -1285,7 +1285,8 @@ needs that update. Updates retain material replacements where possible. Keep
 the simulated garment so you can continue editing and draping.
 
 Updates keep sculpted or moved vertices and shape keys, including their values,
-relative keys, drivers and animation. On the same mesh layout, each change turns
+relative keys, absolute key times, custom driver controls and animation.
+On the same mesh layout, each change turns
 with its point's own surface direction so it follows the new drape. When mesh
 density, face choice or the pattern changes, updates fit the changes by pattern
 piece and flat position. Welded seams stay joined. Fine details can soften on
@@ -1298,8 +1299,9 @@ settings and order. On the same layout, UV cuts and sharp or creased edges stay
 exactly as you set them. With another layout, edge marks, custom normals,
 Multiresolution sculpting, UV cuts inside a piece and modifier bindings stay
 only in the copy; those modifiers are disabled. Bind them again before use.
-Shape key NLA action strips transfer; transition and meta strips stay in the
-copy when the layout changes.
+Shape key NLA action strips transfer, including animated influence and strip
+time and their curve modifiers; transition and meta strips and modifiers on
+the strips themselves stay in the copy when the layout changes.
 Faces added or deleted by hand
 stay only in the copy. Changes on removed pattern pieces cannot transfer.
 Modifiers that refer to particular face or vertex numbers may need adjusting
@@ -1309,7 +1311,7 @@ at every value.
 An update with hand changes keeps one hidden **Before Update** copy of the
 mesh as you last edited it, with its keys and other mesh data. Updates without
 new hand work reuse that copy. The next hand edit replaces it on update;
-rename or edit the copy to keep it as a separate object. The Finished Mesh
+rename, move or edit the copy to keep it as a separate object. The Finished Mesh
 panel can reveal the copy and lists anything left there. Both the update and
 its copy undo in one step. A failed update keeps the old result.
 
