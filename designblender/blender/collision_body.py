@@ -112,6 +112,19 @@ def _closed(bm):
     return bool(bm.faces) and all(e.is_manifold for e in bm.edges)
 
 
+def _usable_union(bm):
+    """Boolean results need usable triangles as well as closed edges."""
+    if not _closed(bm):
+        return False
+    size = _size(bm)
+    if abs(bm.calc_volume()) <= size**3 * 1e-12:
+        return False
+    points = np.array([[corner.vert.co for corner in triangle]
+                       for triangle in bm.calc_loop_triangles()], dtype=float)
+    areas = np.linalg.norm(np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]), axis=1)
+    return bool((areas > size**2 * 1e-10).all())
+
+
 def _voxel(context, bm, size):
     result = _modified(context, bm, "REMESH", size)
     bmesh.ops.recalc_face_normals(result, faces=list(result.faces))
@@ -207,9 +220,9 @@ def _outer(context, parts, changes, name):
                 combined = _union(context, joined, parts[k])
                 joined.free()
                 joined = combined
-                if not _closed(joined):
+                if not _usable_union(joined):
                     break
-            if _closed(joined):
+            if _usable_union(joined):
                 rebuilt = joined.copy()
             else:
                 joined.free()
@@ -217,7 +230,7 @@ def _outer(context, parts, changes, name):
                 rebuilt = _voxel(context, joined, _size(joined) / 256)
                 changes.add("rebuilt overlapping parts")
             bmesh.ops.recalc_face_normals(rebuilt, faces=list(rebuilt.faces))
-            if not _closed(rebuilt):
+            if not _usable_union(rebuilt):
                 rebuilt.free()
                 labels = ', '.join(str(k + 1) for k in sorted(group))
                 raise PreparationError(f"{name}, parts {labels} could not be joined. Separate or thicken the touching parts.")

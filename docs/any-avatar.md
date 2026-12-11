@@ -37,7 +37,9 @@ geometric rule avoids guessing whether a part represents skin or clothing.
 
 Damaged parts that cannot be closed simply are rebuilt at a voxel size based
 on their own size, with a small outward allowance to cover the skin. This may
-smooth small details. A brief message reports repairs once, without
+smooth small details. A joined surface with nearly zero-area triangles is
+also rebuilt; closed edges alone do not make a usable collision surface.
+A brief message reports repairs once, without
 interrupting draping. An unusable part is identified by
 avatar name and part number, with a suggested correction.
 
