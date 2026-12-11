@@ -22,7 +22,9 @@ from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
-from ..core import bands, buttons, curves, document, editing, fabrics, graphics, picking, sewing, stitches, zippers
+from ..core import (
+    bands, buttons, curves, document, editing, fabrics, graphics, picking, seam_allowance, sewing, stitches, zippers,
+)
 from ..core.document import piece_edges
 from . import fabric_look, graphic_look, state, store, stitch_draw
 
@@ -36,6 +38,7 @@ _SNAP_PIXELS = 10
 
 _FILL_OFF = (0.4, 0.4, 0.4, 0.25)
 _OUTLINE = (0.85, 0.88, 0.92, 1.0)
+_CUTTING = (0.75, 0.45, 0.9, 1.0)
 _PARTNER = (0.6, 0.75, 0.95, 1.0)
 _LINE = (0.55, 0.75, 0.85, 1.0)
 _POINT = (1.0, 1.0, 1.0, 1.0)
@@ -98,6 +101,7 @@ class Drawing:
     lines: list = field(default_factory=list)  # (polyline or (n, 2, 2) segments, width in pixels, color)
     points: list = field(default_factory=list)  # (positions, size in pixels, color)
     labels: list = field(default_factory=list)  # (position, text)
+    allowance_messages: dict = field(default_factory=dict)
 
 
 def seam_color(seam):
@@ -291,6 +295,12 @@ def _build_piece(drawing, piece, selection, hover, color, partner=False):
     triangles = corners[np.array(tessellate_polygon(loops), dtype=int).reshape(-1)]
     drawing.fills.append((triangles, color))
 
+    if seam_allowance.has_allowance(piece):
+        try:
+            cut = editing.to_table(piece, seam_allowance.cutting_line(piece))
+            drawing.lines.append((stitches._dashes(cut, .006, .004), 1.0, _CUTTING))
+        except editing.EditError as error:
+            drawing.allowance_messages[piece.id] = str(error)
     chosen = piece.id in selection
     hovered = hover is not None and hover.kind == "piece" and hover.id == piece.id
     color = _SELECTED if chosen else _HOVER if hovered else _PARTNER if partner else _OUTLINE
@@ -746,6 +756,17 @@ class DESIGNBLENDER_OT_frame_pattern(Operator):
         box = picking.garment_bounds(garment, chosen or None)
         if box is None:
             return {"CANCELLED"}
+        boxes = [box]
+        for piece in garment.pieces:
+            if chosen and piece.id not in chosen:
+                continue
+            if seam_allowance.has_allowance(piece):
+                try:
+                    cut = editing.to_table(piece, seam_allowance.cutting_line(piece))
+                    boxes.append((cut.min(axis=0), cut.max(axis=0)))
+                except editing.EditError:
+                    pass
+        box = np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
         region = context.region
         margin = 40 * context.preferences.system.ui_scale
         (x0, y0), (x1, y1) = to_region(region, box[0]), to_region(region, box[1])

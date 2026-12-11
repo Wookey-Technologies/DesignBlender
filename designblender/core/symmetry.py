@@ -175,6 +175,8 @@ def exact(piece):
         if edge.id in done:
             continue
         other = edges[ids[edge.id]]
+        if edge.seam_allowance != other.seam_allowance:
+            raise EditError(f"The halves have different seam allowances on {edge.id} and {other.id}")
         forward = edge.id == other.id and ids[edge.start] == edge.start
         if edge.start_handle is not None or other.start_handle is not None:
             a = edge_curve(piece, edge)
@@ -324,7 +326,8 @@ def _unfold(garment, piece_id, edge_id):
         for e in reversed(edges):
             new = Edge(garment.new_id("edge"), ids[e.end], ids[e.start],
                        None if e.end_handle is None else _vec(np.array(e.end_handle) * _FLIP),
-                       None if e.start_handle is None else _vec(np.array(e.start_handle) * _FLIP))
+                       None if e.start_handle is None else _vec(np.array(e.start_handle) * _FLIP),
+                       e.seam_allowance)
             ids[e.id] = new.id
             result.append(new)
         return result
