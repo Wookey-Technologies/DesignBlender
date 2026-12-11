@@ -23,7 +23,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
 from ..core import (
-    bands, buttons, curves, document, editing, fabrics, graphics, picking, seam_allowance, sewing, stitches, zippers,
+    bands, buttons, curves, document, editing, fabrics, graphics, picking, seam_allowance, sewing, stitches, trims, zippers,
 )
 from ..core.document import piece_edges
 from . import fabric_look, graphic_look, state, store, stitch_draw
@@ -169,6 +169,27 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
                 handle = top + arm / np.linalg.norm(arm) * 0.025
                 drawing.lines.append((np.array([top, handle]), 1.5, _SELECTED))
                 drawing.points.append((np.array([handle]), 10.0, _SELECTED))
+        for trim in garment.trims:
+            for run in trims.paths(garment, trim, piece.id):
+                normals = np.column_stack((np.zeros((len(run.points), 2)), np.ones(len(run.points))))
+                path3 = np.column_stack((run.points, np.zeros(len(run.points))))
+                inward3 = np.column_stack((run.inward, np.zeros(len(run.points))))
+                closed = np.linalg.norm(run.points[0]-run.points[-1]) < 1e-9
+                mesh = trims.sweep(path3, normals, inward3, trim.width, trim.kind, closed=closed)
+                # Project the visible surface at its physical width.
+                ring = 16 if trim.kind == 'piping' else 22
+                verts = mesh.positions.reshape(-1, ring, 3)
+                if len(verts) < 2:
+                    continue
+                a, b = (0, 8) if trim.kind == 'piping' else (0, 5)
+                left, right = verts[:, a, :2], verts[:, b, :2]
+                stops = range(len(verts) if closed else len(verts)-1)
+                triangles = np.array([[left[i], right[i], right[(i+1)%len(verts)]] for i in stops]
+                                     + [[left[i], right[(i+1)%len(verts)], left[(i+1)%len(verts)]] for i in stops])
+                color = (*_fabric_fill(trim.color)[:3], 1)
+                drawing.fills.append((editing.to_table(piece, triangles.reshape(-1, 2)), color))
+                if trim.id in selection:
+                    drawing.lines.append((editing.to_table(piece, left), 1.5, _SELECTED))
         if garment.stitches:
             data = stitches.segments(garment, piece.id)
             if len(data.positions):

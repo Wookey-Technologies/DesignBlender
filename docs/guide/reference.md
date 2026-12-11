@@ -362,6 +362,53 @@ Sizing the garment scales offset and row spacing but keeps thread dimensions.
 Sansar export bakes its flat color over the other artwork; Texture Size controls
 the available detail. It does not export separate thread geometry.
 
+## Piping and binding
+
+Piping is a round cord on the front of an edge or seam. Binding is a thick
+fabric strip folded over an open edge, covering both faces. These are decorative
+mesh parts: they follow the cloth and do not change the simulation.
+
+Select edges or a seam in the Pattern Editor. Open **Trim > Piping and
+Binding**. Set **Width (mm)** before adding a trim to a small edge, then click
+**Add Piping** or **Add Binding**. Binding refuses sewn
+spans; remove it before sewing that part of the edge. A seam gets one cord.
+Piping already on both sides of a newly sewn seam is drawn once, using the
+first trim's settings. Connected edges continue through corners and sewn joins. A closed neckline or
+hem has no end caps; open runs have closed ends.
+
+Use **Select Piping and Binding** to click a trim. Set **Name**, **Diameter
+(mm)** for piping or **Coverage (mm)** for binding, **Color**, and **Fabric**.
+Coverage is the width on each face. **Piece Fabric** uses each piece's fabric
+and the chosen trim color. Other choices use a fabric from this garment.
+For a single edge, **Start (%)** and **End (%)** limit the trim to part of it;
+reversed fractions walk it backward. Sliders update live and undo as one edit.
+The pattern shows the physical width. **Delete** removes selected trims.
+If a curve or corner has too little room, choose a smaller width or thinner
+binding fabric. The panel reports it; a trim that no longer fits after an
+edge edit is kept in the document and hidden until it fits again.
+
+Trims follow the cloth front in any pose, including mirrored pieces and
+horizontal collars. They remain visible during simulation. The finished view
+uses its evaluated thickness and both faces, including finish clearance against
+the saved body. Smooth pattern edges use smooth curves through the cloth's edge
+points. Binding's inner lips follow the cloth too. Square binding corners keep
+their shape under subdivision and have a diagonal mitre; prints meet at that
+fold. Very sharp binding turns round off to avoid long spikes.
+Fabric images repeat along the trim in meters, with their
+fabric repeat size. A continuous run keeps its texture phase across pieces.
+
+Both triangle and quad finishes carry trims. **Attach to Avatar** also gives
+the trim mesh the cloth's bone weights and an Armature modifier. Include that
+mesh when exporting or rendering a posed garment. Saved starters keep trims,
+including their spans and fabric choices, when loaded or added to a garment.
+
+The separate **Piping and Binding** mesh has its own material slots and can be
+selected in 3D. Include it with the finished cloth when using Blender's GLB or
+FBX exporter. Sansar's cloth export omits trim geometry and reports this beside
+its other omissions. DXF and SVG keep the pattern outlines and omit trims;
+save the garment or Blender file to keep them. Garment schema 12 stores trims;
+older documents load with none.
+
 ## Zippers
 
 Select a seam, then click **Seam > Add Zipper**. **Closed** runs from 0 (open)
@@ -573,7 +620,7 @@ Fabric tint, prints, graphics and topstitching bake to one opaque image.
 Read the reported pixels per centimeter to judge small detail. Fabric sections
 retain roughness. Missing images or unsupported materials fall back to fabric
 color with a message. Artwork also appears on the inside face in this version.
-Separate zipper parts, buttons and buttonholes are omitted.
+Separate zipper parts, piping, binding, buttons and buttonholes are omitted.
 
 **Sansar export has not been tried in the Sansar client yet.** A successful
 export here proves that the file was written and checked, not that it has been

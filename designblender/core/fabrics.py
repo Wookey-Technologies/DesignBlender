@@ -196,6 +196,9 @@ def delete_fabric(garment, fabric_id):
     for piece in garment.pieces:
         if piece.fabric == fabric.id:
             piece.fabric = None
+    for trim in garment.trims:
+        if trim.fabric == fabric.id:
+            trim.fabric = None
     garment.fabrics.remove(fabric)
 
 
