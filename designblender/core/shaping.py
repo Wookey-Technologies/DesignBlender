@@ -535,7 +535,7 @@ def _cut_open_one(garment, piece, line, sew, check):
                (start_pt_b, end_pt_b, *b_inner, *(e.id for e in b_cut_edges)))
     moved_ids = (set(points_b) | {e.id for e in outline_b} | {l.id for l in lines_b}
                  | {e.id for l in lines_b for e in l.edges} | {n.id for n in notches_b}
-                 | {x.id for x in new_piece.buttons + new_piece.buttonholes})
+                 | {x.id for x in new_piece.buttons + new_piece.buttonholes + new_piece.hardware})
     return new_piece, cut_map, moved_ids
 
 
@@ -600,7 +600,7 @@ def _cut_closed_one(garment, piece, line, sew, check):
 
     cut_map = ((), (*new_pt_ids, *(e.id for e in outline_b)))
     moved_ids = (moved_pt_ids | {l.id for l in inner_lines} | inner_edge_ids | {n.id for n in notches_b}
-                 | {x.id for x in new_piece.buttons + new_piece.buttonholes})
+                 | {x.id for x in new_piece.buttons + new_piece.buttonholes + new_piece.hardware})
     return new_piece, cut_map, moved_ids
 
 
@@ -885,6 +885,7 @@ def _join_one(garment, seam, keep_line):
     a.lines += b.lines
     a.notches += b.notches
     a.graphics = _join_graphics(a.graphics, b.graphics)
+    a.hardware += b.hardware
     a.buttons += b.buttons
     a.buttonholes += b.buttonholes
     a.pins += b.pins
@@ -1142,7 +1143,7 @@ def _spread_one(garment, piece, line, start, end, move_part_1, check, *, bridge=
         if polylines.contains(moving_loop, [item.position])[0]:
             item.position = editing._vec(move_pt(item.position))
             if hasattr(item, 'rotation'):
-                item.rotation = math.remainder(item.rotation + rot_angle, math.pi)
+                item.rotation = math.remainder(item.rotation + rot_angle, math.tau if item in piece.hardware else math.pi)
 
     moving_chain = chain_1 if move_part_1 else chain_2
     moving_lines = [other for other in piece.lines if other.id != line.id

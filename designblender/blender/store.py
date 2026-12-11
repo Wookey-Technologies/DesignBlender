@@ -44,10 +44,10 @@ def save(root, garment, undo_message=None):
     from . import fabric_look, surface_parts
 
     text = document.dumps(garment)
-    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin|trim)-\d', root[PROPERTY]):
+    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin|trim|hardware)-\d', root[PROPERTY]):
         from ..core import buttons
         before = document.loads(root[PROPERTY])
-        for label, collection in (('buttons and buttonholes', buttons.items), ('pins', lambda p: p.pins)):
+        for label, collection in (('buttons and buttonholes', buttons.items), ('pins', lambda p: p.pins), ('hardware', lambda p: p.hardware)):
             current_ids = {item.id for p in garment.pieces for item in collection(p)}
             removed = [item.id for p in before.pieces for item in collection(p) if item.id not in current_ids]
             if removed:

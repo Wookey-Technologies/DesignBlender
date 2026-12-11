@@ -96,7 +96,7 @@ def _ids(garment):
         result |= {piece.id, *piece.points}
         result |= {edge.id for edge in piece_edges(piece)}
         result |= {g.id for g in piece.graphics}
-        result |= {x.id for x in piece.buttons + piece.buttonholes}
+        result |= {x.id for x in piece.buttons + piece.buttonholes + piece.hardware}
         result |= {line.id for line in piece.lines} | {notch.id for notch in piece.notches}
     return result
 

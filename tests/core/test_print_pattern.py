@@ -2,6 +2,7 @@
 import math
 import re
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -10,6 +11,7 @@ from designblender.core import (
     document,
     editing,
     elastic,
+    hardware,
     lines,
     mirroring,
     pdf,
@@ -17,6 +19,7 @@ from designblender.core import (
     seam_allowance,
     sewing,
     shaping,
+    sizes,
     starters,
     symmetry,
     trims,
@@ -31,6 +34,41 @@ def _extract_rects(stream: str) -> list[tuple[float, float, float, float]]:
 
 
 class PrintPatternTest(unittest.TestCase):
+    def test_hardware_crosses_names_sizes_pairs_and_fold_halves(self):
+        g = document.new_garment('Hardware markings')
+        p = editing.add_rectangle(g, 'Panel', (-.1, -.15), (.1, .15))
+        part = hardware.add(g, p.id, g.new_id('mesh'), (.04, .05), 'Clasp')
+        symmetry.make_symmetric(g, p.id)
+        hardware.add(g, p.id, part.mesh, (0, -.05), 'Badge')
+        before = document.dumps(g)
+        for on_fold, expected in ((False, 3), (True, 2)):
+            marks = print_pattern.prepare_printable_pieces(g, on_fold=on_fold)[0]
+            parts = [m for m in marks.edge_marks if m.kind == 'hardware']
+            self.assertEqual(len(parts), expected)
+            self.assertTrue(all(m.points.shape == (1, 2) for m in parts))
+            if on_fold:
+                self.assertTrue(all(m.points[0, 0] >= 0 for m in parts))
+            with patch.object(pdf.PDFPage, 'draw_line', autospec=True) as draw:
+                data, _ = print_pattern.export_pattern_pdf(g, page_size='A0', on_fold=on_fold, compress=False)
+            crosses = [call.args[1:] for call in draw.call_args_list
+                       if np.allclose(np.abs(np.subtract(call.args[3:5], call.args[1:3])), .004*pdf.PT_PER_METER)]
+            self.assertEqual(len(crosses), expected*2)
+            text = '\n'.join(pdf.validate_pdf(data)['streams'])
+            self.assertIn('Clasp', text)
+            self.assertIn('Badge', text)
+        self.assertEqual(document.dumps(g), before)
+        sizes.from_percent(g, {'L': 150})
+        large = print_pattern.prepare_printable_pieces(sizes.at_size(g, 'L'))[0]
+        clasp = next(m for m in large.edge_marks if m.kind == 'hardware' and m.label == 'Clasp')
+        np.testing.assert_allclose(clasp.points[0], (.06, .075))
+        paired = document.new_garment('Pair')
+        p = editing.add_rectangle(paired, 'Left', (-.1, -.15), (.1, .15))
+        hardware.add(paired, p.id, paired.new_id('mesh'), (.04, .05), 'Buckle')
+        mirroring.mirror_copy(paired, [p.id])
+        marks = print_pattern.prepare_printable_pieces(paired)
+        self.assertEqual(len(marks), 1)
+        self.assertEqual(len([m for m in marks[0].edge_marks if m.kind == 'hardware']), 1)
+
     def test_exact_scale_on_every_page_size_and_test_square(self):
         g = document.new_garment("Scale Check")
         editing.add_rectangle(g, "Square", (0.0, 0.0), (0.08, 0.08))
