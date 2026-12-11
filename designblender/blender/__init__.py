@@ -11,8 +11,8 @@ from . import (
 )
 
 MODULES = (
-    state, fabric_look, pattern_editor, edit_tools, draw_tools, line_tools, shape_tools, sew_tools,
-    fabric_panels, placement_tools, starter_tools, surface_pattern, mirror_tools, simulate, check_tools, sansar_export, attachment_tools, finished_mesh,
+    state, surface_pattern, fabric_look, pattern_editor, edit_tools, draw_tools, line_tools, shape_tools, sew_tools,
+    fabric_panels, placement_tools, starter_tools, mirror_tools, simulate, check_tools, sansar_export, attachment_tools, finished_mesh,
     pattern_files, graphic_tools, stitch_tools, trim_tools, surface_parts, zipper_tools, button_tools, seam_allowance_tools, pin_tools, elastic_tools,
 )
 
