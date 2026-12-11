@@ -50,9 +50,12 @@ def test_draw_cloth_across_seam_preview_cut_and_one_step_undo(ui):
     drawn = root[store.PROPERTY]
     with ui.context():
         assert bpy.ops.designblender.cut('EXEC_DEFAULT', True) == {'FINISHED'}
+    yield
     assert len(ui.garment().pieces) == 4
     yield from ui.key('Z', ctrl=True)
-    assert state.root(bpy.context)[store.PROPERTY] == drawn, 'Cut did not undo in one step'
+    restored = state.root(bpy.context)[store.PROPERTY]
+    assert restored == drawn, ('Cut did not undo in one step', len(ui.garment().pieces),
+                               [len(p.lines) for p in ui.garment().pieces], restored == before)
     yield from ui.key('Z', ctrl=True)
     assert state.root(bpy.context)[store.PROPERTY] == before, 'the stroke did not undo in one step'
     yield from ui.key('Z', ctrl=True, shift=True)
