@@ -359,8 +359,8 @@ def _try_human_guides(context, kind=None):
             detail = error.for_facing(facing_y)
             if kind == "trousers":
                 if error.missed is not None:
-                    detail = "Part of the upper body falls outside the torso and arm guides"
-                detail += ". Measuring trousers needs all six human guides"
+                    detail = "Body extends past the torso and arm guides"
+                detail += ". Sizing trousers uses all six human guides"
             elif error.guide == "Neck":
                 detail = "Cannot place the neck opening. " + detail
             if error.missed is not None:

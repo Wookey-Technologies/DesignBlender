@@ -214,6 +214,10 @@ class StarterBlenderTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "orange marks"):
             bpy.ops.designblender.add_starter(kind="tshirt")
         self.assertIsNotNone(check_tools.guide_miss(context))
+        with self.assertRaisesRegex(RuntimeError, "all six human guides.*orange marks") as error:
+            bpy.ops.designblender.add_starter(kind="trousers")
+        self.assertNotIn("opening", str(error.exception))
+        self.assertIsNotNone(check_tools.guide_miss(context))
         context.scene.cursor.location = (3., 0., 0.)
         self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(saved)), {'FINISHED'})
         self.assertIsNone(check_tools.guide_miss(context))

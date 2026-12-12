@@ -917,8 +917,8 @@ def check_starter_fit(vertices, triangles, guides):
     # but not branches that need their own pattern openings.
     outside = distance > CLEARANCE_FRACTION * height
     if float(area[outside].sum()) > 0.01 * float(area.sum()):
-        raise GuideError("Part of the upper body falls outside the torso and arm guides. "
-                         "Allow another opening there or straighten the arms", missed=points[outside])
+        raise GuideError("Body extends past the torso and arm guides. Check the pose or add an opening",
+                         missed=points[outside])
 
 
 def fit(vertices, triangles):
