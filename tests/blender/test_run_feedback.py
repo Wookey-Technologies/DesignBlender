@@ -83,6 +83,34 @@ class RunFeedbackTest(unittest.TestCase):
         store.save(root, garment)
         self.assertFalse(simulate.summary(bpy.context))
 
+    def test_cancel_placement_restores_the_stopped_gaps_and_summary(self):
+        from designblender.blender import fabric_panels
+        root = self.panels('Pair', sewn=True)
+        g = store.load(root)
+        g.pieces[0].placement = document.Placement()
+        store.save(root, g)
+        self.simulate(root)
+        state.selection.clear()
+        state.selection.add(g.pieces[0].id)
+        summary = simulate.summary(bpy.context)
+        display = seam_view.current(bpy.context)
+        self.assertIn('sewing stopped closing', summary)
+        self.assertGreater(display.gaps.maxima.max(), .04)
+        settings = self.scene.designblender_placement
+        start = tuple(settings.location)
+        settings.location.x += .1
+        bpy.context.view_layer.update()
+        self.assertIsNone(seam_view.current(bpy.context))
+        settings.location = start
+        bpy.context.view_layer.update()
+        self.assertIs(seam_view.current(bpy.context), display)
+        self.assertEqual(simulate.summary(bpy.context), summary)
+        settings.location.x += .1
+        fabric_panels._forget_field_edit()
+        bpy.context.view_layer.update()
+        self.assertIsNone(seam_view.current(bpy.context))
+        self.assertFalse(simulate.summary(bpy.context))
+
     def test_fit_save_keeps_the_summary_until_the_next_edit(self):
         root = self.panels('Pair')
         before = root[store.PROPERTY]

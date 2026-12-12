@@ -11,7 +11,8 @@ from mathutils import Vector, geometry
 
 from ..core import cloth_scale, document, pins
 from ..solver.point_holds import pin_holds
-from . import animation_cache, cloth_drag, fabric_panels, line_tools, pattern_editor, pin_view, shape_object, simulate, state, store
+from .field_edit import Edit, FieldEdit, normalized
+from . import cloth_drag, fabric_panels, line_tools, pattern_editor, pin_view, shape_object, simulate, state, store
 
 selected = None
 _keymaps = []
@@ -68,8 +69,27 @@ def _set_radius(self, value):
     if not pin or pin.position is None:
         return
     if member:
+        key = (context.window.as_pointer(), member.root_uid, 'live_radius', pin.id)
+        edit = fabric_panels._field_edit
+        if edit:
+            edit = edit.continuing(key, id(member.data.pins))
+        if edit and edit.restores(value):
+            radius, holds, changed = edit.snapshot
+            pins.set(garment, [pin.id], radius=radius)
+            member.data.pins, member.pins_changed = holds, changed
+            _send_pins(member)
+            fabric_panels._forget_field_edit()
+            state.redraw(context)
+            return
+        if normalized(pin.radius * 1000) == normalized(value):
+            return
+        original = edit or FieldEdit(key, normalized(pin.radius * 1000),
+                                     (pin.radius, member.data.pins, member.pins_changed), None)
         pins.set(garment, [pin.id], radius=value / 1000)
         save(context, garment, pin.id, member=member)
+        fabric_panels._field_edit = original.advanced(id(member.data.pins))
+        if not edit and context.region and context.region.type == 'UI':
+            bpy.ops.designblender._watch_fabric_field('INVOKE_DEFAULT')
     else:
         fabric_panels._edit_field(context, ('pin', pin.id, 'radius'), pin.radius * 1000, value,
             lambda g: [p.radius * 1000 for piece in g.pieces for p in piece.pins if p.id == pin.id],
@@ -91,15 +111,19 @@ def save(context, garment, changed=None, undo=None, member=None):
                                           shape_object.world_matrix(root), previous=previous)
         operator.garment = garment
         operator.pins_changed = True
-        main = simulate._operator
-        if len(main.members) == 1 and not main.obstacles:
-            main.runner.set_pins(operator.data.pins)
-        else:
-            from ..solver.outfit import pin
-            main.runner.set_pins([pin(p, m.region.start, m.root) for m in main.members for p in m.data.pins])
+        _send_pins(operator)
     else:
         store.save(root, garment, undo)
     state.redraw(context)
+
+
+def _send_pins(operator):
+    main = simulate._operator
+    if len(main.members) == 1 and not main.obstacles:
+        main.runner.set_pins(operator.data.pins)
+    else:
+        from ..solver.outfit import pin
+        main.runner.set_pins([pin(p, m.region.start, m.root) for m in main.members for p in m.data.pins])
 
 
 def add_drag(context, drag):
@@ -126,12 +150,12 @@ class DESIGNBLENDER_OT_add_pin(Operator):
 
     def invoke(self, context, event):
         root = state.root(context)
-        found = pin_view.pick(context, event)
-        if found is None:
-            return {'CANCELLED', 'PASS_THROUGH'}
-        piece, position = found
-        garment = store.load(root)
         try:
+            found = pin_view.pick(context, event)
+            if found is None:
+                return {'CANCELLED', 'PASS_THROUGH'}
+            piece, position = found
+            garment = store.load(root)
             pin = pins.add(garment, piece, position, hold=context.scene.designblender_pin.hold)
         except ValueError as error:
             self.report({'INFO'}, str(error))
@@ -148,17 +172,19 @@ def _drag_root(drag):
 
 
 def _cancel_move(drag, context):
-    root = _drag_root(drag)
-    if root is None:
-        # An undo or another edit has already replaced the preview.
-        animation_cache.commit_playback(drag.playback)
+    if _drag_root(drag) is None:
+        if drag.edit:
+            drag.edit.commit()
         return
     if drag.member:
-        save(context, drag.before, drag.pin_id, member=drag.member)
+        # An In Place hold has no document target. Keep its actual grip,
+        # including the offsets measured before the cloth followed the mouse.
+        drag.member.garment = drag.before
+        drag.member.data.pins, drag.member.pins_changed = drag.holds
+        _send_pins(drag.member)
     else:
-        store.save(root, drag.before)
-        animation_cache.restore_playback(root, drag.playback)
-        state.redraw(context)
+        drag.edit.restore()
+    state.redraw(context)
 
 
 class DESIGNBLENDER_OT_move_pin(Operator):
@@ -209,8 +235,11 @@ class DESIGNBLENDER_OT_move_pin(Operator):
         self.root = root.name
         self.active = state.root(context).name
         self.saved = root[store.PROPERTY]
-        self.playback = animation_cache.playback(root) if not self.member else None
+        self.edit = None if self.member else Edit(root)
+        if self.member:
+            self.holds = self.member.data.pins, self.member.pins_changed
         self.runner = simulate._runner
+        self.start_pixel = event.mouse_x, event.mouse_y
         self.point = Vector(point)
         self.normal = self.view.view_rotation @ Vector((0, 0, 1))
         context.window_manager.modal_handler_add(self)
@@ -229,8 +258,11 @@ class DESIGNBLENDER_OT_move_pin(Operator):
             return {'CANCELLED'}
         if ((event.type == 'LEFTMOUSE' and event.value == 'RELEASE')
                 or event.type == 'WINDOW_DEACTIVATE' or event.type == 'MIDDLEMOUSE'):
-            animation_cache.commit_playback(self.playback)
-            if self.member is None and self.garment != self.before:
+            # Projecting back through a perspective view can round the target.
+            if self.garment == self.before or (event.mouse_x, event.mouse_y) == self.start_pixel:
+                _cancel_move(self, context)
+            elif self.edit:
+                self.edit.commit()
                 bpy.ops.ed.undo_push(message='Move pin')
             return {'FINISHED', 'PASS_THROUGH'} if event.type != 'LEFTMOUSE' else {'FINISHED'}
         if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
@@ -239,8 +271,7 @@ class DESIGNBLENDER_OT_move_pin(Operator):
             if point is not None:
                 target = shape_object.world_matrix(root).inverted() @ point
                 pins.set(self.garment, [self.pin_id], target=tuple(target))
-                with animation_cache.preview(self.playback):
-                    save(context, self.garment, self.pin_id, member=self.member)
+                save(context, self.garment, self.pin_id, member=self.member)
                 self.saved = root[store.PROPERTY]
             return {'RUNNING_MODAL'}
         return {'PASS_THROUGH'}

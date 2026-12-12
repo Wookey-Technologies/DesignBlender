@@ -412,6 +412,38 @@ class LiningTest(unittest.TestCase):
                     box = [(-1e4, -1e4), (1e4, -1e4), (1e4, 1e4), (-1e4, 1e4), (-1e4, -1e4)]
                     self.assertEqual(set(pin_view.areas(context, root, box)), {shell.id, lining.id})
 
+    def test_old_finish_keeps_the_shell_face_when_placement_returns(self):
+        from designblender.blender import finish_edits
+        self.install()
+        shape_object.sync(self.root, self.g)
+        self.add(False)
+        root = self.root
+        root.designblender_finish.density = 0
+        root.designblender_finish.thickness = False
+        finished_mesh.create(root, store.load(root))
+        context = bpy.context
+        area = next(a for a in context.screen.areas if a.type == 'VIEW_3D')
+        region = next(r for r in area.regions if r.type == 'WINDOW')
+        ray = Vector((.005, .002, 1)), Vector((0, 0, -1))
+        with context.temp_override(area=area, region=region), patch.object(cloth_drag, 'ray', return_value=ray), \
+                patch.object(cloth_drag, 'view_at', return_value=(area, region, None)):
+            state.selection.clear()
+            state.selection.add(self.p.id)
+            for op in (bpy.ops.designblender.remove_placement, bpy.ops.designblender.place_free):
+                self.assertEqual(op(), {'FINISHED'})
+                finished_mesh.show(root, True)
+                context.view_layer.update()
+                self.assertEqual(pin_view.pick(context, SimpleNamespace(mouse_x=0, mouse_y=0))[0], self.p.id)
+            # Older meshes may have lost both the saved IDs and the display index.
+            mesh = finished_mesh.find(root).data
+            del mesh[finish_edits._STAMPS]
+            owners = mesh.attributes[shape_object._PIECE].data
+            owners.foreach_set('value', np.full(len(owners), -1, np.int32))
+            mesh.update()
+            context.view_layer.update()
+            with self.assertRaisesRegex(ValueError, 'Update the finished mesh'):
+                pin_view.pick(context, SimpleNamespace(mouse_x=0, mouse_y=0))
+
     def test_game_charts_keep_both_layers_of_a_padded_panel(self):
         self.install()
         self.add(False)

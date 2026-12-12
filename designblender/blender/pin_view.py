@@ -26,6 +26,8 @@ def pick(context, event):
     _, point, face = found
     surface = surface_parts._surface(obj, context.evaluated_depsgraph_get(), hit_face=face)
     if surface is None or not len(surface[1]):
+        if shape_object._MARK not in obj.data:
+            raise ValueError('Update the finished mesh before pinning this piece')
         return None
     pieces, owners, flat, corners = surface
     foot, _ = measure.tri_closest_features(np.array(point), *corners.transpose(1, 0, 2))
@@ -33,7 +35,10 @@ def pick(context, event):
     tri = corners[index]
     uv = np.linalg.lstsq((tri[1:]-tri[0]).T, foot[index]-tri[0], rcond=None)[0]
     position = np.r_[1-uv.sum(), uv] @ flat[index]
-    return pieces[owners[index]], tuple(position)
+    piece = pieces[owners[index]]
+    if not any(p.id == piece for p in state.garment(context).pieces):
+        raise ValueError('Update the finished mesh before pinning this piece')
+    return piece, tuple(position)
 
 
 def _samples(shown, owner):

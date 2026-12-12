@@ -247,6 +247,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     playback(root, shape_object.find(root))
     finish, _ = finish_animation.follow(root)
     yield
+    ui.screenshot('place_before')
     ui.at = start_px
     ui.send("MOUSEMOVE", "NOTHING")
     yield
@@ -257,6 +258,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     yield
     # Live preview updated the 3D mesh before cancelling.
     assert np.abs(_shape().positions - orig_positions).max() > 0.01
+    ui.screenshot('place_preview')
     shape_object.find(state.root(bpy.context)).name = "Renamed during placement"
     yield from ui.key("ESC")
     g_esc = ui.garment()
@@ -265,6 +267,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
     assert drape_record.read(shape_object.find(state.root(bpy.context)).data) == record
     assert finish_animation.showing(root) and animation_cache.enabled(finish)
+    ui.screenshot('place_escaped')
 
     # 4. Shift-drag turns (tilts) the piece; one undo step restores it.
     yield from _drag_pixels(ui, start_px, (start_px[0] + 50, start_px[1]), shift=True)
@@ -368,6 +371,8 @@ def _panel_slider_transaction(ui, guided):
     shape_object.move(obj, _shape().positions + (0, 0, 0.5))
     original = _shape().positions.copy()
     text = root[store.PROPERTY]
+    mesh = obj.data
+    count = len(bpy.data.meshes)
     with ui.context():
         bpy.ops.ed.undo_push(message="Deformed cloth")
     yield
@@ -388,11 +393,14 @@ def _panel_slider_transaction(ui, guided):
     yield
     assert state.root(bpy.context)[store.PROPERTY] == text
     np.testing.assert_array_equal(_shape().positions, original)
+    assert obj.data == mesh and len(bpy.data.meshes) == count
+    ui.screenshot('placement_after_escape' if guided else 'free_after_escape')
 
     yield from _drag_pixels(ui, (x_start, y), (x_start + 70, y))
     committed = state.root(bpy.context)[store.PROPERTY]
     positions = _shape().positions.copy()
     assert committed != text
+    assert len(bpy.data.meshes) == count
     with ui.context():
         bpy.ops.ed.undo()
     yield
@@ -405,6 +413,7 @@ def _panel_slider_transaction(ui, guided):
     assert state.root(bpy.context)[store.PROPERTY] == committed
     assert placement_tools._field_edit is None
     np.testing.assert_array_equal(_shape().positions, positions)
+    assert len(bpy.data.meshes) == count
 
 
 def test_choose_piece_does_not_insert_an_empty_undo_step(ui):
@@ -424,6 +433,75 @@ def test_choose_piece_does_not_insert_an_empty_undo_step(ui):
         bpy.ops.ed.undo()
     yield
     assert ui.garment().name == initial, 'Choose Piece inserted an empty undo step'
+
+
+def test_placement_crossing_frames_leaves_the_other_panel_in_place(ui):
+    root, front, back = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    scene = bpy.context.scene
+    root.keyframe_insert(data_path='location', frame=1)
+    root.location.x = .5
+    root.keyframe_insert(data_path='location', frame=2)
+    scene.frame_set(1)
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name='designblender.place_piece_tool')
+    yield
+    cloth = shape_object.find(root)
+    shape = _shape()
+    other = shape.vertex_piece == shape.pieces.index(back)
+    local = shape_object.local_positions(cloth)[other]
+    g = store.load(root)
+    center = placement.positions(g, g.piece(front), np.array([[0., 0.]]))[0]
+    x, y = ui.at = _screen_of(ui, center)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    ui.send('LEFTMOUSE', 'PRESS')
+    yield
+    for frame, dx in ((1, 20), (2, 40)):
+        scene.frame_set(frame)
+        ui.at = x + dx, y
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        assert state._preview
+        np.testing.assert_array_equal(shape_object.local_positions(cloth)[other], local)
+    ui.send('LEFTMOUSE', 'RELEASE')
+    yield
+    assert root.location.x == .5
+    assert store.load(root).piece(front).placement != g.piece(front).placement
+    scene.frame_set(1)
+    np.testing.assert_array_equal(shape_object.local_positions(cloth)[other], local)
+
+
+def test_placement_empty_click_after_delete_keeps_paint_and_adds_no_undo(ui):
+    from designblender.core import sewing
+    root, front, back = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    g = store.load(root)
+    sewing.add_seam(g, [document.Span(g.piece(front).outline[1].id)],
+                    [document.Span(g.piece(back).outline[3].id, 1, 0)])
+    store.save(root, g)
+    cloth = shape_object.sync(root, g)
+    cloth.vertex_groups.new(name='Paint').add([0], .75, 'REPLACE')
+    cloth.data.attributes.new('Brush', 'FLOAT', 'POINT').data[0].value = .5
+    state.selection.clear()
+    state.selection.add(back)
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name='designblender.place_piece_tool')
+        bpy.ops.ed.undo_push(message='Paint')
+        assert bpy.ops.designblender.delete('EXEC_DEFAULT', True) == {'FINISHED'}
+    yield
+    mesh = cloth.data
+    ui.at = ui.region.x + ui.region.width // 3, ui.region.y + 80
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
+    assert cloth.data == mesh and shape_object.piece_ids(root) == {front}
+    assert cloth.vertex_groups['Paint'].weight(0) == .75
+    assert mesh.attributes['Brush'].data[0].value == .5
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert shape_object.piece_ids(state.root(bpy.context)) == {front, back}
 
 
 def test_placement_deleted_surface_is_removed_before_picking(ui):

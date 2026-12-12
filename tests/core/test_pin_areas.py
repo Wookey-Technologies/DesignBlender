@@ -147,6 +147,64 @@ class EditPinnedClothTest(unittest.TestCase):
             loop, = pin.area.loops
             np.testing.assert_allclose(np.ptp(loop, axis=0), (.2, .4))
 
+    def test_join_grades_each_box_from_its_own_panel(self):
+        left = self.p
+        self.pin(self.box(0, 0, .4, .4))
+        right = self.p = add_rectangle(self.g, 'Side', .4, .4)
+        self.pin(self.box(0, 0, .4, .4))
+        seam = doc.Seam(self.g.new_id('seam'), [doc.Span(left.outline[1].id)],
+                        [doc.Span(right.outline[3].id, 1, 0)])
+        self.g.seams.append(seam)
+        sizes.add(self.g, 'Wide')
+        sizes.set_changes(self.g, [right.outline[3].start, right.outline[3].end], 0., 0., name='Wide')
+        sizes.set_changes(self.g, [right.outline[1].start, right.outline[1].end], .12, 0., name='Wide')
+        for current in ('Base', 'Wide'):
+            for keep in (True, False):
+                g = doc.loads(doc.dumps(self.g))
+                sizes.switch(g, current)
+                shaping.join(g, seam.id, keep)
+                g = doc.loads(doc.dumps(g))
+                for size, end in (('Base', .8), ('Wide', .92)):
+                    piece, = sizes.at_size(g, size).pieces
+                    frame = pins.frame(piece)
+                    for pin, bounds in zip(piece.pins, [(0., .4), (.4, end)]):
+                        loop, = pins.contours(frame, pin.area)
+                        np.testing.assert_allclose([loop[:, 0].min(), loop[:, 0].max()], bounds, atol=1e-10)
+
+    def test_join_keeps_samples_along_the_old_seam_when_one_corner_is_graded(self):
+        self.pin(self.box(.25, .05, .4, .34))
+        side = add_rectangle(self.g, 'Side', .4, .4)
+        seam = doc.Seam(self.g.new_id('seam'), [doc.Span(self.p.outline[1].id)],
+                        [doc.Span(side.outline[3].id, 1, 0)])
+        self.g.seams.append(seam)
+        sizes.add(self.g, 'Flared')
+        sizes.set_changes(self.g, [self.p.outline[1].start, self.p.outline[1].end], 0., 0., name='Flared')
+        sizes.set_changes(self.g, [self.p.outline[3].start], -.12, 0., name='Flared')
+
+        def outline(g):
+            p = sizes.at_size(g, 'Flared').pieces[0]
+            return pins.contours(pins.frame(p), p.pins[0].area)[0]
+
+        for keep in (True, False):
+            g = doc.loads(doc.dumps(self.g))
+            shaping.join(g, seam.id, keep)
+            np.testing.assert_allclose(outline(g), outline(self.g), atol=1e-10)
+
+    def test_removed_curved_join_still_scales_with_the_pin(self):
+        cut = lines.add_line(self.g, self.p.id, [(self.p.outline[0].id, .5), (self.p.outline[2].id, .5)])
+        edge = self.p.lines[0].edges[0]
+        editing.set_curved(self.g, edge.id, True)
+        editing.set_handles(self.g, edge.id, (.06, .1), (.06, -.1))
+        shaping.cut(self.g, cut)
+        self.p = self.g.edge_owners()[self.g.seams[0].a[0].edge][0]
+        loop = self.box(.1, .1, .17, .3)
+        self.pin(loop)
+        sizes.from_percent(self.g, {'Large': 130})
+        shaping.join(self.g, self.g.seams[0].id)
+        piece, = sizes.at_size(self.g, 'Large').pieces
+        actual, = pins.contours(pins.frame(piece), piece.pins[0].area)
+        np.testing.assert_allclose(actual, np.array(loop) * 1.3, atol=1e-10)
+
     def test_join_rotates_the_patch_with_its_spot_before_removing_corners(self):
         first = self.p
         self.p = add_rectangle(self.g, 'Side', .4, .4)

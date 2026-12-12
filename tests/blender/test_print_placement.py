@@ -66,6 +66,26 @@ class PrintPlacementTest(unittest.TestCase):
         self.assertEqual(fabrics.print_frame(store.load(root).piece(a.id)), (0., 0., 0.))
         self.assertEqual(fabrics.print_frame(store.load(root).piece(b.id)), fabrics.print_frame(g.piece(b.id)))
 
+    def test_cancel_turn_restores_exact_hand_edited_uvs_on_both_meshes(self):
+        g, root, cloth = flat_panels()
+        finish, _ = finished_mesh.create(root, g)
+        state.selection.add(g.pieces[0].id)
+        before = root[store.PROPERTY]
+        meshes = cloth.data, finish.data
+        for mesh in meshes:
+            mesh.uv_layers['Pattern'].uv[0].vector.x += .007
+        uvs = [pattern(mesh) for mesh in meshes]
+        settings = bpy.context.scene.designblender_fabric
+        angle = settings.piece_print_angle
+        settings.piece_print_angle = .45
+        for mesh, original in zip(meshes, uvs):
+            self.assertFalse(np.array_equal(pattern(mesh), original))
+        settings.piece_print_angle = angle
+        self.assertEqual(root[store.PROPERTY], before)
+        self.assertEqual((cloth.data, finish.data), meshes)
+        for mesh, original in zip(meshes, uvs):
+            np.testing.assert_array_equal(pattern(mesh), original)
+
     def test_finish_preserves_hand_adjustment_on_print_change_and_update(self):
         g, root, _ = flat_panels()
         obj, _ = finished_mesh.create(root, g)

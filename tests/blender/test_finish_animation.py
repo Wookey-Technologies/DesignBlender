@@ -9,16 +9,16 @@ from unittest.mock import patch
 
 import bpy
 import numpy as np
-from mathutils import Matrix
+from mathutils import Euler, Matrix
 
 import designblender
 from animation_samples import garment, playback, points, transform
 from blender.test_finish_armature import rigged_tubes
 from blender.test_finished_mesh import flat_panels
 from blender.test_finish_clearance import cylinder, ring, surface, tree
-from designblender.blender import (animation_cache, body, button_mesh, check_tools, finish_animation,
+from designblender.blender import (animation_cache, body, button_mesh, check_tools, fabric_panels, finish_animation,
                                    finish_armature, finish_clearance, finished_mesh, fold_tools, game_asset,
-                                   hardware_mesh, outfit, pin_tools, shape_object, state, store, surface_parts, trim_mesh)
+                                   hardware_mesh, outfit, pin_tools, placement_tools, shape_object, state, store, surface_parts, trim_mesh)
 from designblender.core import buttons, checks, colorways, document, editing, hardware, pins
 from designblender.export import point_cache
 
@@ -570,6 +570,115 @@ class FollowTest(unittest.TestCase):
         self.assertAlmostEqual(np.abs(check.call_args.args[3][:, 2]).max(), .0005)
         self.assertFalse(any(f.count for f in check_tools._findings if f.kind == 'finished_crossing'))
 
+    def test_cancel_placement_uses_displayed_angles_and_local_mesh(self):
+        root, cloth = panel('Panel', .3)
+        self.scene.designblender.garment = root
+        g = store.load(root)
+        g.pieces[0].placement.rotation = tuple(Euler((.2, .4, .7)).to_quaternion())
+        store.save(root, g)
+        root.keyframe_insert(data_path='location', frame=1)
+        root.location.x = .1
+        root.keyframe_insert(data_path='location', frame=2)
+        playback(root, cloth)
+        finish_animation.follow(root)
+        settings = self.scene.designblender_placement
+        mesh, text = cloth.data, root[store.PROPERTY]
+        count = len(bpy.data.meshes)
+        for field in ('rotation', 'location'):
+            original = tuple(getattr(settings, field))
+            setattr(settings, field, (original[0] + .02, *original[1:]))
+            self.scene.frame_set(2)
+            setattr(settings, field, original)
+            placement_tools._forget_field_edit()
+            self.scene.frame_set(1)
+            self.assertEqual((cloth.data, root[store.PROPERTY]), (mesh, text))
+            self.assertEqual(len(bpy.data.meshes), count)
+            self.assertTrue(animation_cache.enabled(cloth) and finish_animation.showing(root))
+
+    def test_cancel_one_rotation_axis_keeps_the_drape_and_recordings_after_reopen(self):
+        root, cloth = panel('Panel', .3)
+        self.scene.designblender.garment = root
+        g = store.load(root)
+        g.pieces[0].placement.rotation = tuple(Euler((.3, .45, .65)).to_quaternion())
+        store.save(root, g)
+        shape_object.sync(root, g, [g.pieces[0].id])
+        shape_object.move(cloth, shape_object.read(cloth).positions - (0, 0, .035))
+        playback(root, cloth)
+        finish_animation.follow(root)
+        text, local = root[store.PROPERTY], shape_object.local_positions(cloth)
+        settings = self.scene.designblender_placement
+        for axis in range(3):
+            start = settings.rotation[axis]
+            settings.rotation[axis] += .3
+            self.assertNotEqual(root[store.PROPERTY], text)
+            settings.rotation[axis] = start
+            fabric_panels._forget_field_edit()
+            self.assertEqual(root[store.PROPERTY], text)
+            np.testing.assert_array_equal(shape_object.local_positions(cloth), local)
+            self.assertTrue(animation_cache.enabled(cloth) and finish_animation.showing(root))
+        path = str(self.folder / 'Rotation.blend')
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        root = state.root(bpy.context)
+        cloth = shape_object.find(root)
+        self.assertEqual(root[store.PROPERTY], text)
+        np.testing.assert_array_equal(shape_object.local_positions(cloth), local)
+        self.assertTrue(animation_cache.enabled(cloth) and finish_animation.showing(root))
+
+    def test_pattern_preview_reports_a_lost_button_only_on_commit(self):
+        root, _ = panel('Panel', .3)
+        self.scene.designblender.garment = root
+        g = store.load(root)
+        piece = g.pieces[0]
+        button = buttons.add(g, piece.id, (.17, -.25))
+        store.save(root, g)
+        state.selection.add(piece.outline[0].end)
+        settings = self.scene.designblender_fabric
+        original = settings.point_x
+        with patch.object(store, 'bpy') as blender:
+            report = blender.ops.designblender._fabric_report
+            settings.point_x = original * .1
+            self.assertFalse(store.load(root).pieces[0].buttons)
+            settings.point_x = original
+            fabric_panels._forget_field_edit()
+            report.assert_not_called()
+            settings.point_x = original * .1
+            report.assert_not_called()
+            fabric_panels._forget_field_edit()
+            report.assert_called_once_with('EXEC_DEFAULT', message=f'Removed buttons and buttonholes: {button.id}')
+
+    def test_pattern_preview_keeps_button_and_only_discards_bake_on_commit(self):
+        root, cloth = panel('Panel', .3)
+        self.scene.designblender.garment = root
+        g = store.load(root)
+        piece = g.pieces[0]
+        buttons.add(g, piece.id, (.17, -.25))
+        store.save(root, g)
+        playback(root, cloth)
+        finish_animation.follow(root)
+        button = button_mesh.find(root)
+        button.modifiers.new('Hand bevel', 'BEVEL')
+        data = button.data
+        meshes = len(bpy.data.meshes)
+        state.selection.add(piece.outline[0].end)
+        settings = self.scene.designblender_fabric
+        original = settings.point_x
+        settings.point_x = original * .1
+        self.assertFalse(store.load(root).pieces[0].buttons)
+        settings.point_x = original
+        fabric_panels._forget_field_edit()
+        self.scene.frame_set(2)
+        self.assertTrue(finish_animation.showing(root))
+        self.assertEqual(button_mesh.find(root), button)
+        self.assertEqual(button.data, data)
+        self.assertIn('Hand bevel', button.modifiers)
+        self.assertEqual(len(bpy.data.meshes), meshes)
+        settings.point_x = original * .1
+        fabric_panels._forget_field_edit()
+        self.assertFalse(finish_animation.active(root) or animation_cache.enabled(cloth))
+        self.assertIsNone(button_mesh.find(root))
+        self.assertEqual(len(bpy.data.meshes), meshes - 1)
+
     def test_cancel_fields_preserves_every_baked_detail_and_the_displayed_frame(self):
         root, cloth = garment()
         g = store.load(root)
@@ -609,6 +718,7 @@ class FollowTest(unittest.TestCase):
         settings = self.scene.designblender_fabric
         settings.piece_print_x = 10
         self.assertEqual(settings.piece_print_x, 10)
+        self.assertNotIn(root, animation_cache._staging)
         self.scene.frame_set(2)
         self.assertTrue(finish_animation.showing(root))
         self.assertEqual(animation_cache.modifier_for(cloth), source)
