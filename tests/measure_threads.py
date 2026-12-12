@@ -165,7 +165,7 @@ def main(arguments):
             for threads in order:
                 for size in args.sizes[::(-1 if repeat % 2 else 1)]:
                     data, draped = fixtures[size]
-                    falling = replace(data, seams=[], seam_angles=[], holds=[])
+                    falling = replace(data, seams=[], seam_angles=[], holds=[], seam_info=[])
                     phases = (("fold", data, []),) if args.fold is not None else (
                         ("falling", falling, []), ("sewing", data, [body]), ("draped", draped, [body]))
                     for phase, cloth, bodies in phases:

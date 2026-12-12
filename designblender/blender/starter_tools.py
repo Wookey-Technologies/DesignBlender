@@ -827,7 +827,7 @@ def _placement_report(kind, has_body, at_cursor, unclear):
     if cursor_note:
         return "INFO", cursor_note
     if kind == "hooded_jacket" and not at_cursor:
-        return "INFO", "Sew with Gravity off and Stop When Settled on; then enable Gravity and Simulate again."
+        return "INFO", "Sew with Gravity off and Stop When Settled on. Once settled, enable Gravity and Simulate again."
     return "", ""
 
 

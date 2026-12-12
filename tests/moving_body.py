@@ -274,6 +274,8 @@ def layered(distance=.04):
                        metric=np.concatenate((data.metric, data.metric)), locked=np.tile(data.locked, 2),
                        seam_angles=data.seam_angles*2,
                        seams=data.seams+[(a+count, b+count) for a, b in data.seams], holds=holds,
+                       seam_info=[replace(info, id=f'{layer}/{info.id}', name=f'{name}: {info.name}')
+                                  for layer, name in enumerate(('Inner', 'Outer')) for info in data.seam_info],
                        triangle_fabric=np.tile(data.triangle_fabric, 2), layers=[0]*faces+[1]*faces)
     return combined, bodies, pose
 

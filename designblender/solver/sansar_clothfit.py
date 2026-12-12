@@ -152,6 +152,7 @@ def _search_radius(data):
 
 class _Simulation:
     def __init__(self, data, bodies, gravity, floor, animation=False, threads=0):
+        self._sewing = None
         if len(data.triangles) == 0:
             raise SolverError("The garment has no cloth to simulate.")
         fabric_ids = _array(data.triangle_fabric, np.uint32, len(data.triangles))
@@ -252,6 +253,9 @@ class _Simulation:
                 self._motion = Motion(data, bodies, self._clearance)
                 self._matrix = np.eye(4)
                 self._radius = hold_radius
+            elif data.seams:
+                from .sewing import Progress
+                self._sewing = Progress(data)
         except SolverError as error:
             self.close()
             if data.surface_names:
@@ -290,9 +294,18 @@ class _Simulation:
         values = _array([[*velocity, gusts, seed] for velocity, gusts, seed in winds] or np.empty((0, 5)),
                         np.float64, len(winds), 5)
         self._call("set_wind", values.ctypes.data, len(values))
+        self._reset_sewing()
 
     def step(self, seconds):
         self._call("step", seconds)
+        if self._sewing is not None:
+            self._sewing.update(seconds, self.positions, self.sewn)
+
+    def _reset_sewing(self, held=None):
+        if self._sewing is not None:
+            if held is not None:
+                self._sewing.held = held
+            self._sewing.reset()
 
     def begin_frame(self, bodies, matrix, seconds):
         from . import Body
@@ -370,10 +383,15 @@ class _Simulation:
 
     def set_gravity(self, gravity):
         self._call("set_gravity", gravity)
+        self._reset_sewing()
 
     def set_rest_scale(self, scale):
+        before = self._library.dbs_rest_scale(self._session) if self._session else None
         self._call("set_rest_scale", scale, self._spacing)
-        return self._library.dbs_rest_scale(self._session)
+        after = self._library.dbs_rest_scale(self._session)
+        if after != before:
+            self._reset_sewing()
+        return after
 
     def set_triangle_rest_scales(self, scales):
         try:
@@ -386,6 +404,8 @@ class _Simulation:
         spacing = _rest_spacing(replace(self._steam_data,
             metric=self._steam_data.metric * next_scales[:, None, None]))
         self._call('set_triangle_rest_scales', values.ctypes.data, len(values), spacing)
+        if not np.array_equal(values, self._steam_scales):
+            self._reset_sewing()
         self._spacing = spacing
         self._steam_scales = values.copy()
         return values
@@ -397,10 +417,12 @@ class _Simulation:
         ids = _array(vertices, np.uint32, len(vertices))
         xyz = _array(targets, np.float64, len(vertices), 3)
         self._call("grab", ids.ctypes.data, xyz.ctypes.data, len(ids))
+        self._reset_sewing(held=True)
 
     def release(self):
         if self._session:
             self._library.dbs_release(self._session)
+            self._reset_sewing(held=False)
 
     def set_pins(self, pins):
         from .point_holds import body_target
@@ -415,6 +437,7 @@ class _Simulation:
         stiffness = _array(coefficients, np.float64, len(vertices))
         xyz = _array(np.asarray(targets).reshape(-1, 3), np.float64, len(vertices), 3)
         self._call("set_pins", ids.ctypes.data, stiffness.ctypes.data, xyz.ctypes.data, len(ids))
+        self._reset_sewing()
 
     def close(self):
         if self._session:

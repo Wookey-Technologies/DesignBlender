@@ -179,6 +179,20 @@ class MovingBodyTest(unittest.TestCase):
         hem, band = error[y < np.quantile(y, .25)], error[y > np.quantile(y, .75)]
         self.assertGreater(abs(hem.mean()-band.mean()), .0005)
 
+    def test_layered_input_keeps_each_layers_authored_seam_information(self):
+        from moving_body import layered
+        from designblender.solver.sewing import Progress
+        data, _, _ = layered()
+        self.assertEqual(len(data.seam_info), len(data.seams))
+        half = len(data.seams) // 2
+        self.assertGreater(half, 0)
+        for inner, outer in zip(data.seam_info[:half], data.seam_info[half:]):
+            self.assertEqual(inner.lengths, outer.lengths)
+            self.assertEqual(outer.id, '1/' + inner.id.removeprefix('0/'))
+            self.assertTrue(inner.name.startswith('Inner: '))
+            self.assertTrue(outer.name.startswith('Outer: '))
+        self.assertEqual(len(Progress(data).measure.seams), len(data.seams))
+
     def test_layers_keep_their_order_on_a_moving_body(self):
         from moving_body import layered, layer_sides
         from dataclasses import replace

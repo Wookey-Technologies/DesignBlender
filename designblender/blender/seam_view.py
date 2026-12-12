@@ -246,6 +246,8 @@ def labels_prop(layout, context, settings, field):
 
 
 def panel(layout, context):
+    if current(context) is None:
+        return
     displays = ([_display] if _display else []) + list(_others.values())
     if len(displays) > 1:
         for display in displays:
@@ -253,7 +255,7 @@ def panel(layout, context):
                 layout.label(text=display.root)
                 _panel(layout, context, display)
     else:
-        _panel(layout, context, current(context))
+        _panel(layout, context, displays[0])
 
 
 def _panel(layout, context, display):
@@ -273,7 +275,7 @@ def _panel(layout, context, display):
 
 def draw():
     context = bpy.context
-    if context.region_data is None or not context.space_data.overlay.show_overlays:
+    if context.region_data is None or not context.space_data.overlay.show_overlays or current(context) is None:
         return
     displays = ([_display] if _display else []) + list(_others.values())
     for display in displays:

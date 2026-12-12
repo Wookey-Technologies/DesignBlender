@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import ctypes as ct
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,6 +15,16 @@ import measure_threads
 
 @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
 class ThreadResultsTest(unittest.TestCase):
+    def test_measurement_phases_keep_seam_information_with_their_seams(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(measure_threads, 'ROOT', Path(folder)):
+            (Path(folder) / 'build').mkdir()
+            output = Path(folder) / 'measurements.json'
+            measure_threads.main(['--sizes', '64', '--threads', '1', '--repeats', '1',
+                                  '--steps', '1', '--output', str(output)])
+            records = json.loads(output.read_text())['records']
+        self.assertEqual([r['phase'] for r in records], ['falling', 'sewing', 'draped'])
+        self.assertTrue(all(len(r['ms']) == 1 for r in records))
+
     def test_coarse_measurements_reopen_the_same_cloth_and_drape(self):
         library = sansar_clothfit._load()
         create = library["dbs_create"]
