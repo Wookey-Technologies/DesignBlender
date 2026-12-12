@@ -14,7 +14,7 @@ from mathutils.bvhtree import BVHTree
 import designblender
 from designblender import solver
 from designblender.blender import body, shape_object, starter_tools, store
-from designblender.core import body_guides, cloth_scale, document, starters
+from designblender.core import body_guides, checks, cloth_scale, document, starters
 import dressing
 import odd_avatars
 
@@ -262,12 +262,52 @@ class OddAvatarTest(unittest.TestCase):
                         frame_center=point)
                 self.assertIsNone(bpy.context.scene.designblender.garment)
 
+    def test_automatic_fit_checks_the_aligned_body_at_each_heading(self):
+        avatar = odd_avatars.build("faces +X")
+        context = bpy.context
+        context.scene.designblender_placement.facing = 'AUTO'
+        for kind in ("tshirt", "trousers"):
+            # Without alignment, still refuse the unsuitable guide frame cleanly.
+            objects = set(bpy.data.objects)
+            with patch.object(starter_tools, "_turned_body", return_value=None):
+                with self.assertRaisesRegex(RuntimeError, "Manual at Cursor.*G/R/S.*pins"):
+                    bpy.ops.designblender.add_starter(kind=kind, add_to_current=True)
+            self.assertIsNone(context.scene.designblender.garment)
+            self.assertEqual(set(bpy.data.objects), objects)
+        for angle in (0., np.pi / 2, np.pi, -np.pi / 2):
+            avatar.object.matrix_world = Matrix.Rotation(angle, 4, 'Z')
+            context.view_layer.update()
+            surface = body.read(context, avatar.object)
+            for kind in ("tshirt", "trousers"):
+                with self.subTest(angle=angle, kind=kind):
+                    root, _ = dressing.start(context, avatar, kind)
+                    garment, mesh, points = dressing.drape(root)
+                    self.assertEqual(len(garment.guides), 6)
+                    self.assertFalse(checks.check_surface_crossings(
+                        points, mesh.triangles, surface.positions, surface.triangles).count)
+                    self.assertFalse(checks.check_body_penetration(
+                        surface.positions, surface.triangles, points).count)
+                    dressing._remove(root)
+
+    def test_short_arm_error_follows_the_wearer_and_explains_trouser_measurements(self):
+        obj = odd_avatars.skin(odd_avatars.person(arm_angle=90, left=.06))
+        bpy.context.scene.designblender.body = obj
+        for angle in (0., np.pi):
+            obj.matrix_world = Matrix.Rotation(angle, 4, 'Z')
+            bpy.context.view_layer.update()
+            for kind in ("tshirt", "shirt", "trousers"):
+                with self.subTest(angle=angle, kind=kind):
+                    with self.assertRaisesRegex(RuntimeError, "Left Arm.*Manual at Cursor") as error:
+                        bpy.ops.designblender.add_starter(kind=kind)
+                    if kind == "trousers":
+                        self.assertNotIn("armhole", str(error.exception))
+                        self.assertIn("all six human guides", str(error.exception))
+
     def test_incompatible_starters_refuse_without_changing_the_scene(self):
         for name, kinds in (("short and wide", ("tshirt", "trousers")),
                             ("huge head", ("tshirt", "trousers")),
                             ("arms down", ("tshirt", "trousers")),
                             ("hunched", ("tshirt", "trousers")),
-                            ("faces +X", ("tshirt", "trousers")),
                             ("no neck", ("cape", "shirt")),
                             ("blob", ("sleeveless_top", "poncho", "shirt")),
                             ("wings", ("tshirt", "hooded_jacket", "shirt")),

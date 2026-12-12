@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
+import contextlib
+import io
 import json
 import math
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import bmesh
@@ -14,8 +17,9 @@ from mathutils import Euler, Matrix, Vector
 
 import designblender
 from designblender import solver
-from designblender.blender import body as collision_body, graphic_look, shape_object, starter_tools, state, store
-from designblender.core import checks, document, fabrics, starters, trims
+from designblender.blender import (body as collision_body, check_tools, drape_run, finish_checks, graphic_look,
+                                   shape_object, starter_tools, state, store)
+from designblender.core import checks, document, editing, fabrics, starters, trims
 from designblender.core.document import Graphic
 from test_placement_tools import make_standing_body
 
@@ -79,6 +83,145 @@ def _simulate_short(body_obj, root, close_steps=140, hang_steps=40, particle_dis
 
 
 class StarterBlenderTest(unittest.TestCase):
+    def _manual_report(self, kind, **kwargs):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = bpy.ops.designblender.add_starter(kind=kind, manual_placement=True, **kwargs)
+        self.assertEqual(result, {'FINISHED'})
+        return output.getvalue()
+
+    def _start_warnings(self, root, skin):
+        run = SimpleNamespace()
+        drape_run.prepare(run, root, [skin], bpy.context.scene.designblender_simulation)
+        drape_run.resize(run)
+        run.entries = [(run.root, run.data, False)]
+        run.members = [run]
+        messages = []
+        run.report = lambda level, text: messages.append((level, text))
+        drape_run._prepare_start(run, [skin])
+        for level, text in messages:
+            self.assertEqual(level, {'WARNING'})
+            self.assertIn(text, run.warnings)
+        return " ".join(text for _, text in messages)
+
+    def test_manual_add_and_merge_report_only_the_new_panels_to_place(self):
+        context = bpy.context
+        bpy.ops.mesh.primitive_cube_add(size=2.)
+        prop = context.object
+        context.scene.designblender.body = prop
+        first = self._manual_report('tshirt')
+        self.assertIn("Warning: Cloth inside the body (Front, Back, Left Sleeve", first)
+        root = state.root(context)
+        root.select_set(False)
+        prop.select_set(True)
+        context.view_layer.objects.active = prop
+        added = self._manual_report('sleeveless_top', add_to_current=True)
+        self.assertEqual(state.root(context), root)
+        garment = store.load(root)
+        names = [p.name for p in garment.pieces if p.id in state.selection]
+        self.assertEqual(len(names), 2)
+        self.assertIn(f"Warning: Cloth inside the body ({', '.join(names)})", added)
+        self.assertNotIn("Sleeve", added)
+        self.assertIn("Place Piece", added)
+        self.assertNotIn("with G", added)
+
+    def test_manual_miniature_away_from_origin_warns_at_add_and_simulate(self):
+        context = bpy.context
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=.5, location=(7.,) * 3)
+        prop = context.object
+        prop.scale = (.03,) * 3
+        context.scene.cursor.location = prop.location
+        context.scene.designblender.body = prop
+        context.view_layer.update()
+        added = self._manual_report('tshirt')
+        root = state.root(context)
+        names = ", ".join(p.name for p in store.load(root).pieces)
+        self.assertIn(f"Warning: Cloth inside the body ({names})", added)
+        warning = self._start_warnings(root, collision_body.read(context, prop))
+        self.assertIn(f"Cloth inside the body ({names})", warning)
+        self.assertIn("Stop if running", warning)
+        self.assertIn("Place Piece", warning)
+
+    def test_manual_start_checks_pieces_again_after_moving_the_garment(self):
+        context = bpy.context
+        form = _make_cylinder_obj("Prop", r0=.15, r1=.15, length=1.7, loc=(0., 0., .85))
+        context.scene.designblender.body = form
+        context.scene.cursor.location = (2., 0., 0.)
+        with patch.object(finish_checks, 'placement_warning', wraps=finish_checks.placement_warning) as check:
+            self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt', manual_placement=True), {'FINISHED'})
+            check.assert_called_once()
+        root = state.root(context)
+        skin = collision_body.read(context, form)
+
+        with patch.object(finish_checks, '_surface', wraps=finish_checks._surface) as surface:
+            self.assertNotIn("inside the body", self._start_warnings(root, skin))
+            surface.assert_not_called()
+        root.location = (0., 0., 1.15)
+        context.view_layer.update()
+        before = shape_object.read(shape_object.find(root)).positions
+        warning = self._start_warnings(root, skin)
+        self.assertIn("Front, Back", warning)
+        self.assertNotIn("Sleeve", warning)
+        self.assertIn("outside", warning)
+        np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, before)
+        root.location.x = 1.
+        context.view_layer.update()
+        self.assertNotIn("inside the body", self._start_warnings(root, skin))
+
+    def test_manual_flush_patch_between_vertices_but_not_edge_contact(self):
+        bpy.ops.mesh.primitive_cube_add(size=.125)
+        skin = collision_body.read(bpy.context, bpy.context.object)
+        garment = document.new_garment("Bag")
+        piece = editing.add_rectangle(garment, "Flap", (0, 0), (1, 1))
+        mesh = SimpleNamespace(pieces=[piece.id], triangles=np.array([[0, 1, 2]]),
+                               vertex_piece=np.zeros(3, int), source_unit=1.)
+        points = np.array([[-1., -1., .0625], [1., -1., .0625], [0., 1., .0625]])
+        self.assertIn("Flap", finish_checks.placement_warning(garment, mesh, points, skin))
+        points[:2, 1] = .0625
+        self.assertFalse(finish_checks.placement_warning(garment, mesh, points, skin))
+
+    def test_manual_warning_includes_a_buried_piece_and_a_crossing_between_vertices(self):
+        bpy.ops.mesh.primitive_cube_add(size=1.)
+        skin = collision_body.read(bpy.context, bpy.context.object)
+        garment = document.new_garment("Pack")
+        pieces = [editing.add_rectangle(garment, name, (0, 0), (1, 1)).id
+                  for name in ("Tab", "Flap", "Strap")]
+        mesh = SimpleNamespace(pieces=pieces, triangles=np.arange(9).reshape(-1, 3),
+                               vertex_piece=np.repeat(np.arange(3), 3), source_unit=1.)
+        tab = np.array([[0., 0., 0.], [.2, 0., 0.], [0., .2, 0.]])
+        points = np.vstack((tab, [[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]], tab + 1.))
+        warning = finish_checks.placement_warning(garment, mesh, points, skin)
+        self.assertIn("Tab, Flap", warning)
+        self.assertNotIn("Strap", warning)
+        added = finish_checks.placement_warning(garment, mesh, points, skin, pieces=pieces[1:])
+        self.assertIn("Flap", added)
+        self.assertNotIn("Tab", added)
+        self.assertFalse(finish_checks.placement_warning(garment, mesh, points, skin, pieces=pieces[2:]))
+
+    def test_human_guide_refusal_reports_the_failed_opening(self):
+        import odd_avatars
+        odd_avatars.build("no neck")
+        with self.assertRaisesRegex(RuntimeError, "neck opening.*Manual at Cursor"):
+            bpy.ops.designblender.add_starter(kind="cape")
+        self.assertIsNone(state.root(bpy.context))
+
+    def test_saved_starter_clears_marks_from_a_refused_fit(self):
+        import odd_avatars
+        context = bpy.context
+        bpy.ops.designblender.add_starter(kind="scarf")
+        saved = starter_tools.save_starter_file(state.root(context), "Scarf")
+        odd_avatars.build("six limbs")
+        with self.assertRaisesRegex(RuntimeError, "orange marks"):
+            bpy.ops.designblender.add_starter(kind="tshirt")
+        self.assertIsNotNone(check_tools.guide_miss(context))
+        with self.assertRaisesRegex(RuntimeError, "all six human guides.*orange marks") as error:
+            bpy.ops.designblender.add_starter(kind="trousers")
+        self.assertNotIn("opening", str(error.exception))
+        self.assertIsNotNone(check_tools.guide_miss(context))
+        context.scene.cursor.location = (3., 0., 0.)
+        self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(saved)), {'FINISHED'})
+        self.assertIsNone(check_tools.guide_miss(context))
+
     def test_saved_choices_keep_their_pre_shirt_enum_numbers(self):
         bpy.ops.designblender.add_starter(kind="scarf")
         root = state.root(bpy.context)

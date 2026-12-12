@@ -135,12 +135,15 @@ def capture(obj, collision, shape=None, mapping=None, original=None):
         obj.data.attributes.new(_ELIGIBLE, 'BOOLEAN', 'POINT').data.foreach_set('value', allowed)
 
 
+def prepare_surface(bp, bt):
+    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
+    return tree, (bp, bt, checks._body_normals(bp, bt)[:4])
+
+
 def eligible(collision, shape, mapping, count, original=None):
     """Which finished points came from cloth clear of the body in this pose."""
     source = original if original is not None else shape
-    bp, bt = collision.positions, collision.triangles
-    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
-    surface = bp, bt, checks._body_normals(bp, bt)[:4]
+    tree, surface = prepare_surface(collision.positions, collision.triangles)
     good = _signed(tree, source.positions, surface)[0] >= -1e-6 * cloth_scale.mesh_unit(source)
     faces = (source.triangles if original is not None else
              shape.triangles[(mapping[shape.triangles] >= 0).all(axis=1)])
@@ -200,8 +203,9 @@ def enclosed(points, triangles, bp, bt, inside, crossings=()):
         if not inside.any():
             return inside
     patches, first = np.unique(parent[inside], return_index=True)
-    confirmed = checks.check_body_penetration(bp, bt, points[inside][first])
-    return inside & np.isin(parent, patches[confirmed.vertices])
+    a, b, c = np.asarray(bp, float)[bt].transpose(1, 0, 2)
+    confirmed = [checks._inside_closed(a, b, c, p) for p in points[inside][first]]
+    return inside & np.isin(parent, patches[confirmed])
 
 
 @contextmanager
@@ -299,8 +303,7 @@ def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligib
     evaluate(points) supplies the finished positions and triangles, including
     the shell. Only points that cleared the body before welding may move.
     """
-    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
-    surface = bp, bt, checks._body_normals(bp, bt)[:4]
+    tree, surface = prepare_surface(bp, bt)
     base = BVHTree.FromPolygons(source.tolist(), faces.tolist(), all_triangles=True)
     limits, edges = finish.clearance_limits(source, faces, fabric_thickness)
     distance, normal = _signed(tree, source, surface)

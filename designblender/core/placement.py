@@ -162,7 +162,7 @@ def closest_on_guide(guide, point):
     return around, height
 
 
-def section_problems(panels, center, direction, radius):
+def section_problems(panels, center, direction, radius, *, section="chosen body section"):
     """Check that panel samples surround the intended body section.
 
     Supply whole panels for coverage, or just opening edges for a neckline or
@@ -180,7 +180,7 @@ def section_problems(panels, center, direction, radius):
         along = rel @ axis
         near = np.abs(along) <= 0.5 * radius
         if not np.any(near):
-            problems.append("Cloth does not reach the chosen body section")
+            problems.append(f"Cloth does not reach the {section}")
             continue
         offset = rel[near].mean(axis=0)
         offset -= float(offset @ axis) * axis
@@ -194,7 +194,7 @@ def section_problems(panels, center, direction, radius):
         gap = float(np.diff(np.r_[angles, angles[0] + math.tau]).max())
         limit = 1.25 * math.pi if len(radial) == 2 else math.pi + 1e-6
         if gap > limit or any(np.linalg.norm(r) < 0.1 * radius for r in radial):
-            problems.append("Cloth panels are on the same side of the chosen body section")
+            problems.append(f"Cloth panels are on the same side of the {section}")
     elif not problems:
-        problems.append("Not enough cloth panels to surround the chosen body section")
+        problems.append(f"Not enough cloth panels to surround the {section}")
     return list(dict.fromkeys(problems))

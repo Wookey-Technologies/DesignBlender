@@ -373,6 +373,23 @@ def _surface_clearance(guide, pts):
 
 
 class BodyGuidesTest(unittest.TestCase):
+    def test_hands_fit_beyond_wrist_guides_but_extra_branches_still_show(self):
+        for angle in (0, 30, 54):
+            with self.subTest(angle=angle):
+                vertices, triangles = _synthetic_body(height=1., arm_angle_deg=angle)
+                guides = body_guides.fit(vertices, triangles)
+                for arm in guides[2:4]:
+                    axis = _axis_of(arm)
+                    hand = (vertices - arm[1]) @ axis > arm[3] + .01
+                    vertices[hand] += .025 * axis
+                body_guides.check_starter_fit(vertices, triangles, guides)
+
+                # A branch out of the back still needs its own opening.
+                branch = _capsule((0., .04, .64), (0., .32, .64), .04)
+                with self.assertRaisesRegex(body_guides.GuideError, "opening") as error:
+                    body_guides.check_starter_fit(*_merge_meshes([(vertices, triangles), branch]), guides)
+                self.assertGreater(error.exception.missed[:, 1].min(), .1)
+
     def _check_common_invariants(self, guides, height, expected_arm_angle_deg):
         self.assertEqual([g[0] for g in guides], list(body_guides.GUIDE_NAMES))
 
