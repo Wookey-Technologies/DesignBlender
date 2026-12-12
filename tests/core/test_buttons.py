@@ -7,6 +7,7 @@ import unittest
 import numpy as np
 
 from designblender.core import buttons, document as doc, editing, fabrics, graphics, lines, mirroring, placement, shaping, symmetry
+from samples import assert_outward
 
 
 class ButtonsTest(unittest.TestCase):
@@ -355,6 +356,14 @@ class ButtonsTest(unittest.TestCase):
         self.assertLess(max(slots), len(buttons.material_items(self.g)))
         self.b.state = 'off'
         self.assertEqual(buttons.fastened_pairs(self.g), [])
+
+    def test_faces_look_outward(self):
+        rest = np.array([[[-.2, -.3], [.2, -.3], [.2, .3]], [[-.2, -.3], [.2, .3], [-.2, .3]]])
+        flat = np.concatenate((rest, rest))
+        cloth = np.column_stack((flat.reshape(-1, 2), np.zeros(12))).reshape(-1, 3, 3)
+        surface = ([self.a.id, self.b.id], np.array([0, 0, 1, 1]), flat, cloth)
+        v, f, slots = buttons.hardware(self.g, surface)
+        assert_outward(self, v, f, slots)
 
 
 if __name__ == '__main__':

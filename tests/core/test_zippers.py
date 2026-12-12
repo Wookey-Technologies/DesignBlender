@@ -6,8 +6,8 @@ import unittest
 
 import numpy as np
 
-from designblender.core import document as doc, editing, lines, meshing, mirroring, sewing, shaping, symmetry
-from samples import add_rectangle, two_panels
+from designblender.core import document as doc, editing, lines, meshing, mirroring, sewing, shaping, symmetry, zippers
+from samples import add_rectangle, assert_outward, two_panels
 from test_shaping import add_internal_line
 
 
@@ -152,6 +152,18 @@ class ZipperTest(unittest.TestCase):
         self.assertEqual((seam.a[0].start, seam.a[0].end), (1, 0))
         self.assertEqual(seam.zipper, doc.Zipper(.6, .009))
         doc.validate(g)
+
+    def test_faces_look_outward_on_both_sides(self):
+        g = two_panels()
+        sewing.set_zipper(g, [g.seams[0].id], closed=.5, width=.006)
+        flat = []
+        for piece in g.pieces:
+            p = np.array([piece.points[e.start] for e in piece.outline])
+            flat.append([p[[0, 1, 2]], p[[0, 2, 3]]])
+        rest = np.array(flat).reshape(-1, 3, 2)
+        cloth = np.concatenate((rest, np.zeros((len(rest), 3, 1))), axis=2)
+        surface = ([p.id for p in g.pieces], np.repeat((0, 1), 2), rest, cloth)
+        assert_outward(self, *zippers.hardware(g, surface))
 
     def test_seam_edits_folds_and_deleted_spans_keep_or_remove_hardware(self):
         g = two_panels()

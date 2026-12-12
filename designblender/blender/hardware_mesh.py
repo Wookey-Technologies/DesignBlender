@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from ..core import hardware
+from ..core import hardware, skinning
 from . import finish_armature, shape_object
 
 NAME = 'Hardware'
@@ -135,6 +135,19 @@ def _probe(root):
     return next((obj for obj in root.children if obj.get(_PROBE)), None)
 
 
+def anchor_weights(root, item, names):
+    """The shared weights of an attached item's rigid frame."""
+    probe = _probe(root)
+    entries = json.loads(probe[_PROBE])
+    index = next(i for i, entry in enumerate(entries) if entry[0] == item)
+    weights = np.zeros((1, len(names)))
+    for group in probe.data.vertices[4*index].groups:
+        name = probe.vertex_groups[group.group].name
+        if name in names:
+            weights[0, names.index(name)] = group.weight
+    return skinning.limit(weights)[0]
+
+
 def remove(root):
     for obj in [*instances(root), *([_probe(root)] if _probe(root) else [])]:
         data = obj.data
@@ -172,10 +185,7 @@ def _anchor_weights(source, surface, found, bary, names):
         evaluated.to_mesh_clear()
     weights = np.array([[values[index] for index in face] for face in corners])
     weights = np.einsum('ni,nij->nj', bary, weights)
-    keep = np.argsort(-weights, axis=1, kind='stable')[:, :4]
-    limited = np.zeros_like(weights)
-    np.put_along_axis(limited, keep, np.take_along_axis(weights, keep, axis=1), axis=1)
-    return limited/np.maximum(limited.sum(axis=1)[:, None], 1e-30)
+    return skinning.limit(weights)
 
 
 def _rig_frames(root, source, surface, entries, frames, found, bary):

@@ -472,7 +472,7 @@ def _tubes(points, normals, radius):
     """Six-sided tubes through points shaped (tubes, points, 3): vertices and faces."""
     count, steps = points.shape[:2]
     tangent = np.gradient(points, axis=1)
-    side = np.cross(tangent, normals)
+    side = np.cross(normals, tangent)
     side /= np.maximum(np.linalg.norm(side, axis=2, keepdims=True), 1e-30)
     angles = np.arange(6)*math.tau/6
     vertices = points[:, :, None] + radius*(side[:, :, None]*np.cos(angles)[:, None]
@@ -499,7 +499,7 @@ def _button_shape():
     parts = [''] * count
     for ring in range(rings-1):
         for k, n in enumerate(following):
-            indices = [ring*count+k, ring*count+n, (ring+1)*count+n, (ring+1)*count+k]
+            indices = [ring*count+k, (ring+1)*count+k, (ring+1)*count+n, ring*count+n]
             dark = np.linalg.norm(xy[indices].mean(axis=0)-wells, axis=1).min() < radius*.75
             faces.append([1+i for i in indices])
             parts.append('.holes' if dark else '')

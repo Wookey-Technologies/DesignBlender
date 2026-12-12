@@ -231,7 +231,9 @@ def test_finished_mesh_body_clearance_panel_undo(ui):
     with ui.context():
         bpy.ops.ed.undo_push(message='Before finished clearance setting')
     sidebar = next(r for r in ui.area.regions if r.type == 'UI')
-    yield from _click(ui, sidebar.x + sidebar.width - 42, sidebar.y + 74)
+    # Game Asset follows the existing finish, so these controls are higher now.
+    bottom = sidebar.y + 200
+    yield from _click(ui, sidebar.x + sidebar.width - 42, bottom + 74)
     assert root.designblender_finish.density == 2
     p, t = surface(obj)
     assert not tree(p, t).overlap(tree(collision.positions, collision.triangles))
@@ -249,7 +251,7 @@ def test_finished_mesh_body_clearance_panel_undo(ui):
     root, obj = bpy.data.objects[root_name], bpy.data.objects[name]
     assert root.designblender_finish.density == 2
     np.testing.assert_array_equal(finish_clearance._positions(obj.data), after)
-    yield from _click(ui, sidebar.x + 20, sidebar.y + 100)
+    yield from _click(ui, sidebar.x + 20, bottom + 100)
     assert not root.designblender_finish.thickness
     p, t = surface(obj)
     assert not tree(p, t).overlap(tree(collision.positions, collision.triangles))
@@ -292,8 +294,9 @@ def test_finished_mesh_rebuild_for_chosen_body_click_confirmation_undo_and_pose(
     with ui.context():
         bpy.ops.ed.undo_push(message='Before body rebuild')
     sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    bottom = sidebar.y + 200  # Game Asset occupies the bottom of the sidebar.
     # The same panel row now offers Rebuild for Chosen Body instead of Update.
-    yield from _click(ui, sidebar.x + sidebar.width // 2, sidebar.y + 48)
+    yield from _click(ui, sidebar.x + sidebar.width // 2, bottom + 48)
     yield
     ui.screenshot('rebuild_confirmation')
     assert finished_mesh.find(root) == old
@@ -301,7 +304,7 @@ def test_finished_mesh_rebuild_for_chosen_body_click_confirmation_undo_and_pose(
     yield from ui.key('ESC')
     assert finished_mesh.find(root) == old
     assert old[finish_armature._RIG] == first_rig
-    yield from _click(ui, sidebar.x + sidebar.width // 2, sidebar.y + 48)
+    yield from _click(ui, sidebar.x + sidebar.width // 2, bottom + 48)
     yield
     yield from ui.key('RET')
     yield
