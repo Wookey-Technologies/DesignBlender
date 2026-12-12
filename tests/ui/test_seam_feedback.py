@@ -133,7 +133,10 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
     yield from ui.key('ESC')
     # Each live intervention clears the warning and starts a new observation.
     runner = simulate._runner
-    assert runner and moving.gaps.maxima[0] < gap
+    assert runner
+    yield from until(lambda: not simulate.running() or moving.gaps.maxima[0] < gap,
+                     'the other seam to keep closing')
+    assert simulate.running(), simulate._message
     runner.set_pins([])
     yield
     yield

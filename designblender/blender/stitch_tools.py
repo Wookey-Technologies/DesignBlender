@@ -5,7 +5,7 @@ from bpy.app.handlers import persistent
 from bpy.props import FloatProperty, FloatVectorProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 
-from ..core import stitches
+from ..core import lines, stitches
 from ..core.document import MAX_STITCH_ROWS
 from . import edit_tools, fabric_panels, mirror_sewing, pattern_editor, state
 from .field_edit import normalized
@@ -67,12 +67,7 @@ class StitchSettings(PropertyGroup):
 
 
 def selected_edges(garment):
-    wanted = set(state.selection & garment.edge_owners().keys())
-    for piece in garment.pieces:
-        for line in piece.lines:
-            if line.id in state.selection:
-                wanted.update(e.id for e in line.edges)
-    return wanted
+    return lines.expand_selection(garment, state.selection) & garment.edge_owners().keys()
 
 
 class DESIGNBLENDER_OT_add_stitch(edit_tools.Command, Operator):

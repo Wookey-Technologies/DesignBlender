@@ -200,12 +200,12 @@ def _copy_edges(garment, edges, point_map, reverse=False):
     for edge in reversed(edges) if reverse else edges:
         a, b = (edge.end, edge.start) if reverse else (edge.start, edge.end)
         h0, h1 = (edge.end_handle, edge.start_handle) if reverse else (edge.start_handle, edge.end_handle)
-        result.append(Edge(garment.new_id("edge"), point_map[a], point_map[b], h0, h1, edge.seam_allowance))
+        result.append(Edge(garment.new_id("edge"), point_map[a], point_map[b], h0, h1, edge.seam_allowance, edge.pucker))
     return result
 
 
 def _reverse_edge(edge, new_id):
-    return Edge(new_id, edge.end, edge.start, edge.end_handle, edge.start_handle, edge.seam_allowance)
+    return Edge(new_id, edge.end, edge.start, edge.end_handle, edge.start_handle, edge.seam_allowance, edge.pucker)
 
 
 def _remap_edges(edges, ids):
@@ -342,7 +342,7 @@ def _add_dart_one(garment, piece, index, position, width, depth, check):
     editing._set_handles(edge, before_curve)
     leg1 = Edge(garment.new_id("edge"), p_m0, p_tip, seam_allowance=edge.seam_allowance)
     leg2 = Edge(garment.new_id("edge"), p_tip, p_m1, seam_allowance=edge.seam_allowance)
-    after_edge = Edge(garment.new_id("edge"), p_m1, old_end, seam_allowance=edge.seam_allowance)
+    after_edge = Edge(garment.new_id("edge"), p_m1, old_end, seam_allowance=edge.seam_allowance, pucker=edge.pucker)
     editing._set_handles(after_edge, after_curve)
     piece.outline[index : index + 1] = [edge, leg1, leg2, after_edge]
     editing._split_pins(garment, piece, edge, after_edge)
@@ -780,7 +780,7 @@ def _join_corner(garment, piece, pid, redirects, pinned):
     if before is after or len(piece.outline) <= 2 or before.id in pinned or after.id in pinned:
         return
     from .seam_allowance import amount
-    if amount(piece, before) != amount(piece, after):
+    if amount(piece, before) != amount(piece, after) or before.pucker != after.pucker:
         return
     a, b = edge_curve(piece, before), edge_curve(piece, after)
     length_a, length_b = curves.length(a), curves.length(b)
@@ -935,9 +935,13 @@ def _join_one(garment, seam, keep_line, pinned):
     needed = _points(e for line in b.lines for e in line.edges)
     needed.update(key for pin in b.pins if pin.area for key in pin.area.frame)
     for i, edge in enumerate(run_b[:-1]):
-        if edge.end not in needed:
-            continue
         f = stops_b[i + 1]
+        if edge.end not in needed:
+            # Only the uncovered parts of the retained side inherit the other side's folds.
+            if not keep_line or seam.pucker or edge.pucker == run_b[i + 1].pucker:
+                continue
+            if run_a[np.searchsorted(stops_a, f) - 1].pucker:
+                continue
         if not keep_line:
             for j, point in enumerate([run_a[0].start] + [e.end for e in run_a]):
                 if abs(stops_a[j] - f) <= 1e-9:
@@ -957,7 +961,7 @@ def _join_one(garment, seam, keep_line, pinned):
             left, right = curves.split(curve, float(curves.fraction_to_t(curve, local)))
             pid, eid = garment.new_id("point"), garment.new_id("edge")
             a.points[pid] = editing._vec(right[0])
-            added = Edge(eid, pid, target.end)
+            added = Edge(eid, pid, target.end, pucker=target.pucker)
             target.end = pid
             editing._set_handles(target, left)
             editing._set_handles(added, right)
@@ -990,8 +994,11 @@ def _join_one(garment, seam, keep_line, pinned):
     garment.seams[:] = [s for s in garment.seams if s.id != seam.id]
     if keep_line:
         from .document import InternalLine
-        for edge in canonical:
+        for i, edge in enumerate(canonical):
             edge.seam_allowance = None
+            middle = (canonical_stops[i] + canonical_stops[i + 1]) / 2
+            other = run_b[np.searchsorted(stops_b, middle) - 1]
+            edge.pucker = seam.pucker or edge.pucker or other.pucker
         line = InternalLine(garment.new_id("line"), canonical, fold=copy.deepcopy(seam.fold))
         a.lines.append(line)
         created.append(line.id)

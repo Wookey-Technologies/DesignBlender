@@ -35,12 +35,28 @@ def _images(tree, seen=None, skip=()):
     return images
 
 
-def _within_limit(root, material, entries):
-    from . import fabric_maps, fabric_solid
+def _fabric_images(material):
+    from . import fabric_maps, fabric_solid, pucker_look
     skip = {fabric_solid._NODE}
+    folds = material.node_tree.nodes.get(pucker_look.GROUP)
+    if folds and folds.get(pucker_look._KEY):
+        skip.add(pucker_look.GROUP)
     if not fabric_maps.different_back(material):
         skip.update(fabric_maps._name(slot) for slot in fabric_maps.SLOTS if slot.startswith('back_'))
-    used = _images(material.node_tree, skip=skip)
+    return _images(material.node_tree, skip=skip)
+
+
+def free_slots(material):
+    """Reserve fabric and artwork first, then fit the wrinkle maps."""
+    used = _fabric_images(material)
+    graphics = material.node_tree.nodes.get(GROUP)
+    if graphics and graphics.get(_MANAGED) and graphics.node_tree:
+        used.update(_images(graphics.node_tree))
+    return max(0, MAX_IMAGES - len(used))
+
+
+def _within_limit(root, material, entries):
+    used = _fabric_images(material)
     allowed, omitted, shown = [], False, set()
     for entry in entries:
         image = image_for_graphic(root, entry[1])

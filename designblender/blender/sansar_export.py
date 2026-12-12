@@ -280,10 +280,13 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
             atlas = texture_bake.bake_maps(pieces, rest, mesh.triangle_piece, welded.corner_uvs, looks, int(texture_size))
         except ValueError as error:
             raise ExportError(str(error)) from error
-    gltf, binary = _export_render_glb(context, welded, tangents=any(look.normal for look in looks))
+    gltf, binary = _export_render_glb(context, welded, tangents=any(look.has_normal() for look in looks))
     if atlas is not None:
-        sections = [looks[int(mesh.triangle_piece[np.flatnonzero(welded.triangle_material == i)[0]])]
-                    for i in range(len(welded.materials))]
+        # A single fabric can cover both puckered and plain pieces.
+        sections = []
+        for i in range(len(welded.materials)):
+            indices = np.unique(mesh.triangle_piece[welded.triangle_material == i])
+            sections.append(max((looks[j] for j in indices), key=lambda look: look.has_normal()))
         gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
     finish = sansar_v2.finish_glb if format == "V2" else sansar.finish_glb
     options = {} if format == "V2" else dict(fabric=fabric)

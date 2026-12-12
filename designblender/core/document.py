@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -52,6 +52,16 @@ class DocumentError(ValueError):
         super().__init__("; ".join(self.problems))
 
 
+@dataclass(frozen=True)
+class Pucker:
+    """Surface relief. Width is in meters on each side, density in folds per meter."""
+
+    width: float = 0.018
+    strength: float = 0.5
+    density: float = 85.0
+    variation: float = 0.8
+
+
 @dataclass
 class Edge:
     """A straight edge, or a cubic Bezier when both handles are set.
@@ -67,6 +77,7 @@ class Edge:
     start_handle: Optional[Vec2] = None
     end_handle: Optional[Vec2] = None
     seam_allowance: Optional[float] = None  # None: use the piece; 0: no allowance
+    pucker: Optional[Pucker] = None
 
 
 @dataclass
@@ -364,6 +375,7 @@ class Seam:
     enabled: bool = True
     fold: Fold = field(default_factory=Fold)
     zipper: Optional[Zipper] = None
+    pucker: Optional[Pucker] = None
 
 
 @dataclass
@@ -599,6 +611,7 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
             claim(point_id, f"a point of {piece.id}")
         for edge in piece_edges(piece):
             claim(edge.id, f"an edge of {piece.id}")
+            _check_pucker(edge.pucker, edge.id, say)
             if edge.seam_allowance is not None:
                 _check_allowance(edge.seam_allowance, edge.id, say)
             if (edge.start_handle is None) != (edge.end_handle is None):
@@ -715,6 +728,7 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
     for seam in garment.seams:
         claim(seam.id, "a seam")
         _check_fold(seam.fold, seam.id, say)
+        _check_pucker(seam.pucker, seam.id, say)
         if seam.zipper is not None:
             for problem in zipper_problems(seam.zipper):
                 say(f"{seam.id} {problem}")
@@ -956,6 +970,20 @@ def _check_match(pair, a, b, say):
             say(f"{pair.id} matches {notch.id} to {other.id}, but their edges do not match")
 
 
+def _check_pucker(settings, where, say):
+    if settings is None:
+        return
+    if not isinstance(settings, Pucker):
+        say(f"{where} has invalid puckering settings")
+        return
+    for name in ("width", "density", "strength", "variation"):
+        value = getattr(settings, name)
+        unit = name in ("strength", "variation")
+        if (type(value) not in (int, float) or not math.isfinite(value)
+                or not (0 <= value <= 1 if unit else value > 0)):
+            say(f"{where} puckering {name} must be " + ("from 0 to 1" if unit else "positive and finite"))
+
+
 def _check_allowance(value, what, say):
     if (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
         say(f"{what} seam allowance must be a finite nonnegative number")
@@ -1188,6 +1216,23 @@ def loads(text: str) -> Garment:
                     if isinstance(pin, dict):
                         pin.setdefault('path', None)
                         pin.setdefault('area', None)
+    if version < 22 and isinstance(data.get('garment'), dict):
+        seams = data['garment'].get('seams')
+        for seam in seams if isinstance(seams, list) else []:
+            if isinstance(seam, dict):
+                seam.setdefault('pucker', None)
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if not isinstance(piece, dict):
+                continue
+            lines = piece.get('lines')
+            paths = [piece.get('outline')]
+            if isinstance(lines, list):
+                paths += [line.get('edges') for line in lines if isinstance(line, dict)]
+            for path in paths:
+                for edge in path if isinstance(path, list) else []:
+                    if isinstance(edge, dict):
+                        edge.setdefault('pucker', None)
     garment = _parse(Garment, data.get("garment"), "garment")
     if version < 16:
         from . import colorways

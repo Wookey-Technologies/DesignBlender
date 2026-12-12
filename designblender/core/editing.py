@@ -809,7 +809,7 @@ def _split_edge(garment, piece, path, i, fraction):
     first, second = curves.split(curve, float(curves.fraction_to_t(curve, fraction)))
     point_id = garment.new_id("point")
     piece.points[point_id] = _vec(second[0])
-    added = Edge(garment.new_id("edge"), point_id, edge.end, seam_allowance=edge.seam_allowance)
+    added = Edge(garment.new_id("edge"), point_id, edge.end, seam_allowance=edge.seam_allowance, pucker=edge.pucker)
     edge.end = point_id
     _set_handles(edge, first)
     _set_handles(added, second)
@@ -900,6 +900,7 @@ def _delete_point(garment, piece, point_id):
         del piece.points[point_id]
         return
 
+    before.pucker = before.pucker or after.pucker
     first, second = edge_curve(piece, before), edge_curve(piece, after)
     lengths = curves.length(first), curves.length(second)
     ratio = lengths[0] / sum(lengths) if sum(lengths) else 0.5

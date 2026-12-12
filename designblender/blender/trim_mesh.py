@@ -54,11 +54,12 @@ def _source_material(root, fid):
 
 
 def new_material(root, sid, name):
-    from . import store
+    from . import pucker_look, store
     garment = store.load(root)
     fid = sid.partition('.')[2]
     source = _source_material(root, fid) or fabric_look.ensure(root, fabrics.find_fabric(garment, fid))
     mat = source.copy()
+    pucker_look.remove(mat)
     fabric_solid.discard(mat)
     graphic_look.refresh(root, garment, mat, set(), [])
     mat.name = name

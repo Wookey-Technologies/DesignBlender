@@ -265,8 +265,10 @@ _image_items_cache = {}
 
 
 def _image_items(self, context):
+    from . import pucker_look
     key = tuple((im.session_uid, im.name) for im in bpy.data.images
-                if im.type not in {"RENDER_RESULT", "COMPOSITING"} and not im.get(fabric_solid._PREVIEW))
+                if im.type not in {"RENDER_RESULT", "COMPOSITING"} and not im.get(fabric_solid._PREVIEW)
+                and not im.get(pucker_look._KEY))
     if key not in _image_items_cache:
         _image_items_cache[key] = [("NONE", "None", "No texture", 0)] + [
             (str(uid), name, "", uid) for uid, name in key]
@@ -277,8 +279,8 @@ def _changed(context, images=False):
     from . import finished_mesh, trim_mesh
     root = state.root(context)
     garment = state.garment(context)
-    if images and any(p.graphics for p in garment.pieces):
-        fabric_look.refresh(root, garment)  # the number of free artwork slots may have changed
+    if images:
+        fabric_look.refresh(root, garment)  # free slots for artwork and folds may have changed
     else:
         finished_mesh.refresh_looks(root, garment)
         fabric_solid.refresh(root)

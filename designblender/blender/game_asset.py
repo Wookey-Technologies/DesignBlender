@@ -556,8 +556,12 @@ class DESIGNBLENDER_OT_make_game_asset(Operator):
         return {'FINISHED'} if done else {'CANCELLED'}
 
     def _report(self, root):
+        from . import pucker_look
         counts = ', '.join(f'{len(obj.data.polygons):,}' for obj in levels(root))
         self.report({'INFO'}, f'Game asset made: {counts} triangles')
+        for mat in finished_mesh.find(root).data.materials:
+            if mat and mat.get(pucker_look.WARNING):
+                self.report({'WARNING'}, f'{mat.name}: {mat[pucker_look.WARNING]}')
         if len(levels(root)) < root.designblender_game.levels:
             self.report({'WARNING'}, 'Some budgets need the same geometry. Only distinct detail levels were kept')
         wanted = list(root.designblender_game.triangles)

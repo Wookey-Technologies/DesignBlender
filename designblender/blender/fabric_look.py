@@ -248,11 +248,14 @@ def refresh(root, garment):
         _mesh(obj, garment, root)
     colorway_look.track(root)
     colorway_look.refresh_graphics(root, garment, mesh_pieces)
+    from . import pucker_look
+    pucker_look.refresh(root, garment, mesh_pieces)
     finished_mesh.refresh_looks(root, garment)
     from . import fabric_solid
     fabric_solid.refresh(root)
     for mat in set(removed) - {None}:
         if mat.users == 0:
+            pucker_look.remove(mat)
             bpy.data.materials.remove(mat)
 
 

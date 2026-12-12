@@ -7,17 +7,13 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Panel, PropertyGroup
 
-from ..core import elastic
+from ..core import elastic, lines
 from ..core.document import Interfacing
 from . import fabric_panels, pattern_editor, state
 
 
 def selected_edges(g):
-    wanted = set(state.selection)
-    for p in g.pieces:
-        for line in p.lines:
-            if line.id in wanted:
-                wanted.update(e.id for e in line.edges)
+    wanted = lines.expand_selection(g, state.selection)
     for seam in g.seams:
         if seam.id in wanted:
             wanted.update(s.edge for s in seam.a + seam.b)
