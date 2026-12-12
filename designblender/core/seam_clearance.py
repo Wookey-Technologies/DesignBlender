@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Draw cloth back from its seams where sewn neighbours overlap at the start.
+"""Draw cloth back where sewn neighbours touch or overlap at the start.
 
 Two pieces placed edge to edge follow the same curve with different points, so
 their triangles can overlap a little. Sewing closes the gap this leaves.
 """
+
+from itertools import combinations
 
 import numpy as np
 
@@ -11,52 +13,110 @@ from . import checks
 
 # How far a point may move, as a part of the shortest cloth edge beside it.
 REACH = .1
+TOUCH = 2e-7  # m, the tolerance for storing sewn points together
+SETBACK = .0001  # m per side, half the solver's 0.2 mm sewing reserve
+
+
+def shared_corners(positions, touching, locked=None):
+    """Give touching points a common position, leaving held groups alone."""
+    result = positions.copy()
+    groups = checks._vertex_groups(len(positions), [touching])
+    for group in np.unique(groups[touching[0]]):
+        same = groups == group
+        if locked is None or not locked[same].any():
+            result[same] = positions[same].mean(axis=0)
+    return result
 
 
 def separate(positions, rest, triangles, seams, *, locked=None, obstacles=()):
-    """Return the positions with small overlaps beside seams opened.
+    """Open small overlaps and touching corners of partly open seams.
 
-    Only points on a seam between two crossing triangles move, along their own
-    cloth. Other crossings stay for the solver to refuse. Without anything to
-    open this returns `positions` itself. `obstacles` holds (points, triangles)
-    of the body and other cloth; it is only read if something crosses.
+    Points move along their own cloth. Other crossings stay for the solver
+    to refuse. Without anything to open this returns `positions` itself.
+    `obstacles` holds (points, triangles) of the body and other cloth.
     """
     pos, rest, tris = np.asarray(positions, float), np.asarray(rest, float), np.asarray(triangles, int)
     locked = np.zeros(len(pos), bool) if locked is None else np.asarray(locked, bool)
     moving = ~locked[tris].all(axis=1)
+    initial = pos
+    surfaces = None
+
+    def draw(points, touching=None, *, together=False):
+        nonlocal pos, surfaces
+        # Measure from the same corner on both sides, even after rounding.
+        start = pos if touching is None else shared_corners(pos, touching, locked)
+        back = {v: step for v in points if not locked[v] and (step := _inward(v, start, rest, tris)) is not None}
+        if not back:
+            return
+        if touching is not None:
+            # Only move points whose incident faces we can check below.
+            fixed = [v for v in points if v not in back]
+            start[fixed] = pos[fixed]
+        if surfaces is None:
+            surfaces = list(obstacles)
+        result = _draw_back(back, start, tris, moving, surfaces, touching, together)
+        if result is not None:
+            pos = result
+        return result is not None
+
+    # Opening a junction can itself clear an overlap from rounding.
+    for a, b in _junctions(pos, seams, locked):
+        draw(np.unique([a, b]), (a, b))
     pairs = checks._crossing_pairs(pos, tris, moving=moving)
-    if not len(pairs):
-        return positions
-    sewn = [set() for _ in pos]
-    for index, (a, b) in enumerate(seams):
-        for vertex in np.r_[a, b].tolist():
-            sewn[vertex].add(index)
-    obstacles = list(obstacles)
-
-    def open_groups(current, groups, *, together=False):
+    if len(pairs):
+        sewn = [set() for _ in pos]
+        for index, (a, b) in enumerate(seams):
+            for vertex in np.r_[a, b].tolist():
+                sewn[vertex].add(index)
+        before = pos
         failed = []
-        for group in groups:
-            points = _seam_points(group, tris, sewn)
-            back = {v: step for v in points if not locked[v]
-                    and (step := _inward(v, current, rest, tris)) is not None}
-            if not back:
-                continue
-            result = _draw_back(back, current, tris, moving, obstacles, together)
-            if result is None:
+        for group in _groups(pairs, tris):
+            if draw(_seam_points(group, tris, sewn)) is False:
                 failed.append(group)
-            else:
-                current = result
-        return current, failed
+        if failed:
+            # Rounding can make the next stitch cross too. A later opening
+            # can clear that stitch while the original crossing remains.
+            rounded = checks._crossing_pairs(pos.astype(np.float32).astype(float), tris, moving=moving)
+            if len(rounded) or pos is not before:
+                for group in _groups(np.concatenate(failed), tris, rounded):
+                    draw(_seam_points(group, tris, sewn), together=True)
+    return positions if pos is initial else pos
 
-    opened, failed = open_groups(pos, _groups(pairs, tris))
-    if failed:
-        # Rounding can make the next stitch cross too. A later opening
-        # can clear that stitch while the original crossing remains.
-        rounded = checks._crossing_pairs(opened.astype(np.float32).astype(float), tris, moving=moving)
-        if len(rounded) or opened is not pos:
-            groups = _groups(np.concatenate(failed), tris, rounded)
-            opened, _ = open_groups(opened, groups, together=True)
-    return positions if opened is pos else opened
+
+def _junctions(pos, seams, locked):
+    """Touching pairs that still have to move to meet another panel.
+
+    Until the seam closes these are distinct corners. At zero distance
+    contact cannot separate their faces and holds both triangles still.
+    """
+    if not seams:
+        return
+    groups = checks._vertex_groups(len(pos), seams)
+    members = {}
+    for v in np.unique(np.concatenate([side for seam in seams for side in seam])):
+        members.setdefault(groups[v], []).append(v)
+    if not any(len(own) > 2 for own in members.values()):
+        return
+    # Two corners can touch even if both are sewn only to a third.
+    a, b = np.array([pair for own in members.values() for pair in combinations(own, 2)]).T
+    distance = np.linalg.norm(pos[a] - pos[b], axis=1)
+    # A folded seam can already be closed with room for the cloth between
+    # its layers. Leave such joins as placed, using Check Garment's limit.
+    open_groups = groups[a[distance > checks.MAX_SEAM_GAP]]
+    movable = (distance <= TOUCH) & ~(locked[a] & locked[b])
+    a, b = a[movable], b[movable]
+    opened = np.intersect1d(groups[a], open_groups)
+    if not len(opened):
+        return
+    # Free touching stitches along the same seam too. The next stitch
+    # can otherwise keep both triangles at the corner fixed.
+    along = [(s[:-1], s[1:]) for s, _ in seams if np.isin(groups[s], opened).any()]
+    runs = checks._vertex_groups(len(pos), [*seams, *along])
+    # Use corner order. The group labels depend on the order of the seams.
+    labels = runs[a]
+    for run in dict.fromkeys(labels[np.isin(labels, runs[opened])]):
+        own = labels == run
+        yield a[own], b[own]
 
 
 def _groups(pairs, tris, rounded=None):
@@ -106,13 +166,19 @@ def _inward(vertex, pos, rest, tris):
     return None
 
 
-def _draw_back(back, pos, tris, moving, obstacles, together):
+def _draw_back(back, pos, tris, moving, obstacles, touching, together):
     """Move the points that have to move until their triangles are clear, or return None.
 
-    The step doubles from a thousandth of the allowed reach, so it stays small.
+    For a crossing, find the smallest move that clears it. At a touching
+    junction aim for the sewing reserve, moving both sides together.
     """
     ids = np.array(list(back))
     steps = np.array(list(back.values()))
+    amounts = 2. ** np.arange(-10, 1)
+    if touching is not None:
+        for step in steps:
+            step *= min(1., SETBACK / np.linalg.norm(step))
+        amounts = amounts[::-1]
     faces = np.flatnonzero(np.isin(tris, ids).any(axis=1))
     far = pos.copy()
     far[ids] += steps
@@ -129,17 +195,21 @@ def _draw_back(back, pos, tris, moving, obstacles, together):
         return result
 
     def clear(result):
+        if touching is not None:
+            u, v = touching
+            if (np.linalg.norm(result[u] - result[v], axis=1) <= TOUCH).any():
+                return False
         # The saved mesh holds single precision, which can close a narrow gap.
         return not any(checks._triangles_intersect(p, tris, a, b).any()
                        for p in (result, result.astype(np.float32).astype(float)))
 
     used = np.ones(len(ids), bool)
-    amount = next((x for x in 2. ** np.arange(-10, 1) if clear(move(x, used))), None)
+    amount = next((x for x in amounts if clear(move(x, used))), None)
     if amount is None:
         return None
     # On a retry keep both sides of the overlap open along the whole
     # group. Pulling back alternating points can kink a tight fold.
-    if not together:
+    if touching is None and not together:
         for i in range(len(ids)):
             used[i] = False
             used[i] = not clear(move(amount, used))

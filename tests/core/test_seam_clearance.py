@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Small overlaps beside a seam open at the start; everything else is left alone."""
+"""Clear starting overlaps and touching stitches at open junctions."""
 import unittest
 
 import numpy as np
@@ -85,6 +85,43 @@ class SeamClearanceTest(unittest.TestCase):
         self.assertFalse(crossings(result, faces))
         self.assertFalse(crossings(result.astype(np.float32), faces))
         self.assertLess(np.linalg.norm(result - p, axis=1).max(), 1e-5)
+
+    def test_touching_outer_layers_of_an_open_join(self):
+        # Both outer layers are sewn to the middle one, not directly to each other.
+        p, rest, triangles, _ = sewn_overlap(0)
+        seams = [(np.array([1]), np.array([8])), (np.array([8]), np.array([4]))]
+        p = np.vstack([p, [[1., 0., 1.], [2., 0., 1.], [1., 1., 1.]]])
+        rest = np.vstack([rest, [[6., 0.], [7., 0.], [6., 1.]]])
+        triangles = np.vstack([triangles, [8, 9, 10]])
+        locked = np.arange(len(p)) < 4
+        for offset in (0., 3e-8):
+            p[4, 0] = 1. + offset
+            result = seam_clearance.separate(p, rest, triangles, seams, locked=locked)
+            np.testing.assert_array_equal(result[locked], p[locked])
+            np.testing.assert_array_equal(result[5:], p[5:])
+            self.assertGreater(result[4, 0] - p[4, 0], seam_clearance.TOUCH)
+            self.assertAlmostEqual(np.linalg.norm(result[4] - p[4]), seam_clearance.SETBACK)
+            self.assertFalse(crossings(result, triangles))
+            np.testing.assert_array_equal(result, seam_clearance.separate(
+                p, rest, triangles, seams[::-1], locked=locked))
+
+        # With both sides free, roundoff either side of the common corner
+        # gives exactly the same start as storing the corner once.
+        p[4] = p[1]
+        exact = seam_clearance.separate(p, rest, triangles, seams)
+        self.assertGreater(np.linalg.norm(exact[1] - exact[4]), seam_clearance.TOUCH)
+        p[[1, 4], 2] = [-3e-8, 3e-8]
+        np.testing.assert_array_equal(seam_clearance.separate(p, rest, triangles, seams), exact)
+
+    def test_closed_junction_stays_exact(self):
+        p, rest, triangles, seams = sewn_overlap(0)
+        p = np.vstack([p, [p[1], [1., 0., -1.], [1., 1., -1.]]])
+        rest = np.vstack([rest, [[6., 0.], [7., 0.], [6., 1.]]])
+        triangles = np.vstack([triangles, [8, 9, 10]])
+        seams.append((np.array([1]), np.array([8])))
+        for gap in (0., .0008):
+            p[8, 2] = -gap
+            self.assertIs(seam_clearance.separate(p, rest, triangles, seams), p)
 
     def test_deep_unsewn_and_held_crossings_stay(self):
         for overlap, sewn, held in ((.25, True, False), (.0004, False, False), (.0004, True, True)):

@@ -52,6 +52,47 @@ def overlapping_outfit(mode):
     return primary, secondary, backup
 
 
+def fan(count, gap, reverse):
+    """Triangles sewn around a common tip. Only the first two tips touch."""
+    points = np.array([
+        (0, 0), (40, 0), (gap, 40),
+        (0, 0), (-gap, 40), (-40, 0),
+        (-15, -15), (-55, -15), (-15, -55),
+        (15, -15), (15, -55), (55, -15),
+    ][:3 * count]) * .001
+    rest = points.copy()
+    rest[:, 0] += np.repeat(np.arange(count), 3)
+    faces = np.arange(len(points)).reshape(-1, 3)
+    seams = [(a[[0, 2]], b[[0, 1]]) for a, b in zip(faces, faces[1:])]
+    if reverse:
+        seams = [(b[::-1], a[::-1]) for a, b in reversed(seams)]
+    start = np.column_stack([points, np.zeros(len(points))])
+    return solver.ClothInput(start, rest, faces, rest[faces], np.zeros(len(points), bool),
+                             seams, [solver.Fabric('f', 'Cotton')], np.zeros(count, int))
+
+
+class SeamJunctionTest(unittest.TestCase):
+    def test_touching_pair_moves_to_meet_the_other_panels_in_either_seam_order(self):
+        # The other ends of the first seam start 16 mm apart or also touch.
+        for count, gap in ((3, 8), (4, 8), (4, 0)):
+            for reverse in (False, True):
+                with self.subTest(count=count, gap=gap, reverse=reverse):
+                    data = fan(count, gap, reverse)
+                    start_clearance.prepare([('Fan', data, False)], [])
+                    sim = solver.backend().start(data, gravity=0)
+                    try:
+                        for _ in range(240):
+                            sim.step(1 / 120)
+                            if sim.sewn():
+                                break
+                        self.assertTrue(sim.sewn())
+                        end = sim.positions()
+                        for a, b in data.seams:
+                            np.testing.assert_array_equal(end[a], end[b])
+                    finally:
+                        sim.close()
+
+
 class SeamClearanceBlenderTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Open small overlaps beside seams as a simulation starts.
+"""Open small overlaps and touching seam junctions as a simulation starts.
 
 Only the solver's input changes. The pattern, placement and 3D shape stay.
 """
@@ -17,7 +17,7 @@ def prepare(entries, bodies):
 
 
 def _obstacles(data, entries, bodies):
-    """Read only if the cloth crosses, so a clear start does no extra work."""
+    """Read only when points need to move."""
     for surface in bodies:
         yield surface.positions, surface.triangles
     for _, other, _ in entries:
