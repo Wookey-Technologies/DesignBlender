@@ -122,7 +122,7 @@ int projected(const Point& a, const Point& b, const Point& c, int x, int y) {
         std::abs(determinant) > bound &&
         std::abs(determinant) >= std::numeric_limits<double>::min()/std::numeric_limits<double>::epsilon())
         return sign(determinant);
-    if ((!ux || !vy) && (!uy || !vx)) return 0;
+    if ((ux == 0 || vy == 0) && (uy == 0 || vx == 0)) return 0;
     const int xUnit=std::min({coordinateUnit(a[x]),coordinateUnit(b[x]),coordinateUnit(c[x])});
     const int yUnit=std::min({coordinateUnit(a[y]),coordinateUnit(b[y]),coordinateUnit(c[y])});
     const Integer ax(a[x],xUnit), ay(a[y],yUnit);

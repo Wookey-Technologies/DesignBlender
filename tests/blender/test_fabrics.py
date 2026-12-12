@@ -49,7 +49,7 @@ def run(data, steps=360, **options):
         sim.close()
 
 
-@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+@unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
 class FabricTest(unittest.TestCase):
     def test_heavy_stretchy_panel_matches_its_fabric_alone(self):
         fabrics = [Fabric("heavy", "Heavy knit", density=.6, stretch_weft=250, stretch_warp=400),

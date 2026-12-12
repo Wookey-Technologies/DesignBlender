@@ -271,7 +271,7 @@ def no_crossings(test, prepared, positions, triangles):
     test.assertFalse(checks._triangles_intersect(pos, faces, ci, bi + len(triangles)).any())
 
 
-@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+@unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
 class DrapeTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)

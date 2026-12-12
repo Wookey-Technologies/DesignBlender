@@ -72,13 +72,17 @@ def _load():
     return _library
 
 
+def library_missing():
+    return not os.path.exists(LIBRARY)
+
+
 def unavailable():
-    if not os.path.exists(LIBRARY):
-        return "its library is not included for this system."
+    if library_missing():
+        return f"its library {os.path.basename(LIBRARY)} is not included for this system. Check the zip you installed."
     try:
         _load()
-    except OSError as error:
-        return f"its library did not load: {error}"
+    except (OSError, AttributeError) as error:
+        return f"its library {os.path.basename(LIBRARY)} did not load: {error}"
     return None
 
 

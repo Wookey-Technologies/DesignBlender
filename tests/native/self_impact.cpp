@@ -170,7 +170,7 @@ static void oneSolvePerStep()
     std::vector<uint8_t> locked;
     for (unsigned layer = 0; layer < 2; ++layer)
     {
-        const unsigned side = layer ? 25 : 33, base = locked.size();
+        const unsigned side = layer ? 25 : 33, base = cf::checkedIndex(locked.size());
         for (unsigned y = 0; y < side; ++y)
             for (unsigned x = 0; x < side; ++x)
             {

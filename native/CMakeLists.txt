@@ -20,18 +20,28 @@ add_library(clothfit OBJECT fast_cloth.cpp cloth_translation.cpp body_holds.cpp 
 set_target_properties(clothfit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(designblender_solver SHARED capi.cpp $<TARGET_OBJECTS:clothfit>)
 set_target_properties(designblender_solver PROPERTIES PREFIX "")
-add_executable(test_fabrics ../tests/native/fabrics.cpp $<TARGET_OBJECTS:clothfit>)
-add_executable(test_self_impact ../tests/native/self_impact.cpp $<TARGET_OBJECTS:clothfit>)
-add_executable(test_holds ../tests/native/holds.cpp $<TARGET_OBJECTS:clothfit>)
-add_executable(test_elastic ../tests/native/elastic.cpp $<TARGET_OBJECTS:clothfit>)
-add_executable(test_piece_loads ../tests/native/piece_loads.cpp $<TARGET_OBJECTS:clothfit>)
-add_executable(test_moving_body ../tests/native/moving_body.cpp $<TARGET_OBJECTS:clothfit>)
-add_executable(test_hardware_weight ../tests/native/hardware_weight.cpp $<TARGET_OBJECTS:clothfit>)
-add_executable(test_threads ../tests/native/threads.cpp $<TARGET_OBJECTS:clothfit>)
-add_executable(test_pockets ../tests/native/pockets.cpp $<TARGET_OBJECTS:clothfit>)
+
+# The core tests also run these programs from build/native, including on Windows.
+enable_testing()
+set(native_tests)
+foreach(name fabrics self_impact holds elastic piece_loads moving_body hardware_weight threads pockets)
+  add_executable(test_${name} ../tests/native/${name}.cpp $<TARGET_OBJECTS:clothfit>)
+  set_target_properties(test_${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_BINARY_DIR}")
+  list(APPEND native_tests test_${name})
+  add_test(NAME ${name} COMMAND test_${name})
+endforeach()
+set_tests_properties(self_impact piece_loads PROPERTIES ENVIRONMENT "SANSAR_CLOTH_PROFILE=1")
+
+if(MSVC)
+  # Keep the headers used by this build for the package's Eigen notices.
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/includes")
+  target_compile_options(clothfit PRIVATE /sourceDependencies "${CMAKE_CURRENT_BINARY_DIR}/includes")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  target_link_options(designblender_solver PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+endif()
 
 # The solver's results depend on strict floating point.
-foreach(target clothfit designblender_solver test_fabrics test_self_impact test_holds test_elastic test_piece_loads test_threads test_moving_body test_hardware_weight test_pockets)
+foreach(target clothfit designblender_solver ${native_tests})
   target_compile_features(${target} PRIVATE cxx_std_17)
   target_compile_definitions(${target} PRIVATE EIGEN_MPL2_ONLY)
   target_include_directories(${target} SYSTEM PRIVATE ${eigen_SOURCE_DIR})
@@ -39,8 +49,10 @@ foreach(target clothfit designblender_solver test_fabrics test_self_impact test_
   set_target_properties(${target} PROPERTIES
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
   if(MSVC)
-    target_compile_options(${target} PRIVATE /fp:strict /fp:except- /EHsc /permissive-)
-    target_compile_definitions(${target} PRIVATE _HAS_EXCEPTIONS=1 NOMINMAX)
+    set_target_properties(${target} PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_compile_options(${target} PRIVATE /fp:strict /fp:except- /EHsc /permissive- /bigobj /utf-8)
+    target_compile_definitions(${target} PRIVATE _HAS_EXCEPTIONS=1 NOMINMAX _WIN32_WINNT=0x0603
+      _CRT_SECURE_NO_WARNINGS) # std::getenv for profiling
   else()
     target_compile_options(${target} PRIVATE -fno-fast-math -ffp-contract=off)
   endif()

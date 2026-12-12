@@ -99,12 +99,23 @@ class InputTest(unittest.TestCase):
                                     "Collision thickness is 1.2 mm for every piece (the thickest assigned fabric)."])
 
     def test_missing_library_is_explained(self):
-        with mock.patch.object(sansar_clothfit, "LIBRARY", "/nowhere"):
+        with mock.patch.object(sansar_clothfit, "LIBRARY", __file__ + ".missing"):
+            self.assertTrue(sansar_clothfit.library_missing())
             with self.assertRaisesRegex(solver.SolverError, "not included for this system"):
                 solver.backend()
 
+    def test_missing_export_fails_instead_of_skipping_a_built_solver(self):
+        library = mock.Mock(spec=["dbs_version"])
+        library.dbs_version.return_value = sansar_clothfit._VERSION
+        with mock.patch.multiple(sansar_clothfit, LIBRARY=__file__, _library=None), \
+                mock.patch.object(sansar_clothfit.ct, "CDLL", return_value=library):
+            self.assertFalse(sansar_clothfit.library_missing())
+            with self.assertRaisesRegex(solver.SolverError, "test_solver.py did not load: .*dbs_create"):
+                solver.backend()
+            self.assertIsNone(sansar_clothfit._library)
 
-@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+
+@unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
 class SimulationTest(unittest.TestCase):
     def sheet(self, size=0.3, state="active", distance=0.01):
         g = new_garment("Sheet")

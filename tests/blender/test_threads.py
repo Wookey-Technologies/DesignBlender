@@ -12,7 +12,7 @@ from held_bands import STEP, skirt
 import measure_threads
 
 
-@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+@unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
 class ThreadResultsTest(unittest.TestCase):
     def test_coarse_measurements_reopen_the_same_cloth_and_drape(self):
         library = sansar_clothfit._load()

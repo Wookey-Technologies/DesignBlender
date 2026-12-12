@@ -21,7 +21,7 @@ int main() {
     dbs_session s(1);
     std::vector<double> xyz,rest,metric;
     std::vector<uint32_t> faces;
-    for(unsigned sheet=0;sheet<2;++sheet){unsigned base=xyz.size()/3,columns=sheet?2:3;
+    for(unsigned sheet=0;sheet<2;++sheet){unsigned base=cf::checkedIndex(xyz.size()/3),columns=sheet?2:3;
         for(unsigned y=0;y<3;++y)for(unsigned x=0;x<columns;++x){
             xyz.insert(xyz.end(),{.1*(x+sheet),.1*y,sheet?.006:0});
             rest.insert(rest.end(),{.1*x+sheet, .1*y,0});}
@@ -31,7 +31,8 @@ int main() {
     std::vector<uint8_t> locked(xyz.size()/3);for(unsigned i=0;i<9;++i)locked[i]=1;
     std::vector<uint32_t> fabrics(faces.size()/3);
     dbs_fabric fabric{3000,3000,40,.00002,.15,.3,.0006};
-    require(dbs_set_cloth(&s,xyz.data(),rest.data(),locked.data(),xyz.size()/3,faces.data(),metric.data(),faces.size()/3,
+    require(dbs_set_cloth(&s,xyz.data(),rest.data(),locked.data(),cf::checkedIndex(xyz.size()/3),
+                          faces.data(),metric.data(),cf::checkedIndex(faces.size()/3),
                           fabrics.data(),&fabric,1),s.message);
     uint32_t a[]={9,11,13},b[]={1,4,7};
     const uint32_t fold[]={1,4};const double angle[]={.4};
@@ -53,7 +54,7 @@ int main() {
         cf::Vec3 gradient{};for(unsigned k=0;k<8;++k)if(row.vertices[k]==v)gradient+=row.gradient[k];
         auto plus=x,minus=x;auto p=x.get(v),q=p;p[axis]+=epsilon;q[axis]-=epsilon;plus.set(v,p);minus.set(v,q);
         auto rp=cf::surfaceStitchRows(st,plus,.63),rm=cf::surfaceStitchRows(st,minus,.63);
-        unsigned component=&row-&rows[0];
+        const auto component=&row-&rows[0];
         require(std::abs((rp[component].residual-rm[component].residual)/(2*epsilon)-gradient[axis])<1e-7,
                 "Moving surface stitch gradient does not match its energy");}
     for(unsigned i=0;i<360;++i)require(dbs_step(&s,1./120),s.message);

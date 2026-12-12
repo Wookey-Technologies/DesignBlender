@@ -9,7 +9,7 @@ from self_impact import STEP, bystander, hand_drag, impact, layers, meeting_fold
 from tangles import crossings
 
 
-@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+@unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
 class SelfImpactTest(unittest.TestCase):
     def assert_free_fall(self, history):
         speed = fallen = 0.
