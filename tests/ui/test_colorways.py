@@ -139,7 +139,8 @@ def test_colorways_draped_views_finished_panel_and_one_step_undo(ui):
         ui.send('WHEELDOWNMOUSE', 'PRESS')
         yield
     ui.screenshot('colorways_panel')
-    ui.at = (sidebar.x + sidebar.width//2, sidebar.y + 410)
+    # Game Asset occupies the bottom of the sidebar below Finished Mesh.
+    ui.at = (sidebar.x + sidebar.width//2, sidebar.y + 610)
     ui.send('MOUSEMOVE', 'NOTHING')
     yield
     ui.send('LEFTMOUSE', 'PRESS')

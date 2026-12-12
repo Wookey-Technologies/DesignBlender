@@ -80,6 +80,8 @@ def hardware(garment, surface, stops=None):
     def blocks(centers, along, across, front, sizes, material):
         if not len(centers):
             return
+        # Blocks are symmetric, so this only turns mirrored ones' faces outward.
+        across = across * np.where((np.cross(along, across)*front).sum(axis=1) < 0, -1, 1)[:, None]
         basis = np.stack((along, across, front), axis=1)
         offsets = np.einsum('kj,nji->nki', signs * np.asarray(sizes), basis)
         base = len(vertices)

@@ -81,6 +81,8 @@ def refresh_graphics(root, piece_ids):
 
 def show(root, finished):
     """Show one surface in both the viewport and renders."""
+    from . import game_asset
+    game_asset.hide(root)
     cloth, result = shape_object.find(root), find(root)
     finished = bool(finished and result is not None)
     changed = root.get(_SHOW, False) != finished
@@ -666,14 +668,15 @@ def _changed(scene, depsgraph):
 
 @persistent
 def _restore(*_):
-    from . import finish_clearance
+    from . import finish_clearance, game_asset
     finish_clearance.clear()
     _stamps.clear()
     for root in store.roots(bpy.context.scene):
         obj = shape_object.find(root)
         if obj is not None and find(root) is not None:
             _stamps[obj.session_uid] = _stamp(obj)
-        show(root, bool(root.get(_SHOW)))
+        if not game_asset.shown(root):
+            show(root, bool(root.get(_SHOW)))
 
 
 class DESIGNBLENDER_OT_attach_finished_mesh(Operator):

@@ -1373,6 +1373,56 @@ They do not repair cloth that was already inside the body, or fit a new pose.
 Simulate again after moving or reposing the body, then update the finished mesh.
 With no usable body, finishing keeps the cloth as it is.
 
+## Game asset
+
+After finishing the garment, open **Game Asset** in the 3D sidebar. Choose
+**Texture Size**, whether to bake **Ambient Occlusion**, and the number of
+**Detail Levels**. Set a triangle budget for each level, from most to least
+detailed, then click **Make Game Asset**. Attach the finished mesh to its body
+first if the asset should follow an armature.
+
+The result is a separate collection with objects named **LOD0**, **LOD1** and
+so on. They share one material and packed image textures. The garment and its
+finished mesh remain available for editing. **Update Game Asset** replaces
+the previous result only after the new meshes and textures are ready.
+Hand edits to the game objects are replaced on update; copy an object out of
+the collection first to keep it.
+
+The **UVMap** layer packs all pieces inside one texture square at a shared
+scale. Grain stays upright unless quarter turns give appreciably more detail.
+Fronts, backs and thickness have their own space. The **Pattern** layer keeps
+the fabric mapping. The gap between pieces scales with texture size: 8 pixels
+at 1024, 16 at 2048 and 32 at 4096. The panel reports pixels per centimeter
+and the actual triangle count of each level. Borders, sewn joins, body fit and
+solid details can require more triangles than a very small budget allows.
+Budgets that need the same geometry produce one level, with a warning.
+
+Bakes include the current finished look: fabric colors, prints, graphics,
+topstitching, normal, roughness, metallic and opacity where used. Buttons,
+trims and hardware keep solid geometry; thread and zipper teeth are baked
+onto the cloth. Use the add-on's Principled materials when baking. A background
+copy of the scene handles baking while the main window shows progress.
+Unsaved paint in print images is included; the original images are left as they are.
+**Stop** or **Esc** cancels the background build and keeps the previous game
+asset. Making or updating the result undoes in one step.
+
+Use **Show** to inspect a level beside the original finished garment, then
+**Export glTF** or **Export FBX**. Both include the baked images and armature
+when present. By default each level gets its own file. Turning off **One File
+per Level** puts all levels in one file; they overlap until the engine's LOD
+system is configured. Export checks every destination before writing any level.
+Choose a new name or move older exports first; existing files are kept.
+Exports include the current rig and skin weights,
+without animation clips. Check the pose and material in your destination
+engine, especially FBX opacity, roughness and metallic, whose support varies.
+All pieces of one hardware item share its anchor weights. Blending bones can
+still shear the whole item at a joint; inspect it in the poses you will use.
+
+Change the pattern or finished look, update the finished mesh, then update the
+game asset. **Older than the garment** flags changed garment settings. Manual
+material-node edits and artwork edits also need a new bake, even if that
+message does not appear.
+
 ## Sansar export
 
 Use **File > Export > Sansar Garment (.glb)**, or **Sansar Export > Sansar

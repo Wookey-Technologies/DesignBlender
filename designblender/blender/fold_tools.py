@@ -18,7 +18,7 @@ from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_
 from gpu_extras.batch import batch_for_shader
 
 from ..core import document, editing, folding, meshing, placement
-from . import animation_cache, body, drape_record, finished_mesh, mirror_sewing, seam_options, shape_object, state, store
+from . import animation_cache, body, drape_record, finished_mesh, game_asset, mirror_sewing, seam_options, shape_object, state, store
 from .line_tools import _FOLD_DIRECTIONS
 from .pattern_tool import MouseTool
 
@@ -109,6 +109,7 @@ class _Preview:
         modifier = obj.modifiers.get(animation_cache.MODIFIER)
         self.playback = (modifier.show_viewport, modifier.show_render) if modifier is not None else None
         self.finished = bool(obj.parent.get(finished_mesh._SHOW))
+        self.level = game_asset.shown(obj.parent)
         self.moved = False
 
     def move(self, positions):
@@ -124,7 +125,10 @@ class _Preview:
             modifier = self.obj.modifiers.get(animation_cache.MODIFIER)
             if modifier is not None and self.playback is not None:
                 modifier.show_viewport, modifier.show_render = self.playback
-        finished_mesh.show(self.obj.parent, self.finished)
+        if self.level:
+            game_asset.show(self.obj.parent, self.level)
+        else:
+            finished_mesh.show(self.obj.parent, self.finished)
         self.moved = False
 
 
