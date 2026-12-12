@@ -42,6 +42,16 @@ class SurfacePattern:
     edge_width: float = 0.
     rounded: bool = False
 
+    def has_unsewn_marks(self):
+        """A mark still shared by two faces inside a panel never opened."""
+        if not self.marked:
+            return False
+        for chart in self.charts:
+            for (a, b), sides in _edges(chart.triangles).items():
+                if len(sides) == 2 and tuple(sorted((chart.source[a], chart.source[b]))) in self.marked:
+                    return True
+        return False
+
 
 def _edges(triangles):
     owners = {}

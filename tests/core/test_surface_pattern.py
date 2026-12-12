@@ -70,6 +70,18 @@ class SurfacePatternTest(unittest.TestCase):
         result = surface.build(np.r_[v, v + (2, 0, 0)], np.r_[f, f + len(v)], ease=0)
         self.assertEqual(len(result.charts), 2)
 
+    def test_warn_about_an_unopened_mark_even_when_another_cut_is_sewn(self):
+        vertices, faces = grid(6)
+        # Mark the middle column, a free edge and an edge outside the selection.
+        cuts = [(i, i + 7) for i in range(3, 38, 7)] + [(0, 1), (47, 48)]
+        selected = faces[vertices[faces, 1].max(axis=1) < 1]
+        panel = surface.build(vertices, selected, cuts, ease=0)
+        self.assertTrue(panel.seams)
+        self.assertFalse(panel.has_unsewn_marks())
+        panel = surface.build(vertices, selected, cuts + [(15, 16)], ease=0)
+        self.assertTrue(panel.seams)
+        self.assertTrue(panel.has_unsewn_marks())
+
     def test_curved_end_does_not_recut_good_marked_bands_or_leave_free_seams(self):
         vertices, faces, seams = capped_bands()
         for limit, cap in ((.1, 22), (.05, 28)):
