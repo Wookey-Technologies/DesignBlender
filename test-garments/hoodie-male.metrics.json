@@ -252,7 +252,7 @@
   "export_v2": {
     "particles": 3389,
     "triangles": 6650,
-    "bytes": 222420,
+    "bytes": 222448,
     "extension": {
       "schemaVersion": 2,
       "mesh": 0,
@@ -268,7 +268,8 @@
           "bendWeft": 2.5e-06,
           "poisson": 0.32,
           "friction": 0.35,
-          "thickness": 0.0006
+          "thickness": 0.0006,
+          "damping": 1.813636537205782
         }
       ],
       "pieces": [
@@ -522,7 +523,7 @@
       }
     },
     "effective_damping_per_s": [
-      5
+      1.813636537205782
     ],
     "supports": []
   },

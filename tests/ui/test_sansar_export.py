@@ -15,5 +15,7 @@ def test_sansar_format_choice(ui):
     yield from ui.key('RET')
     yield
     assert settings.format == 'V2', settings.format
-    assert 'Sansar cannot read version 2 yet' in settings.bl_rna.properties['format'].description
+    help_text = settings.bl_rna.properties['format'].description
+    assert 'Version 2 passed the reader tests' in help_text
+    assert 'Client support is unverified' in help_text
     settings.format = 'V1'

@@ -301,7 +301,7 @@ def verify_export_v2(path,g,mesh,positions,body_record):
                                 bendWarp=fabric.bend_warp,bendWeft=fabric.bend_weft,
                                 friction=fabric.friction,thickness=fabric.thickness).items():
             assert np.isclose(actual[field],value,rtol=1e-6)
-        assert actual.get('damping',5)==5
+        assert math.isclose(math.exp(-actual['damping'] * STEP), .985)
     # Decode the support accessors and measure their covered flat area, including
     # the contributions from both pieces at each welded particle.
     flat=mesh.rest[mesh.triangles].astype(np.float32).astype(float)
@@ -327,7 +327,7 @@ def verify_export_v2(path,g,mesh,positions,body_record):
                              covered_area_m2=float(np.dot(weights,area[particles])),
                              stiffness_N_per_m3=item.get('stiffness',500000)))
     return dict(particles=count,triangles=len(seen),bytes=len(raw),extension=ext,
-                effective_damping_per_s=[f.get('damping',5) for f in ext['fabrics']],supports=supports)
+                effective_damping_per_s=[f['damping'] for f in ext['fabrics']],supports=supports)
 
 
 def hood_balance(g, mesh, positions):

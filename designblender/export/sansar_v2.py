@@ -7,9 +7,10 @@ import math
 
 import numpy as np
 
+from .. import solver
 from ..core import buttons, curves, editing, measure, sewing, tacks
-from ..solver import tacks as tack_hold
 from ..core.seam_gaps import MAX_SEAM_GAP
+from ..solver import tacks as tack_hold
 from . import sansar, sansar_glb as glb, sansar_v2_bands, sansar_v2_check
 from .sansar import ExportError
 
@@ -99,6 +100,7 @@ def _dart_tip(garment, mesh, seam, chain):
 def _fabrics(garment, pieces, warnings):
     fabrics, assigned, used = [], [], {}
     source = {f.id: f for f in garment.fabrics}
+    damping = solver.free_motion_damping()
     for piece in pieces:
         f = source[piece.fabric or garment.default_fabric]
         stretch = piece.interfacing.stretch if piece.interfacing else 1
@@ -114,7 +116,7 @@ def _fabrics(garment, pieces, warnings):
             fabrics.append(dict(name=f.name + (' (interfacing)' if piece.interfacing else ''),
                 density=f.density, stretchWarp=warp, stretchWeft=weft, shear=f.shear * stretch,
                 bendWarp=f.bend_warp * bending, bendWeft=f.bend_weft * bending,
-                poisson=limited, friction=f.friction, thickness=f.thickness))
+                poisson=limited, friction=f.friction, thickness=f.thickness, damping=damping))
         assigned.append(used[key])
     return fabrics, assigned
 
