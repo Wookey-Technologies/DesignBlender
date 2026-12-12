@@ -10,7 +10,7 @@ import numpy as np
 from .. import solver
 from ..core import colorways, layers, steam
 from ..core.meshing import SeamChain
-from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
+from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
 
 
 def obstacle(root):
@@ -105,6 +105,10 @@ def resize(run):
     root = bpy.data.objects[run.root]
     if run.size != 1:
         run.warnings[:run.input_warning_count] = _cloth(run, root, run.size)
+    if run.simulated_body is not None:
+        warning = finish_checks.placement_warning(run.garment, run.mesh_data, run.positions, run.simulated_body)
+        if warning:
+            run.warnings.append(warning)
     if run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.resume(shape_object.find(root), root[store.PROPERTY], run.garment,
                                           run.mesh_data, run.simulated_body, run.data)

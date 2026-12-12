@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import bmesh
@@ -14,8 +15,9 @@ from mathutils import Euler, Matrix, Vector
 
 import designblender
 from designblender import solver
-from designblender.blender import body as collision_body, graphic_look, shape_object, starter_tools, state, store
-from designblender.core import checks, document, fabrics, starters, trims
+from designblender.blender import (body as collision_body, drape_run, finish_checks, graphic_look,
+                                   shape_object, starter_tools, state, store)
+from designblender.core import checks, document, editing, fabrics, starters, trims
 from designblender.core.document import Graphic
 from test_placement_tools import make_standing_body
 
@@ -79,6 +81,61 @@ def _simulate_short(body_obj, root, close_steps=140, hang_steps=40, particle_dis
 
 
 class StarterBlenderTest(unittest.TestCase):
+    def test_manual_start_checks_pieces_again_after_moving_the_garment(self):
+        context = bpy.context
+        form = _make_cylinder_obj("Prop", r0=.15, r1=.15, length=1.7, loc=(0., 0., .85))
+        context.scene.designblender.body = form
+        context.scene.cursor.location = (2., 0., 0.)
+        with patch.object(finish_checks, 'placement_warning', wraps=finish_checks.placement_warning) as check:
+            self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt', manual_placement=True), {'FINISHED'})
+            check.assert_called_once()
+        root = state.root(context)
+        skin = collision_body.read(context, form)
+
+        def warnings():
+            run = SimpleNamespace()
+            drape_run.prepare(run, root, [skin], context.scene.designblender_simulation)
+            drape_run.resize(run)
+            return " ".join(run.warnings)
+
+        self.assertNotIn("inside the body", warnings())
+        root.location = (0., 0., 1.15)
+        context.view_layer.update()
+        before = shape_object.read(shape_object.find(root)).positions
+        warning = warnings()
+        self.assertIn("Front, Back", warning)
+        self.assertNotIn("Sleeve", warning)
+        self.assertIn("outside", warning)
+        np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, before)
+        root.location.x = 1.
+        context.view_layer.update()
+        self.assertNotIn("inside the body", warnings())
+
+    def test_manual_warning_includes_a_buried_piece_and_a_crossing_between_vertices(self):
+        bpy.ops.mesh.primitive_cube_add(size=1.)
+        skin = collision_body.read(bpy.context, bpy.context.object)
+        garment = document.new_garment("Pack")
+        pieces = [editing.add_rectangle(garment, name, (0, 0), (1, 1)).id
+                  for name in ("Tab", "Flap", "Strap")]
+        mesh = SimpleNamespace(pieces=pieces, triangles=np.arange(9).reshape(-1, 3),
+                               vertex_piece=np.repeat(np.arange(3), 3), source_unit=1.)
+        tab = np.array([[0., 0., 0.], [.2, 0., 0.], [0., .2, 0.]])
+        points = np.vstack((tab, [[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]], tab + 1.))
+        warning = finish_checks.placement_warning(garment, mesh, points, skin)
+        self.assertIn("Tab, Flap", warning)
+        self.assertNotIn("Strap", warning)
+        added = finish_checks.placement_warning(garment, mesh, points, skin, pieces=pieces[1:])
+        self.assertIn("Flap", added)
+        self.assertNotIn("Tab", added)
+        self.assertFalse(finish_checks.placement_warning(garment, mesh, points, skin, pieces=pieces[2:]))
+
+    def test_human_guide_refusal_reports_the_failed_opening(self):
+        import odd_avatars
+        odd_avatars.build("no neck")
+        with self.assertRaisesRegex(RuntimeError, "neck opening.*Manual at Cursor"):
+            bpy.ops.designblender.add_starter(kind="cape")
+        self.assertIsNone(state.root(bpy.context))
+
     def test_saved_choices_keep_their_pre_shirt_enum_numbers(self):
         bpy.ops.designblender.add_starter(kind="scarf")
         root = state.root(bpy.context)

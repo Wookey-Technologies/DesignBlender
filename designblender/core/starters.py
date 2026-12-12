@@ -45,10 +45,7 @@ class StarterError(EditError):
     """A starter cannot be drafted or measured. The message is plain text for the user."""
 
 
-MANUAL_PLACEMENT = (
-    "Choose Manual at Cursor and place the pieces with G/R/S, then use pins; "
-    "or choose a Tube, Scarf or Skirt with Around Body."
-)
+MANUAL_PLACEMENT = "For this body or pose, try Manual at Cursor and place the pieces with G/R/S and pins."
 
 
 @dataclass
@@ -2856,7 +2853,8 @@ def placement_problems(garment, kind, center, direction, radius, root_matrix=Non
             world = np.asarray(root_matrix, float)
             points = points @ world[:3, :3].T + world[:3, 3]
         panels.append(points)
-    return placement.section_problems(panels, center, direction, radius)
+    section = {"trousers": "waist", "cape": "neck", "poncho": "neck"}.get(kind, "chest")
+    return placement.section_problems(panels, center, direction, radius, section=section)
 
 
 # --- Piece-vs-body starting clearance -----------------------------------------

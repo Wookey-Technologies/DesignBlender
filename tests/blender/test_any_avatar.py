@@ -54,6 +54,38 @@ class PreparationTest(unittest.TestCase):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         body._cache.clear()
 
+    def test_rotating_a_closed_mesh_cannot_turn_the_collision_copy_inside_out(self):
+        bm = bmesh.new()
+        cube(bm)
+        obj = avatar(bm, "Turned prop")
+        obj.matrix_world = Matrix.Rotation(np.pi, 4, 'Y')
+        original = [tuple(f.vertices) for f in obj.data.polygons]
+        for surface in (body.read(bpy.context, obj), body.AnimationBody(bpy.context, obj).initial):
+            a, b, c = surface.positions[surface.triangles].transpose(1, 0, 2)
+            self.assertAlmostEqual(np.einsum('ij,ij->', a, np.cross(b, c)) / 6, 1., places=5)
+        self.assertEqual([tuple(f.vertices) for f in obj.data.polygons], original)
+
+    def test_signed_volume_is_checked_separately_for_each_closed_part(self):
+        bm = bmesh.new()
+        try:
+            cube(bm)
+            small = cube(bm, (2, 0, 0), (.1, .1, .1))
+            bmesh.ops.reverse_faces(bm, faces=[f for f in bm.faces if f.verts[0] in small['verts']])
+            surface = collision_body.solid_arrays(bm, "Two parts")
+            a, b, c = surface.positions[surface.triangles].astype(float).transpose(1, 0, 2)
+            self.assertAlmostEqual(np.einsum('ij,ij->', a, np.cross(b, c)) / 6, 1.001)
+        finally:
+            bm.free()
+
+    def test_flat_closed_part_names_the_body_and_a_blender_repair(self):
+        bm = bmesh.new()
+        verts = [bm.verts.new(p) for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0))]
+        for face in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)):
+            bm.faces.new([verts[i] for i in face])
+        obj = avatar(bm, "Flat form")
+        with self.assertRaisesRegex(body.BodyError, "Flat form, part 1.*volume.*Edit Mode.*Solidify"):
+            body.read(bpy.context, obj)
+
     def test_clean_closed_arrays_match_the_original_reader_exactly(self):
         bm = bmesh.new()
         cube(bm)

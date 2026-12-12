@@ -35,6 +35,7 @@ _current_stamp = None  # refreshed outside drawing
 _refreshing = False
 _failure = None       # garment and message for the stopped run's recovery controls
 _marks = None         # world triangles and points for the current findings
+_guide_miss = None    # uncovered body points, even before there is a garment
 _mark_batches = {}    # built on the first draw of these marks
 _draw_handlers = []
 _keymaps = []
@@ -44,13 +45,29 @@ def clear_state(*_):
     """Drop in-memory measurements and check results."""
     global _measurement, _findings, _findings_stamp, _current_stamp, _marks, _failure
     _measurement = _findings = _findings_stamp = _current_stamp = _marks = _failure = None
-    _mark_batches.clear()
+    invalidate()
+
+
+def mark_guide_miss(context, points=None):
+    """Show the part beyond the fitted guides until the body changes or Esc."""
+    global _guide_miss
+    _guide_miss = None if points is None else (context.scene.designblender.body.session_uid, points.astype(np.float32))
+    _mark_batches.pop('GUIDES', None)
+    state.redraw(context)
+
+
+def guide_miss(context):
+    if _guide_miss is not None:
+        target = context.scene.designblender.body
+        if target and target.session_uid == _guide_miss[0]:
+            return _guide_miss[1]
+    return None
 
 
 def invalidate():
     """RNA choices can change without a dependency graph update."""
-    global _current_stamp
-    _current_stamp = None
+    global _current_stamp, _guide_miss
+    _current_stamp = _guide_miss = None
     _mark_batches.clear()
 
 
@@ -84,6 +101,11 @@ def _remember_stamp(context):
 @persistent
 def _changed(scene, depsgraph):
     global _current_stamp, _refreshing
+    if _guide_miss is not None:
+        target = scene.designblender.body
+        if target and any(update.id.original in (target, target.data) and
+                          (update.is_updated_geometry or update.is_updated_transform) for update in depsgraph.updates):
+            mark_guide_miss(bpy.context)
     if _findings_stamp is None or _current_stamp is None or _refreshing:
         return
     root = next((r for r in store.roots(scene) if r.session_uid == _findings_stamp[0]), None)
@@ -394,12 +416,12 @@ class DESIGNBLENDER_OT_clear_measure(Operator):
 
     @classmethod
     def poll(cls, context):
-        return _measurement is not None and not simulate.running()
+        return (_measurement is not None or _guide_miss is not None) and not simulate.running()
 
     def execute(self, context):
         global _measurement
         _measurement = None
-        state.redraw(context)
+        mark_guide_miss(context)
         return {"FINISHED"}
 
 
@@ -628,6 +650,16 @@ def _draw_poly(shader, pts, closed, color, width, viewport):
     batch_for_shader(shader, "LINE_STRIP", {"pos": arr.astype(np.float32)}).draw(shader)
 
 
+def _draw_points(key, points, size):
+    shader = gpu.shader.from_builtin('POINT_UNIFORM_COLOR')
+    if key not in _mark_batches:
+        _mark_batches[key] = batch_for_shader(shader, 'POINTS', {'pos': np.asarray(points, np.float32)})
+    shader.bind()
+    shader.uniform_float('color', (1., .25, .04, 1.))
+    gpu.state.point_size_set(size)
+    _mark_batches[key].draw(shader)
+
+
 def _draw_3d():
     context = bpy.context
     if context.region_data is None:
@@ -638,6 +670,11 @@ def _draw_3d():
     prev = (gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get())
     try:
         root = state.root(context)
+        missed = guide_miss(context)
+        if missed is not None:
+            gpu.state.depth_test_set('NONE')
+            gpu.state.depth_mask_set(False)
+            _draw_points('GUIDES', missed, 3 * scale)
         if _marks is not None and current(context, root):
             triangles, points = _marks
             gpu.state.depth_test_set('NONE')
@@ -660,13 +697,7 @@ def _draw_3d():
                 line.uniform_float('lineWidth', 2 * scale)
                 _mark_batches['LINES'].draw(line)
             if len(points):
-                shader = gpu.shader.from_builtin('POINT_UNIFORM_COLOR')
-                if 'POINTS' not in _mark_batches:
-                    _mark_batches['POINTS'] = batch_for_shader(shader, 'POINTS', {'pos': points.astype(np.float32)})
-                shader.bind()
-                shader.uniform_float('color', (1., .25, .04, 1.))
-                gpu.state.point_size_set(7 * scale)
-                _mark_batches['POINTS'].draw(shader)
+                _draw_points('POINTS', points, 7 * scale)
         if _measurement is not None:
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set("ALPHA")

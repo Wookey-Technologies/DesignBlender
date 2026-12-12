@@ -17,6 +17,10 @@ GUIDE_NAMES = ("Torso", "Neck", "Left Arm", "Right Arm", "Left Leg", "Right Leg"
 class GuideError(ValueError):
     """The mesh does not look like a standing human body."""
 
+    def __init__(self, message, *, missed=None):
+        super().__init__(message)
+        self.missed = missed
+
 
 # --- Quaternions and frames ---------------------------------------------------
 
@@ -332,7 +336,7 @@ def _validate_mesh(vertices, triangles):
     if raw_t.ndim != 2 or raw_t.shape[1] != 3 or raw_t.dtype.kind not in ("i", "u"):
         raise GuideError("Mesh triangles must be an integer (M, 3) array")
     if len(raw_v) < 12 or len(raw_t) < 12:
-        raise GuideError("Mesh has too few vertices or triangles to be a standing body")
+        raise GuideError("Too few faces to find a torso and limbs for human guides")
     try:
         verts = raw_v.astype(float, copy=False)
     except (ValueError, TypeError, OverflowError) as exc:
@@ -348,7 +352,7 @@ def _validate_mesh(vertices, triangles):
     if min(span_x, span_y, height) <= 1e-6:
         raise GuideError("Mesh is flat or empty")
     if span_y / height > 0.65 or not (0.14 <= span_x / height <= 1.6):
-        raise GuideError("Mesh proportions are outside standing body bounds")
+        raise GuideError("Human guides need an upright torso with the shoulders across X")
     verts, tris = _weld_vertices(verts, tris, float(height))
     return verts, tris, float(lo[2]), float(height)
 
@@ -380,7 +384,7 @@ def _find_legs_and_crotch(slices, z_min, height):
             if _loop_bounds(big[1])[0] - _loop_bounds(big[0])[0] > 0.02 * height:
                 shin_pairs.append((idx, big[0], big[1]))
     if len(shin_pairs) < 4:
-        raise GuideError("Could not find two separate legs in the lower body")
+        raise GuideError("Human guides need two separate legs to locate the waist. Try a pose with the feet apart")
 
     x_mid = float(np.median([0.5 * (_loop_bounds(r)[0] + _loop_bounds(l)[0]) for _, r, l in shin_pairs]))
     seed_idx, seed_right, seed_left = shin_pairs[-1]
@@ -429,7 +433,7 @@ def _find_legs_and_crotch(slices, z_min, height):
             cur_r, cur_l = record(idx, r_half, l_half, separate=False)
 
     if not merged_run or merged_run[-1][1] < 0.85:
-        raise GuideError("Legs do not merge into a torso")
+        raise GuideError("Human guides could not find where the legs meet the torso at the hips")
 
     # Step down from the filled pelvis across the steep crotch transition.
     k = len(merged_run) - 1
@@ -539,7 +543,7 @@ def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
         if 0.74 <= fracs[k] <= 0.93 and float(diams[k + 1:].max()) > 1.12 * diams[k]
     ]
     if not neck_cands:
-        raise GuideError("Mesh has no neck constriction below the head")
+        raise GuideError("Cannot place the neck opening. Human guides need a narrower neck below the head")
     neck_k = min(neck_cands, key=lambda k: float(diams[k]))
     head_k = neck_k + 1 + int(np.argmax(diams[neck_k + 1:]))
     d_head, d_neck, w_neck = float(diams[head_k]), float(diams[neck_k]), float(wxs[neck_k])
@@ -549,7 +553,7 @@ def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
     if not np.any(waist_mask):
         raise GuideError("Torso region is too short")
     if w_neck > 0.72 * float(np.median(wxs[waist_mask])):
-        raise GuideError("Neck is not narrower than the torso")
+        raise GuideError("Cannot place the neck opening. Human guides need a neck narrower than the torso")
 
     sh_rel = np.where((zs > z_crotch + 0.12 * height) & (np.arange(len(indices)) < neck_k))[0]
     if len(sh_rel) == 0:
@@ -588,7 +592,7 @@ def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
 
     pure_loops = [central[indices[k]] for k in range(max(armpit_k, 1))]
     if len(pure_loops) < 3:
-        raise GuideError("Not enough pure torso slices below the armpits")
+        raise GuideError("Cannot place the armholes. Try a pose with space between the arms and torso")
 
     centers_y = np.array([_loop_bounds(lp)[1] for lp in pure_loops])
     depth = float(np.median([_loop_bounds(lp)[3] for lp in pure_loops]))
@@ -831,7 +835,7 @@ def _fit_arm(name, side, slices, info, verts, tris, height, clearance, leg_ids):
     span = lambda tr: float(np.linalg.norm(tr[-1] - tr[0])) if len(tr) >= 2 else 0.0
     track = z_track if span(z_track) >= span(x_track) else x_track
     if len(track) < 3 or span(track) < 0.08 * height:
-        raise GuideError(f"Could not find {name}")
+        raise GuideError(f"Cannot find the {name} guide for the armhole. Try spreading the arms")
 
     pts_track = np.asarray(track, dtype=float)
     n_fit = max(3, int(round(0.75 * len(pts_track))))
@@ -843,7 +847,7 @@ def _fit_arm(name, side, slices, info, verts, tris, height, clearance, leg_ids):
     arm_slices, s_split, s_tip = _trace_oblique_arm(
         verts, tris, pts_track[len(pts_track) // 3], u_arm, info["cx_torso"], side, height)
     if len(arm_slices) < 4:
-        raise GuideError(f"Not enough cross-sections to fit {name}")
+        raise GuideError(f"Cannot follow the {name} guide from the armhole. Try straightening the arm")
 
     kept, centers, line_origin, u_refined = _arm_line(arm_slices, s_split, s_tip, u_arm, height)
     if float(np.dot(u_arm, u_refined)) < math.cos(math.radians(4.0)):
@@ -888,18 +892,23 @@ def check_starter_fit(vertices, triangles, guides):
     upper = (points[:, 2] >= guides[0][1][2]) & (points[:, 2] <= guides[1][1][2])
     points = points[upper]
     distance = np.full(len(points), np.inf)
-    for _, loc, rot, length, r0, r1 in guides[:4]:
+    for name, loc, rot, length, r0, r1 in guides[:4]:
         axis = rotation_matrix(rot)[:, 2]
         rel = points - loc
-        along = np.clip(rel @ axis, 0.0, length)
-        radius = r0 + (r1 - r0) * along / length
+        # Hands beyond the wrist don't need extra openings. Keep the fitted
+        # taper and sleeve length, allowing one wrist diameter for the hand.
+        reach = length + 2 * r1 if name.endswith(" Arm") else length
+        along = np.clip(rel @ axis, 0.0, reach)
+        radius = r0 + (r1 - r0) * np.minimum(along / length, 1.0)
         distance = np.minimum(distance, np.linalg.norm(rel - along[:, None] * axis, axis=1) - radius)
     corners = verts[tris[upper]]
     area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1)
     # Another clearance outside the fitted envelopes allows small skin details,
     # but not branches that need their own pattern openings.
-    if float(area[distance > CLEARANCE_FRACTION * height].sum()) > 0.01 * float(area.sum()):
-        raise GuideError("Body parts extend outside the torso and two arm guides; the pattern needs other openings")
+    outside = distance > CLEARANCE_FRACTION * height
+    if float(area[outside].sum()) > 0.01 * float(area.sum()):
+        raise GuideError("Part of the upper body falls outside the torso and arm guides. "
+                         "Allow another opening there or straighten the arms", missed=points[outside])
 
 
 def fit(vertices, triangles):

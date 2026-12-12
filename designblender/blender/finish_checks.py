@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the actual finished triangles against the body in its current pose."""
+"""Check placed cloth and finished triangles against the body in its current pose."""
 
 import numpy as np
 from mathutils.bvhtree import BVHTree
@@ -18,6 +18,14 @@ def objects(root):
         marks = [kind.MARK for kind in surface_parts.kinds()]
         result.extend(o for o in root.children if o.type == 'MESH' and any(o.get(m) for m in marks))
     return result
+
+
+def _surface(collision, unit):
+    bp, bt = collision.positions, collision.triangles
+    if unit != 1:
+        bp = bp / unit
+    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
+    return tree, (bp, bt, checks._body_normals(bp, bt)[:4])
 
 
 def _affected(points, triangles, tree, surface):
@@ -47,6 +55,30 @@ def _affected(points, triangles, tree, surface):
         yield buried, 'is inside'
 
 
+def placement_warning(garment, mesh, positions, collision, *, pieces=None):
+    """Name pieces buried in or cutting through the body, without moving them."""
+    triangles = mesh.triangles
+    owners = mesh.vertex_piece[triangles[:, 0]]
+    if pieces is not None:
+        selected = [i for i, pid in enumerate(mesh.pieces) if pid in pieces]
+        keep = np.isin(owners, selected)
+        if not keep.all():
+            # Don't check old cloth as isolated points when adding to a garment.
+            vertices, local = np.unique(triangles[keep], return_inverse=True)
+            positions, triangles, owners = positions[vertices], local.reshape(-1, 3), owners[keep]
+    if not len(triangles):
+        return ""
+    unit = cloth_scale.mesh_unit(mesh)
+    points = positions / unit if unit != 1 else positions
+    affected = set()
+    for faces, _ in _affected(points, triangles, *_surface(collision, unit)):
+        affected.update(owners[faces])
+    if not affected:
+        return ""
+    names = ", ".join(garment.piece(mesh.pieces[i]).name for i in sorted(affected))
+    return f"Cloth inside the body ({names}). Move it outside with G before simulating."
+
+
 def _piece(obj, data, face, names):
     attribute = data.attributes.get(shape_object._PIECE)
     polygon = data.loop_triangles[face].polygon_index
@@ -70,11 +102,7 @@ def findings(context, root, collision, levels=()):
     if unit is None:
         unit = cloth_scale.pattern_unit(garment.pieces)
     # Test intersections in working meters, but draw and report the actual pose.
-    bp, bt = collision.positions, collision.triangles
-    if unit != 1:
-        bp = bp / unit
-    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
-    surface = bp, bt, checks._body_normals(bp, bt)[:4]
+    tree, surface = _surface(collision, unit)
     names = {p.id: p.name for p in garment.pieces}
     result = []
     with finish_clearance.enabled(context, items):

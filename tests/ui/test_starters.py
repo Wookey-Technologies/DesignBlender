@@ -349,6 +349,40 @@ def test_starters_around_body_drag_past_the_tip(ui):
     assert set(bpy.data.objects) == objects
 
 
+def test_starters_uncovered_body_mark_before_a_garment_exists(ui):
+    import odd_avatars
+    from designblender.blender import check_tools
+
+    _clear_extra_objects()
+    odd_avatars.build("six limbs")
+    bpy.context.scene.designblender_starters.starter = "tshirt"
+    yield from _setup_3d_view(ui, target=(.18, 0., .9), distance=3.3)
+    with ui.context():
+        try:
+            bpy.ops.designblender.add_starter("INVOKE_DEFAULT", kind="tshirt")
+        except RuntimeError as error:
+            assert "arm guides" in str(error) and "opening" in str(error)
+        else:
+            raise AssertionError("Extra limbs need their own openings")
+    yield
+    yield
+    assert state.root(bpy.context) is None
+    assert check_tools.guide_miss(bpy.context) is not None
+    ui.screenshot("starters_missing_opening")
+    ui.at = _screen_of(ui, (0., 0., .9))
+    yield from ui.key("ESC")
+    assert check_tools.guide_miss(bpy.context) is None
+
+    # The Manual at Cursor button must also work with the marks dismissed.
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    ui.at = sidebar.x + 110, ui.area.y + ui.area.height - 197
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    yield from ui.key("LEFTMOUSE")
+    root = state.root(bpy.context)
+    assert root is not None and not store.load(root).guides
+
+
 def test_starters_manual_cursor_and_refusal_undo(ui):
     _clear_extra_objects()
     limb = _make_tapered_limb()
