@@ -90,6 +90,17 @@ class TransferTest(unittest.TestCase):
 
 
 class ShapeObjectTest(unittest.TestCase):
+    def test_touching_pair_stays_exact_with_an_open_third_sewn_layer(self):
+        from types import SimpleNamespace
+        chains = [meshing.SeamChain('first', np.array([0]), np.array([1])),
+                  meshing.SeamChain('second', np.array([1]), np.array([2]))]
+        positions = np.array([[.1, .2, 1.5], [.1 + 6e-8, .2, 1.5], [.1 + .0008, .2, 1.5]])
+        fixed = shape_object._coincident_seams(SimpleNamespace(chains=chains), positions)
+        np.testing.assert_array_equal(fixed[0], fixed[1])
+        np.testing.assert_allclose(fixed[0], positions[:2].mean(axis=0), atol=1e-15)
+        np.testing.assert_array_equal(fixed[2], positions[2])
+        np.testing.assert_array_equal(positions[2], [.1008, .2, 1.5])
+
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         self.g = two_panels()

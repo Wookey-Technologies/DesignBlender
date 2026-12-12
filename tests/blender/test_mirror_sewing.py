@@ -217,6 +217,20 @@ class MirrorSewingTest(unittest.TestCase):
         drawing = pattern_editor.build(g, {seam.id}, None, mirrored=tool.highlighted(g))
         self.assertEqual([width for _, width, shown in drawing.lines if shown == color], [3, 2, 3, 2])
 
+    def test_fold_in_3d_uses_the_mirror_sewing_switch(self):
+        from designblender.blender import fold_tools, shape_object
+        from designblender.core.document import Placement
+        seam = self.sewn_pair()
+        g = self.load()
+        for i, piece in enumerate(g.pieces):
+            piece.placement = Placement(location=(0, 0, i))
+        store.save(self.root, g)
+        shape_object.sync(self.root, g)
+        for on in (True, False):
+            bpy.context.scene.designblender_mirror_sewing = on
+            self.assertEqual(set(fold_tools._with_images(self.root, g, [seam.id])),
+                             {s.id for s in g.seams} if on else {seam.id})
+
     def test_typing_a_self_mirrored_side_length_moves_both_ends(self):
         from types import SimpleNamespace
         from designblender.blender import sew_tools

@@ -479,6 +479,8 @@ class DESIGNBLENDER_PT_line(Panel):
         fold.enabled = not any(line.hole for line in selected)
         fold.prop(settings, "fold_angle")
         fold.row().prop(settings, "fold_direction", expand=True)
+        from . import fold_tools
+        fold_tools.draw_button(fold)
         layout.operator(DESIGNBLENDER_OT_line_to_piece.bl_idname)
 
 

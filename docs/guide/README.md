@@ -22,6 +22,7 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 - [Loose Sansar test garments](../../test-garments/README.md) — sample patterns, cloth-only v1 and v2 files and rebuild steps for the published reference bodies.
 - [Three sizes of a T-shirt](three-sizes.md) — make and check a set of named sizes.
 - [Wind and tacks](wind-and-tacks.md) — catch a corner, hang a swag and blow a skirt sideways.
+- [Fold cloth in 3D](folding.md) — turn collars, cuffs and hems before draping.
 - [Tool and panel reference](reference.md) — controls, steps, keys and limits, grouped by task.
 - [Troubleshooting](troubleshooting.md) — messages, fit problems and recovery steps.
 
