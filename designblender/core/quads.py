@@ -201,6 +201,12 @@ def pair(triangles, rest, positions, own, garment, pieces, protected):
         raise meshing.MeshError("The drape has collapsed faces. Simulate again before finishing.")
     normals /= lengths[:, None]
     grains = {p.id: p.grain for p in garment.pieces}
+    # The two sides of a folded hem need the same diagonal. A quad
+    # normally starts across the removed edge and Blender splits it the
+    # other way. Keep the original split beside a turned seam.
+    turned = layers.turned_pieces(garment, pieces)
+    reverse = np.array([pid in turned for pid in pieces])[own]
+    seam = set(np.intersect1d(triangles[reverse], triangles[~reverse]))
     candidates = []
     for edge, incident in edges.items():
         if edge in protected or len(incident) != 2:
@@ -211,6 +217,8 @@ def pair(triangles, rest, positions, own, garment, pieces, protected):
         c = next(v for v in triangles[i] if v not in edge)
         d = next(v for v in triangles[j] if v not in edge)
         quad = [c, a, d, b]
+        if seam.intersection(quad):
+            quad = [a, d, b, c]
         joined = np.r_[triangles[i], triangles[j]]
         ids = [int(np.flatnonzero(joined == v)[0]) for v in quad]
         flat = np.concatenate((rest[i], rest[j]))[ids]

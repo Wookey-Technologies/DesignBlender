@@ -95,15 +95,15 @@ In **Selected Item**, change **Width**, **Color** and **Closed**. Keep **Closed 
 first finished jacket. Opening it changes which part is sewn during the next
 simulation; it does not cut a second opening.
 
-Return to **3D Viewport > DesignBlender > Finished Mesh**. For a jacket
-with pockets, set **Density** to **0** and turn off **Thickness** before
-clicking **Create Finished Mesh**. This keeps the simulated surfaces.
-Smoothing or adding thickness can push a pocket through its front. Inspect
-the layers from both sides. **Check Garment** checks the finished mesh
-against the body but does not check one finished layer against another.
+Return to **3D Viewport > DesignBlender > Finished Mesh**. Leave
+**Thickness** on and try **Density 1** or **2**. Click **Create Finished Mesh**.
+Finishing makes room for the pockets where smoothing or thickness would
+push them into the fronts. Look down into each opening and check the
+topstitching along the rim.
 
-For a jacket without pockets, try **Density 2** to smooth the sewn drape.
-Check the neckline, underarms, cuffs and hood again.
+Run **Checks > Check Garment** again. If **Finished layers** names a pocket
+and a front, choose **Show > Finished** and inspect the orange marks on
+both pieces. Check the neckline, underarms, cuffs and hood too.
 Turn off **Placement > Human placement guides (optional) > Show Guides** for a clear final view.
 Save the .blend file to keep both the editable pattern and drape.
 

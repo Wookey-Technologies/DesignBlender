@@ -15,7 +15,7 @@ from mathutils.bvhtree import BVHTree
 
 from .. import solver
 from ..core import checks, drape, fabrics, finish, placement, simplify, skinning
-from . import body, button_mesh, finish_armature, finish_clearance, finished_mesh, hardware_mesh, shape_object, stitch_mesh, store, surface_parts, trim_mesh, zipper_mesh
+from . import body, button_mesh, finish_armature, finish_clearance, finish_layers, finished_mesh, hardware_mesh, shape_object, stitch_mesh, store, surface_parts, trim_mesh, zipper_mesh
 
 UV = 'UVMap'
 FABRIC_UV = 'Pattern'
@@ -40,6 +40,7 @@ class Model:
     lift: float  # how far the flat parts stand above the cloth
     size: float  # of the garment
     loops: tuple  # vertex, piece and chart position of each face corner of the cloth mesh
+    sheets: np.ndarray | None  # cloth piece -> sheet, when there is more than one
     places: dict = field(default_factory=dict)  # (chart, is back) -> 2x3 matrix to the texture
     rim: float = 0  # width of the thickness on the texture, in meters
 
@@ -175,9 +176,11 @@ def read(root, unwrap, retain=lambda mesh: mesh):
     surface = simplify.Surface(
         index.reshape(-1, 3), tris.ravel()[first], uv[first], np.column_stack((all_points, _spread(weights) * size * .05)),
         np.where(thick, 2, 1), np.where(thick, 2, 0), np.where(is_cloth, 1., 4.))
+    layout = finish_layers.sheets(finished, vertices, (piece, tuple(ids)))
     return Model(cloth, groups, flat_parts, solid_parts, len(ids), surface, back, chart[first], fabric_uv[first],
                  bones, weights, thickness, lift, size,
-                 (_array(cloth.loops, 'vertex_index', 1, np.int32), loop_piece, flat))
+                 (_array(cloth.loops, 'vertex_index', 1, np.int32), loop_piece, flat),
+                 layout.group if layout else None)
 
 
 def _spread(weights):
@@ -279,12 +282,17 @@ def _solid(points, triangles, uv, fabric_uv, rigid, size, anchor=None):
     return points, triangles, uv, fabric_uv, chart.ravel(), rigid, anchor
 
 
-def _rims(model, surface):
-    """Open cloth sides as corner pairs, and how far the thickness reaches past each in the chart."""
+def _rim_sides(surface):
     tris = surface.triangles
     sides = tris[:, simplify.SIDES].reshape(-1, 2)
     _, edge, uses, _ = simplify.edges(surface.vertex[tris])
-    sides = sides[(uses[edge] == 1) & np.repeat(surface.rim > 0, 3)]
+    rim = np.flatnonzero((uses[edge] == 1) & np.repeat(surface.rim > 0, 3))
+    return sides[rim], rim // 3
+
+
+def _rims(model, surface):
+    """Open cloth sides as corner pairs, and how far the thickness reaches past each in the chart."""
+    sides, _ = _rim_sides(surface)
     along = surface.flat[sides[:, 1]] - surface.flat[sides[:, 0]]
     out = np.column_stack((along[:, 1], -along[:, 0]))
     out /= np.maximum(np.linalg.norm(out, axis=1)[:, None], 1e-30)
@@ -476,8 +484,27 @@ def body_intersections(model, surface, points, collision):
     return np.unique(np.r_[cloth_faces, cloth_faces[thick]][bad_faces])
 
 
+def layer_intersections(model, surface, points):
+    """Check the same fronts, backs and rims as level_mesh, without the hardware."""
+    if model.sheets is None:
+        return np.empty(0, int)
+    piece = model.chart[surface.triangles[:, 0]]
+    cloth = np.flatnonzero(piece < model.pieces)
+    thick = np.flatnonzero(surface.rim > 0)
+    sides, rim = _rim_sides(surface)
+    a, b = surface.vertex[sides].T
+    back = model.back
+    faces = np.concatenate((surface.vertex[surface.triangles[cloth]],
+                            back[surface.vertex[surface.triangles[thick]]][:, ::-1],
+                            np.column_stack((b, a, back[a])), np.column_stack((b, back[a], back[b]))))
+    source = np.r_[cloth, thick, rim, rim]
+    sheets = model.sheets[piece[source]]
+    contacts = [source[np.r_[x, y]] for _, _, x, y in finish_layers.crossings(points, faces, sheets, len(thick) > 0)]
+    return np.unique(np.concatenate(contacts)) if contacts else np.empty(0, int)
+
+
 def protect(model, surface, faces, locked):
-    """Keep the original geometry in places where a coarse face cuts the body."""
+    """Keep the original geometry in places where a coarse face cuts another surface."""
     before = locked.sum()
     triangles = surface.triangles[faces]
     chart = model.chart[triangles[:, 0]]
