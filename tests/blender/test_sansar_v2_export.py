@@ -257,7 +257,12 @@ class BlenderExportTest(unittest.TestCase):
         self.assertEqual(settings.format, 'V1')
         prop = settings.bl_rna.properties['format']
         self.assertEqual([i.name for i in prop.enum_items], ['Version 1 (current Sansar)', 'Version 2 (draft)'])
-        self.assertIn('Sansar cannot read version 2 yet', prop.enum_items['V2'].description)
+        dialog = bpy.ops.designblender.export_sansar.get_rna_type().properties['format']
+        for choice in (prop, dialog):
+            for text in (choice.description, choice.enum_items['V2'].description):
+                self.assertIn('Use version 1 for Sansar', text)
+                self.assertIn('Version 2 passed the reader tests', text)
+                self.assertIn('Client support is unverified', text)
         from blender.test_sansar_export import SansarExportBlenderTest
         # The existing panel layout check exercises the default controls.
         SansarExportBlenderTest.test_sansar_panel_uses_property_split(self)

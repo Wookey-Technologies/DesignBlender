@@ -2,9 +2,11 @@
 import hashlib
 import math
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
+from designblender import solver
 from designblender.core import document as d
 from designblender.core.meshing import SeamChain
 from designblender.export import sansar, sansar_glb as glb, sansar_v2 as v2, sansar_v2_check
@@ -104,6 +106,13 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(limited.extension['fabrics'][0]['poisson'], .49)
         self.assertIn(f.name, limited.warnings[0])
         self.assertGreater(1 - .49**2 * 9000 / 180000, 0)
+
+    def test_each_fabric_uses_the_solver_damping_rate(self):
+        g, mesh, pos = garment()
+        g.pieces[1].interfacing = d.Interfacing(stretch=3, bending=4)
+        with patch.object(solver, 'free_motion_damping', return_value=2.5):
+            fabrics = v2.prepare(g, mesh, pos).extension['fabrics']
+        self.assertEqual([f['damping'] for f in fabrics], [2.5, 2.5])
 
     def test_default_interfacing_is_distinct_from_bare_fabric(self):
         g, mesh, pos = garment()

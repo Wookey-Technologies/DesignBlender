@@ -198,6 +198,16 @@ class ValidatorTest(unittest.TestCase):
         primitive(g)['indices'] = -1
         self.reject(g, 'missing')
 
+    def test_integer_accessor_bounds_must_match_without_truncation(self):
+        for key, value in (('min', .75), ('max', 3.5)):
+            with self.subTest(key=key):
+                g = generator.make()
+                indices = g.doc['accessors'][primitive(g)['indices']]
+                indices.update(min=[0.0], max=[3.0])
+                check.check(g.encode())
+                indices[key] = [value]
+                self.reject(g, 'bounds')
+
     def test_topology_and_decoded_geometry(self):
         cases = [([0, 1, 1, 0, 2, 3], 'repeated'), ([0, 1, 2, 2, 0, 1], 'gaps|overlap'),
                  ([0, 1, 2, 0, 3, 2], 'same direction')]
