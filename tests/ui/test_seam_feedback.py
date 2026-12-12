@@ -35,7 +35,7 @@ def _closing_seam(root):
     return other.name
 
 
-def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
+def frozen_panels():
     garment = two_panels()
     garment.particle_distance = .06
     for piece in garment.pieces:
@@ -46,16 +46,60 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
     root.matrix_world = Matrix.Translation((.3, -.2, .5)) @ Matrix.Rotation(.37, 4, 'Z') @ Matrix.Scale(1.2, 4)
     bpy.context.view_layer.update()
     mesh = meshing.build(garment, cdt)
-    positions = np.column_stack((mesh.rest[:, 0], .032 * mesh.vertex_piece, mesh.rest[:, 1] + .6))
+    return root, mesh
+
+
+def show_panels(ui, root, mesh, positions):
     obj = shape_object.show(root, mesh, positions)
     for other in bpy.context.scene.objects:
         other.hide_set(other not in {root, obj})
     bpy.context.scene.designblender_placement.show_guides = False
-    settings = bpy.context.scene.designblender_simulation
-    settings.gravity, settings.floor, settings.stop_when_settled = False, False, False
     yield from _setup_3d_view(ui, target=(.25, 0, .9), distance=1.6)
     ui.area.spaces.active.overlay.show_overlays = True
     ui.region.data.view_rotation = Euler((1.2, 0, .6)).to_quaternion()
+    return obj
+
+
+def show_panel(ui):
+    ui.at = (ui.region.x + 700, ui.region.y + ui.region.height - 200)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    with ui.context():
+        bpy.ops.wm.call_panel(name='DESIGNBLENDER_PT_simulate', keep_open=True)
+    yield
+    yield
+
+
+def test_seam_feedback_narrow_gap_still_needs_a_join(ui):
+    root, mesh = frozen_panels()
+    # Replay the last samples of a stalled run. Starting a new simulation
+    # with all gaps this small would join the pieces immediately.
+    angle = np.pi * mesh.rest[:, 0] / .5
+    side = np.where(mesh.vertex_piece, 1, -1)
+    positions = np.column_stack((-.16 * np.cos(angle), side * (.16 * np.sin(angle) + .0001),
+                                 mesh.rest[:, 1] + .6))
+    obj = yield from show_panels(ui, root, mesh, positions)
+    seam_view.begin(root, obj, store.load(root), mesh, positions)
+    display = shown(ui)
+    for step in range(0, 601, 15):
+        display.update(obj, positions, step, 0, False)
+    display.freeze(root, obj)
+    assert display.gaps.open.all() and not len(display.lines)
+    assert 'Stopped closing at 0.2 mm' in ' '.join(display.stall_text())
+    assert 'Move the pieces and simulate again.' in display.stall_text()[2]
+    assert any(sid in display.stall_text()[0] for sid in display.measure.seams)
+    yield from show_panel(ui)
+    ui.screenshot('seam-feedback-narrow')
+    yield from ui.key('ESC')
+    seam_view.clear()
+
+
+def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
+    root, mesh = frozen_panels()
+    positions = np.column_stack((mesh.rest[:, 0], .032 * mesh.vertex_piece, mesh.rest[:, 1] + .6))
+    settings = bpy.context.scene.designblender_simulation
+    settings.gravity, settings.floor, settings.stop_when_settled = False, False, False
+    obj = yield from show_panels(ui, root, mesh, positions)
     other = _closing_seam(root)
     with ui.context():
         bpy.ops.ed.undo_push(message='Before seam feedback')
@@ -84,13 +128,7 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
         depth, blend = gpu.state.depth_test_get(), gpu.state.blend_get()
         seam_view.draw()
         assert gpu.state.depth_test_get() == depth and gpu.state.blend_get() == blend
-    ui.at = (ui.region.x + 700, ui.region.y + ui.region.height - 200)
-    ui.send('MOUSEMOVE', 'NOTHING')
-    yield
-    with ui.context():
-        bpy.ops.wm.call_panel(name='DESIGNBLENDER_PT_simulate', keep_open=True)
-    yield
-    yield
+    yield from show_panel(ui)
     ui.screenshot('seam-feedback-popup')
     yield from ui.key('ESC')
     # Each live intervention clears the warning and starts a new observation.
@@ -134,7 +172,7 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
     yield from until(lambda: not simulate.running(), 'automatic stop on frozen seams')
     message = simulate.summary(bpy.context)
     assert 'sewing stopped closing' in message and 'Front and Back' in message, message
-    assert any(f'({seam.id})' in message for seam in garment.seams), message
+    assert any(f'({seam.id})' in message for seam in store.load(root).seams), message
     assert 'Simulate again. Stopped after ' in message, message
     assert shown(ui).stopped and shown(ui).gaps.open.sum() == 2
     ui.screenshot('seam-feedback-automatic-stop')

@@ -139,8 +139,31 @@ class SeamViewTest(unittest.TestCase):
             runner.tight = True
             self.assertIn('The garment is tight at 97%', self.panel_text())
 
+    def test_small_unjoined_seam_names_the_pieces_and_explains_the_stall(self):
+        for chain in self.mesh.chains:
+            self.positions[chain.b] = self.positions[chain.a]
+        chain = self.mesh.chains[0]
+        self.positions[chain.b, 2] += .0002
+        for step in range(0, 601, 15):
+            self.display.update(self.obj, self.positions, step, 0, False)
+        text = ' '.join(self.panel_text())
+        self.assertNotIn('All seams are closed', text)
+        self.assertIn('Front and Back seam', text)
+        self.assertIn(chain.seam, text)
+        self.assertIn('Stopped closing at 0.2 mm', text)
+        self.assertIn('fold or another layer', text)
+        self.assertIn('stop and move the pieces', text)
+        self.assertLessEqual(len(seam_view.wrapped(self.context, self.display.stall_text()[0])),
+                             self.display.name_rows(self.context))
+        self.assertEqual(len(self.display.lines), 0)
+        self.positions[chain.b] = self.positions[chain.a]
+        self.display.update(self.obj, self.positions, 615, 0, False)
+        self.assertIn('All seams are closed', self.panel_text())
+        self.assertFalse(self.display.stall_text())
+
     def test_long_piece_names_wrap_and_reserve_the_same_heading_height(self):
         self.display.names = ['Front', 'Very long gathered sleeve panel and back collar facing', 'W' * 80]
+        self.display.measure.seams = ['seam-1', 'seam-2', 'seam-3']
         rows = self.display.name_rows(self.context)
         self.assertGreater(rows, 1)
         for name in self.display.names:
