@@ -150,7 +150,10 @@ def folded_band(angle, split=False):
         points[own, 2] = 20 + (height, 0, .6 + 5.4 * x / x.max())[i]
     c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
     placed = (points / 1000) @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
-    return solver.cloth_input(garment, mesh, placed.astype(np.float32).astype(float))[0]
+    data = solver.cloth_input(garment, mesh, placed.astype(np.float32).astype(float))[0]
+    # These bands check full-size sewing. At 45 mm they would be scaled as miniatures.
+    data._pattern_unit = 1.
+    return data
 
 
 def settle(data, gravity=0.0, steps=7200):
