@@ -4,6 +4,22 @@
 import numpy as np
 
 
+def limit(weights):
+    """Normalize the strongest four influences, keeping ties in bone order."""
+    keep = np.argsort(-weights, axis=1, kind='stable')[:, :4]
+    result = np.zeros_like(weights)
+    np.put_along_axis(result, keep, np.take_along_axis(weights, keep, axis=1), axis=1)
+    return result / np.maximum(result.sum(axis=1)[:, None], 1e-30)
+
+
+def interpolate(corners, hit, weights):
+    """Blend corner weights at a point on a triangle."""
+    a, b, c = corners
+    u, v = np.linalg.lstsq(np.column_stack((b-a, c-a)), np.asarray(hit)-a, rcond=None)[0]
+    bary = np.maximum([1-u-v, u, v], 0)
+    return bary @ weights / bary.sum()
+
+
 def smooth(weights, edges):
     value = np.asarray(weights, float).copy()
     count = np.bincount(edges.ravel(), minlength=len(value))
@@ -13,10 +29,7 @@ def smooth(weights, edges):
         np.add.at(total, edges[:, 1], value[edges[:, 0]])
         average = total / np.maximum(count, 1)[:, None]
         value = .8*value + .2*average
-    keep = np.argsort(-value, axis=1, kind='stable')[:, :4]
-    cleaned = np.zeros_like(value)
-    np.put_along_axis(cleaned, keep, np.take_along_axis(value, keep, axis=1), axis=1)
-    return cleaned / np.maximum(cleaned.sum(axis=1)[:, None], 1e-30)
+    return limit(value)
 
 
 def inverse(linear, delta):

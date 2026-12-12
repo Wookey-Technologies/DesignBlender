@@ -112,14 +112,7 @@ def _weights(obj, target, rig, names):
         # Prefer the outward surface facing this cloth, even beside another shell.
         distance = np.fromiter((h[3] for h in candidates), float, len(candidates))
         hit, _, face, _ = candidates[int(np.argmin(distance / (.15 + np.maximum(0, facing))**2))]
-        a, b, c = corners[face]
-        u, v, d = b-a, c-a, np.array(hit)-a
-        uu, uv, vv = u@u, u@v, v@v
-        den = max(uu*vv-uv*uv, 1e-30)
-        second, third = (vv*(u@d)-uv*(v@d))/den, (uu*(v@d)-uv*(u@d))/den
-        bary = np.maximum([1-second-third, second, third], 0)
-        bary /= max(bary.sum(), 1e-30)
-        result[i] = bary @ weights[triangles[face]]
+        result[i] = skinning.interpolate(corners[face], hit, weights[triangles[face]])
     edges = np.array([e.vertices[:] for e in obj.data.edges], int).reshape(-1, 2)
     return skinning.smooth(result, edges)
 
@@ -299,22 +292,19 @@ def follow_surface(obj, source):
     tree = BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
     world = np.array(shape_object.world_matrix(obj))
     positions = _positions(obj.data) @ world[:3, :3].T + world[:3, 3]
-    result = np.zeros((len(positions), len(names)))
-    for i, point in enumerate(positions):
-        hit, _, face, _ = tree.find_nearest(point)
-        a, b, c = points[triangles[face]]
-        arms = np.column_stack((b-a, c-a))
-        u, v = np.linalg.lstsq(arms, np.array(hit)-a, rcond=None)[0]
-        bary = np.maximum([1-u-v, u, v], 0)
-        result[i] = bary @ weights[triangles[face]] / bary.sum()
-    # Keep the same four-influence limit as the cloth without blurring its weights.
-    keep = np.argsort(-result, axis=1, kind='stable')[:, :4]
-    limited = np.zeros_like(result)
-    np.put_along_axis(limited, keep, np.take_along_axis(result, keep, axis=1), axis=1)
-    limited /= np.maximum(limited.sum(axis=1)[:, None], 1e-30)
+    limited = nearest_weights(tree, points, triangles, weights, positions)
     volume = source.get(_VOLUME, False)
     rest = _unpose(obj, rig, volume, names, limited)
     apply(obj, (rig, volume, names, limited, rest))
+
+
+def nearest_weights(tree, points, triangles, weights, positions):
+    """Transfer the nearest surface's weights, with at most four influences."""
+    result = np.zeros((len(positions), weights.shape[1]))
+    for i, point in enumerate(positions):
+        hit, _, face, _ = tree.find_nearest(point)
+        result[i] = skinning.interpolate(points[triangles[face]], hit, weights[triangles[face]])
+    return skinning.limit(result)
 
 
 def clearance(obj):
