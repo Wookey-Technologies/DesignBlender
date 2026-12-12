@@ -46,7 +46,7 @@ def _add_capsule(bm, p0, p1, r0, r1, segments=16):
     )
 
 
-def make_standing_body(name="Body", facing_y=1):
+def make_standing_body(name="Body", facing_y=1, *, wrist_x=.44):
     """Build a closed standing mannequin mesh facing +Y or -Y (meters, Z up)."""
     bm = bmesh.new()
     # Torso (crotch z=0.84 to shoulders z=1.46)
@@ -61,7 +61,7 @@ def make_standing_body(name="Body", facing_y=1):
     )
     # Arms angled down in A-pose
     for side in (-1, 1):
-        _add_capsule(bm, (side * 0.21, 0, 1.41), (side * 0.44, 0, 0.88), 0.055, 0.04)
+        _add_capsule(bm, (side * 0.21, 0, 1.41), (side * wrist_x, 0, 0.88), 0.055, 0.04)
     # Legs from hip to ankle
     for side in (-1, 1):
         _add_capsule(bm, (side * 0.09, 0, 0.88), (side * 0.09, 0, 0.05), 0.075, 0.045)
@@ -77,6 +77,20 @@ def make_standing_body(name="Body", facing_y=1):
     bpy.context.collection.objects.link(obj)
     bpy.context.view_layer.update()
     return obj
+
+
+def make_remeshed_body(scale=1., degrees=0., location=(.4, -.2, 0.), wrist_x=.44):
+    human = make_standing_body('Mannequin', facing_y=-1, wrist_x=wrist_x)
+    human.data.remesh_voxel_size = .018
+    bpy.context.view_layer.objects.active = human
+    human.select_set(True)
+    bpy.ops.object.voxel_remesh()
+    human.rotation_euler.z = math.radians(degrees)
+    human.scale = (scale,) * 3
+    human.location = location
+    bpy.context.view_layer.update()
+    bpy.context.scene.designblender.body = human
+    return human
 
 
 def make_garment_with_two_rectangles():

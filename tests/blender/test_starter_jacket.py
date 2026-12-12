@@ -15,7 +15,7 @@ from mathutils.bvhtree import BVHTree
 
 from designblender.core import body_guides, checks, colorways, placement, starter_jacket, starters, surface_seams
 from test_fold_tools import make_fold
-from test_placement_tools import make_standing_body
+from test_placement_tools import make_remeshed_body
 
 
 class JacketStarterTest(unittest.TestCase):
@@ -25,18 +25,7 @@ class JacketStarterTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
         state.selection.clear()
 
-    def _body(self, scale=1.0, degrees=0.0):
-        human = make_standing_body('Mannequin', facing_y=-1)
-        human.data.remesh_voxel_size = 0.018
-        bpy.context.view_layer.objects.active = human
-        human.select_set(True)
-        bpy.ops.object.voxel_remesh()
-        human.rotation_euler.z = math.radians(degrees)
-        human.scale = (scale,) * 3
-        human.location = (0.4, -0.2, 0.0)
-        bpy.context.view_layer.update()
-        bpy.context.scene.designblender.body = human
-        return human
+    _body = staticmethod(make_remeshed_body)
 
     def _clear(self, human, root):
         garment = store.load(root)
