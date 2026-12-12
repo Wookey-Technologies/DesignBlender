@@ -59,6 +59,24 @@ class SeamClearanceTest(unittest.TestCase):
         p[seams[0][0]] = p[seams[0][1]]
         self.assertIs(seam_clearance.separate(p, rest, faces, seams), p)
 
+    def test_two_sewn_folds_can_finish_without_reopening_a_stitch(self):
+        p, rest, faces, seams = fold_at_seam()
+        # A second seam carries the flap. Both sides of the fold move as
+        # the two joins close, like the edge of a cuff beside a sleeve.
+        extra = np.array([[-31, -12, .25], [-31, 12, .25], [-55, 0, .25]]) * .001
+        p = np.vstack([p, extra])
+        rest = np.vstack([rest, extra[:, :2] + 3])
+        faces = np.vstack([faces, [11, 12, 13]])
+        seams.append((np.array([8, 10]), np.array([11, 12])))
+        a, b = np.hstack(seams)
+        self.assertFalse(crossings(p, faces))
+        self.assertTrue(crossings(seam_clearance.shared_corners(p, (a, b)), faces))
+        result = seam_clearance.separate(p, rest, faces, seams)
+        np.testing.assert_allclose(result[a] - result[b], p[a] - p[b], atol=1e-12)
+        self.assertLess(np.linalg.norm(result - p, axis=1).max(), .001)
+        self.assertFalse(crossings(result, faces))
+        self.assertFalse(crossings(seam_clearance.shared_corners(result, (a, b)), faces))
+
     def test_a_join_blocked_by_another_surface_leaves_that_surface_alone(self):
         p, rest, faces, seams = fold_at_seam()
         other = p[8:].copy()

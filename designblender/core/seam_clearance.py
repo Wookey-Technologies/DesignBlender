@@ -31,6 +31,41 @@ def shared_corners(positions, touching, locked=None):
     return result
 
 
+def _ease_join(pos, joined, tris, edges, pairs, unit):
+    """Keep the sides of a tight fold apart without restarting all the sewing."""
+    # Only adjust folds whose two faces both travel with the seam.
+    moving = (pos != joined).any(axis=1)
+    if not moving[tris[pairs]].any(axis=2).all():
+        return
+    group = checks._vertex_groups(len(pos), edges)
+    target = joined.copy()
+    for a, b in tris[pairs]:
+        # Find the direction that best separates the two original triangles:
+        # either face normal or the common perpendicular to a pair of edges.
+        u, v = pos[a], pos[b]
+        e, f = np.roll(u, -1, axis=0) - u, np.roll(v, -1, axis=0) - v
+        axes = np.vstack([np.cross(e[0], e[1]), np.cross(f[0], f[1]), np.cross(e[:, None], f).reshape(-1, 3)])
+        axes /= np.maximum(np.linalg.norm(axes, axis=1, keepdims=True), 1e-20)
+        axes = np.vstack([axes, -axes])
+        distances = (u[:, None] - v).reshape(-1, 3) @ axes.T
+        normal = axes[distances.min(axis=0).argmax()]
+        for i in group[a]:
+            for j in group[b]:
+                if i == j:
+                    continue
+                missing = SETBACK * unit - (target[i] - target[j]) @ normal
+                if missing > 0:
+                    target[i] += normal * (missing / 2)
+                    target[j] -= normal * (missing / 2)
+    # Move partners equally, preserving the original stitch lengths. Keep
+    # this one pass local and leave larger changes to ordinary sewing.
+    shift = target[group] - joined
+    amount = np.linalg.norm(shift, axis=1)[tris]
+    sides = np.linalg.norm(pos[tris] - pos[np.roll(tris, 1, axis=1)], axis=2)
+    if (np.maximum(amount, np.roll(amount, 1, axis=1)) <= .25 * sides).all():
+        return pos + shift
+
+
 def sewing_start(pos, rest, tris, seams, gaps, locked, unit, obstacles):
     """Return the clear start, or the crossing that prevents joining the edges.
 
@@ -66,9 +101,14 @@ def sewing_start(pos, rest, tris, seams, gaps, locked, unit, obstacles):
     blocked = crossing(joined)
     if blocked is None:
         return pos, None
-    # Don't draw a real body crossing back into the cloth to make it pass.
+    # Leave a real obstacle crossing for the normal refusal.
     if any(checks.check_surface_crossings(pos, tris, p, t).count for p, t in surfaces):
         return pos, None
+
+    if blocked.kind == 'cloth_crossing' and not locked.any():
+        trial = _ease_join(pos, joined, tris, edges, blocked.detail['face_pairs'], unit)
+        if trial is not None and crossing(trial) is None and crossing(shared_corners(trial, (a, b))) is None:
+            return trial, None
 
     # Leave just one stitch open for normal sewing. Avoid junctions,
     # stitches to internal lines and points that have already joined.
