@@ -537,9 +537,13 @@ on the internal line. The pocket can hinge at the stitching. This join ignores
 the seam's **Selected Item > Fold Angle** setting and names the pieces in a
 message. Put the fold on the supporting **Line** instead.
 
-Check Garment measures closure from the stitch gap. Finished meshes and quads
-keep the two surfaces separate; topstitching, buttons and transferred armature
-weights continue to follow their own piece. Sansar **Version 1** cannot represent
+For a pocket, start with **Finished Mesh > Density 0** and **Thickness** off.
+The patch and its supporting panel stay separate at the stitches. Smoothing
+or thickness can make their surfaces cross. Inspect both layers yourself.
+**Check Garment** measures closure from the stitch gap and checks the finished
+mesh against the body. It does not check for crossings between finished layers.
+Topstitching, buttons and transferred armature weights follow their own piece.
+Sansar **Version 1** cannot represent
 these permanent joins and refuses them by piece name before writing a file.
 **Version 2 (draft)** keeps them as stitches.
 
@@ -1485,7 +1489,9 @@ Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
 **Seam lengths** and **Inside-out seams** check different problems. The checks
 show gaps in millimeters. They flag gaps above the sewing limit (normally
 2 mm, less for [very small garments](#very-small-garments)) and flat length
-differences over 5%. No body chosen means the body check is skipped. A skipped check has not passed.
+differences over 5%. Check Garment allows the Hooded Jacket's rib gathers
+when the sewn edges still match the starter's cuff and hem proportions.
+No body chosen means the body check is skipped. A skipped check has not passed.
 
 **Body crossings** appears when cloth triangles pass through the body, including
 between cloth points. **Cloth crossings** includes crossings beside sewn corners.

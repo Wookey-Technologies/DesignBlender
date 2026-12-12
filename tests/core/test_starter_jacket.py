@@ -9,7 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from designblender.core import (
-    curves, document, editing, mirroring, picking, placement, print_pattern, seam_allowance, sewing, sizes,
+    checks, curves, document, editing, mirroring, picking, placement, print_pattern, seam_allowance, sewing, sizes,
     starter_jacket, starters, stitches,
 )
 from designblender.core.starters import StarterError
@@ -32,6 +32,42 @@ def _edges(garment, name):
 
 
 class StarterJacketTest(unittest.TestCase):
+    def test_gathers_are_distinct_from_a_changed_cuff_hem_or_pocket(self):
+        g = starter_jacket.draft_jacket(pockets=True, band_width=float(np.float32(.059476763)),
+                                        ease=float(np.float32(.15860471)))
+        seams = _seams(g)
+        cuff = seams[("Left Sleeve",), ("Left Cuff",)]
+        hem = seams[("Hem Band",), ("Left Front", "Back", "Right Front")]
+        pocket = next(s for s in g.seams if s.a[0].edge == _named(g)["Left Pocket"].outline[0].id)
+        raw = checks.check_seam_lengths(g)
+        self.assertEqual(raw.count, 3)
+        checked = checks.check_seam_lengths(g, allow_gathers=True)
+        self.assertEqual(checked.count, 0)
+        self.assertEqual(set(checked.detail["gathers"]), {m[0] for m in raw.detail["seams"]})
+
+        # Keep both bands rectangular but change the amount of gather.
+        for name in ("Left Cuff", "Hem Band"):
+            band = _named(g)[name]
+            band.points = {key: (.85 * x, y) for key, (x, y) in band.points.items()}
+        pocket.a[0].start = .5
+        checked = checks.check_seam_lengths(g, allow_gathers=True)
+        self.assertEqual({m[0] for m in checked.detail["seams"]}, {cuff.id, hem.id, pocket.id})
+
+    def test_rib_strips_with_the_same_ratios_still_warn_without_the_jacket_joins(self):
+        g = starter_jacket.draft_jacket(pockets=True)
+        seams = _seams(g)
+        for side in ("Left Cuff", "Right Cuff"):
+            seams[(side,), (side,)].enabled = False
+        next(s for s in g.seams if s.zipper).enabled = False
+        self.assertEqual(checks.check_seam_lengths(g, allow_gathers=True).count, 3)
+
+    def test_pocket_error_names_the_limiting_measurement(self):
+        for args, field in ((dict(length=1.30, hem_girth=1.2), "Chest Girth"),
+                            (dict(hem_girth=.24), "Hem Girth"), (dict(length=.39), "Armhole Depth")):
+            with self.subTest(field=field), self.assertRaisesRegex(StarterError, field):
+                starter_jacket.draft_jacket(pockets=True, **args)
+        starter_jacket.draft_jacket(pockets=True, length=1.30, hem_girth=1.2, chest_girth=1.)
+
     def test_patch_pockets_have_free_topstitched_mouths_and_matching_print_marks(self):
         g = starters.draft("hooded_jacket", pockets=True)
         sizes.from_percent(g, {"Large": 115})

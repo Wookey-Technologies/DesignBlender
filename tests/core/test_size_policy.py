@@ -45,7 +45,7 @@ _READERS = {
     'quads': 'mesh build pair carry',
     'seam_allowance': 'amount has_allowance cutting_line notch_position',
     'sewing': 'path_spans walk_path max_walk_distance path_distance place_position nearest_on_path path_points side_path continue_side side_length sewn_runs pick_seam check_cut crowded_pieces',
-    'starter_jacket': 'starting_positions',
+    'starter_jacket': 'starting_positions jacket_guides shoulder_groups is_band_gather',
     'starter_shirt': 'collar_seam folds',
     'starters': 'prepare_for_save renew_ids placement_problems',
     'stitches': 'find segments pick',

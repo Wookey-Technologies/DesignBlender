@@ -864,7 +864,10 @@ class _MeasurementProps:
                         skin = body.read(context, target)
                 _check_starting_pieces(garment, mesh, positions, skin)
                 if self.pockets and skin is not None:
-                    arranged = mesh, starter_jacket.close_shoulders(garment, mesh, positions, skin.positions, skin.triangles)
+                    surface = _clearance_surface(context)
+                    for group in starter_jacket.shoulder_groups(garment, mesh, mesh.pieces):
+                        positions = starter_jacket.close_shoulders(garment, mesh, positions, surface, group, lift_hood=True)
+                    arranged = mesh, positions
             warnings = []
             root, _ = _install_garment(context, garment, root_matrix=root_mat, add_to_current=self.add_to_current,
                                        arranged=arranged, folds=folds, warnings=warnings, already_folded=bool(folds))

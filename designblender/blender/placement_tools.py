@@ -205,8 +205,13 @@ def mirror_placement(garment, piece, plane_origin, plane_normal, root=None):
     guide_a = next((g for g in garment.guides if g.id == place.guide), None)
     if guide_a is None:
         return None
-    guide_b = _mirror_guide(garment, guide_a, origin, mirror_dir)
     rot_a = placement.rotation_matrix(guide_a.rotation)
+    if partner.placement and partner.placement.guide == guide_a.id and guide_a.id in starter_jacket.jacket_guides(garment):
+        # The fitted jacket's X axis follows the shoulders even after Apply Rotation.
+        guide_b = guide_a
+        mirror_dir = np.eye(3) - 2.0 * np.outer(rot_a[:, 0], rot_a[:, 0])
+    else:
+        guide_b = _mirror_guide(garment, guide_a, origin, mirror_dir)
     rot_b = placement.rotation_matrix(guide_b.rotation)
     radial_a = rot_a @ np.array([math.cos(place.around), math.sin(place.around), 0.0])
     local_r_b = rot_b.T @ (mirror_dir @ radial_a)
@@ -859,10 +864,11 @@ class DESIGNBLENDER_OT_reset_placement(Operator):
         try:
             mesh, positions, left_out = shape_object.starting_shape(root, garment, reset_ids)
             positions = starter_jacket.starting_positions(garment, mesh, positions, reset_ids)
-            target = context.scene.designblender.body
-            if target and set(reset_ids) == set(mesh.pieces) and any(p.name == "Right Pocket" for p in garment.pieces):
-                skin = body.read(context, target)
-                positions = starter_jacket.close_shoulders(garment, mesh, positions, skin.positions, skin.triangles)
+            from . import starter_tools
+            for group in starter_jacket.shoulder_groups(garment, mesh, reset_ids):
+                skin = starter_tools._clearance_surface(context)
+                if skin is not None:
+                    positions = starter_jacket.close_shoulders(garment, mesh, positions, skin, group)
             shape_object.sync(root, garment, reset_ids, starting=(mesh, positions, left_out))
             _keep_folds(context, root, garment, reset_ids, self.report)
             state.redraw(context)

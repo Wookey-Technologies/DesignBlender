@@ -15,6 +15,9 @@ from .document import Guide, Placement, Span
 from .starters import StarterError, _build_piece, _check_nonnegative, _check_positive, _cubic_from_tangents
 
 _MIRROR = np.array([-1.0, 1.0])
+_CUFF_RATIO = 1.45
+_HEM_RATIO = 0.98
+_BENDS = (0.5, 0.25)
 
 # Standing body used when no guides fit. Garment frame, meters: front toward +Y.
 _PLAIN_GUIDES = (
@@ -139,8 +142,11 @@ def draft_jacket(
         span = min(half_hem, half_chest)
         room = min(front_half[1][-1, 1], front_half[4][-1, 1])
         width = min(0.16 * s, 0.58 * span, 0.64 * room)
+        if 0.58 * span < 0.08 * s:
+            girth = "Chest Girth" if half_chest <= half_hem else "Hem Girth"
+            raise StarterError(f"The front is too narrow for pockets. Increase {girth} or reduce Length")
         if width < 0.08 * s:
-            raise StarterError("The front is too narrow or short for pockets. Increase Hem Girth or Length")
+            raise StarterError("The front is too short for pockets. Reduce Armhole Depth or increase Length")
         center = np.array([0.43 * span, 0.18 * room + 1.1 * width]) - shift
         pocket = starters._patch_pocket(garment, left, center, width)
         mirror.append(pocket.id)
@@ -160,7 +166,7 @@ def draft_jacket(
     for half in (front_half, back_half):
         arm = 1.015 * curves.length(half[2])
         widths.append(_solve_width(lambda w: _cap(w, under, sleeve), arm, 0.3 * arm, arm))
-    wrist = min(0.5 * 1.45 * cuff_girth, 0.9 * min(widths))
+    wrist = min(0.5 * _CUFF_RATIO * cuff_girth, 0.9 * min(widths))
     # Edges: 0 hem, 1 back underarm, 2 back cap, 3 front cap, 4 front underarm.
     left_sleeve = add("Left Sleeve", [
         np.array([[-wrist, 0.0], [wrist, 0.0]]),
@@ -179,7 +185,7 @@ def draft_jacket(
 
     left_cuff = band("Left Cuff", cuff_girth, center_x=True)
     right_cuff = mirroring.mirror_copy(garment, [left_cuff.id])[0]
-    hem_band = band("Hem Band", 0.98 * hem_girth, notches=[(2, 0.5)], symmetric=True)
+    hem_band = band("Hem Band", _HEM_RATIO * hem_girth, notches=[(2, 0.5)], symmetric=True)
 
     # Three-panel hood. The neck edge takes the whole neckline, front to front.
     front_neck, back_neck = curves.length(front_half[4]), curves.length(back_half[4])
@@ -235,6 +241,37 @@ def draft_jacket(
     place(garment, plain_guides(s))
     # Without a fitted body the pieces stand free, so they move with the garment.
     return starters.prepare_for_save(garment)
+
+
+def is_band_gather(garment, seam, length_a, length_b):
+    """Recognize complete rib joins that still have the drafted take-up."""
+    if seam.zipper or any({s.start, s.end} != {0., 1.} for s in seam.a + seam.b):
+        return False
+    owners = garment.edge_owners()
+    for short, long, rib, cloth in ((seam.a, seam.b, length_a, length_b), (seam.b, seam.a, length_b, length_a)):
+        if len(short) != 1 or rib >= cloth:
+            continue
+        band, edge = owners[short[0].edge]
+        if len(band.outline) != 4 or edge != band.outline[2] or not any(
+                f.id == band.fabric and f.name.startswith("Rib Knit") for f in garment.fabrics):
+            continue
+        panels = [owners[s.edge][0] for s in long]
+        if any(s.edge != p.outline[0].id for s, p in zip(long, panels)):
+            continue
+        # The ends meet each other on a cuff and the front zipper on the hem.
+        # A similar length ratio on an unrelated strip isn't a jacket gather.
+        ends = {band.outline[1].id, band.outline[3].id}
+        join = next((s for s in garment.seams if s.enabled and ends <= {e.edge for e in s.a + s.b}), None)
+        if not join:
+            continue
+        counts = [len(p.outline) for p in panels]
+        if counts == [5] and not join.zipper and len(join.a) == len(join.b) == 1:
+            return math.isclose(cloth, _CUFF_RATIO * rib)
+        if counts == [6, 9, 6] and join.zipper:
+            # Both the fitted and the manual draft use 16 cm of ease per 6 cm of rib.
+            height = curves.length(starters.edge_curve(band, band.outline[1]))
+            return math.isclose(cloth, rib / _HEM_RATIO + height * (0.16 / 0.06), rel_tol=1e-7)
+    return False
 
 
 def _arrange(garment, strip, left_hood, right_hood):
@@ -483,59 +520,118 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
     document.validate(garment)
 
 
-def close_shoulders(garment, mesh, positions, vertices, triangles):
-    """Bring the shoulders together before gravity pulls the jacket down."""
-    from . import checks
+def jacket_guides(garment):
+    """The fitted jacket cylinders, including numbered guides after a merge."""
+    return {g.id: g for g in garment.guides if g.name == "Jacket" or g.name.startswith("Jacket ")}
 
-    guides = {g.name: g for g in garment.guides}
-    pieces = {p.name: p for p in garment.pieces}
-    groups = {"Jacket": ("Left Front", "Right Front", "Back", "Left Pocket", "Right Pocket"),
-              "Hood Sides": ("Left Hood", "Right Hood"), "Hood Crown": ("Center Hood",)}
-    if "Torso" not in guides or not groups.keys() <= guides.keys():
-        return positions
-    rows = {}
-    for guide, names in groups.items():
-        ids = []
-        for name in names:
-            p = pieces.get(name)
-            if not p or p.id not in mesh.pieces or not p.placement or p.placement.guide != guides[guide].id:
-                return positions
-            ids.append(mesh.pieces.index(p.id))
-        rows[guide] = np.isin(mesh.vertex_piece, ids)
 
-    # Bend just the upper quarter of the fronts and back towards each other.
-    result = positions.copy()
-    jacket = guides["Jacket"]
-    back = pieces["Back"].placement
-    normal = placement.guide_frame(jacket, back.around, back.height)[3]
-    up = placement.rotation_matrix(jacket.rotation)[:, 2]
-    delta = result[rows["Jacket"]] - jacket.location
-    amount = np.clip(4 * (delta @ up / jacket.length - 0.75), 0, 1)
-    bend = (amount * (delta @ normal))[:, None] * normal
+def _distance_set(guide, place):
+    # Distance moves the panel along its normal. The automatic clearance
+    # adjustment can instead push a shoulder up or sideways around the body.
+    if not any(place.location):
+        return False
+    normal = placement.guide_frame(guide, place.around, place.height)[3]
+    return np.allclose(place.location, (place.location @ normal) * normal, rtol=0, atol=1e-10)
 
-    # Leave space above the neckline and line up the crown with the sides.
-    sides, crown = guides["Hood Sides"], guides["Hood Crown"]
-    top = jacket.location @ up + jacket.length + 0.05 * guides["Torso"].length + sides.length
-    shifts = {}
-    for guide, depth in ((sides, sides.length), (crown, crown.start_radius)):
-        shift = max(0., top - depth - guide.location @ up) * up
-        shifts[guide.name] = shift
-        result[rows[guide.name]] += shift
 
-    # Leave room for the cloth to move over the shoulders as it sews.
-    # A broad back may need a gentler bend or the entire starting guide.
-    skin = starters.prepare_body_clearance(vertices, triangles)
-    if skin is None:
-        return positions
-    margin = 0.25 * garment.particle_distance
-    for fraction in (0.5, 0.25):
-        result[rows["Jacket"]] = positions[rows["Jacket"]] - fraction * bend
-        blocked, _ = starters._piece_body_overlap_info(result, mesh.triangles, skin, np.arange(len(skin.tris)), margin)
-        if (blocked or checks.check_cloth_crossings(result, mesh.triangles, mesh.chains).count
-                or checks.check_body_penetration(vertices, triangles, result).count):
+def shoulder_groups(garment, mesh, piece_ids):
+    """Find selected fronts with sewn patches and their back on the same jacket guide."""
+    selected = set(piece_ids)
+    guides = jacket_guides(garment)
+    if not guides:
+        return
+    panels = {}
+    for i, pid in enumerate(mesh.pieces):
+        place = garment.piece(pid).placement
+        if (pid in selected and place and place.guide in guides and place.wrap == 1 and place.tilt == 0
+                and math.isclose(place.height, 0.5 * guides[place.guide].length)
+                and np.allclose(place.rotation, (1., 0., 0., 0.))):
+            panels[i] = place
+
+    # Use the sewing to keep two jackets apart even if they share a guide.
+    patches, joined = {}, {i: set() for i in panels}
+    for chain in mesh.chains:
+        a, b = mesh.vertex_piece[[chain.a[0], chain.b[0]]]
+        if a not in panels or b not in panels or panels[a].guide != panels[b].guide:
             continue
-        for guide in (sides, crown):
-            guide.location = tuple(map(float, guide.location + shifts[guide.name]))
+        if chain.gap:
+            patches[a], patches[b] = b, a
+        else:
+            joined[a].add(b)
+            joined[b].add(a)
+    for i, place in panels.items():
+        fronts = joined[i].intersection(patches)
+        if i in patches or len(fronts) != 2 or abs(math.cos(place.around)) > 1e-7:
+            continue
+        a, b = sorted(fronts)
+        if abs(math.remainder(panels[a].around + panels[b].around - 2 * place.around, math.tau)) > 1e-7:
+            continue
+        guide = guides[place.guide]
+        if any(_distance_set(guide, panels[k]) for k in (i, a, b)):
+            continue
+        if any(abs(math.remainder(panels[k].around - panels[patches[k]].around, math.tau)) > 1e-7 for k in fronts):
+            continue
+        yield guide, (i, a, b, patches[a], patches[b])
+
+
+def shoulder_bend(guide, points):
+    """Displacement towards the jacket's middle in the upper quarter of the guide."""
+    _, normal, up = placement.rotation_matrix(guide.rotation).T
+    delta = points - guide.location
+    amount = np.clip(4 * (delta @ up / guide.length - 0.75), 0, 1)
+    return (amount * (delta @ normal))[:, None] * normal
+
+
+def starting_bend(guide, placed, current):
+    """Recognize an untouched shoulder when the paper pattern changes size."""
+    bend = shoulder_bend(guide, placed)
+    return next((f for f in _BENDS if np.allclose(current, placed - f * bend, rtol=0, atol=2e-7)), None)
+
+
+def _blocked(mesh, result, moving, skin, margin):
+    """Check each moving patch with its boundary triangles, then against all cloth."""
+    from . import checks
+    for piece in np.unique(mesh.triangle_piece[moving]):
+        faces = mesh.triangles[moving & (mesh.triangle_piece == piece)]
+        rows, local = np.unique(faces, return_inverse=True)
+        points = result[rows]
+        low, high = points.min(0) - margin, points.max(0) + margin
+        nearby = np.flatnonzero(((skin.t_min <= high) & (skin.t_max >= low)).all(1))
+        blocked, _ = starters._piece_body_overlap_info(points, local.reshape(-1, 3), skin, nearby, margin)
+        if blocked:
+            return True
+    return checks.check_cloth_crossings(result, mesh.triangles, moving=moving).count > 0
+
+
+def close_shoulders(garment, mesh, positions, skin, group, *, lift_hood=False):
+    """Bring the shoulders together before gravity pulls the jacket down."""
+    jacket, pieces = group
+    rows = np.isin(mesh.vertex_piece, pieces)
+    bend = shoulder_bend(jacket, positions[rows])
+    result = positions.copy()
+    shifts = []
+    if lift_hood:
+        # Only a fresh draft needs its hood raised. Reset already uses the raised guides.
+        guides = {g.name: g for g in garment.guides}
+        sides, crown = guides["Hood Sides"], guides["Hood Crown"]
+        up = placement.rotation_matrix(jacket.rotation)[:, 2]
+        top = jacket.location @ up + jacket.length + 0.05 * guides["Torso"].length + sides.length
+        for guide, depth in ((sides, sides.length), (crown, crown.start_radius)):
+            shift = max(0., top - depth - guide.location @ up) * up
+            shifts.append((guide, shift))
+            for i, pid in enumerate(mesh.pieces):
+                if garment.piece(pid).placement.guide == guide.id:
+                    result[mesh.vertex_piece == i] += shift
+
+    # A broad back may need a gentler bend or the entire starting guide.
+    for fraction in _BENDS:
+        result[rows] = positions[rows] - fraction * bend
+        changed = (result != positions).any(axis=1)
+        moving = changed[mesh.triangles].any(axis=1)
+        if _blocked(mesh, result, moving, skin, 0.25 * garment.particle_distance):
+            continue
+        for guide, shift in shifts:
+            guide.location = tuple(map(float, guide.location + shift))
         return result
     return positions
 
