@@ -324,8 +324,8 @@ static double cantilever(double density, unsigned cells, unsigned degrees,
     const dbs_fabric fabric{3000,4500,30,bend,density,.4,.0003};
     std::vector<uint32_t> ids(triangles.size()/3, 0);
     dbs_session s(1);
-    check(dbs_set_cloth(&s, xyz.data(), xyz.data(), locked.data(), locked.size(), triangles.data(),
-                        metric.data(), ids.size(), ids.data(), &fabric, 1), s);
+    check(dbs_set_cloth(&s, xyz.data(), xyz.data(), locked.data(), cf::checkedIndex(locked.size()), triangles.data(),
+                        metric.data(), cf::checkedIndex(ids.size()), ids.data(), &fabric, 1), s);
     check(dbs_start(&s, -gravity, -INFINITY, .55*h), s);
     if (sweeps)
     {
