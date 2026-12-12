@@ -230,11 +230,11 @@ class SteamSolverTest(unittest.TestCase):
         costs = []
         for face in range(10000, 10020):
             point = positions[mesh.triangles[face]].mean(axis=0)
-            start = time.perf_counter()
+            start = time.process_time()
             stamps = surface.stamp(g, positions, face, point, .08, facing=(0, 0, -1))
             steam.paint(g, stamps, 5)
             steam.triangle_values(g, mesh)
-            costs.append((time.perf_counter()-start)*1000)
+            costs.append((time.process_time()-start)*1000)
         report = f'10000 points, 20 stroke updates: median {np.median(costs):.2f} ms, max {max(costs):.2f} ms\n'
         path = Path(__file__).resolve().parents[2] / 'build/steam-response.txt'
         path.write_text(report)

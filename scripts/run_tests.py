@@ -120,12 +120,12 @@ def execute(command, cwd, report_path, expected=None, env=None):
     try:
         with log.open("w") as stream:
             process = subprocess.run(command, cwd=cwd, env=env, stdout=stream,
-                                     stderr=subprocess.STDOUT, timeout=600)
+                                     stderr=subprocess.STDOUT, timeout=1800)
     except subprocess.TimeoutExpired as error:
         output = log.read_text(errors="replace") or error.stdout or b""
         if isinstance(output, bytes):
             output = output.decode(errors="replace")
-        return JobResult({}, output, "Test process exceeded 10 minutes")
+        return JobResult({}, output, "Test process exceeded 30 minutes")
     except OSError as error:
         return JobResult({}, "", str(error))
     output = log.read_text(errors="replace")

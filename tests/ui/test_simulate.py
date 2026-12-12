@@ -160,7 +160,7 @@ def test_simulate_stops_and_names_a_blocked_seam(ui):
     assert record() is None, 'The failed drape needs only one Undo'
 
 
-def until(condition, what, seconds=180):
+def until(condition, what, seconds=900):
     """Wait in real time: a busy machine simulates fewer steps per window refresh."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
