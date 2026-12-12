@@ -121,10 +121,16 @@ def _piece(obj, data, face, names):
 def _layers(obj, data, working, triangles, points, names):
     # In Edit Mode only the evaluated copy has the current faces and IDs.
     owner, ids = finish_layers.pieces(data, obj.data)
-    layout = finish_layers.sheets(obj, triangles, (owner, ids))
-    if layout is None:
+    if owner is None:
         return
-    for _, _, a, b in finish_layers.crossings(working, triangles, layout.sheet, layout.solid, check=True):
+    if finish_layers.GAME_SHEETS in obj.data:
+        sheet = np.asarray(obj.data[finish_layers.GAME_SHEETS])[owner]
+    else:
+        layout = finish_layers.sheets(obj, triangles, (owner, ids))
+        if layout is None:
+            return
+        sheet = layout.sheet
+    for _, _, a, b in finish_layers.crossings(working, triangles, sheet, check=True):
         faces = np.unique(np.r_[a, b])
         labels = [names.get(ids[i], ids[i]) for i in np.unique(owner[faces])]
         message = f"{obj.name} has crossing layers on {', '.join(labels)}."
@@ -151,7 +157,8 @@ def findings(context, root, collision, levels=()):
     with finish_clearance.enabled(context, items):
         graph = context.evaluated_depsgraph_get()
         for obj in items:
-            if not collision and not obj.get(finished_mesh.MARK):
+            layers = obj.get(finished_mesh.MARK) or finish_layers.GAME_SHEETS in obj.data
+            if not collision and not layers:
                 continue
             evaluated = obj.evaluated_get(graph)
             if not evaluated.is_evaluated:
@@ -168,7 +175,7 @@ def findings(context, root, collision, levels=()):
                 points = finish_clearance._positions(data) @ world[:3, :3].T + world[:3, 3]
                 triangles = finish_clearance._triangles(data)
                 working = points / unit if unit != 1 else points
-                if obj.get(finished_mesh.MARK):
+                if layers:
                     result.extend(_layers(obj, data, working, triangles, points, names))
                 if not collision:
                     continue

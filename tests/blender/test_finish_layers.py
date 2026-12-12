@@ -5,14 +5,16 @@ import unittest
 
 import bpy
 import numpy as np
+from mathutils.bvhtree import BVHTree
 
 import designblender
 from animation_samples import playback
-from designblender.blender import (check_tools, finish_animation, finish_checks, finish_clearance,
-                                   finished_mesh, game_mesh, shape_object, store)
+from designblender.blender import (body, check_tools, finish_animation, finish_checks, finish_clearance,
+                                   finished_mesh, game_asset, game_mesh, shape_object, store)
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, fabrics, layers, meshing
-from pockets import coupon
+from blender.test_game_asset import make
+from pockets import coupon, line
 from samples import add_rectangle
 
 
@@ -36,6 +38,24 @@ def install(garment, mesh, positions):
 def pocket(gap=.00025, side=1, kind='pocket'):
     g, mesh, positions = coupon(kind, side=side, spacing=.035)
     positions[mesh.vertex_piece == 1, 2] = 1 + side * gap
+    return install(g, mesh, positions)
+
+
+def box(top):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(.2, .2, top - .5))
+    target = bpy.context.object
+    bpy.context.scene.designblender.body = target
+    bpy.context.view_layer.update()
+    return body.read(bpy.context, target)
+
+
+def thin_pocket():
+    g, mesh, positions = coupon(spacing=.035)
+    g.fabrics[0].thickness = .003
+    thin = fabrics.add_fabric(g)
+    thin.thickness = .0004
+    g.pieces[1].fabric = thin.id
+    positions[mesh.vertex_piece == 1, 2] = 1.00025
     return install(g, mesh, positions)
 
 
@@ -195,3 +215,200 @@ class FinishLayersTest(unittest.TestCase):
         points[np.unique(np.r_[patch, model.back[patch]]), 2] -= .0035
         bad = game_mesh.layer_intersections(model, surface, points)
         self.assertEqual(set(model.chart[surface.triangles[bad, 0]]), {0, 1})
+
+    def test_numbered_flap_folded_back_over_its_stitching(self):
+        g, _, _ = coupon()
+        g.fabrics[0].thickness = .001
+        g.pieces[1].layer = 1
+        g.seams = g.seams[:1]
+        mesh = meshing.build(g, cdt)
+        p = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        patch = mesh.vertex_piece == 1
+        p[patch] = p[patch] * (-1, 1, 1) + (.15, .1, .00025)
+        root, _ = install(g, mesh, p)
+        obj, _ = finished_mesh.create(root, g)
+        for density in (1, 2):
+            root.designblender_finish.density = density
+            p, t, own = surface(obj)
+            self.assertGreater(p[t[own == 1], 2].min(), p[t[own == 0], 2].max())
+
+    def test_middle_lining_moves_away_from_the_inner_panel(self):
+        g = document.new_garment('Three layers')
+        g.particle_distance = .035
+        g.fabrics[0].thickness = .001
+        front = add_rectangle(g, 'Shell', .25, .2)
+        for i in (0, 2):
+            layers.add_layer(g, [front.id], [front.outline[i].id], outside=False)
+        mesh = meshing.build(g, cdt)
+        p = np.column_stack((mesh.rest, 1 - np.choose(mesh.vertex_piece, [0, .003, .00325])))
+        root, _ = install(g, mesh, p)
+        obj, _ = finished_mesh.create(root, g)
+        for density in (1, 2):
+            root.designblender_finish.density = density
+            p, t, own = surface(obj)
+            middle = (p[:, 1] > .08) & (p[:, 1] < .12)
+            heights = [p[v[middle[v]], 2] for v in (np.unique(t[own == i]) for i in range(3))]
+            for upper, lower in zip(heights, heights[1:]):
+                self.assertGreater(upper.min(), lower.max())
+
+    def test_inside_pocket_clears_the_body_and_the_front(self):
+        collision = box(.999)
+        g, mesh, p = coupon(side=-1, spacing=.035)
+        g.fabrics[0].thickness = .001
+        p[mesh.vertex_piece == 1, 2] = .99975
+        root, _ = install(g, mesh, p)
+        obj, _ = finished_mesh.create(root, g)
+        for density in (1, 2):
+            root.designblender_finish.density = density
+            p, t, own = surface(obj)
+            self.assertGreater(p[:, 2].min(), collision.positions[:, 2].max())
+            self.assertFalse(finish_checks.findings(bpy.context, root, collision))
+            self.assertLess(p[t[own == 1], 2].max(), p[t[own == 0], 2].max())
+
+    def test_body_between_inside_pocket_controls_stays_clear(self):
+        g, mesh, p = coupon(side=-1, spacing=.035)
+        g.fabrics[0].thickness = .001
+        p[mesh.vertex_piece == 1, 2] = .99975
+        tri = mesh.triangles[mesh.triangle_piece == 1][0]
+        x, y, _ = p[tri].mean(0)
+        bpy.ops.mesh.primitive_cube_add(size=.006, location=(x, y, .996))
+        target = bpy.context.object
+        bpy.context.scene.designblender.body = target
+        bpy.context.view_layer.update()
+        collision = body.read(bpy.context, target)
+        root, _ = install(g, mesh, p)
+        obj, _ = finished_mesh.create(root, g)
+        for density in (1, 2):
+            root.designblender_finish.density = density
+            self.assertFalse(finish_checks.findings(bpy.context, root, collision))
+            q, t, own = surface(obj)
+            patch = BVHTree.FromPolygons(q.tolist(), t[own == 1].tolist(), all_triangles=True)
+            # Check the underside above the box. Cloth beyond its edges can hang lower.
+            for corner in collision.positions:
+                hit = patch.ray_cast((*corner[:2], 0), (0, 0, 1))[0]
+                self.assertGreater(hit.z, collision.positions[:, 2].max())
+
+    def test_sewn_lining_can_use_the_space_above_the_body(self):
+        collision = box(.99)
+        g = document.new_garment('Lined')
+        g.particle_distance = .035
+        g.fabrics[0].thickness = .001
+        front = add_rectangle(g, 'Outer', .3, .2)
+        layers.add_layer(g, [front.id], outside=False)
+        mesh = meshing.build(g, cdt)
+        p = np.column_stack((mesh.rest, 1.0006 + .00025 * (mesh.vertex_piece == 0)))
+        root, _ = install(g, mesh, p)
+        obj, opened = finished_mesh.create(root, g)
+        self.assertEqual(opened, 0)
+        for density in (1, 2):
+            root.designblender_finish.density = density
+            self.assertFalse(finish_checks.findings(bpy.context, root, collision))
+            self.assertGreater(surface(obj)[0][:, 2].min(), collision.positions[:, 2].max())
+
+    def test_padded_collar_does_not_lift_pocket_through_its_cover(self):
+        g, _, _ = coupon()
+        g.fabrics[0].thickness = .0005
+        g.pieces[1].layer = 1
+        add_rectangle(g, 'Cover', .18, .22).layer = 2
+        padding = fabrics.add_fabric(g)
+        padding.thickness = .005
+        add_rectangle(g, 'Collar', .24, .1).fabric = padding.id
+        mesh = meshing.build(g, cdt)
+        p = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        p[mesh.vertex_piece == 1] += (.15, .1, .00025)
+        p[mesh.vertex_piece == 2] += (.11, .06, .00175)
+        p[mesh.vertex_piece == 3] += (0, .5, 0)
+        root, _ = install(g, mesh, p)
+        obj, _ = finished_mesh.create(root, g)
+        for density in (1, 2):
+            root.designblender_finish.density = density
+            p, t, own = surface(obj)
+            for i in (0, 1):
+                self.assertGreater(p[t[own == i + 1], 2].min(), p[t[own == i], 2].max())
+
+    def test_follow_animation_with_an_unused_shape_key_checks_for_buried_cloth(self):
+        root, cloth = thin_pocket()
+        obj, _ = finished_mesh.create(root, store.load(root))
+        obj.shape_key_add(name='Basis')
+        obj.shape_key_add(name='Fit')
+        playback(root, cloth)
+        obj, _ = finish_animation.follow(root)
+        for frame in (1, 2, 3):
+            bpy.context.scene.frame_set(frame)
+            self.assertTrue(finish_animation.active(root))
+            self.assertFalse(finish_checks.findings(bpy.context, root, None))
+            p, t, own = surface(obj)
+            n = np.array([np.sin((frame - 1) * .25), 0., np.cos((frame - 1) * .25)])
+            self.assertGreater((p[t[own == 1]] @ n).min(), (p[t[own == 0]] @ n).max())
+
+    def test_applied_thickness_still_reports_a_buried_pocket(self):
+        root, cloth = thin_pocket()
+        obj, _ = finished_mesh.create(root, store.load(root))
+        finish_clearance.move(obj.data, shape_object.read(cloth).positions)
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        for modifier in list(obj.modifiers):
+            self.assertEqual(bpy.ops.object.modifier_apply(modifier=modifier.name), {'FINISHED'})
+            finding, = finish_checks.findings(bpy.context, root, None)
+            self.assertEqual(finding.kind, 'finished_layers')
+            self.assertIn(finding.message, finish_checks.export_warnings(bpy.context, root))
+
+    def test_coincident_cloth_on_a_tilted_plane(self):
+        g, mesh, p = coupon(spacing=.035)
+        p[:, 0] /= np.sqrt(2)
+        p[:, 2] = p[:, 0]
+        root, _ = install(g, mesh, p)
+        root.designblender_finish.thickness = False
+        obj, _ = finished_mesh.create(root, g)
+        for density in (1, 2):
+            root.designblender_finish.density = density
+            p, t, own = surface(obj)
+            self.assertFalse(len(checks._crossing_pairs(p, t, own)))
+            self.assertGreater((p[t[own == 1]] @ (-1, 0, 1)).min(), 0)
+
+    def test_reduced_level_keeps_small_sewn_pocket_above_a_hollow(self):
+        g = document.new_garment('Small pocket')
+        g.particle_distance = .03
+        g.fabrics[0].thickness = .0006
+        front = add_rectangle(g, 'Front', .3, .3)
+        patch = add_rectangle(g, 'Pocket', .03, .03)
+        patch.layer = 1
+        a, b = .135, .165
+        seam = line(g, front, [(a, b), (a, a), (b, a), (b, b)])
+        for i, edge in zip((3, 0, 1), seam.edges):
+            g.seams.append(document.Seam(g.new_id('seam'), [document.Span(patch.outline[i].id)],
+                                         [document.Span(edge.id)]))
+        mesh = meshing.build(g, cdt)
+        p = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        p[mesh.vertex_piece == 1, :2] += a
+        p[:, 2] -= .012 * np.exp(-np.sum((p[:, :2] - .15)**2, axis=1) / .05**2)
+        p[mesh.vertex_piece == 1, 2] += .0012
+        root, _ = install(g, mesh, p)
+        root.designblender_finish.density = 1
+        obj, opened = finished_mesh.create(root, g)
+        self.assertEqual(opened, 0)
+        total = len(surface(obj)[1])
+        level, = make(root, (160,))
+        self.assertLess(len(level.data.polygons), total)
+        p, t, own = surface(level)
+        tree = BVHTree.FromPolygons(p.tolist(), t[own == 0].tolist(), all_triangles=True)
+        patch = p[np.unique(t[own == 1])]
+        self.assertGreater(len(patch), 0)
+        for v in patch:
+            hit = tree.ray_cast((*v[:2], 2.), (0, 0, -1))[0]
+            self.assertGreater(v[2], hit.z)
+        self.assertFalse(len(checks._crossing_pairs(p, t, own)))
+
+    def test_export_checks_an_edited_level_with_and_without_a_body(self):
+        root, _ = pocket(.002)
+        finished_mesh.create(root, store.load(root))
+        level, = make(root, (900,))
+        self.assertFalse(game_asset._export_warnings(bpy.context, root, [level], 'GLTF'))
+        p = finish_clearance._positions(level.data)
+        p[(p[:, 2] > 1.001) & (p[:, 0] > .2), 2] -= .004
+        finish_clearance.move(level.data, p)
+        for target in (False, True):
+            if target:
+                box(.95)
+            warnings = game_asset._export_warnings(bpy.context, root, [level], 'GLTF')
+            self.assertTrue(any(level.name in w and 'crossing layers' in w for w in warnings), warnings)

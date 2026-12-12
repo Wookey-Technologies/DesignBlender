@@ -6,6 +6,7 @@ copy in world meters, until publish() puts a level in the scene.
 """
 
 from dataclasses import dataclass, field
+from itertools import combinations
 import math
 
 import bpy
@@ -290,9 +291,8 @@ def _rim_sides(surface):
     return sides[rim], rim // 3
 
 
-def _rims(model, surface):
-    """Open cloth sides as corner pairs, and how far the thickness reaches past each in the chart."""
-    sides, _ = _rim_sides(surface)
+def _rims(surface, sides):
+    """How far the thickness reaches past each open edge in the chart."""
     along = surface.flat[sides[:, 1]] - surface.flat[sides[:, 0]]
     out = np.column_stack((along[:, 1], -along[:, 0]))
     out /= np.maximum(np.linalg.norm(out, axis=1)[:, None], 1e-30)
@@ -302,7 +302,7 @@ def _rims(model, surface):
         np.add.at(count, sides[:, k], 1)
     # Where two sides meet, reach their common corner, but never far out.
     reach = total / np.maximum((total**2).sum(axis=1)[:, None] / np.maximum(count, 1), .5)
-    return sides, reach
+    return reach
 
 
 def layout(model, surface, size, pack):
@@ -311,7 +311,8 @@ def layout(model, surface, size, pack):
     area = simplify.cross(*(surface.flat[tris[:, k]] - surface.flat[tris[:, 0]] for k in (1, 2))) / 2
     total = float((area * np.where(surface.rim > 0, 2, 1)).sum())
     model.rim = max(model.thickness, 2.5 * math.sqrt(total / .65) / size)  # at least two pixels
-    sides, reach = _rims(model, surface)
+    sides, _ = _rim_sides(surface)
+    reach = _rims(surface, sides)
     keys, islands = [], []
     for index in np.unique(chart):
         own = surface.flat[tris[chart == index]]
@@ -375,7 +376,8 @@ def unfold(model):
     front[model.back[behind]] = behind
     is_back = front[vertex] >= 0
     owner = np.where(is_back, front[vertex], vertex)
-    _, reach = _rims(model, surface)
+    sides, _ = _rim_sides(surface)
+    reach = _rims(surface, sides)
     # Match each face corner to its place in the pattern. Both sides of a seam share a vertex.
     cloth = np.flatnonzero(model.chart < model.pieces)
     joined, _ = simplify.corners(np.r_[surface.vertex[cloth], owner], np.r_[model.chart[cloth], piece],
@@ -484,23 +486,73 @@ def body_intersections(model, surface, points, collision):
     return np.unique(np.r_[cloth_faces, cloth_faces[thick]][bad_faces])
 
 
-def layer_intersections(model, surface, points):
-    """Check the same fronts, backs and rims as level_mesh, without the hardware."""
-    if model.sheets is None:
-        return np.empty(0, int)
-    piece = model.chart[surface.triangles[:, 0]]
-    cloth = np.flatnonzero(piece < model.pieces)
-    thick = np.flatnonzero(surface.rim > 0)
+def _shell(model, surface):
+    """Build the same fronts, backs and split rims for the fit and the published level."""
     sides, rim = _rim_sides(surface)
     a, b = surface.vertex[sides].T
+    front = surface.vertex[surface.triangles]
     back = model.back
-    faces = np.concatenate((surface.vertex[surface.triangles[cloth]],
-                            back[surface.vertex[surface.triangles[thick]]][:, ::-1],
+    thick = np.flatnonzero(surface.rim > 0)
+    faces = np.concatenate((front, back[front[thick]][:, ::-1],
                             np.column_stack((b, a, back[a])), np.column_stack((b, back[a], back[b]))))
-    source = np.r_[cloth, thick, rim, rim]
+    return faces, np.r_[np.arange(len(front)), thick, rim, rim], sides
+
+
+def _swapped(model, surface, points):
+    """A coarse face can pass right through a pocket and leave no crossing.
+
+    Every surviving vertex has its original index. Compare its side of
+    the support on the two meshes, away from shared seams and open edges.
+    """
+    def panels(level):
+        piece = model.chart[level.triangles[:, 0]]
+        cloth = np.flatnonzero(piece < model.pieces)
+        sheet = model.sheets[piece[cloth]]
+        return {i: cloth[sheet == i] for i in np.unique(sheet)}
+
+    def middle(p):
+        mid = p.copy()
+        thick = model.back >= 0
+        mid[thick] = .5 * (p[thick] + p[model.back[thick]])
+        return mid
+
+    before, after = middle(model.surface.points[:, :3]), middle(points)
+    original, reduced = panels(model.surface), panels(surface)
+    full = model.surface.vertex[model.surface.triangles]
+    faces = surface.vertex[surface.triangles]
+    for i, j in combinations(reduced, 2):
+        if len(original[i]) > len(original[j]):
+            i, j = j, i
+        patch, support = reduced[i], reduced[j]
+        vertices = np.setdiff1d(faces[patch], faces[support])
+        if not len(vertices):
+            continue
+        first = finish_layers._tree(before, full[original[j]])
+        second = finish_layers._tree(after, faces[support])
+        swapped = []
+        for v in vertices:
+            a, n, _, da = first.find_nearest(before[v])
+            b, m, k, db = second.find_nearest(after[v])
+            old, new = (before[v] - a) @ n, (after[v] - b) @ m
+            if old * new < 0 and abs(old) > .5 * da and abs(new) > .5 * db:
+                yield support[k]
+                swapped.append(v)
+        if swapped:
+            yield from patch[np.isin(faces[patch], swapped).any(1)]
+
+
+def layer_intersections(model, surface, points):
+    """Return cloth faces to protect when making a coarser level."""
+    if model.sheets is None:
+        return np.empty(0, int)
+    faces, source, _ = _shell(model, surface)
+    piece = model.chart[surface.triangles[:, 0]]
+    cloth = piece[source] < model.pieces
+    source = source[cloth]
     sheets = model.sheets[piece[source]]
-    contacts = [source[np.r_[x, y]] for _, _, x, y in finish_layers.crossings(points, faces, sheets, len(thick) > 0)]
-    return np.unique(np.concatenate(contacts)) if contacts else np.empty(0, int)
+    contacts = [source[np.r_[x, y]] for _, _, x, y in finish_layers.crossings(points, faces[cloth], sheets)]
+    contacts.append(np.fromiter(_swapped(model, surface, points), int))
+    return np.unique(np.concatenate(contacts))
 
 
 def protect(model, surface, faces, locked):
@@ -519,20 +571,24 @@ def level_mesh(model, surface, points, name):
     """One closed mesh from a level: fronts, backs, thickness and details."""
     tris, vertex = surface.triangles, surface.vertex
     thick = surface.rim > 0
-    sides, reach = _rims(model, surface)
+    faces, source, sides = _shell(model, surface)
+    reach = _rims(surface, sides)
     flat, out = surface.flat, surface.flat + reach * model.rim
     front, behind = (_place(model, model.chart, flat, back) for back in (False, True))
     beyond = _place(model, model.chart, out, False)
     a, b = sides.T
     back = model.back[vertex]
-    faces = np.concatenate((vertex[tris], back[tris[thick]][:, ::-1],
-                            np.column_stack((vertex[b], vertex[a], back[a])), np.column_stack((vertex[b], back[a], back[b]))))
     uv = np.concatenate((front[tris], behind[tris[thick]][:, ::-1],
                          np.stack((front[b], front[a], beyond[a]), axis=1), np.stack((front[b], beyond[a], beyond[b]), axis=1)))
     p = model.pattern
     fabric = np.concatenate((p[tris], p[tris[thick]][:, ::-1], p[np.column_stack((b, a, a))], p[np.column_stack((b, a, b))]))
     used, faces = np.unique(faces, return_inverse=True)
     mesh = build(name, points[used], faces.reshape(-1, 3), ((UV, uv), (FABRIC_UV, fabric)))
+    if model.sheets is not None:
+        # Keep one extra ID for solid details, which are not cloth.
+        piece = np.minimum(model.chart[tris[source, 0]], model.pieces)
+        ids = mesh.attributes.new(shape_object._PIECE, 'INT', 'FACE')
+        ids.data.foreach_set('value', piece.astype(np.int32))
     # Hard edges along the thickness keep its shading off the cloth.
     number = np.full(len(points), -1)
     number[used] = np.arange(len(used))
@@ -556,6 +612,9 @@ def publish(root, model, number, surface, points, name, collection):
     mesh, used = level_mesh(model, surface, points, name)
     obj = bpy.data.objects.new(name, mesh)
     obj[MARK] = number
+    if model.sheets is not None:
+        mesh[finished_mesh._PIECES] = [*finished_mesh.find(root).data[finished_mesh._PIECES], '']
+        mesh[finish_layers.GAME_SHEETS] = [*model.sheets.tolist(), -1]
     collection.objects.link(obj)
     rig = finished_mesh.find(root).get(finish_armature._RIG)
     if rig:

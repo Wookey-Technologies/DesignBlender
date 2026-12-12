@@ -101,9 +101,9 @@ Finishing makes room for the pockets where smoothing or thickness would
 push them into the fronts. Look down into each opening and check the
 topstitching along the rim.
 
-Run **Checks > Check Garment** again. If **Finished layers** names a pocket
-and a front, choose **Show > Finished** and inspect the orange marks on
-both pieces. Check the neckline, underarms, cuffs and hood too.
+Choose **Show > Finished**, then run **Checks > Check Garment** again.
+If **Finished layers** names a pocket and a front, inspect the orange marks
+on both pieces. Check the neckline, underarms, cuffs and hood too.
 Turn off **Placement > Human placement guides (optional) > Show Guides** for a clear final view.
 Save the .blend file to keep both the editable pattern and drape.
 

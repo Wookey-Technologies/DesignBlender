@@ -1506,7 +1506,8 @@ cross and marks both sides in orange, even without a body. It checks between
 separate sheets of cloth, including a lining joined to its shell. Panels
 welded side by side on the same layer count as one sheet.
 
-Choose **Show > Finished** to see the mesh. If you chose a body, Check
+Choose **Show > Finished** before running **Check Garment** to see the marks.
+If you switch views, run the check again. With a body selected, Check
 Garment also checks the mesh and its visible details against that body,
 including piping and binding.
 **Finished triangles** names the object and body, gives a nearby point in
@@ -1817,7 +1818,8 @@ when present. By default each level gets its own file. Turning off **One File
 per Level** puts all levels in one file; they overlap until the engine's LOD
 system is configured. Export checks every destination before writing any level.
 It warns if the finished mesh or an exported level crosses the chosen body
-in the current pose. Inspect the named object before using the files.
+or has crossing cloth layers in the current pose. Rebuild older game assets
+to include layer checks. Inspect the named object before using the files.
 For glTF, apply any extra modifiers you want to keep on a level before
 exporting. The check and the file include skinning and leave out other
 unapplied modifiers.
