@@ -6,6 +6,7 @@ from dataclasses import fields, replace
 import numpy as np
 
 from . import ClothInput, SolverError
+from .sewing import details
 
 
 def pin(pin, offset, namespace):
@@ -32,7 +33,7 @@ def combine(garments):
         raise SolverError(f"{' and '.join(sewn_on)}: sewing onto internal lines needs garments whose thickest fabrics "
                           "are within 1 mm of each other. Simulate these garments separately or match their thicknesses.")
     positions, rest, triangles, metric, locked, materials = [], [], [], [], [], []
-    fabrics, seams, angles, holds, pins, buttons, elastics, layers, pressures, tacks = ([] for _ in range(10))
+    fabrics, seams, angles, holds, pins, buttons, elastics, layers, pressures, tacks, seam_info = ([] for _ in range(11))
     folds, ranges, masses, level, offset, left = {}, [], [], 0, 0, 0.
     for index, (name, data, still) in enumerate(garments):
         count, faces = len(data.positions), len(data.triangles)
@@ -48,6 +49,9 @@ def combine(garments):
         materials.append(data.triangle_fabric + len(fabrics))
         fabrics.extend(replace(f, id=f'{index}/{f.id}', name=f'{name}: {f.name}') for f in data.fabrics)
         seams.extend((a + offset, b + offset) for a, b in data.seams)
+        seam_info.extend(replace(info, id=f'{index}/{info.id}', name=f'{name}: {info.name}',
+                                 gap=info.gap + max(thicknesses) - data.thickness if info.gap else 0.)
+                         for info in details(data))
         angles.extend(data.seam_angles or [0.] * len(data.seams))
         folds.update(((a + offset, b + offset), angle) for (a, b), angle in data.folds.items())
         authored = np.asarray(data.layers if len(data.layers) else [0] * faces)
@@ -72,7 +76,8 @@ def combine(garments):
         seam_angles=angles, holds=holds, pins=pins, buttons=buttons, elastics=elastics,
         metric_rest=any(d.metric_rest for _, d, _ in garments), layers=(np.asarray(layers) - 1000).tolist(),
         pressures=pressures if any(pressures) else [], point_masses=masses if any(masses) else [], garments=ranges, tacks=tacks,
-        surface_names=[f'{name}: {piece}' for name, data, _ in garments for piece in data.surface_names])
+        surface_names=[f'{name}: {piece}' for name, data, _ in garments for piece in data.surface_names],
+        seam_info=seam_info)
     if values.keys() != {f.name for f in fields(ClothInput)}:
         raise RuntimeError('Handle every ClothInput field when combining garments')
     result = ClothInput(**values)

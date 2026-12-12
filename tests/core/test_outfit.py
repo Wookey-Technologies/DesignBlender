@@ -28,6 +28,27 @@ def cloth():
 
 
 class OutfitInputTest(unittest.TestCase):
+    def test_seam_diagnostics_keep_their_garment_names_lengths_and_separation(self):
+        a, b = cloth(), cloth()
+        a.seam_info = [solver.SeamInfo('seam-1', 'Waist and Band', (.279, .299), .0021)]
+        b.seam_info = [solver.SeamInfo('seam-1', 'Front and Back', (.4, .4))]
+        data, _ = outfit.combine([('Trousers', a, False), ('Coat', b, False)])
+        self.assertEqual([s.id for s in data.seam_info], ['0/seam-1', '1/seam-1'])
+        self.assertEqual(data.seam_info[0].name, 'Trousers: Waist and Band')
+        self.assertEqual(data.seam_info[1].name, 'Coat: Front and Back')
+        self.assertEqual(data.seam_info[0].lengths, (.279, .299))
+        self.assertEqual(data.seam_info[0].gap, .0021)
+        self.assertEqual(a.seam_info[0].name, 'Waist and Band')
+        b.seam_info = []
+        data, _ = outfit.combine([('Trousers', a, False), ('Coat', b, False)])
+        self.assertEqual(len(data.seam_info), len(data.seams))
+        self.assertEqual(data.seam_info[1].name, 'Coat: Cloth seam')
+        b.fabrics[0].thickness = .0012
+        data, _ = outfit.combine([('Trousers', a, False), ('Coat', b, False)])
+        self.assertAlmostEqual(data.seam_info[0].gap, .0027)
+        self.assertEqual(data.seam_info[1].gap, 0)
+        self.assertEqual(a.seam_info[0].gap, .0021)
+
     def test_tack_grips_keep_their_own_garment_and_kept_garments_have_no_tack_force(self):
         a, b = cloth(), cloth()
         grip = a.buttons[0].a

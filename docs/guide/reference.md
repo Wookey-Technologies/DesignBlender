@@ -23,8 +23,9 @@ opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
 **T-shirt** and **Trousers**.
 
 For the [Hooded Jacket](hooded-jacket.md), sew with **Gravity** off and
-**Stop When Settled** on. Let that run stop, then enable Gravity and simulate
-again to hang the sewn jacket.
+**Stop When Settled** on. Once the panel says **Settled**, enable Gravity
+and simulate again to hang the sewn jacket. If it names a blocked seam,
+correct the placement or pairing first.
 
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
@@ -539,9 +540,20 @@ be in the way. Move the pieces, pull the cloth by hand, or leave real space
 between body parts such as an arm and the torso. Cloth cannot pass where they
 touch. One blocked seam also keeps the others from locking together. The message
 clears when sewing moves again; handling cloth or changing Gravity, Fit or a
-pin starts a fresh observation. This message reports progress and does not
-change the simulation. **Settled** still means the seams have closed and the
-cloth has come to rest.
+pin starts a fresh observation. If all remaining seams stop closing, Simulate
+stops and keeps the current shape. Its message identifies a seam by its piece
+names and seam ID, and includes its pattern lengths if they differ by more
+than 5%. An open seam with different lengths is named first. Check those
+lengths or any intended gathering before trying again.
+Progress is checked separately for each seam; tiny residual changes do not
+keep a blocked join running. If a seam on another garment stops the run,
+the **Garment** picker switches to that garment. Check its piece names and
+seam ID in the message. **Check Current Cloth** checks that same garment.
+It can also stop when the gaps are already within 2 mm but contact or a fold
+prevents the solver from safely completing the final join. Small displayed
+gaps alone do not certify that join. Move the pieces or pull the cloth, then
+Simulate again. A stopped sewing run is not saved as settled. **Settled** still
+means the solver has completed sewing and the cloth has come to rest.
 
 While running, drag visible cloth with the left mouse button to hold and pull
 it. Release to let go. **Esc** releases a hold; middle mouse releases it for

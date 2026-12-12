@@ -46,14 +46,16 @@ If you change their Placement controls, Reset follows those settings instead.
 In **Simulation**, turn **Gravity** off, leave **Floor** off, and enable
 **Stop When Settled**. Click **Simulate** and let this first run stop by itself.
 The panels sew together while staying near their starting height. This can
-take several minutes on a detailed body; wait for the automatic stop even if
-the gap lines have disappeared. Gravity can pull a nearly closed seam against the body before the sewing finishes.
+take several minutes on a detailed body. Wait for **Settled** even if the
+gap lines have disappeared. Gravity can pull a nearly closed seam against
+the body before the sewing finishes.
 
-Then turn **Gravity** on and click **Simulate** again. Let the sewn jacket hang
-and stop by itself. These are two stages of the same fit; no seam lifts or
-cloth grabs are needed. Do not stop and restart an unfinished sewing pass to
-force it to close. The first run must finish before the hanging stage. If it
-stalls, inspect its placement and paired ends; see [Troubleshooting](troubleshooting.md).
+If the run stops and names a blocked seam, keep **Gravity** off. Inspect
+the paired ends, placement and clearance at that seam. Correct the problem
+before trying again. See [Troubleshooting](troubleshooting.md).
+
+Once the panel says **Settled**, turn **Gravity** on and click **Simulate**
+again. Let the sewn jacket hang and settle.
 
 Run **Checks > Check Garment** with **Show > Simulated**. Require no body
 penetrations, crossing cloth, open seams or flipped seams. The three length

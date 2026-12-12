@@ -253,10 +253,14 @@ class DESIGNBLENDER_OT_simulate(Operator):
                 error = check_tools.simulation_refusal(context, self, error)
                 self.report({"ERROR"}, error)
                 return self._finish(context, "Failed: " + error)
-            names = ', '.join(m.root for m in self.members)
-            error = f"{names}: simulation could not continue"
+            # Only authored seam messages are ready to show in place of solver details.
+            if any(error.startswith(seam.stop_prefix) for seam in self.combined.seam_info):
+                error = error.rstrip(".")
+            else:
+                names = ', '.join(m.root for m in self.members)
+                error = f"{names}: simulation could not continue"
             self.report({"ERROR"}, error)
-            result = self._finish(context, "Failed: " + error)
+            result = self._finish(context, f"Failed: {error}. Stopped")
             from . import check_tools
             check_tools.simulation_failure(context)
             return result

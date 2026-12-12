@@ -51,6 +51,19 @@ def largest_stretch(mesh, positions):
 
 
 class InputTest(unittest.TestCase):
+    def test_seam_information_names_only_the_runs_that_are_sewn(self):
+        from designblender.core import sewing
+        g = two_panels()
+        g.seams[0].zipper = sewing.Zipper(closed=.3)
+        g.seams[1].enabled = False
+        mesh = meshing.build(g, cdt)
+        data, _ = solver.cloth_input(g, mesh, np.zeros((len(mesh.rest), 3)))
+        self.assertEqual(len(data.seam_info), len(data.seams))
+        self.assertEqual({s.id for s in data.seam_info}, {g.seams[0].id})
+        for info in data.seam_info:
+            self.assertEqual(info.name, 'Front and Back')
+            self.assertEqual(info.lengths, tuple(sewing.side_length(g, side) for side in (g.seams[0].a, g.seams[0].b)))
+
     def test_collision_search_follows_the_garment_spacing(self):
         rest = np.array([[0, 0], [.1, 0], [0, .1]])
         triangles = np.array([[0, 1, 2]])
@@ -117,6 +130,79 @@ class InputTest(unittest.TestCase):
 
 @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
 class SimulationTest(unittest.TestCase):
+    def test_display_closed_seams_do_not_certify_an_unfinished_native_join(self):
+        from pockets import coupon
+        from designblender.core import checks
+        g, mesh, positions = coupon()
+        positions[mesh.vertex_piece == 1, 2] = 1 + mesh.chains[0].gap + .00122
+        data, _ = solver.cloth_input(g, mesh, positions)
+        data.locked[:] = True
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            self.assertEqual(checks.check_open_seams(sim.positions(), mesh.chains,
+                triangles=mesh.triangles).count, 0)
+            self.assertFalse(sim.sewn())
+            with self.assertRaisesRegex(solver.SolverError, r'1.22 mm.*could not safely finish'):
+                for _ in range(720):
+                    sim.step(STEP)
+            self.assertFalse(sim.sewn())
+            np.testing.assert_array_equal(sim.positions(), data.positions)
+        finally:
+            sim.close()
+
+    def blocked_seam(self):
+        from designblender.core import sewing
+        g = new_garment('Blocked sewing')
+        g.particle_distance = .03
+        a = add_rectangle(g, 'Front', .06, .06)
+        b = add_rectangle(g, 'Back', .06, .09)
+        add_rectangle(g, 'Loose cloth', .06, .06)
+        sewing.add_seam(g, [Span(a.outline[1].id)], [Span(b.outline[3].id, 1., 0.)])
+        mesh = meshing.build(g, cdt)
+        points = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+        points[mesh.vertex_piece == 1, 0] += .12
+        points[mesh.vertex_piece == 2, 0] += .4
+        data, _ = solver.cloth_input(g, mesh, points)
+        data.locked[:] = mesh.vertex_piece != 2
+        return data
+
+    def test_stalled_sewing_names_the_seam_and_lengths_without_closing_it(self):
+        data = self.blocked_seam()
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            with self.assertRaisesRegex(solver.SolverError, r'Front and Back \(seam-\d+\).*different lengths.*6.0 cm.*9.0 cm'):
+                for _ in range(720):
+                    sim.step(STEP)
+            self.assertFalse(sim.sewn())
+            positions = sim.positions()
+            np.testing.assert_array_equal(positions[data.locked], data.positions[data.locked])
+            a, b = data.seams[0]
+            self.assertGreater(np.linalg.norm(positions[a] - positions[b], axis=1).max(), .05)
+        finally:
+            sim.close()
+
+    def test_handling_blocked_cloth_and_changing_gravity_restart_the_observation(self):
+        data = self.blocked_seam()
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            for _ in range(500):
+                sim.step(STEP)
+            sim.set_gravity(0)
+            for _ in range(300):
+                sim.step(STEP)
+            movable = np.flatnonzero(~data.locked)[:1]
+            sim.grab(movable, data.positions[movable])
+            for _ in range(650):
+                sim.step(STEP)
+            sim.release()
+            for _ in range(300):
+                sim.step(STEP)
+            with self.assertRaisesRegex(solver.SolverError, 'Front and Back'):
+                for _ in range(720):
+                    sim.step(STEP)
+        finally:
+            sim.close()
+
     def sheet(self, size=0.3, state="active", distance=0.01):
         g = new_garment("Sheet")
         g.particle_distance = distance

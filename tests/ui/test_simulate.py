@@ -113,6 +113,53 @@ def start(ui):
         assert bpy.ops.designblender.simulate("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
 
 
+def test_simulate_stops_and_names_a_blocked_seam(ui):
+    from designblender.core import document, sewing
+    from samples import add_rectangle
+    g = document.new_garment('Blocked sewing')
+    g.particle_distance = .03
+    a = add_rectangle(g, 'Front', .06, .06)
+    b = add_rectangle(g, 'Back', .06, .09)
+    for piece in g.pieces:
+        piece.state = 'frozen'
+    seam = sewing.add_seam(g, [document.Span(a.outline[1].id)], [document.Span(b.outline[3].id, 1., 0.)])
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    bpy.ops.mesh.primitive_cube_add(size=.01, location=(0, 0, -1))
+    bpy.context.scene.designblender.body = bpy.context.object
+    bpy.context.object.select_set(False)
+    mesh = meshing.build(g, cdt)
+    points = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+    points[mesh.vertex_piece == 1, 0] += .12
+    obj = shape_object.show(root, mesh, points)
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.ed.undo_push(message='Blocked seam setup')
+    start(ui)
+    yield from until(lambda: not simulate.running(), 'a sewing failure')
+    assert simulate._message.startswith('Failed: Front and Back'), simulate._message
+    assert seam.id in simulate._message and 'different lengths' in simulate._message, simulate._message
+    assert '6.0 cm' in simulate._message and '9.0 cm' in simulate._message, simulate._message
+    assert record()['settled'] is False
+    np.testing.assert_allclose(shape().positions, points, atol=1e-7)
+    ui.area.ui_type = 'VIEW_3D'
+    ui.area.spaces.active.show_region_ui = True
+    yield
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    sidebar.active_panel_category = 'DesignBlender'
+    with ui.context():
+        bpy.ops.view3d.view_axis(type='TOP')
+        bpy.ops.view3d.view_selected()
+    for _ in range(20):
+        yield
+    ui.screenshot('sewing_stopped')
+    yield from ui.key('ESC')  # Close the seam report before Undo.
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert record() is None, 'The failed drape needs only one Undo'
+
+
 def until(condition, what, seconds=180):
     """Wait in real time: a busy machine simulates fewer steps per window refresh."""
     end = time.monotonic() + seconds
