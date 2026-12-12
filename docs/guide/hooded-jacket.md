@@ -50,9 +50,11 @@ If you change their Placement controls, Reset follows those settings instead.
 
 ![The separate panels start clear of the body, with cuffs at the wrists and the crown strip above the head.](images/jacket-start.jpg)
 
-For a jacket with **Patch Pockets**, leave **Gravity** and **Stop When Settled**
-on and **Floor** off. Press **Simulate** once. When it settles, check that
-both pockets lie flat outside the fronts and that the tops stay open.
+With **Patch Pockets**, the shoulders start closer together when there is
+room. This helps them sew before the jacket drops. Leave **Gravity** and
+**Stop When Settled** on and **Floor** off. Press **Simulate** once. When
+it settles, check that both pockets lie flat outside the fronts and that
+the tops stay open.
 
 For the base jacket, turn **Gravity** off, leave **Floor** off, and enable
 **Stop When Settled**. Click **Simulate** and let this first run stop by itself.
@@ -94,8 +96,9 @@ Return to **3D Viewport**. In **DesignBlender > Finished Mesh**, set
 **Density** to **2** and click
 **Create Finished Mesh**. This smooths the sewn drape. Check the neckline,
 underarms, cuffs and hood again. Smoothing cannot repair an open seam or a bad
-fit. Where a pocket sits flush against a front, the extra thickness can make
-the inner faces overlap. Turn off **Thickness** if you need separate surfaces.
+fit. Where a pocket sits flush against a front, smoothing or thickness can
+make the layers overlap. To keep the simulated surfaces, turn off **Thickness**
+and set **Density** to **0**.
 Turn off **Placement > Human placement guides (optional) > Show Guides** for a clear final view.
 Save the .blend file to keep both the editable pattern and drape.
 

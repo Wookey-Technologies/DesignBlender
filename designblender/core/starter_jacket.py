@@ -483,6 +483,55 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
     document.validate(garment)
 
 
+def close_shoulders(garment, mesh, positions, vertices, triangles):
+    """Bring the shoulders together before gravity pulls the jacket down."""
+    from . import checks
+
+    guides = {g.name: g for g in garment.guides}
+    pieces = {p.name: p for p in garment.pieces}
+    groups = {"Jacket": ("Left Front", "Right Front", "Back", "Left Pocket", "Right Pocket"),
+              "Hood Sides": ("Left Hood", "Right Hood"), "Hood Crown": ("Center Hood",)}
+    if "Torso" not in guides or not groups.keys() <= guides.keys():
+        return positions
+    rows = {}
+    for guide, names in groups.items():
+        ids = []
+        for name in names:
+            p = pieces.get(name)
+            if not p or p.id not in mesh.pieces or not p.placement or p.placement.guide != guides[guide].id:
+                return positions
+            ids.append(mesh.pieces.index(p.id))
+        rows[guide] = np.isin(mesh.vertex_piece, ids)
+
+    # Bend just the upper quarter of the fronts and back towards each other.
+    result = positions.copy()
+    jacket = guides["Jacket"]
+    back = pieces["Back"].placement
+    normal = placement.guide_frame(jacket, back.around, back.height)[3]
+    up = placement.rotation_matrix(jacket.rotation)[:, 2]
+    delta = result[rows["Jacket"]] - jacket.location
+    amount = np.clip(4 * (delta @ up / jacket.length - 0.75), 0, 1)
+    result[rows["Jacket"]] -= (0.5 * amount * (delta @ normal))[:, None] * normal
+
+    # Leave space above the neckline and line up the crown with the sides.
+    sides, crown = guides["Hood Sides"], guides["Hood Crown"]
+    top = jacket.location @ up + jacket.length + 0.05 * guides["Torso"].length + sides.length
+    shifts = {}
+    for guide, depth in ((sides, sides.length), (crown, crown.start_radius)):
+        shift = max(0., top - depth - guide.location @ up) * up
+        shifts[guide.name] = shift
+        result[rows[guide.name]] += shift
+
+    # Broad shoulders may need the full width of the starting guide.
+    if (checks.check_cloth_crossings(result, mesh.triangles, mesh.chains).count
+            or checks.check_surface_crossings(result, mesh.triangles, vertices, triangles).count
+            or checks.check_body_penetration(vertices, triangles, result).count):
+        return positions
+    for guide in (sides, crown):
+        guide.location = tuple(map(float, guide.location + shifts[guide.name]))
+    return result
+
+
 def _sleeve_groups(garment):
     """Find starter sleeves through their seams, including in merged garments."""
     guides = {g.id: g for g in garment.guides}

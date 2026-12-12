@@ -21,7 +21,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
-from ..core import body_guides, checks, colorways, document, drape, folding, meshing, placement, starter_shirt, starters
+from ..core import body_guides, checks, colorways, document, drape, folding, meshing, placement, starter_jacket, starter_shirt, starters
 from ..core.editing import EditError
 from ..core.starters import AROUND_BODY_KINDS, HUMAN_GUIDE_KINDS, STARTER_IDS, STARTER_KINDS, StarterError
 from . import body, finish_checks, fold_tools, graphic_look, saved_files, starter_looks, shape_object, state, store
@@ -430,7 +430,6 @@ def _frame_matrix(center, direction, radial=None):
 
 def _arrange_starter(garment, root_matrix=None):
     """Place the cloth and roll any jacket sleeves before replaying folds."""
-    from ..core import starter_jacket
     ready = [p.id for p in garment.pieces if p.placement is not None]
     mesh = meshing.build(garment, cdt, ready)
     frame = SimpleNamespace(matrix_world=Matrix.Identity(4) if root_matrix is None else root_matrix)
@@ -864,6 +863,8 @@ class _MeasurementProps:
                     if target is not None:
                         skin = body.read(context, target)
                 _check_starting_pieces(garment, mesh, positions, skin)
+                if self.pockets and skin is not None:
+                    arranged = mesh, starter_jacket.close_shoulders(garment, mesh, positions, skin.positions, skin.triangles)
             warnings = []
             root, _ = _install_garment(context, garment, root_matrix=root_mat, add_to_current=self.add_to_current,
                                        arranged=arranged, folds=folds, warnings=warnings, already_folded=bool(folds))

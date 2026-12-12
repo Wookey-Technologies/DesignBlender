@@ -8,6 +8,7 @@ import bpy
 import numpy as np
 
 import designblender
+import odd_avatars
 from designblender.blender import body, fold_tools, shape_object, starter_tools, state, store
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -77,6 +78,21 @@ class JacketStarterTest(unittest.TestCase):
                 self.assertEqual(bpy.ops.designblender.add_starter(kind='hooded_jacket'), {'FINISHED'})
                 self._clear(human, state.root(bpy.context))
 
+    def test_pocket_jacket_brings_shoulders_in_and_resets_the_whole_start(self):
+        human = odd_avatars.build('person').object
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='hooded_jacket', pockets=True), {'FINISHED'})
+        root = state.root(bpy.context)
+        garment, mesh, positions, _ = self._clear(human, root)
+        back = next(p for p in garment.pieces if p.name == 'Back')
+        own = mesh.vertex_piece == mesh.pieces.index(back.id)
+        upright = placement.positions(garment, back, mesh.rest[own])
+        highest = mesh.rest[own, 1].argmax()
+        self.assertGreater(np.linalg.norm(positions[own][highest] - upright[highest]), .04)
+        state.selection.update(mesh.pieces)
+        self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+        _, _, reset, _ = self._clear(human, root)
+        np.testing.assert_allclose(reset, positions, atol=2e-7)
+
     def test_patch_pockets_start_outside_and_save_with_their_thread_colors(self):
         human = self._body(scale=1.5, degrees=90)
         self.assertEqual(bpy.ops.designblender.add_starter(kind='hooded_jacket', pockets=True), {'FINISHED'})
@@ -94,6 +110,10 @@ class JacketStarterTest(unittest.TestCase):
             self.assertEqual(pockets, {'Left Pocket', 'Right Pocket'})
 
         check_pockets(garment, mesh, positions)
+        state.selection.update(mesh.pieces)
+        self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+        _, _, reset, _ = self._clear(human, root)
+        np.testing.assert_allclose(reset, positions, atol=2e-7)
         second = colorways.add(garment, 'Gold')
         colorways.switch(garment, second.id)
         for stitch in garment.stitches:

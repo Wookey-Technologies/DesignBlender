@@ -859,10 +859,14 @@ class DESIGNBLENDER_OT_reset_placement(Operator):
         try:
             mesh, positions, left_out = shape_object.starting_shape(root, garment, reset_ids)
             positions = starter_jacket.starting_positions(garment, mesh, positions, reset_ids)
+            target = context.scene.designblender.body
+            if target and set(reset_ids) == set(mesh.pieces) and any(p.name == "Right Pocket" for p in garment.pieces):
+                skin = body.read(context, target)
+                positions = starter_jacket.close_shoulders(garment, mesh, positions, skin.positions, skin.triangles)
             shape_object.sync(root, garment, reset_ids, starting=(mesh, positions, left_out))
             _keep_folds(context, root, garment, reset_ids, self.report)
             state.redraw(context)
-        except (placement.PlacementError, meshing.MeshError, starter_jacket.StarterError) as error:
+        except (body.BodyError, placement.PlacementError, meshing.MeshError, starter_jacket.StarterError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         return {"FINISHED"}
