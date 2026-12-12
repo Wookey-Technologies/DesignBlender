@@ -7,6 +7,30 @@ from blender.test_finished_mesh import flat_panels
 from test_finished_mesh import _view
 
 
+def test_game_asset_rejects_repainting_during_background_bake(ui):
+    g, root, _ = flat_panels(.04)
+    image = bpy.data.images.new("Painted mask", 8, 8, is_data=True)
+    image.pixels[:] = [.7, .7, .7, 1] * 64
+    image.update()
+    bpy.context.scene.designblender_fabric.fabric_opacity_image = str(image.session_uid)
+    root.designblender_finish.density = 0
+    finished_mesh.create(root, g)
+    settings = root.designblender_game
+    settings.size, settings.occlusion, settings.levels = '1024', False, 1
+    yield from _view(ui)
+    with ui.context():
+        assert bpy.ops.designblender.make_game_asset('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+    while game_asset.running() and game_asset._run.job is None:
+        yield
+    assert game_asset.running() and image.is_dirty
+    image.pixels[0] = .1
+    image.update()
+    while game_asset.running():
+        yield
+    assert not game_asset.levels(root)
+    assert 'image changed' in game_asset._message, game_asset._message
+
+
 def test_game_asset_modal_cancel_progress_undo_redo(ui):
     g, root, _ = flat_panels(.04)
     root.designblender_finish.density = 0

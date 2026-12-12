@@ -82,13 +82,14 @@ or the shape before a simulation run.
 | Distance asks for a body, or differs from the visible skin | Choose the current **Body**. Distance uses the same repaired collision surface as Simulate, including caps and thin shells. Purple means inside, pale means zero and orange means a gap. |
 | Stretch changed after editing the pattern | Fit Map keeps the rest coordinates saved with the drape and applies the document's current grain and Shrinkage. Elastic is a separate pull and does not shorten the fabric rest size. Rebuild or simulate when the drape should follow the new pattern. |
 | A frozen piece did not move with Fit | Frozen shapes stay fixed during the run. Their patterns still resize when it stops. Use Active to simulate them. |
+| Lace looks solid | Put a grayscale image in **Opacity**. Use **Preview Cutouts in Solid** or switch to Material Preview. Check the back opacity if Thickness is on. |
 | Fabric looks gray | Switch the viewport to Material Preview. Check the piece's Fabric assignment and the chosen fabric's Color. |
 | A fabric control is disabled | A replacement material may not have the nodes that control needs. Use a generated fabric material if you want the panel to control the look. |
 | Images are missing | Restore the image files or select loaded replacements. Pack images when saving a portable .blend. Export warnings identify appearance fallbacks. |
 | Thread, teeth or buttons vanish during Simulate | Surface details hide during simulation and return when it stops. |
 | Buttons do not hold the front closed | Select each button and its buttonhole and click **Fasten**, then simulate again. Both pieces must be placed and not Off. |
 | A pin does not hold | Check that the pin is enabled and its piece is Active. Place the cloth outside the body before simulating. Drag a spot to move its target. For an area, remove the pin and draw it again. Reduce Particle Distance if a narrow patch has too few cloth points. |
-| Graphics appear inside the exported garment | The current Sansar texture is opaque and shared by both faces. This is a current limit. |
+| Graphics appear inside the exported garment | Sansar shares the front fabric and artwork between both faces. For a separate lining, use a finished mesh with Thickness and bake a game asset. |
 
 ## Checks, finished mesh and files
 

@@ -34,6 +34,7 @@ _PANELS = (
     (elastic_tools.DESIGNBLENDER_PT_treatments, lambda g: _pieces(g) or _edges(g)),
     (fabric_panels.DESIGNBLENDER_PT_fabric, _pieces),
     (fabric_panels.DESIGNBLENDER_PT_fabric_behavior, _pieces),
+    (fabric_panels.DESIGNBLENDER_PT_fabric_maps, _pieces),
     (stitch_tools.DESIGNBLENDER_PT_stitches, lambda g: _edges(g) or _chosen(g.stitches)),
     (trim_tools.DESIGNBLENDER_PT_trims, lambda g: _edges(g) or _chosen(g.trims)),
     (attachment_tools.DESIGNBLENDER_PT_attachment,

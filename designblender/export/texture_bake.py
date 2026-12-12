@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Pattern-space color baking. Pixels are bottom-up, in linear RGB until encoded."""
+"""Pattern-space fabric baking. Pixels are bottom-up, in linear RGB until encoded."""
 
 from dataclasses import dataclass, field
 import math
@@ -92,6 +92,16 @@ class Look:
     graphics: list = field(default_factory=list)  # (Graphic, Image), in drawing order
     roughness: float = 0.8
     thread: stitches.Segments | None = None
+    normal: Image | None = None
+    roughness_image: Image | None = None
+    opacity: Image | None = None
+    normal_strength: float = 1.
+    roughness_strength: float = 1.
+    opacity_strength: float = 1.
+
+    def textured(self):
+        return bool(self.image or self.normal or self.roughness_image or self.opacity
+                    or self.graphics or (self.thread is not None and len(self.thread.positions)))
 
 
 def _covered(middle, half, size):
@@ -160,14 +170,18 @@ def thread_layer(data, matrix, offset, shape):
     return texels, ink, 1 - np.exp(total - before)
 
 
-def colors(look, piece, points, step):
+def _repeat(look, piece, points, step):
+    frame = fabrics.print_frame(piece)
+    basis = fabrics.pattern_uv(np.eye(2), frame[2]) @ look.mapping[:2, :2].T
+    uv = fabrics.print_uv(points, frame) @ look.mapping[:2, :2].T + look.mapping[:2, 2]
+    return uv, basis * step, True
+
+
+def colors(look, piece, points, step, repeat=None):
     """Evaluate centers in the piece's local meters; step is meters per atlas pixel."""
     rgb = np.broadcast_to(np.asarray(look.color, np.float32), (len(points), 3)).copy()
     if look.image is not None:
-        frame = fabrics.print_frame(piece)
-        basis = fabrics.pattern_uv(np.eye(2), frame[2]) @ look.mapping[:2, :2].T
-        uv = fabrics.print_uv(points, frame) @ look.mapping[:2, :2].T + look.mapping[:2, 2]
-        rgb *= look.image.sample(uv, basis * step, True)[:, :3]
+        rgb *= look.image.sample(*(repeat or _repeat(look, piece, points, step)))[:, :3]
     for graphic, image in look.graphics:
         uv = graphics.uv(graphic, points)
         inside = ((uv > 0) & (uv < 1)).all(axis=1)
@@ -222,7 +236,7 @@ def _extend(pixels, mask):
 def _fill_gaps(atlas, covered):
     """Spread nearby colors into the gaps, which distant views blend into piece edges."""
     size = len(atlas) // 2
-    color = np.zeros((size, size, 3), np.float32)
+    color = np.zeros((size, size, atlas.shape[2]), np.float32)
     weight = np.zeros((size, size), np.float32)
     for dy in (0, 1):
         for dx in (0, 1):
@@ -242,10 +256,35 @@ def _fill_gaps(atlas, covered):
 
 
 def bake(pieces, rest, triangle_piece, corner_uvs, looks, size):
-    """Return an opaque sRGB uint8 atlas without allocating garment-sized float buffers."""
+    """Return the color atlas alone for callers that only need RGB."""
+    return bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size)['color'][..., :3]
+
+
+def _byte(values):
+    return np.rint(np.clip(values, 0, 1) * 255).astype(np.uint8)
+
+
+def _normals(look, piece, repeat):
+    # The atlas keeps local X and Y. Turn the tangent vector out of the
+    # print's frame, including the grain, before writing it to this atlas.
+    direction = look.normal.sample(*repeat)[:, :3] * 2 - 1
+    direction *= look.normal_strength
+    direction[:, 2] += 1 - look.normal_strength
+    direction[:, :2] = fabrics.pattern_uv(direction[:, :2], -fabrics.print_frame(piece)[2])
+    direction /= np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1e-8)
+    return _byte(direction * .5 + .5)
+
+
+def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
+    """Rasterize once and extend all channels across the same seam margins."""
     if size not in SIZES:
         raise ValueError("Choose a texture size of 1024, 2048 or 4096.")
-    atlas = np.zeros((size, size, 3), np.uint8)
+    alpha = any(look.opacity for look in looks)
+    normal = any(look.normal for look in looks)
+    rough = any(look.roughness_image for look in looks)
+    rgb_size = 4 if alpha else 3
+    channels = rgb_size + 3 * normal + rough
+    atlas = np.zeros((size, size, channels), np.uint8)
     covered = np.zeros((size, size), bool)
     for index, (piece, look) in enumerate(zip(pieces, looks)):
         own = triangle_piece == index
@@ -257,7 +296,7 @@ def bake(pieces, rest, triangle_piece, corner_uvs, looks, size):
         high = np.minimum(size, np.ceil(uv.max(axis=(0, 1))).astype(int) + MARGIN)
         w, h = high - low
         mask = _mask(uv, low, (h, w))
-        pixels = np.zeros((h, w, 3), np.uint8)
+        pixels = np.zeros((h, w, channels), np.uint8)
         transform = np.linalg.solve(uv[0, 1:] - uv[0, 0], local[0, 1:] - local[0, 0])
         step = float(np.linalg.norm(transform[0]))
         matrix = np.linalg.inv(transform)
@@ -266,21 +305,44 @@ def bake(pieces, rest, triangle_piece, corner_uvs, looks, size):
         for row in range(0, h, 64):
             ys, xs = np.nonzero(mask[row:row + 64])
             points = (np.column_stack((xs, ys + row)) + low + 0.5 - uv[0, 0]) @ transform + local[0, 0]
-            rgb = colors(look, piece, points, step)
+            repeat = _repeat(look, piece, points, step) if channels > 3 else None
+            rgb = colors(look, piece, points, step, repeat)
             first, last = np.searchsorted(thread, (row * w, (row + 64) * w))
             at = thread[first:last]
             target = np.searchsorted((ys + row) * w + xs, at)
             rgb[target] = rgb[target] * (1 - opacity[first:last, None]) + ink[first:last]
-            pixels[ys + row, xs] = np.rint(to_srgb(rgb) * 255).astype(np.uint8)
+            pixels[ys + row, xs, :3] = _byte(to_srgb(rgb))
+            if alpha:
+                coverage = np.ones(len(points), np.float32)
+                if look.opacity:
+                    coverage += (look.opacity.sample(*repeat)[:, 0] - 1) * look.opacity_strength
+                    coverage[target] += (1 - coverage[target]) * opacity[first:last]
+                pixels[ys + row, xs, 3] = _byte(coverage)
+            if normal:
+                pixels[ys + row, xs, rgb_size:rgb_size+3] = (
+                    _normals(look, piece, repeat) if look.normal else (128, 128, 255))
+            if rough:
+                value = look.roughness
+                if look.roughness_image:
+                    value += (look.roughness_image.sample(*repeat)[:, 0] - value) * look.roughness_strength
+                pixels[ys + row, xs, -1] = _byte(value)
         filled = _extend(pixels, mask)
         atlas[low[1]:high[1], low[0]:high[0]][filled] = pixels[filled]
         covered[low[1]:high[1], low[0]:high[0]] |= filled
     _fill_gaps(atlas, covered)
-    return atlas
+    result = {'color': atlas[..., :rgb_size]}
+    if normal:
+        result['normal'] = atlas[..., rgb_size:rgb_size+3]
+    if rough:
+        # glTF stores roughness in green and metallic in blue.
+        packed = np.zeros((size, size, 3), np.uint8)
+        packed[..., 1] = atlas[..., -1]
+        result['roughness'] = packed
+    return result
 
 
 def png(pixels):
-    """Encode an 8-bit RGB PNG, with file rows running from top to bottom."""
+    """Encode an 8-bit RGB or RGBA PNG, with file rows running from top to bottom."""
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
 
@@ -288,25 +350,35 @@ def png(pixels):
     compressor = zlib.compressobj()
     parts = [compressor.compress(b'\0' + row.tobytes()) for row in pixels[::-1]]
     parts.append(compressor.flush())
-    header = struct.pack('>2I5B', w, h, 8, 2, 0, 0, 0)
+    header = struct.pack('>2I5B', w, h, 8, 6 if pixels.shape[2] == 4 else 2, 0, 0, 0)
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'IDAT', b''.join(parts)) + chunk(b'IEND', b'')
 
 
-def embed(gltf, binary, pixels, roughness):
-    binary += b'\0' * (-len(binary) % 4)
-    encoded = png(pixels)
+def embed(gltf, binary, maps, sections):
+    """Share the atlases. Each fabric opts into just the maps it uses."""
     views = gltf.setdefault('bufferViews', [])
-    views.append(dict(buffer=0, byteOffset=len(binary), byteLength=len(encoded)))
-    binary += encoded
-    gltf['buffers'][0]['byteLength'] = len(binary)
-    gltf['images'] = [dict(bufferView=len(views) - 1, mimeType='image/png')]
     gltf['samplers'] = [dict(wrapS=10497, wrapT=10497, minFilter=9987, magFilter=9729)]
-    gltf['textures'] = [dict(source=0, sampler=0)]
-    for primitive, value in zip(gltf['meshes'][0]['primitives'], roughness):
+    gltf['images'], gltf['textures'] = [], []
+    textures = {}
+    for index, (key, pixels) in enumerate(maps.items()):
+        binary += b'\0' * (-len(binary) % 4)
+        encoded = png(pixels)
+        views.append(dict(buffer=0, byteOffset=len(binary), byteLength=len(encoded)))
+        binary += encoded
+        gltf['images'].append(dict(bufferView=len(views) - 1, mimeType='image/png'))
+        gltf['textures'].append(dict(source=index, sampler=0))
+        textures[key] = dict(index=index, texCoord=0)
+    gltf['buffers'][0]['byteLength'] = len(binary)
+    for primitive, look in zip(gltf['meshes'][0]['primitives'], sections):
         material = gltf['materials'][primitive['material']]
         pbr = material['pbrMetallicRoughness']
         pbr['baseColorFactor'] = [1, 1, 1, 1]
-        pbr['baseColorTexture'] = dict(index=0, texCoord=0)
-        pbr['roughnessFactor'] = value
-        material['alphaMode'] = 'OPAQUE'
+        pbr['baseColorTexture'] = textures['color']
+        pbr['roughnessFactor'] = look.roughness
+        if look.roughness_image:
+            pbr['roughnessFactor'] = 1.
+            pbr['metallicRoughnessTexture'] = textures['roughness']
+        if look.normal:
+            material['normalTexture'] = textures['normal']
+        material['alphaMode'] = 'MASK' if look.opacity else 'OPAQUE'
     return gltf, binary

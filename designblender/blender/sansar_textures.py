@@ -5,25 +5,32 @@ import numpy as np
 
 from ..core import stitches
 from ..export import texture_bake
-from . import colorway_look, fabric_look, graphic_look
+from . import colorway_look, fabric_look, fabric_maps, graphic_look
 
 SIZE_ITEMS = [(str(size), str(size), f"{size} × {size} pixels") for size in texture_bake.SIZES]
 
 
-def matters(root, garment):
+def matters(root, garment, colorway="CURRENT"):
     if root is None or garment is None:
         return False
+    current = garment.current_colorway
+    selected = current if colorway == 'CURRENT' else colorway
+    looks = [look for look in garment.colorways if selected in ('ALL', look.id)]
     for piece in garment.pieces:
         if piece.state == "off":
             continue
         if len(stitches.segments(garment, piece.id).positions):
             return True
-        mat = colorway_look.material(root, piece.fabric or garment.default_fabric, garment.current_colorway)
-        tex = fabric_look.node(mat, fabric_look.TEXTURE)
-        if mat is not None and (tex is None or fabric_look.node(mat, fabric_look.SURFACE) is None):
-            continue
-        if (tex and tex.image) or any(graphic_look.image_for_graphic(root, g) for g in piece.graphics if g.visible):
-            return True
+        for look in looks:
+            mat = colorway_look.material(root, piece.fabric or garment.default_fabric, look.id)
+            if mat and not (fabric_look.node(mat, fabric_look.TEXTURE) and fabric_look.node(mat, fabric_look.SURFACE)):
+                continue
+            if any(fabric_maps.image(mat, key) for key in fabric_maps.SLOTS[:4]):
+                return True
+            for graphic in piece.graphics:
+                item = graphic if look.id == current else look.graphics.get(graphic.id, graphic)
+                if item.visible and graphic_look.image_for_graphic(root, item):
+                    return True
     return False
 
 
@@ -82,19 +89,32 @@ def read(root, garment, piece_ids):
             continue
         if surface:
             look.roughness = float(surface.inputs['Roughness'].default_value)
-        if tex and tex.image:
-            look.image = image_pixels(tex.image, False, fabric.name)
-            try:
-                look.mapping = fabric_look.mapping(mat)
-            except ValueError:
-                look.image = None
-                warnings.append(f'{fabric.name}: the fabric size is invalid; exported as the plain fabric color.')
-        elif tex:
+        if fabric_maps.different_back(mat):
+            message = f'{fabric.name}: Sansar uses the front fabric on both sides.'
+            if message not in warnings:
+                warnings.append(message)
+        if tex:
+            for key in fabric_maps.SLOTS[:4]:
+                image = fabric_maps.image(mat, key)
+                if image:
+                    pixels = image_pixels(image, False, f'{fabric.name} {key}')
+                    field = {'texture': 'image', 'roughness': 'roughness_image'}.get(key, key)
+                    setattr(look, field, pixels)
+                    control = fabric_maps.strength(mat, key)
+                    if control:
+                        setattr(look, key + '_strength', control.default_value)
+                elif fabric_maps.strength(mat, key):
+                    warnings.append(f'{fabric.name}: the {key} image is missing.')
             tint = fabric_look.node(mat, fabric_look.TINT)
-            if tint and tint.inputs[0].default_value > 0:
+            if not tex.image and tint and tint.inputs[0].default_value > 0:
                 message = f'{fabric.name}: the fabric image is missing; exported as the plain fabric color.'
                 if message not in warnings:
                     warnings.append(message)
+            try:
+                look.mapping = fabric_look.mapping(mat)
+            except ValueError:
+                look.image = look.normal = look.roughness_image = look.opacity = None
+                warnings.append(f'{fabric.name}: the fabric size is invalid; exported as the plain fabric color.')
         for graphic in piece.graphics:
             if not graphic.visible:
                 continue
@@ -105,4 +125,4 @@ def read(root, garment, piece_ids):
             pixels = image_pixels(image, True, f'{piece.name} — {graphic.name}')
             if pixels is not None:
                 look.graphics.append((graphic, pixels))
-    return looks, warnings, any(look.image is not None or look.graphics or len(look.thread.positions) for look in looks)
+    return looks, warnings, any(look.textured() for look in looks)

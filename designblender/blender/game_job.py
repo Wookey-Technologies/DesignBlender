@@ -22,7 +22,7 @@ class Job:
         try:
             images = []
             for image in bpy.data.images:
-                if image.source not in {'FILE', 'GENERATED'} or not image.is_dirty or not image.has_data:
+                if not image.users or image.source not in {'FILE', 'GENERATED'} or not image.is_dirty or not image.has_data:
                     continue
                 filename = f'image-{len(images)}.npy'
                 pixels = np.empty(len(image.pixels), np.float32)
@@ -122,7 +122,9 @@ def _work(path, package, root_name):
     try:
         bpy.ops.wm.open_mainfile(filepath=str(path / 'source.blend'))
         for name, filename, width, height in json.loads((path / 'images.json').read_text()):
-            image = bpy.data.images[name]
+            image = bpy.data.images.get(name)
+            if image is None:  # Blender also drops images used only by orphan materials.
+                continue
             if tuple(image.size) != (width, height):
                 image.scale(width, height)
             image.pixels.foreach_set(np.load(path / filename, allow_pickle=False))

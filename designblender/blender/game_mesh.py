@@ -384,7 +384,12 @@ def unfold(model):
     uv[whole] = _place(model, piece[whole], flat[whole], True)
     rim = is_back & ~whole
     uv[rim] = _place(model, piece[rim], flat[rim] + edge[rim], False)
+    # The bake copy has no use for Workbench's layer. Free its slot for the atlas.
+    from . import fabric_solid
+    fabric_solid.remove_uv(model.cloth)
     layer = model.cloth.uv_layers.new(name=UV)
+    if layer is None:
+        raise ValueError('The finished mesh needs a free UV map for the game texture')
     layer.uv.foreach_set('vector', uv.ravel().astype(np.float32))
     model.cloth.uv_layers.active = layer  # baked into, while the fabric still reads its own layer
 
