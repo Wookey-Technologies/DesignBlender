@@ -11,7 +11,7 @@ LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 # The last option keeps macOS from asking to reopen windows after a crash.
 "$BLENDER" --factory-startup --enable-event-simulate --no-window-focus -p 50 50 1400 900 \
-  --python tests/ui/run.py -- -ApplePersistenceIgnoreState YES 2>&1 | tee "$LOG"
+  --python-exit-code 1 --python tests/ui/run.py -- -ApplePersistenceIgnoreState YES 2>&1 | tee "$LOG"
 # Blender only prints errors from panels and drawing code, so look for them.
 if grep -q "^Traceback" "$LOG"; then
   echo "UI TESTS LOGGED ERRORS"
