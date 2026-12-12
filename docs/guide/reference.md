@@ -1021,12 +1021,23 @@ together. The flat pattern shows the front color and print.
 Use **Material Preview** or render to check the weave, shine, transparency and
 inside. For a quick check of lace on the 3D cloth, click **Preview Cutouts in
 Solid** under **Opacity**. It switches this window's 3D views to Solid with
-Texture color, using a front swatch and a separate preview UV layer. This view
-clips holes at half opacity and shows the front on both sides. Click again
-after painting or reloading an image to refresh the swatch.
+Texture color. Leave one UV map slot free on the cloth and finished mesh for
+the preview. The swatch clips holes at half opacity and shows the front on
+both sides. Placement follows the piece. Click the button again after changing
+the tint, print, mask or **Opacity Strength**.
 
-Use **File > External Data > Pack Resources** to keep images in the Blender
-file. To repair a missing link, use the folder beside the image or **File >
+In **Texture Paint**, check the image slot before painting. If the Solid swatch
+was active, painting starts on the front print, or on the opacity image when
+there is no print. Choose the map you want to edit. Refresh the preview after
+painting or reloading. Edits to the Solid swatch itself do not change the
+fabric. If you painted that swatch, you can still find the edited image in the
+Image Editor after refreshing.
+
+Save or pack painted and generated images in the Image Editor. When you use
+one as both a print and a map, the map gets a separate packed copy of the
+current pixels. Further edits to the print do not change that copy.
+Use **File > External Data > Pack Resources** to include linked files in the
+Blender file. To repair a missing link, use the folder beside the image or **File >
 External Data > Find Missing Files**. **My Fabrics** saves both sides and packs
 the images in the companion material file. Keep it beside the fabric JSON when
 sharing.
@@ -1713,7 +1724,9 @@ All pieces of one hardware item share its anchor weights. Blending bones can
 still shear the whole item at a joint; inspect it in the poses you will use.
 
 Change the pattern or finished look, update the finished mesh, then update the
-game asset. **Older than the garment** flags changed garment settings. Manual
+game asset. **Older than the garment** flags changed garment settings and
+fabric maps, including those on piping and binding. Export also checks the
+image pixels for edits such as reloading a file with the same name. Manual
 material-node edits and artwork edits also need a new bake, even if that
 message does not appear.
 

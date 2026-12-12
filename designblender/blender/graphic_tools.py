@@ -125,8 +125,8 @@ class DESIGNBLENDER_OT_add_graphic(Operator):
             image = next((im for im in bpy.data.images if str(im.session_uid) == uid), None)
         else:
             try:
-                image = bpy.data.images.load(self.filepath, check_existing=True)
-            except RuntimeError as error:
+                image = fabric_look.open_image(self.filepath)
+            except (ValueError, RuntimeError) as error:
                 self.report({'WARNING'}, str(error))
                 return {'CANCELLED'}
         if image is None or not all(image.size):

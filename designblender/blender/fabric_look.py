@@ -30,6 +30,31 @@ def node(material, name):
     return material.node_tree.nodes.get(name) if material and material.use_nodes else None
 
 
+def editable(mat):
+    return mat is None or all(node(mat, name) for name in (SURFACE, TINT, MAPPING, TEXTURE))
+
+
+def open_image(path, data=False):
+    """Reuse a file only when it has the right color interpretation."""
+    known = set(bpy.data.images)
+    image = bpy.data.images.load(path, check_existing=True)
+    if image in known and image.colorspace_settings.is_data != data:
+        image = next((im for im in known if im.source == 'FILE' and not im.library
+                      and im.colorspace_settings.is_data == data
+                      and bpy.path.abspath(im.filepath) == bpy.path.abspath(path)), None)
+        if image is None:
+            image = bpy.data.images.load(path)
+    if image not in known and data:
+        image.colorspace_settings.name = 'Non-Color'
+    if image in known and not all(image.size):
+        image.reload()
+    if not all(image.size):
+        if image not in known:
+            bpy.data.images.remove(image)
+        raise ValueError("Blender could not read this image")
+    return image
+
+
 def material(root, fabric_id):
     """The linked material, including a replacement in the garment's slot."""
     obj = shape_object.find(root)

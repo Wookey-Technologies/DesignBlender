@@ -195,8 +195,8 @@ def _pack(tree, copies, made, warnings):
             node.image = copies[image]
 
 
-def _packed(image, warnings):
-    """A copy with its pixels inside, so the saved fabric needs no other file."""
+def packed_copy(image):
+    """Image.copy alone loses edits that are still in the pixel buffers."""
     if image.source == "TILED" and image.is_dirty:
         copy = _painted_tiles(image)
     elif image.source == "GENERATED" or image.is_dirty:
@@ -213,6 +213,12 @@ def _packed(image, warnings):
             copy.pack()
         except RuntimeError:
             pass
+    return copy
+
+
+def _packed(image, warnings):
+    """A copy with its pixels inside, so the saved fabric needs no other file."""
+    copy = packed_copy(image)
     copy[_NAME] = image.name
     if copy.packed_file:
         copy[_DIGEST] = _image_digest(copy)

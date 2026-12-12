@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Optional fabric channels. Each colorway owns its nodes with the print."""
 
-import numpy as np
+import os
+
+import bpy
 
 from . import fabric_look, graphic_look
 
@@ -58,7 +60,9 @@ def signature(mat):
         im = image(mat, slot)
         if im:
             control = strength(mat, slot)
-            values.append((slot, im.name, control.default_value if control else None))
+            path = os.path.normpath(bpy.path.abspath(im.filepath, library=im.library)) if im.filepath else ''
+            values.append((slot, im.name, path, im.is_dirty, im.colorspace_settings.name, im.alpha_mode,
+                           control.default_value if control else None))
     if different_back(mat) and back_color(mat) and back_roughness(mat):
         values.extend((tuple(back_color(mat).default_value), back_roughness(mat).default_value))
     return tuple(values)
@@ -211,15 +215,15 @@ def set_back(mat, enabled):
 
 def _data_copy(image):
     """Changing an image's color space must not change another material or print."""
-    copy = image.copy()
-    copy.colorspace_settings.name = 'Non-Color'
+    from . import fabric_library
     if image.is_dirty or image.source == 'GENERATED':
-        if tuple(copy.size) != tuple(image.size):
-            copy.scale(*image.size)
-        pixels = np.empty(len(image.pixels), np.float32)
-        image.pixels.foreach_get(pixels)
-        copy.pixels.foreach_set(pixels)
-        copy.update()
+        copy = fabric_library.packed_copy(image)
+        if not copy.packed_file:
+            bpy.data.images.remove(copy)
+            raise ValueError(f'Save {image.name} before using it as a map')
+    else:
+        copy = image.copy()
+    copy.colorspace_settings.name = 'Non-Color'
     return copy
 
 
@@ -243,14 +247,17 @@ def set_image(mat, slot, source):
         if key == 'texture':
             tree.links.new(tex.outputs['Color'], tree.nodes[_BACK].inputs[2])
         elif key == 'normal':
-            normal = _new(mat, 'NormalMap', _control(slot), -80, y)
+            normal = tree.nodes.get(_control(slot)) or _new(mat, 'NormalMap', _control(slot), -80, y)
             normal.uv_map = 'Pattern'
             tree.links.new(tex.outputs['Color'], normal.inputs['Color'])
         else:
-            red = _new(mat, 'SeparateColor', name + ' Channel', -290, y)
-            mix = _new(mat, 'Mix', _control(slot), -80, y)
-            mix.inputs[0].default_value = 1
-            mix.inputs[2].default_value = 1
+            # The image node alone may have been deleted in the Shader Editor.
+            red = tree.nodes.get(name + ' Channel') or _new(mat, 'SeparateColor', name + ' Channel', -290, y)
+            mix = tree.nodes.get(_control(slot))
+            if not mix:
+                mix = _new(mat, 'Mix', _control(slot), -80, y)
+                mix.inputs[0].default_value = 1
+                mix.inputs[2].default_value = 1
             if slot == 'back_roughness':
                 tree.links.new(back_roughness(mat), mix.inputs[2])
             tree.links.new(tex.outputs['Color'], red.inputs[0])

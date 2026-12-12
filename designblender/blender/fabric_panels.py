@@ -257,12 +257,15 @@ def _image_items(self, context):
     return _image_items_cache[key]
 
 
-def _changed(context):
+def _changed(context, images=False):
     from . import finished_mesh, trim_mesh
     root = state.root(context)
     garment = state.garment(context)
-    finished_mesh.refresh_looks(root, garment)
-    fabric_solid.refresh(root)
+    if images and any(p.graphics for p in garment.pieces):
+        fabric_look.refresh(root, garment)  # the number of free artwork slots may have changed
+    else:
+        finished_mesh.refresh_looks(root, garment)
+        fabric_solid.refresh(root)
     if garment.trims:
         for sid, mat in root.get(trim_mesh._MATERIALS, {}).items():
             if mat:
@@ -270,9 +273,7 @@ def _changed(context):
     state.redraw(context)
 
 
-def _editable(mat):
-    return mat is None or all(fabric_look.node(mat, name) for name in (
-        fabric_look.SURFACE, fabric_look.TINT, fabric_look.MAPPING, fabric_look.TEXTURE))
+_editable = fabric_look.editable
 
 
 def _set_image(self, value, slot='texture'):
@@ -284,7 +285,7 @@ def _set_image(self, value, slot='texture'):
     mat = fabric_look.ensure(state.root(context), active_fabric(context, g))
     fabric_maps.set_image(mat, slot, image)
     _forget_field_edit()
-    _changed(context)
+    _changed(context, images=True)
 
 
 def _image_property(slot, label, description):
@@ -305,7 +306,7 @@ def _set_back(self, enabled):
         mat = fabric_look.ensure(state.root(context), active_fabric(context, g))
         fabric_maps.set_back(mat, enabled)
         _forget_field_edit()
-        _changed(context)
+        _changed(context, images=True)
 
 
 def _map_value(field, label, default=1.):
@@ -559,26 +560,8 @@ class DESIGNBLENDER_OT_open_fabric_texture(Operator):
         if not Path(bpy.path.abspath(self.filepath)).is_file():
             self.report({"WARNING"}, "Image file not found. Choose the file again")
             return {"CANCELLED"}
-        data = not self.slot.endswith("texture")
-        known = set(bpy.data.images)
         try:
-            image = bpy.data.images.load(self.filepath, check_existing=True)
-            if image in known and image.colorspace_settings.is_data != data:
-                # A single file may already be open as both a color and a map.
-                image = next((im for im in known if im.source == 'FILE' and not im.library
-                              and im.colorspace_settings.is_data == data
-                              and bpy.path.abspath(im.filepath) == bpy.path.abspath(self.filepath)), None)
-                if image is None:
-                    image = bpy.data.images.load(self.filepath)
-            if image not in known and data:
-                image.colorspace_settings.name = 'Non-Color'
-            if image in known and not all(image.size):
-                image.reload()
-            if not all(image.size):
-                if image not in known:
-                    bpy.data.images.remove(image)
-                self.report({"WARNING"}, "Blender could not read this image")
-                return {"CANCELLED"}
+            image = fabric_look.open_image(self.filepath, data=not self.slot.endswith("texture"))
             _set_image(None, image.session_uid, self.slot)
         except (ValueError, RuntimeError) as error:
             self.report({"WARNING"}, str(error))
@@ -958,7 +941,7 @@ class DESIGNBLENDER_PT_fabric_maps(Panel):
             from . import shape_object, workspace_tools
             if shape_object.find(state.root(context)) and workspace_tools.paired_views(context):
                 layout.operator('designblender.solid_cutouts', icon='SHADING_SOLID')
-                seam_view.labels(layout, context, 'Solid shows front cutouts only')
+                seam_view.labels(layout, context, 'Front only. Click again after image or strength edits')
         layout.prop(settings, 'fabric_different_back')
         if fabric_maps.different_back(mat):
             col = layout.column()
@@ -1042,6 +1025,7 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_fabric = PointerProperty(type=FabricSettings)
+    bpy.app.handlers.depsgraph_update_post.append(fabric_solid.paint_source)
     bpy.app.handlers.load_pre.append(_forget_file_state)
     for handlers in _HANDLERS:
         handlers.append(_forget_field_edit)
@@ -1049,6 +1033,7 @@ def register():
 
 def unregister():
     _forget_file_state()
+    bpy.app.handlers.depsgraph_update_post.remove(fabric_solid.paint_source)
     bpy.app.handlers.load_pre.remove(_forget_file_state)
     for handlers in _HANDLERS:
         handlers.remove(_forget_field_edit)

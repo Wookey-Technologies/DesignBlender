@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -9,10 +10,10 @@ import numpy as np
 
 import designblender
 from designblender.blender import (
-    fabric_library, fabric_look, fabric_maps as maps, fabric_solid, fabric_swatch, finished_mesh,
-    game_asset, graphic_look, sansar_export, sansar_textures, shape_object, state, store, trim_mesh,
+    fabric_library, fabric_look, fabric_maps as maps, fabric_panels, fabric_solid, fabric_swatch, finished_mesh,
+    game_asset, game_job, graphic_look, graphic_tools, sansar_export, sansar_textures, shape_object, state, store, trim_mesh,
 )
-from designblender.core import graphics, stitches, trims
+from designblender.core import fabrics, graphics, stitches, trims
 from designblender.export import sansar_glb, texture_bake
 from blender.test_finished_mesh import flat_panels
 from blender.test_game_asset import make, pixels
@@ -33,6 +34,88 @@ class FabricMapsTest(unittest.TestCase):
         image.pixels.foreach_set(np.tile((*color, 1), 32).astype(np.float32))
         image.update()
         return image
+
+    def reopen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder, 'fabric.blend'))
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        self.root = state.root(bpy.context)
+        self.mat = fabric_look.material(self.root, self.g.default_fabric)
+
+    def test_painted_print_copied_to_opacity_keeps_its_pixels_on_reload(self):
+        image = self.image((.83, .7, .5), data=False)
+        self.settings.fabric_texture = self.settings.fabric_opacity_image = str(image.session_uid)
+        before = pixels(image)
+        image.pack()
+        bpy.ops.file.pack_all()
+        self.reopen()
+        for key, space in (('texture', 'sRGB'), ('opacity', 'Non-Color')):
+            saved = maps.image(self.mat, key)
+            self.assertTrue(saved.packed_file)
+            self.assertEqual(saved.colorspace_settings.name, space)
+            np.testing.assert_array_equal(pixels(saved), before)
+
+    def test_graphic_opened_after_opacity_uses_the_color_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'logo.png')
+            path.write_bytes(texture_bake.png(np.full((4, 4, 3), 128, np.uint8)))
+            self.ops.open_fabric_texture(slot='opacity', filepath=str(path))
+            mask = maps.image(self.mat, 'opacity')
+            state.selection.clear()
+            state.selection.add(self.g.pieces[0].id)
+            command = SimpleNamespace(existing=False, replace=False, filepath=str(path))
+            with patch.object(graphic_tools.pattern_editor, 'activate_tool'):
+                self.assertEqual(graphic_tools.DESIGNBLENDER_OT_add_graphic.execute(command, bpy.context), {'FINISHED'})
+            art = graphic_look.image_for_graphic(self.root, store.load(self.root).pieces[0].graphics[0])
+            self.assertNotEqual(art, mask)
+            self.assertEqual(art, fabric_look.open_image(str(path)))
+            self.assertTrue(mask.colorspace_settings.is_data)
+            color = sansar_textures.read_image(art, True).levels[0][0, 0, 0]
+            self.assertAlmostEqual(color, texture_bake.to_linear(128 / 255), places=5)
+
+    def test_reopening_a_deleted_image_node_reconnects_its_original_strength(self):
+        nodes = self.mat.node_tree.nodes
+        for slot, socket in (('opacity', 'Alpha'), ('roughness', 'Roughness'), ('normal', 'Normal')):
+            maps.set_image(self.mat, slot, self.image())
+            control = maps.strength(self.mat, slot)
+            control.default_value = .35
+            nodes.remove(nodes[maps._name(slot)])
+            self.assertTrue(maps.missing(self.mat, slot))
+            replacement = self.image()
+            maps.set_image(self.mat, slot, replacement)
+            self.assertFalse(maps.missing(self.mat, slot))
+            target = nodes[fabric_look.SURFACE].inputs[socket].links[0].from_node
+            self.assertEqual(target, control.node)
+            self.assertAlmostEqual(maps.strength(self.mat, slot).default_value, .35)
+            if slot == 'normal':
+                source = target.inputs['Color']
+            else:
+                source = target.inputs[3].links[0].from_node.inputs[0]
+            self.assertEqual(source.links[0].from_node.image, replacement)
+
+    def test_solid_and_disabled_back_leave_all_visible_artwork_in_the_shader(self):
+        with patch.object(graphic_look, 'MAX_IMAGES', 4):
+            for _ in range(3):
+                key = graphic_look.link_image(self.root, self.g, self.image())
+                graphics.add_graphic(self.g, self.g.pieces[0].id, key)
+            store.save(self.root, self.g)
+
+            def visible():
+                group = self.mat.node_tree.nodes[graphic_look.GROUP]
+                return sum(n.type == 'TEX_IMAGE' for n in group.node_tree.nodes)
+
+            self.settings.fabric_opacity_image = str(self.image().session_uid)
+            self.ops.solid_cutouts()
+            store.save(self.root, self.g)
+            self.assertEqual(visible(), 3)
+            self.settings.fabric_different_back = True
+            self.settings.fabric_back_normal_image = str(self.image().session_uid)
+            self.assertEqual(visible(), 2)
+            self.settings.fabric_different_back = False
+            store.save(self.root, self.g)
+            self.assertEqual(visible(), 3)
+            self.assertIsNotNone(maps.image(self.mat, 'back_normal'))
 
     def test_optional_channels_share_one_frame_and_leave_artwork_in_place(self):
         self.assertFalse(maps.different_back(self.mat))
@@ -154,6 +237,93 @@ class FabricMapsTest(unittest.TestCase):
         self.assertEqual(mesh.uv_layers.active.name, 'Pattern')
         self.assertEqual(finished.data.uv_layers.active.name, 'Pattern')
 
+    def test_solid_preview_leaves_texture_paint_on_the_source(self):
+        bpy.context.view_layer.objects.active = self.cloth
+        self.cloth.select_set(True)
+        mask = self.image()
+        maps.set_image(self.mat, 'opacity', mask)
+        for key, image in (('opacity', mask), ('texture', self.image(data=False))):
+            maps.set_image(self.mat, key, image)
+            self.assertEqual(self.ops.solid_cutouts(), {'FINISHED'})
+            bpy.ops.object.mode_set(mode='TEXTURE_PAINT')
+            try:
+                bpy.context.view_layer.update()
+                target = self.mat.texture_paint_images[self.mat.paint_active_slot]
+                self.assertEqual(target, image)
+                target.pixels[0] = .95
+                target.update()
+            finally:
+                bpy.ops.object.mode_set(mode='OBJECT')
+            self.ops.solid_cutouts()
+            self.assertAlmostEqual(maps.image(self.mat, key).pixels[0], .95, delta=.005)
+
+    def test_paint_on_the_swatch_itself_survives_reopen_and_refresh(self):
+        image = self.image()
+        image.pack()
+        maps.set_image(self.mat, 'opacity', image)
+        self.ops.solid_cutouts()
+        swatch = self.mat.node_tree.nodes.active.image
+        swatch.pixels[0] = .95
+        swatch.update()
+        swatch.pack()
+        name = swatch.name
+        self.reopen()
+        self.assertAlmostEqual(self.mat.node_tree.nodes[fabric_solid._NODE].image.pixels[0], .95, delta=.005)
+        self.ops.solid_cutouts()
+        self.reopen()
+        saved = bpy.data.images[name]
+        self.assertFalse(saved.get(fabric_solid._PREVIEW))
+        self.assertAlmostEqual(saved.pixels[0], .95, delta=.005)
+
+    def test_opacity_drag_defers_pixel_work_until_preview(self):
+        maps.set_image(self.mat, 'opacity', self.image((.1,) * 3))
+        self.ops.solid_cutouts()
+        preview = self.mat.node_tree.nodes.active.image
+        self.assertEqual(preview.pixels[3], 0)
+        with patch.object(sansar_textures, 'read_image', wraps=sansar_textures.read_image) as read:
+            for value in (.9, .8, .2):
+                self.settings.fabric_opacity_strength = value
+            read.assert_not_called()
+            self.assertEqual(preview, self.mat.node_tree.nodes.active.image)
+        self.ops.solid_cutouts()
+        self.assertEqual(self.mat.node_tree.nodes.active.image.pixels[3], 1)
+
+    def test_solid_preview_skips_a_customized_shader_during_edits(self):
+        maps.set_image(self.mat, 'opacity', self.image())
+        self.ops.solid_cutouts()
+        nodes = self.mat.node_tree.nodes
+        nodes.remove(nodes[fabric_look.TINT])
+        self.g.pieces[0].name = 'Folded cuff'
+        store.save(self.root, self.g)
+        self.assertEqual(store.load(self.root).pieces[0].name, 'Folded cuff')
+        self.assertNotIn(fabric_look.TINT, nodes)
+
+    def test_full_finish_uv_slots_cancel_preview_before_changing_cloth(self):
+        maps.set_image(self.mat, 'opacity', self.image())
+        finish, _ = finished_mesh.create(self.root, self.g)
+        layers = finish.data.uv_layers
+        for _ in range(8 - len(layers)):
+            layers.new(name='Hand UV')
+        self.assertEqual(self.ops.solid_cutouts(), {'CANCELLED'})
+        self.assertNotIn(fabric_solid._UV, self.cloth.data.uv_layers)
+        self.assertNotIn(fabric_solid._NODE, self.mat.node_tree.nodes)
+        self.g.pieces[0].print_angle = .9
+        store.save(self.root, self.g)
+        self.assertAlmostEqual(store.load(self.root).pieces[0].print_angle, .9)
+
+    def test_game_bake_reuses_last_preview_uv_slot_on_its_copy_only(self):
+        maps.set_image(self.mat, 'opacity', self.image())
+        self.root.designblender_finish.density = 0
+        finish, _ = finished_mesh.create(self.root, self.g)
+        layers = finish.data.uv_layers
+        for _ in range(7 - len(layers)):
+            layers.new(name='Hand UV')
+        self.assertEqual(self.ops.solid_cutouts(), {'FINISHED'})
+        self.assertEqual(len(layers), 8)
+        self.assertEqual(len(make(self.root, targets=(400,))), 1)
+        self.assertEqual(len(layers), 8)
+        self.assertEqual(layers.active.name, fabric_solid._UV)
+
     def test_trim_uses_the_visible_colorway_and_its_surface_maps(self):
         trims.add_trim(self.g, [self.g.pieces[0].outline[0].id], kind='binding')
         store.save(self.root, self.g)
@@ -202,6 +372,101 @@ class FabricMapsTest(unittest.TestCase):
                 self.assertNotIn('metallicRoughnessTexture', plain['pbrMetallicRoughness'])
                 data = sansar_glb.buffer_view_bytes(gltf, binary, gltf['images'][0]['bufferView'])
                 self.assertEqual(data[25], 6)
+
+    def test_background_bake_skips_orphan_left_by_converting_a_painted_map(self):
+        painted = self.image(data=False)
+        self.settings.fabric_normal_image = str(painted.session_uid)
+        self.assertEqual(painted.users, 0)
+        self.assertTrue(painted.is_dirty)
+        self.root.designblender_finish.density = 0
+        finished_mesh.create(self.root, self.g)
+        settings = self.root.designblender_game
+        settings.size, settings.levels, settings.occlusion = '1024', 1, False
+        job = game_job.Job(self.root)
+        try:
+            self.assertEqual(job.process.wait(), 0, job.error())
+            job.adopt(self.root)
+            self.assertFalse(game_asset.stale(self.root))
+        finally:
+            job.close()
+
+    def test_bake_checks_face_assignments_including_object_overrides(self):
+        maps.set_image(self.mat, 'opacity', self.image())
+        maps.set_back(self.mat, True)
+        self.root.designblender_finish.density = 0
+        finished_mesh.create(self.root, self.g)
+        self.g.pieces[0].fabric = self.g.pieces[1].fabric
+        store.save(self.root, self.g)
+        obj, _ = finished_mesh.create(self.root, self.g)
+        bpy.data.images.remove(maps.image(self.mat, 'opacity'))
+        self.assertIn(self.mat, list(obj.data.materials))
+        self.assertNotIn(self.mat, list(game_asset._materials(obj)))
+        self.assertEqual(len(make(self.root, targets=(400,))), 1)
+        slot = obj.material_slots[obj.data.polygons[0].material_index]
+        slot.link = 'OBJECT'
+        slot.material = self.mat
+        self.assertIn(self.mat, list(game_asset._materials(obj)))
+        self.assertTrue(game_asset.stale(self.root))
+        with self.assertRaisesRegex(ValueError, 'missing opacity'):
+            make(self.root)
+
+    def test_binding_only_fabric_affects_the_game_stamp_and_missing_check(self):
+        fabric = fabrics.add_fabric(self.g, 'Denim')
+        trims.add_trim(self.g, [self.g.pieces[0].outline[0].id], kind='binding', fabric=fabric.id)
+        store.save(self.root, self.g)
+        fabric_panels._set_active_fabric(bpy.context, fabric.id)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'binding.png')
+            path.write_bytes(texture_bake.png(np.full((8, 8, 3), 160, np.uint8)))
+            self.ops.open_fabric_texture(slot='opacity', filepath=str(path))
+            self.root.designblender_finish.density = 0
+            finished_mesh.create(self.root, self.g)
+            trim_mesh.refresh(self.root)
+            mat = trim_mesh.find(self.root).material_slots[0].material
+            stamp = game_asset._stamp(self.root)
+            self.settings.fabric_opacity_strength = .3
+            self.assertAlmostEqual(maps.strength(mat, 'opacity').default_value, .3)
+            self.assertNotEqual(stamp, game_asset._stamp(self.root))
+            path.unlink()
+            maps.image(mat, 'opacity').reload()
+            with self.assertRaisesRegex(ValueError, 'missing opacity'):
+                make(self.root)
+
+    def test_replaced_reloaded_and_repainted_mask_marks_asset_old(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'mask.png')
+            path.write_bytes(texture_bake.png(np.full((8, 8, 3), 180, np.uint8)))
+            self.ops.open_fabric_texture(slot='opacity', filepath=str(path))
+            image = maps.image(self.mat, 'opacity')
+            self.root.designblender_finish.density = 0
+            finished_mesh.create(self.root, self.g)
+            objects = make(self.root, targets=(400,))
+            self.assertFalse(game_asset.stale(self.root))
+            other = Path(folder, 'new.png')
+            other.write_bytes(texture_bake.png(np.full((8, 8, 3), 10, np.uint8)))
+            image.filepath = str(other)
+            image.reload()
+            self.assertTrue(game_asset.stale(self.root, pixels=False))
+            image.filepath = str(path)
+            image.reload()
+            self.assertFalse(game_asset.stale(self.root))
+            image.pixels[0] = .42
+            image.update()
+            self.assertTrue(game_asset.stale(self.root, pixels=False))
+            before = game_asset._stamp(self.root)
+            image.pixels[1] = .2
+            image.update()
+            self.assertNotEqual(before, game_asset._stamp(self.root))
+            path.write_bytes(other.read_bytes())
+            image.reload()
+            self.assertTrue(game_asset.stale(self.root))
+            with patch.object(game_asset, '_pixels', side_effect=AssertionError('Read pixels while drawing')):
+                with patch.object(game_asset.time, 'monotonic', return_value=0):
+                    game_asset._panel_stale(self.root)
+            game_asset._check_pixels()
+            self.assertTrue(game_asset._panel_stale(self.root))
+            warnings = game_asset._export_warnings(bpy.context, self.root, objects, 'GLTF')
+            self.assertTrue(any('older' in warning for warning in warnings))
 
     def test_game_bakes_both_sides_and_turns_tangent_normal(self):
         self.g.pieces[0].print_angle = np.pi / 2

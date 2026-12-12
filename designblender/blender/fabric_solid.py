@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Workbench reads just the active image and UV layer. Give it a front swatch."""
 
+import hashlib
+
 import bpy
+from bpy.app.handlers import persistent
 import numpy as np
 
 from ..export import texture_bake
@@ -12,28 +15,49 @@ _NODE = 'Fabric Solid Preview'
 _PREVIEW = 'designblender_solid_preview'
 
 
+@persistent
+def paint_source(*_):
+    """Workbench and Texture Paint both start with the active image node."""
+    obj = getattr(bpy.context, 'object', None)
+    if not obj or obj.mode != 'TEXTURE_PAINT':
+        return
+    for slot in obj.material_slots:
+        mat = slot.material
+        preview = fabric_look.node(mat, _NODE)
+        if not preview or not mat.texture_paint_images:
+            continue
+        images = list(mat.texture_paint_images)
+        if mat.paint_active_slot < len(images) and images[mat.paint_active_slot] == preview.image:
+            for key in ('texture', 'opacity'):
+                source = fabric_maps.image(mat, key)
+                if source and source in images:
+                    mat.paint_active_slot = images.index(source)
+                    break
+
+
 def discard(mat):
     node = fabric_look.node(mat, _NODE)
     if node:
         image = node.image
         mat.node_tree.nodes.remove(node)
         if image and not image.users and image.get(_PREVIEW):
-            bpy.data.images.remove(image)
+            # Keep artwork even if the user painted and repacked the swatch itself.
+            if (not image.is_dirty and image.packed_file
+                    and image[_PREVIEW] == hashlib.sha256(image.packed_file.data).hexdigest()):
+                bpy.data.images.remove(image)
+            else:
+                del image[_PREVIEW]
+                image.use_fake_user = True
+                if image.is_dirty:
+                    image.pack()
 
 
-def _swatch(mat, force):
+def _swatch(mat):
     color = fabric_maps.image(mat, 'texture')
     opacity = fabric_maps.image(mat, 'opacity')
     control = fabric_maps.strength(mat, 'opacity')
-    if not opacity or not control or not all(opacity.size):
-        discard(mat)
-        return
     strength = control.default_value
     tint = tuple(fabric_look.node(mat, fabric_look.TINT).inputs[1].default_value[:3])
-    stamp = str((color and color.session_uid, opacity.session_uid, strength, tint))
-    node = fabric_look.node(mat, _NODE)
-    if not force and node and node.image and node.image.get(_PREVIEW) == stamp:
-        return
 
     w, h = opacity.size
     scale = min(1., 1024 / max(w, h))
@@ -58,48 +82,58 @@ def _swatch(mat, force):
     pixels[..., :3] = texture_bake.to_srgb(pixels[..., :3])
     discard(mat)
     image = bpy.data.images.new(mat.name + ' Solid', w, h, alpha=True)
-    image[_PREVIEW] = stamp
     image.pixels.foreach_set(pixels.ravel())
     image.update()
     image.pack()
+    image[_PREVIEW] = hashlib.sha256(image.packed_file.data).hexdigest()
     nodes = mat.node_tree.nodes
     node = nodes.new('ShaderNodeTexImage')
     node.name, node.image, node.location = _NODE, image, (-850, 420)
     nodes.active = node
 
 
+def remove_uv(mesh):
+    layer = mesh.uv_layers.get(_UV)
+    if layer:
+        if mesh.uv_layers.active == layer:
+            mesh.uv_layers.active = mesh.uv_layers['Pattern']
+        mesh.uv_layers.remove(layer)
+
+
+def _full(mesh):
+    return _UV not in mesh.uv_layers and len(mesh.uv_layers) >= 8
+
+
 def _update(obj, force, done):
-    if not obj or obj.mode == 'EDIT':
-        return
     mesh = obj.data
     layer = mesh.uv_layers.get(_UV)
-    if not mesh.uv_layers.get('Pattern'):
+    if not mesh.uv_layers.get('Pattern') or _full(mesh):
         return
-    if not force and layer is None and not any(fabric_look.node(m, _NODE) for m in mesh.materials):
+    if not force and layer is None and not any(fabric_look.node(s.material, _NODE) for s in obj.material_slots):
         return
     masks = {}
     for index, slot in enumerate(obj.material_slots):
         mat = slot.material
-        if not fabric_look.node(mat, fabric_look.MAPPING):
+        if not mat or not fabric_look.editable(mat):
             continue
         if mat not in done:
-            try:
-                _swatch(mat, force)
-            except (ValueError, RuntimeError):
-                if force:
-                    raise
+            # Only the preview button resamples and packs pixels. Placement
+            # still follows the garment on every edit, undo and file load.
+            opacity = fabric_maps.image(mat, 'opacity')
+            if not opacity or not fabric_maps.strength(mat, 'opacity') or not all(opacity.size):
                 discard(mat)
+            elif force:
+                _swatch(mat)
             done.add(mat)
         if fabric_look.node(mat, _NODE):
             masks[index] = fabric_look.mapping(mat)
     if not masks:
-        if layer:
-            if mesh.uv_layers.active == layer:
-                mesh.uv_layers.active = mesh.uv_layers['Pattern']
-            mesh.uv_layers.remove(layer)
+        remove_uv(mesh)
         return
     if layer is None:
         layer = mesh.uv_layers.new(name=_UV)
+        if layer is None:
+            return
         force = True
     uv = np.empty((len(mesh.loops), 2), np.float32)
     mesh.uv_layers['Pattern'].uv.foreach_get('vector', uv.ravel())
@@ -121,8 +155,14 @@ def _update(obj, force, done):
 
 def refresh(root, force=False):
     from . import finished_mesh
+    objects = [obj for obj in (shape_object.find(root), finished_mesh.find(root)) if obj and obj.mode != 'EDIT']
+    if force:
+        for obj in objects:
+            if _full(obj.data):
+                raise ValueError(f'{obj.name} needs a free UV map for Solid preview')
+        fabric_look.make_local(root)
     done = set()
-    for obj in (shape_object.find(root), finished_mesh.find(root)):
+    for obj in objects:
         _update(obj, force, done)
 
 
@@ -140,7 +180,6 @@ class DESIGNBLENDER_OT_solid_cutouts(bpy.types.Operator):
     def execute(self, context):
         from . import workspace_tools
         root = state.root(context)
-        fabric_look.make_local(root)
         try:
             refresh(root, True)
         except (ValueError, RuntimeError) as error:

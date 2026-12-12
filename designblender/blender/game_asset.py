@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """One place to take a finished garment to a game: detail levels, baking and export."""
 
+import hashlib
 import math
 import os
+import time
+import zlib
 
 import bpy
 from bpy.app.handlers import persistent
@@ -13,7 +16,7 @@ import numpy as np
 
 from ..core import placement, simplify
 from ..export import texture_bake
-from . import fabric_maps, finish_armature, finished_mesh, game_bake, game_job, game_mesh, simulate, state, store, surface_parts
+from . import fabric_maps, finish_armature, finished_mesh, game_bake, game_job, game_mesh, simulate, state, store, surface_parts, trim_mesh
 
 _COLLECTION = 'designblender_game_collection'
 _ROOT = 'designblender_game_root'
@@ -24,6 +27,9 @@ _SIZE = 'designblender_game_size'
 _MAX = 4
 _run = None  # the running operator
 _message = ''
+_CHECK_DELAY = .4
+_pending = {}  # last panel draw by garment name
+_older = {}  # whether image pixels changed, by game collection session ID
 
 
 def running():
@@ -81,19 +87,82 @@ def show(root, number):
     surface_parts.refresh(root)
 
 
-def _stamp(root):
-    """What the result was made from, cheap enough to compare while drawing."""
+def _used(mesh, materials):
+    """Only slots assigned to faces. The finish keeps old slots for hand edits."""
+    if not materials or not mesh.polygons:
+        return
+    indices = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get('material_index', indices)
+    for index in np.flatnonzero(np.bincount(indices)).tolist():
+        if index < len(materials) and materials[index]:
+            yield materials[index]
+
+
+def _materials(obj):
+    return _used(obj.data, [slot.material for slot in obj.material_slots])
+
+
+def _pixels(image):
+    """Read one image at a time, never during panel drawing or progress updates."""
+    if not all(image.size):
+        return None
+    values = np.empty(len(image.pixels), np.float32)
+    image.pixels.foreach_get(values)
+    return tuple(image.size), zlib.crc32(values)
+
+
+def _stamp(root, pixels=True):
     obj, settings = finished_mesh.find(root), root.designblender_finish
     rig = obj.get(finish_armature._RIG)
     quad_size = settings.get('quad_size', obj.get(finished_mesh._QUAD_SIZE, 0))
-    return [root[store.PROPERTY], *(str(obj.get(key, '')) for key in (finished_mesh._SOURCE, finished_mesh._COLORWAY)),
-            f'{settings.thickness} {settings.density} {settings.topology} {quad_size}', rig.name if rig else '',
-            str([fabric_maps.signature(slot.material) for slot in obj.material_slots])]
+    materials = [mat for source in (obj, trim_mesh.find(root)) if source for mat in _materials(source)]
+    looks = [fabric_maps.signature(mat) for mat in materials]
+    stamp = [root[store.PROPERTY], *(str(obj.get(key, '')) for key in (finished_mesh._SOURCE, finished_mesh._COLORWAY)),
+             f'{settings.thickness} {settings.density} {settings.topology} {quad_size}', rig.name if rig else '',
+             hashlib.sha256(str(looks).encode()).hexdigest()]
+    if pixels:
+        images = dict.fromkeys(im for mat in materials for slot in fabric_maps.slots(mat)
+                               if (im := fabric_maps.image(mat, slot)))
+        stamp.append(str([_pixels(im) for im in images]) if images else '')
+    return stamp
 
 
-def stale(root):
+def stale(root, pixels=True):
     found = collection(root)
-    return bool(found) and finished_mesh.find(root) is not None and list(found.get(_STAMP, ())) != _stamp(root)
+    if not found or finished_mesh.find(root) is None:
+        return False
+    saved = list(found.get(_STAMP, ()))
+    return (saved if pixels else saved[:-1]) != _stamp(root, pixels)
+
+
+def _panel_stale(root):
+    if stale(root, pixels=False):
+        return True
+    found = collection(root)
+    if not found[_STAMP][-1]:
+        return False
+    # Reloading the same path and painting an already dirty image leave
+    # the quick checks unchanged. Compare pixels after editing pauses.
+    _pending[root.name] = time.monotonic()
+    if not bpy.app.timers.is_registered(_check_pixels):
+        bpy.app.timers.register(_check_pixels, first_interval=_CHECK_DELAY)
+    return _older.get(found.session_uid, False)
+
+
+def _check_pixels():
+    for name, last in list(_pending.items()):
+        if time.monotonic() - last < _CHECK_DELAY:
+            continue
+        del _pending[name]
+        root = bpy.data.objects.get(name)
+        found = collection(root) if root else None
+        if not found or running() or stale(root, pixels=False):
+            continue
+        uid, changed = found.session_uid, stale(root)
+        if changed != _older.get(uid, False):
+            _older[uid] = changed
+            state.redraw(bpy.context)
+    return _CHECK_DELAY if _pending else None
 
 
 def _scene_tools(studio):
@@ -161,14 +230,14 @@ def make(root, size, targets, occlusion):
             raise ValueError('Use fewer triangles at each detail level')
         if finished_mesh.stale(root):
             raise placement.PlacementError('Update the finished mesh before making the game asset')
-        for mat in finished_mesh.find(root).data.materials:
-            if mat is None:
-                continue
-            for slot in fabric_maps.slots(mat):
-                if fabric_maps.missing(mat, slot):
-                    label = slot.replace('_', ' ')
-                    raise ValueError(f'{mat.name}: open the missing {label} image or clear it before baking')
         model = game_mesh.read(root, unwrap, studio.own)
+        # The snapshots include modifier assignments and object overrides.
+        for mesh in (model.cloth, *model.solid_parts, *model.flat_parts):
+            for mat in _used(mesh, mesh.materials):
+                for slot in fabric_maps.slots(mat):
+                    if fabric_maps.missing(mat, slot):
+                        label = slot.replace('_', ' ')
+                        raise ValueError(f'{mat.name}: open the missing {label} image or clear it before baking')
         steps = simplify.levels(model.surface, targets)
         while True:
             try:
@@ -422,7 +491,8 @@ class DESIGNBLENDER_OT_make_game_asset(Operator):
         self.saved, self.frame = root[store.PROPERTY], context.scene.frame_current
         self.scene = context.scene.name
         self.job = None
-        self.source = _stamp(root), finished_mesh.find(root).data.session_uid
+        self.source = _stamp(root)
+        self.mesh = finished_mesh.find(root).data.session_uid
         self.progress, self.text, self.stopping = 0, 'Copying the scene for baking', False
         _run, _message = self, ''
         self.timer = context.window_manager.event_timer_add(.02, window=context.window)
@@ -434,7 +504,8 @@ class DESIGNBLENDER_OT_make_game_asset(Operator):
         root = state.root(context)
         return (context.scene.name != self.scene or root is None or root.name != self.root or finished_mesh.find(root) is None
                 or root[store.PROPERTY] != self.saved or context.scene.frame_current != self.frame or context.mode != 'OBJECT'
-                or self.source != (_stamp(root), finished_mesh.find(root).data.session_uid))
+                or self.mesh != finished_mesh.find(root).data.session_uid
+                or self.source[:-1] != _stamp(root, pixels=False))
 
     def modal(self, context, event):
         if _run is not self:  # ended by undo or loading a file
@@ -464,6 +535,8 @@ class DESIGNBLENDER_OT_make_game_asset(Operator):
                 return {'PASS_THROUGH'}
             if self.job.process.returncode:
                 raise RuntimeError(self.job.error())
+            if self.source != _stamp(root):
+                return self._finish(context, 'Stopped because a fabric image changed')
             self.job.adopt(root)
         except (placement.PlacementError, ValueError, RuntimeError, OSError) as error:
             self.report({'ERROR'}, str(error))
@@ -542,6 +615,8 @@ def _export_warnings(context, root, objects, kind):
                if kind == 'GLTF' and m.show_viewport and m.type != 'ARMATURE']
     warnings = [f'glTF leaves out {m.name} on {m.id_data.name}. Apply it before export to keep its effect.'
                 for m in skipped]
+    if stale(root):
+        warnings.append('The game asset is older than the garment. Update it to include the latest changes.')
     try:
         for modifier in skipped:
             modifier.show_viewport = False
@@ -673,7 +748,7 @@ class DESIGNBLENDER_PT_game_asset(Panel):
             layout.operator(DESIGNBLENDER_OT_stop_game_asset.bl_idname, icon='CANCEL')
             return
         if not root.designblender_finish.thickness and any(
-                fabric_maps.different_back(mat) for mat in finished_mesh.find(root).data.materials):
+                fabric_maps.different_back(mat) for mat in _materials(finished_mesh.find(root))):
             from . import seam_view
             seam_view.labels(layout, context, 'Turn on Thickness to bake a different back')
         layout.prop(settings, 'size')
@@ -687,7 +762,7 @@ class DESIGNBLENDER_PT_game_asset(Panel):
             layout.label(text=_message)
         if not objects:
             return
-        if stale(root):
+        if _panel_stale(root):
             layout.label(text='Older than the garment', icon='FILE_REFRESH')
         layout.row(align=True).prop(settings, 'show', expand=True)
         for obj in objects:
@@ -705,6 +780,10 @@ class DESIGNBLENDER_PT_game_asset(Panel):
 
 @persistent
 def _before_replacing_data(*_):
+    _pending.clear()
+    _older.clear()
+    if bpy.app.timers.is_registered(_check_pixels):
+        bpy.app.timers.unregister(_check_pixels)
     if running():
         _end()
 
@@ -735,7 +814,7 @@ def register():
 
 
 def unregister():
-    _end()
+    _before_replacing_data()
     for handlers, function in _handlers():
         handlers.remove(function)
     del bpy.types.Object.designblender_game
