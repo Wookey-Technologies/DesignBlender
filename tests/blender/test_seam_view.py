@@ -116,7 +116,7 @@ class SeamViewTest(unittest.TestCase):
 
     def test_panel_sewing_fit_stall_and_fixed_summary_height(self):
         runner = SimpleNamespace(state='running', steps=601, shown_scale=.97, fit_target=1.04,
-                                 tight=False, rest_scale=.97)
+                                 tight=False, rest_scale=.97, hanging=False)
         operator = SimpleNamespace(size=1, frozen=False, members=[None])
         with patch.object(simulate, '_runner', runner), patch.object(simulate, '_operator', operator):
             text = self.panel_text()
@@ -136,6 +136,9 @@ class SeamViewTest(unittest.TestCase):
             text = self.panel_text()
             self.assertIn('All seams are closed', text)
             self.assertEqual(len(text), open_height)
+            runner.hanging = True
+            self.assertIn('Letting the fabric hang', self.panel_text())
+            runner.hanging = False
             runner.tight = True
             self.assertIn('The garment is tight at 97%', self.panel_text())
 

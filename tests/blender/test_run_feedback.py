@@ -40,7 +40,7 @@ class RunFeedbackTest(unittest.TestCase):
         bpy.context.view_layer.update()
         return root
 
-    def simulate(self, root, fit=1.):
+    def start(self, root):
         self.scene.designblender.garment = root
         run = Run()
         messages = []
@@ -50,6 +50,10 @@ class RunFeedbackTest(unittest.TestCase):
         context = SimpleNamespace(scene=self.scene, window=bpy.context.window, window_manager=manager,
                                   evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get)
         self.assertEqual(simulate.DESIGNBLENDER_OT_simulate.invoke(run, context, None), {'RUNNING_MODAL'})
+        return run, messages
+
+    def simulate(self, root, fit=1.):
+        run, messages = self.start(root)
         if fit != 1:
             run.runner.set_fit(fit)
         wait(lambda: run.runner.state == 'failed' or
@@ -63,6 +67,35 @@ class RunFeedbackTest(unittest.TestCase):
         layout = Layout()
         check_tools.recovery_panel(layout, bpy.context)
         return ' '.join(layout.text)
+
+    def test_fabric_edit_restarts_from_the_shown_cloth_before_auto_stop(self):
+        from designblender.blender import field_edit
+        root = self.panels('Pair')
+        garment = store.load(root)
+        garment.pieces[0].state = 'active'
+        store.save(root, garment)
+        run, _ = self.start(root)
+        first = run.runner
+        wait(lambda: first.state == 'settled')
+        shown = shape_object.read(shape_object.find(root)).positions
+        garment = store.load(root)
+        garment.fabrics[0].bend_warp *= 10
+        slider = field_edit.Edit(root)
+        store.save(root, garment)
+        timer = SimpleNamespace(type='TIMER', value='NOTHING')
+        try:
+            self.assertEqual(run.modal(bpy.context, timer), {'PASS_THROUGH'})
+            self.assertIs(run.runner, first)
+        finally:
+            slider.commit()
+        self.assertEqual(run.modal(bpy.context, timer), {'PASS_THROUGH'})
+        self.assertFalse(first.alive())
+        self.assertIsNot(run.runner, first)
+        self.assertEqual(run.data.fabrics[0].bend_warp, garment.fabrics[0].bend_warp)
+        np.testing.assert_allclose(run.positions, shown, atol=1e-6)
+        wait(lambda: run.runner.state == 'settled')
+        self.assertEqual(run.modal(bpy.context, timer), {'FINISHED'})
+        self.assertIn('Settled', simulate.summary(bpy.context))
 
     def test_settled_summary_expires_when_cloth_changes(self):
         root = self.panels('Pair')

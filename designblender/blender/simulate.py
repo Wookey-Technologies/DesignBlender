@@ -258,9 +258,16 @@ class DESIGNBLENDER_OT_simulate(Operator):
         elif event.type != "TIMER":
             return {"PASS_THROUGH"}
 
+        settings = context.scene.designblender_simulation
         changed = self._changed(context)
-        if (changed == "garment" and event.type == "TIMER"
-                and (_runner.hanging or _runner.state == "settled") and _fabric_edit(self, context)):
+        if (changed == "garment" and event.type == "TIMER" and settings.stop_when_settled
+                and (_runner.hanging or _runner.state == "settled")):
+            from . import field_edit
+            # A slider previews several values before release or cancellation.
+            if any(bpy.data.objects.get(item.root) in field_edit.pending for item in self.members):
+                return {"PASS_THROUGH"}
+            if not _fabric_edit(self, context):
+                return self._finish(context, "Stopped because the garment changed")
             # Thickness changes the contact gap and density changes the masses.
             # Start from the visible cloth with the new fabric, in this undo step.
             _runner.stop()
@@ -278,7 +285,6 @@ class DESIGNBLENDER_OT_simulate(Operator):
             return {"PASS_THROUGH"}
         if changed:
             return self._finish(context, f"Stopped because the {changed} changed")
-        settings = context.scene.designblender_simulation
         _runner.set_stop_when_settled(settings.stop_when_settled)
         if settings.gravity != self.gravity:
             self.gravity = settings.gravity
@@ -460,9 +466,10 @@ class DESIGNBLENDER_PT_simulate(Panel):
         wind.panel(layout, context)
         # Run feedback stays below the controls, including when it gains rows.
         if running():
-            layout.label(text="Preparing..." if _runner.state == "starting"
-                         else "Letting the fabric hang" if _runner.hanging
-                         else f"Running, step {_runner.steps}")
+            if _runner.hanging:
+                seam_view.labels(layout, context, "Letting the fabric hang")
+            else:
+                layout.label(text="Preparing..." if _runner.state == "starting" else f"Running, step {_runner.steps}")
             if abs(_operator.size - 1) > 1e-6:
                 seam_view.labels(layout, context, f"Pattern resized to {_operator.size:.0%}")
             reached, requested = _runner.shown_scale, _runner.fit_target

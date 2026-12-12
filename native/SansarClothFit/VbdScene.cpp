@@ -1138,7 +1138,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited,bool
         for(unsigned a=0;a<3;++a)count+=row.jac[c][a]!=0;nonzeros+=count*(count+1)/2;}
     settleMetrics.matrixContributions=nonzeros;
     // On a resting garment reuse the factor for two more directions. Only
-    // the preconditioner lags. Forces, contacts and products use today's rows.
+    // the preconditioner lags. Forces, contacts and products use current rows.
     const bool reuse=garment&&cache.reuse&&cache.active==active;
     if(reuse){
         --cache.reuse;

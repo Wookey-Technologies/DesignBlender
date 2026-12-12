@@ -44,6 +44,48 @@ have propagated the bend along the strip. Motion can become small while
 forces are still out of balance.
 Scaling all bending values would give the wrong correction on another mesh.
 
+## Settling a garment
+
+Library 30 keeps ordinary steps through sewing and the first rest check.
+With **Stop When Settled** on, the runner then calls `dbs_hang` on the same
+scene. It holds the fitted pattern, steam, band targets and friction reference
+at rest. It solves the free points together, with fresh contacts, loads and
+thread pulls. Cloth can slide on the body and on other cloth. A blocked point
+can take a shorter step than a free hem. Every proposal still has to fit the
+contact and element bounds and lower the energy.
+
+The runner compares the largest point movement over four iterations with
+0.5 mm in working coordinates. It allows at most 36 iterations through
+2,000 cloth points and 12 above that. For larger garments it returns a shape
+every iteration. The sparse factor helps choose three successive directions,
+with fresh forces and matrix products each time. The cap limits the wait on
+fine meshes and while contacts are still sliding. A garment can hit this cap
+well before reaching force balance.
+
+Only checked batches reach the display. Opening a seam, a crossing, a point
+inside the body or below the floor, or a solver refusal restores the sewn
+rest shape. `dbs_end_hang` restores the stepping state so an edit can wake
+the cloth. A successful pass resumes at the last checked positions with zero
+velocity. Wind skips the pass. Recording uses timed steps throughout.
+
+On a flared skirt with a held waistband, these are the hem width and
+front-to-back depth in mm before and after the pass. The same mannequin,
+pattern and starting placement were used throughout.
+
+| Particle distance | Steps/s | Crepe de Chine | Denim | Leather |
+| --- | ---: | --- | --- | --- |
+| 28.3 mm | 120 | 581 × 289 → 519 × 341 | 599 × 323 → 570 × 367 | 436 × 409 → 542 × 476 |
+| 28.3 mm | 60 | 688 × 312 → 629 × 370 | 643 × 368 → 612 × 411 | 461 × 451 → 516 × 492 |
+| 14.15 mm | 120 | 593 × 453 → 573 × 509 | 552 × 484 → 551 × 519 | 524 × 553 → 530 × 544 |
+
+The leather skirt regained its flare. At 120 steps/s the pass took about
+1 s at 1,166 points and 1.8 s at 4,520 points on an M4. Folds can still
+land in different places. Comparing 720 equally spaced points along each
+hem, the RMS distance between the two meshes fell from 61 to 55 mm for
+crepe, 64 to 53 mm for denim and 82 to 36 mm for leather. Between the two
+step rates it rose from 21 to 24 mm for crepe, barely changed for denim
+(22 to 21 mm) and fell from 43 to 23 mm for leather.
+
 ## A stationary sample
 
 Library 24 exposes the existing coupled static solve through
@@ -51,7 +93,7 @@ Library 24 exposes the existing coupled static solve through
 no body and no sewing. Each batch takes ten iterations. The largest move
 over a batch must fall below 0.05 mm and the norm of all free-point
 forces below 0.5% of the norm of their weights. After 100 batches the
-call reports failure. Ordinary garments keep the dynamic solver.
+call reports failure.
 
 The circle also has to shear as it folds. On the ordinary triangular
 mesh even the static solve gave about 41% for crepe and 31% for jersey
