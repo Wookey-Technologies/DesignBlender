@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 22  # must equal dbs_version() in native/capi.cpp
+_VERSION = 24  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -50,6 +50,7 @@ def _load():
             ("add_tack", ct.c_int, [session, array, array, array, array, count, count, real, ct.c_int, ct.c_int]),
             ("set_wind", ct.c_int, [session, array, count]),
             ("start", ct.c_int, [session, real, real, real]),
+            ("settle_swatch", ct.c_int, [session]),
             ("start_animation", ct.c_int, [session, real, real, real]),
             ("animation_pose", ct.c_int, [session, array, count, array]),
             ("animation_holds", ct.c_int, [session, array, count]),
@@ -88,6 +89,18 @@ def unavailable():
 
 def start(data, bodies=(), gravity=-9.81, floor=None):
     return _Simulation(data, bodies, gravity, floor)
+
+
+def settle_swatch(data):
+    """Return the equilibrium positions of a clamped fabric sample."""
+    # On a swatch the sparse solve dominates. Waking workers for the few
+    # hundred free points takes longer than doing their work here.
+    simulation = _Simulation(data, (), -9.81, None, threads=1)
+    try:
+        simulation._call("settle_swatch")
+        return simulation.positions()
+    finally:
+        simulation.close()
 
 
 def start_animation(data, bodies=(), gravity=-9.81, floor=None):
@@ -138,7 +151,7 @@ def _search_radius(data):
 
 
 class _Simulation:
-    def __init__(self, data, bodies, gravity, floor, animation=False):
+    def __init__(self, data, bodies, gravity, floor, animation=False, threads=0):
         if len(data.triangles) == 0:
             raise SolverError("The garment has no cloth to simulate.")
         fabric_ids = _array(data.triangle_fabric, np.uint32, len(data.triangles))
@@ -168,7 +181,7 @@ class _Simulation:
             _Fabric(f.stretch_weft, f.stretch_warp, f.shear, (f.bend_warp + f.bend_weft) / 2,
                     f.density, f.friction, f.thickness) for f in data.fabrics])
 
-        self._session = self._library.dbs_create(0)
+        self._session = self._library.dbs_create(threads)
         if not self._session:
             raise SolverError("The solver could not be created.")
         try:

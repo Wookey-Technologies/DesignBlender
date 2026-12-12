@@ -15,51 +15,104 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from .. import solver
-from ..core import document, meshing
 from .delaunay import cdt
 
-RADIUS, PLATE, SPACING = 0.22, 0.06, 0.01  # meters
-SECONDS = 2
+RADIUS, PLATE, SPACING = 0.15, 0.09, 0.01  # meters
 PIXELS = 192
 _STEP = 1 / 120
-# Thicker cloth needs points farther apart than these folds allow. It only
-# matters here where folds touch; the picture shows the real thickness.
+# The contact gap must fit the mesh. Render the full thickness.
 _THICKEST = 0.001
 
 
-def garment(fabric, radius, spacing):
-    """A garment holding one round piece of `fabric`."""
-    g = document.new_garment("Swatch")
-    g.fabrics, g.default_fabric, g.particle_distance = [fabric], fabric.id, spacing
-    handle = 4 / 3 * math.tan(math.pi / 8) * radius
-    corners = [(radius, 0), (0, radius), (-radius, 0), (0, -radius)]
-    along = [(0, handle), (-handle, 0), (0, -handle), (handle, 0)]
-    points = {g.new_id("point"): corner for corner in corners}
-    ids = list(points)
-    outline = [document.Edge(g.new_id("edge"), ids[i], ids[(i + 1) % 4], along[i],
-                             tuple(-v for v in along[(i + 1) % 4])) for i in range(4)]
-    g.pieces.append(document.Piece(g.new_id("piece"), "Swatch", points, outline))
-    return g
+def _crossings(radius, rows, spacing):
+    """Where the rows and columns meet a quarter circle. Join close pairs."""
+    angle = np.arcsin(rows[rows < radius - 1e-7] / radius)
+    angle = np.sort(np.r_[angle, math.pi / 2 - angle])
+    breaks = np.flatnonzero(np.diff(angle) * radius > spacing / 2) + 1
+    return np.array([group.mean() for group in np.split(angle, breaks)])
 
 
-def drape(fabric, radius=RADIUS, plate=PLATE, spacing=SPACING, seconds=SECONDS):
-    """Hang the cloth. Returns (flat points, hanging points, triangles)."""
-    g = garment(replace(fabric, thickness=min(fabric.thickness, _THICKEST)), radius, spacing)
-    mesh = meshing.build(g, cdt)
-    distance = np.linalg.norm(mesh.rest, axis=1)
-    angle = np.arctan2(mesh.rest[:, 1], mesh.rest[:, 0])
-    # Real cloth is never quite flat. Shallow waves of every size let it choose
-    # its own folds; the same waves each time keep pictures comparable.
-    phases = np.random.default_rng(1).uniform(0, math.tau, 13)
+def _ring(radius, rows, spacing):
+    quarter = _crossings(radius, rows, spacing)
+    angle = (quarter[:-1] + np.arange(4)[:, None] * math.pi / 2).ravel()
+    return radius * np.column_stack([np.cos(angle), np.sin(angle)])
+
+
+def _circle(radius, plate, spacing):
+    """Follow the warp and weft so folding along a yarn need not stretch it."""
+    count = math.ceil(radius / spacing)
+    uniform = np.arange(count + 1) * spacing
+    rows = uniform.copy()
+    # Move whole yarns to meet the circular cuts. Moving just their ends
+    # makes a fold stretch the last triangle across the grain.
+    for r in (radius, plate):
+        angle = _crossings(r, uniform, spacing)
+        for x, y in r * np.column_stack([np.cos(angle), np.sin(angle)]):
+            i, j = round(x / spacing), round(y / spacing)
+            if i != j and max(abs(x - uniform[i]), abs(y - uniform[j])) < spacing / 4:
+                rows[i], rows[j] = x, y
+    row = np.arange(-count, count + 1)
+    grid = np.stack(np.meshgrid(row, row), axis=-1).reshape(-1, 2)
+    points = rows[abs(grid)] * np.sign(grid)
+    distance = np.linalg.norm(points, axis=1)
+    # Leave room for the edge triangles, especially at the clamped hinges.
+    keep = (distance < radius - spacing / 4) & (abs(distance - plate) > spacing / 3)
+    grid = grid[keep]
+    # Alternate the diagonals so neither bias is favored.
+    index = {tuple(ij): k for k, ij in enumerate(grid)}
+    diagonals = []
+    for (i, j), k in index.items():
+        if (i + 1, j + 1) in index and (i + 1, j) in index and (i, j + 1) in index:
+            if (i + j) % 2:
+                diagonals.append((k, index[i + 1, j + 1]))
+            else:
+                diagonals.append((index[i + 1, j], index[i, j + 1]))
+    # Keep the clamp continuous between grid points at the edge of the plate.
+    edge = _ring(plate, rows, spacing)
+    edges = [(len(grid) + i, len(grid) + (i + 1) % len(edge)) for i in range(len(edge))]
+    points, triangles, _ = cdt(np.vstack([points[keep], edge, _ring(radius, rows, spacing)]),
+                               diagonals + edges)
+    return points, triangles
+
+
+def swatch(fabric, radius=RADIUS, plate=PLATE, spacing=SPACING, *, seed=1):
+    """A round sample with its center clamped to the plate."""
+    rest, triangles = _circle(radius, plate, spacing)
+    distance = np.linalg.norm(rest, axis=1)
+    angle = np.arctan2(rest[:, 1], rest[:, 0])
+    # Small waves break the symmetry without picking one fold count.
+    phases = np.random.default_rng(seed).uniform(0, math.tau, 13)
     waves = sum(np.cos(count * angle + phase) for count, phase in enumerate(phases, 2))
-    height = 0.0006 * waves * np.clip((distance - plate) / (radius - plate), 0, 1)
-    data, _ = solver.cloth_input(g, mesh, np.column_stack([mesh.rest, height]))
-    data.locked = distance <= plate
+    locked = distance <= plate + 1e-7
+    height = .0006 * waves * np.maximum(distance - plate, 0) / (radius - plate)
+    height[locked] = 0
+    fabric = replace(fabric, thickness=min(fabric.thickness, _THICKEST))
+    return solver.ClothInput(np.column_stack([rest, height]), rest, triangles, rest[triangles],
+                             locked, [], [fabric], np.zeros(len(triangles), int))
+
+
+def settle(data):
+    """Support the hem while the cloth relaxes, then let it hang freely."""
+    distance = np.linalg.norm(data.rest, axis=1)
+    hem = distance > distance.max() - 1e-7
+    positions = data.positions.copy()
+    positions[hem, :2] = data.rest[hem]
+    positions[hem, 2] = 0
+    solve = solver.backend().settle_swatch
+    relaxed = solve(replace(data, positions=positions, locked=data.locked | hem))
+    return solve(replace(data, positions=relaxed))
+
+
+def drape(fabric, radius=RADIUS, plate=PLATE, spacing=SPACING, seconds=None):
+    """Hang the cloth to equilibrium, or stop after a given time for motion tests."""
+    data = swatch(fabric, radius, plate, spacing)
+    if seconds is None:
+        return data.rest, settle(data), data.triangles
     session = solver.backend().start(data)
     try:
         for _ in range(round(seconds / _STEP)):
             session.step(_STEP)
-        return mesh.rest, session.positions(), mesh.triangles
+        return data.rest, session.positions(), data.triangles
     finally:
         session.close()
 
@@ -142,5 +195,5 @@ def _stage(scene, made, fabric, material, rest, positions, triangles):
     camera = keep(bpy.data.cameras.new("Camera"))
     camera.lens = 85
     view = add("Camera", camera)
-    aim(view, (0, -0.95, 0.40), (0, 0, low * 0.5))
+    aim(view, (0, -0.71, 0.35), (0, 0, low * 0.5))
     scene.camera = view

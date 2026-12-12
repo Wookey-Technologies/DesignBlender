@@ -91,10 +91,82 @@ static void seamMomentum()
     require(welded,"open seam did not weld");
 }
 
-int main()
+// Small-deflection cantilever under its own weight. Two fixed rows clamp
+// the first hinge. The other rows form a strip of equilateral triangles.
+static double cantilever(double density, unsigned cells, unsigned degrees,
+                         unsigned sweeps = 0, unsigned hz = 120)
+{
+    const double length = .04, h = length / cells, gravity = .5;
+    const double load = density * gravity;
+    const double bend = load * length * length * length / .25; // same small slope for both weights
+    const double angle = degrees * std::acos(-1.) / 180;
+    const unsigned width = cells / 2, row = width + 1;
+    std::vector<double> xyz, metric;
+    std::vector<uint8_t> locked;
+    std::vector<uint32_t> triangles;
+    for (unsigned i = 0; i <= cells + 1; ++i)
+        for (unsigned j = 0; j <= width; ++j)
+        {
+            const bool offset = i % 2 == 0;
+            xyz.insert(xyz.end(), {(i - 1.) * h, (2 * j + offset) * h / std::sqrt(3.), 0});
+            locked.push_back(i <= 1);
+            if (i > cells || j == width) continue;
+            const auto a = i * row + j, b = a + row;
+            if (offset) triangles.insert(triangles.end(), {a,b,b+1, a,b+1,a+1});
+            else triangles.insert(triangles.end(), {a,b,a+1, b,b+1,a+1});
+        }
+    for (auto v : triangles)
+    {
+        const double x = xyz[3*v], y = xyz[3*v+1];
+        metric.insert(metric.end(), {x*std::cos(angle)-y*std::sin(angle), x*std::sin(angle)+y*std::cos(angle)});
+    }
+    const dbs_fabric fabric{3000,4500,30,bend,density,.4,.0003};
+    std::vector<uint32_t> ids(triangles.size()/3, 0);
+    dbs_session s(1);
+    check(dbs_set_cloth(&s, xyz.data(), xyz.data(), locked.data(), locked.size(), triangles.data(),
+                        metric.data(), ids.size(), ids.data(), &fabric, 1), s);
+    check(dbs_start(&s, -gravity, -INFINITY, .55*h), s);
+    if (sweeps)
+    {
+        // Compare fixed amounts of work without the early exit for tiny moves.
+        s.scene.adaptiveRecovery = false;
+        for (unsigned step = 0; step < 2*hz; ++step)
+            check(s.scene.step(1./hz, sweeps), s);
+    }
+    else
+        check(dbs_settle_swatch(&s), s);
+    double sag = 0;
+    for (unsigned j = 0; j <= width; ++j)
+        sag -= s.scene.positions.get((cells+1)*row+j).z * (j == 0 || j == width ? .5 : 1.);
+    // q L^4 / (8 D), with the root hinge carrying a full cell of bend.
+    // Sum the tip contributions q h^4 i^3 / (2 D) for i = 1..cells.
+    const double expected = load * length * length * (length+h) * (length+h) / (8*bend);
+    return sag / width / expected;
+}
+
+int main(int argc, char** argv)
 {
     try
     {
+        if (argc == 2 && std::string(argv[1]) == "--cantilever")
+        {
+            std::cout << "kg/m2,spacing_mm,grain_deg,sweeps,hz,sag_ratio,settled_ratio\n";
+            for (double density : {.085, .7})
+                for (unsigned n : {4, 8, 10})
+                    for (unsigned grain : {0, 45, 90})
+                    {
+                        const double settled = cantilever(density, n, grain);
+                        for (unsigned sweeps : {1, 4, 16})
+                            for (unsigned hz : {60, 120, 240})
+                                std::cout << density << ',' << 40/n << ',' << grain << ',' << sweeps << ',' << hz
+                                          << ',' << cantilever(density, n, grain, sweeps, hz) << ',' << settled << '\n';
+                    }
+            return 0;
+        }
+        for (double density : {.085, .7})
+            for (unsigned grain : {0, 45, 90})
+                require(std::abs(cantilever(density, 8, grain) - 1) < .12, "Unexpected cantilever sag");
+
         dbs_session s(1);
         const double xyz[] = {0,0,1, .1,0,1, 0,.1,1, .1,.1,1};
         const double rest[] = {0,0,0, .1,0,0, 0,.1,0, .1,.1,0};

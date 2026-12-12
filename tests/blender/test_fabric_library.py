@@ -16,6 +16,7 @@ from designblender.blender import (colorway_look, fabric_library as library, fab
                                    shape_object, state, store)
 from designblender.core import colorways, document, fabrics, sizes
 from designblender.core.fabric_presets import GROUPS, ROUGHNESS
+from measure_fabric_drape import ORDER, PLATE, RADIUS, coefficient, drape, starting_shape
 from samples import two_panels
 
 ops = bpy.ops.designblender
@@ -353,6 +354,30 @@ class FabricLibraryTest(unittest.TestCase):
         self.assertEqual(loaded["marker"], "fabric")
         self.check_flowered(SimpleNamespace(**wanted), loaded)
 
+    def test_failed_refresh_keeps_the_picture_for_matching_fabric_values(self):
+        ops.apply_fabric_preset(preset="Organza")
+        settings = bpy.context.scene.designblender_fabric
+        settings.fabric_bend_warp = settings.fabric_bend_weft = 0
+        name = "My organza"
+        jpeg = (tools.PICTURES / tools.picture_file("Organza")).read_bytes()
+        with patch.object(fabric_swatch, "render", lambda f, m, path: path.write_bytes(jpeg)):
+            self.assertEqual(ops.save_fabric(name=name), {"FINISHED"})
+        path = library.path_for(name)
+        original = library.picture(path)
+        self.assertIsNotNone(original)
+        # The test's usual render stub fails, as a solve with zero bend can.
+        self.assertEqual(ops.save_fabric(name=name, replace=True), {"FINISHED"})
+        self.assertEqual(library.picture(path), original)
+        self.assertEqual(original.read_bytes(), jpeg)
+        _, values, material, warnings = library.load(path)
+        self.assertEqual(values["bend_warp"], 0)
+        self.assertIsNotNone(material)
+        self.assertEqual(warnings, [])
+        settings.fabric_density = .25
+        self.assertEqual(ops.save_fabric(name=name, replace=True), {"FINISHED"})
+        self.assertIsNone(library.picture(path))
+        self.assertFalse(original.exists())
+
     def test_failed_save_keeps_the_old_fabric(self):
         ops.save_fabric(name="Kept")
         before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
@@ -502,6 +527,68 @@ class FabricLibraryTest(unittest.TestCase):
 
 
 class SwatchTest(unittest.TestCase):
+    def test_plate_edge_is_a_closed_ring_of_held_edges(self):
+        fabric = fabrics.add_fabric(document.new_garment("Clamp"), "Crepe de Chine")
+        for spacing in (.01, .015):
+            data = fabric_swatch.swatch(fabric, spacing=spacing)
+            radius = np.linalg.norm(data.rest, axis=1)
+            rim = np.flatnonzero(abs(radius - PLATE) < 1e-7)
+            self.assertTrue(data.locked[rim].all())
+            held = data.triangles[data.locked[data.triangles].all(axis=1)]
+            a, b, c = data.rest[held].transpose(1, 0, 2)
+            area = np.linalg.det(np.stack([b - a, c - a], axis=1)).sum() / 2
+            self.assertGreater(area, .99 * np.pi * PLATE ** 2)
+            angle = np.arctan2(data.rest[rim, 1], data.rest[rim, 0])
+            rim = rim[np.argsort(angle)]
+            edges = {(a, b) for tri in data.triangles for a, b in zip(tri, np.roll(tri, -1))}
+            for a, b in zip(rim, np.roll(rim, -1)):
+                self.assertIn((a, b), edges)
+                self.assertIn((b, a), edges)
+
+    def test_shadow_counts_only_cloth_outside_the_plate(self):
+        # Only the small rectangle contributes, even with most of the disk bare.
+        points = np.array([[.10, -.01], [.13, -.01], [.13, .01], [.10, .01]])
+        triangles = np.array([[0, 1, 2], [0, 2, 3]])
+        expected = .03 * .02 / (np.pi * (RADIUS ** 2 - PLATE ** 2))
+        self.assertAlmostEqual(coefficient(points, triangles), expected, delta=.0005)
+        self.assertEqual(coefficient(points * .5, triangles), 0)
+
+    def test_hanging_start_keeps_the_waves_when_requested(self):
+        fabric = fabrics.add_fabric(document.new_garment("Waves"), "Canvas")
+
+        def positions(start):
+            return starting_shape(fabric, start, fabric_swatch.SPACING).positions
+
+        waves = positions("waves")
+        self.assertGreater(np.max(abs(waves[:, 2] - positions("waves 2")[:, 2])), .001)
+        hanging = positions("hanging")
+        self.assertAlmostEqual(hanging[:, 2].min(), -.8 * (RADIUS - PLATE))
+        np.testing.assert_allclose(positions("hanging with waves") - hanging,
+                                   waves - positions("flat"), atol=1e-12)
+
+    def test_default_preview_and_alternate_folds_keep_canvas_closer_than_leather(self):
+        g = document.new_garment("Preview")
+        samples = [fabrics.add_fabric(g, name) for name in ("Canvas", "Leather")]
+        values = []
+        for fabric in samples:
+            _, points, triangles = fabric_swatch.drape(fabric)
+            values.append(100 * coefficient(points, triangles))
+        scores = [values]
+        for start in ("waves 2", "hanging with waves"):
+            scores.append([drape(f, start)[0] for f in samples])
+        canvas, leather = zip(*scores)
+        self.assertLess(max(canvas), min(leather), scores)
+
+    def test_settled_drape_from_flat_and_hanging_starts(self):
+        # Use fewer points than the full 10 mm measurement.
+        g = document.new_garment("Drape")
+        samples = [fabrics.add_fabric(g, name) for name in ORDER]
+        for start in ("flat", "waves", "hanging"):
+            with self.subTest(start=start):
+                values = [drape(f, start, spacing=.015)[0] for f in samples]
+                self.assertTrue(np.all(np.diff(values) > 0), dict(zip(ORDER, values)))
+                self.assertGreater(values[-1] - values[0], 40)
+
     def test_picture_leaves_the_open_file_alone(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         g = document.new_garment("Swatch")

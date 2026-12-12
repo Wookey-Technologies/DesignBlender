@@ -152,7 +152,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 22; }
+DBS_API uint32_t dbs_version() { return 24; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -650,6 +650,28 @@ DBS_API int dbs_start(dbs_session* s, double gravity, double floor, double radiu
             s->holds.prepare(scene);
         }
         s->started = true;
+    });
+}
+
+// One clamped swatch. A small dynamic step can mean the local sweeps have
+// stalled. Solve all free points together and check the remaining force.
+DBS_API int dbs_settle_swatch(dbs_session* s)
+{
+    return guarded(s, [&] {
+        auto& scene = s->scene;
+        require(s->started && scene.topology.meshes.size() == 1 && s->cloth.seams.empty() &&
+                std::any_of(s->locked.begin(), s->locked.end(), [](auto held) { return held; }),
+                "Hold part of the swatch flat before settling it.");
+        require(scene.beginSettle(), scene.diagnostic.message);
+        for (unsigned batch = 0; batch < 100; ++batch)
+        {
+            require(scene.step(1./120, 10), scene.diagnostic.message);
+            const auto& m = scene.settleMetrics;
+            const double weight = m.forceComponentL2N[6];
+            if (scene.lastStepMaxDisplacement < .00005 && m.forceL2N <= .005 * weight)
+                return;
+        }
+        throw std::runtime_error("The swatch did not settle.");
     });
 }
 

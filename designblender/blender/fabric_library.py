@@ -92,6 +92,17 @@ def picture(path):
         return None
 
 
+def _previous_picture(path, data):
+    """Reuse a picture only when the saved values and color still match."""
+    try:
+        old = _read(path)
+    except FabricFileError:
+        return None
+    if all(old.get(key) == data[key] for key in VALUES):
+        return _beside(path, old, "picture", _PICTURE)
+    return None
+
+
 def values(path):
     """The name, physical values and color of a saved fabric, checked."""
     data = _read(Path(path))
@@ -118,6 +129,7 @@ def save(root, garment, fabric, name, replace=False):
         raise FileExistsError(f"A fabric named '{display}' is already saved")
     data = {"fabric_name": display, "format": _FORMAT}
     data.update((key, getattr(fabric, key)) for key in VALUES)
+    data["color"] = list(fabric.color)
     made, warnings = [], []
     try:
         material = _portable_material(root, garment, fabric, made, warnings)
@@ -126,7 +138,12 @@ def save(root, garment, fabric, name, replace=False):
         try:
             data["picture"] = _save_picture(fabric, material, path)
         except (RuntimeError, OSError, ValueError) as error:
-            warnings.append(f"no picture was made: {error}")
+            previous = _previous_picture(path, data) if replace else None
+            if previous:
+                data["picture"] = previous.name
+                warnings.append(f"kept the previous picture: {error}")
+            else:
+                warnings.append(f"no picture was made: {error}")
         saved_files.write_json(path, data, _TEMPORARY)
         saved_files.remove_companions(path, _LOOK, keep=data["look"])
         saved_files.remove_companions(path, _PICTURE, keep=data.get("picture"))
