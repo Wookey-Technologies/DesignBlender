@@ -821,7 +821,7 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     // Outfits and animation gathered these with ordinary contacts, in the same order.
 
     if(!topology.outfit&&!animatedBody&&trajectory.exact()&&!trajectory.analytic())
-        appendRestNearSelfBounds(topology,positions,faceBvh,edgeBvh,b,parallelFor,&candidateCache);
+        appendRestNearSelfBounds(topology,positions,faceBvh,edgeBvh,b,parallelFor,cacheCandidates?&candidateCache:nullptr);
     for(const auto& stitch:seams.stitches)if(seams.progress>0&&stitch.initialGap>1e-12){
         Vec3 d{};for(unsigned k=0;k<4;++k)if(stitch.weights[k]!=0)d+=positions.get(stitch.vertices[k])*stitch.weights[k];
         auto n=unit(d);b.sewingSupports.push_back({stitch.vertices,stitch.weights,n,dot(n,d)});}
