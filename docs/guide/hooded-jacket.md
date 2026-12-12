@@ -1,0 +1,136 @@
+# Hooded jacket
+
+[Guide contents](README.md)
+
+Make a zipped jacket with set-in sleeves, rib cuffs and a shaped three-panel
+hood. A set-in sleeve has a curved cap sewn into the armhole. Rib bands are
+shorter than the openings they join, so they draw the sleeve ends and hem in.
+
+## Add the starter
+
+1. Choose your body's mesh in **DesignBlender > Starters > Body**. Start with
+   a standing body with its arms away from its sides. Set Scene **Unit Scale**
+   to **1.0**. The body can face any direction about the vertical axis.
+2. Choose **Hooded Jacket**, then **Add**. Human guides measure and place the
+   jacket on the chosen body. If the guides or openings do not fit, Add
+   leaves your work unchanged. Choose **Manual at Cursor** to arrange the
+   pieces yourself with **G/R/S** and pins. See [Dress any body](any-body.md).
+3. Open **Adjust Last Operation** with **F9** to change the draft measurements.
+   **Length** includes the hem band; **Sleeve Length** includes the cuff.
+   **Ease** is extra room around the chest and hem. The cuffs have their own
+   girth. Adding ease to the body does not enlarge the rib bands.
+4. Open the **Pattern Editor** and frame the pattern. There are eleven pieces:
+   two fronts, a back, two sleeves, two cuffs, a hem band and three hood panels.
+   The left and right pieces are linked mirrors. The fronts have a zipper
+   already sewn from the bottom of the band to the neckline.
+
+![The jacket pattern has curved sleeve caps and hood sides, a center hood strip, and three narrow rib bands.](images/jacket-pattern.jpg)
+
+The starter uses **Sweatshirt Fleece** for the body and hood, and **Rib Knit**
+for the cuffs and hem band. Change their colors in **Pattern > Fabric**.
+Keep their stretch settings for the first drape. A stiff woven fabric needs a
+larger band and different sleeve ease.
+
+## Sew and settle
+
+Orbit the starting jacket before simulating. The cloth must clear the body and
+other pieces. In particular, cuffs belong at the wrists, rather than over the
+hands. The hood sides must stand outside the head and above the shoulders.
+To start the drape again, select the jacket pieces and use **Placement > Reset**.
+The starter sleeves and cuffs return to their nearly closed arrangement around
+the arms. You can reset just the cuffs without moving the other cloth.
+If you change their Placement controls, Reset follows those settings instead.
+
+![The separate panels start clear of the body, with cuffs at the wrists and the crown strip above the head.](images/jacket-start.jpg)
+
+In **Simulation**, turn **Gravity** off, leave **Floor** off, and enable
+**Stop When Settled**. Click **Simulate** and let this first run stop by itself.
+The panels sew together while staying near their starting height. This can
+take several minutes on a detailed body; wait for the automatic stop even if
+the gap lines have disappeared. Gravity can pull a nearly closed seam against the body before the sewing finishes.
+
+Then turn **Gravity** on and click **Simulate** again. Let the sewn jacket hang
+and stop by itself. These are two stages of the same fit; no seam lifts or
+cloth grabs are needed. Do not stop and restart an unfinished sewing pass to
+force it to close. The first run must finish before the hanging stage. If it
+stalls, inspect its placement and paired ends; see [Troubleshooting](troubleshooting.md).
+
+Run **Checks > Check Garment** with **Show > Simulated**. Require no body
+penetrations, crossing cloth, open seams or flipped seams. The three length
+differences at the cuff and hem joins are intentional gathers: the rib is
+shorter than the main cloth. A length difference elsewhere needs correction.
+
+Inspect the front, both sides, back and above. Sleeves should hang from the
+shoulders, cuffs should draw in at the wrists, and the hem band should sit
+against the lower body. The hood should have a rounded crown and an unobstructed
+face opening. A clean check report does not judge the silhouette for you.
+
+![The sewn jacket viewed from the front, side and back.](images/jacket-draped.jpg)
+
+## Finish the jacket
+
+Stop simulation before adding details. Return to **Pattern Editor** and choose
+**Edit Shape**. Shift-click the outer face curve of each side hood and the short
+top edge of **Center Hood**. In **Pattern > Topstitching**, click **Add
+Topstitching**. Set **Offset (mm)** to **3** and **Stitch Length (mm)** to **3**. Select the center-front seam with **Select Seam**: its **Zipper** panel
+lets you change **Width**, **Color** and **Closed**. Keep **Closed 1** for this
+first finished jacket. Opening it changes which part is sewn during the next
+simulation; it does not cut a second opening.
+
+Return to **3D Viewport**. In **DesignBlender > Finished Mesh**, set
+**Density** to **2** and click
+**Create Finished Mesh**. This smooths the sewn drape. Check the neckline,
+underarms, cuffs and hood again; smoothing cannot repair an open seam or a bad
+fit. Turn off **Placement > Show Guides** for a clear final view.
+Save the .blend file to keep both the editable pattern and drape.
+
+![The finished jacket retains its front zipper, contrasting rib bands and rounded hood.](images/jacket-finished.jpg)
+
+Leave space on the lower fronts for patch pockets. Add them after the base
+jacket fits, when sewn patch pockets are available; a drawn pocket outline or
+visible thread row alone does not attach a pocket to the cloth.
+
+## Draft a hood to match a neckline
+
+Measure the sewn front and back neck paths with the **Seam** panel's lengths,
+excluding the front opening. Their total is the hood's neck-edge length.
+Draw a hood side from neck front to neck back, then up a curved back and over a
+rounded crown to the face opening. Give the front room for the forehead and
+chin. Mirror it for the other side.
+
+For a two-panel hood, each lower edge takes half the neckline; sew the back
+and crown edges together. For a three-panel hood, subtract the center strip's
+neck width from the total before dividing the rest between the two sides.
+Match each long side of the strip to the curved back-and-crown run. The starter
+uses this construction. A square corner above the head makes a box, not a
+rounded crown. Check both flat lengths and the starting shape in 3D.
+
+## Add cuffs and a hem band
+
+Measure the sleeve opening and body hem. Draw rectangular bands of the wanted
+finished height, with their long edges shorter than those openings. Use a
+stretch fabric. The starter's cuffs are about 69% of the sleeve openings;
+the hem band is less strongly gathered. These are starting choices for fleece
+and rib, not measurements for every fabric or body.
+
+Sew one long band edge to the opening. Close the cuff's short ends together.
+Keep the jacket hem band's short ends in the center-front zipper, so the band
+opens with the jacket. Use **Shift-click** in **Sew Edges** to collect a path
+across several pieces. Pair sleeve underarms with cuff underarms and match
+center-back marks. Place the band clear of the main cloth before simulating.
+Do not sew two exactly overlapping cut surfaces and expect contact to choose
+which side each should occupy.
+
+## Make a side opening
+
+Decide the opening's length before sewing the side. Use **Sew Part** to sew the
+closed section below it and make a separate seam along the opening. Select
+that second seam and choose **Seam > Add Zipper**. Set **Closed** to the amount
+wanted, measured from the seam's starting end. Use the zipper's **Flip** control if the stop
+belongs at the other end. Leave the hem and waistband ends open at that side
+as well if the opening must pass through them. Inspect the seam ticks, place
+both sides clear of the body, and simulate again.
+
+This gives a side zip without drafting an overlapping fly flap. A fly also
+needs an outside overlap and an inner facing; a zipper's visible width does
+not add those pieces to the flat pattern.

@@ -19,6 +19,7 @@ from . import body_guides, curves, document, editing, fabrics, mirroring, pickin
 from .document import Edge, Garment, Layout, Notch, Pair, Piece, Placement, Span, piece_edges
 from .editing import EditError, _vec, edge_curve
 
+# Append new kinds: Blender saves the enum number in older files.
 STARTER_KINDS = (
     ("tube", "Tube", "2 to 6 panel straight or tapered sleeve, neck, leg or tail"),
     ("scarf", "Scarf", "Looped neck scarf with hanging front ends"),
@@ -28,10 +29,11 @@ STARTER_KINDS = (
     ("sleeveless_top", "Sleeveless Top", "Shaped front and back top with curved neckline and armholes"),
     ("tshirt", "T-shirt", "Top with matched two-piece sleeves"),
     ("trousers", "Trousers", "Four-panel trousers with curved rise and matched leg seams"),
+    ("hooded_jacket", "Hooded Jacket", "Zipped jacket with a three-panel hood, sleeves, cuffs and a hem band"),
 )
 STARTER_IDS = tuple(item[0] for item in STARTER_KINDS)
 AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
-HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape")
+HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket")
 
 _SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
 _NOT_LENGTHS = ("panels", "style", "flare", "sweep")
@@ -2266,6 +2268,9 @@ def draft_trousers(
 def default_measurements(kind, scale=1.0):
     """Proportional measurements in meters, scaled by `scale` (1.0 = 1.7 m body)."""
     s = _check_positive(scale, "Scale", minimum=1e-3)
+    if kind == "hooded_jacket":
+        from . import starter_jacket
+        return starter_jacket.default_measurements(s)
     if kind == "tube":
         return {"panels": 4, "start_girth": 0.36 * s, "end_girth": 0.36 * s, "length": 0.30 * s, "ease": 0.04 * s}
     if kind == "scarf":
@@ -2297,6 +2302,7 @@ def default_measurements(kind, scale=1.0):
 
 def draft(kind, **measurements):
     """Draft one starter garment by kind."""
+    from . import starter_jacket
     builders = {
         "tube": draft_tube,
         "scarf": draft_scarf,
@@ -2306,6 +2312,7 @@ def draft(kind, **measurements):
         "sleeveless_top": draft_sleeveless_top,
         "tshirt": draft_tshirt,
         "trousers": draft_trousers,
+        "hooded_jacket": starter_jacket.draft_jacket,
     }
     if kind not in builders:
         raise StarterError(f"Unknown starter kind {kind!r}")
@@ -2368,6 +2375,9 @@ def _max_torso_girth(verts, tris, z_lo, z_hi, cx, half_x, samples=7):
 
 def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=None):
     """Derive starter measurements in meters from fitted human body guides."""
+    if kind == "hooded_jacket":
+        from . import starter_jacket
+        return starter_jacket.measurements(guides, body_vertices, body_triangles)
     by_name = _guide_by_name(guides)
     torso = by_name.get("Torso")
     neck = by_name.get("Neck")
@@ -2515,12 +2525,16 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
     return default_measurements(kind, scale)
 
 
-def place_on_human_guides(garment, kind, guides, facing_y=1):
+def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None, body_triangles=None):
     """Place a starter garment onto fitted human guides, clear of the body.
 
     Copies `guides` into `garment.guides` (reusing matching IDs) and sets each
     piece's placement so front/back/left/right align with `facing_y` (+1 or -1).
     """
+    if kind == "hooded_jacket":
+        from . import starter_jacket
+        starter_jacket.place(garment, guides, facing_y, body_vertices, body_triangles)
+        return
     by_name = {}
     garment.guides = []
     for g in guides:
@@ -2757,7 +2771,7 @@ def placement_problems(garment, kind, center, direction, radius, root_matrix=Non
             # The neck arcs lie between the first and last straight side edges.
             sides = [i for i, e in enumerate(piece.outline) if curves.is_line(edge_curve(piece, e))]
             edges = piece.outline[sides[0] + 1:sides[-1]]
-        elif piece.name in ("Front", "Back"):
+        elif piece.name in ("Front", "Back", "Left Front", "Right Front"):
             edges = piece.outline
         else:
             continue

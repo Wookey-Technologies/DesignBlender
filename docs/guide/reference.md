@@ -19,14 +19,19 @@ Operation** redo panel right afterward.
 Built-in starters: **Tube** (2 to 6 panels, straight or tapered, for a neck,
 leg, arm, tail or trunk), **Scarf**, **Poncho** (round or square with a neck
 opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
+**Hooded Jacket** (zipped front, three-panel hood, sleeves and rib bands),
 **T-shirt** and **Trousers**.
+
+For the [Hooded Jacket](hooded-jacket.md), sew with **Gravity** off and
+**Stop When Settled** on. Let that run stop, then enable Gravity and simulate
+again to hang the sewn jacket.
 
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
 | **Body** | Choose the target body mesh right at the top of the **Starters** panel before adding or wrapping a starter. | Shared with **Simulation > Body**. |
-| **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho** and **Cape**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
+| **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape** and **Hooded Jacket**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
 | **Manual at Cursor** | Draft the chosen built-in starter at the 3D cursor for hand placement. | Uses free placements without automatic body clearance. Move, rotate and scale with **G/R/S**, adjust the openings and use pins before simulating. |
-| **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the limb or trunk to set the length. | Shows the local cross-section ring square to the limb's centerline while hovering, or reports when no closed loop exists there. **Tube**, **Scarf** and **Skirt** take their girth, center and direction from that cross-section plus ease; a tapered **Tube** also measures the dragged end. Tops, trousers, capes and ponchos need fitted guides or **Manual at Cursor**; a skin point does not establish their openings. **Esc** or right-click cancels. |
+| **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the limb or trunk to set the length. | Shows the local cross-section ring square to the limb's centerline while hovering, or reports when no closed loop exists there. **Tube**, **Scarf** and **Skirt** take their girth, center and direction from that cross-section plus ease; a tapered **Tube** also measures the dragged end. Tops, jackets, trousers, capes and ponchos need fitted guides or **Manual at Cursor**; a skin point does not establish their openings. **Esc** or right-click cancels. |
 | **Save as Starter** | Saves the active garment's pattern, seams, fabrics, graphic image references, starting placements and 3D fold choices (without the draped shape) under a name in the extension data folder. | Folded starters keep their curved guide placements. Supports any Unicode name without file collisions and writes atomically. Saved starters appear in the same starter menu and dropdown. Loading validates the file, assigns fresh IDs, and can either start a new garment or **Add to Current Garment**. Replacing an existing name or deleting a saved starter asks for confirmation. |
 
 ## Drawing

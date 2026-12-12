@@ -17,6 +17,7 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 
 - [First garment: a sleeveless top](first-garment.md) — from an empty scene to a finished mesh and export.
 - [Trace a paper pattern](trace-a-picture.md) — bring a photo or scan to real size and draw over it.
+- [Hooded jacket](hooded-jacket.md) — a zipped starter with a shaped hood and rib bands.
 - [Dress any body](any-body.md) — a neck tube on a four-legged form, with free placement.
 - [Make three colorways](colorways.md) — compare looks on one drape and choose them for export.
 - [Loose Sansar test garments](../../test-garments/README.md) — sample patterns, cloth-only v1 and v2 files and rebuild steps for the published reference bodies.
@@ -57,7 +58,8 @@ Save your .blend file to keep the editable garment. DXF, SVG and Sansar GLB
 exports are separate deliverables. **Sansar export has not been tried in the
 Sansar client. DXF files from other programs are untested.**
 
-The screenshots are from Blender 5.3.1 on macOS. To rebuild them, see the run
+The screenshots are from Blender 5.3.1 on macOS. To rebuild the first garment
+and four-legged form pictures, see the run
 comment in [make_images.py](../../tests/guide/make_images.py). That script is
 separate from the test suites and writes its working Blender files to the
 temporary folder you give it.

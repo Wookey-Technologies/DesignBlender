@@ -194,3 +194,23 @@ def test_starters_manual_cursor_and_refusal_undo(ui):
     yield
     assert state.root(bpy.context) is None
     assert bpy.context.scene.designblender.body.name == "Limb"
+
+
+def test_starters_hooded_jacket_and_undo(ui):
+    _clear_extra_objects()
+    yield from _setup_3d_view(ui, target=(0.0, 0.0, 0.0), distance=2.4)
+    bpy.context.scene.designblender_starters.starter = 'hooded_jacket'
+    yield
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before jacket')
+        assert bpy.ops.designblender.add_starter('INVOKE_DEFAULT', True, kind='hooded_jacket') == {'FINISHED'}
+    yield
+    g = ui.garment()
+    assert len(g.pieces) == 11 and len(g.seams) == 21
+    assert sum(s.zipper is not None for s in g.seams) == 1
+    ui.screenshot('starters_hooded_jacket')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context) is None
+    ui.area.spaces.active.show_region_ui = False

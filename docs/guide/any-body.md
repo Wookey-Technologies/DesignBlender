@@ -4,7 +4,7 @@
 
 Choose a pattern with openings for the parts it must pass around. A shirt with
 two sleeves cannot cover extra arms or wings without changes to the pattern.
-**Add Starter** tries standing human guides for tops, trousers, capes and
+**Add Starter** tries standing human guides for tops, jackets, trousers, capes and
 ponchos. If the body or the starter's openings cannot follow those guides,
 it refuses without adding cloth. Choose **Manual at Cursor** to draft for hand
 placement: use **G/R/S**, adjust the openings and use pins before simulating.
@@ -17,7 +17,7 @@ flare so the flat pieces can be cut; use **F9** to adjust it. Give a smooth
 limb tube support with a pin or **Attach to Body** if it slides off.
 
 **Around Body** measures tubes, scarves and skirts. One skin point cannot
-establish the torso, neck and limb openings of a top, trousers, cape or poncho;
+establish the torso, neck and limb openings of a top, jacket, trousers, cape or poncho;
 those starters need fitted guides or **Manual at Cursor**. A bent torso, extra
 limbs or wing roots can make a human starter unsuitable. Use another starter
 or change the pattern instead of forcing the guides onto that body.
