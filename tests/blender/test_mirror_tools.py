@@ -190,5 +190,7 @@ class MirrorToolsTest(unittest.TestCase):
                     matches = [k.idname for k in keymap.keymap_items if k.type == "D" and k.alt
                                and not (k.shift or k.ctrl or k.oskey)]
                     self.assertEqual(matches, ["designblender.mirror_copy"] if config == keys.addon else [])
-        self.assertLess(bpy.types.DESIGNBLENDER_PT_piece.bl_order, mirror_tools.DESIGNBLENDER_PT_mirror.bl_order)
+        inspector = bpy.types.DESIGNBLENDER_PT_selected_item
+        self.assertEqual(inspector.bl_parent_id, "DESIGNBLENDER_PT_garment")
+        self.assertLess(bpy.types.DESIGNBLENDER_PT_garment.bl_order, mirror_tools.DESIGNBLENDER_PT_mirror.bl_order)
         self.assertLess(mirror_tools.DESIGNBLENDER_PT_mirror.bl_order, bpy.types.DESIGNBLENDER_PT_fabric.bl_order)

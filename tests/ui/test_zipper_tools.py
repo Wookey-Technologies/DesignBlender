@@ -11,7 +11,7 @@ from designblender.blender.delaunay import cdt
 from blender.test_zipper_mesh import hanging, panels, simulate_panels
 from run_blender_tests import solver_threads
 from test_fabric_panels import _drag_slider, _find_slider, _open_sidebar
-from test_finished_mesh import _click
+from panel_helpers import click_property, find_property
 
 
 def test_zipper_controls_drag_undo_redo_escape_and_flip(ui):
@@ -42,13 +42,12 @@ def test_zipper_controls_drag_undo_redo_escape_and_flip(ui):
         bpy.ops.ed.undo_push(message='Half closed')
     sidebar = yield from _open_sidebar(ui)
     ui.screenshot('zipper_controls')
-    top = sidebar.y + sidebar.height
     for field, dx in (('closed', 70), ('width', 70)):
         read = lambda: getattr(bpy.context.scene.designblender_zipper, field)
         before = read()
         text = state.root(bpy.context)[store.PROPERTY]
-        offset = 425 if field == 'closed' else 451
-        position = yield from _find_slider(ui, sidebar, read, top-offset, top-offset-28, dx=dx)
+        _, y = yield from find_property(ui, sidebar, field)
+        position = yield from _find_slider(ui, sidebar, read, y, y - 1, dx=dx)
         assert position is not None, f'Could not find zipper {field}'
         assert read() == before, (field, before, read(), position)
         yield from _drag_slider(ui, *position, dx=dx)
@@ -68,7 +67,7 @@ def test_zipper_controls_drag_undo_redo_escape_and_flip(ui):
         yield from _drag_slider(ui, *position, dx=dx, cancel=True)
         assert state.root(bpy.context)[store.PROPERTY] == text
     before = ui.garment().seams[0]
-    yield from _click(ui, sidebar.x+sidebar.width//2, top-509)
+    yield from click_property(ui, sidebar, 'flip_zipper()')
     yield
     flipped = ui.garment().seams[0]
     assert flipped.a[0].start == before.a[0].end
@@ -82,7 +81,7 @@ def test_zipper_controls_drag_undo_redo_escape_and_flip(ui):
         bpy.ops.ed.redo()
     yield
     assert ui.garment().seams[0] == flipped
-    yield from _click(ui, sidebar.x+sidebar.width//2, top-409)
+    yield from click_property(ui, sidebar, 'toggle_zipper()')
     yield
     assert ui.garment().seams[0].zipper is None
 

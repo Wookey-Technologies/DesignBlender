@@ -50,24 +50,39 @@ Press **T** if it is hidden. Hold a button for its flyout; the header names the
 active tool. Number-row keys **1–6** choose the main tools (see the reference).
 A new editor starts with **Select Piece**. Click to select a piece or
 Shift-click to add or remove it. The right sidebar opens with **N**; choose **Pattern**
-for **Garment**, **Piece**, **Fabric** and the other pattern panels. Some panels
-appear only after selecting the right kind of item. **Pattern Files** is in the
-editor header. Use **Paper Patterns** for paper PDFs and cutting layouts,
-**Pattern > Graphics / Logos** for placed artwork, and **Fabric > Fabric Print**
-for a repeating fabric image.
+for **Garment** and its fixed **Selected Item** inspector. Select a piece, point,
+edge, seam or graphic to change what that inspector edits. Use **Fabric** for
+presets, color, textures and roughness; expand **Fabric behavior** for physical
+coefficients. **Details** holds **Graphics / Logos** and **Topstitching**.
+**Pattern Files** is in the editor header.
+Use **Paper Patterns** for paper PDFs and cutting layouts and **Fabric > Fabric Print**
+for repeating fabric images.
 
 Return another area to **3D Viewport**. Press **N** and choose **DesignBlender**
-for **Steam**, **Fit Map**, **Colorways**, **Placement**, **Starters**, **Simulation**, **Checks**, **Sansar Export**
-and **Finished Mesh**. Expand a heading to open a panel. Drag the sidebar's left
-edge to make long labels readable. Starters are also available from the Pattern
+for **Starters**, **Simulation**, **Placement**, **Pins**, **Fit Map**, **Checks**,
+**Finished Mesh** and **Sansar Export**, in that workflow order. **Game Asset**
+appears after making a finished mesh. Optional panels
+start closed. Simulation keeps **Fit**, **Gravity** and **Floor** above changing
+run feedback; **Animation** starts closed. The 3D View header also has
+**Simulate / Stop**, available while the sidebar is scrolled. Starters compact
+to **Add another garment** once a garment exists. Starters are also available from the Pattern
 Editor's **Garment** panel and the 3D View **Add > Garment Starter** menu.
-Placement, Starters, Measure and cloth handling use the 3D View;
-drawing and sewing use the Pattern Editor.
+Use the 3D View for **Around Body**, placement, measuring and handling cloth.
+Draw and sew in the Pattern Editor.
 
-Keep the **Garment** field set to the garment you are editing. Set **Body** to
-the mesh that the cloth should rest on. The body can have any size, shape, pose
+Keep the **Garment** field set to the garment you are editing. Choose the
+mesh that the cloth should rest on in **Starters > Body** before adding a
+garment. Once a garment is active, the field moves to **Simulation > Body**. The body can have any size, shape, pose
 or facing. Human guides are optional. **Simulate** is the add-on's drape button;
 Blender's timeline Play button does not start it.
+
+In **Placement**, use **Select Whole Garment**, then ordinary **G**, **R** and
+uniform **S** to move, rotate and size the whole garment. The target summary
+above the placement actions shows selected pattern pieces or **Choose piece**.
+Click **Choose Piece** to clear whole-piece selection and use the list.
+**Place Free** and **Place Piece** work without guides. Human guide creation,
+facing, visibility and region buttons are in the closed **Human placement
+guides (optional)** section.
 
 Save your .blend file to keep the editable garment. DXF, SVG and Sansar GLB
 exports are separate deliverables. **Sansar export has not been tried in the

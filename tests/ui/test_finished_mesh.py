@@ -11,6 +11,7 @@ from designblender.core import fabrics
 from blender.test_check_tools import _make_draped_tube
 from test_fabric_look import _image
 from test_simulate import until
+from panel_helpers import find_property, sidebar_width
 
 
 def test_finished_mesh_partial_warning_persists_until_closed_update(ui):
@@ -74,6 +75,42 @@ def _view(ui):
         ui.send("WHEELDOWNMOUSE", "PRESS")
         yield
     yield
+    drawn = []
+    def seen(self, context):
+        drawn.append(True)
+    finished_mesh.DESIGNBLENDER_PT_finished_mesh.append(seen)
+    try:
+        state.redraw(bpy.context)
+        yield
+        yield
+        if not drawn:
+            # Game Asset appears below Finished Mesh once a finish exists.
+            offset = 27 if finished_mesh.find(state.root(bpy.context)) else 0
+            yield from _click(ui, sidebar.x + 25, sidebar.y + 150 + offset)
+            assert drawn, 'Finished Mesh did not open'
+        ui.at = sidebar.x + 80, sidebar.y + 80
+        for _ in range(20):
+            ui.send('WHEELDOWNMOUSE', 'PRESS')
+            yield
+    finally:
+        finished_mesh.DESIGNBLENDER_PT_finished_mesh.remove(seen)
+
+
+def test_finished_mesh_narrow_panel_keeps_explanation_and_choices(ui):
+    root, _, _ = _make_draped_tube()
+    text = root[store.PROPERTY]
+    yield from _view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    yield from sidebar_width(ui, sidebar, 190)
+    assert 160 <= sidebar.width < 240, sidebar.width
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(30):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    yield from find_property(ui, sidebar, 'topology')
+    ui.screenshot('finished_panel_narrow')
+    assert root[store.PROPERTY] == text
+    yield from sidebar_width(ui, sidebar, 275)
 
 
 def test_finished_mesh_panel_undo_redo_update_and_simulation(ui):
@@ -84,7 +121,7 @@ def test_finished_mesh_panel_undo_redo_update_and_simulation(ui):
     with ui.context():
         bpy.ops.ed.undo_push(message="Before finished mesh")
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
-    yield from _click(ui, sidebar.x + sidebar.width // 2, sidebar.y + 48)
+    yield from _click(ui, *(yield from find_property(ui, sidebar, 'create_finished_mesh()')))
     obj = finished_mesh.find(state.root(bpy.context))
     assert obj is not None
     name = obj.name
@@ -102,17 +139,19 @@ def test_finished_mesh_panel_undo_redo_update_and_simulation(ui):
     assert obj.name == name
     assert root.designblender_finish.show == "FINISHED"
     # Density, thickness, Update and Show are driven through the actual panel.
-    yield from _click(ui, sidebar.x + sidebar.width - 42, sidebar.y + 74)
-    yield from _click(ui, sidebar.x + 20, sidebar.y + 100)
-    yield from _click(ui, sidebar.x + sidebar.width // 2, sidebar.y + 48)
+    _, y = yield from find_property(ui, sidebar, 'density')
+    yield from _click(ui, sidebar.x + sidebar.width - 42, y)
+    yield from _click(ui, *(yield from find_property(ui, sidebar, 'thickness')))
+    yield from _click(ui, *(yield from find_property(ui, sidebar, 'create_finished_mesh()')))
     assert finished_mesh.find(root) == obj
     assert root.designblender_finish.density == 2
     assert not obj.modifiers[1].show_viewport
-    yield from _click(ui, sidebar.x + 20, sidebar.y + 100)
-    yield from _click(ui, sidebar.x + sidebar.width // 4, sidebar.y + 23)
+    yield from _click(ui, *(yield from find_property(ui, sidebar, 'thickness')))
+    _, y = yield from find_property(ui, sidebar, 'show')
+    yield from _click(ui, sidebar.x + sidebar.width // 4, y)
     assert root.designblender_finish.show == "SIMULATED"
     assert not cloth.hide_viewport and obj.hide_viewport
-    yield from _click(ui, sidebar.x + 3 * sidebar.width // 4, sidebar.y + 23)
+    yield from _click(ui, sidebar.x + 3 * sidebar.width // 4, y)
     assert root.designblender_finish.show == "FINISHED"
     ui.screenshot("finished_panel_after")
     # The normal simulation entry point must reveal cloth before it starts.
@@ -266,9 +305,8 @@ def test_finished_mesh_body_clearance_panel_undo(ui):
     with ui.context():
         bpy.ops.ed.undo_push(message='Before finished clearance setting')
     sidebar = next(r for r in ui.area.regions if r.type == 'UI')
-    # Game Asset follows the existing finish, so these controls are higher now.
-    bottom = sidebar.y + 200
-    yield from _click(ui, sidebar.x + sidebar.width - 42, bottom + 74)
+    _, y = yield from find_property(ui, sidebar, 'density')
+    yield from _click(ui, sidebar.x + sidebar.width - 42, y)
     assert root.designblender_finish.density == 2
     p, t = surface(obj)
     assert not tree(p, t).overlap(tree(collision.positions, collision.triangles))
@@ -286,7 +324,7 @@ def test_finished_mesh_body_clearance_panel_undo(ui):
     root, obj = bpy.data.objects[root_name], bpy.data.objects[name]
     assert root.designblender_finish.density == 2
     np.testing.assert_array_equal(finish_clearance._positions(obj.data), after)
-    yield from _click(ui, sidebar.x + 20, bottom + 100)
+    yield from _click(ui, *(yield from find_property(ui, sidebar, 'thickness')))
     assert not root.designblender_finish.thickness
     p, t = surface(obj)
     assert not tree(p, t).overlap(tree(collision.positions, collision.triangles))
@@ -329,9 +367,8 @@ def test_finished_mesh_rebuild_for_chosen_body_click_confirmation_undo_and_pose(
     with ui.context():
         bpy.ops.ed.undo_push(message='Before body rebuild')
     sidebar = next(r for r in ui.area.regions if r.type == 'UI')
-    bottom = sidebar.y + 200  # Game Asset occupies the bottom of the sidebar.
     # The same panel row now offers Rebuild for Chosen Body instead of Update.
-    yield from _click(ui, sidebar.x + sidebar.width // 2, bottom + 48)
+    yield from _click(ui, *(yield from find_property(ui, sidebar, 'rebuild_for_body()')))
     yield
     ui.screenshot('rebuild_confirmation')
     assert finished_mesh.find(root) == old
@@ -339,7 +376,7 @@ def test_finished_mesh_rebuild_for_chosen_body_click_confirmation_undo_and_pose(
     yield from ui.key('ESC')
     assert finished_mesh.find(root) == old
     assert old[finish_armature._RIG] == first_rig
-    yield from _click(ui, sidebar.x + sidebar.width // 2, bottom + 48)
+    yield from _click(ui, *(yield from find_property(ui, sidebar, 'rebuild_for_body()')))
     yield
     yield from ui.key('RET')
     yield

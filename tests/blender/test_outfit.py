@@ -93,7 +93,7 @@ class OutfitTest(unittest.TestCase):
         shirt, jacket, coat = garments(3)[0]
         class Layout:
             def __init__(self):
-                self.labels, self.buttons = [], []
+                self.labels, self.buttons, self.sections = [], [], []
             def row(self, **options):
                 return self
             column = box = row
@@ -105,9 +105,13 @@ class OutfitTest(unittest.TestCase):
                 button = SimpleNamespace(name=name, **options)
                 self.buttons.append(button)
                 return button
+            def panel(self, name, *, default_closed):
+                self.sections.append((name, default_closed))
+                return self, self
         layout = Layout()
         with patch.object(simulate, '_message', ''):
             simulate.DESIGNBLENDER_PT_simulate.draw(SimpleNamespace(layout=layout), bpy.context)
+        self.assertIn(('designblender_other_garments', True), layout.sections)
         self.assertIn('Other Garments · inside to outside', layout.labels)
         self.assertTrue({'Shirt', 'Jacket', 'Coat (active)'}.issubset(layout.labels))
         for action in ('MODE', 'UNDER', 'OVER', 'IN', 'OUT'):

@@ -33,6 +33,7 @@ _PANELS = (
     (fabric_panels.DESIGNBLENDER_PT_edge, fabric_panels._selected_edge),
     (elastic_tools.DESIGNBLENDER_PT_treatments, lambda g: _pieces(g) or _edges(g)),
     (fabric_panels.DESIGNBLENDER_PT_fabric, _pieces),
+    (fabric_panels.DESIGNBLENDER_PT_fabric_behavior, _pieces),
     (stitch_tools.DESIGNBLENDER_PT_stitches, lambda g: _edges(g) or _chosen(g.stitches)),
     (trim_tools.DESIGNBLENDER_PT_trims, lambda g: _edges(g) or _chosen(g.trims)),
     (attachment_tools.DESIGNBLENDER_PT_attachment,
@@ -48,10 +49,13 @@ def _in_view(panel, shown, order):
         garment = state.garment(context)
         return garment is not None and context.mode == "OBJECT" and bool(shown(garment))
 
-    return type(panel.__name__ + "_3d", (Panel,), {
+    attrs = {
         "__module__": __name__, "__doc__": panel.__doc__, "bl_space_type": "VIEW_3D", "bl_region_type": "UI",
         "bl_category": "Selection", "bl_label": panel.bl_label, "bl_order": order,
-        "bl_options": getattr(panel, "bl_options", set()), "poll": classmethod(poll), "draw": panel.draw})
+        "bl_options": getattr(panel, "bl_options", set()), "poll": classmethod(poll), "draw": panel.draw}
+    if hasattr(panel, "bl_parent_id"):
+        attrs["bl_parent_id"] = panel.bl_parent_id + "_3d"
+    return type(panel.__name__ + "_3d", (Panel,), attrs)
 
 
 class DESIGNBLENDER_PT_selection(Panel):
@@ -70,7 +74,7 @@ class DESIGNBLENDER_PT_selection(Panel):
         layout.operator("wm.tool_set_by_id", text="Select on Cloth", icon="RESTRICT_SELECT_OFF",
                         depress=select_tools._tool_active(context)).name = select_tools.SelectTool.bl_idname
         layout.operator("wm.tool_set_by_id", text="Draw on Cloth", icon="GREASEPENCIL").name = 'designblender.draw_cloth_tool'
-        names = [name for name in (select_tools.describe(garment, item) for item in sorted(state.selection)) if name]
+        names = select_tools.selection_names(garment)
         for name in names[:_MAX_NAMES]:
             layout.label(text=name)
         if len(names) > _MAX_NAMES:

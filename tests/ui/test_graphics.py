@@ -13,6 +13,7 @@ from designblender.blender import fabric_look, fabric_panels, graphic_look, grap
 from designblender.core import editing, fabrics, graphics
 from graphic_samples import arrow_image, fixture
 from test_fabric_panels import _drag_slider, _find_slider, _open_sidebar
+from panel_helpers import find_property, property_bounds
 
 
 def _current(graphic_id):
@@ -213,6 +214,8 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
     image = arrow_image()
     state.selection.add(p.id)
     bpy.context.scene.designblender_graphic.existing_image = str(image.session_uid)
+    # Starting from the open piece library must still compact it on selection.
+    yield from _open_sidebar(ui, 'Details')
     with ui.context():
         assert bpy.ops.designblender.add_graphic('EXEC_DEFAULT', True, existing=True) == {'FINISHED'}
     yield
@@ -223,29 +226,22 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
     for _ in range(4):
         fabrics.add_fabric(work)
     store.save(root, work, undo_message='Ready graphic fields')
-    sidebar = yield from _open_sidebar(ui)
-    ui.at = sidebar.x + sidebar.width // 2, sidebar.y + sidebar.height // 2
-    for _ in range(30):
-        ui.send('WHEELDOWNMOUSE', 'PRESS')
-        yield
-    read_x = lambda: bpy.context.scene.designblender_graphic.x
-    open_x = None
-    # Extra fabric rows keep the collapsed Graphics header above Topstitching.
-    for header_y in (42,):
-        if open_x is not None:
-            break
-        ui.at = sidebar.x + 35, sidebar.y + header_y
-        ui.send('MOUSEMOVE', 'NOTHING')
-        yield
-        ui.send('LEFTMOUSE', 'PRESS')
-        yield
-        ui.send('LEFTMOUSE', 'RELEASE')
-        yield
-        for _ in range(20):
-            ui.send('WHEELDOWNMOUSE', 'PRESS')
-            yield
-        open_x = yield from _find_slider(ui, sidebar, read_x, sidebar.y + 185, sidebar.y + 150, dx=40, x_fraction=.55)
+    sidebar = yield from _open_sidebar(ui, 'Details')
+    open_x = yield from find_property(ui, sidebar, 'x')
     ui.screenshot('graphics_panel')
+    items = []
+    def inspect(self, context):
+        def fields(nodes):
+            for node in nodes:
+                yield node.get('rna', '')
+                yield from fields(node.get('items', []))
+        items[:] = fields(self.layout.introspect())
+    graphic_tools.DESIGNBLENDER_PT_graphics.append(inspect)
+    try:
+        ui.screenshot('graphics_active_inspector')
+        assert not any('existing_image' in field for field in items), 'Artwork library stayed open over the inspector'
+    finally:
+        graphic_tools.DESIGNBLENDER_PT_graphics.remove(inspect)
     assert state.selection == {graphic_id}, 'Sidebar click changed graphic selection'
     assert open_x is not None, 'Could not open Graphics panel'
     settings = bpy.context.scene.designblender_graphic
@@ -253,7 +249,9 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
         read = lambda: getattr(bpy.context.scene.designblender_graphic, field)
         original = read()
         text = state.root(bpy.context)[store.PROPERTY]
-        pos = yield from _find_slider(ui, sidebar, read, sidebar.y + 186, sidebar.y + 53, dx=40, x_fraction=.55)
+        _, _, bottom, top = yield from property_bounds(ui, sidebar, field)
+        y = (bottom + top) // 2
+        pos = yield from _find_slider(ui, sidebar, read, y, y - 1, dx=40, x_fraction=.30)
         assert pos is not None, f'Could not locate graphic {field}'
         assert state.root(bpy.context)[store.PROPERTY] == text
         yield from _drag_slider(ui, *pos, dx=40)
@@ -302,14 +300,6 @@ def test_graphics_panel_fields_images_order_undo_esc(ui):
     for _ in range(35):
         ui.send('WHEELDOWNMOUSE', 'PRESS')
         yield
-    # With no selection, Graphics has one label below its header.
-    ui.at = sidebar.x + 22, sidebar.y + 70
-    ui.send('MOUSEMOVE', 'NOTHING')
-    yield
-    ui.send('LEFTMOUSE', 'PRESS')
-    yield
-    ui.send('LEFTMOUSE', 'RELEASE')
-    yield
     ui.at = sidebar.x + 80, sidebar.y + 80
     for _ in range(35):
         ui.send('WHEELUPMOUSE', 'PRESS')

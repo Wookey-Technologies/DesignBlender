@@ -11,10 +11,10 @@ or the shape before a simulation run.
 | Symptom or message | What to do |
 | --- | --- |
 | No DesignBlender controls | Enable the add-on. Use Pattern Editor for flat tools and **3D Viewport > N > DesignBlender** for draping. |
-| A panel is missing | Select the item it edits: a whole piece for Piece, an internal line for Line, a seam for Seam. Press N and open Pattern. Scroll the sidebar if necessary. |
+| A panel is missing | Press N and open Pattern. Selected Item stays below Garment and edits the selected piece, point, edge or seam. Fabric and Details have their own tabs; physical coefficients are under Fabric behavior. |
 | **Create or choose a garment first** | Choose the garment in Garment, or draw a new piece in the Pattern Editor. |
 | Clicking a toolbar icon changes nothing | The icon selects a tool. Move onto its canvas and use it there. Watch the status bar for the next step. |
-| Placement moves an unexpected piece | Check the **Placing** heading at the top of Placement. Pattern Editor selection overrides the Piece list; clear it with Alt A under Select Piece, or select the pieces you want. |
+| Placement moves an unexpected piece | Check **Selected pieces (count/names)** above the placement actions. Whole-piece Pattern Editor selection takes precedence. Click **Choose Piece** there to clear it and use the list, or select the pieces you want in the Pattern Editor. Point and edge selection does not override the list. |
 | Undo restored the shape but not my selection | Selection is separate. Select the required items again. |
 | A typed movement goes the wrong way | With **X** or **Y**, type a signed distance: positive follows the positive pattern-table axis and negative follows the negative axis. Without a constraint, move the pointer toward the intended side before typing. |
 

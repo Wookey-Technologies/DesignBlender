@@ -11,6 +11,7 @@ from designblender.blender import body, drape_record, placement_tools, shape_obj
 from designblender.core import document, editing, placement
 from designblender.core.document import Pair
 from blender.test_placement_tools import make_standing_body
+from panel_helpers import find_property
 
 
 def test_uistart_review_select_whole_garment_in_local_view(ui):
@@ -28,6 +29,10 @@ def test_uistart_review_select_whole_garment_in_local_view(ui):
     try:
         assert not root.visible_get(viewport=ui.area.spaces.active)
         with ui.context():
+            root.hide_set(True)
+            assert not bpy.ops.designblender.select_whole_garment.poll()
+            assert bpy.context.view_layer.objects.active == cloth
+            root.hide_set(False)
             assert bpy.ops.designblender.select_whole_garment() == {'FINISHED'}
         assert root.visible_get(viewport=ui.area.spaces.active)
         with ui.context():
@@ -295,6 +300,14 @@ def test_paired_piece_drag_mirrors_and_toggles_guides(ui):
 
 
 def test_panel_slider_drag_is_one_undo_step(ui):
+    yield from _panel_slider_transaction(ui, guided=False)
+
+
+def test_guided_panel_slider_drag_is_one_undo_step(ui):
+    yield from _panel_slider_transaction(ui, guided=True)
+
+
+def _panel_slider_transaction(ui, guided):
     _, front_id, _ = _make_scene(ui, paired=False)
     yield from _setup_3d_view(ui)
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
@@ -305,50 +318,42 @@ def test_panel_slider_drag_is_one_undo_step(ui):
     for _ in range(35):
         ui.send("WHEELUPMOUSE", "PRESS")
         yield
-    # The whole-garment controls are above the piece's placement fields.
-    for _ in range(6):
-        ui.send("WHEELDOWNMOUSE", "PRESS")
-        yield
+    if not guided:
+        with ui.context():
+            bpy.ops.designblender.place_free()
+            bpy.ops.ed.undo_push(message='Free placement ready')
+    yield
     orig_place = ui.garment().piece(front_id).placement
+    assert (orig_place.guide is not None) == guided
     orig_positions = _shape().positions.copy()
-
-    # Search below the guide controls, allowing for panels above Placement.
-    found = False
-    x_start = sidebar.x + int(sidebar.width * 0.30)
-    for dy in range(sidebar.height - 140, 40, -16):
-        y = sidebar.y + dy
-        ui.at = (x_start, y)
-        ui.send("MOUSEMOVE", "NOTHING")
-        yield
-        ui.send("LEFTMOUSE", "PRESS")
-        yield
-        ui.at = (x_start + 35, y)
-        ui.send("MOUSEMOVE", "NOTHING")
-        yield
-        ui.at = (x_start + 70, y)
-        ui.send("MOUSEMOVE", "NOTHING")
-        yield
-        ui.send("LEFTMOUSE", "RELEASE")
-        yield
-        place = ui.garment().piece(front_id).placement
-        if place is not None and place.guide is None:  # this row was Place Free or the guide menu
-            with ui.context():
-                bpy.ops.ed.undo()
+    if guided:
+        # Bring the optional guide section below the placement summary into view.
+        for _ in range(4):
+            ui.send('WHEELDOWNMOUSE', 'PRESS')
             yield
-            yield
-            continue
-        if place != orig_place:
-            found = True
-            # Undo once must return all the way back (one undo step for the whole drag).
-            with ui.context():
-                bpy.ops.ed.undo()
-            yield
-            assert ui.garment().piece(front_id).placement == orig_place, \
-                "Dragging a placement field took more than one undo step"
-            assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
-            break
-    ui.screenshot("placement_slider_fields")
-    assert found, "Could not locate and drag a field in the Placement panel"
+        _, y = yield from find_property(ui, sidebar, 'remove_placement()')
+        ui.at = sidebar.x + 60, y - 77
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        yield
+        yield from ui.key('LEFTMOUSE')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(30 if guided else 10):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    if guided:
+        ui.screenshot('placement_guided_fields_ready')
+    field = 'height' if guided else 'location'
+    x_start, y = yield from find_property(ui, sidebar, field)
+    yield from _drag_pixels(ui, (x_start, y), (x_start + 70, y))
+    assert ui.garment().piece(front_id).placement != orig_place
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert ui.garment().piece(front_id).placement == orig_place, \
+        "Dragging a placement field took more than one undo step"
+    assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
+    ui.screenshot("placement_guided_slider_fields" if guided else "placement_slider_fields")
 
     root = state.root(bpy.context)
     obj = shape_object.find(root)
@@ -392,6 +397,25 @@ def test_panel_slider_drag_is_one_undo_step(ui):
     assert state.root(bpy.context)[store.PROPERTY] == committed
     assert placement_tools._field_edit is None
     np.testing.assert_array_equal(_shape().positions, positions)
+
+
+def test_choose_piece_does_not_insert_an_empty_undo_step(ui):
+    _, front, _ = _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    root = state.root(bpy.context)
+    initial = store.load(root).name
+    g = store.load(root)
+    g.name = 'Edited garment'
+    store.save(root, g, undo_message='Rename garment')
+    state.selection.add(front)
+    with ui.context():
+        assert bpy.ops.designblender.choose_placement_piece('EXEC_DEFAULT', True) == {'FINISHED'}
+    yield
+    assert not state.selection
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert ui.garment().name == initial, 'Choose Piece inserted an empty undo step'
 
 
 def test_placement_deleted_surface_is_removed_before_picking(ui):
@@ -509,3 +533,44 @@ def test_placement_sansar_and_checks_panels_at_default_width(ui):
         yield
     ui.area.spaces.active.show_region_ui = False
     yield
+
+
+def test_placement_target_switch_preserves_point_selection_and_whole_garment_transform(ui):
+    root, front, back = _make_scene(ui, paired=False)
+    yield from _setup_3d_view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    g = ui.garment()
+    point = next(iter(g.piece(front).points))
+    state.selection.clear()
+    state.selection.update((front, back, point))
+    bpy.context.scene.designblender_placement.piece = back
+    yield
+    yield
+    ui.screenshot('placement_selected_target')
+    ui.at = yield from find_property(ui, sidebar, 'choose_placement_piece()')
+    yield from ui.key('LEFTMOUSE')
+    assert state.selection == {point}, 'Choose Piece must only clear whole-piece selection'
+    assert [p.id for p in placement_tools._target_pieces(bpy.context, ui.garment())] == [back]
+    ui.screenshot('placement_chosen_target')
+    before = root[store.PROPERTY]
+    front_place = ui.garment().piece(front).placement
+    ui.at = yield from find_property(ui, sidebar, 'place_free()')
+    yield from ui.key('LEFTMOUSE')
+    assert ui.garment().piece(back).placement.guide is None
+    assert ui.garment().piece(front).placement == front_place
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == before
+    ui.at = yield from find_property(ui, sidebar, 'select_whole_garment()')
+    yield from ui.key('LEFTMOUSE')
+    root = state.root(bpy.context)
+    assert bpy.context.view_layer.objects.active == root
+    assert bpy.context.selected_objects == [root]
+    ui.at = ui.region.x + 150, ui.region.y + 150
+    yield from ui.key('G')
+    yield from ui.key('Z')
+    yield from ui.type('0.2')
+    yield from ui.key('RET')
+    assert abs(root.location.z - .2) < 1e-6
+    ui.screenshot('placement_whole_garment')

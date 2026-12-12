@@ -4,6 +4,7 @@ import bpy
 
 from designblender.blender import fabric_panels, state, store
 from designblender.core import document, lines, mirror_sewing, mirroring, sewing, sizes, symmetry
+from panel_helpers import find_property
 from test_fabric_panels import _drag_slider, _find_slider, _open_sidebar
 from test_shape_tools import saved, start_drag, undo_redo
 
@@ -171,12 +172,12 @@ def test_mirror_sewing_copy_fold_and_zipper_fields_undo_escape(ui):
         bpy.ops.view2d.zoom_out()
         bpy.ops.view2d.zoom_out()
     ui.screenshot("mirror_sewing_options")
-    top = sidebar.y + sidebar.height
-    for group, field, upper, lower, delta in (("zipper", "closed", 425, 453, -30), ("seam", "angle", 525, 560, 30)):
+    for group, field, delta in (("zipper", "closed", -30), ("seam", "angle", 30)):
         settings = getattr(bpy.context.scene, "designblender_" + group)
         read = lambda: getattr(settings, field)
         before = saved()
-        pos = yield from _find_slider(ui, sidebar, read, top-upper, top-lower, dx=delta)
+        _, y = yield from find_property(ui, sidebar, field)
+        pos = yield from _find_slider(ui, sidebar, read, y, y - 1, dx=delta)
         assert pos is not None, (group, field)
         assert saved() == before
         yield from _drag_slider(ui, *pos, dx=delta)

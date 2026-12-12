@@ -9,7 +9,8 @@ from designblender.blender import pattern_editor, shape_object, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import document, lines, meshing, mirroring, sewing, shaping
 from pleat_samples import panel
-from test_shape_tools import saved
+from panel_helpers import click_property
+from test_shape_tools import close_shape_panel, open_shape_panel, saved
 
 
 def create(ui, **kwargs):
@@ -211,27 +212,13 @@ def test_pleat_panel_button_and_settings(ui):
     yield
     yield from ui.click((.12, .06))
     assert state.selection == {lid}
-    ui.area.spaces.active.show_region_ui = True
-    yield
-    region = next(r for r in ui.area.regions if r.type == 'UI')
-    region.active_panel_category = 'Pattern'
-    yield
-    scale = bpy.context.preferences.system.ui_scale
-    def click_panel(dx, dy):
-        ui.at = (round(region.x + dx * scale), round(region.y + region.height - dy * scale))
-        ui.send('MOUSEMOVE', 'NOTHING')
-        yield
-        ui.send('LEFTMOUSE', 'PRESS')
-        yield
-        ui.send('LEFTMOUSE', 'RELEASE')
-        yield
-    yield from click_panel(60, 339)
+    region = yield from open_shape_panel(ui)
     ui.screenshot('pleat_panel_before')
     # Pleat is immediately below the unchanged Cut and Join rows.
     before = saved()
     with ui.context():
         bpy.ops.ed.undo_push(message='Before panel pleat')
-    yield from click_panel(100, 550)
+    yield from click_property(ui, region, 'pleat()')
     ui.screenshot('pleat_panel_after_click')
     assert saved() != before
     check(ui)
@@ -240,5 +227,4 @@ def test_pleat_panel_button_and_settings(ui):
     yield from ui.key('Z', oskey=True)
     yield
     assert saved() == before
-    # Leave Shape closed for later tests with fixed sidebar positions.
-    yield from click_panel(60, 339)
+    yield from close_shape_panel(ui, region)

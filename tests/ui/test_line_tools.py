@@ -7,6 +7,7 @@ import numpy as np
 from designblender.blender import draw_tools, line_tools, state, store
 from designblender.core import editing, lines
 from test_draw_tools import close
+from panel_helpers import find_property
 
 BOX = ((-0.2, -0.1), (0.2, 0.15))
 
@@ -154,26 +155,17 @@ def test_select_internal_line_panel_and_make_piece(ui):
     with ui.context():
         bpy.ops.ed.undo_push(message="set fold angle")
 
-    scale = bpy.context.preferences.system.ui_scale
-
-    def click_panel(dx, dy):
-        ui.at = (round(ui_region.x + dx * scale), round(ui_region.y + ui_region.height - dy * scale))
-        ui.send("MOUSEMOVE", "NOTHING")
-        yield
-        ui.send("LEFTMOUSE", "PRESS")
-        yield
-        ui.send("LEFTMOUSE", "RELEASE")
-        yield
-
     # Click Valley in the Line panel -> one undo step.
-    yield from click_panel(170, 318)
+    ui.at = yield from find_property(ui, ui_region, 'fold_direction')
+    yield from ui.key('LEFTMOUSE')
     ui.screenshot("line_panel")
     line = ui.garment().pieces[0].lines[0]
     assert math.isclose(line.fold.angle, math.pi / 2, abs_tol=1e-6)
     assert line.fold.direction == "valley"
 
     # Click Hole in the Line panel -> one undo step.
-    yield from click_panel(40, 271)
+    ui.at = yield from find_property(ui, ui_region, 'hole')
+    yield from ui.key('LEFTMOUSE')
     assert ui.garment().pieces[0].lines[0].hole, "clicking Hole checkbox should toggle hole on"
     ui.screenshot("line_hole")
 

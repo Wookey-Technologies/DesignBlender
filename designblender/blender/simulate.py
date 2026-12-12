@@ -374,6 +374,7 @@ class DESIGNBLENDER_PT_simulate(Panel):
     bl_region_type = "UI"
     bl_category = "DesignBlender"
     bl_label = "Simulation"
+    bl_order = 10
 
     def draw(self, context):
         from . import animation
@@ -382,29 +383,37 @@ class DESIGNBLENDER_PT_simulate(Panel):
         column = layout.column()
         column.enabled = not running() and not animation.running()
         column.prop(main, "garment")
-        column.prop(main, "body")
-        outfit.panel(layout, context)
+        if state.root(context) is not None:
+            column.prop(main, "body")
         if animation.running():
             animation.panel(layout, context)
             return
         row = layout.row()
         row.scale_y = 1.5
+        row.operator(DESIGNBLENDER_OT_simulate.bl_idname,
+                     text="Stop" if running() else "Simulate",
+                     icon="PAUSE" if running() else "PLAY", depress=running())
+        control = layout.row()
+        control.enabled = running()
+        control.prop(context.window_manager, "designblender_fit", text="Fit", slider=True)
+        layout.prop(settings, "gravity")
+        layout.prop(settings, "floor")
+        seam_view.labels_prop(layout, context, settings, "stop_when_settled")
+        wind.panel(layout, context)
+        # Run feedback stays below the controls, including when it gains rows.
         if running():
-            row.operator(DESIGNBLENDER_OT_simulate.bl_idname, text="Stop", icon="PAUSE", depress=True)
             layout.label(text="Preparing..." if _runner.state == "starting"
                          else f"Running, step {_runner.steps}")
             if abs(_operator.size - 1) > 1e-6:
-                layout.label(text=f"Pattern resized to {_operator.size:.0%}")
+                seam_view.labels(layout, context, f"Pattern resized to {_operator.size:.0%}")
             reached, requested = _runner.shown_scale, _runner.fit_target
             if abs(reached - requested) > 1e-8:
-                layout.label(text=f"Fit: at {reached:.0%}, going to {requested:.0%}")
+                seam_view.labels(layout, context, f"Fit: at {reached:.0%}, going to {requested:.0%}")
             if _runner.tight:
-                layout.label(text=f"The garment is tight at {_runner.rest_scale:.0%}")
+                seam_view.labels(layout, context, f"The garment is tight at {_runner.rest_scale:.0%}")
             if _operator.frozen:
-                layout.label(text="Frozen shapes stay fixed.")
-                layout.label(text="Their patterns resize when you stop.")
+                seam_view.labels(layout, context, "Frozen shapes stay fixed. Their patterns resize when you stop.")
         else:
-            row.operator(DESIGNBLENDER_OT_simulate.bl_idname, icon="PLAY")
             message = summary(context)
             if message:
                 for line in message.split(". "):
@@ -413,17 +422,31 @@ class DESIGNBLENDER_PT_simulate(Panel):
                 check_tools.recovery_panel(layout, context)
                 check_tools.jump_button(layout, context)
         seam_view.panel(layout, context)
-        control = row.row()
-        control.enabled = running()
-        control.prop(context.window_manager, "designblender_fit", slider=True)
         if running() and len(_operator.members) > 1:
-            layout.label(text='Fit resizes all Simulate Too garments.')
-        layout.prop(settings, "gravity")
-        layout.prop(settings, "floor")
-        wind.panel(layout, context)
-        layout.prop(settings, "stop_when_settled")
+            seam_view.labels(layout, context, 'Fit resizes all Simulate Too garments.')
+        # Blender popups cannot contain collapsible sections.
+        if context.region and context.region.type != 'UI':
+            return
+        root = state.root(context)
+        if root is not None and any(other != root for other in store.roots(context.scene)):
+            header, extra = layout.panel("designblender_other_garments", default_closed=True)
+            header.label(text="Other Garments")
+            if extra is not None:
+                outfit.panel(extra, context)
         if not running():
-            animation.panel(layout, context)
+            header, body = layout.panel("designblender_animation", default_closed=True)
+            header.label(text="Animation")
+            if body is not None:
+                animation.panel(body, context)
+
+
+def draw_header_action(self, context):
+    from . import animation
+    if state.root(context) is None and not animation.running():
+        return
+    busy = running() or animation.running()
+    self.layout.operator('designblender.stop_simulation' if busy else 'designblender.simulate',
+                         text='Stop' if busy else 'Simulate', icon='PAUSE' if busy else 'PLAY')
 
 
 @persistent
@@ -489,6 +512,7 @@ def register():
         handlers.append(_after_save)
     bpy.app.handlers.depsgraph_update_post.append(_after_geometry)
     _draw_handler = bpy.types.SpaceView3D.draw_handler_add(seam_view.draw, (), 'WINDOW', 'POST_VIEW')
+    bpy.types.VIEW3D_HT_header.prepend(draw_header_action)
     keyconfig = bpy.context.window_manager.keyconfigs.addon
     if keyconfig is not None:
         keymap = keyconfig.keymaps.new(name="3D View", space_type="VIEW_3D")
@@ -513,6 +537,7 @@ def unregister():
     for handlers in _SAVED:
         handlers.remove(_after_save)
     bpy.app.handlers.depsgraph_update_post.remove(_after_geometry)
+    bpy.types.VIEW3D_HT_header.remove(draw_header_action)
     bpy.types.SpaceView3D.draw_handler_remove(_draw_handler, 'WINDOW')
     _draw_handler = None
     seam_view.clear()
