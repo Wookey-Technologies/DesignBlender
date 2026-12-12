@@ -47,6 +47,40 @@ def member(root):
     return next((m for m in _operator.members if m.root == root.name), None) if _operator and root else None
 
 
+def _fabric_edit(run, context):
+    """Accept a fabric change only if the same cloth is still on screen."""
+    from ..core import colorways, document
+    edits = []
+    for item in run.members:
+        root = bpy.data.objects.get(item.root)
+        if root is None or not store.is_root(root):
+            return False
+        if item.saved == root[store.PROPERTY]:
+            continue
+        old, new = document.loads(item.saved), store.load(root)
+        old.fabrics, old.default_fabric = new.fabrics, new.default_fabric
+        for a, b in zip(old.pieces, new.pieces):
+            a.fabric = b.fabric
+        if colorways.physical_key(old) != colorways.physical_key(new):
+            return False
+        edits.append((item, root, item.saved, new))
+    if not edits:
+        return False
+    for item, root, _, _ in edits:
+        item.saved = root[store.PROPERTY]
+    if run._changed(context):
+        for item, _, saved, _ in edits:
+            item.saved = saved
+        return False
+    for item, _, _, new in edits:
+        if item.pins_changed:
+            for piece in new.pieces:
+                piece.pins = item.garment.piece(piece.id).pins
+            new.next_id = max(new.next_id, item.garment.next_id)
+        item.garment = new
+    return True
+
+
 def _stop():
     """End the simulation at once. The 3D shape stays as last shown."""
     global _runner, _operator, _timer
@@ -184,7 +218,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if len(entries) > 1:
             backend = cloth_scene.Backend(backend, [name for name, _, _ in entries])
         self.runner = _runner = Runner(backend, combined, bodies, _GRAVITY if settings.gravity else 0.0,
-                                       0.0 if settings.floor else None, winds=self.winds)
+                                       0.0 if settings.floor else None, winds=self.winds,
+                                       stop_when_settled=settings.stop_when_settled)
         for member in self.members:
             region = ranges[next(i for i, entry in enumerate(entries) if entry[0] == member.root)]
             drape_run.attach(member, self.runner, region)
@@ -211,6 +246,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         return None
 
     def modal(self, context, event):
+        global _message
         if self.runner is not _runner:  # ended by undo or loading a file
             return {"CANCELLED"}  # unlike FINISHED, adds no undo step
         undo = event.type == "Z" and (event.ctrl or event.oskey)
@@ -223,9 +259,27 @@ class DESIGNBLENDER_OT_simulate(Operator):
             return {"PASS_THROUGH"}
 
         changed = self._changed(context)
+        if (changed == "garment" and event.type == "TIMER"
+                and (_runner.hanging or _runner.state == "settled") and _fabric_edit(self, context)):
+            # Thickness changes the contact gap and density changes the masses.
+            # Start from the visible cloth with the new fabric, in this undo step.
+            _runner.stop()
+            for item in self.members:
+                drape_run.keep(item, bpy.data.objects[item.root], bpy.data.objects[item.shape],
+                               _runner.shown_scale, False)
+            try:
+                self._start(context)
+            except (solver.SolverError, MeshError, PlacementError, body.BodyError) as error:
+                self.members = []
+                _stop()
+                _message = str(error)
+                self.report({"ERROR"}, _message)
+                return {"FINISHED"}
+            return {"PASS_THROUGH"}
         if changed:
             return self._finish(context, f"Stopped because the {changed} changed")
         settings = context.scene.designblender_simulation
+        _runner.set_stop_when_settled(settings.stop_when_settled)
         if settings.gravity != self.gravity:
             self.gravity = settings.gravity
             _runner.set_gravity(_GRAVITY if self.gravity else 0.0)
@@ -407,6 +461,7 @@ class DESIGNBLENDER_PT_simulate(Panel):
         # Run feedback stays below the controls, including when it gains rows.
         if running():
             layout.label(text="Preparing..." if _runner.state == "starting"
+                         else "Letting the fabric hang" if _runner.hanging
                          else f"Running, step {_runner.steps}")
             if abs(_operator.size - 1) > 1e-6:
                 seam_view.labels(layout, context, f"Pattern resized to {_operator.size:.0%}")

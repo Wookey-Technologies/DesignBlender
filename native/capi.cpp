@@ -41,6 +41,13 @@ struct dbs_session
 
     std::optional<cf::CpuExecutor> executor;
     cf::VbdScene scene;
+    struct Resting
+    {
+        cf::SceneSnapshot state;
+        DesignBlender::PointHolds points;
+        double radius, stiffness;
+    };
+    std::optional<Resting> resting;
     cf::MeshInput cloth;
     std::vector<uint8_t> locked;
     std::vector<DesignBlender::ElasticSegment> elastics;
@@ -152,7 +159,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 29; }
+DBS_API uint32_t dbs_version() { return 30; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -970,3 +977,48 @@ DBS_API int dbs_sewn(const dbs_session* s) {
 
 // Furthest any point moved in the last step, in meters.
 DBS_API double dbs_motion(const dbs_session* s) { return s->motion; }
+
+// Keep one rollback point for the whole pass. The fitted pattern, band
+// targets and welded mesh are already in the live scene.
+DBS_API int dbs_hang(dbs_session* s, uint32_t iterations)
+{
+    return guarded(s, [&] {
+        auto& scene = s->scene;
+        require(iterations && iterations <= 4, "Invalid settling batch size.");
+        require(dbs_sewn(s) && !scene.animatedBody && s->held.empty() && !s->wind.active(),
+                "Finish sewing and let go of the cloth before settling it.");
+        if (!s->resting)
+        {
+            s->resting = dbs_session::Resting{scene.snapshot(), s->points, scene.queryRadius,
+                                              scene.adjustableAnchorStiffness};
+            require(scene.beginSettle(), scene.diagnostic.message);
+            // Held bands halve the search radius during sewing. Allow longer
+            // checked moves here (about a third of the local mesh spacing).
+            if (!s->holds.bands.empty())
+                scene.queryRadius *= 2.6;
+        }
+        scene.hangCloth(iterations);
+        require(dbs_sewn(s), "A seam opened while settling.");
+    });
+}
+
+DBS_API int dbs_end_hang(dbs_session* s, int keep)
+{
+    return guarded(s, [&] {
+        if (!s->resting)
+            return;
+        auto& scene = s->scene;
+        if (keep)
+        {
+            s->resting->state.positions = scene.positions;
+            s->resting->state.velocity = scene.velocity;
+        }
+        // A tack can go slack. Restore the matching list of spring vertices
+        // so the next dynamic step clears exactly these pins.
+        s->points = std::move(s->resting->points);
+        scene.queryRadius = s->resting->radius;
+        scene.adjustableAnchorStiffness = s->resting->stiffness;
+        scene.restore(s->resting->state);
+        s->resting.reset();
+    });
+}

@@ -23,6 +23,7 @@ struct VbdScene::StaticCache {
     std::vector<std::pair<uint32_t,uint32_t>> entries;
     std::vector<uint32_t> active;
     Csr participation;
+    unsigned reuse = 0;
 };
 static void floorContactBlock(Vec3 pos, Vec3 prev, double floorZ, double gap, double friction,
                               double supportArea, double dt, double k, Vec3& force, Mat3& h) {
@@ -888,6 +889,7 @@ bool VbdScene::beginSettle() {
        length(positions.get(v)-pinTargets.get(v))>1e-12)
         return fail(FitStatus::QualityRefusal,"quasi-static settle requires resolved locked pin targets",v);
     if(!safetyCheckpoint())return false;
+    staticCache.reset();
     quasiStatic=true;frictionReference=positions;settleWindow.clear();settleMetrics={};
     settleMetrics.verdict=SettleVerdict::PendingWindow;lastResidual=1e100;noProgressSeconds=0;
     acceptedWork=stepWork=lastFrozenEnergy=0;energyScale=1e-9;
@@ -1006,7 +1008,23 @@ double VbdScene::objective(const Soa3& x,const ContactBatch& batch,const Soa3& p
         e+=recoveryGuideSpring(guide.stiffness,guide.forceCap,length(d)).energy;}
     return e;
 }
-bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
+// The live drape needs a checked shape between batches, without advancing
+// the clock or collecting the force history used by clamped samples.
+void VbdScene::hangCloth(unsigned iterations) {
+    std::vector<uint8_t> limited(positions.size());
+    for(unsigned i=0;i<iterations;++i){
+        if(updateSoftPins)updateSoftPins();
+        preparePieceLoads();
+        if(!quasiStaticIteration(1./120,limited,true))
+            throw std::runtime_error("could not settle the cloth");
+    }
+    std::string reason;
+    if(!validateRuntimeSurface(topology,positions,reason,false,parallelFor,surfaceWorkspace.get()))
+        throw std::runtime_error(reason);
+    if(std::isfinite(floorZ))for(auto v:topology.colors.ids)
+        if(positions.z[v]<floorZ)throw std::runtime_error("cloth below floor");
+}
+bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited,bool garment) {
     SpeedScope profile(SpeedKernel::StaticSolve);
     // Each row is a scalar energy Jacobian, H_GN = sum k J^T J.
     // Indexed records + CSR reads keep matrix products deterministic and free
@@ -1119,9 +1137,16 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
     for(const auto& row:rows){size_t count=0;for(unsigned c=0;c<row.count;++c)if(dof[row.ids[c]]>=0)
         for(unsigned a=0;a<3;++a)count+=row.jac[c][a]!=0;nonzeros+=count*(count+1)/2;}
     settleMetrics.matrixContributions=nonzeros;
-    if(!active.empty()&&active.size()<=10000&&nonzeros<=6000000){
+    // On a resting garment reuse the factor for two more directions. Only
+    // the preconditioner lags. Forces, contacts and products use today's rows.
+    const bool reuse=garment&&cache.reuse&&cache.active==active;
+    if(reuse){
+        --cache.reuse;
+        factored=true;
+    } else if(!active.empty()&&active.size()<=10000&&nonzeros<=6000000){
         SpeedScope setupProfile(SpeedKernel::StaticMatrix);
         std::vector<uint64_t> pattern;std::vector<double> values;
+        pattern.reserve(nonzeros);values.reserve(nonzeros);
         auto append=[&](int ri,int cj,double value){pattern.push_back((uint64_t(uint32_t(cj))<<32)|uint32_t(ri));values.push_back(value);};
         for(auto v:active)for(unsigned a=0;a<3;++a)append(dof[v]+a,dof[v]+a,regularization[v]);
         for(const auto& row:rows)for(unsigned i=0;i<row.count;++i)if(dof[row.ids[i]]>=0)
@@ -1157,6 +1182,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
         for(size_t i=0;i<values.size();++i)cache.matrix.valuePtr()[cache.contributionSlots[i]]+=values[i];
         {SpeedScope factorProfile(SpeedKernel::StaticFactor);factor.factorize(cache.matrix);}
         factored=factor.info()==Eigen::Success&&factor.vectorD().minCoeff()>0;
+        cache.reuse=garment&&factored?2:0;
     }
     settleMetrics.sparsePreconditioner=factored;
     Eigen::VectorXd rhs(active.size()*3);
@@ -1181,7 +1207,9 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
     settleMetrics.linearStatus="iteration cap";settleMetrics.pcgIterations=0;
     {
     SpeedScope linearProfile(SpeedKernel::LinearSolve);
-    for(unsigned iteration=0;iteration<512&&rz>1e-30;++iteration){++settleMetrics.pcgIterations;product(p,ap);double pap=inner(p,ap);if(!(pap>0&&std::isfinite(pap))){settleMetrics.linearStatus="nonpositive curvature";break;}
+    // Bound work between updates, including on meshes too large to factor.
+    const unsigned iterations=garment?(reuse?5:48):512;
+    for(unsigned iteration=0;iteration<iterations&&rz>1e-30;++iteration){++settleMetrics.pcgIterations;product(p,ap);double pap=inner(p,ap);if(!(pap>0&&std::isfinite(pap))){settleMetrics.linearStatus="nonpositive curvature";break;}
         double alpha=rz/pap;for(auto v:active){direction.set(v,direction.get(v)+p.get(v)*alpha);residual.set(v,residual.get(v)-ap.get(v)*alpha);}
         if(inner(residual,residual)<=std::max(1e-24,initialNorm*1e-8)){settleMetrics.linearStatus="converged";break;}
         precondition(residual,z);
@@ -1203,7 +1231,9 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
                 // One almost blocked vertex must not make a tiny common step
                 // preempt useful independent/local proposals. Keep it as the
                 // final certified descent fallback if those alternatives fail.
-                if(common&&!allowTiny&&fraction*bounds.fractions.front()<.01){
+                // If independent clipping needs more than two halvings,
+                // try preserving the coupled direction instead.
+                if(!allowTiny&&(common?fraction*bounds.fractions.front()<.01:garment&&fraction<.25)){
                     for(auto v:active)settleMetrics.rejectedDatLimits+=proposedLimited[v];return false;}
                 // A common line-search reduction preserves the independently
                 // certified support bounds; owned element publication still gates.
@@ -1230,15 +1260,16 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
         if(attempt(direction,false))return true;
         direction=original;
     }
-    if(attempt(direction,true))return true;
-    direction=original;if(attempt(direction,false))return true;
+    // A tight contact at a cuff need not slow down a free hem.
+    if(attempt(direction,!garment))return true;
+    direction=original;if(attempt(direction,garment))return true;
     // Independent DAT fractions can turn a globally descending coupled step
     // into ascent. Per-vertex SPD-preconditioned gradient descent remains a
     // descent direction under any nonnegative independent fractions. Rebuild
     // DAT for this changed intent; never reuse the coupled-step certificate.
     for(auto v:active)direction.set(v,-(inverse[v]*gradient.get(v)));
     ++settleMetrics.fallbacks;
-    if(attempt(direction,false))return true;
+    if(attempt(direction,false,true))return true;
     direction=original;if(attempt(direction,true,true))return true;
     ++settleMetrics.noOps;settleMetrics.acceptedFraction=0;settleMetrics.linearStatus+="; numerical no progress";trustScale=std::min(1e6,trustScale*4);
     return true;
