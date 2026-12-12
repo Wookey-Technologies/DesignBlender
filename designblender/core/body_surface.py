@@ -422,6 +422,32 @@ class Surface:
         return base
 
 
+_CUT_TOLERANCE = 1e-6  # The triangulation returns single precision in a unit frame.
+
+
+def _cut_path(points, neighbors, start, end):
+    """Follow one path through as many junctions on the segment as possible."""
+    if start == end:
+        return
+    d = points[end] - points[start]
+    offset = points - points[start]
+    along = offset @ d
+    away = np.abs(offset[:, 0] * d[1] - offset[:, 1] * d[0])
+    middle = np.flatnonzero((away < _CUT_TOLERANCE * np.linalg.norm(d)) & (along > 0) & (along < along[end]))
+    # A sliver can leave an unused point, or a shortcut past a real junction.
+    # Keep the longest connected chain to each point in order along the line.
+    depth, previous = {start: 0}, {}
+    for v in [*middle[np.argsort(along[middle])], end]:
+        u = max((u for u in neighbors[v] if u in depth), key=depth.get, default=None)
+        if u is not None:
+            depth[v], previous[v] = depth[u] + 1, u
+    if end not in previous:
+        raise SurfaceError("Could not follow a line across the surface. Move the points near the tightest crossing")
+    while end != start:
+        yield previous[end], end
+        end = previous[end]
+
+
 def cut(surface, traces, cdt):
     """Split triangles along every trace, at the trace's own positions.
 
@@ -527,19 +553,29 @@ def cut(surface, traces, cdt):
         wanted = [(local[a], local[b]) for a, b in sorted(segments.get(face, ())) if a in local and b in local]
         flat = np.array([(position(n) - p[0]) @ frame for n in ids])
         out, faces, original = cdt(flat, border + wanted)
+        neighbors = [set() for _ in out]
+        for a, b, c in faces.tolist():
+            neighbors[a].update((b, c))
+            neighbors[b].update((c, a))
+            neighbors[c].update((a, b))
+        numbers, endpoints = np.full(len(out), -1, int), {}
         for k, sources in enumerate(original):
-            if len(sources):
+            if not len(sources):
+                continue
+            if not neighbors[k]:
+                # A discarded sliver can leave an intersection in place of a
+                # rim point. Keep the vertex shared with the neighboring face.
+                gap = np.linalg.norm(out - out[k], axis=1)
+                nearby = (v for v in np.flatnonzero(gap < _CUT_TOLERANCE)
+                          if neighbors[v] and not len(original[v]) and numbers[v] < 0)
+                k = min(nearby, key=lambda v: gap[v], default=k)
+            numbers[k] = ids[sources[0]]
+            endpoints.update((v, k) for v in sources)
+        for k in np.flatnonzero(numbers < 0):
+            if not neighbors[k]:
                 continue
             w = np.linalg.solve(np.vstack([((p - p[0]) @ frame).T, np.ones(3)]), [*out[k], 1])
-            ids.append(add(face, w))
-        numbers, fresh = [], len(flat)
-        for sources in original:
-            if len(sources):
-                numbers.append(ids[sources[0]])
-            else:
-                numbers.append(ids[fresh])
-                fresh += 1
-        numbers = np.array(numbers, int)
+            numbers[k] = add(face, w)
         a, b, c = (out[faces[:, k]] for k in range(3))
         area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
         faces = np.where((area < 0)[:, None], faces[:, ::-1], faces)
@@ -547,18 +583,9 @@ def cut(surface, traces, cdt):
             raise SurfaceError("Could not cut the body along these lines. Move the points near the tightest crossing")
         output.append(numbers[faces])
         parents.extend([face] * len(faces))
-        # A discarded sliver can leave an unused point on a line. Only the
-        # edges of surviving triangles can separate cloth regions.
-        edges = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
         for i, j in wanted:
-            d = flat[j] - flat[i]
-            length = float(np.linalg.norm(d))
-            along = (out - flat[i]) @ d / length
-            away = np.abs((out[:, 0] - flat[i, 0]) * d[1] - (out[:, 1] - flat[i, 1]) * d[0]) / length
-            # The triangulation returns single precision.
-            on_line = (away < 1e-6) & (along > -1e-6) & (along < length + 1e-6)
-            pairs = edges[on_line[edges].all(axis=1)]
-            marked.update(tuple(sorted(pair)) for pair in numbers[pairs].tolist())
+            for u, v in _cut_path(out, neighbors, endpoints[i], endpoints[j]):
+                marked.add(tuple(sorted((int(numbers[u]), int(numbers[v])))))
     keep = np.ones(len(triangles), bool)
     keep[list(touched)] = False
     result = np.concatenate([triangles[keep], *output]) if output else triangles.copy()

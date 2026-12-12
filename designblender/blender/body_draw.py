@@ -11,7 +11,7 @@ from bpy.types import Operator, Panel, WorkSpaceTool
 from ..core import body_lines, body_pattern, document, editing, meshing, surface_pattern
 from . import body_line_view as view, body_lines as store, shape_object, simulate, state
 from . import store as garments
-from .surface_pattern import fitted_mesh, pattern_summary
+from .surface_pattern import fitted_mesh, report_pattern
 
 _draw = None
 
@@ -221,7 +221,7 @@ class DESIGNBLENDER_OT_body_mirror_plane(_LinesTool, Operator):
 class DESIGNBLENDER_OT_body_make_pattern(_LinesTool, Operator):
     bl_idname = 'designblender.body_make_pattern'
     bl_label = 'Make Pattern'
-    bl_description = 'Cut a private copy of the body and sew lines with chosen cloth on both sides'
+    bl_description = 'Make pieces from chosen cloth and sew cuts that open it or divide it into panels'
     bl_options = {'REGISTER', 'UNDO'}
 
     ease: FloatProperty(name='Ease (mm)', default=15, min=0, soft_max=100,
@@ -275,8 +275,8 @@ class DESIGNBLENDER_OT_body_make_pattern(_LinesTool, Operator):
             state.selection.clear()
             state.selection.update(shape.pieces)
             state.redraw(context)
-            summary = pattern_summary(len(shape.pieces), len(garment.seams) - previous_seams)
-            self.report({'INFO'}, f'{summary}. Stretch {result.worst_stretch * 100:.2f}%')
+            report_pattern(self, result, len(shape.pieces), len(garment.seams) - previous_seams,
+                           f'Stretch {result.worst_stretch * 100:.2f}%')
             return {'FINISHED'}
         except (ValueError, document.DocumentError, editing.EditError, meshing.MeshError) as error:
             self.report({'ERROR'}, str(error))

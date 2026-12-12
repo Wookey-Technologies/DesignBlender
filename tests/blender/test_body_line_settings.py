@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Ease, stretch and adding to a moved garment through the drawing operator."""
+from contextlib import redirect_stdout
+import io
 import unittest
 from unittest.mock import patch
 
@@ -25,6 +27,45 @@ class BodyLineSettingsTest(unittest.TestCase):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         body_lines._forget()
         state.selection.clear()
+
+    def test_both_pattern_tools_report_only_new_sewing_when_adding_to_a_garment(self):
+        bpy.ops.mesh.primitive_plane_add(size=.35)
+        pen = Pen(bpy.context.object, mirror=False)
+        pen.line((0, -.175, 0), (0, .175, 0))
+        pen.choose((-.1, 0, 0))
+        pen.choose((.1, 0, 0))
+        pen.save()
+        self.assertEqual(bpy.ops.designblender.body_make_pattern(), {'FINISHED'})
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        seam, = garment.seams
+        sizes.add(garment, 'Small')
+        sizes.add(garment, 'Large')
+        store.save(root, garment)
+
+        def add_patch(operator, count):
+            with redirect_stdout(io.StringIO()) as report:
+                self.assertEqual(operator(new_garment=False), {'FINISHED'})
+            self.assertIn('Made 1 piece with 0 seams.', report.getvalue())
+            self.assertNotIn('Warning:', report.getvalue())
+            self.assertEqual(state.root(bpy.context), root)
+            saved = store.load(root)
+            for size in saved.sizes:
+                view = sizes.at_size(saved, size.name)
+                self.assertEqual(len(view.pieces), count)
+                self.assertEqual(view.seams, [seam])
+
+        bpy.ops.mesh.primitive_plane_add(size=.15, location=(1, 0, .3))
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='SELECT')
+        add_patch(bpy.ops.designblender.pattern_from_faces, 3)
+        bpy.ops.object.mode_set(mode='OBJECT')
+        bpy.ops.mesh.primitive_plane_add(size=.35, location=(2, 0, 0))
+        pen = Pen(bpy.context.object, mirror=False)
+        pen.line((2, -.175, 0), (2, .175, 0))
+        pen.choose((2.1, 0, 0))
+        pen.save()
+        add_patch(bpy.ops.designblender.body_make_pattern, 4)
 
     def test_ease_and_adding_in_the_frame_of_a_moved_garment_in_all_sizes(self):
         bpy.ops.mesh.primitive_plane_add(size=1)

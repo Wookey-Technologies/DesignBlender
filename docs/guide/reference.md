@@ -143,8 +143,11 @@ the pieces; hide a picture to leave it out.
 Select mesh faces in **Edit Mode**, then click **3D View > N > DesignBlender >
 Pattern from Surface > Pattern from Faces**, or use the mesh **Face** menu.
 The pieces start around the evaluated surface, including its pose. The
-source stays unchanged. Mark mesh **Seams** first to choose fixed cuts.
-Cuts through the selected cloth are sewn. The selection boundary stays free.
+source stays unchanged. Mark mesh **Seams** to open the selected surface
+or divide it into panels. The tool sews those cuts and leaves the selection
+boundary free. A short mark inside a panel can leave both sides connected.
+If the tool warns that it skipped sewing, extend the mark to a boundary
+or another cut and try again.
 
 Use **F9** immediately afterward to change:
 

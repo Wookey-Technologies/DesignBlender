@@ -14,10 +14,12 @@ from . import body, shape_object, simulate, state, store
 from .delaunay import cdt
 
 
-def pattern_summary(pieces, seams):
+def report_pattern(operator, result, pieces, seams, stretch):
     piece_count = "1 piece" if pieces == 1 else f"{pieces} pieces"
     seam_count = "1 seam" if seams == 1 else f"{seams} seams"
-    return f"Made {piece_count} with {seam_count}"
+    operator.report({"INFO"}, f"Made {piece_count} with {seam_count}. {stretch}")
+    if result.has_unsewn_marks():
+        operator.report({"WARNING"}, "Some internal lines were not sewn. Extend them to a cloth edge or another cut")
 
 
 def read_selection(context):
@@ -180,8 +182,8 @@ def prepare(context, root, garment, name, surface, ease, max_stretch, detail, sm
 class DESIGNBLENDER_OT_pattern_from_faces(Operator):
     bl_idname = "designblender.pattern_from_faces"
     bl_label = "Pattern from Faces"
-    bl_description = ("Make flat pieces from selected mesh faces, with room around the posed surface. "
-                      "Mark mesh seams to choose the cuts; the source stays unchanged")
+    bl_description = ("Make flat pieces from selected faces without changing the source. "
+                      "Mark seams that open the surface or divide it into panels")
     bl_options = {"REGISTER", "UNDO"}
 
     ease: FloatProperty(name="Ease (mm)", default=15, min=0, soft_max=100,
@@ -264,8 +266,8 @@ class DESIGNBLENDER_OT_pattern_from_faces(Operator):
             state.selection.clear()
             state.selection.update(shape.pieces)
             state.redraw(context)
-            summary = pattern_summary(len(shape.pieces), len(garment.seams) - previous_seams)
-            self.report({"INFO"}, f"{summary}. Flattening stretch {result.worst_stretch * 100:.2f}% worst, {result.mean_stretch * 100:.2f}% mean")
+            report_pattern(self, result, len(shape.pieces), len(garment.seams) - previous_seams,
+                           f"Flattening stretch {result.worst_stretch * 100:.2f}% worst, {result.mean_stretch * 100:.2f}% mean")
             return {"FINISHED"}
         except (surface_pattern.SurfaceError, document.DocumentError, meshing.MeshError,
                 placement.PlacementError, solver.SolverError, body.BodyError) as error:
