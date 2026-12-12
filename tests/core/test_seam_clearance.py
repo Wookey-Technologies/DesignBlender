@@ -123,6 +123,44 @@ class SeamClearanceTest(unittest.TestCase):
             p[8, 2] = -gap
             self.assertIs(seam_clearance.separate(p, rest, triangles, seams), p)
 
+    def test_another_join_beyond_a_closed_collar_stays_separate(self):
+        # The collar touches the stand at 1. The stand halves are 0.8 mm
+        # apart all along their seam. Only the neckline at 0 is open.
+        p, rest, triangles, seams = sewn_overlap(0)
+        p = np.vstack([p, p[[0, 1, 3]] - [0, 0, .0008], p[[0, 1, 3]] - [0, 0, .06]])
+        rest = np.vstack([rest, rest[[0, 1, 3]] + 6, rest[[0, 1, 3]] + 8])
+        triangles = np.vstack([triangles, [8, 9, 10], [11, 12, 13]])
+        seams.extend([(np.array([0, 1]), np.array([8, 9])), (np.array([0]), np.array([11]))])
+        self.assertIs(seam_clearance.separate(p, rest, triangles, seams), p)
+
+    def test_an_aligned_edge_needs_only_a_small_clearance(self):
+        p, rest, triangles, seams = sewn_overlap(0)
+        p = np.vstack([p, p[[0, 1, 3]] - [0, 0, 1.]]) * .02
+        rest = np.vstack([rest, rest[[0, 1, 3]] + 6]) * .02
+        triangles = np.vstack([triangles, [8, 9, 10]])
+        seams.append((np.array([1]), np.array([9])))
+        result = seam_clearance.separate(p, rest, triangles, seams)
+        a, b = seams[0]
+        self.assertTrue((np.linalg.norm(result[a] - result[b], axis=1) > seam_clearance.TOUCH).all())
+        self.assertLess(np.linalg.norm(result - p, axis=1).max(), .000005)
+
+        # Far from the origin the smallest move would disappear on save.
+        saved = seam_clearance.separate(p + 128., rest, triangles, seams).astype(np.float32)
+        self.assertTrue((np.linalg.norm(saved[a] - saved[b], axis=1) > seam_clearance.TOUCH).all())
+
+    def test_candidate_faces_along_a_long_edge_match_all_pairs(self):
+        # Include one large triangle outside the normal grid size and
+        # stationary faces on both sides of the moving row.
+        x, y = np.indices((80, 3)).reshape(2, -1)
+        low = np.column_stack([x, y, np.zeros(len(x))]) * .01
+        high = low + .011
+        high[0] = (.705, .02, .01)
+        moving = y == 1
+        a, b = checks._box_pairs(low, high, moving=moving)
+        overlap = (low[:, None] <= high[None]).all(axis=2)
+        expected = overlap & overlap.T & (moving[:, None] | moving[None])
+        np.testing.assert_array_equal([a, b], np.nonzero(np.triu(expected, 1)))
+
     def test_deep_unsewn_and_held_crossings_stay(self):
         for overlap, sewn, held in ((.25, True, False), (.0004, False, False), (.0004, True, True)):
             p, rest, triangles, seams = sewn_overlap(overlap)

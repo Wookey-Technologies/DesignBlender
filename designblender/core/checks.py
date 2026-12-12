@@ -325,6 +325,18 @@ def _crossing_pairs(positions, triangles, groups=None, moving=None):
     padding = np.maximum(1e-7, np.divide(2e-12 * perimeter, area,
                          out=np.zeros(len(area)), where=area > 0))[:, None]
     t_min, t_max = pts.min(1) - padding, pts.max(1) + padding
+    ia, ib = _box_pairs(t_min, t_max, groups, moving)
+    pairs = []
+    for start in range(0, len(ia), 32768):
+        a, b = ia[start:start + 32768], ib[start:start + 32768]
+        hit = _triangles_intersect(pos, tris, a, b)
+        pairs.append(np.column_stack([a[hit], b[hit]]))
+    return np.concatenate(pairs) if pairs else np.empty((0, 2), int)
+
+
+def _box_pairs(t_min, t_max, groups=None, moving=None):
+    """Find candidate face pairs for a static mesh or for a proposed move."""
+    m = len(t_min)
     spans = (t_max - t_min).max(axis=1)
     spacing = (max(float(np.median(spans[groups == group])) for group in np.unique(groups)
                    if (groups == group).any()) if groups is not None else float(np.median(spans)))
@@ -383,15 +395,9 @@ def _crossing_pairs(positions, triangles, groups=None, moving=None):
         add_filtered(np.full(len(hit), ti, int), hit)
 
     if not pair_keys:
-        return np.empty((0, 2), int)
+        return np.empty((2, 0), int)
     uniq = np.unique(np.concatenate(pair_keys))
-    ia, ib = (uniq // m).astype(int), (uniq % m).astype(int)
-    pairs = []
-    for start in range(0, len(ia), 32768):
-        a, b = ia[start:start + 32768], ib[start:start + 32768]
-        hit = _triangles_intersect(pos, tris, a, b)
-        pairs.append(np.column_stack([a[hit], b[hit]]))
-    return np.concatenate(pairs) if pairs else np.empty((0, 2), int)
+    return (uniq // m).astype(int), (uniq % m).astype(int)
 
 
 def check_cloth_crossings(positions, triangles, seam_chains=(), *, moving=None):
