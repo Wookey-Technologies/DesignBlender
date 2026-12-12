@@ -171,7 +171,12 @@ void SeamModel::guideGuess(const Soa3& seed,const Soa3& x,const std::vector<doub
             double la=length(seed.get(v)-seed.get(a)),lb=length(seed.get(b)-seed.get(v));
             if(length(seed.get(a)-seed.get(b))<=.96*(la+lb))continue;
             Vec3 d=(x.get(a)*lb+x.get(b)*la)/(la+lb)-x.get(v);
-            guess.set(v,guess.get(v)+d*std::min(.2,.001/std::max(1e-10,length(d))));
+            Vec3 move=d*std::min(.2,.001/std::max(1e-10,length(d)));
+            guess.set(v,guess.get(v)+move);
+            // Where seams meet, a corner can double back over the next
+            // stitch. Let it take the opposite side of the correction.
+            if(j==1&&!freeEnd(a)&&pins[a]==0)guess.set(a,guess.get(a)-move);
+            if(j+2==edge.size()&&!freeEnd(b)&&pins[b]==0)guess.set(b,guess.get(b)-move);
         }
     }
 }

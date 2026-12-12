@@ -80,7 +80,7 @@ gravity, air drag or user speed setting changes.
 
 ## Sewing under a fold
 
-Version 25 keeps the original construction limits. A visible gap below 2 mm
+Version 28 keeps the original construction limits. A visible gap below 2 mm
 can still hide an unjoined seam. The solver must reach the exact body, close
 the seam to within 1 mm, certify the entire move, and pass the stretch,
 crossing and containment checks before replacing two edges with one.
@@ -89,8 +89,15 @@ A straight stitch can run through the free side of a return fold, even if
 it started clear. During sewing the solver watches for this and opens the
 flap when needed. A flat, extended flap follows its signed crease. The lift
 pulls equally on the flap and its hinge and eases off as the edges meet.
-Only connected panels get help straightening their seam edges. These are
-forces and starting guesses for the normal cloth solve.
+Only connected panels get help straightening their seam edges. At a junction
+the corner and the next stitch can move in opposite directions to keep a
+smooth edge from doubling back. These are forces and starting guesses for
+the normal cloth solve.
+
+During guided sewing, reaching the edge of a contact bound schedules a
+refresh after a full solver sweep. This gives both sides of a shrinking
+seam a turn under the same limits. Each move still has to fit inside its
+bound. Fast motion can still trigger an immediate refresh.
 
 If a step would leave the panels crossed, the solver retries a shorter move
 from the previous surface with both edges and their contacts still present.
