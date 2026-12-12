@@ -23,8 +23,11 @@ def pick(context, event):
     found = cloth_drag.hit(context, event, obj)
     if found is None:
         return None
-    _, point, _ = found
-    pieces, owners, flat, corners = surface_parts._surface(obj, context.evaluated_depsgraph_get())
+    _, point, face = found
+    surface = surface_parts._surface(obj, context.evaluated_depsgraph_get(), hit_face=face)
+    if surface is None or not len(surface[1]):
+        return None
+    pieces, owners, flat, corners = surface
     foot, _ = measure.tri_closest_features(np.array(point), *corners.transpose(1, 0, 2))
     index = int(np.argmin(np.linalg.norm(foot-point, axis=1)))
     tri = corners[index]

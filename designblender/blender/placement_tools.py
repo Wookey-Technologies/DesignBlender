@@ -18,7 +18,7 @@ from ..core import body_guides, document, layers, meshing, placement, starter_ja
 from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
 from ..core.placement import guide_frame
-from . import body, drape_record, shape_object, state, store
+from . import animation_cache, body, drape_record, shape_object, state, store
 from .field_edit import FieldEdit, normalized
 from .pattern_tool import MouseTool
 
@@ -376,6 +376,8 @@ def _field_stamp(root):
 @persistent
 def _forget_field_edit(*_):
     global _field_edit
+    if _field_edit:
+        _field_edit.commit()
     _field_edit = None
 
 
@@ -398,18 +400,17 @@ def _edit_single_placement(context, mutate, field, value):
         value = normalized(value)
         _field_edit = _field_edit.continuing(key, stamp) if _field_edit else None
         if _field_edit is not None and _field_edit.restores(value):
-            text, shape, record = _field_edit.snapshot
+            text, shape, local, record = _field_edit.snapshot
             store.save(root, document.loads(text))
             obj = shape_object.find(root)
             if shape is None:
                 shape_object.clear(root)
-            elif obj is not None and np.array_equal(shape_object.read(obj).rest, shape.rest):
-                shape_object.move(obj, shape.positions)
             else:
-                shape_object.show(root, shape, shape.positions)
-            obj = shape_object.find(root)
-            if obj is not None:
+                if obj is None or not np.array_equal(shape_object.read(obj).rest, shape.rest):
+                    obj = shape_object.show(root, shape, shape.positions)
+                shape_object.move(obj, local, local=True)
                 drape_record.restore(obj.data, record)
+            animation_cache.restore_playback(root, _field_edit.playback)
             _forget_field_edit()
             state.garment(context)
             state.redraw(context)
@@ -422,14 +423,18 @@ def _edit_single_placement(context, mutate, field, value):
             obj = shape_object.find(root)
             _field_edit = FieldEdit(key, current,
                                     (root[store.PROPERTY], shape_object.read(obj) if obj else None,
-                                     drape_record.read(obj.data) if obj else None), stamp)
+                                     shape_object.local_positions(obj) if obj else None,
+                                     drape_record.read(obj.data) if obj else None), stamp, animation_cache.playback(root))
+            if _field_edit.playback and context.region and context.region.type == 'UI':
+                bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT", placement=True)
         mutate(garment, piece)
         affected = [piece.id]
         plane_origin, plane_normal = mirror_plane(context.scene.designblender.body)
         partner_id = mirror_placement(garment, piece, plane_origin, plane_normal, root)
         if partner_id is not None:
             affected.append(partner_id)
-        _sync_and_save(context, root, garment, reset=affected)
+        with animation_cache.preview(_field_edit.playback):
+            _sync_and_save(context, root, garment, reset=affected)
         _field_edit = _field_edit.advanced(_field_stamp(root))
     except (placement.PlacementError, meshing.MeshError, body.BodyError) as error:
         _forget_field_edit()
@@ -1030,25 +1035,33 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
     def invoke(self, context, event):
         root = state.root(context)
         garment = store.load(root)
+        self.playback = animation_cache.playback(root)
         try:
-            obj = shape_object.sync(root, garment)
+            obj = shape_object.find(root) if self.playback else shape_object.sync(root, garment)
         except (placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         if obj is None:
             return {"CANCELLED"}
 
-        coord = (event.mouse_x - context.region.x, event.mouse_y - context.region.y)
-        ray_origin = region_2d_to_origin_3d(context.region, context.region_data, coord)
-        ray_dir = region_2d_to_vector_3d(context.region, context.region_data, coord)
-        inv = obj.matrix_world.inverted()
-        local_origin = inv @ ray_origin
-        local_dir = (inv.to_3x3() @ ray_dir).normalized()
-        hit, _, _, face_index = obj.ray_cast(local_origin, local_dir)
-        if not hit:
-            return {"CANCELLED"}
-
-        piece_id = shape_object.piece_at_face(obj, face_index)
+        if self.playback:
+            # A playing finish hides the source mesh. Pick on the displayed frame.
+            from . import cloth_view
+            hits = cloth_view.pick(context, context.region, context.region_data, event.mouse_x, event.mouse_y)
+            piece_id = next((h.id for h in hits if h.root == root.name and h.kind == 'piece'), None)
+            if piece_id is None:
+                return {"CANCELLED"}
+        else:
+            coord = (event.mouse_x - context.region.x, event.mouse_y - context.region.y)
+            ray_origin = region_2d_to_origin_3d(context.region, context.region_data, coord)
+            ray_dir = region_2d_to_vector_3d(context.region, context.region_data, coord)
+            inv = obj.matrix_world.inverted()
+            local_origin = inv @ ray_origin
+            local_dir = (inv.to_3x3() @ ray_dir).normalized()
+            hit, _, _, face_index = obj.ray_cast(local_origin, local_dir)
+            if not hit:
+                return {"CANCELLED"}
+            piece_id = shape_object.piece_at_face(obj, face_index)
 
         state.selection.clear()
         state.selection.add(piece_id)
@@ -1068,6 +1081,7 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         self.guide = guide
         self.base_garment = garment
         self.orig_shape = shape_object.read(obj)
+        self.orig_local = shape_object.local_positions(obj)
         self.distance = distance_out(guide, piece.placement) if guide else 0.0
         self.plane_origin, self.plane_normal = mirror_plane(context.scene.designblender.body)
 
@@ -1093,9 +1107,11 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
 
     def _restore(self, context):
         try:
-            shape_object.move(self.obj, self.orig_shape.positions)
+            if self.last_positions is not None:
+                shape_object.move(self.obj, self.orig_local, local=True)
+                animation_cache.restore_playback(self.root, self.playback)
         except (ReferenceError, placement.PlacementError):
-            pass
+            animation_cache.commit_playback(self.playback)
         self._clean_up(context)
 
     def cancel(self, context):
@@ -1105,6 +1121,7 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         try:
             shape_object.check_transform(self.obj)
         except placement.PlacementError as error:
+            animation_cache.commit_playback(self.playback)
             self._clean_up(context)
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -1133,6 +1150,7 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
                 self._restore(context)
                 self.report({"ERROR"}, str(error))
                 return {"CANCELLED"}
+            animation_cache.commit_playback(self.playback)
             return {"FINISHED"}
 
         if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE", "LEFT_SHIFT", "RIGHT_SHIFT"}:
@@ -1214,7 +1232,8 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         self.last_positions = positions
         self.last_partner = partner_id
         state.set_preview(garment)
-        shape_object.move(self.obj, positions)
+        with animation_cache.preview(self.playback):
+            shape_object.move(self.obj, positions)
         state.redraw(context)
 
 

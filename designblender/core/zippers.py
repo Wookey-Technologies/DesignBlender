@@ -65,7 +65,9 @@ def _sample(garment, spans, fractions, surface):
         coefficients = np.linalg.solve(delta.transpose(0, 2, 1), tangent[..., None])[..., 0]
         walked = _unit((coefficients[..., None] * (corners[:, 1:]-corners[:, :1])).sum(axis=1))
         normals[ids], tangents[ids] = normal, walked
-        inward[ids] = _unit(np.cross(normal, walked)) * np.array([points[i][3] for i in ids])[:, None]
+        # Turning a lining reverses its normal but leaves the inside of its outline in place.
+        side = np.sign(np.linalg.det(delta)) * [points[i][3] for i in ids]
+        inward[ids] = _unit(np.cross(normal, walked)) * side[:, None]
         valid[ids] = True
     return centers, tangents, normals, inward, valid
 

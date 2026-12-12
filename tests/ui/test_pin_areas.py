@@ -2,7 +2,7 @@
 import bpy
 import numpy as np
 
-from designblender.blender import animation_cache, cloth_view, finished_mesh, fit, pin_tools, pin_view, shape_object, state, store
+from designblender.blender import animation_cache, cloth_view, finish_animation, finished_mesh, fit, pin_tools, pin_view, shape_object, state, store
 from designblender.core import lines, pins
 from test_cloth_drag import move, prepare
 
@@ -184,6 +184,9 @@ def test_pins_cancel_radius_and_move_restore_recorded_playback(ui):
     assert root[store.PROPERTY] == before and animation_cache.enabled(obj)
     assert obj.modifiers[animation_cache.MODIFIER].show_viewport
     np.testing.assert_allclose(animation_cache.positions(obj, 2), positions + (0, 0, .05), atol=1e-6)
+    finish, _ = finish_animation.follow(root)
+    saved = finish[animation_cache.PROPERTY]
+    yield
     move(ui, (0, 0, 1))
     yield
     ui.send('LEFTMOUSE', 'PRESS')
@@ -196,3 +199,6 @@ def test_pins_cancel_radius_and_move_restore_recorded_playback(ui):
     yield
     assert root[store.PROPERTY] == before and animation_cache.enabled(obj)
     np.testing.assert_allclose(animation_cache.positions(obj, 2), positions + (0, 0, .05), atol=1e-6)
+    bpy.context.scene.frame_set(2)
+    assert finish_animation.showing(root) and finish[animation_cache.PROPERTY] == saved
+    assert finish_animation._WARNING not in root

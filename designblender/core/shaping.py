@@ -771,12 +771,13 @@ def _join_span_map(spans, stops, target, target_stops, span):
     return result
 
 
-def _join_corner(garment, piece, pid, redirects):
+def _join_corner(garment, piece, pid, redirects, pinned):
     """Remove an outline split only when one curve reproduces both halves."""
     from .symmetry import _curve_gap
     before = next(e for e in piece.outline if e.end == pid)
     after = next(e for e in piece.outline if e.start == pid)
-    if before is after or len(piece.outline) <= 2:
+    # An edge pin holds the whole edge. Keep the corner that limits its reach.
+    if before is after or len(piece.outline) <= 2 or before.id in pinned or after.id in pinned:
         return
     from .seam_allowance import amount
     if amount(piece, before) != amount(piece, after):
@@ -841,8 +842,8 @@ def _join_graphics(first, second):
     return result + first[i:] + second[j:]
 
 
-def _join_one(garment, seam, keep_line):
-    from . import graphics, mirroring, stitches, symmetry
+def _join_one(garment, seam, keep_line, pinned):
+    from . import graphics, mirroring, pins, stitches, symmetry
     if seam.zipper is not None:
         raise EditError("Turn the zipper into a plain seam before joining pieces")
     if not seam.enabled:
@@ -891,9 +892,13 @@ def _join_one(garment, seam, keep_line):
         messages.append(f"Particle distances differ; kept {a.name}'s particle distance")
     old_a, old_b = copy.deepcopy(seam.a), copy.deepcopy(seam.b)
     removed = {s.edge for s in old_a + old_b}
+    if not keep_line and removed & pinned:
+        raise EditError("An edge on this seam is pinned. Turn on Keep join line or remove the pin first")
     if not keep_line and any(s.edge in removed for other in garment.seams if other.id != seam.id for s in other.a + other.b):
         raise EditError("Another seam uses the joined edge; turn on Keep join line first")
 
+    pins.reframe(a)
+    pins.reframe(b)
     b.points = {pid: editing._vec(rot @ pos + offset) for pid, pos in b.points.items()}
     for edge in piece_edges(b):
         if edge.start_handle is not None:
@@ -1003,6 +1008,12 @@ def _join_one(garment, seam, keep_line):
         ours = span.edge in {s.edge for s in old_a}
         return _join_span_map(old_a if ours else old_b, stops_a if ours else stops_b,
                               canonical, canonical_stops, span)
+    for pin in a.pins:
+        if pin.path in removed:
+            spans = rewrite(Span(pin.path))
+            if len(spans) != 1 or abs(spans[0].end - spans[0].start) < 1 - 1e-9:
+                raise EditError("The join would change how much cloth is pinned. Match the edge splits or remove the pin first")
+            pin.path = spans[0].edge
     for notch in a.notches:
         if keep_line and notch.edge in removed:
             spans, stops = (old_a, stops_a) if notch.edge in {s.edge for s in old_a} else (old_b, stops_b)
@@ -1032,7 +1043,7 @@ def _join_one(garment, seam, keep_line):
         spans = "attachment span" if dropped_spans == 1 else "attachment spans"
         messages.append(f"Dropped {dropped_notches} {notches} and {dropped_spans} {spans} on the joined edge")
     for pid in a_ends:
-        _join_corner(garment, a, pid, redirects)
+        _join_corner(garment, a, pid, redirects, pinned)
     a.points = _collect_points(a.points, piece_edges(a))
     garment.pieces.remove(b)
     return dict(pieces=[a.id], messages=messages,
@@ -1055,6 +1066,7 @@ def join(garment, seam_id, keep_line=False):
         b, _ = _join_run(g, seam.b)
         if a is b:
             raise EditError("Both join sides are on the same piece; joining would close a ring of cloth")
+        pinned = {pin.path for piece in g.pieces for pin in piece.pins if pin.path}
         links = linked_partner(g, a), linked_partner(g, b)
         if any(links):
             if not all(links) or links[0][0] is links[1][0]:
@@ -1078,8 +1090,12 @@ def join(garment, seam_id, keep_line=False):
             partner = copy.copy(partner)
             partner.a, partner.b = expected_a, expected_b
             matches = {**ids_a, **ids_b}
-            first = _join_one(g, seam, keep_line)
-            second = _join_one(g, partner, keep_line)
+            # Linked outlines need matching corners even when only one is pinned.
+            for x, y in matches.items():
+                if x in pinned or y in pinned:
+                    pinned.update((x, y))
+            first = _join_one(g, seam, keep_line, pinned)
+            second = _join_one(g, partner, keep_line, pinned)
             def redirected(ids, value):
                 while value in ids:
                     value = ids[value]
@@ -1096,7 +1112,7 @@ def join(garment, seam_id, keep_line=False):
             first['messages'] += second['messages']
             first['moves'] += second['moves']
             return first
-        result = _join_one(g, seam, keep_line)
+        result = _join_one(g, seam, keep_line, pinned)
         # Unlinked pair records follow deletion, as in Delete Pieces.
         if any(b.id in (p.a, p.b) for p in g.pairs):
             result['messages'].append("Removed the deleted piece's unlinked mirror pair")

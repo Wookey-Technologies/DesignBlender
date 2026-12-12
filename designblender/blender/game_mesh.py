@@ -115,8 +115,9 @@ def read(root, unwrap, retain=lambda mesh: mesh):
     points = _array(cloth.vertices, 'co', 3, np.float32).astype(float)
     corner_rest = rest[loops]
     area = simplify.cross(corner_rest[:, 1] - corner_rest[:, 0], corner_rest[:, 2] - corner_rest[:, 0])
-    if finished.matrix_world.determinant() < 0:
-        area = -area
+    ids = list(finished.data[finished_mesh._PIECES])
+    reverse = finished_mesh.turned(finished.get(finished_mesh._DOCUMENT), tuple(ids)) ^ (finished.matrix_world.determinant() < 0)
+    area[reverse[piece]] *= -1
     front, behind = area > 1e-20, area < -1e-20
     if not front.any():
         raise placement.PlacementError('The finished mesh has no faces.')
@@ -134,15 +135,14 @@ def read(root, unwrap, retain=lambda mesh: mesh):
     thickness = float(np.median(gaps)) if len(gaps) else 0.
 
     garment = store.load(root)
-    ids = list(finished.data[finished_mesh._PIECES])
     grains = {p.id: p.grain for p in garment.pieces}
     sizes = _array(cloth.polygons, 'loop_total', 1, np.int32)
     loop_piece = np.repeat(_array(piece_attribute.data, 'value', 1, np.int32), sizes)
     flat = np.zeros_like(rest)
     for index, pid in enumerate(ids):
         flat[loop_piece == index] = fabrics.pattern_uv(rest[loop_piece == index], grains.get(pid, 0))
-    if finished.matrix_world.determinant() < 0:
-        flat[:, 0] *= -1
+    # Keep the texture charts right-handed without changing the fabric print.
+    flat[reverse[loop_piece], 0] *= -1
     sources = [(points, vertices[front], flat[loops[front]], pattern[loops[front]], piece[front])]
     size = float(np.linalg.norm(np.ptp(points, axis=0)))
 

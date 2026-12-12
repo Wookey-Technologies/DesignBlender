@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import curves, document as d, editing, graphics, lines, mirroring, shaping, symmetry
+from designblender.core import curves, document as d, editing, graphics, layers, lines, mirroring, pins, shaping, symmetry
 from designblender.core.editing import EditError
 
 
@@ -76,6 +76,27 @@ def two_rectangles(delta=0, reverse=False):
 
 
 class JoinTest(unittest.TestCase):
+    def test_edge_pin_stops_at_the_end_of_the_lining_on_either_piece(self):
+        for side in (0, 1):
+            g, a, b, seam = two_rectangles()
+            panel = (a, b)[side]
+            edge = panel.outline[0].id
+            pins.add_paths(g, [edge])
+            layers.add_layer(g, [panel.id], [edge], outside=False)
+            shaping.join(g, seam.id)
+            piece = g.piece(a.id)
+            pin, = piece.pins
+            held, = pins.path_edges(piece, pin.path)
+            self.assertEqual(g.seams[0].a, [d.Span(held.id)])
+            self.assertAlmostEqual(curves.length(editing.edge_curve(piece, held)), .3)
+
+    def test_pin_on_join_requires_a_matching_kept_edge(self):
+        g, a, b, seam = two_rectangles()
+        pins.add_paths(g, [seam.b[0].edge])
+        self.refuse(g, seam, 'Keep join line')
+        shaping.join(g, seam.id, keep_line=True)
+        self.assertEqual(a.pins[0].path, a.lines[0].edges[0].id)
+
     def refuse(self, g, seam, message, keep=False):
         before = d.dumps(g)
         with self.assertRaisesRegex(EditError, message):
