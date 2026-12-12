@@ -843,7 +843,7 @@ def _join_graphics(first, second):
 
 
 def _join_one(garment, seam, keep_line, pinned):
-    from . import graphics, mirroring, stitches, symmetry
+    from . import graphics, mirroring, pins, stitches, symmetry
     if seam.zipper is not None:
         raise EditError("Turn the zipper into a plain seam before joining pieces")
     if not seam.enabled:
@@ -1048,11 +1048,13 @@ def _join_one(garment, seam, keep_line, pinned):
     a.points = _collect_points(a.points, piece_edges(a))
     # Grade each area from its own side. Reframing on the combined outline
     # would let changes to the other panel stretch the pin across the join.
+    ids = {pid: pid for pid in a.points}
+    ids.update((pid, dest) for pid, dest in redirects.items() if dest in a.points)
+    splits = {e.end: a_ends for e in run_a[:-1]}
+    splits.update((e.end, a_ends[::-1]) for e in run_b[:-1])
     for pin in a.pins:
         if pin.area:
-            mapped = {':'.join(redirects.get(k, k) for k in key.split(':')): point
-                      for key, point in pin.area.frame.items()}
-            pin.area.frame = {k: v for k, v in mapped.items() if set(k.split(':')[:2]) <= a.points.keys()}
+            pin.area.frame = pins._remap_frame(pin.area.frame, ids, splits)
     garment.pieces.remove(b)
     return dict(pieces=[a.id], messages=messages,
                 moves=[(a.id, b.id, rot, offset, shape_a, shape_b)], redirects=redirects, created=created)

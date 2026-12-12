@@ -228,6 +228,98 @@ class PlacementToolsTest(unittest.TestCase):
         self.assertEqual(mesh.attributes['Brush'].data[0].value, .5)
         self.assertEqual(len(bpy.data.meshes), count)
 
+    def test_cancel_in_weight_paint_restores_the_same_painted_drape(self):
+        root, front, _ = make_garment_with_two_rectangles()
+        state.selection.add(front)
+        bpy.ops.designblender.place_free()
+        cloth = shape_object.find(root)
+        shape_object.move(cloth, shape_object.read(cloth).positions - (0, 0, .035))
+        cloth.vertex_groups.new(name='Paint').add([0], .75, 'REPLACE')
+        bpy.context.view_layer.objects.active = cloth
+        cloth.select_set(True)
+        mesh, text = cloth.data, root[store.PROPERTY]
+        before = shape_object.local_positions(cloth)
+        settings = bpy.context.scene.designblender_placement
+        bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
+        try:
+            original = settings.location.z
+            settings.location.z += .4
+            self.assertFalse(np.array_equal(shape_object.local_positions(cloth), before))
+            settings.location.z = original
+            self.assertEqual((cloth.mode, cloth.data, root[store.PROPERTY]), ('WEIGHT_PAINT', mesh, text))
+            np.testing.assert_array_equal(shape_object.local_positions(cloth), before)
+            self.assertEqual(cloth.vertex_groups['Paint'].weight(0), .75)
+        finally:
+            bpy.ops.object.mode_set(mode='OBJECT')
+
+    def test_cancel_after_turning_off_the_last_panel_keeps_its_paint(self):
+        from designblender.blender import field_edit
+        root, front, _ = make_garment_with_two_rectangles()
+        state.selection.add(front)
+        bpy.ops.designblender.place_free()
+        cloth = shape_object.find(root)
+        cloth.data.attributes.new('Brush', 'FLOAT', 'POINT').data[0].value = .5
+        g = store.load(root)
+        g.piece(front).state = 'off'
+        editing.scale_pieces(g, [front], (1.2, 1), (0, 0))
+        store.save(root, g)
+        mesh, text = cloth.data, root[store.PROPERTY]
+        settings = bpy.context.scene.designblender_placement
+        original = tuple(settings.location)
+        settings.location.x += .1
+        self.assertNotEqual(root[store.PROPERTY], text)
+        settings.location = original
+        self.assertNotIn(root, field_edit.pending)
+        self.assertEqual((shape_object.find(root), cloth.data, root[store.PROPERTY]), (cloth, mesh, text))
+        self.assertEqual(mesh.attributes['Brush'].data[0].value, .5)
+        settings.location.x += .1
+        placement_tools._forget_field_edit()
+        self.assertIsNone(shape_object.find(root))
+
+    def test_cancel_linked_placement_restores_the_graphic_piece_index(self):
+        from designblender.blender import graphic_look, surface_parts
+        from designblender.core import graphics
+        root, left, right = make_paired_garment()
+        state.selection.add(left)
+        bpy.ops.designblender.place_free()
+        g = store.load(root)
+        image = graphic_look.link_image(root, g, bpy.data.images.new('Logo', 4, 4))
+        graphics.add_graphic(g, right, image)
+        store.save(root, g)
+        bpy.ops.designblender.remove_placement()
+        state.selection.clear()
+        state.selection.add(right)
+        cloth = shape_object.find(root)
+
+        def signature():
+            group = cloth.data.materials[0].node_tree.nodes[graphic_look.GROUP].node_tree
+            return group[graphic_look._SIGNATURE]
+
+        original = signature()
+        settings = bpy.context.scene.designblender_placement
+        start = tuple(settings.location)
+        settings.location.x += .3
+        self.assertNotEqual(signature(), original)
+        settings.location = start
+        surface_parts._tick()
+        self.assertEqual(shape_object.read(cloth).pieces, [right])
+        self.assertEqual(signature(), original)
+
+    def test_placement_updates_spacing_and_pieces_turned_off_and_back_on(self):
+        root, front, back = self.placed_scene()
+        settings = bpy.context.scene.designblender_placement
+        for state_name, spacing in (('off', .04), ('off', .02), ('active', .02)):
+            g = store.load(root)
+            g.piece(back).state = state_name
+            g.piece(front).particle_distance = spacing
+            store.save(root, g)
+            settings.height += .01
+            placement_tools._forget_field_edit()
+            actual = shape_object.read(shape_object.find(root))
+            expected, _, _ = shape_object.starting_shape(root, store.load(root))
+            self.assertEqual(actual.pieces, expected.pieces)
+            np.testing.assert_array_equal(actual.rest, expected.rest.astype(np.float32))
+
     def test_unchanged_numeric_value_preserves_cloth(self):
         root, _, _ = self.placed_scene()
         obj = shape_object.find(root)

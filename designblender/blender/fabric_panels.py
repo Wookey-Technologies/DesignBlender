@@ -120,7 +120,7 @@ def _edit_field(context, key, current, value, read, mutate, reversible=True, *, 
             return
         if _field_edit:
             _field_edit.snapshot.last = root[store.PROPERTY]
-            _field_edit = _field_edit.advanced(stamp(root))
+            _field_edit = _field_edit.advanced(stamp(root), value)
             if place:
                 placement_tools._field_edit = _field_edit
             if start and context.region and context.region.type == "UI":

@@ -26,6 +26,9 @@ class Edit:
         self.originals = set(root.children)
         self.meshes = {}
         self.uvs = {}
+        self.placement_stamp = None
+        self.clear_cloth = False
+        self.invalidate_run = False
         if prints:
             # Prints also work during simulation, which keeps the same mesh.
             for obj in (self.obj, finished_mesh.find(root)):
@@ -44,13 +47,13 @@ class Edit:
         pending[root] = self
 
     def protect(self, obj):
-        if obj in self.originals and obj.mode == 'OBJECT' and obj not in self.meshes:
+        if obj in self.originals and obj.mode != 'EDIT' and obj not in self.meshes:
             self.meshes[obj] = obj.data
             obj.data = obj.data.copy()
 
-    def move(self, positions):
+    def move(self, positions, *, only=None):
         self.protect(self.obj)
-        shape_object.move(self.obj, positions)
+        shape_object.move(self.obj, positions, only=only)
 
     def restore(self):
         from . import finished_mesh, fold_tools, game_asset
@@ -58,13 +61,17 @@ class Edit:
         if pending.get(root) is not self:
             return
         self.last = None
+        self.clear_cloth = False
+        # The artwork shader reads piece indices from the cloth during save.
+        if self.obj in self.meshes:
+            shape_object._replace_mesh(self.obj, self.meshes.pop(self.obj))
+        elif self.obj is None and shape_object.find(root):
+            shape_object.clear(root)
         if root[store.PROPERTY] != self.text:
             store.save(root, document.loads(self.text))
             root[store.PROPERTY] = self.text
         if self.folds is not None:
             root[fold_tools._PROPERTY] = self.folds
-        if self.obj is None and shape_object.find(root):
-            shape_object.clear(root)
         for obj, mesh in self.meshes.items():
             shape_object._replace_mesh(obj, mesh)
         for mesh, uv in self.uvs.items():
@@ -81,6 +88,7 @@ class Edit:
             else:
                 finished_mesh.show(root, self.finished)
         self.hidden.clear()
+        self.invalidate_run = False
         self.commit()
 
     def commit(self):
@@ -89,6 +97,11 @@ class Edit:
         if pending.get(root) is not self:
             return
         del pending[root]
+        if self.last and self.last != self.text:
+            store._report_changes(self.text, document.loads(self.last))
+        if self.invalidate_run:
+            from . import seam_view
+            seam_view.invalidate_run(root)
         for mesh in self.meshes.values():
             if mesh.users == 0:
                 bpy.data.meshes.remove(mesh)
@@ -98,6 +111,8 @@ class Edit:
                 finish_animation.stop(root, 'Animation is out of date. Simulate again.')
         if self.hidden:
             surface_parts.refresh(root)
+        if self.clear_cloth:
+            shape_object.clear(root)
 
 
 def defer_remove(root, obj):
@@ -124,6 +139,7 @@ class FieldEdit(NamedTuple):
     original: object
     snapshot: object
     stamp: object
+    displayed: object = None
 
     def commit(self):
         if isinstance(self.snapshot, Edit):
@@ -139,5 +155,5 @@ class FieldEdit(NamedTuple):
     def restores(self, value):
         return normalized(value) == self.original
 
-    def advanced(self, stamp):
-        return self._replace(stamp=stamp)
+    def advanced(self, stamp, displayed=None):
+        return self._replace(stamp=stamp, displayed=displayed)

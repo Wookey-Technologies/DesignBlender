@@ -160,6 +160,14 @@ def test_pins_drag_escape_and_undo_do_not_keep_stale_changes(ui):
 
 
 def test_pins_return_to_target_keeps_both_recordings_without_an_undo_step(ui):
+    yield from _return_to_target(ui, rotated=False)
+
+
+def test_pins_return_to_same_pixel_on_rotated_garment_in_perspective(ui):
+    yield from _return_to_target(ui, rotated=True)
+
+
+def _return_to_target(ui, rotated):
     from animation_samples import playback
     from designblender.blender import animation_cache, finish_animation
     obj, _, _ = prepare(ui)
@@ -167,6 +175,17 @@ def test_pins_return_to_target_keeps_both_recordings_without_an_undo_step(ui):
     move(ui, (0, 0, 1))
     yield
     yield from ui.key('P')
+    if rotated:
+        from mathutils import Euler, Vector
+        root = state.root(bpy.context)
+        root.rotation_euler = Euler((.3, .45, .65))
+        root.location = (.25, .1, .85)
+        bpy.context.view_layer.update()
+        view = ui.region.data
+        view.view_location = root.matrix_world @ Vector((0, 0, 1))
+        view.view_rotation = Euler((.12, -.16, .3)).to_quaternion()
+        view.view_perspective = 'PERSP'
+        yield
     yield from drag_pin(ui, np.array((.03, .02, 0)))
     root = state.root(bpy.context)
     before = root[store.PROPERTY]
@@ -217,6 +236,36 @@ def test_pins_without_body_hold_gravity_and_selection_belongs_to_garment(ui):
     held = simulate._operator.data.pins[0]
     assert held.patch.center(simulate._operator.drag.positions)[2] > .99
     yield from stop(ui)
+
+
+def test_pins_live_cancel_radius_keeps_the_original_grip_under_gravity(ui):
+    prepare(ui)
+    yield
+    move(ui, (0, 0, 1))
+    yield
+    yield from ui.key('P')
+    bpy.context.scene.designblender_simulation.gravity = True
+    start(ui)
+    try:
+        run = simulate._operator
+        yield from until(lambda: run.runner.steps > 20, 'cloth under gravity')
+        original = run.data.pins[0]
+        settings = bpy.context.scene.designblender_pin
+        radius = settings.radius
+        settings.radius = 25
+        settings.radius = 40
+        assert run.pins_changed and len(run.data.pins[0].offsets) > len(original.offsets)
+        steps = run.runner.steps
+        yield from until(lambda: run.runner.steps > steps + 30, 'previewing a wider grip')
+        settings.radius = radius
+        yield
+        assert simulate.running() and not run.pins_changed
+        assert run.garment == store.load(state.root(bpy.context))
+        np.testing.assert_array_equal(run.data.pins[0].target, original.target)
+        np.testing.assert_array_equal(run.data.pins[0].offsets, original.offsets)
+    finally:
+        if simulate.running():
+            yield from stop(ui)
 
 
 def test_pins_live_escape_puts_in_place_grip_back(ui):

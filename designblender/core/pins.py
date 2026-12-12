@@ -50,6 +50,35 @@ def outline(flat, chosen):
     return loops
 
 
+def _remap_frame(saved, ids, removed=None):
+    """Rename points and samples. Keep deleted seam splits as samples of the whole join."""
+    result = {}
+    index = 0
+    for key, point in saved.items():
+        parts = key.split(':')
+        ends = parts[:2]
+        missing = next((p for p in ends if p not in ids), None)
+        if missing is None:
+            name = ':'.join([ids[p] for p in ends] + parts[2:])
+        elif removed and missing in removed:
+            a, b = removed[missing]
+            name = f'{a}:{b}:{index}'
+            index += 1
+        else:
+            continue
+        result[name] = point
+    return result
+
+
+def _samples(keys):
+    edges = {}
+    for key in keys:
+        parts = key.split(':')
+        if len(parts) == 3:
+            edges.setdefault((parts[0], parts[1]), []).append(key)
+    return edges
+
+
 def frame(piece, pattern=None):
     """Sample straight edges too, so a later bend can move the patch."""
     result = {}
@@ -67,10 +96,7 @@ def frame(piece, pattern=None):
         if not pin.area:
             continue
         saved = pin.area.frame
-        for key in saved.keys() - result.keys():
-            if not key.endswith(':0'):
-                continue
-            a, _, b = key[:-2].partition(':')
+        for (a, b), samples in _samples(saved.keys() - result.keys()).items():
             if a not in piece.points or b not in piece.points or a not in saved or b not in saved:
                 continue
             edge = next((e for e in piece_edges(piece) if {e.start, e.end} == {a, b}), None)
@@ -84,12 +110,10 @@ def frame(piece, pattern=None):
                     continue
                 move = complex(*piece.points[a]) - start
                 change = (complex(*piece.points[b]) - end - move) / (end - start)
-                for i in range(15):
-                    name = f'{a}:{b}:{i}'
-                    if name in saved:
-                        old = complex(*saved[name])
-                        point = old + move + change * (old - start)
-                        result[name] = point.real, point.imag
+                for name in samples:
+                    old = complex(*saved[name])
+                    point = old + move + change * (old - start)
+                    result[name] = point.real, point.imag
     return result
 
 
@@ -100,7 +124,23 @@ def contours(points, area):
     after = [points[i] for i in keys]
     if np.array_equal(before, after):
         return [np.asarray(loop) for loop in area.loops]
-    return [sizes._field(before, after, loop) for loop in area.loops]
+    loops = [sizes._field(before, after, loop) for loop in area.loops]
+    # Interpolation between landmarks can bow a straight border across a join.
+    # Keep points on that edge at their original fractions, even on a fine mesh.
+    for (a, b), samples in _samples(keys).items():
+        if a not in points or b not in points or a not in area.frame or b not in area.frame:
+            continue
+        start, end = np.asarray(area.frame[a]), np.asarray(area.frame[b])
+        step = end - start
+        if step @ step == 0 or any(polylines.point_segment_distance(
+                [f[k] for k in samples], f[a], f[b]).max() > 1e-12 for f in (area.frame, points)):
+            continue
+        for loop, moved in zip(area.loops, loops):
+            flat = np.asarray(loop)
+            on = polylines.point_segment_distance(flat, start, end) <= max(1e-9, np.abs(flat).max()*2e-7)
+            t = (flat[on] - start) @ step / (step @ step)
+            moved[on] = points[a] + np.clip(t, 0, 1)[:, None] * np.subtract(points[b], points[a])
+    return loops
 
 
 def reframe(piece):

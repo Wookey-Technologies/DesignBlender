@@ -11,7 +11,7 @@ from mathutils import Vector, geometry
 
 from ..core import cloth_scale, document, pins
 from ..solver.point_holds import pin_holds
-from .field_edit import Edit
+from .field_edit import Edit, FieldEdit, normalized
 from . import cloth_drag, fabric_panels, line_tools, pattern_editor, pin_view, shape_object, simulate, state, store
 
 selected = None
@@ -69,8 +69,27 @@ def _set_radius(self, value):
     if not pin or pin.position is None:
         return
     if member:
+        key = (context.window.as_pointer(), member.root_uid, 'live_radius', pin.id)
+        edit = fabric_panels._field_edit
+        if edit:
+            edit = edit.continuing(key, id(member.data.pins))
+        if edit and edit.restores(value):
+            radius, holds, changed = edit.snapshot
+            pins.set(garment, [pin.id], radius=radius)
+            member.data.pins, member.pins_changed = holds, changed
+            _send_pins(member)
+            fabric_panels._forget_field_edit()
+            state.redraw(context)
+            return
+        if normalized(pin.radius * 1000) == normalized(value):
+            return
+        original = edit or FieldEdit(key, normalized(pin.radius * 1000),
+                                     (pin.radius, member.data.pins, member.pins_changed), None)
         pins.set(garment, [pin.id], radius=value / 1000)
         save(context, garment, pin.id, member=member)
+        fabric_panels._field_edit = original.advanced(id(member.data.pins))
+        if not edit and context.region and context.region.type == 'UI':
+            bpy.ops.designblender._watch_fabric_field('INVOKE_DEFAULT')
     else:
         fabric_panels._edit_field(context, ('pin', pin.id, 'radius'), pin.radius * 1000, value,
             lambda g: [p.radius * 1000 for piece in g.pieces for p in piece.pins if p.id == pin.id],
@@ -220,6 +239,7 @@ class DESIGNBLENDER_OT_move_pin(Operator):
         if self.member:
             self.holds = self.member.data.pins, self.member.pins_changed
         self.runner = simulate._runner
+        self.start_pixel = event.mouse_x, event.mouse_y
         self.point = Vector(point)
         self.normal = self.view.view_rotation @ Vector((0, 0, 1))
         context.window_manager.modal_handler_add(self)
@@ -238,7 +258,8 @@ class DESIGNBLENDER_OT_move_pin(Operator):
             return {'CANCELLED'}
         if ((event.type == 'LEFTMOUSE' and event.value == 'RELEASE')
                 or event.type == 'WINDOW_DEACTIVATE' or event.type == 'MIDDLEMOUSE'):
-            if self.garment == self.before:
+            # Projecting back through a perspective view can round the target.
+            if self.garment == self.before or (event.mouse_x, event.mouse_y) == self.start_pixel:
                 _cancel_move(self, context)
             elif self.edit:
                 self.edit.commit()

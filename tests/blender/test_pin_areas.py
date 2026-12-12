@@ -82,6 +82,36 @@ class PinAreasTest(unittest.TestCase):
 
         np.testing.assert_allclose(replay(1/64), replay(1.), atol=1e-11, rtol=0)
 
+    def test_split_join_keeps_a_graded_box_on_its_own_panel(self):
+        from designblender.core import sewing, shaping, sizes, starters
+        g = document.new_garment('Pair')
+        g.particle_distance = .01
+        left = editing.add_rectangle(g, 'Left', (-.4, -.2), (0., .2))
+        right = editing.add_rectangle(g, 'Right', (0., -.2), (.4, .2))
+        seam = sewing.add_seam(g, [document.Span(left.outline[1].id)], [document.Span(right.outline[3].id, 1, 0)])
+        for edge in (left.outline[1], right.outline[3]):
+            editing.split_edge(g, edge.id, .5)
+        mesh = meshing.build(g, cdt)
+        flat = mesh.rest[mesh.triangles[mesh.triangle_piece == 0]]
+        loops = pins.outline(flat, np.ones(flat.shape[:2], bool))
+        pins.add_area(g, left.id, document.PinArea(loops, pins.frame(left)))
+        sizes.add(g, 'Flared')
+        sizes.set_changes(g, [e.start for e in left.outline[:4]], 0., 0., name='Flared')
+        sizes.set_changes(g, [left.outline[4].start], -.18, 0., name='Flared')
+        for keep in (True, False):
+            joined = document.loads(document.dumps(g))
+            shaping.join(joined, seam.id, keep)
+            loaded = starters.renew_ids(document.loads(document.dumps(joined)))
+            view = sizes.at_size(loaded, 'Flared')
+            piece, = view.pieces
+            pin, = piece.pins
+            self.assertEqual(len(pin.area.frame), len(left.pins[0].area.frame))
+            loop, = pins.contours(pins.frame(piece), pin.area)
+            self.assertAlmostEqual(loop[:, 0].max(), .2)
+            mesh = meshing.build(view, cdt)
+            held = pins.vertices(piece, pin, mesh)
+            self.assertAlmostEqual(mesh.rest[held, 0].max(), .2, places=6)
+
     def test_subdivision_roundoff_is_merged_on_each_side_of_a_weld(self):
         flat = np.array([[(0., 0.), (.1, 0.), (.1, .1)], [(.4, 0.), (.3, .1), (.3, 0.)]])
         flat = np.concatenate((flat, flat + 1e-8))

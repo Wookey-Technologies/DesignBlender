@@ -13,7 +13,7 @@ from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_
 from gpu_extras.batch import batch_for_shader
 from mathutils import Euler, Quaternion, Vector, geometry
 
-from ..core import body_guides, drape, layers, meshing, placement, starter_jacket, surface_seams
+from ..core import body_guides, layers, meshing, placement, starter_jacket, surface_seams
 from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
 from ..core.placement import guide_frame
@@ -364,14 +364,16 @@ def _keep_folds(context, root, garment, pieces, report=None):
 
 
 def _placed(root, garment, shape, pieces):
-    positions = shape.positions.copy()
+    positions = np.zeros_like(shape.positions)
+    changed = np.zeros(len(positions), bool)
     for pid in pieces:
         if pid in shape.pieces:
             own = shape.vertex_piece == shape.pieces.index(pid)
+            changed |= own
             positions[own] = shape_object.placed_positions(root, garment, garment.piece(pid), shape.rest[own])
         elif pid is not None:
             shape_object.placed_positions(root, garment, garment.piece(pid), np.zeros((1, 2)))
-    return positions
+    return positions, changed
 
 
 def _field_stamp(root):
@@ -386,14 +388,27 @@ def _field_stamp(root):
 
 def _apply_placement(context, edit, garment, affected):
     from . import fold_tools
-    edit.protect(edit.obj)
+    from .delaunay import cdt
     shape = shape_object.read(edit.obj) if edit.obj else None
-    if (shape and edit.obj.mode == 'OBJECT' and set(affected) <= set(shape.pieces) and not fold_tools.folded(edit.root)
-            and shape.pattern == drape.pattern(garment)):
-        edit.move(_placed(edit.root, garment, shape, affected))
+    # Placement never changes the pattern. Check the generated mesh once per
+    # edit, including enabled pieces, spacing and cuts, without testing hand edits.
+    if edit.placement_stamp is None:
+        known = set(shape.pieces) if shape else set()
+        ready = [p.id for p in garment.pieces if p.state != 'off' and (p.placement or p.id in known)]
+        if not ready:
+            # Keep the painted object alive until release.
+            edit.clear_cloth = True
+            store.save(edit.root, garment)
+            return
+        edit.placement_stamp = shape_object.topology_stamp(meshing.build(garment, cdt, ready))
+    if (shape and edit.obj.mode != 'EDIT' and set(affected) <= set(shape.pieces)
+            and not fold_tools.folded(edit.root) and edit.obj.data.get(shape_object._TOPOLOGY) == edit.placement_stamp):
+        positions, changed = _placed(edit.root, garment, shape, affected)
+        edit.move(positions, only=changed)
         drape_record.clear(edit.obj.data)
         store.save(edit.root, garment)
     else:
+        edit.protect(edit.obj)
         _sync_and_save(context, edit.root, garment, reset=affected)
 
 
@@ -428,6 +443,12 @@ def _set_location(self, value):
 
 def _get_rotation(self):
     _, piece = _single_piece(bpy.context)
+    # Blender restores just one axis on Esc. Return the other two exactly as
+    # entered instead of rounding them through the placement quaternion.
+    if (_field_edit and piece and _field_edit.key[-2:] == (piece.id, 'rotation')
+            and _field_edit.snapshot.root == state.root(bpy.context)
+            and _field_edit.snapshot.last == _field_edit.snapshot.root[store.PROPERTY]):
+        return _field_edit.displayed
     return Quaternion(piece.placement.rotation).to_euler() if piece and piece.placement else (0, 0, 0)
 
 
@@ -951,18 +972,13 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         root = state.root(context)
         garment = store.load(root)
         obj = shape_object.find(root)
-        if obj and shape_object.piece_ids(root) - {p.id for p in garment.pieces}:
-            try:
-                obj = shape_object.sync(root, garment)
-            except (placement.PlacementError, meshing.MeshError) as error:
-                self.report({"ERROR"}, str(error))
-                return {"CANCELLED"}
         if obj is None or obj.mode != 'OBJECT':
             return {"CANCELLED"}
         # Pick on the displayed frame without changing the saved drape.
         from . import cloth_view
         hits = cloth_view.pick(context, context.region, context.region_data, event.mouse_x, event.mouse_y)
-        piece_id = next((h.id for h in hits if h.root == root.name and h.kind == 'piece'), None)
+        available = {p.id for p in garment.pieces if p.state != 'off'}
+        piece_id = next((h.id for h in hits if h.root == root.name and h.kind == 'piece' and h.id in available), None)
         if piece_id not in shape_object.piece_ids(root):
             return {"CANCELLED"}
 
@@ -1099,7 +1115,7 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
                 self.guide, piece.placement.around, piece.placement.height, self.distance)
         try:
             partner_id = mirror_placement(garment, piece, self.plane_origin, self.plane_normal, self.root)
-            positions = _placed(self.root, garment, self.orig_shape, (self.piece_id, partner_id))
+            positions, changed = _placed(self.root, garment, self.orig_shape, (self.piece_id, partner_id))
         except placement.PlacementError as error:
             context.workspace.status_text_set(str(error) + "    Esc: cancel")
             return
@@ -1107,7 +1123,7 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
         self.last_garment = garment
         self.affected = [self.piece_id, partner_id] if partner_id else [self.piece_id]
         state.set_preview(garment)
-        self.edit.move(positions)
+        self.edit.move(positions, only=changed)
         state.redraw(context)
 
 

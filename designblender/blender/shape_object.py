@@ -319,8 +319,8 @@ def local_positions(obj):
     return local.reshape(-1, 3)
 
 
-def move(obj, positions):
-    """Set every vertex in world space."""
+def move(obj, positions, *, only=None):
+    """Set world positions, keeping untouched vertices exact in local space."""
     from . import animation_cache, finished_mesh, simulate, placement_tools
     animation_cache.invalidate(obj.parent)
     try:
@@ -334,6 +334,8 @@ def move(obj, positions):
     finished_mesh.simulated(obj.parent)
     world = np.array(world_matrix(obj).inverted())
     positions = positions @ world[:3, :3].T + world[:3, 3]
+    if only is not None:
+        positions[~only] = local_positions(obj)[~only]
     obj.data.vertices.foreach_set("co", positions.ravel().astype(np.float32, copy=False))
     obj.data.update()
     from . import surface_parts
@@ -344,6 +346,43 @@ def piece_ids(root):
     """Piece IDs currently in the 3D mesh, or an empty set."""
     obj = find(root)
     return set(obj.data[_MARK]) if obj is not None else set()
+
+
+def remove_deleted(root, removed):
+    """Drop only the deleted panels in the same undo step as the pattern edit."""
+    import bmesh
+    obj = find(root)
+    if obj is None or obj.mode != 'OBJECT':
+        return
+    pieces = list(obj.data[_MARK])
+    kept = [pid for pid in pieces if pid not in removed]
+    if kept == pieces:
+        return
+    if not kept:
+        clear(root)
+        return
+    # Rebuilding from the pattern would also discard paint on surviving panels.
+    mesh = obj.data.copy()
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        owner = bm.verts.layers.int[_PIECE]
+        gone = [v for v in bm.verts if pieces[v[owner]] in removed]
+        bmesh.ops.delete(bm, geom=gone, context='VERTS')
+        indices = {i: kept.index(pid) for i, pid in enumerate(pieces) if pid in kept}
+        for vertex in bm.verts:
+            vertex[owner] = indices[vertex[owner]]
+        bm.to_mesh(mesh)
+    finally:
+        bm.free()
+    mesh[_MARK] = kept
+    for key in (_TOPOLOGY, _CONNECTIVITY):
+        if key in mesh:
+            del mesh[key]
+    drape_record.clear(mesh)
+    _replace_mesh(obj, mesh)
+    from . import hidden_pieces
+    hidden_pieces.refresh(root)
 
 
 def clear(root):

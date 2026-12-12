@@ -595,6 +595,58 @@ class FollowTest(unittest.TestCase):
             self.assertEqual(len(bpy.data.meshes), count)
             self.assertTrue(animation_cache.enabled(cloth) and finish_animation.showing(root))
 
+    def test_cancel_one_rotation_axis_keeps_the_drape_and_recordings_after_reopen(self):
+        root, cloth = panel('Panel', .3)
+        self.scene.designblender.garment = root
+        g = store.load(root)
+        g.pieces[0].placement.rotation = tuple(Euler((.3, .45, .65)).to_quaternion())
+        store.save(root, g)
+        shape_object.sync(root, g, [g.pieces[0].id])
+        shape_object.move(cloth, shape_object.read(cloth).positions - (0, 0, .035))
+        playback(root, cloth)
+        finish_animation.follow(root)
+        text, local = root[store.PROPERTY], shape_object.local_positions(cloth)
+        settings = self.scene.designblender_placement
+        for axis in range(3):
+            start = settings.rotation[axis]
+            settings.rotation[axis] += .3
+            self.assertNotEqual(root[store.PROPERTY], text)
+            settings.rotation[axis] = start
+            fabric_panels._forget_field_edit()
+            self.assertEqual(root[store.PROPERTY], text)
+            np.testing.assert_array_equal(shape_object.local_positions(cloth), local)
+            self.assertTrue(animation_cache.enabled(cloth) and finish_animation.showing(root))
+        path = str(self.folder / 'Rotation.blend')
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        root = state.root(bpy.context)
+        cloth = shape_object.find(root)
+        self.assertEqual(root[store.PROPERTY], text)
+        np.testing.assert_array_equal(shape_object.local_positions(cloth), local)
+        self.assertTrue(animation_cache.enabled(cloth) and finish_animation.showing(root))
+
+    def test_pattern_preview_reports_a_lost_button_only_on_commit(self):
+        root, _ = panel('Panel', .3)
+        self.scene.designblender.garment = root
+        g = store.load(root)
+        piece = g.pieces[0]
+        button = buttons.add(g, piece.id, (.17, -.25))
+        store.save(root, g)
+        state.selection.add(piece.outline[0].end)
+        settings = self.scene.designblender_fabric
+        original = settings.point_x
+        with patch.object(store, 'bpy') as blender:
+            report = blender.ops.designblender._fabric_report
+            settings.point_x = original * .1
+            self.assertFalse(store.load(root).pieces[0].buttons)
+            settings.point_x = original
+            fabric_panels._forget_field_edit()
+            report.assert_not_called()
+            settings.point_x = original * .1
+            report.assert_not_called()
+            fabric_panels._forget_field_edit()
+            report.assert_called_once_with('EXEC_DEFAULT', message=f'Removed buttons and buttonholes: {button.id}')
+
     def test_pattern_preview_keeps_button_and_only_discards_bake_on_commit(self):
         root, cloth = panel('Panel', .3)
         self.scene.designblender.garment = root
