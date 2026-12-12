@@ -56,10 +56,12 @@ endpoints. Timed body poses always advance; a refused solve retains the carried
 cloth, rather than the old world pose. Prescribed intersecting shells can
 still enclose cloth. Bounded outward relief remains capped at half a query
 radius per substep. Four passes spread the correction to nearby cloth, subject
-to body clearance and the swept, element and endpoint checks. Patches of at
-most three points or 2% of a connected garment aim for clearance outside every
-shell. Broad pinches keep local relief.
-Relief is a position correction; inertia compensation does not cancel it.
+to body clearance and the swept, element and endpoint checks. Count trapped
+points across each group connected by cloth edges, seams or coupled pins,
+including points separated by clear cloth. If the total is at most three
+points or 2% of the group, whichever is larger, aim for clearance outside
+every shell. Larger totals use local relief. Inertia compensation leaves
+this position correction in place.
 
 Both diffusion attempts keep contact rows exact; extra smoothing extends the
 motion through the rest of the garment.
@@ -463,9 +465,17 @@ It ended up 0.161 mm inside and stayed inside through frame 33.
 For an outside point, relief now limits the smoothed displacement to half
 the distance to the nearest body triangle. Even a partial step in any
 direction keeps at least half the gap. World-locked points stay fixed.
-When the pose holds still and a small trapped patch has a clear exit within
-the movement limit, its points keep their own exit targets through smoothing.
-Cloth path and endpoint checks can still shorten the correction.
+When the pose holds still and the group's total is within the threshold above,
+each trapped point keeps its own clear target through smoothing if the target
+is within the movement limit.
+
+A clear target can lie beyond a thin body part. Check each trapped point's
+path against solid faces, allowing outward crossings. If the path enters
+another surface, stop midway between the last exit and the first entry.
+When there is no earlier exit, take half the distance to the entry. With
+Floor enabled, downward relief can use at most 85% of the height above the
+floor, including at clear neighbors. Apply these limits before checking
+cloth motion so a fold or an element check can only shorten the path.
 
 All 37 sampled poses of that run now keep the cloth points outside, with a
 minimum gap of 0.0365 mm after float32 conversion. This checks points only.
