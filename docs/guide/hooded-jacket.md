@@ -27,7 +27,7 @@ shorter than the openings they join, so they draw the sleeve ends and hem in.
 ![The jacket pattern has curved sleeve caps and hood sides, a center hood strip, and three narrow rib bands.](images/jacket-pattern.jpg)
 
 The starter uses **Sweatshirt Fleece** for the body and hood, and **Rib Knit**
-for the cuffs and hem band. Change their colors in **Pattern > Fabric**.
+for the cuffs and hem band. Change their colors in the **Fabric** tab.
 Keep their stretch settings for the first drape. A stiff woven fabric needs a
 larger band and different sleeve ease.
 
@@ -71,9 +71,9 @@ face opening. A clean check report does not judge the silhouette for you.
 
 Stop simulation before adding details. Return to **Pattern Editor** and choose
 **Edit Shape**. Shift-click the outer face curve of each side hood and the short
-top edge of **Center Hood**. In **Pattern > Topstitching**, click **Add
-Topstitching**. Set **Offset (mm)** to **3** and **Stitch Length (mm)** to **3**. Select the center-front seam with **Select Seam**: its **Zipper** panel
-lets you change **Width**, **Color** and **Closed**. Keep **Closed 1** for this
+top edge of **Center Hood**. In **Details > Topstitching**, click **Add
+Topstitching**. Set **Offset (mm)** to **3** and **Stitch Length (mm)** to **3**. Select the center-front seam with **Select Seam**.
+In **Selected Item**, change **Width**, **Color** and **Closed**. Keep **Closed 1** for this
 first finished jacket. Opening it changes which part is sewn during the next
 simulation; it does not cut a second opening.
 
@@ -81,7 +81,7 @@ Return to **3D Viewport**. In **DesignBlender > Finished Mesh**, set
 **Density** to **2** and click
 **Create Finished Mesh**. This smooths the sewn drape. Check the neckline,
 underarms, cuffs and hood again; smoothing cannot repair an open seam or a bad
-fit. Turn off **Placement > Show Guides** for a clear final view.
+fit. Turn off **Placement > Human placement guides (optional) > Show Guides** for a clear final view.
 Save the .blend file to keep both the editable pattern and drape.
 
 ![The finished jacket retains its front zipper, contrasting rib bands and rounded hood.](images/jacket-finished.jpg)
@@ -92,7 +92,7 @@ visible thread row alone does not attach a pocket to the cloth.
 
 ## Draft a hood to match a neckline
 
-Measure the sewn front and back neck paths with the **Seam** panel's lengths,
+Measure the sewn front and back neck paths with the seam lengths in **Selected Item**,
 excluding the front opening. Their total is the hood's neck-edge length.
 Draw a hood side from neck front to neck back, then up a curved back and over a
 rounded crown to the face opening. Give the front room for the forehead and
@@ -125,7 +125,7 @@ which side each should occupy.
 
 Decide the opening's length before sewing the side. Use **Sew Part** to sew the
 closed section below it and make a separate seam along the opening. Select
-that second seam and choose **Seam > Add Zipper**. Set **Closed** to the amount
+that second seam and choose **Selected Item > Add Zipper**. Set **Closed** to the amount
 wanted, measured from the seam's starting end. Use the zipper's **Flip** control if the stop
 belongs at the other end. Leave the hem and waistband ends open at that side
 as well if the opening must pass through them. Inspect the seam ticks, place

@@ -224,6 +224,7 @@ class DESIGNBLENDER_PT_tacks(Panel):
     bl_region_type = 'UI'
     bl_category = 'DesignBlender'
     bl_label = 'Tacks'
+    bl_order = 35
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod

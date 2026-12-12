@@ -297,10 +297,9 @@ class GraphicsTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):
 class DESIGNBLENDER_PT_graphics(Panel):
     bl_space_type = 'NODE_EDITOR'
     bl_region_type = 'UI'
-    bl_category = 'Pattern'
+    bl_category = 'Details'
     bl_label = 'Graphics / Logos'
     bl_order = 1100
-    bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
     def poll(cls, context):
@@ -320,35 +319,36 @@ class DESIGNBLENDER_PT_graphics(Panel):
         if mat and mat.get(graphic_look._LIMIT, -1) >= 0:
             count = mat[graphic_look._LIMIT]
             layout.label(text=f'Only the first {count} images show in 3D', icon='INFO')
-        layout.operator('designblender.add_graphic', icon='FILE_FOLDER')
-        row = layout.row(align=True)
-        row.prop(settings, 'existing_image', text='')
-        row.operator('designblender.add_graphic', text='', icon='ADD').existing = True
-        col = layout.box().column(align=True)
-        for graphic in reversed(piece.graphics):
-            op = col.operator('designblender.graphic_command', text=graphic.name,
-                              depress=graphic.id in state.selection, icon='IMAGE_DATA')
-            op.action, op.graphic_id = 'SELECT', graphic.id
         chosen = selected_graphic(g)
-        if not chosen:
-            return
-        graphic = chosen[1]
-        row = layout.row(align=True)
-        for action, icon in (('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN'), ('DUPLICATE', 'DUPLICATE'), ('DELETE', 'TRASH')):
-            op = row.operator('designblender.graphic_command', text='', icon=icon)
-            op.action, op.graphic_id = action, graphic.id
-        from ..core import colorways
-        layout.label(text='Editing: ' + colorways.find(g, g.current_colorway).name)
-        layout.prop(settings, 'name')
-        layout.prop(settings, 'visible')
-        row = layout.row(align=True)
-        row.prop(settings, 'image')
-        row.operator('designblender.add_graphic', text='', icon='FILE_FOLDER').replace = True
-        for field in ('x', 'y', 'width', 'height', 'rotation', 'keep_proportions'):
-            if field in ('x', 'y', 'width', 'height'):
-                layout.prop(settings, field, text=state.length_label(context, field.title()))
-            else:
-                layout.prop(settings, field)
+        if chosen:
+            graphic = chosen[1]
+            from ..core import colorways
+            layout.label(text='Editing: ' + colorways.find(g, g.current_colorway).name)
+            layout.prop(settings, 'visible')
+            row = layout.row(align=True)
+            row.prop(settings, 'image')
+            row.operator('designblender.add_graphic', text='', icon='FILE_FOLDER').replace = True
+            for field in ('x', 'y', 'width', 'height', 'rotation', 'keep_proportions'):
+                if field in ('x', 'y', 'width', 'height'):
+                    layout.prop(settings, field, text=state.length_label(context, field.title()))
+                else:
+                    layout.prop(settings, field)
+            row = layout.row(align=True)
+            for action, icon in (('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN'), ('DUPLICATE', 'DUPLICATE'), ('DELETE', 'TRASH')):
+                op = row.operator('designblender.graphic_command', text='', icon=icon)
+                op.action, op.graphic_id = action, graphic.id
+        panel_id = 'designblender_graphic_library' if chosen else 'designblender_piece_graphics'
+        header, library = layout.panel(panel_id, default_closed=bool(chosen))
+        header.label(text='Artwork on ' + piece.name)
+        if library is not None:
+            library.operator('designblender.add_graphic', icon='FILE_FOLDER')
+            row = library.row(align=True)
+            row.prop(settings, 'existing_image', text='')
+            row.operator('designblender.add_graphic', text='', icon='ADD').existing = True
+            for graphic in reversed(piece.graphics):
+                op = library.operator('designblender.graphic_command', text=graphic.name,
+                                      depress=graphic.id in state.selection, icon='IMAGE_DATA')
+                op.action, op.graphic_id = 'SELECT', graphic.id
         mat = fabric_look.material(state.root(context), piece.fabric or g.default_fabric)
         surface = fabric_look.node(mat, fabric_look.SURFACE)
         if mat and (surface is None or surface.type != 'BSDF_PRINCIPLED'):

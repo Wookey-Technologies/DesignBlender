@@ -5,6 +5,7 @@ import numpy as np
 
 from designblender.blender import pattern_editor, shape_object, state, store
 from designblender.core import document, editing, lines, placement
+from panel_helpers import click_property
 from test_shape_tools import saved, undo_redo
 
 LEFT = ((-.25, -.15), (-.05, .15))
@@ -49,6 +50,10 @@ def panel_click(ui, sidebar, dx, dy):
     yield
     ui.send("LEFTMOUSE", "RELEASE")
     yield
+
+
+def pair_button(source):
+    return lambda path: "designblender.pair_pieces(" in path and source.id in path
 
 
 def test_mirror_copy_alt_d_linked_edits_undo_redo(ui):
@@ -125,7 +130,7 @@ def test_mirror_copy_panel_button_and_refusal(ui):
     yield from ui.click((-.15, .05))
     sidebar = yield from open_panel(ui)
     before = saved()
-    yield from panel_click(ui, sidebar, 110, 446)
+    yield from click_property(ui, sidebar, "mirror_copy()")
     assert len(ui.garment().pieces) == 2
     assert state.selection == {ui.garment().pieces[1].id}
     assert_mirrored(ui)
@@ -163,7 +168,7 @@ def test_mirror_keep_either_shape_and_rematch_buttons(ui):
         source = ui.garment().pieces[side]
         before_points = dict(source.points)
         before = saved()
-        yield from panel_click(ui, sidebar, 110, 496 + 25 * side)
+        yield from click_property(ui, sidebar, pair_button(source))
         assert_mirrored(ui)
         assert ui.garment().piece(source.id).points == before_points
         ui.move((0, .2))
@@ -171,14 +176,14 @@ def test_mirror_keep_either_shape_and_rematch_buttons(ui):
         yield from undo_redo(ui, before)
         # Select one side and turn shape off, then select both to re-match.
         yield from ui.click((-.15, .05))
-        yield from panel_click(ui, sidebar, 100, 471)
+        yield from click_property(ui, sidebar, "designblender_mirror.shape")
         assert not ui.garment().pairs[0].shape
         yield from ui.click((.15, .05), shift=True)
         yield
         ui.screenshot("mirror_rematch_choices")
         before = saved()
         # With an existing pair there is no Mirror Copy button above these.
-        yield from panel_click(ui, sidebar, 110, 471 + 25 * side)
+        yield from click_property(ui, sidebar, pair_button(source))
         assert_mirrored(ui)
         ui.move((0, .2))
         yield
@@ -202,7 +207,7 @@ def test_mirror_pair_panel_and_toggles_undo_redo(ui):
     sidebar = yield from open_panel(ui)
     ui.screenshot("mirror_pair_choices")
     before = saved()
-    yield from panel_click(ui, sidebar, 110, 496)
+    yield from click_property(ui, sidebar, pair_button(g.pieces[0]))
     assert len(ui.garment().pairs) == 1
     assert not ui.garment().pairs[0].placement
     assert_mirrored(ui)
@@ -215,7 +220,7 @@ def test_mirror_pair_panel_and_toggles_undo_redo(ui):
     ui.screenshot("mirror_links")
 
     before = saved()
-    yield from panel_click(ui, sidebar, 100, 471)
+    yield from click_property(ui, sidebar, "designblender_mirror.shape")
     assert not ui.garment().pairs[0].shape
     assert not ui.garment().pairs[0].match
     ui.move((0, .2))
@@ -233,7 +238,7 @@ def test_mirror_pair_panel_and_toggles_undo_redo(ui):
     yield from ui.click((-.15, .05))
     sidebar = yield from open_panel(ui)
     before = saved()
-    yield from panel_click(ui, sidebar, 100, 471)
+    yield from click_property(ui, sidebar, "designblender_mirror.shape")
     assert ui.garment().pairs[0].shape
     assert_mirrored(ui)
     g = ui.garment()
@@ -255,7 +260,7 @@ def test_mirror_pair_panel_and_toggles_undo_redo(ui):
         bpy.context.view_layer.update()
         bpy.ops.ed.undo_push(message="Mirror placement baseline")
     old_shape = shape_object.read(shape_object.find(state.root(bpy.context)))
-    yield from panel_click(ui, sidebar, 100, 497)
+    yield from click_property(ui, sidebar, "designblender_mirror.placement")
     assert ui.garment().pairs[0].shape and ui.garment().pairs[0].placement
     assert ui.garment().pieces[1].placement.location == (-.2, 0, .8)
     after = saved()
@@ -270,14 +275,14 @@ def test_mirror_pair_panel_and_toggles_undo_redo(ui):
     yield
     assert saved() == after
     before = saved()
-    yield from panel_click(ui, sidebar, 100, 497)
+    yield from click_property(ui, sidebar, "designblender_mirror.placement")
     assert ui.garment().pairs[0].shape and not ui.garment().pairs[0].placement
     ui.move((0, .2))
     yield
     yield from undo_redo(ui, before)
     shapes = [dict(p.points) for p in ui.garment().pieces]
     before = saved()
-    yield from panel_click(ui, sidebar, 100, 523)
+    yield from click_property(ui, sidebar, "unpair()")
     assert not ui.garment().pairs
     assert [p.points for p in ui.garment().pieces] == shapes
     ui.move((0, .2))

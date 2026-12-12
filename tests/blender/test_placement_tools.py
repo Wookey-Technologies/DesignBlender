@@ -3,7 +3,7 @@ import math
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import bmesh
 import bpy
@@ -120,6 +120,38 @@ class PlacementToolsTest(unittest.TestCase):
         bpy.context.scene.designblender_placement.facing = "AUTO"
         bpy.context.scene.designblender_placement.show_guides = True
 
+    def test_select_whole_garment_respects_outliner_restrictions(self):
+        root, _, _ = make_garment_with_two_rectangles()
+        other = bpy.data.objects.new('Keep selected', None)
+        bpy.context.scene.collection.objects.link(other)
+        group = bpy.data.collections.new('Garment group')
+        bpy.context.scene.collection.children.link(group)
+        group.objects.link(root)
+        for old in list(root.users_collection):
+            if old != group:
+                old.objects.unlink(root)
+        layer = bpy.context.view_layer.layer_collection.children[group.name]
+        for obj in bpy.context.selected_objects:
+            obj.select_set(False)
+        other.select_set(True)
+        bpy.context.view_layer.objects.active = other
+        for owner, field in ((root, 'hide_select'), (layer, 'exclude'), (layer, 'hide_viewport'),
+                             (group, 'hide_select'), (group, 'hide_viewport'), (root, 'hide_viewport')):
+            with self.subTest(field=field, owner=owner.name):
+                setattr(owner, field, True)
+                bpy.context.view_layer.update()
+                self.assertFalse(bpy.ops.designblender.select_whole_garment.poll())
+                with self.assertRaisesRegex(RuntimeError, 'poll'):
+                    bpy.ops.designblender.select_whole_garment()
+                self.assertEqual(list(bpy.context.selected_objects), [other])
+                self.assertEqual(bpy.context.view_layer.objects.active, other)
+                setattr(owner, field, False)
+        bpy.context.view_layer.update()
+        self.assertTrue(bpy.ops.designblender.select_whole_garment.poll())
+        self.assertEqual(bpy.ops.designblender.select_whole_garment(), {'FINISHED'})
+        self.assertEqual(list(bpy.context.selected_objects), [root])
+        self.assertEqual(bpy.context.view_layer.objects.active, root)
+
     def placed_scene(self):
         bpy.context.scene.designblender.body = make_standing_body()
         root, front, back = make_garment_with_two_rectangles()
@@ -143,7 +175,10 @@ class PlacementToolsTest(unittest.TestCase):
         root.hide_select = True
         area = next(a for a in bpy.context.screen.areas if a.type == "VIEW_3D")
         with bpy.context.temp_override(area=area):
-            self.assertEqual(bpy.ops.designblender.select_whole_garment(), {"CANCELLED"})
+            self.assertFalse(bpy.ops.designblender.select_whole_garment.poll())
+            # A lock applied after poll must still cancel without deselecting cloth.
+            op = placement_tools.DESIGNBLENDER_OT_select_whole_garment
+            self.assertEqual(op.execute(Mock(), bpy.context), {"CANCELLED"})
             self.assertEqual(bpy.context.selected_objects, [cloth])
             self.assertEqual(bpy.context.view_layer.objects.active, cloth)
 
@@ -734,6 +769,9 @@ class PlacementToolsTest(unittest.TestCase):
             def separator(self):
                 pass
 
+            def panel(self, *_args, **_kwargs):
+                return self, None
+
         def draw_labels():
             fake = _FakeLayout()
             placement_tools.DESIGNBLENDER_PT_placement.draw(type("_P", (), {"layout": fake})(), bpy.context)
@@ -745,19 +783,19 @@ class PlacementToolsTest(unittest.TestCase):
         self.assertIn("Piece Placement", labels)
         self.assertIn("G move · R rotate", labels)
         self.assertIn("Uniform S size", labels)
-        self.assertIn("Placing (none selected):", labels)
+        self.assertIn("Choose piece", labels)
         self.assertIn("piece", props)
 
         # One piece selected.
         state.selection.add(front_id)
         labels, props = draw_labels()
-        self.assertIn("Placing: Front", labels)
+        self.assertIn("Selected pieces (1): Front", " ".join(labels))
         self.assertNotIn("piece", props)
 
         # Two pieces selected.
         state.selection.add(back_id)
         labels, props = draw_labels()
-        self.assertIn("Placing: Front, Back", labels)
+        self.assertIn("Selected pieces (2): Front, Back", " ".join(labels))
         self.assertNotIn("piece", props)
 
         # Four pieces selected: summarized cleanly without overflowing.
@@ -767,7 +805,7 @@ class PlacementToolsTest(unittest.TestCase):
         store.save(root, g)
         state.selection.update([p3.id, p4.id])
         labels, _ = draw_labels()
-        self.assertIn("Placing: Front, Back (+2 more)", labels)
+        self.assertIn("Selected pieces (4): Front, Back (+2 more)", " ".join(labels))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Starter garments: 3D sidebar panel, Pattern Editor button, Add menu,
-Around Body Part click-and-drag placement, and user-saved starters.
+Around Body click-and-drag placement, and user-saved starters.
 """
 
 from __future__ import annotations
@@ -920,7 +920,7 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
         self._draw_measurements(self.layout)
 
 
-# --- Around Body Part interactive modal operator ------------------------------
+# --- Around Body interactive modal operator ------------------------------
 
 
 def _closest_param_on_line(line_origin, line_dir, ray_origin, ray_dir):
@@ -986,7 +986,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
     """Click a point on the body to measure and wrap a starter; drag along a limb to set length"""
 
     bl_idname = "designblender.starter_around_body"
-    bl_label = "Around Body Part"
+    bl_label = "Around Body"
     bl_options = {"REGISTER", "UNDO"}
 
     _collision = None
@@ -1008,7 +1008,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
     @classmethod
     def poll(cls, context):
         if context.area is not None and context.area.type != "VIEW_3D":
-            cls.poll_message_set("Use Around Body Part in the 3D View")
+            cls.poll_message_set("Use Around Body in the 3D View")
             return False
         if context.scene.designblender.body is None:
             cls.poll_message_set("Choose a Body first")
@@ -1122,7 +1122,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
 
     def invoke(self, context, event):
         if context.area is None or context.area.type != "VIEW_3D":
-            self.report({"ERROR"}, "Use Around Body Part in the 3D View")
+            self.report({"ERROR"}, "Use Around Body in the 3D View")
             return {"CANCELLED"}
         if not self.properties.is_property_set("kind"):
             choice = context.scene.designblender_starters.starter
@@ -1371,6 +1371,7 @@ class DESIGNBLENDER_PT_starters(Panel):
     bl_region_type = "UI"
     bl_category = "DesignBlender"
     bl_label = "Starters"
+    bl_order = 0
 
     def draw(self, context):
         from . import simulate
@@ -1378,13 +1379,20 @@ class DESIGNBLENDER_PT_starters(Panel):
         layout = self.layout
         layout.operator("designblender.open_garment_workspace", icon="WORKSPACE")
         main = context.scene.designblender
+        if state.root(context) is not None:
+            header, layout = layout.panel("designblender_more_starters", default_closed=True)
+            from . import seam_view
+            header.label(text="Add garment" if seam_view.narrow(context) else "Add another garment")
+            if layout is None:
+                return
         settings = context.scene.designblender_starters
         choice = settings.starter
         is_saved = choice.startswith(_SAVED_PREFIX)
 
-        body_row = layout.row()
-        body_row.enabled = not simulate.running()
-        body_row.prop(main, "body")
+        if state.root(context) is None:
+            body_row = layout.row()
+            body_row.enabled = not simulate.running()
+            body_row.prop(main, "body")
 
         layout.prop(settings, "starter", text="")
         row = layout.row(align=True)

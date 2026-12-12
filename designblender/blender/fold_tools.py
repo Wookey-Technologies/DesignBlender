@@ -13,12 +13,12 @@ import bpy
 import gpu
 import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
-from bpy.types import Operator, Panel, SpaceView3D, WorkSpaceTool
+from bpy.types import Operator, SpaceView3D, WorkSpaceTool
 from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from gpu_extras.batch import batch_for_shader
 
 from ..core import document, editing, folding, meshing, placement
-from . import animation_cache, body, drape_record, finished_mesh, game_asset, mirror_sewing, seam_options, shape_object, state, store
+from . import animation_cache, body, drape_record, finished_mesh, game_asset, mirror_sewing, shape_object, state, store
 from .line_tools import _FOLD_DIRECTIONS
 from .pattern_tool import MouseTool
 
@@ -759,52 +759,14 @@ def _draw_label():
     blf.disable(0, blf.SHADOW)
 
 
-# --- Fold angle of seams ------------------------------------------------------
-
-
-def _seams(garment):
-    return [seam for seam in garment.seams if seam.id in state.selection] if garment else []
-
-
-def draw_seam(layout, context):
-    """Fold controls for the selected seams."""
-    seam_options.draw(layout, context)
-    draw_button(layout)
-
-
 def draw_button(layout):
     layout.operator(DESIGNBLENDER_OT_fold.bl_idname, icon="MOD_SIMPLEDEFORM")
-
-
-class DESIGNBLENDER_PT_fold(Panel):
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "DesignBlender"
-    bl_label = "Fold"
-
-    @classmethod
-    def poll(cls, context):
-        return bool(selected_items(state.garment(context)))
-
-    def draw(self, context):
-        layout = self.layout
-        garment = state.garment(context)
-        items = selected_items(garment)
-        layout.label(text=_name(garment, items))
-        if _seams(garment):
-            draw_seam(layout, context)
-        else:
-            settings = context.scene.designblender_line
-            layout.prop(settings, "fold_angle")
-            layout.row().prop(settings, "fold_direction", expand=True)
-            draw_button(layout)
 
 
 # --- Registration -------------------------------------------------------------
 
 
-_CLASSES = (DESIGNBLENDER_OT_fold, DESIGNBLENDER_OT_fold_hover, DESIGNBLENDER_OT_fold_drag,
-            DESIGNBLENDER_PT_fold)
+_CLASSES = (DESIGNBLENDER_OT_fold, DESIGNBLENDER_OT_fold_hover, DESIGNBLENDER_OT_fold_drag)
 
 
 def register():

@@ -31,7 +31,9 @@ def test_join_seam_menu_kept_line_undo_redo_and_drape(ui):
     state.selection.clear()
     state.selection.add(lid)
     with ui.context():
-        bpy.ops.designblender.cut()
+        bpy.context.scene.designblender_shape.sew_cut = True
+        assert bpy.ops.designblender.cut() == {'FINISHED'}
+        assert len(ui.garment().seams) == 1
         bpy.ops.ed.undo_push(message='Cut for join')
     ui.tool('edit_seam')
     yield

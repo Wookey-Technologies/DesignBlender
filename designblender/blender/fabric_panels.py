@@ -8,7 +8,7 @@ from bpy.types import Operator, Panel, PropertyGroup
 
 from ..core import curves, document, editing, fabrics
 from ..core.fabric_presets import ROUGHNESS
-from . import colorway_look, fabric_library, fabric_look, pattern_editor, state, store
+from . import colorway_look, fabric_library, fabric_look, pattern_editor, seam_view, state, store
 from .field_edit import FieldEdit, normalized
 
 _STATE_ITEMS = (("active", "Active", "Simulated cloth"),
@@ -689,7 +689,7 @@ class DESIGNBLENDER_PT_piece(Panel):
 class DESIGNBLENDER_PT_fabric(Panel):
     bl_space_type = "NODE_EDITOR"
     bl_region_type = "UI"
-    bl_category = "Pattern"
+    bl_category = "Fabric"
     bl_label = "Fabric"
     bl_order = 13
 
@@ -727,29 +727,88 @@ class DESIGNBLENDER_PT_fabric(Panel):
         row.prop(settings, "fabric_color", text="Color")
         row = layout.row()
         row.enabled = mat is None or fabric_look.node(mat, fabric_look.SURFACE) is not None
-        row.prop(settings, "fabric_roughness")
+        seam_view.labels_prop(row, context, settings, "fabric_roughness")
+        if seam_view.narrow(context):
+            layout.label(text="Fabric Print")
         row = layout.row(align=True)
         row.enabled = mat is None or bool(fabric_look.node(mat, fabric_look.TEXTURE)
                                           and fabric_look.node(mat, fabric_look.TINT))
-        row.prop(settings, "fabric_texture")
+        row.prop(settings, "fabric_texture", text="" if seam_view.narrow(context) else "Fabric Print")
         row.operator("designblender.open_fabric_texture", text="", icon="FILE_FOLDER")
         row.operator("designblender.clear_fabric_texture", text="", icon="X")
         row = layout.row()
         row.enabled = mat is None or fabric_look.node(mat, fabric_look.MAPPING) is not None
-        row.prop(settings, "fabric_texture_width")
+        seam_view.labels_prop(row, context, settings, "fabric_texture_width")
         from . import workspace_tools
         if settings.fabric_texture != 'NONE':
             workspace_tools.draw_material_preview(layout, context)
 
-        col = layout.column(align=True)
+
+class DESIGNBLENDER_PT_fabric_behavior(Panel):
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "Fabric"
+    bl_label = "Fabric behavior"
+    bl_parent_id = "DESIGNBLENDER_PT_fabric"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.designblender_fabric
+        garment = state.garment(context)
         for field, *_ in _FABRIC_FLOATS:
-            col.prop(settings, f"fabric_{field}")
+            seam_view.labels_prop(layout, context, settings, f"fabric_{field}")
         # The solver keeps one friction and one thickness for contact.
         used = {p.fabric or garment.default_fabric for p in garment.pieces if p.state != "off"}
         if len({(f.friction, f.thickness) for f in garment.fabrics if f.id in used}) > 1:
             col = layout.column(align=True)
             col.label(text="Friction and thickness: pieces", icon="INFO")
             col.label(text="share the garment's highest", icon="BLANK1")
+
+
+def selection_names(garment):
+    """Describe the selection without building canvas or cloth geometry."""
+    from . import select_tools
+    return select_tools.selection_names(garment)
+
+
+class DESIGNBLENDER_PT_selected_item(Panel):
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "Pattern"
+    bl_label = "Selected Item"
+    bl_parent_id = "DESIGNBLENDER_PT_garment"
+
+    @classmethod
+    def poll(cls, context):
+        return pattern_editor.is_pattern_editor(context) and state.garment(context) is not None
+
+    def draw(self, context):
+        from . import graphic_tools, sew_tools, stitch_tools
+        garment = state.garment(context)
+        names = selection_names(garment)
+        if not names:
+            self.layout.label(text="Nothing selected")
+            return
+        seam_view.labels(self.layout, context, names[0] if len(names) == 1 else f"{len(names)} items selected")
+        if len(names) > 1:
+            seam_view.labels(self.layout, context, "; ".join(names[:3]) + ("; …" if len(names) > 3 else ""))
+        if _selected_pieces(garment):
+            DESIGNBLENDER_PT_piece.draw(self, context)
+        elif _selected_point(garment):
+            DESIGNBLENDER_PT_point.draw(self, context)
+        elif _selected_edge(garment):
+            DESIGNBLENDER_PT_edge.draw(self, context)
+        elif sew_tools._selected_seams(garment):
+            sew_tools.DESIGNBLENDER_PT_seam.draw(self, context)
+        elif graphic_tools.selected_graphic(garment):
+            settings = context.scene.designblender_graphic
+            self.layout.prop(settings, "name")
+            seam_view.labels(self.layout, context, "Edit artwork in the Details tab")
+        elif stitch_tools.selected_stitch(garment):
+            seam_view.labels(self.layout, context, "Edit thread in the Details tab")
+        else:
+            seam_view.labels(self.layout, context, "Edit with this item's panel or tool")
 
 
 _CLASSES = (
@@ -763,10 +822,10 @@ _CLASSES = (
     DESIGNBLENDER_OT_add_fabric,
     DESIGNBLENDER_OT_apply_fabric_preset,
     DESIGNBLENDER_OT_reset_piece_particle_distance,
-    DESIGNBLENDER_PT_point,
-    DESIGNBLENDER_PT_edge,
-    DESIGNBLENDER_PT_piece,
+    # The field panels also supply the 3D Selection tab; 2D uses one stable slot.
+    DESIGNBLENDER_PT_selected_item,
     DESIGNBLENDER_PT_fabric,
+    DESIGNBLENDER_PT_fabric_behavior,
 )
 _HANDLERS = (bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 

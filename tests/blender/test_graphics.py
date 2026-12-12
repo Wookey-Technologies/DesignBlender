@@ -400,6 +400,7 @@ class GraphicsRegressionTest(unittest.TestCase):
         layout = MagicMock()
         for name in ('row', 'column', 'box'):
             getattr(layout, name).return_value = layout
+        layout.panel.return_value = layout, layout
         graphic_tools.DESIGNBLENDER_PT_graphics.draw(SimpleNamespace(layout=layout), bpy.context)
         layout.label.assert_any_call(text='Only the first 36 images show in 3D', icon='INFO')
         self.assertEqual(len(graphic_look._images(tree) | set(showing)), 40)

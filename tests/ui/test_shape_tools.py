@@ -4,6 +4,7 @@ import bpy
 
 from designblender.blender import pattern_editor, state, store
 from designblender.core import document, editing, lines, shaping
+from panel_helpers import click_property, find_property
 
 BOX = ((-.2, -.15), (.2, .2))
 
@@ -222,13 +223,7 @@ def test_shape_cut_context_menu_mouse_selection_undo_redo_escape(ui):
     document.validate(ui.garment())
 
 
-def test_shape_panel_cut_button(ui):
-    create(ui)
-    lid = slash(ui)
-    ui.tool("edit_piece")
-    yield
-    yield from ui.click((-.06, .025))
-    assert state.selection == {lid}
+def open_shape_panel(ui):
     ui.area.spaces.active.show_region_ui = True
     yield
     region = next(r for r in ui.area.regions if r.type == "UI")
@@ -238,19 +233,34 @@ def test_shape_panel_cut_button(ui):
     for _ in range(35):
         ui.send("WHEELUPMOUSE", "PRESS")
         yield
-    scale = bpy.context.preferences.system.ui_scale
-    def click_panel(dx, dy):
-        ui.at = (round(region.x + dx * scale), round(region.y + region.height - dy * scale))
-        ui.send("MOUSEMOVE", "NOTHING")
-        yield
-        ui.send("LEFTMOUSE", "PRESS")
-        yield
-        ui.send("LEFTMOUSE", "RELEASE")
-        yield
-    yield from click_panel(60, 339)
+    # The Shape header follows the selected line's fold and Make Piece controls.
+    _, y = yield from find_property(ui, region, "fold_angle")
+    ui.at = (region.x + 30, y - 108)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    yield from ui.key("LEFTMOUSE")
+    return region
+
+
+def close_shape_panel(ui, region):
+    _, y = yield from find_property(ui, region, lambda path: "designblender.dart_tool" in path)
+    ui.at = region.x + 30, y + 25
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    yield from ui.key("LEFTMOUSE")
+
+
+def test_shape_panel_cut_button(ui):
+    create(ui)
+    lid = slash(ui)
+    ui.tool("edit_piece")
+    yield
+    yield from ui.click((-.06, .025))
+    assert state.selection == {lid}
+    region = yield from open_shape_panel(ui)
     ui.screenshot("shape_panel")
     before = saved()
-    yield from click_panel(100, 494)
+    yield from click_property(ui, region, "cut()")
     assert len(ui.garment().pieces) == 2
     assert len(ui.garment().seams) == 1
     ui.screenshot("shape_panel_cut_result")
@@ -262,11 +272,15 @@ def test_shape_panel_cut_button(ui):
     state.selection.add(ui.garment().seams[0].id)
     yield
     yield
-    yield from click_panel(170, 383)
+    ui.at = region.x + 80, region.y + 80
+    for _ in range(25):
+        ui.send("WHEELDOWNMOUSE", "PRESS")
+        yield
+    yield from click_property(ui, region, "keep_join_line")
     assert bpy.context.scene.designblender_shape.keep_join_line
     ui.screenshot("join_panel")
     before = saved()
-    yield from click_panel(50, 383)
+    yield from click_property(ui, region, "join_pieces()", x_fraction=.25)
     assert len(ui.garment().pieces) == 1
     assert len(ui.garment().pieces[0].lines) == 1
     assert state.selection == {ui.garment().pieces[0].id}
@@ -275,8 +289,7 @@ def test_shape_panel_cut_button(ui):
     yield
     yield from undo_redo(ui, before)
     bpy.context.scene.designblender_shape.keep_join_line = False
-    # Leave Shape closed for tests with fixed sidebar positions.
-    yield from click_panel(60, 208)
+    yield from close_shape_panel(ui, region)
 
 
 def test_shape_cut_gap_lets_a_dart_pick_either_new_edge(ui):

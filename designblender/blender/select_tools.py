@@ -30,23 +30,43 @@ _handlers, _keymap_items = [], []
 
 
 def describe(garment, item):
-    """What to call a piece, edge, internal line or seam."""
+    """Describe a selected pattern item without building cloth geometry."""
     for piece in garment.pieces:
         if piece.id == item:
-            return piece.name
-        if any(edge.id == item for edge in piece.outline):
-            return f"Edge of {piece.name}"
-        if any(line.id == item or any(e.id == item for e in line.edges) for line in piece.lines):
-            return f"Internal line of {piece.name}"
+            return f"Piece: {piece.name}"
+        for number, point in enumerate(piece.points, 1):
+            if point == item:
+                return f"Point {number}: {piece.name}"
+        for number, edge in enumerate(piece.outline, 1):
+            if edge.id == item:
+                return f"Edge {number}: {piece.name}"
+        for number, line in enumerate(piece.lines, 1):
+            if line.id == item or any(e.id == item for e in line.edges):
+                return f"Internal line {number}: {piece.name}"
+        for field, label in (("notches", "Notch"), ("buttons", "Button"), ("buttonholes", "Buttonhole")):
+            for number, detail in enumerate(getattr(piece, field), 1):
+                if detail.id == item:
+                    return f"{label} {number}: {piece.name}"
+        for field, label in (("graphics", "Graphic"), ("hardware", "Hardware")):
+            for detail in getattr(piece, field):
+                if detail.id == item:
+                    return f"{label}: {detail.name}"
     owners = garment.edge_owners()
     for seam in garment.seams:
         if seam.id == item:
             names = list(dict.fromkeys(owners[s.edge][0].name for s in seam.a + seam.b))
-            return "Seam of " + names[0] if len(names) == 1 else "Seam: " + " and ".join(names)
-    for detail in garment.stitches + garment.trims + garment.attachments:
-        if detail.id == item:
-            return getattr(detail, "name", "Held band")
+            return "Seam: " + " / ".join(names)
+    for details, label in ((garment.stitches, "Topstitching"), (garment.trims, "Trim"),
+                           (garment.attachments, "Held band")):
+        for detail in details:
+            if detail.id == item:
+                name = detail.region.title() if label == "Held band" else detail.name
+                return f"{label}: {name}"
     return ""
+
+
+def selection_names(garment):
+    return [describe(garment, item) or "Selected item" for item in sorted(state.selection)]
 
 
 def _choose(targets, x, y, under, scale):

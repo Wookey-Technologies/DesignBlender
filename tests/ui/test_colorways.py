@@ -11,6 +11,7 @@ from designblender.blender import (colorway_look, fabric_look, finished_mesh, gr
     sansar_export, shape_object, simulate, state, store)
 from designblender.core import colorways as cw
 from blender.test_colorways import fixture
+from panel_helpers import find_property
 
 
 def _snap(root):
@@ -138,9 +139,19 @@ def test_colorways_draped_views_finished_panel_and_one_step_undo(ui):
     for _ in range(60):
         ui.send('WHEELDOWNMOUSE', 'PRESS')
         yield
+    ui.screenshot('colorways_closed')
+    # Colorways starts closed; Draw on Body and Hardware follow it.
+    ui.at = sidebar.x + 25, sidebar.y + 69
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(20):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
     ui.screenshot('colorways_panel')
-    # Game Asset occupies the bottom of the sidebar below Finished Mesh.
-    ui.at = (sidebar.x + sidebar.width//2, sidebar.y + 610)
+    ui.at = yield from find_property(ui, sidebar, lambda path: 'designblender.colorway(' in path and first in path and 'SWITCH' in path)
+    colorway_header_y = ui.at[1] + 55
     ui.send('MOUSEMOVE', 'NOTHING')
     yield
     ui.send('LEFTMOUSE', 'PRESS')
@@ -149,6 +160,10 @@ def test_colorways_draped_views_finished_panel_and_one_step_undo(ui):
     yield
     assert state.garment(bpy.context).current_colorway == first, 'Clicking the colorway name did not switch'
     ui.screenshot('colorways_panel_clicked')
+    ui.at = sidebar.x + 15, colorway_header_y
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
 
 
 def test_colorways_switch_keeps_a_running_simulation(ui):

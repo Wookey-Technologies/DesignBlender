@@ -9,6 +9,7 @@ class Layout:
     def __init__(self, parent=None):
         self.parent = parent
         self.enabled = True
+        self.operator_context = "INVOKE_DEFAULT"
         self.labels = parent.labels if parent else []
         self.operators = parent.operators if parent else []
 

@@ -4,6 +4,7 @@ import bpy
 
 from designblender.blender import attachment_tools, pattern_editor, state, store
 from designblender.core import attachments, document, editing, lines, sewing
+from panel_helpers import find_property
 from test_fabric_panels import _open_sidebar, _find_slider, _drag_slider
 from test_shape_tools import start_drag, end_drag, undo_redo
 
@@ -46,32 +47,24 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
     assert state.selection == {g.pieces[0].outline[0].id}
     sidebar = yield from _open_sidebar(ui)
     ui.screenshot("attachment_sidebar_initial")
-    # Attachment stays below the existing fabric controls.
-    ui.at = (sidebar.x + 80, sidebar.y + 80)
-    for _ in range(25):
-        ui.send("WHEELDOWNMOUSE", "PRESS")
-        yield
-    yield
-    ui.screenshot("attachment_sidebar_bottom")
+    # Attachment follows Seam Allowance in the Pattern tab.
     top = sidebar.y + sidebar.height
-    yield from click_pixel(ui, sidebar.x + 22, sidebar.y + 70)
+    yield from click_pixel(ui, sidebar.x + 22, top - 494)
     ui.at = (sidebar.x + 80, sidebar.y + 80)
     for _ in range(25):
         ui.send("WHEELDOWNMOUSE", "PRESS")
         yield
     yield
     ui.screenshot("attachment_sidebar_open")
-    top += 56  # The Graphics and Topstitching headers stay below these controls.
-    x = sidebar.x + sidebar.width * .55
     # Choose Hips in the region menu, then create with the actual sidebar button.
-    yield from click_pixel(ui, x, top - 692)
+    yield from click_pixel(ui, *(yield from find_property(ui, sidebar, 'new_region')))
     yield from ui.key("HOME")
     for _ in range(4):
         yield from ui.key("DOWN_ARROW")
     yield from ui.key("RET")
     assert bpy.context.scene.designblender_attachment.new_region == "hips"
     before = saved()
-    yield from click_pixel(ui, x, top - 717)
+    yield from click_pixel(ui, *(yield from find_property(ui, sidebar, 'add_attachment()')))
     assert len(ui.garment().attachments) == 1
     held = ui.garment().attachments[0]
     assert held.region == "hips"
@@ -86,10 +79,11 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
         yield
     yield
 
-    def field_drag(name, read, upper, lower):
+    def field_drag(name, read):
         before = saved()
         original = read()
-        pos = yield from _find_slider(ui, sidebar, read, upper, lower)
+        _, y = yield from find_property(ui, sidebar, name)
+        pos = yield from _find_slider(ui, sidebar, read, y, y - 1)
         assert pos is not None, f"Could not find attachment {name}"
         assert saved() == before, f"Esc probing {name} failed to restore exact JSON"
         yield from _drag_slider(ui, *pos)
@@ -103,15 +97,15 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
         bpy.ops.designblender.frame_pattern(everything=True)
         bpy.ops.view2d.zoom_out()
     yield
-    yield from field_drag("width", lambda: ui.garment().attachments[0].width,
-                          top - 660, top - 680)
+    yield from field_drag("width", lambda: ui.garment().attachments[0].width)
     # Change the selected attachment's region through its separate menu.
-    yield from click_pixel(ui, x, top - 642)
+    yield from click_pixel(ui, *(yield from find_property(ui, sidebar, 'region')))
     yield from ui.key("HOME")
     yield from ui.key("RET")
     assert ui.garment().attachments[0].region == "neck"
     before = saved()
-    yield from click_pixel(ui, sidebar.x + 25, top - 692)
+    _, y = yield from find_property(ui, sidebar, 'automatic')
+    yield from click_pixel(ui, sidebar.x + 25, y)
     assert ui.garment().attachments[0].stiffness is not None
     yield from undo_redo(ui, before)
     ui.at = (sidebar.x + 80, sidebar.y + 80)
@@ -119,19 +113,20 @@ def test_attachment_sidebar_create_fields_undo_redo_and_escape(ui):
         ui.send("WHEELDOWNMOUSE", "PRESS")
         yield
     yield
-    yield from field_drag("stiffness", lambda: ui.garment().attachments[0].stiffness,
-                          top - 685, top - 705)
+    yield from field_drag("stiffness", lambda: ui.garment().attachments[0].stiffness)
     before = saved()
-    yield from click_pixel(ui, sidebar.x + 25, top - 717)
+    _, y = yield from find_property(ui, sidebar, 'enabled')
+    yield from click_pixel(ui, sidebar.x + 25, y)
     assert not ui.garment().attachments[0].enabled
     yield from undo_redo(ui, before)
     ui.screenshot("attachment_fields_disabled")
     before = saved()
-    yield from click_pixel(ui, x, top - 742)
+    yield from click_pixel(ui, *(yield from find_property(ui, sidebar, 'delete_attachments()')))
     assert ui.garment().attachments == []
     yield from undo_redo(ui, before)
     # Leave the additional panel closed for tests with fixed sidebar positions.
-    yield from click_pixel(ui, sidebar.x + 22, top - 662)
+    _, y = yield from find_property(ui, sidebar, 'new_region')
+    yield from click_pixel(ui, sidebar.x + 22, y + 30)
     ui.screenshot("attachment_sidebar_closed")
 
 

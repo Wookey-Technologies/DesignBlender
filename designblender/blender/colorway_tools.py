@@ -97,6 +97,7 @@ class _Colorways:
     bl_region_type = 'UI'
     bl_label = 'Colorways'
     bl_order = 14
+    bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):
         g = state.garment(context)
@@ -121,7 +122,7 @@ class _Colorways:
 
 class DESIGNBLENDER_PT_colorways(_Colorways, Panel):
     bl_space_type = 'NODE_EDITOR'
-    bl_category = 'Pattern'
+    bl_category = 'Fabric'
 
     @classmethod
     def poll(cls, context):
@@ -131,6 +132,7 @@ class DESIGNBLENDER_PT_colorways(_Colorways, Panel):
 class DESIGNBLENDER_PT_colorways_3d(_Colorways, Panel):
     bl_space_type = 'VIEW_3D'
     bl_category = 'DesignBlender'
+    bl_order = 90
 
     @classmethod
     def poll(cls, context):

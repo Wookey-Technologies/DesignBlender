@@ -623,7 +623,8 @@ class DESIGNBLENDER_PT_game_asset(Panel):
     bl_region_type = 'UI'
     bl_category = 'DesignBlender'
     bl_label = 'Game Asset'
-    bl_order = 101
+    bl_order = 75
+    bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
     def poll(cls, context):

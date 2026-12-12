@@ -113,10 +113,9 @@ class StitchTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):
 class DESIGNBLENDER_PT_stitches(Panel):
     bl_space_type = 'NODE_EDITOR'
     bl_region_type = 'UI'
-    bl_category = 'Pattern'
+    bl_category = 'Details'
     bl_label = 'Topstitching'
     bl_order = 1200
-    bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
     def poll(cls, context):

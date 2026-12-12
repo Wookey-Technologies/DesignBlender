@@ -28,7 +28,7 @@ again to hang the sewn jacket.
 
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
-| **Body** | Choose the target body mesh right at the top of the **Starters** panel before adding or wrapping a starter. | Shared with **Simulation > Body**. |
+| **Body** | Choose a body mesh in **Starters** before adding a garment. | With a garment active, use **Simulation > Body** and expand **Add another garment** in Starters. |
 | **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape** and **Hooded Jacket**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
 | **Manual at Cursor** | Draft the chosen built-in starter at the 3D cursor for hand placement. | Uses free placements without automatic body clearance. Move, rotate and scale with **G/R/S**, adjust the openings and use pins before simulating. |
 | **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the limb or trunk to set the length. | Shows the local cross-section ring square to the limb's centerline while hovering, or reports when no closed loop exists there. **Tube**, **Scarf** and **Skirt** take their girth, center and direction from that cross-section plus ease; a tapered **Tube** also measures the dragged end. Tops, jackets, trousers, capes and ponchos need fitted guides or **Manual at Cursor**; a skin point does not establish their openings. **Esc** or right-click cancels. |
@@ -65,7 +65,7 @@ and Blender's 3D navigation keep their usual behavior.
 
 Smaller **Particle Distance (mm)** adds more cloth points. It captures smaller
 curves and folds but takes longer to simulate. The piece can override the
-garment's spacing in **Piece**. The arrow beside it is **Use Garment Default**.
+garment's spacing in **Selected Item** with a whole piece selected. The arrow beside it is **Use Garment Default**.
 
 ## Select on Cloth
 
@@ -210,8 +210,8 @@ the pattern shows it. **Grain** turns that direction without turning the piece.
 | Move, rotate, scale | Select pieces or shape points, then use **G**, **R** or **S**. Move the pointer, or type a value, and confirm with a click or **Enter**. | **X/Y** constrain movement or scaling on the pattern table. **Shift** snaps movement directions and rotation to 15° steps, or scaling to steps. **Ctrl** disables movement snapping. With **X/Y**, a typed signed distance moves along that axis regardless of pointer direction. Without an axis constraint, typed movement follows the pointer. **Esc** cancels. |
 | Duplicate | Select pieces, press **Shift D**, then place the copies. | These copies are independent. **Esc** cancels the whole duplication. |
 | **Delete** | Select pieces, points, lines, notches, seams, held bands, stitching, graphics or buttons, then delete. | **X** or **Delete**. A piece must retain at least three corners. Deleting an edge also removes details that depend on it. |
-| **Piece** | With whole pieces selected, edit **Name**, **Fabric**, **Grain**, spacing and state. | Name needs one selected piece. **Active** simulates; **Frozen** stays fixed; **Off** leaves the piece out of simulation and meshing. |
-| **Point**, **Edge** | With one point selected, edit **X** and **Y** (from the piece's center) in the garment's Unit. With one edge selected, edit **Length** (keeps the start point and direction, moves the end point, and scales curve handles). | Uses the same rules as dragging for symmetry, linked pieces, seams, holes, buttons, pins and placed cloth. |
+| **Selected Item: Piece** | With whole pieces selected, edit **Name**, **Fabric**, **Grain**, spacing and state. | Name needs one selected piece. **Active** simulates; **Frozen** stays fixed; **Off** leaves the piece out of simulation and meshing. |
+| **Selected Item: Point / Edge** | With one point selected, edit **X** and **Y** (from the piece's center) in the garment's Unit. With one edge selected, edit **Length** (keeps the start point and direction, moves the end point, and scales curve handles). | Uses the same rules as dragging for symmetry, linked pieces, seams, holes, buttons, pins and placed cloth. |
 
 Undo is Blender's usual **Ctrl Z** (**Command Z** on macOS). An undo restores
 the edit, but may leave a different selection. Check selection before continuing.
@@ -313,8 +313,8 @@ internal joins leave room for cloth thickness. Use Topstitching to add a visible
 | **Sew Edges** | Click the first edge, then the edge to join it to. Click near the ends that should meet. Colored ticks show the paired direction. | **Shift-click** collects several connected edges on one side; **Enter** advances to the other side. **Backspace** removes an edge; **Esc** cancels. Already sewn paths cannot simply receive duplicate seams. |
 | **Sew Part** | Click the start and end of the first path, then the start and end of the other. It can follow outlines or internal lines. | Type a path length. The second side can snap to the first side's length. **Ctrl** disables snapping. **Backspace** steps back; **Esc** cancels. |
 | **Select Seam** | Click a seam's colored path. Drag an end handle to slide its end along the cloth boundary. | **Shift-click** extends selection. **F** reverses the second side. **X/Delete** removes the seam. **Esc** cancels a handle drag. |
-| **Seam** | Shows **First side**, **Second side** and **Difference** for one seam. | **Reverse Seam** changes which ends meet. **Turn Off** excludes selected seams from sewing; **Turn On** enables them again. **Delete** removes them. |
-| **Seam > Fold Angle**, **Fold Direction** | Set the crease on every selected seam, from 0° (flat) to 180° (pressed flat). | **Fold in 3D** folds the placed cloth now and matches its simulation angle. Both sides of the seam must be placed and the seam must be on. |
+| **Selected Item: Seam** | Shows **First side**, **Second side** and **Difference** for one seam. | **Reverse Seam** changes which ends meet. **Turn Off** excludes selected seams from sewing; **Turn On** enables them again. **Delete** removes them. |
+| **Selected Item > Fold Angle**, **Fold Direction** | Set the crease on every selected seam, from 0° (flat) to 180° (pressed flat). | **Fold in 3D** folds the placed cloth now and matches its simulation angle. Both sides of the seam must be placed and the seam must be on. |
 
 **Mirror Sewing** in the Pattern Editor header is on by default. Sew one side
 of linked mirror pairs or symmetric pieces and its image is sewn too, including
@@ -427,9 +427,12 @@ the imported size list. See [Three sizes of a T-shirt](three-sizes.md).
 
 ## Placement
 
-Use **3D View > DesignBlender > Placement**. When whole pieces are selected in
-the Pattern Editor, the panel shows **Placing: …** with their names. When none
-are selected, it shows **Placing (none selected):** and the **Piece** list.
+Use **3D View > DesignBlender > Placement**. The target above the placement
+actions shows **Selected pieces (count): names** when whole pieces are selected
+in the Pattern Editor. Click **Choose Piece** to clear whole-piece selection
+and use the list. Point and edge selection does not override that list.
+Open **Human placement guides (optional)** for guide creation, facing,
+visibility, region buttons and the selected piece's guided coordinates.
 
 Use **Fold** in the 3D toolbar to turn placed cloth along an internal line or
 seam before draping. See [Fold cloth in 3D](folding.md) for steps and keys.
@@ -438,13 +441,13 @@ seam before draping. See [Fold cloth in 3D](folding.md) for steps and keys.
 | --- | --- | --- |
 | **Place Free** | Put selected pieces into 3D at their pattern-table positions. Select one piece and edit **Position in Garment** and **Rotation in Garment**. | These coordinates are relative to the garment object. The initial plane is XY. Rotate it to face the body and leave a gap outside the body. |
 | **Place Piece** | In the 3D toolbar, drag a placed piece to move it. Hold **Shift** to turn it. | Works on free pieces as well as guided ones. It moves cloth pieces, rather than the whole garment object. |
-| Blender transforms | Select the garment's parent object in the Outliner. Use Blender **G/R/S** to move, rotate and uniformly scale the entire garment. | Do this before simulation. Use equal positive scale values. Avoid scaled parents and shear. **Apply Size to Pattern** keeps this size in the flat pattern; Simulate also applies it. Do not use Blender's Apply Scale as a substitute for this garment control. |
-| **Fit Guides to Body** | Choose Body, then fit optional placement guides. For a human, choose **Facing** if **Automatic** chooses incorrectly. | These guides are for standing human forms. They are not needed for other poses, species or free placement. |
+| **Select Whole Garment** | Select the garment's parent object. Use Blender **G/R/S** to move, rotate and uniformly scale the entire garment. If disabled, include its collection in the view layer, show it and allow selection in the Outliner. | Do this before simulation. Use equal positive scale values. Avoid scaled parents and shear. **Apply Size to Pattern** keeps this size in the flat pattern; Simulate also applies it. Do not use Blender's Apply Scale as a substitute for this garment control. |
+| **Create / Fit Human Guides** | Choose Body, then fit optional placement guides. For a human, choose **Facing** if **Automatic** chooses incorrectly. | These guides are for standing human forms. They are not needed for other poses, species or free placement. |
 | **Front**, **Back** | Click the appropriate button beside a fitted guide's name. | Each guide places selected pieces. Mirror Placement may also move a partner. |
 | **Guide** and guided controls | For a guided piece, adjust **Around**, **Height**, **Tilt**, **Wrap** and **Distance**. **Wrap** goes from flat at 0 to fully bent around the guide at 1. | **Distance** moves outward from the guide. Choose **None** for free placement. |
 | **Show Guides** | Show or hide the guide outlines. | Hiding them does not remove the placement. |
 | **Reset** | Return the targeted pieces to their stored starting placement. | Discards those pieces' simulated shapes and restores their 3D folds when the complete sewn fold assembly is reset together. |
-| **Place on Sewn Lines** | Bring selected pockets, loops or linings to their internal sewing on a placed garment. | Gives one flat starting frame; Simulate conforms it to curved cloth. |
+| **On Sewn Lines** | Bring selected pockets, loops or linings to their internal sewing on a placed garment. | Gives one flat starting frame; Simulate conforms it to curved cloth. |
 | **Remove** | Take the targeted pieces out of 3D. | Keeps their flat patterns. Unplaced pieces are left out of simulation. |
 
 The body may face any direction. Choose the mesh object in **Simulation > Body**.
@@ -464,7 +467,7 @@ turn corners or close into a loop. For a pocket, sew the sides and bottom and
 leave the top unsewn. Unequal lengths keep their usual ease or gathering.
 
 Place the supporting garment first. Select the pocket and click **Placement >
-Place on Sewn Lines** to bring it to its sewing. This also works after fitting
+On Sewn Lines** to bring it to its sewing. This also works after fitting
 the garment to a body. It gives the pocket one flat starting placement; use
 Simulate to conform it to a curved garment. A loop can use two separate seams
 for its ends. For a pocket across a panel join or a dart, end each internal
@@ -479,7 +482,7 @@ pocket when the starting position is unclear. The choice follows the cloth
 as it moves. Several pockets can share one supporting piece.
 
 To sew two internal lines together, select the piece that should move before
-clicking **Place on Sewn Lines**; an inside lining on a lower layer goes behind its
+clicking **On Sewn Lines**; an inside lining on a lower layer goes behind its
 coat. If one of two joined pieces is frozen, the other moves to make room.
 
 Only two cloth edges can be sewn together in one place. **Cut** therefore
@@ -491,9 +494,9 @@ piece to an internal line beside the edge.
 
 These joins keep separate cloth surfaces with permanent stitches, including
 at corners. The supporting piece retains its own bending and any fold drawn
-on the internal line. The pocket can hinge at the stitching. A **Seam > Fold**
-setting is ignored for this join, with a message naming the pieces; put the
-fold on the supporting **Line** instead.
+on the internal line. The pocket can hinge at the stitching. This join ignores
+the seam's **Selected Item > Fold Angle** setting and names the pieces in a
+message. Put the fold on the supporting **Line** instead.
 
 Check Garment measures closure from the stitch gap. Finished meshes and quads
 keep the two surfaces separate; topstitching, buttons and transferred armature
@@ -512,7 +515,8 @@ to **Keep Still** do not move, so they set no limit.
 **Simulation** contains **Garment**, **Body**, **Simulate**, **Fit**, **Gravity**,
 **Floor** and **Stop When Settled**. Use Object Mode. Place pieces before starting.
 
-Click **Simulate** to sew and drape. This is separate from Blender's timeline
+Click **Simulate** to sew and drape. The same **Simulate/Stop** action is at the
+start of the 3D View header, including when the sidebar is scrolled. This is separate from Blender's timeline
 Play button. **Gravity** can be changed while running: turn it off to close
 seams before letting the garment hang. **Floor** stops cloth at world height 0;
 its change takes effect at the next start. **Stop When Settled** ends the run
@@ -820,8 +824,8 @@ garment stays up without them.
 
 ## Fabric and graphics
 
-In **Piece**, choose a **Fabric**, or leave **Default (…)** so it follows the
-garment's default. In **Fabric**, click the fabric to edit. The copy icon is
+With a piece selected, use **Selected Item > Fabric**, or leave **Default (…)**
+so it follows the garment's default. In the **Fabric** tab, click the fabric to edit. The copy icon is
 **Duplicate Fabric**. The trash icon is **Delete Fabric**. **Make Default**
 assigns it to pieces without their own fabric. You cannot delete the default;
 make another fabric default first. Deleted fabric assignments return to the default.
@@ -864,6 +868,12 @@ their dialog, even if another window changes the library selection.
 | **Warp Bend (µN·m)**, **Weft Bend (µN·m)** | Resistance to bending along and across the grain. The solver uses their average for both directions. |
 | **Friction**, **Thickness (mm)** | Sliding resistance and physical cloth thickness. Used pieces share the highest friction and thickness in the garment for contact. |
 
+Density, stretch, shear, bending, friction and thickness are in the closed
+**Fabric behavior** section in both the Pattern Editor's **Fabric** tab and
+the 3D View's **Selection > Fabric** panel. Presets and appearance stay above it. Artwork
+and thread controls are in the **Details** tab; the selected graphic's fields
+come before its closed **Artwork on …** list.
+
 Built-in fabrics are starting points, not measured samples;
 [their sources](../fabrics.md) are listed. Simulate again after changing
 physical settings. A custom Blender material can replace the generated material,
@@ -871,7 +881,8 @@ but some appearance controls then become unavailable. Check export warnings for
 unsupported material effects. Pack or keep source images available with the file.
 
 A graphic is a placed image, such as a logo, rather than a repeating fabric
-print. Select a piece and use **Graphics / Logos > Add Graphic** to open an
+print. Rename a selected graphic in **Pattern > Selected Item**.
+Select a piece and use **Details > Graphics / Logos > Add Graphic** to open an
 image. The image list and plus button add one already loaded. Select it with the **Graphics**
 tool or its panel row. Adding an image or choosing its row activates **Graphics**.
 Its manipulation handles appear only under that tool. Drag to move; corner
@@ -898,7 +909,7 @@ in Local View. The framing action remains available after previewing materials.
 ## Topstitching
 
 Topstitching is visible thread sewn on the face of cloth. Select outline edges,
-internal lines or a seam. Open **Pattern > Topstitching** and click **Add
+internal lines or a seam. Open **Details > Topstitching** and click **Add
 Topstitching**. A seam gets thread on both sides. Use **Select Topstitching**
 to click a row and edit it. **Delete Topstitching** or **Delete** removes it.
 
@@ -962,7 +973,7 @@ older documents load with one Base colorway, and with no trims when saved before
 
 ## Zippers
 
-Select a seam, then click **Seam > Add Zipper**. **Closed** runs from 0 (open)
+Select a seam, then click **Selected Item > Add Zipper**. **Closed** runs from 0 (open)
 to 1 (closed), starting at the seam's start. **Flip** starts from the other end.
 Set **Width (mm)** and **Color**, or replace the zipper's material.
 To replace it, select the separate zipper object in the Outliner and use

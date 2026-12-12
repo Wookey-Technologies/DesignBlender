@@ -13,6 +13,7 @@ from designblender.blender.delaunay import cdt
 from designblender.core import buttons, document as doc, editing, fabrics, meshing
 from button_samples import shirt, drape_front
 from run_blender_tests import solver_threads
+from panel_helpers import find_property
 from test_attachment_tools import click_pixel
 from test_fabric_panels import _drag_slider, _find_slider, _open_sidebar
 from test_stitches import _scroll
@@ -122,12 +123,13 @@ def test_buttons_panel_slider_multi_edit_cancel_save_reload(ui):
     sidebar = yield from _open_sidebar(ui)
     yield from _scroll(ui, sidebar)
     ui.screenshot('buttons_panel_closed')
-    yield from click_pixel(ui, sidebar.x+30, sidebar.y+14)
+    yield from click_pixel(ui, sidebar.x + 30, sidebar.y + sidebar.height - 483)
     yield from _scroll(ui, sidebar)
     ui.screenshot('buttons_panel_fields')
     read = lambda: bpy.context.scene.designblender_buttons.diameter
     before = text()
-    pos = yield from _find_slider(ui, sidebar, read, sidebar.y+250, sidebar.y+100, dx=35)
+    _, y = yield from find_property(ui, sidebar, 'diameter')
+    pos = yield from _find_slider(ui, sidebar, read, y, y - 1, dx=35)
     assert pos is not None, 'Could not find button diameter'
     assert text() == before
     yield from _drag_slider(ui, *pos, dx=35)

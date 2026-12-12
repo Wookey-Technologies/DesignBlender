@@ -20,7 +20,8 @@ available for cutting and editing.
 
 ![A right-angle fold preview in Blender. The highlighted line is the hinge.](images/fold-preview.jpg)
 
-You can also select a line or seam in the Pattern Editor, set **Fold Angle** and
+You can also select a line or seam in the Pattern Editor or use the 3D
+**Selection** tab. In the line or seam controls, set **Fold Angle** and
 **Fold Direction**, and click **Fold in 3D**. Its dialog lets you type an exact
 angle or choose **Fold Other Side** before folding. Zero returns
 the cloth to flat. Mountain makes a ridge on the front of the cloth; Valley

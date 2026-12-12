@@ -528,6 +528,8 @@ class DESIGNBLENDER_PT_checks(Panel):
     bl_region_type = "UI"
     bl_category = "DesignBlender"
     bl_label = "Checks"
+    bl_order = 50
+    bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
         layout = self.layout

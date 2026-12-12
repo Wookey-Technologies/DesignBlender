@@ -9,7 +9,7 @@ from mathutils import Quaternion, Vector
 
 from designblender.blender import body_line_view, body_lines, state, store
 from designblender.core import body_lines as lines, document, sizes
-from test_mirror_tools import panel_click
+from panel_helpers import find_property
 
 
 def move(ui, obj, position, **modifiers):
@@ -148,7 +148,22 @@ def test_body_lines_draw_edit_choose_make_undo_sizes_and_transforms(ui):
     yield from click(ui, body, (.3, 0, 0))
     assert len(body_lines.load(drawing).picks) == 2
     ui.screenshot('body_lines_chosen')
-    yield from panel_click(ui, sidebar, 120, 195)
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(45):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    # Draw on Body is the closed section just above Hardware at the bottom.
+    ui.at = sidebar.x + 60, sidebar.y + 42
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield
+    yield from ui.key('LEFTMOUSE')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(20):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    ui.at = yield from find_property(ui, sidebar, 'body_make_pattern()')
+    yield from ui.key('LEFTMOUSE')
     ui.screenshot('body_lines_make_click')
     yield
     move(ui, body, (0, 0, 0))
@@ -158,6 +173,14 @@ def test_body_lines_draw_edit_choose_make_undo_sizes_and_transforms(ui):
     assert store.load(made).seams
     assert drawing[body_lines.PROPERTY]
     ui.screenshot('body_lines_pattern')
+    # Restore the collapsed sidebar before other tests use the panels above it.
+    _, draw_y = yield from find_property(ui, sidebar, 'draw_on_body()')
+    ui.at = sidebar.x + 25, draw_y + 25
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
+    move(ui, body, (0, 0, 0))
+    yield
     yield from ui.key('Z', oskey=True)
     yield
     assert len(store.roots(bpy.context.scene)) == 1

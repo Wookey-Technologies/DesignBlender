@@ -372,6 +372,7 @@ class DESIGNBLENDER_PT_hardware(_HardwarePanel, Panel):
 class DESIGNBLENDER_PT_hardware_3d(_HardwarePanel, Panel):
     bl_space_type = 'VIEW_3D'
     bl_category = 'DesignBlender'
+    bl_order = 110
 
 
 def drawing(garment, region):

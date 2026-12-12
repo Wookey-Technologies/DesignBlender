@@ -261,6 +261,8 @@ class DESIGNBLENDER_PT_steam(Panel):
     bl_region_type = 'UI'
     bl_category = 'DesignBlender'
     bl_label = 'Steam'
+    bl_order = 80
+    bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):
         settings = context.scene.designblender_steam
