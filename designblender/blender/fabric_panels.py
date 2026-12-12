@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Piece and Fabric panels in the Pattern Editor sidebar."""
 
+from pathlib import Path
+
 import bpy
 from bpy.app.handlers import persistent
-from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
 from ..core import curves, document, editing, fabrics
 from ..core.fabric_presets import ROUGHNESS
-from . import colorway_look, fabric_library, fabric_look, pattern_editor, seam_view, state, store
+from . import colorway_look, fabric_library, fabric_look, fabric_maps, fabric_solid, pattern_editor, seam_view, state, store
 from .field_edit import FieldEdit, normalized
 
 _STATE_ITEMS = (("active", "Active", "Simulated cloth"),
@@ -236,7 +238,9 @@ def _look_property(field, **options):
                 bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT")
             _field_edit = original.advanced((root.session_uid, mat.session_uid,
                                             normalized(socket.default_value)))
-        state.redraw(context)
+        if field == "roughness":
+            fabric_maps.sync_roughness(mat)
+        _changed(context)
 
     return FloatProperty(get=lambda self: read(_look_material()), set=setter, **options)
 
@@ -246,30 +250,93 @@ _image_items_cache = {}
 
 def _image_items(self, context):
     key = tuple((im.session_uid, im.name) for im in bpy.data.images
-                if im.type not in {"RENDER_RESULT", "COMPOSITING"})
+                if im.type not in {"RENDER_RESULT", "COMPOSITING"} and not im.get(fabric_solid._PREVIEW))
     if key not in _image_items_cache:
         _image_items_cache[key] = [("NONE", "None", "No texture", 0)] + [
             (str(uid), name, "", uid) for uid, name in key]
     return _image_items_cache[key]
 
 
-def _get_image(self):
-    tex = fabric_look.node(_look_material(), fabric_look.TEXTURE)
-    return tex.image.session_uid if tex and tex.image else 0
+def _changed(context, images=False):
+    from . import finished_mesh, trim_mesh
+    root = state.root(context)
+    garment = state.garment(context)
+    if images and any(p.graphics for p in garment.pieces):
+        fabric_look.refresh(root, garment)  # the number of free artwork slots may have changed
+    else:
+        finished_mesh.refresh_looks(root, garment)
+        fabric_solid.refresh(root)
+    if garment.trims:
+        for sid, mat in root.get(trim_mesh._MATERIALS, {}).items():
+            if mat:
+                trim_mesh.update_material(root, sid, mat)
+    state.redraw(context)
 
 
-def _set_image(self, value):
+_editable = fabric_look.editable
+
+
+def _set_image(self, value, slot='texture'):
+    image = next((im for im in bpy.data.images if im.session_uid == value), None)
     context = bpy.context
     g = state.garment(context)
-    if g is None:
+    if g is None or not _editable(_look_material()):
         return
     mat = fabric_look.ensure(state.root(context), active_fabric(context, g))
-    if not fabric_look.node(mat, fabric_look.TEXTURE) or not fabric_look.node(mat, fabric_look.TINT):
-        return
-    image = next((im for im in bpy.data.images if im.session_uid == value), None)
-    fabric_look.set_image(mat, image)
+    fabric_maps.set_image(mat, slot, image)
     _forget_field_edit()
-    state.redraw(context)
+    _changed(context, images=True)
+
+
+def _image_property(slot, label, description):
+    def get(self):
+        image = fabric_maps.image(_look_material(), slot)
+        return image.session_uid if image else 0
+
+    def set_image(self, value):
+        _set_image(self, value, slot)
+
+    return EnumProperty(name=label, description=description, items=_image_items, get=get, set=set_image)
+
+
+def _set_back(self, enabled):
+    context = bpy.context
+    g = state.garment(context)
+    if g and _editable(_look_material()):
+        mat = fabric_look.ensure(state.root(context), active_fabric(context, g))
+        fabric_maps.set_back(mat, enabled)
+        _forget_field_edit()
+        _changed(context, images=True)
+
+
+def _map_value(field, label, default=1.):
+    def socket(mat):
+        if field == 'back_color':
+            return fabric_maps.back_color(mat)
+        if field == 'back_roughness':
+            return fabric_maps.back_roughness(mat)
+        return fabric_maps.strength(mat, field.removesuffix('_strength'))
+
+    def get(self):
+        target = socket(_look_material())
+        if target is None:
+            return default
+        return target.default_value[:3] if field == 'back_color' else target.default_value
+
+    def set_value(self, value):
+        context = bpy.context
+        g = state.garment(context)
+        if g is None or normalized(get(self)) == normalized(value):
+            return
+        mat = fabric_look.ensure(state.root(context), active_fabric(context, g))
+        target = socket(mat)
+        if target is not None:
+            target.default_value = (*value, 1) if field == 'back_color' else value
+            _changed(context)
+
+    kind = FloatVectorProperty if field == 'back_color' else FloatProperty
+    options = dict(size=3, subtype='COLOR') if field == 'back_color' else {}
+    return kind(name=label, min=0, max=1, get=get, set=set_value, **options)
 
 
 class FabricSettings(PropertyGroup):
@@ -395,8 +462,11 @@ _properties.update(
                                     step=1, precision=2),
     fabric_texture_width=_look_property("width", name="Texture Width (mm)", min=0.01,
                                         soft_min=1, soft_max=1000, step=100, precision=1),
-    fabric_texture=EnumProperty(name="Fabric Print", items=_image_items, get=_get_image, set=_set_image,
-                               description="Repeating fabric print, multiplied by Color; white shows the image unchanged"),
+    fabric_different_back=BoolProperty(name="Different Back", set=_set_back,
+        get=lambda self: fabric_maps.different_back(_look_material()),
+        description="Give the inside its own color, images and roughness"),
+    fabric_back_color=_map_value('back_color', 'Back Color', (.8, .8, .8)),
+    fabric_back_roughness=_map_value('back_roughness', 'Back Roughness', .8),
     point_x=_point_property(
         0, name="X",
         description="Horizontal position from the piece's center (local origin), in the garment's unit",
@@ -410,6 +480,19 @@ _properties.update(
         description="Edge length in the garment's unit. Keeps the start point and direction and moves the end point; scales curve handles along",
         soft_min=0.01, soft_max=500, step=10, precision=3),
 )
+_DESCRIPTIONS = {
+    'texture': 'Repeating print multiplied by Color. White leaves the image unchanged',
+    'normal': 'Tangent space normal map (OpenGL, green up)',
+    'roughness': 'Black is shiny and white is matte. Strength blends from plain roughness',
+    'opacity': 'Black is open and white is solid. Strength blends from solid cloth',
+}
+for slot in fabric_maps.SLOTS:
+    key = slot.removeprefix('back_')
+    label = ('Back Print' if slot == 'back_texture' else 'Fabric Print') if key == 'texture' else key.title()
+    _properties['fabric_' + slot + ('_image' if key != 'texture' else '')] = _image_property(
+        slot, label, _DESCRIPTIONS[key])
+    if key != 'texture':
+        _properties['fabric_' + slot + '_strength'] = _map_value(slot + '_strength', label + ' Strength')
 FabricSettings.__annotations__ = _properties
 
 
@@ -457,10 +540,11 @@ class DESIGNBLENDER_OT_fabric_report(Operator):
 
 class DESIGNBLENDER_OT_open_fabric_texture(Operator):
     bl_idname = "designblender.open_fabric_texture"
-    bl_label = "Open Fabric Print"
-    bl_description = "Open an image, tinted by Color; white shows the image unchanged"
+    bl_label = "Open Fabric Image"
+    bl_description = "Open or replace this fabric image"
     bl_options = {"REGISTER", "UNDO"}
 
+    slot: StringProperty(default="texture", options={"HIDDEN", "SKIP_SAVE"})
     filepath: StringProperty(subtype="FILE_PATH")
     filter_glob: StringProperty(default="*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.exr;*.bmp", options={"HIDDEN"})
 
@@ -469,22 +553,33 @@ class DESIGNBLENDER_OT_open_fabric_texture(Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, context):
+        if self.slot not in fabric_maps.slots(_look_material()) or not _editable(_look_material()):
+            self.report({"WARNING"}, "Choose an editable fabric first")
+            return {"CANCELLED"}
+        # Blender may still have pixels cached after the file was removed.
+        if not Path(bpy.path.abspath(self.filepath)).is_file():
+            self.report({"WARNING"}, "Image file not found. Choose the file again")
+            return {"CANCELLED"}
         try:
-            image = bpy.data.images.load(self.filepath, check_existing=True)
-        except RuntimeError as error:
+            image = fabric_look.open_image(self.filepath, data=not self.slot.endswith("texture"))
+            _set_image(None, image.session_uid, self.slot)
+        except (ValueError, RuntimeError) as error:
             self.report({"WARNING"}, str(error))
             return {"CANCELLED"}
-        _set_image(None, image.session_uid)
         return {"FINISHED"}
 
 
 class DESIGNBLENDER_OT_clear_fabric_texture(Operator):
     bl_idname = "designblender.clear_fabric_texture"
-    bl_label = "Clear Fabric Print"
+    bl_label = "Clear Fabric Image"
     bl_options = {"REGISTER", "UNDO"}
 
+    slot: StringProperty(default="texture", options={"HIDDEN", "SKIP_SAVE"})
+
     def execute(self, context):
-        _set_image(None, 0)
+        if self.slot not in fabric_maps.slots(_look_material()):
+            return {"CANCELLED"}
+        _set_image(None, 0, self.slot)
         return {"FINISHED"}
 
 
@@ -761,22 +856,17 @@ class DESIGNBLENDER_PT_fabric(Panel):
         row.enabled = mat is None or bool(fabric_look.node(mat, fabric_look.SURFACE)
                                           and fabric_look.node(mat, fabric_look.TINT))
         row.prop(settings, "fabric_color", text="Color")
-        row = layout.row()
-        row.enabled = mat is None or fabric_look.node(mat, fabric_look.SURFACE) is not None
-        seam_view.labels_prop(row, context, settings, "fabric_roughness")
-        if seam_view.narrow(context):
-            layout.label(text="Fabric Print")
-        row = layout.row(align=True)
-        row.enabled = mat is None or bool(fabric_look.node(mat, fabric_look.TEXTURE)
-                                          and fabric_look.node(mat, fabric_look.TINT))
-        row.prop(settings, "fabric_texture", text="" if seam_view.narrow(context) else "Fabric Print")
-        row.operator("designblender.open_fabric_texture", text="", icon="FILE_FOLDER")
-        row.operator("designblender.clear_fabric_texture", text="", icon="X")
+        strength = fabric_maps.strength(mat, 'roughness')
+        if not strength or strength.default_value < 1:
+            row = layout.row()
+            row.enabled = mat is None or fabric_look.node(mat, fabric_look.SURFACE) is not None
+            seam_view.labels_prop(row, context, settings, "fabric_roughness")
+        _image_row(layout, context, mat, "texture")
         row = layout.row()
         row.enabled = mat is None or fabric_look.node(mat, fabric_look.MAPPING) is not None
         seam_view.labels_prop(row, context, settings, "fabric_texture_width")
         from . import workspace_tools
-        if settings.fabric_texture != 'NONE':
+        if fabric_maps.different_back(mat) or any(fabric_maps.image(mat, slot) for slot in fabric_maps.SLOTS[:4]):
             workspace_tools.draw_material_preview(layout, context)
 
 
@@ -800,6 +890,69 @@ class DESIGNBLENDER_PT_fabric_behavior(Panel):
             col = layout.column(align=True)
             col.label(text="Friction and thickness: pieces", icon="INFO")
             col.label(text="share the garment's highest", icon="BLANK1")
+
+
+def _image_row(layout, context, mat, slot):
+    settings = context.scene.designblender_fabric
+    prop = 'fabric_' + slot + ('' if slot.endswith('texture') else '_image')
+    name = settings.bl_rna.properties[prop].name
+    if not _editable(mat):
+        row = layout.row()
+        row.enabled = False
+        row.prop(settings, prop, text=name)
+        return
+    image = fabric_maps.image(mat, slot)
+    if seam_view.narrow(context):
+        layout.label(text=name)
+        row = layout.row(align=True)
+    else:
+        split = layout.split(factor=.37, align=True)
+        split.label(text=name)
+        row = split.row(align=True)
+    row.prop(settings, prop, text="")
+    row.operator("designblender.open_fabric_texture", text="", icon="FILE_FOLDER").slot = slot
+    missing = fabric_maps.missing(mat, slot)
+    if image or missing:
+        row.operator("designblender.clear_fabric_texture", text="", icon="X").slot = slot
+        if missing:
+            layout.label(text="Image missing. Open it again", icon="ERROR")
+        elif not slot.endswith('texture'):
+            layout.prop(settings, 'fabric_' + slot + '_strength', slider=True)
+
+
+class DESIGNBLENDER_PT_fabric_maps(Panel):
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "Fabric"
+    bl_label = "Surface Images and Back"
+    bl_parent_id = "DESIGNBLENDER_PT_fabric"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        mat = _look_material()
+        settings = context.scene.designblender_fabric
+        layout = self.layout
+        if not _editable(mat):
+            seam_view.labels(layout, context, "Custom material. Use the Shader Editor")
+            return
+        for key in fabric_maps.CHANNELS:
+            _image_row(layout, context, mat, key)
+        if fabric_maps.image(mat, 'opacity') and not fabric_maps.missing(mat, 'opacity'):
+            from . import shape_object, workspace_tools
+            if shape_object.find(state.root(context)) and workspace_tools.paired_views(context):
+                layout.operator('designblender.solid_cutouts', icon='SHADING_SOLID')
+                seam_view.labels(layout, context, 'Front only. Click again after image or strength edits')
+        layout.prop(settings, 'fabric_different_back')
+        if fabric_maps.different_back(mat):
+            col = layout.column()
+            col.prop(settings, 'fabric_back_color')
+            strength = fabric_maps.strength(mat, 'back_roughness')
+            if not strength or strength.default_value < 1:
+                col.prop(settings, 'fabric_back_roughness')
+            for key in ('texture', *fabric_maps.CHANNELS):
+                _image_row(col, context, mat, 'back_' + key)
+            if fabric_maps.image(mat, 'back_opacity') and not fabric_maps.image(mat, 'opacity'):
+                seam_view.labels(col, context, 'Use Material Preview for back cutouts')
 
 
 def selection_names(garment):
@@ -854,6 +1007,7 @@ _CLASSES = (
     DESIGNBLENDER_OT_select_fabric,
     DESIGNBLENDER_OT_open_fabric_texture,
     DESIGNBLENDER_OT_clear_fabric_texture,
+    fabric_solid.DESIGNBLENDER_OT_solid_cutouts,
     *_FABRIC_OPERATORS,
     DESIGNBLENDER_OT_add_fabric,
     DESIGNBLENDER_OT_apply_fabric_preset,
@@ -862,6 +1016,7 @@ _CLASSES = (
     DESIGNBLENDER_PT_selected_item,
     DESIGNBLENDER_PT_fabric,
     DESIGNBLENDER_PT_fabric_behavior,
+    DESIGNBLENDER_PT_fabric_maps,
 )
 _HANDLERS = (bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 
@@ -870,6 +1025,7 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_fabric = PointerProperty(type=FabricSettings)
+    bpy.app.handlers.depsgraph_update_post.append(fabric_solid.paint_source)
     bpy.app.handlers.load_pre.append(_forget_file_state)
     for handlers in _HANDLERS:
         handlers.append(_forget_field_edit)
@@ -877,6 +1033,7 @@ def register():
 
 def unregister():
     _forget_file_state()
+    bpy.app.handlers.depsgraph_update_post.remove(fabric_solid.paint_source)
     bpy.app.handlers.load_pre.remove(_forget_file_state)
     for handlers in _HANDLERS:
         handlers.remove(_forget_field_edit)

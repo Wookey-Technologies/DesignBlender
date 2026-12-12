@@ -30,6 +30,31 @@ def node(material, name):
     return material.node_tree.nodes.get(name) if material and material.use_nodes else None
 
 
+def editable(mat):
+    return mat is None or all(node(mat, name) for name in (SURFACE, TINT, MAPPING, TEXTURE))
+
+
+def open_image(path, data=False):
+    """Reuse a file only when it has the right color interpretation."""
+    known = set(bpy.data.images)
+    image = bpy.data.images.load(path, check_existing=True)
+    if image in known and image.colorspace_settings.is_data != data:
+        image = next((im for im in known if im.source == 'FILE' and not im.library
+                      and im.colorspace_settings.is_data == data
+                      and bpy.path.abspath(im.filepath) == bpy.path.abspath(path)), None)
+        if image is None:
+            image = bpy.data.images.load(path)
+    if image not in known and data:
+        image.colorspace_settings.name = 'Non-Color'
+    if image in known and not all(image.size):
+        image.reload()
+    if not all(image.size):
+        if image not in known:
+            bpy.data.images.remove(image)
+        raise ValueError("Blender could not read this image")
+    return image
+
+
 def material(root, fabric_id):
     """The linked material, including a replacement in the garment's slot."""
     obj = shape_object.find(root)
@@ -48,22 +73,22 @@ def _new(fabric):
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     nodes.clear()
     uv = nodes.new("ShaderNodeUVMap")
-    uv.name, uv.uv_map, uv.location = UV, "Pattern", (-800, 0)
+    uv.name, uv.uv_map, uv.location = UV, "Pattern", (-1150, 0)
     mapping = nodes.new("ShaderNodeMapping")
-    mapping.name, mapping.location = MAPPING, (-600, 0)
+    mapping.name, mapping.location = MAPPING, (-950, 0)
     mapping.inputs["Scale"].default_value = (10, 10, 1)
     image = nodes.new("ShaderNodeTexImage")
-    image.name, image.extension, image.location = TEXTURE, "REPEAT", (-350, 0)
+    image.name, image.extension, image.location = TEXTURE, "REPEAT", (-570, 0)
     tint = nodes.new("ShaderNodeMixRGB")
     tint.name, tint.blend_type, tint.location = TINT, "MULTIPLY", (-50, 0)
     tint.inputs[0].default_value = 0
     tint.inputs[1].default_value = (*fabric.color, 1)
     surface = nodes.new("ShaderNodeBsdfPrincipled")
-    surface.name, surface.location = SURFACE, (180, 0)
+    surface.name, surface.location = SURFACE, (790, 0)
     surface.inputs["Base Color"].default_value = (*fabric.color, 1)
     surface.inputs["Roughness"].default_value = DEFAULT_ROUGHNESS
     output = nodes.new("ShaderNodeOutputMaterial")
-    output.location = (500, 0)
+    output.location = (1150, 0)
     links.new(uv.outputs["UV"], mapping.inputs["Vector"])
     links.new(mapping.outputs["Vector"], image.inputs["Vector"])
     links.new(image.outputs["Color"], tint.inputs[2])
@@ -110,7 +135,9 @@ def duplicate(root, source, target):
 def set_roughness(mat, value):
     surface = node(mat, SURFACE)
     if surface:
+        from . import fabric_maps
         surface.inputs["Roughness"].default_value = value
+        fabric_maps.sync_roughness(mat)
 
 
 def mapping(mat):
@@ -136,8 +163,8 @@ def width(mat):
 
 def set_width(mat, meters):
     scale = node(mat, MAPPING).inputs["Scale"].default_value
-    image = node(mat, TEXTURE)
-    image = image.image if image else None
+    from . import fabric_maps
+    image = fabric_maps.first_image(mat)
     aspect = image.size[0] / image.size[1] if image and image.size[1] else 1
     wanted = (1 / meters, aspect / meters, scale.z)
     if tuple(scale) != tuple(np.float32(wanted)):
@@ -222,6 +249,8 @@ def refresh(root, garment):
     colorway_look.track(root)
     colorway_look.refresh_graphics(root, garment, mesh_pieces)
     finished_mesh.refresh_looks(root, garment)
+    from . import fabric_solid
+    fabric_solid.refresh(root)
     for mat in set(removed) - {None}:
         if mat.users == 0:
             bpy.data.materials.remove(mat)

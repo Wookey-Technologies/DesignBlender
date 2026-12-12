@@ -2,8 +2,8 @@
 
 1. Drape your garment and open **Colorways** in the Pattern Editor sidebar.
    Rename **Base** to **Ocean**. In **Fabric**, choose a fabric and set its color,
-   texture, texture width and roughness. You can edit its material in the Shader
-   Editor too.
+   print, texture width and roughness. Expand **Surface Images and Back** to
+   add a [scanned weave or lining](reference.md#scanned-fabrics-and-linings).
 2. Click **New**, name the copy **Rust**, and change its fabric and part colors.
    Select a graphic to choose another image or turn off **Show in this Colorway**.
 3. Make another copy named **Winter**. Click the three names to compare them.

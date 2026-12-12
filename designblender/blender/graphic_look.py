@@ -18,14 +18,14 @@ MAX_IMAGES = 40  # leave room for EEVEE's lighting and other internal textures
 _LIMIT = "designblender_graphics_limit"
 
 
-def _images(tree, seen=None):
+def _images(tree, seen=None, skip=()):
     seen = set() if seen is None else seen
     if tree in seen:
         return set()
     seen.add(tree)
     images = set()
     for node in tree.nodes:
-        if node.get(_MANAGED):
+        if node.get(_MANAGED) or node.name in skip:
             continue
         image = getattr(node, 'image', None)
         if image:
@@ -36,7 +36,11 @@ def _images(tree, seen=None):
 
 
 def _within_limit(root, material, entries):
-    used = _images(material.node_tree)
+    from . import fabric_maps, fabric_solid
+    skip = {fabric_solid._NODE}
+    if not fabric_maps.different_back(material):
+        skip.update(fabric_maps._name(slot) for slot in fabric_maps.SLOTS if slot.startswith('back_'))
+    used = _images(material.node_tree, skip=skip)
     allowed, omitted, shown = [], False, set()
     for entry in entries:
         image = image_for_graphic(root, entry[1])

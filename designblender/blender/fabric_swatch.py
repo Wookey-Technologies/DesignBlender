@@ -166,6 +166,10 @@ def _stage(scene, made, fabric, material, rest, positions, triangles):
     smooth.levels = smooth.render_levels = 1
     solid = cloth.modifiers.new("Thickness", "SOLIDIFY")
     solid.thickness, solid.offset = fabric.thickness, 0
+    from . import fabric_maps, graphic_look
+    if fabric_maps.different_back(material):
+        cloth.vertex_groups.new(name=graphic_look.SHELL)
+        solid.shell_vertex_group = graphic_look.SHELL
 
     floor = keep(bpy.data.meshes.new("Floor"))
     low = positions[:, 2].min() - 0.004
