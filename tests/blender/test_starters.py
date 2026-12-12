@@ -252,15 +252,20 @@ class StarterBlenderTest(unittest.TestCase):
         starter_tools._custom_starters_dir = Path(self._tmp.name)
         self.addCleanup(setattr, starter_tools, "_custom_starters_dir", None)
 
-    def test_automatic_tshirt_aligns_to_turned_body_and_can_start_sewing(self):
-        form = make_standing_body('Turned', facing_y=-1)
+    def _tshirt_form(self, degrees=0., location=(0., 0., 0.)):
+        form = make_standing_body('Mannequin', facing_y=-1)
         form.data.remesh_voxel_size = .018
         bpy.context.view_layer.objects.active = form
         form.select_set(True)
         bpy.ops.object.voxel_remesh()
-        form.rotation_euler.z = math.radians(25)
+        form.rotation_euler.z = math.radians(degrees)
+        form.location = location
         bpy.context.view_layer.update()
         bpy.context.scene.designblender.body = form
+        return form
+
+    def test_automatic_tshirt_aligns_to_turned_body_and_can_start_sewing(self):
+        form = self._tshirt_form(degrees=25)
         bpy.context.scene.designblender_placement.facing = 'AUTO'
 
         # With unaligned measurements the sleeves pierce the front and back.
@@ -282,6 +287,42 @@ class StarterBlenderTest(unittest.TestCase):
         try:
             simulation.step(1 / 120)
             self.assertTrue(np.isfinite(simulation.positions()).all())
+        finally:
+            simulation.close()
+
+    def test_tshirt_side_seams_clear_the_sleeves_and_sew_on_the_mannequin(self):
+        from mathutils.bvhtree import BVHTree
+
+        form = self._tshirt_form(location=(.4, -.2, 0.))
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        mesh, positions, _ = shape_object.starting_shape(root, garment)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+
+        # The panels themselves were clear, but both side seams pulled through
+        # the sleeves and caught a fold at the bottom of each armhole.
+        sleeves = np.array(['Sleeve' in garment.piece(pid).name for pid in mesh.pieces])
+        faces = mesh.triangles[sleeves[mesh.triangle_piece]]
+        trees = [BVHTree.FromPolygons(v.tolist(), t.tolist(), all_triangles=True)
+                 for v, t in ((positions, faces), (skin.positions, skin.triangles))]
+        bodice = [chain for chain in mesh.chains
+                  if not sleeves[mesh.vertex_piece[[chain.a[0], chain.b[0]]]].any()]
+        self.assertEqual(len(bodice), 4)
+        for chain in bodice:
+            for a, b in zip(positions[chain.a], positions[chain.b]):
+                delta = Vector(b - a)
+                for tree in trees:
+                    self.assertIsNone(tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0], chain.seam)
+
+        cloth, _ = solver.cloth_input(garment, mesh, positions)
+        simulation = solver.backend().start(cloth, [skin])
+        try:
+            for _ in range(240):
+                simulation.step(1 / 120)
+                if simulation.sewn():
+                    break
+            self.assertTrue(simulation.sewn())
         finally:
             simulation.close()
 

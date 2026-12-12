@@ -554,6 +554,34 @@ class StarterHelpersTest(unittest.TestCase):
                 starters.place_on_human_guides(g, kind, guides, facing_y=facing)
                 _check_garment_geometry(self, g)
 
+    def test_wide_tshirt_hem_stays_open_and_sleeves_clear_the_sides(self):
+        guides = self._sample_guides()
+        for arm, sign in zip(guides[2:4], (1, -1)):
+            arm.rotation = body_guides._limb_rotation(np.array([sign * .4, 0., -math.sqrt(.84)]))
+        for facing in (1, -1):
+            with self.subTest(facing=facing):
+                garment = starters.draft_tshirt(chest_girth=1.1, hem_girth=1.24)
+                starters.place_on_human_guides(garment, "tshirt", guides, facing)
+                points = {p.name: placement.positions(garment, p, list(p.points.values()))
+                          for p in garment.pieces}
+                self.assertTrue((facing * points["Front"][:, 1] > 0).all())
+                self.assertTrue((facing * points["Back"][:, 1] < 0).all())
+                for side, sign in (("Left", facing), ("Right", -facing)):
+                    for panel in ("Front", "Back"):
+                        sleeve = points[f"{side} Sleeve {panel}"]
+                        self.assertGreater((sign * sleeve[:, 0]).min(), (sign * points[panel][:, 0]).max())
+
+    def test_raised_arms_leave_tshirt_caps_at_shoulders(self):
+        guides = self._sample_guides()
+        for arm, sign in zip(guides[2:4], (1, -1)):
+            arm.rotation = body_guides._limb_rotation(np.array([float(sign), 0., 0.]))
+        garment = starters.draft_tshirt()
+        starters.place_on_human_guides(garment, "tshirt", guides)
+        for piece in garment.pieces[2:]:
+            arm = next(g for g in garment.guides if g.id == piece.placement.guide)
+            crown = max(y for x, y in piece.points.values())
+            self.assertAlmostEqual(piece.placement.height - crown, .01 * arm.length)
+
     def test_prepare_for_save_renew_and_merge(self):
         guides = self._sample_guides()
         top = starters.draft_sleeveless_top()

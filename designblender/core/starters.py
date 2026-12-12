@@ -2634,6 +2634,60 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
     return default_measurements(kind, scale)
 
 
+def _slide_sleeve(garment, arm, pair, center, width):
+    """Move both halves down the arm together, at most the depth of the cap."""
+    sign = np.sign(arm.location[0] - center)
+    panels = []
+    for piece in pair:
+        outline = np.vstack([curves.sample(edge_curve(piece, e), 12) for e in piece.outline])
+        panels.append((piece, piece.placement.height, outline))
+
+    cap = edge_curve(pair[0], pair[0].outline[2])
+    length = max(np.ptp(outline[:, 1]) for _, _, outline in panels)
+    limit = min(abs(cap[0, 1] - cap[-1, 1]), arm.length - length - .01 * arm.length)
+    for slide in np.arange(0., limit, .02 * arm.length):
+        inside = math.inf
+        for piece, height, outline in panels:
+            piece.placement.height = float(height + slide)
+            x = placement.positions(garment, piece, outline)[:, 0]
+            inside = min(inside, (sign * (x - center)).min())
+        if inside >= width:
+            return
+
+    # No room before the wrist. Leave the sleeve at the shoulder and let
+    # the usual mesh checks decide whether the pieces fit.
+    for piece, height, _ in panels:
+        piece.placement.height = height
+
+
+def _clear_tshirt_sides(garment, torso, front, back, front_dir, sleeves, gap):
+    """Keep the side seams from closing around the sleeve openings."""
+    center = torso.location[0]
+    underarm = front.points[front.outline[1].end]
+    side = abs(placement.positions(garment, front, [underarm])[0, 0] - center)
+
+    def cuff_clear(piece):
+        cuff = edge_curve(piece, piece.outline[0])
+        return np.min(np.abs(placement.positions(garment, piece, cuff)[:, 0] - center)) > side
+
+    if all(cuff_clear(p) for _, pair in sleeves for p in pair):
+        return
+
+    # Roll the sides closer to the torso, leaving even a flared hem open.
+    width = 0.
+    for piece, direction in ((front, front_dir), (back, -front_dir)):
+        place = piece.placement
+        place.wrap = 1.
+        place.location = (0., 0., 0.)
+        points = placement.positions(garment, piece, list(piece.points.values())) - torso.location
+        width = max(width, np.abs(points[:, 0]).max())
+        shift = max(gap - (points @ direction).min(), 0.)
+        place.location = tuple(float(v) for v in shift * direction)
+
+    for arm, pair in sleeves:
+        _slide_sleeve(garment, arm, pair, center, width + gap)
+
+
 def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None, body_triangles=None):
     """Place a starter garment onto fitted human guides, clear of the body.
 
@@ -2697,7 +2751,7 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
             wrap_val = 0.72
             sh_lift = 0.04 * torso.length
         else:
-            # T-shirt bodice stays slightly wider/flatter so sleeve caps never touch the bodice at start.
+            # Start flatter to leave room for the sleeve caps on raised arms.
             offset_d = max(0.04 * torso.length, minimum_gap)
             wrap_val = 0.58
             sh_lift = 0.055 * torso.length
@@ -2715,13 +2769,15 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
             # body_guides always puts "Left Arm" at +X_world; wearer's left is +facing_y * X_world.
             arm_l = l_arm if facing_y >= 0 else r_arm
             arm_r = r_arm if facing_y >= 0 else l_arm
+            sleeves = []
             for arm_g, f_name, b_name in (
                 (arm_l, "Left Sleeve Front", "Left Sleeve Back"),
                 (arm_r, "Right Sleeve Front", "Right Sleeve Back"),
             ):
                 pf, pb = piece_by(f_name), piece_by(b_name)
                 rot_a = placement.rotation_matrix(arm_g.rotation)
-                arm_axis = rot_a[:, 2]  # shoulder -> wrist
+                if pf is not None and pb is not None:
+                    sleeves.append((arm_g, (pf, pb)))
                 for piece, face_vec in ((pf, front_dir), (pb, back_dir)):
                     if piece is None:
                         continue
@@ -2737,6 +2793,8 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
                         guide=arm_g.id, around=around_a, height=h_arm, tilt=math.pi, wrap=0.85,
                         location=tuple(float(v) for v in (clear * norm_a)),
                     )
+            if front is not None and back is not None and len(sleeves) == 2:
+                _clear_tshirt_sides(garment, torso, front, back, front_dir, sleeves, .5 * clear)
         document.validate(garment)
         return
 
