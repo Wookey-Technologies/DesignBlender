@@ -215,7 +215,9 @@ def keep(run, root, obj, factor, settled):
     run.hold_key = None
     if unchanged and run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.key(garment, mesh, run.simulated_body)
-    if run.runner.shown_steps:
+    # A pose supplied directly has no live runner.
+    runner = getattr(run, 'runner', None)
+    if runner is None or runner.shown_steps:
         drape_record.write(obj.data, run.simulated_body, positions, settled)
     elif run.draped:
         # begin replaced the mesh, but no new pose reached the display.
