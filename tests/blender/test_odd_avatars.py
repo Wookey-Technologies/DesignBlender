@@ -268,10 +268,10 @@ class OddAvatarTest(unittest.TestCase):
                             ("arms down", ("tshirt", "trousers")),
                             ("hunched", ("tshirt", "trousers")),
                             ("faces +X", ("tshirt", "trousers")),
-                            ("no neck", ("cape",)),
-                            ("blob", ("sleeveless_top", "poncho")),
-                            ("wings", ("tshirt", "hooded_jacket")),
-                            ("six limbs", ("tshirt",))):
+                            ("no neck", ("cape", "shirt")),
+                            ("blob", ("sleeveless_top", "poncho", "shirt")),
+                            ("wings", ("tshirt", "hooded_jacket", "shirt")),
+                            ("six limbs", ("tshirt", "shirt"))):
             avatar = odd_avatars.build(name)
             for kind in kinds:
                 with self.subTest(avatar=name, kind=kind):

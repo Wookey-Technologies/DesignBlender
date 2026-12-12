@@ -404,3 +404,33 @@ def test_starters_hooded_jacket_and_undo(ui):
     yield
     assert state.root(bpy.context) is None
     ui.area.spaces.active.show_region_ui = False
+
+
+def test_starters_shirt_fold_and_undo(ui):
+    _clear_extra_objects()
+    bpy.context.scene.designblender_starters.starter = 'shirt'
+    bpy.context.scene.cursor.location = (.3, -.1, .2)
+    yield from _setup_3d_view(ui, target=(.3, -.1, 1.3), distance=2.1)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before shirt')
+        assert bpy.ops.designblender.add_starter('INVOKE_DEFAULT', True, kind='shirt') == {'FINISHED'}
+    yield
+    root = state.root(bpy.context)
+    assert np.allclose(root.location, (.3, -.1, .2))
+    g = ui.garment()
+    assert len(g.pieces) == 11 and sum(b.fastened for p in g.pieces for b in p.buttons) == 7
+    mesh, positions, _ = shape_object.starting_shape(root, g)
+    collar = next(p for p in g.pieces if p.name == 'Collar')
+    own = mesh.vertex_piece == mesh.pieces.index(collar.id)
+    assert np.linalg.norm(positions[own, :2].mean(0) - (.3, -.1)) < .03
+    assert np.ptp(positions[own, 2]) < .11
+    operator = bpy.context.window_manager.operators[-1]
+    for field in starter_tools._SHIRT_FIELDS:
+        value = float(getattr(operator, field + "_display"))
+        assert math.isclose(value * state.length_unit(bpy.context)[1], getattr(operator, field), rel_tol=1e-6)
+    ui.screenshot('starters_shirt')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context) is None
+    ui.area.spaces.active.show_region_ui = False

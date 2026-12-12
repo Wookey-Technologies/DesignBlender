@@ -30,10 +30,11 @@ STARTER_KINDS = (
     ("tshirt", "T-shirt", "Top with matched two-piece sleeves"),
     ("trousers", "Trousers", "Four-panel trousers with curved rise and matched leg seams"),
     ("hooded_jacket", "Hooded Jacket", "Zipped jacket with a three-panel hood, sleeves, cuffs and a hem band"),
+    ("shirt", "Shirt", "Experimental button-front shirt with a folded collar, yoke, long sleeves and cuffs"),
 )
 STARTER_IDS = tuple(item[0] for item in STARTER_KINDS)
 AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
-HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket")
+HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket", "shirt")
 
 _SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
 _NOT_LENGTHS = ("panels", "style", "flare", "sweep")
@@ -2330,6 +2331,12 @@ def default_measurements(kind, scale=1.0):
             "chest_girth": 0.92 * s, "hem_girth": 0.98 * s, "length": 0.58 * s,
             "shoulder_width": 0.36 * s, "neck_width": 0.17 * s, "armhole_depth": 0.22 * s, "ease": 0.06 * s,
         }
+    if kind == "shirt":
+        return {
+            "chest_girth": 0.92 * s, "hem_girth": 0.98 * s, "length": 0.72 * s, "shoulder_width": 0.42 * s,
+            "neck_girth": 0.40 * s, "armhole_depth": 0.22 * s, "sleeve_length": 0.60 * s,
+            "cuff_girth": 0.23 * s, "ease": 0.12 * s,
+        }
     if kind == "tshirt":
         return {
             "chest_girth": 0.96 * s, "hem_girth": 0.98 * s, "length": 0.64 * s,
@@ -2346,7 +2353,7 @@ def default_measurements(kind, scale=1.0):
 
 def draft(kind, **measurements):
     """Draft one starter garment by kind."""
-    from . import starter_jacket
+    from . import starter_jacket, starter_shirt
     builders = {
         "tube": draft_tube,
         "scarf": draft_scarf,
@@ -2357,6 +2364,7 @@ def draft(kind, **measurements):
         "tshirt": draft_tshirt,
         "trousers": draft_trousers,
         "hooded_jacket": starter_jacket.draft_jacket,
+        "shirt": starter_shirt.draft_shirt,
     }
     if kind not in builders:
         raise StarterError(f"Unknown starter kind {kind!r}")
@@ -2419,6 +2427,10 @@ def _max_torso_girth(verts, tris, z_lo, z_hi, cx, half_x, samples=7):
 
 def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=None):
     """Derive starter measurements in meters from fitted human body guides."""
+    if kind == "shirt":
+        from . import starter_shirt
+        plain = measurements_from_guides("tshirt", guides, body_vertices, body_triangles)
+        return starter_shirt.measurements(guides, plain, body_vertices, body_triangles)
     if kind == "hooded_jacket":
         from . import starter_jacket
         return starter_jacket.measurements(guides, body_vertices, body_triangles)
@@ -2575,6 +2587,10 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
     Copies `guides` into `garment.guides` (reusing matching IDs) and sets each
     piece's placement so front/back/left/right align with `facing_y` (+1 or -1).
     """
+    if kind == "shirt":
+        from . import starter_shirt
+        starter_shirt.place(garment, guides, facing_y, body_vertices, body_triangles)
+        return
     if kind == "hooded_jacket":
         from . import starter_jacket
         starter_jacket.place(garment, guides, facing_y, body_vertices, body_triangles)

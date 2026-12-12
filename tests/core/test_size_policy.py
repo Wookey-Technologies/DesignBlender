@@ -45,6 +45,7 @@ _READERS = {
     'seam_allowance': 'amount has_allowance cutting_line notch_position',
     'sewing': 'path_spans walk_path max_walk_distance path_distance place_position nearest_on_path path_points side_path continue_side side_length sewn_runs pick_seam check_cut crowded_pieces',
     'starter_jacket': 'starting_positions',
+    'starter_shirt': 'collar_seam folds',
     'starters': 'prepare_for_save renew_ids placement_problems',
     'stitches': 'find segments pick',
     'surface_mesh': 'coarsen even',
@@ -77,6 +78,7 @@ _SETTINGS = {
     'graphics': 'reorder_graphic',
     'seam_allowance': 'set_pieces set_edges',
     'starter_jacket': 'place',
+    'starter_shirt': 'place seat_collar',
     'starters': 'place_on_human_guides clear_pieces_from_body transform_garment_placement move_guides',
 }
 EXEMPT = {}
