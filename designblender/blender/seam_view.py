@@ -150,7 +150,7 @@ def wrapped(context, text):
     scale = context.preferences.system.ui_scale or 1
     region = context.region
     # Popovers draw with the window's context, but are narrower than a sidebar.
-    available = region.width / scale if getattr(region, 'type', 'UI') == 'UI' else 220
+    available = region.width / scale if getattr(region, 'type', None) == 'UI' else 220
     width = max(20, min(available, 300) - 40)
     blf.size(0, 11)
     result, line = [], ''

@@ -326,6 +326,14 @@ def export_colorways(context, root, filepath, colorway='CURRENT', facing=sansar.
 # --- Blender UI ---------------------------------------------------------------
 
 
+def _source_note(layout, context):
+    box = layout.box()
+    box.label(text="Source: simulated cloth", icon="INFO")
+    box.label(text="Finished Mesh")
+    box.label(text="smoothing/thickness")
+    box.label(text="are not included")
+
+
 class SansarExportSettings(PropertyGroup):
     format: EnumProperty(name="Format", description=FORMAT_HELP, items=FORMATS, default="V1")
     colorway: EnumProperty(name='Colorway', items=colorway_tools.export_items)
@@ -342,8 +350,8 @@ class SansarExportSettings(PropertyGroup):
         default="2048",
     )
     fabric: EnumProperty(
-        name="Fabric",
-        description="Sansar cloth solver fabric preset",
+        name="Sansar Fabric",
+        description="Export preset for Sansar; does not change the simulation fabric assignment",
         items=sansar.fabric_items(),
         default=sansar.DEFAULT_FABRIC,
     )
@@ -372,8 +380,8 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         default="2048",
     )
     fabric: EnumProperty(
-        name="Fabric",
-        description="Sansar cloth solver fabric preset",
+        name="Sansar Fabric",
+        description="Export preset for Sansar; does not change the simulation fabric assignment",
         items=sansar.fabric_items(),
         default=sansar.DEFAULT_FABRIC,
     )
@@ -396,12 +404,15 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
 
     def draw(self, context):
         layout = self.layout
+        _source_note(layout, context)
         layout.use_property_split = True
         layout.use_property_decorate = False
         layout.prop(self, "format")
         layout.prop(self, "facing")
         if self.format == "V1":
             layout.prop(self, "fabric")
+            from .seam_view import labels
+            labels(layout, context, "Export preset; simulation fabric is unchanged")
         layout.prop(self, "colorway")
         if sansar_textures.matters(state.root(context), state.garment(context)):
             layout.prop(self, "texture_size")
@@ -434,6 +445,7 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
     def draw(self, context):
         layout = self.layout
         layout.prop(context.scene.designblender, "garment", text="")
+        _source_note(layout, context)
         layout.use_property_split = True
         layout.use_property_decorate = False
         settings = context.scene.designblender_sansar
@@ -441,6 +453,8 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
         layout.prop(settings, "facing")
         if settings.format == "V1":
             layout.prop(settings, "fabric")
+            from .seam_view import labels
+            labels(layout, context, "Export preset; simulation fabric is unchanged")
         layout.prop(settings, "colorway")
         if sansar_textures.matters(state.root(context), state.garment(context)):
             layout.prop(settings, "texture_size")

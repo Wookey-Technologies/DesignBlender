@@ -237,11 +237,19 @@ class DESIGNBLENDER_OT_simulate(Operator):
         state.redraw(context)
         if current == "failed":
             error = _runner.error
+            print(f"DesignBlender simulation failed: {error}", flush=True)
             if not _runner.steps:
                 from . import check_tools
                 error = check_tools.simulation_refusal(context, self, error)
+                self.report({"ERROR"}, error)
+                return self._finish(context, "Failed: " + error)
+            names = ', '.join(m.root for m in self.members)
+            error = f"{names}: simulation could not continue"
             self.report({"ERROR"}, error)
-            return self._finish(context, "Failed: " + error)
+            result = self._finish(context, "Failed: " + error)
+            from . import check_tools
+            check_tools.simulation_failure(context)
+            return result
         if current == "stopped":
             return self._finish(context, "Stopped")
         if current == "settled" and settings.stop_when_settled:
@@ -267,7 +275,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
                     seam_view._others.pop(member.root, None)
                     fit_map._others.pop(member.root, None)
                 member.fit_display.close()
-        _message = f"{message} after {steps} steps" if steps else message
+        _message = f"{message} after {steps} step{'s' if steps != 1 else ''}" if steps else message
         if abs(self.size - 1) > 1e-6:
             _message += f". Pattern resized to {self.size:.0%}"
         if factor != 1:
@@ -391,6 +399,7 @@ class DESIGNBLENDER_PT_simulate(Panel):
                 for line in _message.split(". "):
                     seam_view.labels(layout, context, line)
                 from . import check_tools
+                check_tools.recovery_panel(layout, context)
                 check_tools.jump_button(layout, context)
         seam_view.panel(layout, context)
         control = row.row()

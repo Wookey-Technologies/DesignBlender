@@ -208,3 +208,102 @@ def test_simulate_opens_a_small_overlap_beside_a_seam(ui):
     assert root[store.PROPERTY] == saved
     settings.gravity = True
     yield
+
+
+def test_simulate_runtime_failure_checks_saved_cloth_and_undoes(ui):
+    from unittest.mock import patch
+    from mathutils import Euler
+    from designblender import solver
+    from designblender.blender import check_tools
+    from blender.test_start_checks import crossing_garment
+    from status_helpers import Layout, panel_picture
+    from test_check_tools import _setup_3d_view
+
+    check_tools.clear_state()
+    bpy.context.scene.designblender.body = None
+    root, _, mesh, crossed = crossing_garment()
+    from blender.test_check_tools import _make_cylinder_object
+    target = _make_cylinder_object('Distant form')
+    target.location.x = 3
+    bpy.context.scene.designblender.body = target
+    initial = crossed.copy()
+    initial[mesh.vertex_piece == 1] += (1, 0, 0)
+    cloth = shape_object.show(root, mesh, initial)
+    root_name = root.name
+    yield from _setup_3d_view(ui, target=(0, 0, 0), distance=.7)
+    ui.region.data.view_rotation = Euler((1.1, 0, .6), 'XYZ').to_quaternion()
+    error = 'surface checkpoint refused: seed crossing faces 85626 / 85864'
+
+    class FailedStep:
+        count = 0
+
+        def step(self, seconds):
+            self.count += 1
+            if self.count > 1:
+                raise solver.SolverError(error)
+
+        def positions(self):
+            return crossed.copy()
+
+        def release(self):
+            pass
+
+        close = release
+
+    class Backend:
+        def start(self, *args):
+            return FailedStep()
+
+    checked = []
+    original = check_tools.checks.run_all
+
+    def check_saved(*args, **kwargs):
+        assert not simulate.running(), 'Checked the live solver instead of the saved result'
+        assert record() is not None, 'Checked before saving the drape'
+        np.testing.assert_allclose(shape().positions, crossed, atol=1e-7)
+        np.testing.assert_array_equal(args[2], shape().positions)
+        np.testing.assert_array_equal(args[1].triangles, shape().triangles)
+        checked.append(True)
+        return original(*args, **kwargs)
+
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before runtime failure')
+    with patch.object(simulate.solver, 'backend', return_value=Backend()), \
+         patch.object(check_tools.checks, 'run_all', side_effect=check_saved), \
+         patch('builtins.print', wraps=print) as logged:
+        start(ui)
+        yield from until(lambda: not simulate.running(), 'the injected runtime failure')
+    assert checked == [True], checked
+    assert any(error in str(call) for call in logged.call_args_list), 'Technical detail was not logged'
+    assert root_name in simulate._message and 'after 1 step' in simulate._message, simulate._message
+    assert '85626' not in simulate._message and 'checkpoint' not in simulate._message, simulate._message
+    crossing = next(f for f in check_tools._findings if f.kind == 'cloth_crossing')
+    assert crossing.count > 0
+    assert check_tools._marks is not None
+    assert max(crossing.vertices) < len(cloth.data.vertices)
+    assert check_tools.current(bpy.context, root)
+    content = Layout()
+    with ui.context():
+        check_tools.recovery_panel(content, bpy.context)
+        check_tools.jump_button(content, bpy.context)
+    assert ('designblender.check_garment', 'Check Current Cloth', True) in content.operators
+    assert any(text == 'Show Crossing' for _, text, _ in content.operators)
+    assert 'Undo to restore before this run.' in ' '.join(text for text, _, _ in content.labels)
+    yield from ui.key('ESC')  # Dismiss the error report before opening the panel.
+    yield from panel_picture(ui, simulate.DESIGNBLENDER_PT_simulate, '10-after-runtime-failure')
+    with ui.context():
+        assert bpy.ops.designblender.check_garment() == {'FINISHED'}
+        assert bpy.ops.designblender.select_check_finding('EXEC_DEFAULT', True, kind='cloth_crossing') == {'FINISHED'}
+    yield
+    assert bpy.context.mode == 'EDIT_MESH'
+    ui.screenshot('10-after-runtime-crossing-selected')
+    with ui.context():
+        bpy.ops.ed.undo()  # selection
+    yield
+    np.testing.assert_allclose(shape().positions, crossed, atol=1e-7)
+    with ui.context():
+        bpy.ops.ed.undo()  # the failed run, including its saved drape
+    yield
+    np.testing.assert_allclose(shape().positions, initial, atol=1e-7)
+    assert record() is None
+    bpy.context.scene.designblender_simulation.gravity = True

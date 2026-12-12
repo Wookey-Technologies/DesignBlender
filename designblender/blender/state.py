@@ -127,6 +127,11 @@ def redraw(context):
                 area.tag_redraw()
 
 
+def checks_changed(self, context):
+    from . import check_tools
+    check_tools.invalidate()
+
+
 class SceneSettings(PropertyGroup):
     garment: PointerProperty(
         name="Garment",
@@ -140,6 +145,7 @@ class SceneSettings(PropertyGroup):
         description="The avatar or form the garment is draped on",
         type=Object,
         poll=lambda self, obj: obj.type == "MESH" and obj.parent != self.garment,
+        update=checks_changed,
     )
     unit: EnumProperty(
         name="Unit",
