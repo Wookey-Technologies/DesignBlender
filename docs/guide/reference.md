@@ -642,7 +642,7 @@ than 5%. An open seam with different lengths is named first. Check those
 lengths or any intended gathering before trying again.
 Progress is checked separately for each seam. After five seconds of cloth
 time without handling, gravity and wind can help finish a slow join if every
-moving seam is within **2 mm** of its target, less on very small garments.
+moving seam is within the **5 mm** welding limit, less on very small garments.
 Pulling on the cloth pauses this help until you let go and sewing has had
 time to resume. The panel keeps showing the gaps. The cloth cannot settle
 until the joins finish.

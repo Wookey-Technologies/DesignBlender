@@ -6,6 +6,7 @@ import threading
 import numpy as np
 
 from . import SolverError, components, sewing
+from ..core.finish import MAX_WELD_GAP
 from ..core.seam_gaps import MAX_SEAM_GAP, StallHistory
 
 STEP = 1 / 120  # seconds of cloth time
@@ -316,12 +317,13 @@ class Runner:
             self.sewing = bool(movable) and not simulation.sewn()
             assisting = False
             gaps = None
-            if self.sewing and len(movable) != len(data.seams):
+            mixed = self.sewing and len(movable) != len(data.seams)
+            if mixed:
                 # A blocked frozen seam can keep the whole outfit unjoined.
                 # Only moving seams count for the wait, even on a restart.
                 gaps = sewing.seam_gaps(data, sewing.details(data), movable)
-                limit = MAX_SEAM_GAP * data.working_unit()
-                self.sewing = bool(gaps.measure(simulation.positions(), limit, sewing=True).open.any())
+                unit = data.working_unit()
+                self.sewing = bool(gaps.measure(simulation.positions(), MAX_SEAM_GAP * unit, sewing=True).open.any())
             sewing_since = 0
             ramp = 0
             self.state = "running"
@@ -416,13 +418,17 @@ class Runner:
                     if held or fitting or steaming or grab is not None or pins is not None or gravity_changed:
                         sewing_since = self.steps
                     joined = simulation.sewn()
-                    # Weight can help the last small gaps close. Never pull on
-                    # a wide opening or count time spent handling the cloth.
-                    if not joined and self.steps - sewing_since >= _SEW_LIMIT:
+                    # Weight can help a slow join once every moving seam is
+                    # close enough to weld. Handling starts a fresh wait.
+                    late = self.steps - sewing_since >= _SEW_LIMIT
+                    if not joined and (mixed or late):
                         if gaps is None:
                             gaps = sewing.seam_gaps(data, sewing.details(data), movable)
-                            limit = MAX_SEAM_GAP * data.working_unit()
-                        assisting = self.revision == revision and gaps.measure(positions).widest <= limit
+                            unit = data.working_unit()
+                        remaining = gaps.measure(positions, MAX_SEAM_GAP * unit, sewing=True)
+                        joined = mixed and not remaining.open.any()
+                        assisting = (not joined and late and self.revision == revision
+                                     and remaining.widest <= MAX_WELD_GAP * unit)
                     if joined or assisting:
                         self.sewing = False
                         ramp = 1

@@ -166,6 +166,14 @@ class SewFirstTest(unittest.TestCase):
         trace, _ = self.trace(2000, winds=wind, data=data, steps=1)
         self.assertEqual(trace[0], (0., [], True, 'running'))
 
+        def join(runner, step):
+            if step == 20:
+                data.positions[3, 0] = 0.
+        trace, _ = self.trace(2000, winds=wind, data=data, steps=160, edit=join)
+        self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:20]))
+        self.assertLess(trace[20][0], 0.)
+        self.assertEqual(trace[-1], (-9.81, wind, False, 'running'))
+
     def test_already_joined_and_interrupted_gravity_ramp(self):
         wind = [((0., 1., 0.), 0, 1)]
         trace, _ = self.trace(0, winds=wind, steps=1)
@@ -233,6 +241,21 @@ class SewFirstTest(unittest.TestCase):
         trace, sim = self.trace(2000, edit=edit, steps=1100)
         self.assertEqual(sim.gravity, [0., 0.])  # start and a fresh solver observation
         self.assertTrue(all(row[2] for row in trace))
+
+    def test_a_slow_join_gets_weight_only_within_welding_distance(self):
+        for unit in (1., 1/128):
+            data = SimpleNamespace(**vars(DATA), seams=[(np.array([0]), np.array([1]))],
+                                   positions=np.zeros((3, 3)), seam_info=[], layers=[], working_unit=lambda: unit)
+            data.positions[0, 0] = .0051 * unit
+
+            def narrow(runner, step):
+                if step == 630:
+                    data.positions[0, 0] = .0049 * unit
+
+            trace, _ = self.trace(2000, data=data, edit=narrow, steps=800)
+            self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:630]))
+            self.assertTrue(-9.81 < trace[630][0] < 0.)
+            self.assertEqual(trace[-1], (-9.81, [], False, 'running'))
 
     @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
     def test_free_gather_cannot_settle_above_the_floor(self):
