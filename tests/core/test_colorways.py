@@ -48,7 +48,6 @@ class ColorwaysTest(unittest.TestCase):
         styled = copy.deepcopy(g)
         styled.seams[0].zipper.width *= 2
         styled.pieces[0].buttons[0].diameter *= 2
-        styled.pieces[0].buttons[0].position = (.2, .2)
         styled.pieces[0].buttonholes[0].length *= 2
         styled.trims[0].width *= 2
         styled.stitches.clear()
@@ -56,6 +55,7 @@ class ColorwaysTest(unittest.TestCase):
         self.assertNotEqual(cw.physical_key(g, finished=True), cw.physical_key(styled, finished=True))
         for obj, field, value in (
             (styled.seams[0].zipper, 'closed', .5), (styled.seams[1], 'enabled', False),
+            (styled.pieces[0].buttons[0], 'position', (.2, .2)),
             (styled.fabrics[0], 'density', .37), (styled.pieces[0], 'grain', .4),
             (styled.pieces[0], 'layer', 2), (styled.pieces[0], 'pressure', 1.),
             (styled, 'particle_distance', .02),
@@ -65,7 +65,7 @@ class ColorwaysTest(unittest.TestCase):
             self.assertNotEqual(cw.physical_key(g), cw.physical_key(styled), field)
             setattr(obj, field, old)
 
-    def test_mirrored_details_only_change_cloth_when_fastened_or_weighted(self):
+    def test_mirrored_details_keep_anchors_fastenings_and_weighted_footprints(self):
         g = d.new_garment('Fronts')
         front = editing.add_rectangle(g, 'Left', (-.2, -.2), (.2, .2))
         mirroring.mirror_copy(g, [front.id])
@@ -73,9 +73,17 @@ class ColorwaysTest(unittest.TestCase):
         button = buttons.add(g, front.id, (.1, .1))
         buttons.add(g, front.id, (.1, -.1), buttonhole=True)
         stud = hardware.add(g, front.id, g.new_id('mesh'), (.05, .05))
+        self.assertNotEqual(before, cw.physical_key(g))
+        before = cw.physical_key(g)
+        stud.lift = .001
+        stud.rotation = .4
+        stud.scale = (2., 1., 1.)
         self.assertEqual(before, cw.physical_key(g))
         stud.weight = 10.
         self.assertNotEqual(before, cw.physical_key(g))
+        weighted = cw.physical_key(g)
+        stud.rotation = .7
+        self.assertNotEqual(weighted, cw.physical_key(g))
         stud.weight = 0.
         hole = g.pieces[1].buttonholes[0]
         buttons.fasten(g, [button.id], [hole.id])

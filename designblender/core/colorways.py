@@ -195,31 +195,26 @@ def physical_key(garment, *, finished=False):
     for piece in work.pieces:
         piece.graphics.clear()
         piece.print_x = piece.print_y = piece.print_angle = 0.
-    holds = []
     if not finished:
-        from . import buttons
-        # Only fastened buttons and hardware with weight pull on the cloth.
-        holds = buttons.fastened_pairs(work)
         work.stitches.clear()
         work.trims.clear()
         for seam in work.seams:
             if seam.zipper:
                 seam.zipper.width = 0.
-        decorations = set()
+        # Keep attachment points and fastenings. A weighted mount also uses
+        # its rotation and scale to spread the load across the cloth.
         for piece in work.pieces:
-            decorations.update(item.id for item in buttons.items(piece))
-            decorations.update(item.id for item in piece.hardware if not item.weight)
-            piece.buttons.clear()
-            piece.buttonholes.clear()
-            piece.hardware = [item for item in piece.hardware if item.weight]
+            for button in piece.buttons:
+                button.diameter = 0.
+            for hole in piece.buttonholes:
+                hole.length = hole.rotation = 0.
             for item in piece.hardware:
                 item.lift = 0.
-        # Mirrored details also have entries in the shape links.
-        for mapping in [p.symmetry for p in work.pieces if p.symmetry] + [p.match for p in work.pairs]:
-            for key in decorations.intersection(mapping):
-                del mapping[key]
+                if not item.weight:
+                    item.rotation = 0.
+                    item.scale = (1., 1., 1.)
     base = garment.size_base
-    return work, holds, [s.name for s in garment.sizes], base and base.points.copy()
+    return work, [s.name for s in garment.sizes], base and base.points.copy()
 
 
 def merge(target, source, replace_default_fabric, merge_one):
