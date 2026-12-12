@@ -82,13 +82,27 @@ def garment_changed(*_):
 
 def format_length(context, meters):
     """A length in the chosen unit, such as "12.5 cm"."""
-    name, size, digits = _UNITS[context.scene.designblender.unit]
+    name, size, digits = length_unit(context)
     return f"{meters / size:.{digits}f} {name}"
+
+
+def length_unit(context):
+    """Display name, meters per unit, and precision for garment measurements."""
+    return _UNITS[context.scene.designblender.unit]
+
+
+def length_label(context, name):
+    return f"{name} ({length_unit(context)[0]})"
+
+
+def format_gap(meters):
+    """Seam gaps always match the millimeter sewing and export reports."""
+    return f"{meters * 1000:.1f} mm"
 
 
 def parse_length(context, text):
     """Meters from typed text, or None. A bare number is in the chosen unit."""
-    if not text.strip():
+    if text.strip() in {'', '+', '-'}:
         return None
     name, _, _ = _UNITS[context.scene.designblender.unit]
     system = "IMPERIAL" if name == "in" else "METRIC"

@@ -565,7 +565,7 @@ class SewTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_label = "Sew Edges"
     bl_description = ("Click an edge, then the edge to sew it to. "
                       "The ends nearest to your clicks are sewn together")
-    bl_icon = "ops.mesh.rip_edge"
+    bl_icon = "ops.mesh.vertices_smooth"
     bl_cursor = "CROSSHAIR"
     bl_keymap = (
         (DESIGNBLENDER_OT_sew.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "any": True}, None),

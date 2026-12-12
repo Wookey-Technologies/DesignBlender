@@ -158,7 +158,7 @@ class Transform:
         length = tool.typed_length(context)
         if length is not None:
             if self.axis is not None:
-                offset[self.axis] = math.copysign(length, offset[self.axis])
+                offset[self.axis] = length
                 return offset
             return drafting.at_distance(np.zeros(2), offset, length)
         if tool.ctrl or (tool.shift and self.axis is None):
@@ -284,6 +284,9 @@ class _EditTool(PatternTool):
     action = None
 
     def key(self, context, event):
+        if not self.typed and event.unicode in {'-', '+'}:
+            self.typed = event.unicode
+            return None
         if self.action:
             self.action.key(event)
 
@@ -323,7 +326,7 @@ class DESIGNBLENDER_OT_transform(_EditTool, Operator):
     duplicate: BoolProperty(
         name="Duplicate", description="Move copies of the selected pieces", options={"SKIP_SAVE"})
 
-    status = ("Click or Enter: confirm    X, Y: one axis    Type: distance, degrees or factor    "
+    status = ("Click or Enter: confirm    X/Y: signed axis distance; free move: pointer direction    Type: distance, degrees or factor    "
               "Shift: steps    Ctrl: no snapping    Esc: cancel")
 
     @classmethod
@@ -380,7 +383,7 @@ class DESIGNBLENDER_OT_edit(_EditTool, Operator):
 
     level: _LEVEL
 
-    status = ("Drag: move, or select with a box    X, Y: one axis    Type: distance    "
+    status = ("Drag: move, or select with a box    X/Y: signed axis distance; free move: pointer direction    Type: distance    "
               "Shift: 15° steps    Ctrl: no snapping    Esc: cancel")
 
     def begin(self, context):
@@ -719,7 +722,7 @@ class EditShapeTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_label = "Edit Shape"
     bl_description = ("Click to select points and edges, drag to move them.\n"
                       "Ctrl click: add a point, V: straight or curved, X: delete")
-    bl_icon = "ops.generic.select"
+    bl_icon = "ops.mesh.polybuild_hover"
     bl_keymap = (
         # Blender may try these in any order, so no two may match the same click.
         (DESIGNBLENDER_OT_add_point.bl_idname, {"type": "LEFTMOUSE", "value": "PRESS", "ctrl": True}, None),

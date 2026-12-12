@@ -682,63 +682,69 @@ class _MeasurementProps:
             return {name: getattr(self, name) for name in _JACKET_FIELDS}
         raise StarterError(f"Unknown starter kind {k!r}")
 
+    def _draw_length(self, layout, field):
+        name = self.properties.bl_rna.properties[field].name
+        row = layout.split(factor=0.5)
+        row.label(text=state.length_label(bpy.context, name))
+        row.prop(self, field + "_display", text="")
+
     def _draw_measurements(self, layout):
         k = self.kind
         if k == "tube":
             layout.prop(self, "panels")
-            layout.prop(self, "start_girth")
-            layout.prop(self, "end_girth")
-            layout.prop(self, "length")
-            layout.prop(self, "ease")
+            self._draw_length(layout, "start_girth")
+            self._draw_length(layout, "end_girth")
+            self._draw_length(layout, "length")
+            self._draw_length(layout, "ease")
         elif k == "scarf":
-            layout.prop(self, "neck_girth")
-            layout.prop(self, "width")
-            layout.prop(self, "length")
-            layout.prop(self, "ease")
+            self._draw_length(layout, "neck_girth")
+            self._draw_length(layout, "width")
+            self._draw_length(layout, "length")
+            self._draw_length(layout, "ease")
         elif k == "poncho":
             layout.prop(self, "poncho_style")
-            layout.prop(self, "neck_girth")
-            layout.prop(self, "length")
-            layout.prop(self, "width")
-            layout.prop(self, "ease")
+            self._draw_length(layout, "neck_girth")
+            self._draw_length(layout, "length")
+            self._draw_length(layout, "width")
+            self._draw_length(layout, "ease")
         elif k == "cape":
-            layout.prop(self, "neck_girth")
-            layout.prop(self, "length")
+            self._draw_length(layout, "neck_girth")
+            self._draw_length(layout, "length")
             layout.prop(self, "sweep")
-            layout.prop(self, "ease")
+            self._draw_length(layout, "ease")
         elif k == "skirt":
-            layout.prop(self, "waist_girth")
-            layout.prop(self, "length")
+            self._draw_length(layout, "waist_girth")
+            self._draw_length(layout, "length")
             layout.prop(self, "flare")
-            layout.prop(self, "ease")
+            self._draw_length(layout, "ease")
         elif k == "sleeveless_top":
-            layout.prop(self, "chest_girth")
-            layout.prop(self, "hem_girth")
-            layout.prop(self, "length")
-            layout.prop(self, "shoulder_width")
-            layout.prop(self, "neck_width")
-            layout.prop(self, "armhole_depth")
-            layout.prop(self, "ease")
+            self._draw_length(layout, "chest_girth")
+            self._draw_length(layout, "hem_girth")
+            self._draw_length(layout, "length")
+            self._draw_length(layout, "shoulder_width")
+            self._draw_length(layout, "neck_width")
+            self._draw_length(layout, "armhole_depth")
+            self._draw_length(layout, "ease")
         elif k == "tshirt":
-            layout.prop(self, "chest_girth")
-            layout.prop(self, "hem_girth")
-            layout.prop(self, "length")
-            layout.prop(self, "shoulder_width")
-            layout.prop(self, "neck_width")
-            layout.prop(self, "armhole_depth")
-            layout.prop(self, "sleeve_length")
-            layout.prop(self, "cuff_girth")
-            layout.prop(self, "ease")
+            self._draw_length(layout, "chest_girth")
+            self._draw_length(layout, "hem_girth")
+            self._draw_length(layout, "length")
+            self._draw_length(layout, "shoulder_width")
+            self._draw_length(layout, "neck_width")
+            self._draw_length(layout, "armhole_depth")
+            self._draw_length(layout, "sleeve_length")
+            self._draw_length(layout, "cuff_girth")
+            self._draw_length(layout, "ease")
         elif k == "trousers":
-            layout.prop(self, "waist_girth")
-            layout.prop(self, "hip_girth")
-            layout.prop(self, "outseam")
-            layout.prop(self, "inseam")
-            layout.prop(self, "hem_girth")
-            layout.prop(self, "ease")
+            self._draw_length(layout, "waist_girth")
+            self._draw_length(layout, "hip_girth")
+            self._draw_length(layout, "outseam")
+            self._draw_length(layout, "inseam")
+            self._draw_length(layout, "hem_girth")
+            self._draw_length(layout, "ease")
         elif k == "hooded_jacket":
             for name in _JACKET_FIELDS:
-                layout.prop(self, name)
+                self._draw_length(layout, name)
         layout.prop(self, "add_to_current")
 
     def _run_draft_and_install(self, context):
@@ -823,6 +829,28 @@ def _placement_report(kind, has_body, at_cursor, unclear):
     if kind == "hooded_jacket" and not at_cursor:
         return "INFO", "Sew with Gravity off and Stop When Settled on; then enable Gravity and Simulate again."
     return "", ""
+
+
+# Display proxies keep the operator's measurements and redo inputs in meters.
+def _measurement_display(field):
+    def get(self):
+        return f"{getattr(self, field) / state.length_unit(bpy.context)[1]:.7g}"
+
+    def set(self, value):
+        meters = state.parse_length(bpy.context, value)
+        if meters is not None:
+            setattr(self, field, meters)
+
+    return StringProperty(get=get, set=set,
+                          description="Length in Garment Unit, or with a unit such as 5in")
+
+
+for _field in (
+    "start_girth", "end_girth", "neck_girth", "chest_girth", "waist_girth", "hip_girth",
+    "length", "width", "shoulder_width", "neck_width", "armhole_depth", "sleeve_length",
+    "cuff_girth", "outseam", "inseam", "hem_girth", "ease", "band_width", "hood_height", "hood_depth",
+):
+    _MeasurementProps.__annotations__[_field + "_display"] = _measurement_display(_field)
 
 
 # --- Add Starter operator -----------------------------------------------------

@@ -376,8 +376,8 @@ _properties.update(
                                     step=1, precision=2),
     fabric_texture_width=_look_property("width", name="Texture Width (mm)", min=0.01,
                                         soft_min=1, soft_max=1000, step=100, precision=1),
-    fabric_texture=EnumProperty(name="Texture", items=_image_items, get=_get_image, set=_set_image,
-                               description="Multiply the image by Color; white shows the image unchanged"),
+    fabric_texture=EnumProperty(name="Fabric Print", items=_image_items, get=_get_image, set=_set_image,
+                               description="Repeating fabric print, multiplied by Color; white shows the image unchanged"),
     point_x=_point_property(
         0, name="X",
         description="Horizontal position from the piece's center (local origin), in the garment's unit",
@@ -430,7 +430,7 @@ class DESIGNBLENDER_OT_fabric_report(Operator):
 
 class DESIGNBLENDER_OT_open_fabric_texture(Operator):
     bl_idname = "designblender.open_fabric_texture"
-    bl_label = "Open Fabric Texture"
+    bl_label = "Open Fabric Print"
     bl_description = "Open an image, tinted by Color; white shows the image unchanged"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -453,7 +453,7 @@ class DESIGNBLENDER_OT_open_fabric_texture(Operator):
 
 class DESIGNBLENDER_OT_clear_fabric_texture(Operator):
     bl_idname = "designblender.clear_fabric_texture"
-    bl_label = "Clear Fabric Texture"
+    bl_label = "Clear Fabric Print"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -737,6 +737,9 @@ class DESIGNBLENDER_PT_fabric(Panel):
         row = layout.row()
         row.enabled = mat is None or fabric_look.node(mat, fabric_look.MAPPING) is not None
         row.prop(settings, "fabric_texture_width")
+        from . import workspace_tools
+        if settings.fabric_texture != 'NONE':
+            workspace_tools.draw_material_preview(layout, context)
 
         col = layout.column(align=True)
         for field, *_ in _FABRIC_FLOATS:

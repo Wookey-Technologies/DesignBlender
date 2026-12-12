@@ -37,9 +37,12 @@ again to hang the sewn jacket.
 ## Drawing
 
 A pattern piece is a flat shape cut from cloth. Its outline is the outside
-edge. Draw at real size. **Garment > Unit** controls typed pattern lengths:
+edge. Draw at real size. **Garment > Unit** controls typed pattern lengths,
+graphic coordinates and sizes, and starter measurements:
 **Millimeters**, **Centimeters** or **Inches**. You can also type a unit with a
-length. Keep **Scene Properties > Units > Unit Scale** at **1.0** for simulation.
+length. In starter measurement boxes, type a number in the chosen unit or a
+length such as `5in`, then press **Enter**. Keep **Scene Properties > Units >
+Unit Scale** at **1.0** for simulation.
 
 | Tool or panel | Use and steps | Keys and limits |
 | --- | --- | --- |
@@ -48,6 +51,17 @@ length. Keep **Scene Properties > Units > Unit Scale** at **1.0** for simulation
 | **Rectangle Piece** | Drag between opposite corners, or click the first corner and then the opposite one. | Type `width x height`, then **Enter**, in the chosen Unit. **Shift** makes equal sides. **Alt** draws from the center. **Ctrl** disables snapping. **Esc** cancels. |
 | **Ellipse Piece** | Draw between corners of the box that will contain the ellipse. | Same controls as Rectangle Piece. **Shift** makes a circle. **Alt** draws from the center. |
 | **Frame Pattern** | Fit the selected pieces in the canvas. With no selected pieces, fit all of them. | **Numpad .** frames the selection; **Home** frames everything. Wheel zooms; middle mouse pans. |
+
+The left toolbar has five flyouts: **Select / Edit**, **Draw**, **Sew**,
+**Shape** and **Details**. Hold a toolbar button to open its flyout, or open
+the named active-tool menu in the header. The header also offers the active
+**Garment**, **New Garment**, **Starter**, **Frame** and **Pattern Files**.
+It does not create or edit a separate node document.
+
+Choose tools with the number row: **1** Select Piece, **2** Edit Shape,
+**3** Draw Piece, **4** Sew Edges, **5** Dart, **6** Graphics. These shortcuts
+apply only in the Pattern Editor canvas. Wheel, middle mouse, Home, Numpad .
+and Blender's 3D navigation keep their usual behavior.
 
 Smaller **Particle Distance (mm)** adds more cloth points. It captures smaller
 curves and folds but takes longer to simulate. The piece can override the
@@ -193,7 +207,7 @@ the pattern shows it. **Grain** turns that direction without turning the piece.
 | **Edit Curve** | Drag the middle of a straight edge to bend it. Then drag its handles to refine the curve. | While dragging handles, **Shift** uses 15° steps and **Ctrl** disables snapping. **Esc** restores the old curve. |
 | **Add Point** | Press on an edge. Slide to the new point's position and release. This preserves the curve's shape. | Type a distance from the nearer end before releasing. The midpoint snaps; **Ctrl** disables that snap. **Esc** cancels. |
 | **Straight or Curved** | Select edges with Edit Shape, then switch their curve type. | **V**. Making a curved edge straight removes its bend. |
-| Move, rotate, scale | Select pieces or shape points, then use **G**, **R** or **S**. Move the pointer, or type a value, and confirm with a click or **Enter**. | **X/Y** constrain movement or scaling on the pattern table. **Shift** snaps movement directions and rotation to 15° steps, or scaling to steps. **Ctrl** disables movement snapping. Typed movement follows the direction of the pointer. **Esc** cancels. |
+| Move, rotate, scale | Select pieces or shape points, then use **G**, **R** or **S**. Move the pointer, or type a value, and confirm with a click or **Enter**. | **X/Y** constrain movement or scaling on the pattern table. **Shift** snaps movement directions and rotation to 15° steps, or scaling to steps. **Ctrl** disables movement snapping. With **X/Y**, a typed signed distance moves along that axis regardless of pointer direction. Without an axis constraint, typed movement follows the pointer. **Esc** cancels. |
 | Duplicate | Select pieces, press **Shift D**, then place the copies. | These copies are independent. **Esc** cancels the whole duplication. |
 | **Delete** | Select pieces, points, lines, notches, seams, held bands, stitching, graphics or buttons, then delete. | **X** or **Delete**. A piece must retain at least three corners. Deleting an edge also removes details that depend on it. |
 | **Piece** | With whole pieces selected, edit **Name**, **Fabric**, **Grain**, spacing and state. | Name needs one selected piece. **Active** simulates; **Frozen** stays fixed; **Off** leaves the piece out of simulation and meshing. |
@@ -825,7 +839,7 @@ texture or finish.
 | Fabric Library button | Meaning |
 | --- | --- |
 | **Add** | Add the pictured fabric to the garment. |
-| **Replace** | Turn the fabric you chose in the Fabric panel into the pictured one. Its name and pieces stay. A built-in fabric also keeps the **Texture** you chose; a saved fabric brings its own. |
+| **Replace** | Turn the fabric you chose in the Fabric panel into the pictured one. Its name and pieces stay. A built-in fabric also keeps the **Fabric Print** you chose; a saved fabric brings its own. |
 | **Save '…'** | Save the chosen fabric to **My Fabrics**, with its values, color, images and material, for use in any file. Making the picture takes a few seconds. To update a saved fabric, use its name and turn on **Replace Saved Fabric**. |
 | Pencil and trash icons | Rename or delete the pictured fabric of yours. Garments that already use it do not change. |
 
@@ -842,7 +856,7 @@ their dialog, even if another window changes the library selection.
 | Fabric control | Meaning |
 | --- | --- |
 | **Name**, **Color**, **Roughness** | Name, tint and surface shine. Use Material Preview to inspect the look. |
-| **Texture** | Choose a loaded image, use the folder to open one, or X to clear it. Color multiplies the image; white leaves it unchanged. |
+| **Fabric Print** | Choose a loaded image, use the folder to open one, or X to clear it. Color multiplies the image; white leaves it unchanged. |
 | **Texture Width (mm)** | Physical width of one repeat of the fabric print. |
 | **Density (kg/m²)** | Weight per area. |
 | **Warp Stretch (N/m)**, **Weft Stretch (N/m)** | Resistance to stretching along and across the grain. Higher values stretch less. Warp means lengthwise threads; weft means crosswise threads. |
@@ -857,14 +871,15 @@ but some appearance controls then become unavailable. Check export warnings for
 unsupported material effects. Pack or keep source images available with the file.
 
 A graphic is a placed image, such as a logo, rather than a repeating fabric
-print. Select a piece and use **Graphics > Add Graphic** to open an image. The
-image list and plus button add one already loaded. Select it with the **Graphics**
-tool or its panel row. Drag to move; corner handles resize. **Shift** frees the
-proportions; **Ctrl** resizes around the center or snaps rotation to 15° steps.
+print. Select a piece and use **Graphics / Logos > Add Graphic** to open an
+image. The image list and plus button add one already loaded. Select it with the **Graphics**
+tool or its panel row. Adding an image or choosing its row activates **Graphics**.
+Its manipulation handles appear only under that tool. Drag to move; corner
+handles resize. **Shift** frees the proportions; **Ctrl** resizes around the center or snaps rotation to 15° steps.
 **G/R/S** move, rotate and scale; **Shift D** duplicates; **Delete** removes.
 
-The panel has **Name**, **Image**, **X (mm)**, **Y (mm)**, **Width (mm)**,
-**Height (mm)**, **Rotation (°)** and **Keep Proportions**, plus order buttons.
+The panel has **Name**, **Image**, **X**, **Y**, **Width**, **Height** (in
+**Garment > Unit**), **Rotation (°)** and **Keep Proportions**, plus order buttons.
 The up and down arrows change the stacking order; the copy and trash icons
 duplicate and delete the selected graphic. Coordinates are local to the piece.
 Drag onto another piece to transfer it.
@@ -872,6 +887,13 @@ Graphics are clipped to the cloth. The panel warns when only some images can
 show in 3D: the limit is 40 distinct images per fabric material. It also warns
 when a custom material has no Fabric Surface node. Keep originals
 available for baking.
+
+In a Solid or Wireframe paired 3D view, the graphic panel and fabric print
+controls offer **Preview Materials** and **Frame Garment**. Preview is opt-in;
+adding artwork keeps your current shading. Frame Garment fits the working
+cloth or displayed finished mesh in the paired 3D views and preserves your
+selection and selection locks. Each view uses its visible garment, including
+in Local View. The framing action remains available after previewing materials.
 
 ## Topstitching
 
@@ -1124,8 +1146,8 @@ In **3D View > DesignBlender > Checks**, click **Check Garment** before or after
 Choose **Show > Simulated** first if a finished mesh is displayed: checks
 describe the simulated cloth. Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
 **Seam lengths** and **Inside-out seams** check different problems. The checks
-flag seam gaps over 2 mm and flat length differences over 5%. No body chosen
-means the body check is skipped. A skipped check has not passed.
+show seam gaps in millimeters and flag gaps over 2 mm and flat length
+differences over 5%. No body chosen means the body check is skipped. A skipped check has not passed.
 
 **Body crossings** appears when cloth triangles pass through the body, including
 between cloth points. **Cloth crossings** includes crossings beside sewn corners.
@@ -1194,7 +1216,7 @@ complete exchange of another program's pattern format.
 
 ## Printable patterns and fabric layout
 
-Open **Print > Print & Fabric Layout** in the Pattern Editor sidebar, or use
+Open **Paper Patterns > Print & Fabric Layout** in the Pattern Editor sidebar, or use
 **Pattern Files** and **File > Export** for **Export PDF Pattern**, **Export
 Fabric Layout PDF** and **Export Fabric Layout SVG**. The panel shows the sheet
 count and required cloth length after editing pauses. During edits, previous

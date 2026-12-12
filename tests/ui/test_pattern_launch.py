@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Launch every PatternTool through Blender's UI entry points."""
 from unittest.mock import patch
+from types import SimpleNamespace
 
 import bpy
 
@@ -348,6 +349,7 @@ def test_pattern_tools_sidebar_header_context_search_and_shortcut(ui):
         self.layout.operator(_target, text='Launch tool')
 
     bpy.types.NODE_MT_add.append(menu_entry)
+    pattern_editor.DESIGNBLENDER_MT_pattern_tools.append(menu_entry)
     shape_tools.DESIGNBLENDER_MT_shape.append(menu_entry)
     config = bpy.context.window_manager.keyconfigs.addon
     keymap = config.keymaps.get('Node Editor') or config.keymaps.new(name='Node Editor', space_type='NODE_EDITOR')
@@ -373,7 +375,7 @@ def test_pattern_tools_sidebar_header_context_search_and_shortcut(ui):
                         yield from _click(ui, sidebar.x + sidebar.width / 2, sidebar.y + sidebar.height - 40)
                     elif route == 'header':
                         header = next(r for r in ui.area.regions if r.type == 'HEADER')
-                        yield from _click(ui, header.x + 156, header.y + header.height // 2)
+                        yield from _click(ui, header.x + 425, header.y + header.height // 2)
                         yield from ui.key('END')
                         yield from ui.key('RET')
                     elif route == 'context':
@@ -409,7 +411,61 @@ def test_pattern_tools_sidebar_header_context_search_and_shortcut(ui):
         if shortcut:
             keymap.keymap_items.remove(shortcut)
         bpy.types.NODE_MT_add.remove(menu_entry)
+        pattern_editor.DESIGNBLENDER_MT_pattern_tools.remove(menu_entry)
         shape_tools.DESIGNBLENDER_MT_shape.remove(menu_entry)
         for cls in (DESIGNBLENDER_PT_launch_test,):
             bpy.utils.unregister_class(cls)
         ui.area.spaces.active.show_region_ui = False
+
+
+def test_pattern_issue211_toolbar_shortcuts_and_header(ui):
+    from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
+    garment = ui.create(((-0.2, -0.1), (-0.05, 0.1)), ((0.05, -0.1), (0.2, 0.1)))
+    with ui.context():
+        bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
+        assert pattern_editor.active_tool(bpy.context).idname == 'designblender.edit_piece_tool'
+        groups = list(NODE_PT_tools_active.tools_from_context(bpy.context))
+    assert len(groups) == 5
+    assert all(isinstance(group, tuple) for group in groups)
+    ids = [tool.idname for group in groups for tool in group]
+    registered = [tool.idname for tool in NODE_PT_tools_active._tools[pattern_editor.TREE_TYPE] if tool]
+    assert sorted(ids) == sorted(registered), 'Every registered garment tool must remain reachable'
+    assert all(tool.startswith('designblender.') for tool in ids)
+    ui.move((0, 0))
+    yield
+    for key, name in pattern_editor.TOOL_KEYS:
+        yield from ui.key(key)
+        with ui.context():
+            assert pattern_editor.active_tool(bpy.context).idname == f'designblender.{name}_tool'
+    yield from ui.key('ONE')
+    yield from ui.click((-0.12, 0.05))
+    assert state.selection == {garment.pieces[0].id}
+    ui.screenshot('14-15-grouped-toolbar-garment-header')
+
+    # The production header exposes the garment, never a second node-tree document.
+    calls = []
+    class Layout:
+        def __getattr__(self, method):
+            def call(*args, **kwargs):
+                calls.append((method, args, kwargs))
+                return self
+            return call
+    with ui.context():
+        pattern_editor._pattern_header(SimpleNamespace(layout=Layout()), bpy.context)
+    assert any(method == 'prop' and args[1] == 'garment' for method, args, _ in calls)
+    assert not any(method == 'template_ID' for method, _, _ in calls)
+    assert {'designblender.new_garment', 'designblender.frame_pattern'} <= {
+        args[0] for method, args, _ in calls if method == 'operator'}
+
+    # A real shader editor retains Blender's native tools and numeric-key behavior.
+    ui.area.ui_type = 'ShaderNodeTree'
+    yield
+    with ui.context():
+        assert not bpy.ops.designblender.choose_pattern_tool.poll()
+        bpy.ops.wm.tool_set_by_id(name='builtin.select_box')
+        assert bpy.context.workspace.tools.from_space_node().idname == 'builtin.select_box'
+        native = list(NODE_PT_tools_active.tools_from_context(bpy.context))
+        assert any(tool.idname.startswith('builtin.') for group in native if isinstance(group, tuple) for tool in group)
+    ui.screenshot('15-shader-editor-unchanged')
+    ui.area.ui_type = pattern_editor.TREE_TYPE
+    yield

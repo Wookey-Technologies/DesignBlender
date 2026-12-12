@@ -9,7 +9,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 
 from ..core import editing, graphics
-from . import edit_tools, fabric_look, fabric_panels, graphic_look, pattern_editor, state, store
+from . import edit_tools, fabric_look, fabric_panels, graphic_look, pattern_editor, state, store, workspace_tools
 
 
 def selected_graphic(garment):
@@ -26,10 +26,11 @@ def selected_piece(garment):
 
 def _property(field, kind, scale=1.0, **options):
     def display(graphic):
+        factor = scale if scale is not None else 1 / state.length_unit(bpy.context)[1]
         if field in ('x', 'y'):
-            return graphic.position['xy'.index(field)] * scale
+            return graphic.position['xy'.index(field)] * factor
         value = getattr(graphic, field)
-        return value * scale if kind == FloatProperty else value
+        return value * factor if kind == FloatProperty else value
 
     def get(self):
         chosen = selected_graphic(state.garment(bpy.context))
@@ -43,7 +44,8 @@ def _property(field, kind, scale=1.0, **options):
         graphic_id = chosen[1].id
         def mutate(g):
             graphic = graphics.find(g, graphic_id)[1]
-            stored = value / scale if kind == FloatProperty else value
+            factor = scale if scale is not None else 1 / state.length_unit(context)[1]
+            stored = value / factor if kind == FloatProperty else value
             if field in ('x', 'y'):
                 position = list(graphic.position)
                 position['xy'.index(field)] = stored
@@ -54,7 +56,8 @@ def _property(field, kind, scale=1.0, **options):
                 other = 'height' if field == 'width' else 'width'
                 changes[other] = getattr(graphic, other) * stored / getattr(graphic, field)
             graphics.set_graphic(g, graphic_id, **changes)
-        fabric_panels._edit_field(context, ('graphic', graphic_id, field), display(chosen[1]), value,
+        unit = context.scene.designblender.unit if scale is None else None
+        fabric_panels._edit_field(context, ('graphic', graphic_id, field, unit), display(chosen[1]), value,
                                  lambda g: [display(graphics.find(g, graphic_id)[1])], mutate,
                                  reversible=kind == FloatProperty)
     return kind(get=get, set=set, **options)
@@ -87,10 +90,10 @@ class GraphicSettings(PropertyGroup):
     image: EnumProperty(name='Image', items=fabric_panels._image_items, get=_get_image, set=_set_image)
     visible: _property('visible', BoolProperty, name='Show in this Colorway', default=True)
     name: _property('name', StringProperty, name='Name')
-    x: _property('x', FloatProperty, 1000, name='X (mm)', precision=2)
-    y: _property('y', FloatProperty, 1000, name='Y (mm)', precision=2)
-    width: _property('width', FloatProperty, 1000, name='Width (mm)', min=0.001, precision=2)
-    height: _property('height', FloatProperty, 1000, name='Height (mm)', min=0.001, precision=2)
+    x: _property('x', FloatProperty, None, name='X', precision=2)
+    y: _property('y', FloatProperty, None, name='Y', precision=2)
+    width: _property('width', FloatProperty, None, name='Width', min=0.001, precision=2)
+    height: _property('height', FloatProperty, None, name='Height', min=0.001, precision=2)
     rotation: _property('rotation', FloatProperty, 180 / math.pi, name='Rotation (°)', precision=2)
 
 
@@ -143,6 +146,7 @@ class DESIGNBLENDER_OT_add_graphic(Operator):
         store.save(root, g)
         state.selection.clear()
         state.selection.add(graphic.id)
+        pattern_editor.activate_tool(context, 'graphics')
         state.redraw(context)
         return {'FINISHED'}
 
@@ -169,9 +173,13 @@ class DESIGNBLENDER_OT_graphic_command(edit_tools.Command, Operator):
         if self.action == 'SELECT':
             state.selection.clear()
             state.selection.add(self.graphic_id)
+            pattern_editor.activate_tool(context, 'graphics')
             state.redraw(context)
             return {'CANCELLED'}
-        return super().execute(context)
+        result = super().execute(context)
+        if self.action != 'DELETE':
+            pattern_editor.activate_tool(context, 'graphics')
+        return result
 
 
 class GraphicDrag:
@@ -290,7 +298,7 @@ class DESIGNBLENDER_PT_graphics(Panel):
     bl_space_type = 'NODE_EDITOR'
     bl_region_type = 'UI'
     bl_category = 'Pattern'
-    bl_label = 'Graphics'
+    bl_label = 'Graphics / Logos'
     bl_order = 1100
     bl_options = {'DEFAULT_CLOSED'}
 
@@ -306,6 +314,8 @@ class DESIGNBLENDER_PT_graphics(Panel):
             layout.label(text='Select a piece or graphic')
             return
         settings = context.scene.designblender_graphic
+        if piece.graphics:
+            workspace_tools.draw_material_preview(layout, context)
         mat = fabric_look.material(state.root(context), piece.fabric or g.default_fabric)
         if mat and mat.get(graphic_look._LIMIT, -1) >= 0:
             count = mat[graphic_look._LIMIT]
@@ -335,7 +345,10 @@ class DESIGNBLENDER_PT_graphics(Panel):
         row.prop(settings, 'image')
         row.operator('designblender.add_graphic', text='', icon='FILE_FOLDER').replace = True
         for field in ('x', 'y', 'width', 'height', 'rotation', 'keep_proportions'):
-            layout.prop(settings, field)
+            if field in ('x', 'y', 'width', 'height'):
+                layout.prop(settings, field, text=state.length_label(context, field.title()))
+            else:
+                layout.prop(settings, field)
         mat = fabric_look.material(state.root(context), piece.fabric or g.default_fabric)
         surface = fabric_look.node(mat, fabric_look.SURFACE)
         if mat and (surface is None or surface.type != 'BSDF_PRINCIPLED'):

@@ -487,7 +487,7 @@ class DartTool(PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = "designblender.dart_tool"
     bl_label = "Dart"
     bl_description = "Drag a dart inward from an edge, or a diamond dart from its center"
-    bl_icon = "ops.mesh.rip"
+    bl_icon = "ops.mesh.bisect"
     bl_cursor = "CROSSHAIR"
     bl_keymap = (
         ("designblender.dart", {"type": "LEFTMOUSE", "value": "PRESS", "any": True}, None),

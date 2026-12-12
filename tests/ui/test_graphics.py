@@ -19,6 +19,101 @@ def _current(graphic_id):
     return graphics.find(store.load(state.root(bpy.context)), graphic_id)
 
 
+def test_graphics_issue211_add_select_resize_units_and_preview(ui):
+    from designblender.blender import workspace_tools
+    from designblender.core import document
+    ui.create(((-0.2, -0.15), (0.2, 0.15)))
+    piece = ui.garment().pieces[0]
+    state.selection.add(piece.id)
+    image = arrow_image()
+    bpy.context.scene.designblender_graphic.existing_image = str(image.session_uid)
+    ui.tool('edit_piece')
+    with ui.context():
+        assert bpy.ops.designblender.add_graphic('EXEC_DEFAULT', True, existing=True) == {'FINISHED'}
+        assert pattern_editor.active_tool(bpy.context).idname == 'designblender.graphics_tool'
+    yield
+    gid = next(iter(state.selection))
+    piece, graphic = _current(gid)
+    layout = piece.layout.position, piece.layout.rotation
+    width = graphic.width
+    corner = editing.to_table(piece, graphics.corners(graphic))[2]
+    yield from ui.drag(corner, corner + (0.02, 0.02))
+    piece, graphic = _current(gid)
+    assert graphic.width > width
+    assert (piece.layout.position, piece.layout.rotation) == layout
+    ui.tool('edit_piece')
+    with ui.context():
+        bpy.ops.designblender.graphic_command(action='SELECT', graphic_id=gid)
+        assert pattern_editor.active_tool(bpy.context).idname == 'designblender.graphics_tool'
+    yield
+    settings = bpy.context.scene.designblender_graphic
+    for unit, size in (('MM', .001), ('CM', .01), ('IN', .0254)):
+        bpy.context.scene.designblender.unit = unit
+        assert abs(settings.width - graphic.width / size) < 1e-5
+        settings.x = 2.0
+        assert abs(_current(gid)[1].position[0] - 2 * size) < 1e-7
+    bpy.context.scene.designblender.unit = 'CM'
+    assert graphic_tools.DESIGNBLENDER_PT_graphics.bl_label == 'Graphics / Logos'
+    assert fabric_panels.FabricSettings.bl_rna.properties['fabric_texture'].name == 'Fabric Print'
+    ui.screenshot('07-21-22-graphics-active')
+
+    # A second area supplies a real paired viewport. Adding artwork left it Solid.
+    view = next(area for area in ui.window.screen.areas if area != ui.area and area.type == 'PROPERTIES')
+    previous_type = view.ui_type
+    view.ui_type = 'VIEW_3D'
+    yield
+    for item in bpy.context.scene.objects:
+        if item.name in {'Cube', 'Camera', 'Light'}:
+            item.hide_set(True)
+    view.spaces.active.region_3d.view_rotation = Quaternion((1, 0, 0, 0))
+    view.spaces.active.region_3d.view_perspective = 'ORTHO'
+    view.spaces.active.shading.type = 'SOLID'
+    work = store.load(state.root(bpy.context))
+    work.pieces[0].placement = document.Placement()
+    store.save(state.root(bpy.context), work)
+    obj = shape_object.sync(state.root(bpy.context), work)
+    selected = list(bpy.context.selected_objects)
+    active = bpy.context.view_layer.objects.active
+    pattern_selection = set(state.selection)
+    try:
+        with ui.context():
+            bpy.ops.designblender.graphic_command(action='SELECT', graphic_id=gid)
+            assert view.spaces.active.shading.type == 'SOLID'
+            bpy.ops.designblender.frame_garment()
+        yield
+        yield
+        assert list(bpy.context.selected_objects) == selected
+        assert bpy.context.view_layer.objects.active == active
+        assert state.selection == pattern_selection
+        center = obj.matrix_world @ (sum((Vector(corner) for corner in obj.bound_box), Vector()) / 8)
+        assert (view.spaces.active.region_3d.view_location - center).length < .01
+        ui.screenshot('23-solid-before-preview')
+        with ui.context():
+            assert bpy.ops.designblender.preview_materials() == {'FINISHED'}
+        assert view.spaces.active.shading.type == 'MATERIAL'
+        for _ in range(15):
+            yield
+        ui.screenshot('23-material-preview-opt-in')
+        # A displayed finished mesh must frame even when its working cloth is hidden.
+        from designblender.blender import finished_mesh
+        shown = bpy.data.objects.new('Displayed finish', obj.data.copy())
+        bpy.context.collection.objects.link(shown)
+        shown.parent = state.root(bpy.context)
+        shown.location.x = .6
+        shown[finished_mesh.MARK] = True
+        obj.hide_viewport = True
+        bpy.context.view_layer.update()
+        with ui.context():
+            assert workspace_tools._frame_object(bpy.context, view.spaces.active) == shown
+            assert bpy.ops.designblender.frame_garment() == {'FINISHED'}
+        yield
+        yield
+        center = shown.matrix_world @ (sum((Vector(corner) for corner in shown.bound_box), Vector()) / 8)
+        assert (view.spaces.active.region_3d.view_location - center).length < .01
+    finally:
+        view.ui_type = previous_type
+
+
 def test_graphics_drag_handles_cancel_duplicate_handoff_and_undo(ui):
     ui.create(((-0.3, -0.15), (-0.04, 0.15)), ((0.04, -0.15), (0.3, 0.15)))
     root, g = state.root(bpy.context), ui.garment()

@@ -46,6 +46,77 @@ def test_uistart_choose_body_before_garment(ui):
         bpy.utils.unregister_class(DESIGNBLENDER_PT_body_picker_test)
 
 
+def test_starters_issue211_measurements_use_garment_units(ui):
+    previous_unit = bpy.context.scene.designblender.unit
+    try:
+        bpy.context.scene.designblender.unit = 'CM'
+        with ui.context():
+            bpy.ops.designblender.add_starter('EXEC_DEFAULT', True, kind='tube',
+                                             start_girth=.36, end_girth=.36, length=.3, ease=.04)
+        yield
+        operator = bpy.context.window_manager.operators[-1]
+        assert operator.bl_idname == 'DESIGNBLENDER_OT_add_starter'
+        for unit, factor in (('MM', .001), ('CM', .01), ('IN', .0254)):
+            bpy.context.scene.designblender.unit = unit
+            assert abs(float(operator.start_girth_display) - .36 / factor) < 1e-4
+            operator.length_display = '4'
+            assert abs(operator.length - 4 * factor) < 1e-6
+        bpy.context.scene.designblender.unit = 'CM'
+        ui.move((0, 0))
+        yield
+        yield from ui.key('F9')
+        yield
+        ui.screenshot('21-starter-centimeter-measurements')
+        yield from ui.key('ESC')
+    finally:
+        bpy.context.scene.designblender.unit = previous_unit
+
+
+def test_starters_issue211_explicit_units_redo_and_undo(ui):
+    previous_unit = bpy.context.scene.designblender.unit
+    _clear_extra_objects()
+    try:
+        bpy.context.scene.designblender.unit = 'CM'
+        with ui.context():
+            bpy.ops.ed.undo_push(message='Before measured tube')
+            bpy.ops.designblender.add_starter('EXEC_DEFAULT', True, kind='tube',
+                                             start_girth=.36, end_girth=.36, length=.3, ease=.04)
+        yield
+        # Anchor F9 so the same Length field receives actual text events.
+        ui.at = (450, 450)
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        yield from ui.key('F9')
+        yield
+        for text, meters, display in (('4', .04, '4'), ('5in', .127, '12.7'), ('25mm', .025, '2.5')):
+            ui.at = (700, 335)
+            ui.send('MOUSEMOVE', 'NOTHING')
+            yield
+            yield from ui.key('LEFTMOUSE')
+            yield from ui.key('A', ctrl=True)
+            yield from ui.type(text)
+            yield from ui.key('RET')
+            yield
+            points = ui.garment().pieces[0].points.values()
+            height = max(p[1] for p in points) - min(p[1] for p in points)
+            assert abs(height - meters) < 1e-6, (text, height, meters)
+            assert bpy.context.window_manager.operators[-1].length_display == display
+            if text == '5in':
+                ui.screenshot('21-starter-explicit-inches-in-centimeters')
+        yield from ui.key('ESC')
+        with ui.context():
+            bpy.ops.ed.undo()
+        yield
+        assert state.root(bpy.context) is None
+        with ui.context():
+            bpy.ops.ed.redo()
+        yield
+        points = ui.garment().pieces[0].points.values()
+        assert abs(max(p[1] for p in points) - min(p[1] for p in points) - .025) < 1e-6
+    finally:
+        bpy.context.scene.designblender.unit = previous_unit
+
+
 def _setup_3d_view(ui, target=(0.0, 0.0, 0.45), distance=1.6):
     ui.area.ui_type = "VIEW_3D"
     ui.area.spaces.active.show_region_toolbar = False
@@ -241,6 +312,10 @@ def test_starters_hooded_jacket_and_undo(ui):
     g = ui.garment()
     assert len(g.pieces) == 11 and len(g.seams) == 21
     assert sum(s.zipper is not None for s in g.seams) == 1
+    operator = bpy.context.window_manager.operators[-1]
+    for field in starter_tools._JACKET_FIELDS:
+        value = float(getattr(operator, field + "_display"))
+        assert math.isclose(value * state.length_unit(bpy.context)[1], getattr(operator, field), rel_tol=1e-6)
     ui.screenshot('starters_hooded_jacket')
     with ui.context():
         bpy.ops.ed.undo()
