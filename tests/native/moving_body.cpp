@@ -7,18 +7,18 @@ static void near(cf::Vec3 a, cf::Vec3 b, double tolerance = 1e-10)
 {
     require(cf::length(a-b) < tolerance, "moving cloth differs by " + std::to_string(cf::length(a-b)));
 }
-static void prepare(dbs_session& s, double distance, bool overlap = false)
+static void prepare(dbs_session& s, double distance, double secondWall = 0)
 {
     const double body[] = {-.2,-.2,0, .2,-.2,0, .2,.2,0, -.2,.2,0,
                            -.2,-.2,2, .2,-.2,2, .2,.2,2, -.2,.2,2};
     const uint32_t faces[] = {0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,
                               1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7};
     check(dbs_add_body(&s, body, 8, faces, 12), s);
-    if (overlap)
+    if (secondWall)
     {
         auto other = std::vector<double>(std::begin(body), std::end(body));
         for (unsigned i = 0; i < 8; ++i)
-            other[3*i+1] = body[3*i+1] < 0 ? -.5 : -.195;
+            other[3*i+1] = body[3*i+1] < 0 ? -.5 : secondWall;
         check(dbs_add_body(&s, other.data(), 8, faces, 12), s);
     }
     const double y = -.2-distance;
@@ -88,7 +88,7 @@ int main()
         }
         {
             dbs_session s(1);
-            prepare(s, -.01, true);
+            prepare(s, -.01, -.195);
             const auto stray = s.scene.particle(s.clothMesh, 0);
             for (auto v : s.scene.topology.colors.ids)
                 if (v != stray)
@@ -101,6 +101,27 @@ int main()
             s.scene.acceptAnimationPose(before);
             require(s.scene.positions.get(stray).x < before.get(stray).x - 1e-7,
                     "trapped point relief aimed at a covered body face");
+        }
+        {
+            // Leave a 10 mm slot between the boxes. One corner is caught in
+            // the first box and its neighbor barely clears the opposite wall.
+            dbs_session s(1);
+            prepare(s, .005, -.21);
+            const auto caught = s.scene.particle(s.clothMesh, 0);
+            const auto neighbor = s.scene.particle(s.clothMesh, 1);
+            const auto fixed = s.scene.particle(s.clothMesh, 3);
+            s.scene.pinFrames[fixed] = cf::PinFrame::WorldLocked;
+            const auto anchor = s.scene.positions.get(fixed);
+            s.scene.positions.y[caught] = -.199;
+            s.scene.positions.y[neighbor] = -.2099;
+            s.scene.acceptAnimationPose(s.scene.positions);
+            require(s.scene.positions.y[neighbor] + .21 >= .00005 - 1e-12,
+                    "relief pushed a clear neighbor into the other wall");
+            require(s.scene.positions.y[caught] < -.202,
+                    "relief lost the trapped corner's clearance");
+            near(s.scene.positions.get(fixed), anchor);
+            std::string reason;
+            require(cf::validateRuntimeSurface(s.scene.topology, s.scene.positions, reason), reason);
         }
         {
             dbs_session full(1), half(1);

@@ -8,7 +8,48 @@
 #include <numeric>
 
 namespace SansarClothFit {
-static void limitCloth(const VbdScene& scene, Soa3& next)
+enum class Relief : uint8_t { Outside, Inside, ClearExit };
+
+// A target can be clear on the far side of a thin shell. Stop in the
+// first gap instead, even if both shells belong to the same body mesh.
+static double exitFraction(const VbdScene& scene, const Bvh& body, Vec3 p, Vec3 d)
+{
+    Aabb path;
+    path.add(p);
+    path.add(p + d);
+    double entry = std::numeric_limits<double>::infinity();
+    std::vector<double> exits;
+    body.query(path, [&](uint32_t f) {
+        if (!scene.topology.meshes[scene.topology.faceMesh[f]].solid)
+            return;
+        const auto ids = scene.topology.face(f);
+        const auto a = scene.positions.get(ids[0]), b = scene.positions.get(ids[1]), c = scene.positions.get(ids[2]);
+        const auto normal = cross(b - a, c - a);
+        const double speed = dot(normal, d);
+        if (speed == 0)
+            return;
+        const double t = dot(normal, a - p) / speed;
+        if (t < 0 || t > 1)
+            return;
+        const auto hit = p + d * t;
+        if (length(hit - closestTriangle(hit, a, b, c).point) > separationEpsilon)
+            return;
+        if (speed < 0)
+            entry = std::min(entry, t);
+        else
+            exits.push_back(t);
+    });
+    if (entry > 1)
+        return 1;
+    // Leave all overlapping shells we can before the first inward hit.
+    double lastExit = 0;
+    for (double t : exits)
+        if (t < entry)
+            lastExit = std::max(lastExit, t);
+    return .5 * (lastExit + entry);
+}
+
+static void limitCloth(const VbdScene& scene, Soa3& next, const Bvh& body, const std::vector<Relief>& relief)
 {
     Bvh tree;
     tree.build(scene.topology, scene.positions, false, scene.animatedCloth ? 5 : 1);
@@ -21,6 +62,8 @@ static void limitCloth(const VbdScene& scene, Soa3& next)
         auto smooth = displacement;
         for (auto v : scene.topology.colors.ids)
         {
+            if (scene.pinFrames[v] == PinFrame::WorldLocked)
+                continue;
             Vec3 average{};
             const auto begin = scene.topology.neighbors.offsets[v], end = scene.topology.neighbors.offsets[v+1];
             for (auto j = begin; j < end; ++j)
@@ -31,6 +74,34 @@ static void limitCloth(const VbdScene& scene, Soa3& next)
         displacement = std::move(smooth);
     }
     std::vector<double> fractions(scene.positions.size(), 1);
+    for (auto v : scene.topology.colors.ids)
+    {
+        const auto p = scene.positions.get(v);
+        // At a held pose, try the point's own exit before limiting its path.
+        if (relief[v] == Relief::ClearExit)
+            displacement.set(v, next.get(v) - p);
+        const auto d = displacement.get(v);
+        const double travel = length(d);
+        if (travel == 0)
+            continue;
+        // Keep a positive height for the next step's floor constraint.
+        if (d.z < 0 && std::isfinite(scene.floorZ))
+            fractions[v] = std::clamp(.85 * (p.z - scene.floorZ) / -d.z, 0., 1.);
+        if (relief[v] != Relief::Outside)
+        {
+            fractions[v] = std::min(fractions[v], exitFraction(scene, body, p, d));
+            continue;
+        }
+        // A clear neighbor keeps at least half its gap in any direction.
+        double distance = 2 * travel;
+        body.nearest(p, distance, [&](uint32_t f) {
+            const auto q = closestSurfaceTriangle(scene.topology, scene.positions, f, p);
+            distance = std::min(distance, length(q.point - p));
+        }, 2);
+        if (distance < 2 * travel)
+            fractions[v] = std::min(fractions[v], .5 * distance / travel);
+    }
+    // Cloth and element checks can only shorten these safe paths.
     DesignBlender::limitFastCloth(scene.topology, scene.positions, displacement, fractions, 0,
         scene.positions, tree, scene.positions, scene.parallelFor, 0, checkedIndex(scene.topology.colors.ids.size()));
     for (auto v : scene.topology.colors.ids)
@@ -277,10 +348,11 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
     tree.refit(topology, positions);
     BodyWinding winding(topology, positions, tree);
     auto relieved = positions;
-    // Small trapped patches can use an exit beyond overlapping shells.
-    std::vector<uint8_t> inside(positions.size());
+    // Count all trapped points in each connected garment, even across clear cloth.
+    std::vector<Relief> relief(positions.size(), Relief::Outside);
     auto classify = [&](uint32_t v) {
-        inside[v] = pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(positions.get(v));
+        if (pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(positions.get(v)))
+            relief[v] = Relief::Inside;
     };
     for (const auto& mesh : topology.meshes)
         if (mesh.active)
@@ -295,12 +367,13 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
     for (auto v : topology.colors.ids)
     {
         parent[v] = root(v);
-        enclosed[parent[v]] += inside[v];
+        enclosed[parent[v]] += relief[v] == Relief::Inside;
         ++count[parent[v]];
     }
     auto relieve = [&](uint32_t v) {
-        if (!inside[v])
+        if (relief[v] == Relief::Outside)
             return;
+        const bool fewInside = enclosed[parent[v]] <= std::max(3u, count[parent[v]] / 50);
         const auto p = positions.get(v);
         double best = std::numeric_limits<double>::infinity();
         Vec3 foot{}, normal{};
@@ -314,7 +387,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
                 const auto n = unit(cross(b - a, c - a));
                 const auto& mesh = topology.meshes[topology.vertexMesh[v]];
                 const auto outside = q + n * (mesh.bodySkinOffset + mesh.halfThickness + .000501);
-                if (enclosed[parent[v]] <= std::max(3u, count[parent[v]] / 50) && winding.insideAny(outside))
+                if (fewInside && winding.insideAny(outside))
                     return;
                 best = distance;
                 foot = q;
@@ -328,6 +401,8 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         const double size = length(correction), cap = .5 * queryRadius;
         if (size > cap)
             correction = correction * (cap / size);
+        else if (!bodyMoved && fewInside)
+            relief[v] = Relief::ClearExit;
         relieved.set(v, p + correction);
         velocity.set(v, {});
     };
@@ -342,7 +417,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         }
     if (relieved.x != positions.x || relieved.y != positions.y || relieved.z != positions.z)
     {
-        limitCloth(*this, relieved);
+        limitCloth(*this, relieved, tree, relief);
         std::string reason;
         for (unsigned retry = 0; retry < 24 && !validateSeed(topology, relieved, reason, 1, parallelFor); ++retry)
             for (auto v : topology.colors.ids)
