@@ -19,14 +19,18 @@ areas even if **Check Garment** is clear.
    arms held away from its sides. Choose **Shirt** and click **Add**.
    The body can face any direction around the vertical axis. For a different
    shape or pose, use **Manual at Cursor** and
-   [place the pieces yourself](any-body.md).
+   [place the pieces yourself](any-body.md). The manual shirt keeps its
+   curved guides and folded collar. Move the garment parent to position
+   the whole shirt before checking for body intersections.
 2. Press **F9** to adjust the measurements. **Length** runs from the neck at
    the shoulder to the front hem. **Ease** adds room around the chest and
    half as much around the hem. Increase **Hem Girth** for more room over
    the stomach. **Neck Girth** sets the finished neckline.
 3. Check that both sleeves surround the arms. **Sleeve Length** includes
-   the cuff. The cuffs are closed bands with decorative buttons, so leave
-   enough **Cuff Girth** to pass the hands.
+   the cuff. When the arms differ in length, the field shows the average.
+   Changing it adjusts both sleeves by the same amount. The cuffs are
+   closed bands with decorative buttons, so leave enough **Cuff Girth**
+   to pass the hands.
 4. Keep **Gravity** and **Stop When Settled** on and press **Simulate**.
    Once the shirt settles, orbit around it. Check that both collar points
    lie outside the fronts and the button row hangs straight. Run
@@ -34,13 +38,16 @@ areas even if **Check Garment** is clear.
 
 ![Finished shirt on a broad form, with topstitching and buttons.](images/shirt-front.jpg)
 
-On this form the cuffs sit high and the placket pulls to one side. If the
-cuffs stop short of the wrists, increase **Sleeve Length** when drafting.
+On this form the button band puckers near the waist. Check the fit from
+the side and increase **Hem Girth** if the front pulls tight.
 
 ## Edit the details
 
 The seam between the collar and its stand carries a [3D fold](folding.md).
-The collar, stand and cuffs have interfacing to help hold their shape.
+Four short tacks attach the underside of the collar to the stand near
+the front and back. The collar, stand and cuffs have interfacing to help
+hold their shape. Match the single front and double back notches when
+sewing the sleeves.
 To return to the starting arrangement, select all the shirt pieces and
 use **Placement > Reset**.
 

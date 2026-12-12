@@ -41,6 +41,27 @@ def make_fold(seam=False):
 
 
 class FoldToolsTest(unittest.TestCase):
+    def test_saved_band_cannot_fold_entirely_inside_body(self):
+        root, item = make_fold(seam=True)
+        mesh, flat, _ = shape_object.starting_shape(root, store.load(root))
+        fold_tools.fold(bpy.context, [item], math.pi)
+        with tempfile.TemporaryDirectory() as tmp:
+            starter_tools._custom_starters_dir = Path(tmp)
+            self.addCleanup(setattr, starter_tools, '_custom_starters_dir', None)
+            path = starter_tools.save_starter_file(root, 'Turned band')
+            bpy.ops.mesh.primitive_cube_add(size=1, location=(.05, .03, -.5005))
+            bpy.context.scene.designblender.body = bpy.context.object
+            bpy.context.view_layer.update()
+            surface = fold_tools._body_surface(bpy.context)
+            folded, done, stopped = folding.refold(store.load(root), mesh, flat, [item], surface)
+            self.assertEqual(done, [])
+            self.assertEqual(stopped, {item: 'the body'})
+            self.assertFalse(checks.check_body_penetration(*surface, folded).count)
+            self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(path)), {'FINISHED'})
+        loaded = state.root(bpy.context)
+        mesh, positions, _ = shape_object.starting_shape(loaded, store.load(loaded))
+        self.assertGreaterEqual(positions[:, 2].min(), -.0005)
+
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()

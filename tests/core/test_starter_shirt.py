@@ -4,12 +4,62 @@ import unittest
 
 import numpy as np
 
-from designblender.core import checks, placement, starter_shirt, starters
+from designblender.core import buttons, checks, document, placement, sewing, starter_shirt, starters, tacks
 from designblender.core.starters import _edge_lengths
 from test_starters import _check_garment_geometry
 
 
 class ShirtDraftTest(unittest.TestCase):
+    def test_miniature_placements_and_notions_shrink_with_the_pattern(self):
+        scale = .03 / 1.7
+        full = starters.draft('shirt')
+        tiny = starters.draft('shirt', **starters.default_measurements('shirt', scale))
+        for piece, small in zip(full.pieces, tiny.pieces):
+            self.assertEqual(piece.name, small.name)
+            x = placement.positions(full, piece, list(piece.points.values()))
+            y = placement.positions(tiny, small, list(small.points.values()))
+            np.testing.assert_allclose(y, x * scale, atol=2e-6)
+            for button in small.buttons:
+                self.assertAlmostEqual(button.diameter, .0115 * scale)
+            for hole in small.buttonholes:
+                self.assertAlmostEqual(hole.length, .0145 * scale)
+                self.assertTrue(all(buttons.on_cloth(small, p) for p in buttons.slit(hole)))
+        for name in ('length', 'thickness', 'gap', 'offset'):
+            self.assertAlmostEqual(getattr(tiny.stitches[0], name), getattr(full.stitches[0], name) * scale)
+        self.assertAlmostEqual(tiny.tacks[0].length, full.tacks[0].length * scale)
+
+    def test_matching_armhole_notches_walk_from_the_underarm(self):
+        for difference in (0., .2):
+            g = starter_shirt.draft_shirt(sleeve_difference=difference)
+            owners = g.edge_owners()
+
+            def along(side):
+                marks, distance = [], 0.
+                for span in side:
+                    piece, edge = owners[span.edge]
+                    for notch in piece.notches:
+                        if notch.edge == edge.id:
+                            part = document.Span(edge.id, span.start, notch.position)
+                            marks.append(distance + sewing.span_length(owners, part))
+                    distance += sewing.span_length(owners, span)
+                return np.sort(marks) / distance
+
+            for seam in g.seams[5:9]:
+                marks = along(seam.a)
+                front = owners[seam.a[0].edge][0].name.endswith('Front')
+                self.assertEqual(len(marks), 1 if front else 2)
+                np.testing.assert_allclose(marks, along(seam.b), atol=.0001)
+
+    def test_collar_threads_join_the_near_side_of_the_stand(self):
+        g = starters.draft('shirt')
+        self.assertEqual(len(g.tacks), 4)
+        for tack in g.tacks:
+            (collar, a), (stand, b) = tacks.ends(g, tack)
+            self.assertEqual(collar.name, 'Collar')
+            self.assertTrue(stand.name.endswith('Collar Stand'))
+            x, y = (placement.positions(g, p, [v.position])[0] for p, v in ((collar, a), (stand, b)))
+            self.assertLess(np.linalg.norm((x - y)[:2]), .025)
+
     def test_cuff_girth_is_not_capped_by_the_sleeve_cap(self):
         for cuff in (.23, .60, 1.00):
             with self.subTest(cuff=cuff):

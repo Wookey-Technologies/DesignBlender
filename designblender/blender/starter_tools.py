@@ -88,8 +88,9 @@ def save_starter_file(root, name, overwrite=False):
         raise FileExistsError(f"A starter named '{display_name}' already exists")
 
     garment = store.load(root)
+    frames = shape_object.manual_frames(root)
     clean = starters.prepare_for_save(garment, root_matrix=np.array(root.matrix_world, dtype=float),
-                                      preserve_guides=bool(fold_tools.folded(root)))
+                                      preserve_guides=bool(frames or fold_tools.folded(root)), manual_frames=frames)
     payload = {"starter_name": display_name}
     payload.update(json.loads(document.dumps(clean)))
 
@@ -288,7 +289,8 @@ def _clear_garment_against_body(context, garment, root_matrix=None, folds=()):
     # A saved fold can fit snugly, especially at the neck. Keep its seam
     # together unless the pieces actually intersect the body.
     owners = garment.edge_owners()
-    folded = {owners[span.edge][0].id for seam in garment.seams if seam.id in folds for span in seam.a + seam.b}
+    folded = {piece.id for seam in garment.seams if seam.id in folds for span in seam.a + seam.b
+              if (piece := owners[span.edge][0]).placement and piece.placement.guide}
     panels = [pid for pid in mesh.pieces if pid not in folded]
     unclear, _ = starters.clear_pieces_from_body(garment, mesh, bsurf, root_matrix=world, piece_ids=panels)
     if folded:
@@ -388,6 +390,9 @@ def _try_human_guides(context, kind=None):
         if kind == "shirt" and not {"Neck", "Left Arm", "Right Arm"} <= {item.name for item in g.guides}:
             return None, facing_y, None, None
         scale = shape_object.size_factor(cur_root)
+        frames = shape_object.manual_frames(cur_root)
+        if frames:
+            g = starters.prepare_for_save(g, preserve_guides=True, manual_frames=frames)
     except (document.DocumentError, placement.PlacementError):
         return None, facing_y, None, None
 
@@ -438,12 +443,18 @@ def _arrange_starter(garment, root_matrix=None):
 
 
 def _install_garment(context, garment, root_matrix=None, add_to_current=False, images_meta=None, folds=(), warnings=None,
-                     arranged=None):
+                     arranged=None, already_folded=False):
     """Create a new active garment or merge into the current one, and sync its 3D shape."""
     cur_root = state.root(context)
     missing_images = []
     warnings = [] if warnings is None else warnings
     folds = folds if isinstance(folds, dict) else dict.fromkeys(folds, False)
+
+    def install_folds(root, mapping):
+        if root_matrix is not None and folds:
+            shape_object.bind_manual_guides(root, [mapping[g.id] for g in garment.guides if g.id in mapping])
+        items = {mapping.get(item, item): side for item, side in folds.items()}
+        warnings.extend(fold_tools.install(context, root, items, already_folded=already_folded))
 
     def sync(root, target, new_ids, mapping):
         if arranged is None:
@@ -490,7 +501,7 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
                 missing_images = _restore_graphic_images(cur_root, target, new_ids, images_meta, mapping)
         store.save(cur_root, target)
         sync(cur_root, target, new_ids, mapping)
-        warnings.extend(fold_tools.install(context, cur_root, {mapping.get(item, item): side for item, side in folds.items()}))
+        install_folds(cur_root, mapping)
         state.selection.clear()
         state.selection.update(new_ids)
         state.redraw(context)
@@ -515,7 +526,7 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
         fresh = loaded
     context.scene.designblender.garment = root
     sync(root, fresh, [p.id for p in fresh.pieces], mapping)
-    warnings.extend(fold_tools.install(context, root, {mapping.get(item, item): side for item, side in folds.items()}))
+    install_folds(root, mapping)
     if context.mode == "OBJECT":
         for obj in context.selected_objects:
             obj.select_set(False)
@@ -536,8 +547,10 @@ def _starter_enum_items(self, context):
     saved = list_saved_starters()
     if saved:
         items.append(("", "Saved Starters", ""))
-        for display, path in saved:
-            items.append((_SAVED_PREFIX + str(path), display, f"Saved starter: {display}"))
+        # Before Shirt, Blender stored 0..8 for built-ins and 10 onward
+        # for saved files. The heading used the slot now occupied by Shirt.
+        for number, (display, path) in enumerate(saved, 10):
+            items.append((_SAVED_PREFIX + str(path), display, f"Saved starter: {display}", number))
     _starter_items_cache = items
     return items
 
@@ -589,6 +602,7 @@ class _MeasurementProps:
     neck_width: FloatProperty(name="Neck Width", subtype="DISTANCE", default=0.17, min=0.0001, max=25.0)
     armhole_depth: FloatProperty(name="Armhole Depth", subtype="DISTANCE", default=0.22, min=0.0001, max=25.0)
     sleeve_length: FloatProperty(name="Sleeve Length", subtype="DISTANCE", default=0.22, min=0.0001, max=25.0)
+    sleeve_difference: FloatProperty(options={"HIDDEN", "SKIP_SAVE"})
     cuff_girth: FloatProperty(name="Cuff Girth", subtype="DISTANCE", default=0.34, min=0.0001, max=25.0)
     outseam: FloatProperty(name="Outseam", subtype="DISTANCE", default=1.00, min=0.0001, max=50.0)
     inseam: FloatProperty(name="Inseam", subtype="DISTANCE", default=0.76, min=0.0001, max=50.0)
@@ -699,7 +713,7 @@ class _MeasurementProps:
                 "ease": self.ease,
             }
         if k == "shirt":
-            return {name: getattr(self, name) for name in _SHIRT_FIELDS}
+            return {name: getattr(self, name) for name in (*_SHIRT_FIELDS, "sleeve_difference")}
         if k == "hooded_jacket":
             return {name: getattr(self, name) for name in _JACKET_FIELDS}
         raise StarterError(f"Unknown starter kind {k!r}")
@@ -772,13 +786,13 @@ class _MeasurementProps:
                 self._draw_length(layout, name)
         layout.prop(self, "add_to_current")
 
-    def _run_draft_and_install(self, context):
+    def _run_draft_and_install(self, context, fitted=None):
         try:
             garment = starters.draft(self.kind, **self._collect_measurements())
             root_mat = None
             placed_at_cursor = bool(self.at_cursor)
             if self.use_guides and self.kind in HUMAN_GUIDE_KINDS:
-                guides, facing_y, surface, rigid = _try_human_guides(context, self.kind)
+                guides, facing_y, surface, rigid = fitted or _try_human_guides(context, self.kind)
                 if guides is not None:
                     skin = () if surface is None else (surface.positions, surface.triangles)
                     starters.place_on_human_guides(garment, self.kind, guides, facing_y, *skin)
@@ -787,7 +801,8 @@ class _MeasurementProps:
                     placed_at_cursor = False
                 else:
                     if self.kind == "shirt":
-                        raise StarterError("Shirt needs a neck and two arms to fit. " + starters.MANUAL_PLACEMENT)
+                        raise StarterError("The shirt's automatic guides do not fit this body or pose. "
+                                           + starters.MANUAL_PLACEMENT)
                     raise StarterError("Human guides cannot place this starter on this body with matching openings. "
                                        + starters.MANUAL_PLACEMENT)
             elif self.use_frame:
@@ -804,12 +819,16 @@ class _MeasurementProps:
                     starters.move_guides(garment, np.array(root_mat)[:3, 3], np.array(root_mat)[:3, :3])
                 unclear = []
                 skin = _clearance_surface(context) if self.use_guides else None
+                mesh = meshing.build(garment, cdt)
                 if skin is not None:
-                    mesh = meshing.build(garment, cdt)
                     panels = [p.id for p in garment.pieces if "Collar" not in p.name]
                     unclear, _ = starters.clear_pieces_from_body(garment, mesh, skin, piece_ids=panels)
-                    if not starter_shirt.seat_collar(garment, mesh, skin.verts, skin.tris):
-                        raise StarterError("The collar cannot clear the body. Increase Neck Girth")
+                # Manual placement can overlap the selected body until the
+                # user moves it. Never trim the crease to that temporary pose.
+                surface = () if skin is None else (skin.verts, skin.tris)
+                arranged = mesh, starter_shirt.seat_collar(garment, mesh, *surface)
+                if self.use_guides and checks.check_cloth_crossings(arranged[1], mesh.triangles).count:
+                    raise StarterError("The starting pieces cross. Adjust the measurements. " + starters.MANUAL_PLACEMENT)
             else:
                 unclear = [] if manual else _clear_garment_against_body(context, garment, root_matrix=root_mat)
             if self.use_guides and context.scene.designblender.body is not None:
@@ -829,11 +848,11 @@ class _MeasurementProps:
                             or checks.check_body_penetration(skin.positions, skin.triangles, positions).count):
                         raise StarterError("The jacket's starting pieces cross the body; adjust the measurements")
                 arranged = mesh, positions
-            elif self.use_guides and starters._pieces_cross(garment, meshing.build(garment, cdt), np.eye(4)):
+            elif arranged is None and self.use_guides and starters._pieces_cross(garment, meshing.build(garment, cdt), np.eye(4)):
                 raise StarterError("The starting pieces cross. Adjust the measurements. " + starters.MANUAL_PLACEMENT)
             warnings = []
             _install_garment(context, garment, root_matrix=root_mat, add_to_current=self.add_to_current,
-                             arranged=arranged, folds=folds, warnings=warnings)
+                             arranged=arranged, folds=folds, warnings=warnings, already_folded=bool(folds))
             for warning in warnings:
                 self.report({"WARNING"}, warning)
         except (StarterError, EditError, document.DocumentError, placement.PlacementError, meshing.MeshError) as error:
@@ -926,11 +945,14 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
         self.start_max_radius = 0.0
         self.end_max_radius = 0.0
 
-        guides, _, surface, _ = (None, 1, None, None) if force_free else _try_human_guides(context, self.kind)
+        fitted = (None, 1, None, None) if force_free else _try_human_guides(context, self.kind)
+        guides, facing, surface, _ = fitted
         if guides is not None and self.kind in HUMAN_GUIDE_KINDS:
             verts = surface.positions if surface is not None else None
             tris = surface.triangles if surface is not None else None
             defaults = starters.measurements_from_guides(self.kind, guides, verts, tris)
+            if self.kind == "shirt" and facing > 0:
+                defaults["sleeve_difference"] *= -1
             self.use_guides = True
         else:
             defaults = starters.default_measurements(self.kind, _body_scale(context))
@@ -950,15 +972,14 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
             if hasattr(self, prop) and (not respect_set or not self.properties.is_property_set(prop)):
                 setattr(self, prop, val)
         self.initialized = True
+        return fitted
 
     def invoke(self, context, event):
-        self._init_from_scene(context, respect_set=False)
-        return self.execute(context)
+        return self._run_draft_and_install(context, self._init_from_scene(context))
 
     def execute(self, context):
-        if not self.initialized:
-            self._init_from_scene(context, respect_set=True)
-        return self._run_draft_and_install(context)
+        fitted = None if self.initialized else self._init_from_scene(context, respect_set=True)
+        return self._run_draft_and_install(context, fitted)
 
     def draw(self, context):
         self._draw_measurements(self.layout)
@@ -1427,7 +1448,7 @@ class DESIGNBLENDER_PT_starters(Panel):
             if layout is None:
                 return
         settings = context.scene.designblender_starters
-        choice = settings.starter
+        choice = settings.starter or "tube"
         is_saved = choice.startswith(_SAVED_PREFIX)
 
         if state.root(context) is None:

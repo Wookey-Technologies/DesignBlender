@@ -3,15 +3,17 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import bpy
 import numpy as np
 from mathutils import Matrix
 
 import designblender
+import odd_avatars
 from designblender import solver
 from designblender.blender import body, shape_object, starter_tools, state, store
-from designblender.core import checks, folding, placement, starter_shirt
+from designblender.core import buttons, checks, folding, meshing, placement, starter_shirt
 from test_placement_tools import make_standing_body
 
 
@@ -21,6 +23,94 @@ class ShirtPlacementTest(unittest.TestCase):
         designblender.register()
         self.addCleanup(designblender.unregister)
         state.selection.clear()
+
+    def test_small_and_large_bodies_keep_clear_stands_and_wearable_buttons(self):
+        for name in ('3 cm tall', '10 m tall'):
+            with self.subTest(name=name):
+                form = odd_avatars.build(name).object
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+                root = state.root(bpy.context)
+                g = store.load(root)
+                mesh, x, _ = shape_object.starting_shape(root, g)
+                surface = body.read(bpy.context, form)
+                self.assertEqual(checks.check_cloth_crossings(x, mesh.triangles).count, 0)
+                self.assertFalse(checks.check_surface_crossings(x, mesh.triangles, surface.positions, surface.triangles).count)
+                self.assertFalse(checks.check_body_penetration(surface.positions, surface.triangles, x).count)
+                for piece in g.pieces:
+                    for hole in piece.buttonholes:
+                        self.assertTrue(all(buttons.on_cloth(piece, point) for point in buttons.slit(hole)))
+                if name == '3 cm tall':
+                    self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt', manual_placement=True), {'FINISHED'})
+                    root = state.root(bpy.context)
+                    _, x, _ = shape_object.starting_shape(root, store.load(root))
+                    self.assertLess(np.ptp(x, axis=0).max(), .03)
+
+    def test_each_sleeve_reaches_its_own_wrist(self):
+        odd_avatars.build('uneven')
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        g = store.load(state.root(bpy.context))
+        lengths = []
+        for guide in g.guides:
+            if guide.name.endswith(' Arm'):
+                sleeve, cuff = sorted((p for p in g.pieces if p.placement.guide == guide.id),
+                                      key=lambda p: p.name.endswith('Cuff'))
+                reach = np.ptp([pt[1] for pt in sleeve.points.values()])
+                lengths.append((guide.length, reach))
+                height = np.ptp([pt[1] for pt in cuff.points.values()])
+                self.assertLess(abs(cuff.placement.height - guide.length), height / 2)
+        (short, a), (long, b) = sorted(lengths)
+        self.assertGreater(long - short, .19)
+        self.assertAlmostEqual(b - a, long - short, delta=.02)
+
+    def test_manual_shirt_follows_parent_and_reuses_cursor_once(self):
+        bpy.context.scene.cursor.location = (2, 0, 0)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt', manual_placement=True), {'FINISHED'})
+        root = state.root(bpy.context)
+        g = store.load(root)
+        m, before, _ = shape_object.starting_shape(root, g)
+        move = Matrix.Translation((2, 0, 0)) @ Matrix.Rotation(.4, 4, 'Z')
+        root.matrix_world = move @ root.matrix_world
+        bpy.context.view_layer.update()
+        with tempfile.TemporaryDirectory() as tmp:
+            starter_tools._custom_starters_dir = Path(tmp)
+            self.addCleanup(setattr, starter_tools, '_custom_starters_dir', None)
+            path = starter_tools.save_starter_file(root, 'Moved')
+            state.selection.update(m.pieces)
+            self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+            _, after, _ = shape_object.starting_shape(root, store.load(root))
+            np.testing.assert_allclose(after, before @ np.array(move)[:3, :3].T + [2, 0, 0], atol=4e-6)
+            self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(path)), {'FINISHED'})
+        loaded = state.root(bpy.context)
+        _, after, _ = shape_object.starting_shape(loaded, store.load(loaded))
+        np.testing.assert_allclose(after, before, atol=4e-6)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        torso = next(v for v in store.load(state.root(bpy.context)).guides if v.name == 'Torso')
+        self.assertAlmostEqual(torso.location[0], 2, places=5)
+
+    def test_manual_fallback_preserves_fold_through_temporary_obstruction(self):
+        odd_avatars.build('seated')
+        with self.assertRaisesRegex(RuntimeError, 'body or pose.*Manual at Cursor'):
+            bpy.ops.designblender.add_starter(kind='shirt')
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt', manual_placement=True), {'FINISHED'})
+        root = state.root(bpy.context)
+        g = store.load(root)
+        self.assertGreater(starter_shirt.collar_seam(g).fold.angle, math.radians(170))
+        bpy.context.scene.designblender.body = None
+        state.selection.update(p.id for p in g.pieces)
+        self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+        self.assertGreater(starter_shirt.collar_seam(store.load(root)).fold.angle, math.radians(170))
+
+    def test_add_and_redo_share_the_fit_and_folded_mesh(self):
+        odd_avatars.build('person')
+        for redo in (False, True):
+            args = dict(initialized=True, use_guides=True, length=.76) if redo else {}
+            with patch.object(meshing, 'build', wraps=meshing.build) as build, \
+                    patch.object(starter_tools, '_try_human_guides', wraps=starter_tools._try_human_guides) as fit, \
+                    patch.object(folding, 'refold', wraps=folding.refold) as replay:
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt', **args), {'FINISHED'})
+                self.assertEqual(fit.call_count, 1)
+                self.assertLessEqual(build.call_count, 2)
+                replay.assert_not_called()
 
     def test_saved_starter_keeps_turned_collar_and_curved_placements(self):
         with tempfile.TemporaryDirectory() as tmp:

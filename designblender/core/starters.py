@@ -2382,6 +2382,24 @@ def draft(kind, **measurements):
     factor = 1.0 / largest
     garment = builders[kind](**{**measurements, **{k: v * factor for k, v in sizes.items()}})
     editing.scale_garment(garment, 1.0 / factor)
+    # Here the stand-in body and notions shrink with the draft. Resizing
+    # a pattern on an existing body normally leaves those sizes alone.
+    garment.guides = scale_guides(garment.guides, 1.0 / factor)
+    for piece in garment.pieces:
+        place = piece.placement
+        if place and place.guide:
+            place.height /= factor
+            place.location = tuple(v / factor for v in place.location)
+        for button in piece.buttons:
+            button.diameter /= factor
+        for hole in piece.buttonholes:
+            hole.length /= factor
+    for stitch in garment.stitches:
+        stitch.length /= factor
+        stitch.gap /= factor
+        stitch.thickness /= factor
+    for tack in garment.tacks:
+        tack.length /= factor
     for fabric in garment.fabrics:
         fabric.thickness /= factor
     document.validate(garment)
@@ -2950,6 +2968,19 @@ def _body_nearest_point(bsurf, point):
     return dist, best_q, bsurf.fn_u[best_t], best_t, False
 
 
+def _near_faces(points, low, high, margin):
+    """Yield each point and the faces whose padded bounds contain it."""
+    chunk = max(1, 60000 // max(1, len(low)))
+    for start in range(0, len(points), chunk):
+        p = points[start:start + chunk]
+        inside = np.ones((len(p), len(low)), dtype=bool)
+        for axis in range(3):
+            inside &= low[:, axis] <= p[:, axis, None] + margin
+            inside &= high[:, axis] >= p[:, axis, None] - margin
+        for i in np.flatnonzero(inside.any(axis=1)):
+            yield start + i, inside[i]
+
+
 def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_normals=False):
     """Return `(collides, normals_list)` testing real piece triangles against `bsurf`."""
     from . import checks, measure
@@ -3038,11 +3069,8 @@ def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_
         if len(cand_v):
             m2 = margin * margin
             v_norms = []
-            for vi in cand_v.tolist():
-                pv = p_verts[vi]
-                t_mask = ((nb_min <= pv + margin) & (nb_max >= pv - margin)).all(axis=1)
-                if not np.any(t_mask):
-                    continue
+            for index, t_mask in _near_faces(p_verts[cand_v], nb_min, nb_max, margin):
+                pv = p_verts[cand_v[index]]
                 t_idx = near_b[t_mask]
                 q, feat = measure.tri_closest_features(pv, bsurf.ta[t_idx], bsurf.tb[t_idx], bsurf.tc[t_idx])
                 d2 = np.sum((q - pv) ** 2, axis=1)
@@ -3073,10 +3101,8 @@ def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_
             m2 = margin * margin
             pa, pb, pc = p_tri_pts[:, 0], p_tri_pts[:, 1], p_tri_pts[:, 2]
             bv_norms = []
-            for idx_k, bp in enumerate(b_pts):
-                t_mask = ((pt_min <= bp + margin) & (pt_max >= bp - margin)).all(axis=1)
-                if not np.any(t_mask):
-                    continue
+            for idx_k, t_mask in _near_faces(b_pts, pt_min, pt_max, margin):
+                bp = b_pts[idx_k]
                 q, _ = measure.tri_closest_features(bp, pa[t_mask], pb[t_mask], pc[t_mask])
                 if float(np.min(np.sum((q - bp) ** 2, axis=1))) < m2:
                     if not collect_normals:
@@ -3419,7 +3445,7 @@ def move_guides(garment, translation, rotation_matrix):
 # --- Saved starter ID renewal and garment merging -----------------------------
 
 
-def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False):
+def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False, manual_frames=None):
     """Return a clean copy ready to save as a starter.
 
     Preserves fabrics, graphics image keys, seams, pairs, symmetry, stitches,
@@ -3434,17 +3460,23 @@ def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False):
 
     if preserve_guides:
         # A folded curved band needs its whole placement, not just its tangent.
-        scale = float(np.linalg.norm(world[:3, 0]))
-        rotation = inv_world[:3, :3] * scale
+        frames = manual_frames or {}
+        transforms = {}
         for guide in copy_g.guides:
-            guide.location = tuple(inv_world[:3, :3] @ np.asarray(guide.location) + inv_world[:3, 3])
+            frame = frames.get(guide.id, world)
+            inverse = np.linalg.inv(frame)
+            scale = float(np.linalg.norm(frame[:3, 0]))
+            rotation = inverse[:3, :3] * scale
+            transforms[guide.id] = inverse, scale, rotation
+            guide.location = tuple(inverse[:3, :3] @ np.asarray(guide.location) + inverse[:3, 3])
             guide.rotation = body_guides.matrix_to_quat(rotation @ placement.rotation_matrix(guide.rotation))
             guide.length /= scale
             guide.start_radius /= scale
             guide.end_radius /= scale
         for piece in copy_g.pieces:
             if piece.placement is not None and piece.placement.guide is not None:
-                piece.placement.location = tuple(inv_world[:3, :3] @ np.asarray(piece.placement.location))
+                inverse, scale, rotation = transforms[piece.placement.guide]
+                piece.placement.location = tuple(inverse[:3, :3] @ np.asarray(piece.placement.location))
                 piece.placement.rotation = body_guides.matrix_to_quat(
                     rotation @ placement.rotation_matrix(piece.placement.rotation) @ rotation.T)
                 piece.placement.height /= scale
@@ -3610,7 +3642,10 @@ def _merge_garment(target, source, replace_default_fabric=False):
     for piece in src.pieces:
         piece.id = renew(piece.id)
         new_piece_ids.append(piece.id)
-        piece.points = {renew(pid): pos for pid, pos in piece.points.items()}
+        # JSON key order can put point-100 before point-99. Renew in
+        # creation order so a saved starter keeps its mesh on reload.
+        order = sorted(piece.points, key=lambda key: (len(key), key))
+        piece.points = {renew(pid): piece.points[pid] for pid in order}
         for edge in piece_edges(piece):
             edge.id = renew(edge.id)
             edge.start = id_map[edge.start]

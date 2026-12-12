@@ -192,14 +192,16 @@ def refold(context, root, garment, pieces, items=None):
     return warnings
 
 
-def install(context, root, items):
-    """Fold a garment that was just added, along `items`."""
+def install(context, root, items, *, already_folded=False):
+    """Remember the folds of a new garment and replay any not yet applied."""
+    if not items:
+        return []
     garment = store.load(root)
     sides = items if isinstance(items, dict) else dict.fromkeys(items, False)
     sides = {item: other for item, other in sides.items() if folding.find(garment, item) is not None}
     for item, other in sides.items():
         _remember(root, [item], True, other)
-    if sides:
+    if sides and not already_folded:
         return refold(context, root, garment, [piece.id for piece in garment.pieces], sides)
     return []
 

@@ -10,12 +10,13 @@ import math
 import numpy as np
 
 from . import (
-    body_guides, buttons, checks, curves, document, fabrics, folding, mirroring, picking, placement, sewing, stitches,
+    body_guides, buttons, checks, curves, document, fabrics, folding, mirroring, picking, placement, sewing, stitches, tacks,
 )
 from .document import Guide, Interfacing, Placement, Span
 from .editing import edge_curve
+from .starter_jacket import _around
 from .starters import (
-    StarterError, _arrange_layout, _bisect_scalar, _build_piece, _check_nonnegative, _check_positive,
+    StarterError, _arc_curves, _arrange_layout, _bisect_scalar, _build_piece, _check_nonnegative, _check_positive,
     _cubic_from_tangents, _edge_lengths, _set_garment_defaults, _slice_closed_loops, _unit,
 )
 
@@ -42,14 +43,10 @@ def _sector(arc_length, radius, height, *, widening):
 
 def _sector_arc(a0, a1, radius, height, *, widening):
     """The band's line at `height` between two arc lengths, as a cubic."""
-    p0, p1 = (_sector(a, radius, height, widening=widening) for a in (a0, a1))
-    turn = (a1 - a0) / radius
-    r = radius + height if widening else radius - height
-    sign = -1.0 if widening else 1.0
-    reach = 4 / 3 * math.tan(abs(turn) / 4) * r
-    way = math.copysign(1.0, a1 - a0)
-    tangents = [way * np.array([math.cos(a / radius), sign * math.sin(a / radius)]) for a in (a0, a1)]
-    return _cubic_from_tangents(p0, tangents[0], reach, p1, tangents[1], reach)
+    sign = -1 if widening else 1
+    center = (0, sign * radius)
+    angles = [sign * (a / radius - math.pi / 2) for a in (a0, a1)]
+    return _arc_curves(center, radius - sign * height, *angles, max_step=math.inf)[0]
 
 
 def _cut_at_height(curve, y):
@@ -68,6 +65,7 @@ def draft_shirt(
     sleeve_length=0.60,
     cuff_girth=0.23,
     ease=0.12,
+    sleeve_difference=0.0,
 ):
     """Draft the shirt on a simple stand-in body. `neck_girth` is the finished collar."""
     chest = _check_positive(chest_girth, "Chest girth") + _check_nonnegative(ease, "Ease")
@@ -77,6 +75,7 @@ def draft_shirt(
     neck = _check_positive(neck_girth, "Neck girth")
     depth = _check_positive(armhole_depth, "Armhole depth")
     sleeve = _check_positive(sleeve_length, "Sleeve length")
+    shortest = _check_positive(sleeve - abs(sleeve_difference) / 2, "Shorter sleeve length")
     cuff = _check_positive(cuff_girth, "Cuff girth")
 
     size = 0.5 * (length / 0.72 + neck / 0.40)  # 1 for an adult
@@ -145,38 +144,46 @@ def draft_shirt(
     across_back = np.array([[half_yoke, yoke_line], [-half_yoke, yoke_line]])
     back = [np.array([[-0.25 * half_hem, -back_length], [0.25 * half_hem, -back_length]]), tail, side_up, lower,
             across_back, *_flipped([tail, side_up, lower])]
-    back_piece, _ = _build_piece(garment, "Back", back, notches=[(0, 0.5), (3, 0.5), (5, 0.5)], symmetric=True)
+    # One front mark, two back marks. The back armhole continues over the yoke.
+    lower_fraction = curves.length(lower) / curves.length(armhole_back)
+    marks = [(3, 0.47), (3, 0.53), (5, 0.47), (5, 0.53)]
+    back_piece, _ = _build_piece(garment, "Back", back, notches=[(0, 0.5), *marks], symmetric=True)
     shoulder_up = np.array([tip, neck_point])
     yoke = [curves.reverse(across_back), upper, shoulder_up, back_neck, *_flipped([upper, shoulder_up, back_neck])]
     yoke_piece, _ = _build_piece(garment, "Yoke", yoke, symmetric=True)
 
     # One-piece sleeves. X runs toward the wearer's back on the left arm.
     to_crown = [curves.length(armhole_front), curves.length(armhole_back)]
-    cuff_height = min(0.06 * size, 0.2 * sleeve)
-    reach = sleeve - cuff_height
-    cap = min(0.5 * depth, 0.4 * reach)
-
-    def cap_side(width):
-        return _cubic_from_tangents((-width, reach - cap), (1, 0), 0.42 * width, (0.0, reach), (1, 0), 0.46 * width)
-
-    widths = [_bisect_scalar(lambda w: curves.length(cap_side(w)), 1.01 * t, 0.2 * t, 1.2 * t) for t in to_crown]
+    cuff_height = min(0.06 * size, 0.2 * shortest)
     half_wrist = cuff / 2
+    marks = [(2, 0.47 * lower_fraction), (2, 0.53 * lower_fraction), (3, 0.65)]
 
-    def underarm_up(width):
-        """From the wrist up to the armhole."""
-        gap = reach - cap
-        return _cubic_from_tangents((-half_wrist, 0), (0, 1), 0.35 * gap, (-width, gap), (0, 1), 0.35 * gap)
+    def make_sleeve(name, length, mirror):
+        reach = length - cuff_height
+        gap = reach - min(0.5 * depth, 0.4 * reach)
 
-    sleeve_outline = [
-        np.array([[-half_wrist, 0.0], [half_wrist, 0.0]]),
-        underarm_up(widths[1]) * _FLIP,
-        cap_side(widths[1]) * _FLIP,
-        curves.reverse(cap_side(widths[0])),
-        curves.reverse(underarm_up(widths[0])),
-    ]
-    left_sleeve, _ = _build_piece(garment, "Left Sleeve", sleeve_outline, notches=[(2, 0.45), (2, 0.5), (3, 0.55)])
-    right_sleeve = garment.piece(mirroring.mirror_copy(garment, [left_sleeve.id])[0].id)
-    right_sleeve.name = "Right Sleeve"
+        def cap_side(width):
+            return _cubic_from_tangents((-width, gap), (1, 0), 0.42 * width, (0.0, reach), (1, 0), 0.46 * width)
+
+        def underarm_up(width):
+            return _cubic_from_tangents((-half_wrist, 0), (0, 1), 0.35 * gap, (-width, gap), (0, 1), 0.35 * gap)
+
+        front, back = [_bisect_scalar(lambda w: curves.length(cap_side(w)), 1.01 * t, 0.2 * t, 1.2 * t)
+                       for t in to_crown]
+        outline = [
+            np.array([[-half_wrist, 0.0], [half_wrist, 0.0]]),
+            underarm_up(back) * _FLIP, cap_side(back) * _FLIP,
+            curves.reverse(cap_side(front)), curves.reverse(underarm_up(front)),
+        ]
+        if mirror:
+            outline = [curve * _FLIP for curve in outline]
+        return _build_piece(garment, name, outline, notches=marks)[0]
+
+    left_sleeve = make_sleeve("Left Sleeve", sleeve + sleeve_difference / 2, False)
+    if sleeve_difference:
+        right_sleeve = make_sleeve("Right Sleeve", sleeve - sleeve_difference / 2, True)
+    else:
+        right_sleeve, = mirroring.mirror_copy(garment, [left_sleeve.id])
     cuff_outline = [np.array(line, float) for line in (
         [[-half_wrist, 0], [half_wrist, 0]], [[half_wrist, 0], [half_wrist, cuff_height]],
         [[half_wrist, cuff_height], [-half_wrist, cuff_height]], [[-half_wrist, cuff_height], [-half_wrist, 0]])]
@@ -224,6 +231,14 @@ def draft_shirt(
     _sew(garment)
     _add_buttons(garment, size, front_low, length, left_shift, right_shift,
                  stand_height, stand_radius, middle, stand_shift, right_stand_shift, half_wrist, cuff_height, cuff_shift)
+    # Short threads under the collar keep the tips and back turned down
+    # while the shoulder seams draw in. Both ends move with the cloth.
+    for way, panel, shift in ((1, left_stand, stand_shift), (-1, right_stand, right_stand_shift)):
+        for distance in (0.029 * size, half - 0.025 * size):
+            a = _sector(-way * (half - distance) * 0.965, collar_radius, 0.023 * size, **wide)
+            a[1] += _neck_height(collar_piece)
+            b = _sector(distance - middle, stand_radius, 0.008 * size, **bent) * [way, 1] - shift
+            tacks.add(garment, collar_piece.id, a, panel.id, b, length=0.004 * size)
     _topstitch(garment, size)
 
     _set_garment_defaults(garment, "Cotton Poplin", color=(0.55, 0.66, 0.80))
@@ -408,7 +423,6 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
                      for _, loop in slices)
         collar = max(collar, math.tau * 1.12 * radius + 0.018 * size)
     wide = max(abs(a.location[0] - torso.location[0]) for a in arms) * 2
-    arm = float(np.mean([a.length for a in arms]))
     wrist = math.tau * float(np.mean([max(a.end_radius - clear, 0.4 * a.end_radius) for a in arms]))
     cuff = min(wrist, 0.22 * size) + 0.03 * size
     if vertices is not None:
@@ -418,15 +432,18 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
             axis = placement.rotation_matrix(a.rotation)[:, 2]
             for part in np.linspace(0.85, 1.3, 10):
                 at = np.asarray(a.location) + part * a.length * axis
-                loops = _slice_closed_loops(vertices, triangles, axis, float(at @ axis), 1e-9)
-                if loops:
-                    loop = min(loops, key=lambda loop: np.linalg.norm(loop.mean(0) - at))
-                    if np.linalg.norm(loop.mean(0) - at) < 0.25 * a.length:
-                        girths.append(_girth(loop))
+                section = _around((vertices, triangles), at, axis, 0.25 * a.length)
+                if section:
+                    girths.append(section[0])
         if girths:
             cuff = max(cuff, 1.1 * max(girths) + 0.025 * size)
     chest = tshirt["chest_girth"]
     shoulder = min(max(1.1 * wide, 0.38 * collar * 1.35 + 0.1 * size), 0.5 * chest)
+    # The guides start inside the upper arm. Include the run from the
+    # shoulder seam down to each guide and a little room to bend the elbow.
+    shoulder_z = neck.location[2] - 0.34 * (shoulder / 2 - 0.19 * collar)
+    lengths = [a.length + max(0, shoulder_z - a.location[2]) * abs(placement.rotation_matrix(a.rotation)[2, 2])
+               for a in arms]
     return {
         "chest_girth": chest,
         "hem_girth": tshirt["hem_girth"],
@@ -434,7 +451,8 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
         "shoulder_width": shoulder,
         "neck_girth": collar,
         "armhole_depth": 0.9 * tshirt["armhole_depth"],
-        "sleeve_length": arm + 0.02 * size,
+        "sleeve_length": float(np.mean(lengths)) + 0.04 * size,
+        "sleeve_difference": float(lengths[0] - lengths[1]) if abs(lengths[0] - lengths[1]) > .005 * size else 0.0,
         "cuff_girth": cuff,
         "ease": 0.12 * size,
     }
@@ -547,7 +565,8 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
     right_origin = back * _FLIP - right_stand.points[right_stand.outline[2].end]
     on_cone(right_stand, stand_guide, ahead - quarter, right_origin)
     # The outer button band sits one cloth layer outside the inner one.
-    gap = 2 * fabrics.find_fabric(garment, garment.default_fabric).thickness
+    gap = max(2 * fabrics.find_fabric(garment, garment.default_fabric).thickness,
+              0.05 * stand.particle_distance)
     opened = Guide(garment.new_id('guide'), 'Left Collar Stand',
                    stand_guide.location, stand_guide.rotation, stand_guide.length,
                    stand_guide.start_radius + gap, stand_guide.end_radius + gap)
@@ -574,15 +593,28 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
     garment.guides.append(barrel)
     shoulder = center[2] - torso.location[2]
     front_angle = math.atan2(front[1], front[0])
+    # Bend the fronts more gently than the back. This brings the button
+    # row close to the chest without putting the armholes inside the sleeves.
+    front_guide = barrel
+    if vertices is not None:
+        close = ((np.abs(vertices[:, 0] - torso.location[0]) < 0.65 * r)
+                 & (vertices[:, 2] < center[2]) & (vertices[:, 2] > center[2] - 1.1 * torso.length))
+        if close.any():
+            # Leave space for the tips to swing over the closing neckline.
+            depth = max(2.2 * radius, 0.6 * r, np.max((vertices[close] - torso.location) @ front) + 0.09 * r)
+            bend = 2.1 * r
+            origin = np.array(torso.location) + (depth - bend) * front
+            front_guide = Guide(garment.new_id("guide"), "Placket", tuple(origin), torso.rotation, torso.length, bend, bend)
+            garment.guides.append(front_guide)
     for name, sign in (("Left Front", 1), ("Right Front", -1)):
         piece = by[name]
         line = max(sign * -p[0] for p in piece.points.values()) - overlap
         offset = 0.05 * radius * front if sign > 0 else np.zeros(3)
-        piece.placement = Placement(guide=barrel.id, around=front_angle + sign * line / r,
+        piece.placement = Placement(guide=front_guide.id, around=front_angle + sign * line / front_guide.start_radius,
                                     height=shoulder - highest(piece), location=tuple(offset))
     for piece in (yoke, back):
         piece.placement = Placement(guide=barrel.id, around=front_angle + math.pi,
-                                    height=shoulder - highest(piece))
+                                    height=shoulder - highest(piece), wrap=min(1.0, (2.25 * r / width) ** 4))
         shoulder -= np.ptp([p[1] for p in piece.points.values()]) + 0.1 * radius
 
     arms = {"Left": "Left Arm", "Right": "Right Arm"} if facing_y < 0 else {"Left": "Right Arm", "Right": "Left Arm"}
@@ -596,13 +628,28 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
         around = math.atan2(local[1], local[0])
         crown, wrist = highest(sleeve), min(p[1] for p in sleeve.points.values())
         high_cuff = highest(cuff)
-        start = 0.02 * guide.length
-        for piece, at in ((sleeve, start + crown), (cuff, start + crown - wrist + 0.01 * guide.length + high_cuff)):
+        # Keep the end at the wrist so the closing cuff misses the fingers.
+        start = min(0.02 * guide.length, 0.99 * guide.length - (crown - wrist + 2 * high_cuff))
+        if vertices is not None:
+            guide.end_radius = min(guide.end_radius, 1.35 * _edge_lengths(cuff)[0] / math.tau)
+        for piece, at in ((sleeve, start + crown), (cuff, start + crown - wrist + 0.03 * guide.length + high_cuff)):
             lo, hi = picking.piece_bounds(piece)
             slope = (guide.end_radius - guide.start_radius) / guide.length
             r = guide.start_radius + slope * at
             wrap = min(1.0, 0.85 * math.tau * r / float(hi[0] - lo[0]))
             piece.placement = Placement(guide=guide.id, around=around, height=float(at), tilt=math.pi, wrap=wrap)
+        if vertices is not None:
+            # Swing the cap clear of the shoulder about the wrist. Translating
+            # the whole sleeve would leave its seam across the forearm.
+            axis = rotation[:, 2]
+            across = _unit(np.cross(axis, outward))
+            top = np.cross(across, axis)
+            tilted = _unit(axis - 0.32 * guide.start_radius / guide.length * top)
+            turn = np.column_stack([np.cross(across, tilted), across, tilted]) @ np.column_stack([top, across, axis]).T
+            pivot = np.asarray(guide.location) + guide.length * axis
+            origin = placement.positions(garment, sleeve, [[0, 0]])[0]
+            sleeve.placement.rotation = body_guides.matrix_to_quat(turn)
+            sleeve.placement.location = tuple((turn - np.eye(3)) @ (origin - pivot))
     document.validate(garment)
 
 
@@ -623,8 +670,28 @@ def folds(garment):
     return [seam.id] if seam is not None else []
 
 
-def seat_collar(garment, mesh, vertices, triangles):
-    """Raise the collar assembly just enough for its real folded mesh to clear.
+def _clear_armholes(garment, mesh, positions):
+    """On narrow chests a sleeve can poke through its front. Move both fronts together."""
+    guide = next((g for g in garment.guides if g.name == 'Placket'), None)
+    if guide is None:
+        return
+    fronts = [p for p in garment.pieces if p.placement.guide == guide.id]
+    around = sum(p.placement.around for p in fronts) / len(fronts)
+    step = 0.025 * guide.start_radius * placement.guide_frame(guide, around, 0)[3]
+    ids = [mesh.pieces.index(p.id) for p in fronts]
+    own = np.isin(mesh.vertex_piece, ids)
+    faces = mesh.triangles[np.isin(mesh.triangle_piece, ids)]
+    sleeves = [mesh.pieces.index(p.id) for p in garment.pieces if p.name.endswith(' Sleeve')]
+    arms = mesh.triangles[np.isin(mesh.triangle_piece, sleeves)]
+    for _ in range(8):
+        if not checks.check_surface_crossings(positions, faces, positions, arms).count:
+            break
+        guide.location = tuple(guide.location + step)
+        positions[own] += step
+
+
+def seat_collar(garment, mesh, vertices=None, triangles=None):
+    """Return the folded start, raising the collar just enough to clear.
 
     The upright collar can meet a chin even when the turned-down collar fits.
     Test the folded shape, keeping the stand and collar together.
@@ -634,6 +701,7 @@ def seat_collar(garment, mesh, vertices, triangles):
         piece = garment.piece(pid)
         own = mesh.vertex_piece == i
         positions[own] = placement.positions(garment, piece, mesh.rest[own])
+    _clear_armholes(garment, mesh, positions)
     ids = folds(garment)
     angle = folding.signed(garment, ids[0])
     collar = {p.id for p in garment.pieces if 'Collar' in p.name}
@@ -641,19 +709,27 @@ def seat_collar(garment, mesh, vertices, triangles):
     own = np.isin(mesh.vertex_piece, indices)
     moving = np.isin(mesh.triangle_piece, indices)
     faces = mesh.triangles[moving]
+    # After checking the surface, one vertex per connected panel detects
+    # a panel entirely inside the closed body.
+    samples = [np.flatnonzero(mesh.vertex_piece == i)[0] for i in indices]
     height = max(g.length for g in garment.guides if g.name == 'Collar Stand')
     turn = folding.Turn(garment, mesh, positions, ids)
     folded = [turn.shape(angle, extra) for extra in (0, turn.gap)]
+    folded = [shape for shape in folded if not checks.check_cloth_crossings(shape, faces).count]
+    if not folded:
+        raise StarterError("The collar and stand cross. Adjust the neckline or mesh spacing")
     for rise in np.linspace(0, 1.5 * height, 16):
         delta = np.array([0.0, 0.0, rise])
         for shape in folded:
             target = shape.copy()
             target[own] += delta
-            if (not checks.check_cloth_crossings(target, mesh.triangles, moving=moving).count
-                    and not checks.check_surface_crossings(target, faces, vertices, triangles).count
-                    and not checks.check_body_penetration(vertices, triangles, target[own]).count):
-                for guide in garment.guides:
-                    if guide.name in ('Collar Stand', 'Left Collar Stand', 'Collar'):
-                        guide.location = tuple(map(float, np.asarray(guide.location) + delta))
-                return True
-    return False
+            if checks.check_cloth_crossings(target, mesh.triangles, moving=moving).count:
+                continue
+            if vertices is not None and (checks.check_surface_crossings(target, faces, vertices, triangles).count
+                                         or checks.check_body_penetration(vertices, triangles, target[samples]).count):
+                continue
+            for guide in garment.guides:
+                if guide.name in ('Collar Stand', 'Left Collar Stand', 'Collar'):
+                    guide.location = tuple(map(float, np.asarray(guide.location) + delta))
+            return target
+    raise StarterError("The folded collar has no room. Adjust the neckline or placement")
