@@ -39,6 +39,7 @@ def pattern(garment):
               for p in garment.pieces}
     result['_seams'] = [asdict(seam) for seam in garment.seams]
     for seam in result['_seams']:
+        del seam['pucker']
         if seam['zipper'] is not None:
             seam['zipper']['color'] = list(seam['zipper']['color'])
     return result

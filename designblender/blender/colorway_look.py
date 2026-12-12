@@ -118,19 +118,20 @@ def _fill_slot(root, fabric_id, mat):
 
 def replace_material(root, fabric, mat):
     """Give a fabric another material in the current look only."""
-    from . import fabric_look
+    from . import fabric_look, pucker_look
     old = fabric_look.ensure(root, fabric)
     root[fabric_look.MATERIALS][fabric.id] = mat
     root[fabric_look._COLORS][fabric.id] = fabric.color
     _fill_slot(root, fabric.id, mat)
     track(root)
     if old != mat and old.users == 0:
+        pucker_look.remove(old)
         bpy.data.materials.remove(old)
 
 
 def make_local(root):
     """Copy every look on the first edit of either copy of a garment."""
-    from . import fabric_look, finished_mesh
+    from . import fabric_look, finished_mesh, pucker_look
     if fabric_look.MATERIALS not in root:
         return
     for fid in list(root[fabric_look.MATERIALS]):
@@ -151,8 +152,12 @@ def make_local(root):
     if root.get(fabric_look._OWNER) == root and not shared:
         return
     copies = {mat: mat.copy() for mat in old}
+    had_puckering = False
     for mat in copies.values():
         graphic_look.make_local(mat)
+        if fabric_look.node(mat, pucker_look.GROUP):
+            pucker_look.remove(mat)
+            had_puckering = True
     root[MATERIALS] = {cid: {fid: copies[mat] for fid, mat in links.items() if mat in copies}
                        for cid, links in banks.items()}
     root[fabric_look.MATERIALS] = {fid: copies[mat] for fid, mat in root[fabric_look.MATERIALS].items() if mat in copies}
@@ -167,6 +172,12 @@ def make_local(root):
             if finished_mesh._MATERIALS in obj:
                 obj[finished_mesh._MATERIALS] = {fid: copies.get(mat, mat)
                     for fid, mat in obj[finished_mesh._MATERIALS].items() if mat}
+    if had_puckering:
+        # A material-only edit may finish here without saving a new document.
+        garment = store.load(root)
+        obj = shape_object.find(root)
+        pieces = list(obj.data[shape_object._MARK]) if obj else [p.id for p in garment.pieces]
+        pucker_look.refresh(root, garment, pieces)
 
 
 def refresh_graphics(root, garment, piece_ids):

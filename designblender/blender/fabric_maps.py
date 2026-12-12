@@ -111,13 +111,20 @@ def _mix_name(key):
     return _SIDE + ' ' + key.title()
 
 
+def _target(mat, key):
+    if key == 'texture':
+        return _base(mat)
+    if key == 'normal':
+        from . import pucker_look
+        return pucker_look.normal_input(mat)
+    return fabric_look.node(mat, fabric_look.SURFACE).inputs[_INPUT[key]]
+
+
 def _front(mat, key):
     mix = fabric_look.node(mat, _mix_name(key))
     if mix:
         return mix.inputs[{'texture': 1, 'normal': 4}.get(key, 2)]
-    if key == 'texture':
-        return _base(mat)
-    return fabric_look.node(mat, fabric_look.SURFACE).inputs[_INPUT[key]]
+    return _target(mat, key)
 
 
 def sync_roughness(mat):
@@ -145,8 +152,7 @@ def _wire(mat, key):
     tree = mat.node_tree
     name = _mix_name(key)
     mix = tree.nodes.get(name)
-    surface = tree.nodes[fabric_look.SURFACE]
-    target = _base(mat) if key == 'texture' else surface.inputs[_INPUT[key]]
+    target = _target(mat, key)
     front = _front(mat, key)
     back = _result(mat, 'back_' + key)
     # Only mix normals/opacity when at least one face uses the channel.

@@ -18,11 +18,12 @@ def key(garment, mesh, body):
 
 def _key(text, mesh, body):
     # Hash the version 19 text, including compact steam grids. Later versions
-    # added print settings, which have no effect on a held band, and two pin
-    # fields that are empty in older files.
+    # added print settings and puckering, which have no effect on a held
+    # band, and two pin fields that are empty in older files.
     text = re.sub(r'^ +"print_(?:x|y|angle)": [^,]+,\n', '', text, flags=re.MULTILINE)
     text = re.sub(r'^ +"(?:area|path)": null,\n', '', text, flags=re.MULTILINE)
-    text = re.sub(r'"schema_version": 2[01]\b', '"schema_version": 19', text)
+    text = re.sub(r'^ +"pucker": (?:null|\{[^{}]*\}),\n', '', text, flags=re.MULTILINE)
+    text = re.sub(r'"schema_version": 2[012]\b', '"schema_version": 19', text)
     digest = hashlib.sha256(text.encode())
     digest.update(np.asarray(mesh.rest, dtype="<f8").tobytes())
     digest.update(np.asarray(mesh.vertex_piece, dtype="<u4").tobytes())

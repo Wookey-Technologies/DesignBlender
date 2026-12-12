@@ -8,7 +8,7 @@ import zlib
 
 import numpy as np
 
-from ..core import fabrics, graphics, stitches
+from ..core import fabrics, graphics, puckering, stitches
 
 SIZES = (1024, 2048, 4096)
 MARGIN = 4
@@ -98,9 +98,13 @@ class Look:
     normal_strength: float = 1.
     roughness_strength: float = 1.
     opacity_strength: float = 1.
+    puckers: list = field(default_factory=list)
+
+    def has_normal(self):
+        return bool(self.normal or self.puckers)
 
     def textured(self):
-        return bool(self.image or self.normal or self.roughness_image or self.opacity
+        return bool(self.image or self.has_normal() or self.roughness_image or self.opacity
                     or self.graphics or (self.thread is not None and len(self.thread.positions)))
 
 
@@ -264,14 +268,36 @@ def _byte(values):
     return np.rint(np.clip(values, 0, 1) * 255).astype(np.uint8)
 
 
-def _normals(look, piece, repeat):
+def _relief(paths):
+    images = []
+    for crop in puckering.crops(paths):
+        low, extent, normal = puckering.relief(crop)
+        images.append((low, extent, Image(np.dstack((normal, np.ones(normal.shape[:2], np.float32))))))
+    return images
+
+
+def _normals(look, piece, repeat, relief, points, step):
     # The atlas keeps local X and Y. Turn the tangent vector out of the
     # print's frame, including the grain, before writing it to this atlas.
-    direction = look.normal.sample(*repeat)[:, :3] * 2 - 1
-    direction *= look.normal_strength
-    direction[:, 2] += 1 - look.normal_strength
-    direction[:, :2] = fabrics.pattern_uv(direction[:, :2], -fabrics.print_frame(piece)[2])
-    direction /= np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1e-8)
+    if look.normal:
+        direction = look.normal.sample(*repeat)[:, :3] * 2 - 1
+        direction *= look.normal_strength
+        direction[:, 2] += 1 - look.normal_strength
+        direction[:, :2] = fabrics.pattern_uv(direction[:, :2], -fabrics.print_frame(piece)[2])
+        direction /= np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1e-8)
+    else:
+        direction = np.zeros((len(points), 3), np.float32)
+        direction[:, 2] = 1
+    for low, extent, image in relief or ():
+        uv = (points - low) / extent
+        inside = ((uv >= 0) & (uv <= 1)).all(axis=1)
+        if not inside.any():
+            continue
+        folds = image.sample(uv[inside], np.diag(step / extent), False)[:, :3]
+        folds /= np.maximum(np.linalg.norm(folds, axis=1, keepdims=True), 1e-8)
+        folds[:, 2] -= 1
+        direction[inside] += folds
+        direction[inside] /= np.maximum(np.linalg.norm(direction[inside], axis=1, keepdims=True), 1e-8)
     return _byte(direction * .5 + .5)
 
 
@@ -280,7 +306,7 @@ def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
     if size not in SIZES:
         raise ValueError("Choose a texture size of 1024, 2048 or 4096.")
     alpha = any(look.opacity for look in looks)
-    normal = any(look.normal for look in looks)
+    normal = any(look.has_normal() for look in looks)
     rough = any(look.roughness_image for look in looks)
     rgb_size = 4 if alpha else 3
     channels = rgb_size + 3 * normal + rough
@@ -302,6 +328,7 @@ def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
         matrix = np.linalg.inv(transform)
         thread, ink, opacity = thread_layer(look.thread, matrix, uv[0, 0] - local[0, 0] @ matrix - low, (h, w))
         mask.ravel()[thread] = True
+        relief = _relief(look.puckers)
         for row in range(0, h, 64):
             ys, xs = np.nonzero(mask[row:row + 64])
             points = (np.column_stack((xs, ys + row)) + low + 0.5 - uv[0, 0]) @ transform + local[0, 0]
@@ -320,7 +347,7 @@ def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
                 pixels[ys + row, xs, 3] = _byte(coverage)
             if normal:
                 pixels[ys + row, xs, rgb_size:rgb_size+3] = (
-                    _normals(look, piece, repeat) if look.normal else (128, 128, 255))
+                    _normals(look, piece, repeat, relief, points, step) if look.has_normal() else (128, 128, 255))
             if rough:
                 value = look.roughness
                 if look.roughness_image:
@@ -378,7 +405,7 @@ def embed(gltf, binary, maps, sections):
         if look.roughness_image:
             pbr['roughnessFactor'] = 1.
             pbr['metallicRoughnessTexture'] = textures['roughness']
-        if look.normal:
+        if look.has_normal():
             material['normalTexture'] = textures['normal']
         material['alphaMode'] = 'MASK' if look.opacity else 'OPAQUE'
     return gltf, binary

@@ -72,6 +72,9 @@ def copy_looks(target, source):
     view = copy.deepcopy(source)
     sync(view)
     target.colorways = view.colorways
+    relief = {item.id: item.pucker for item in _pucker_targets(view)}
+    for item in _pucker_targets(target):
+        item.pucker = relief.get(item.id)
     target.next_id = max(target.next_id, view.next_id)
     for piece in target.pieces:
         other = view.piece(piece.id)
@@ -169,9 +172,18 @@ def validate(garment):
     find(garment, garment.current_colorway)
 
 
+def _pucker_targets(garment):
+    from .document import piece_edges
+    yield from garment.seams
+    for piece in garment.pieces:
+        yield from piece_edges(piece)
+
+
 def physical_key(garment):
     """Compare cloth settings without look records or ID allocation."""
     work = copy.deepcopy(garment)
+    for item in _pucker_targets(work):
+        item.pucker = None
     for _, item in color_items(work):
         item.color = (0, 0, 0)
     for graphic in _graphics(work).values():

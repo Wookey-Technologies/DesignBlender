@@ -12,7 +12,7 @@ import numpy as np
 import designblender
 from designblender import solver
 from designblender.blender import drape_run, hold_record, shape_object, simulate, store
-from designblender.core import checks
+from designblender.core import checks, puckering
 from designblender.export.body_record import mesh_sha256
 from designblender.solver import sansar_clothfit
 from held_bands import STEP, advance, cuff, four_legged_body, rotation, skirt, turn
@@ -271,13 +271,28 @@ class HeldFrameRecordTest(unittest.TestCase):
         piece.grain += .3
         self.assertNotEqual(signature, hold_record.key(self.g, self.mesh, self.body))
 
-    def test_version_19_reference_survives_a_print_edit_before_continuing(self):
+    def test_edge_and_seam_puckering_keep_the_band_frames(self):
+        signature = hold_record.key(self.g, self.mesh, self.body)
+        ids = [self.g.pieces[0].outline[0].id, self.g.seams[0].id]
+        puckering.set_puckering(self.g, ids)
+        self.assertEqual(signature, hold_record.key(self.g, self.mesh, self.body))
+        puckering.set_puckering(self.g, ids, width=.03, variation=.6)
+        self.assertEqual(signature, hold_record.key(self.g, self.mesh, self.body))
+
+    def version_19_text(self):
         old = json.loads(self.root[store.PROPERTY])
         old['schema_version'] = 19
+        for seam in old['garment']['seams']:
+            del seam['pucker']
         for piece in old['garment']['pieces']:
             for field in ('print_x', 'print_y', 'print_angle'):
                 del piece[field]
-        self.root[store.PROPERTY] = json.dumps(old, sort_keys=True, indent=1, ensure_ascii=False)
+            for edge in piece['outline']:
+                del edge['pucker']
+        return json.dumps(old, sort_keys=True, indent=1, ensure_ascii=False)
+
+    def test_version_19_reference_survives_a_print_edit_before_continuing(self):
+        self.root[store.PROPERTY] = self.version_19_text()
         digest = hashlib.sha256(self.root[store.PROPERTY].encode())
         digest.update(np.asarray(self.mesh.rest, dtype='<f8').tobytes())
         digest.update(np.asarray(self.mesh.vertex_piece, dtype='<u4').tobytes())
@@ -292,9 +307,7 @@ class HeldFrameRecordTest(unittest.TestCase):
         np.testing.assert_array_equal(continued.holds[0].reference, self.data.holds[0].reference)
 
     def test_v19_drape_resumes_with_original_band_frames(self):
-        old = json.loads(self.root[store.PROPERTY])
-        old["schema_version"] = 19
-        saved = json.dumps(old, sort_keys=True, indent=1, ensure_ascii=False)
+        saved = self.version_19_text()
         self.root[store.PROPERTY] = saved
         final = self.data.positions + (0, .008, 0)
         shape_object.move(self.obj, final)
