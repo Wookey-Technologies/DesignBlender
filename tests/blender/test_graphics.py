@@ -29,6 +29,14 @@ class GraphicsTest(unittest.TestCase):
     def material(self):
         return fabric_look.material(self.root, self.g.default_fabric)
 
+    def test_graphic_manipulation_handles_can_be_hidden_under_other_tools(self):
+        graphic = self.g.pieces[0].graphics[0]
+        shown = pattern_editor.build(self.g, {graphic.id}, None)
+        hidden = pattern_editor.build(self.g, {graphic.id}, None, graphic_handles=False)
+        self.assertEqual(len(shown.points), len(hidden.points) + 2)
+        self.assertEqual(len(shown.lines), len(hidden.lines) + 2)
+        self.assertEqual(len(shown.fills), len(hidden.fills))
+
     def group(self):
         return self.material().node_tree.nodes[graphic_look.GROUP]
 

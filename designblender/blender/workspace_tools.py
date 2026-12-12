@@ -141,12 +141,95 @@ def _cancel_pending(*_):
             bpy.app.timers.unregister(callback)
 
 
+def paired_views(context):
+    """3D views in this window; other windows keep their own shading."""
+    return [area for area in context.window.screen.areas if area.type == 'VIEW_3D'] if context.window else []
+
+
+def draw_material_preview(layout, context):
+    views = paired_views(context)
+    if not views:
+        return
+    if any(area.spaces.active.shading.type in {'SOLID', 'WIREFRAME'} for area in views):
+        layout.label(text='See artwork in Material Preview', icon='INFO')
+        layout.operator('designblender.preview_materials', icon='SHADING_TEXTURE')
+    layout.operator('designblender.frame_garment', icon='VIEWZOOM')
+
+
+def _frame_object(context, viewport):
+    from . import finished_mesh, game_asset
+    root = state.root(context)
+    if root is None:
+        return None
+    return next((obj for obj in (shape_object.find(root), finished_mesh.find(root), *game_asset.levels(root))
+                 if obj is not None and obj.visible_get(view_layer=context.view_layer,
+                                                        viewport=viewport)), None)
+
+
+class DESIGNBLENDER_OT_preview_materials(Operator):
+    """Show fabric prints and graphics in this window's 3D views"""
+    bl_idname = 'designblender.preview_materials'
+    bl_label = 'Preview Materials'
+
+    @classmethod
+    def poll(cls, context):
+        return bool(paired_views(context))
+
+    def execute(self, context):
+        for area in paired_views(context):
+            if area.spaces.active.shading.type in {'SOLID', 'WIREFRAME'}:
+                area.spaces.active.shading.type = 'MATERIAL'
+        return {'FINISHED'}
+
+
+class DESIGNBLENDER_OT_frame_garment(Operator):
+    """Fit the garment in the paired 3D views, keeping the current selection"""
+    bl_idname = 'designblender.frame_garment'
+    bl_label = 'Frame Garment'
+
+    @classmethod
+    def poll(cls, context):
+        return (context.mode == 'OBJECT' and any(
+            _frame_object(context, area.spaces.active) is not None for area in paired_views(context)))
+
+    def execute(self, context):
+        selected, active = list(context.selected_objects), context.view_layer.objects.active
+        try:
+            for item in selected:
+                item.select_set(False)
+            for area in paired_views(context):
+                obj = _frame_object(context, area.spaces.active)
+                if obj is None:
+                    continue
+                region = next(r for r in area.regions if r.type == 'WINDOW')
+                locked = obj.hide_select
+                try:
+                    obj.hide_select = False
+                    obj.select_set(True)
+                    context.view_layer.objects.active = obj
+                    with context.temp_override(area=area, region=region):
+                        bpy.ops.view3d.view_selected(use_all_regions=False)
+                finally:
+                    obj.select_set(False)
+                    obj.hide_select = locked
+        finally:
+            for item in selected:
+                item.select_set(True)
+            context.view_layer.objects.active = active
+        return {'FINISHED'}
+
+
+_CLASSES = (DESIGNBLENDER_OT_open_garment_workspace, DESIGNBLENDER_OT_preview_materials, DESIGNBLENDER_OT_frame_garment)
+
+
 def register():
-    bpy.utils.register_class(DESIGNBLENDER_OT_open_garment_workspace)
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
     bpy.app.handlers.load_pre.append(_cancel_pending)
 
 
 def unregister():
     _cancel_pending()
     bpy.app.handlers.load_pre.remove(_cancel_pending)
-    bpy.utils.unregister_class(DESIGNBLENDER_OT_open_garment_workspace)
+    for cls in reversed(_CLASSES):
+        bpy.utils.unregister_class(cls)
