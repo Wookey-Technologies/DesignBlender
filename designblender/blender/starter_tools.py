@@ -345,7 +345,7 @@ def _try_human_guides(context, kind=None):
 
     if target is not None:
         surface = body.read(context, target, require_closed=True)
-        turned = _turned_body(surface, exact=kind in ("hooded_jacket", "shirt"))
+        turned = _turned_body(surface, exact=kind in ("hooded_jacket", "shirt", "trousers"))
         rigid = None
         if turned is not None:
             surface, rigid = turned[0], (np.zeros(3), turned[1])
@@ -460,17 +460,54 @@ def _wrap_starter(context, garment, mesh, positions, piece_ids):
         moving = rows[mesh.triangles].any(axis=1)
         if not starters.placement_blocked(mesh, candidate, moving, skin, .25 * garment.particle_distance):
             positions = candidate
-    for torso, pieces, length in starters.trouser_panels(garment):
-        if not all(p.id in selected for p in pieces):
+    for torso, panels in starters.trouser_panels(garment):
+        if not all(p.piece.id in selected for p in panels):
             continue
         skin = _clearance_surface(context)
         if skin is None:
             continue
-        candidate = starters.trouser_positions(torso, pieces, length, mesh, positions, skin)
-        moving = np.isin(mesh.triangle_piece, [mesh.pieces.index(p.id) for p in pieces])
-        if candidate is not None and not starters.placement_blocked(mesh, candidate, moving, skin, .001 * torso.length):
+        candidate = starters.trouser_positions(torso, panels, garment.size_base, mesh, positions, skin)
+        if candidate is None:
+            continue
+        moving = np.isin(mesh.triangle_piece, [mesh.pieces.index(p.piece.id) for p in panels])
+        candidate = _fit_under_cloth(torso, mesh, candidate, moving, skin)
+        if not starters.placement_blocked(mesh, candidate, moving, skin, .001 * torso.length):
             positions = candidate
     return positions
+
+
+def _fit_under_cloth(torso, mesh, points, moving, skin):
+    """Leave existing cloth alone. If it cuts the waist, bring the waist closer to the skin."""
+    fixed = mesh.triangles[~moving]
+    if not len(fixed) or not checks.check_surface_crossings(points, mesh.triangles[moving], points, fixed).count:
+        return points
+    tree = BVHTree.FromPolygons(skin.verts.tolist(), skin.tris.tolist(), all_triangles=True)
+    rows = np.unique(mesh.triangles[moving])
+    up = placement.rotation_matrix(torso.rotation)[:, 2]
+    height = (points[rows] - torso.location) @ up / torso.length
+    # Fade out the adjustment across the fork, leaving the legs open.
+    blend = np.clip(.5 + height / .14, 0., 1.)
+    rows = rows[blend > 0]
+    if not len(rows):
+        return points
+    delta = points[rows] - np.array([tree.find_nearest(Vector(p))[0] for p in points[rows]])
+    distance = np.linalg.norm(delta, axis=1)
+    amount = np.maximum(0., 1 - .008 * torso.length / np.maximum(distance, 1e-12))
+    result = points.copy()
+    result[rows] -= delta * (blend[blend > 0] * amount)[:, None]
+    return result
+
+
+def _check_trouser_stitches(mesh, positions, skin, piece_ids):
+    """Even when the panels are clear, an inseam can pull straight through a leg."""
+    tree = BVHTree.FromPolygons(skin.verts.tolist(), skin.tris.tolist(), all_triangles=True)
+    for chain in mesh.chains:
+        if mesh.pieces[mesh.vertex_piece[chain.a[0]]] not in piece_ids:
+            continue
+        for a, b in zip(positions[chain.a], positions[chain.b]):
+            delta = Vector(b - a)
+            if delta.length and tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0] is not None:
+                raise StarterError("A trouser seam would sew through the body. " + starters.MANUAL_PLACEMENT)
 
 
 def _check_starting_pieces(garment, mesh, positions, skin=None):
@@ -500,10 +537,9 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
         items = {mapping.get(item, item): side for item, side in folds.items()}
         warnings.extend(fold_tools.install(context, root, items, already_folded=already_folded))
 
-    def sync(root, target, new_ids, mapping):
+    def starting(root, target, new_ids, mapping):
         if arranged is None:
-            shape_object.sync(root, target, reset=new_ids)
-            return
+            return None
         mesh, positions, left_out = shape_object.starting_shape(root, target, reset=new_ids)
         source, points = arranged
         shape = drape.Shape([mapping[pid] for pid in source.pieces], source.vertex_piece,
@@ -511,11 +547,34 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
         transferred, _ = drape.transfer(shape, mesh)
         own = np.isin(mesh.vertex_piece, [mesh.pieces.index(pid) for pid in shape.pieces])
         positions[own] = transferred[own]
-        shape_object.sync(root, target, starting=(mesh, positions, left_out))
+        if root != cur_root:
+            return mesh, positions, left_out
+        # Check the actual transferred triangles before changing the active garment.
+        for torso, panels in starters.trouser_panels(target):
+            ids = {panel.piece.id for panel in panels}
+            if not ids.issubset(new_ids):
+                continue
+            moving = np.isin(mesh.triangle_piece, [mesh.pieces.index(pid) for pid in ids])
+            skin = _clearance_surface(context)
+            if skin is None:
+                blocked = checks.check_cloth_crossings(positions, mesh.triangles, moving=moving).count
+            else:
+                positions = _fit_under_cloth(torso, mesh, positions, moving, skin)
+                blocked = starters.placement_blocked(mesh, positions, moving, skin, .001 * torso.length)
+                if not blocked:
+                    _check_trouser_stitches(mesh, positions, skin, ids)
+            if blocked:
+                raise StarterError("No room for the trousers under the existing cloth. Move it or add a separate garment.")
+        return mesh, positions, left_out
 
     if add_to_current and cur_root is not None:
         # Bake any uniform Empty scale first so world-sized incoming pieces merge accurately.
         if abs(shape_object.size_factor(cur_root) - 1.0) > 1e-6:
+            # Applying size writes the pattern. Test the fit in world space first
+            # so a refusal also leaves a pending scale alone.
+            if arranged is not None and any(starters.trouser_panels(garment)):
+                preview = store.load(cur_root)
+                starting(cur_root, preview, *starters.merge_garment(preview, garment))
             shape_object.apply_size(cur_root)
         target = store.load(cur_root)
         incoming = garment
@@ -538,13 +597,14 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
                         rotation=body_guides.matrix_to_quat(rot),
                     )
         new_ids, mapping = starters.merge_garment(target, incoming)
+        prepared = starting(cur_root, target, new_ids, mapping)
         if images_meta:
             if starter_looks.META in images_meta:
                 missing_images = starter_looks.install(cur_root, target, mapping, images_meta)
             else:
                 missing_images = _restore_graphic_images(cur_root, target, new_ids, images_meta, mapping)
         store.save(cur_root, target)
-        sync(cur_root, target, new_ids, mapping)
+        shape_object.sync(cur_root, target, reset=new_ids, starting=prepared)
         install_folds(cur_root, mapping)
         state.selection.clear()
         state.selection.update(new_ids)
@@ -569,7 +629,8 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
         store.save(root, loaded)
         fresh = loaded
     context.scene.designblender.garment = root
-    sync(root, fresh, [p.id for p in fresh.pieces], mapping)
+    ids = [p.id for p in fresh.pieces]
+    shape_object.sync(root, fresh, reset=ids, starting=starting(root, fresh, ids, mapping))
     install_folds(root, mapping)
     if context.mode == "OBJECT":
         for obj in context.selected_objects:
@@ -864,6 +925,7 @@ class _MeasurementProps:
                 root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
                 placed_at_cursor = True
             manual = getattr(self, "manual_placement", False)
+            combined = self.add_to_current and state.root(context) is not None
             folds = ()
             arranged = None
             if self.kind == "shirt":
@@ -900,8 +962,12 @@ class _MeasurementProps:
                 _check_starting_pieces(garment, mesh, positions, skin)
                 if self.kind in ("trousers", "tshirt"):
                     bent = _wrap_starter(context, garment, mesh, positions, mesh.pieces)
-                    if bent is not positions:
+                    if self.kind == "trousers" or bent is not positions:
                         arranged = mesh, bent
+                    if self.kind == "trousers" and not combined:
+                        surface = _clearance_surface(context)
+                        if surface is not None:
+                            _check_trouser_stitches(mesh, bent, surface, mesh.pieces)
                 if self.pockets and skin is not None:
                     surface = _clearance_surface(context)
                     for group in starter_jacket.shoulder_groups(garment, mesh, mesh.pieces):
@@ -922,6 +988,7 @@ class _MeasurementProps:
             at_cursor=placed_at_cursor,
             unclear=unclear,
             pockets=self.pockets,
+            combined=combined,
         )
         target = context.scene.designblender.body
         if manual and target is not None:
@@ -939,7 +1006,7 @@ class _MeasurementProps:
         return {"FINISHED"}
 
 
-def _placement_report(kind, has_body, at_cursor, unclear, pockets=False):
+def _placement_report(kind, has_body, at_cursor, unclear, pockets=False, combined=False):
     """Return `(report_level, message)` for starter placement feedback."""
     cursor_note = ""
     if has_body and at_cursor:
@@ -958,6 +1025,8 @@ def _placement_report(kind, has_body, at_cursor, unclear, pockets=False):
         return "WARNING", f"{cursor_note} {clear_note}".strip()
     if cursor_note:
         return "INFO", cursor_note
+    if kind == "trousers" and combined and has_body:
+        return "INFO", "Sew the outfit with Gravity off. Turn Gravity on once the seams have closed."
     if kind == "hooded_jacket" and not at_cursor:
         if pockets:
             return "INFO", "Simulate with Gravity and Stop When Settled on."

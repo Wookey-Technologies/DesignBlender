@@ -589,6 +589,23 @@ class StarterHelpersTest(unittest.TestCase):
         self.assertLess(values["hem_girth"], .46)
         self.assertAlmostEqual(values["hip_girth"], values["waist_girth"], places=5)
 
+    def test_trouser_tape_follows_the_larger_calf_across_the_torso_center(self):
+        guides = self._sample_guides()
+        for leg in guides[-2:]:
+            leg.rotation = body_guides._limb_rotation(np.array([-.04, 0., -1.]))
+        legs = [_make_cylinder(radius=r, length=.76, transform=_rot_matrix((0, 0, 1), 0., (x, 0., .44)))
+                for x, r in ((-.115, .055), (.065, .08), (.4, .12))]
+        fit = starters.measurements_from_guides("trousers", guides, *_merge_meshes(*legs))
+        self.assertAlmostEqual(fit["hem_girth"], math.tau * .08 + .025, delta=.002)
+        self.assertAlmostEqual(fit["thigh_girth"], math.tau * .08, delta=.001)
+
+    def test_trouser_tape_does_not_count_joined_thighs_as_one_leg(self):
+        guides = self._sample_guides()
+        joined = _make_cylinder(radius=.17, length=.76, transform=_rot_matrix((0, 0, 1), 0., (0., 0., .44)))
+        fit = starters.measurements_from_guides("trousers", guides, *joined)
+        self.assertLess(fit["thigh_girth"], .7)
+        self.assertLess(fit["hem_girth"], .4)
+
     def test_wide_tshirt_hem_stays_open_and_sleeves_clear_the_sides(self):
         guides = self._sample_guides()
         for arm, sign in zip(guides[2:4], (1, -1)):

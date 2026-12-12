@@ -34,7 +34,14 @@ The hem fits over the calf and ends at the ankle. **Hem Girth** measures one
 leg. **Ease** adds room at the hips and thighs and a smaller amount at the
 waist. A [Waist attachment](#attaching-to-the-body) keeps the trousers up even
 on a straight-sided mannequin. To restore the starting fit, select all four
-panels and use **Reset** with the same body selected.
+panels and use **Reset** with the same body selected. Panels you moved with
+the guided controls return to your edited placement.
+
+When adding trousers under a top with **Add to Current Garment**, sew with
+**Gravity** off. Turn it on once the seams close. If the simulation has
+stopped, press **Simulate** again. This gives the top time to close before
+its weight pulls on the trousers. If the waist cannot fit under the top,
+move the top out a little and try again.
 
 For the [Hooded Jacket](hooded-jacket.md) with **Patch Pockets**, leave
 **Gravity** and **Stop When Settled** on and press **Simulate** once.

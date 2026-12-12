@@ -2403,18 +2403,28 @@ def _trouser_measurements(torso, legs, waist, hip, scale, vertices, triangles):
     """Take a level tape around the seat, bridging the hollow between the legs."""
     from . import measure
 
+    def tape(loop):
+        return measure._girth_from_loop(loop, torso.location, (1., 0., 0.), (0., 1., 0.)).tape_length
+
     def girth(z, fallback):
         if vertices is None or triangles is None:
             return fallback
         loops = _slice_closed_loops(vertices, triangles, np.array([0., 0., 1.]), z, 1e-11 * scale)
-        if z < crotch:
-            # A single loop across touching thighs is not one leg.
-            loops = [loop for loop in loops if not loop[:, 0].min() < torso.location[0] < loop[:, 0].max()]
         if not loops:
             return fallback
-        loop = max(loops, key=lambda p: np.ptp(p[:, :2], axis=0).sum())[:, :2]
-        tape = loop[measure._hull_2d(loop)]
-        return float(np.linalg.norm(np.roll(tape, 1, axis=0) - tape, axis=1).sum())
+        if z >= crotch:
+            return tape(max(loops, key=lambda p: np.ptp(p[:, :2], axis=0).sum()))
+        # Follow each leg, even when a calf crosses the middle of the torso.
+        sections = []
+        for leg in legs:
+            axis = placement.rotation_matrix(leg.rotation)[:, 2]
+            if abs(axis[2]) < 1e-6:
+                return fallback
+            center = leg.location + axis * ((z - leg.location[2]) / axis[2])
+            sections.append(body_guides._nearest_region(loops, center, max(leg.start_radius, leg.end_radius)))
+        if sections[0] is sections[1]:  # One loop around touching thighs.
+            return fallback
+        return max((tape(loop) for loop in sections if loop is not None), default=fallback)
 
     crotch = torso.location[2]
     waist_height = _TROUSER_WAIST * torso.length
@@ -2889,78 +2899,143 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
         return
 
 
+@dataclass
+class _TrouserPanel:
+    piece: Piece
+    leg: document.Guide
+    inner: list
+    outer: list
+    waist: list
+
+
 def trouser_panels(garment):
-    """Find a fitted set by the four waist edges held together on two leg guides."""
+    """Find the waist, rise and leg seams, even after splitting edges."""
     guides = {g.id: g for g in garment.guides if g.name.startswith(("Left Leg", "Right Leg"))}
     torsos = [g for g in garment.guides if g.name.startswith("Torso")]
-    if not guides or not torsos:
+    if not guides or not torsos or not garment.attachments:
         return
-    panels = {p.outline[3].id: p for p in garment.pieces if len(p.outline) == 6 and p.placement
-              and p.placement.guide in guides and p.placement.wrap == _LEG_WRAP and p.placement.tilt == math.pi}
+    owners = {e.id: p for p in garment.pieces if p.placement and p.placement.guide in guides for e in p.outline}
+    sewn, rise = set(), set()
+    for seam in garment.seams:
+        edges = {s.edge for s in seam.a + seam.b}
+        if edges <= owners.keys():
+            sewn.update(edges)
+            if len({owners[e].placement.guide for e in edges}) == 2:
+                rise.update(edges)
     for band in garment.attachments:
-        if band.region != "waist" or len(band.spans) != 4 or any(s.edge not in panels for s in band.spans):
+        waist = {s.edge for s in band.spans}
+        if not waist <= owners.keys():
             continue
-        pieces = [panels[s.edge] for s in band.spans]
-        legs = {p.placement.guide for p in pieces}
-        if len(legs) != 2:
+        pieces = {owners[e].id for e in waist}
+        legs = {owners[e].placement.guide for e in waist}
+        if len(pieces) != 4 or len(legs) != 2:
             continue
         middle = np.mean([guides[leg].location for leg in legs], axis=0)
         torso = min(torsos, key=lambda g: np.linalg.norm(middle - g.location))
-        # Leave custom placements and unrelated garments alone.
         if np.linalg.norm(middle - torso.location) > .12 * torso.length:
             continue
-        if all(math.isclose(p.placement.height + _TROUSER_WAIST * torso.length,
-                            min(edge_curve(p, p.outline[3])[:, 1])) and
-               np.allclose(p.placement.rotation, (1., 0., 0., 0.)) for p in pieces):
-            yield torso, pieces, max(guides[leg].length for leg in legs)
+        panels = []
+        for piece in garment.pieces:
+            if piece.id not in pieces:
+                continue
+            # The hem is open. The two sewn paths meet opposite ends of the waist.
+            first, last, top = [], [], []
+            for edge in piece.outline:
+                if edge.id in waist:
+                    top.append(edge)
+                elif edge.id in sewn:
+                    (last if top else first).append(edge)
+            if not first or not last:
+                break
+            if first[-1].id in rise:
+                inner, outer = first, last
+            elif last[0].id in rise:
+                inner, outer = last, first
+            else:
+                break
+            panels.append(_TrouserPanel(piece, guides[piece.placement.guide], inner, outer, top))
+        if len(panels) == 4:
+            yield torso, panels
 
 
-def trouser_positions(torso, pieces, length, mesh, positions, skin):
+def _automatic_trouser_panel(panel, torso, base):
+    """A guided edit replaces the fitted offset with a distance along the normal."""
+    place = panel.piece.placement
+    points = base.points if base else panel.piece.points
+    waist = min(points[v][1] for e in panel.waist for v in (e.start, e.end))
+    forward = placement.rotation_matrix(torso.rotation)[:, 1]
+    local = placement.rotation_matrix(panel.leg.rotation).T @ forward
+    normal = placement.guide_frame(panel.leg, place.around, place.height)[3]
+    return (place.wrap == _LEG_WRAP and place.tilt == math.pi
+            and math.isclose(place.height + _TROUSER_WAIST * torso.length, waist)
+            and np.allclose(place.rotation, (1., 0., 0., 0.))
+            and abs(math.sin(place.around - math.atan2(local[1], local[0]))) < 1e-6
+            and np.linalg.norm(np.cross(place.location, normal)) > 1e-7 * torso.length)
+
+
+def trouser_positions(torso, panels, base, mesh, positions, skin):
     """Roll the four panels around separate legs below the fork and one waist above."""
+    length = max(p.leg.length for p in panels)
     frame = placement.rotation_matrix(torso.rotation)
     local = (skin.verts - torso.location) @ frame
     size = torso.length
     gap = .005 * size
-    local = local[np.abs(local[:, 0]) <= 1.08 * torso.start_radius]
-    # Sample overlapping bands of skin. Use the wider of the two legs
-    # so that the two sides of the pattern start symmetrically.
+    # Follow the gap between the legs down from the fork. A shifted calf
+    # can extend past the torso on either side.
+    local = local[(local[:, 2] < -.1 * size) | (np.abs(local[:, 0]) <= 1.08 * torso.start_radius)]
+    legs = {p.leg.id: p.leg for p in panels}
+    axes = [frame.T @ placement.rotation_matrix(g.rotation)[:, 2] for g in legs.values()]
+    slope = np.mean([axis[0] / axis[2] for axis in axes if abs(axis[2]) > 1e-6] or [0.])
     levels = np.linspace(-max(length, size), .4 * size, 38)
     shapes = []
     for level in levels:
         near = local[np.abs(local[:, 2] - level) <= .055 * size]
         if len(near):
             low, high = near[:, 1].min(), near[:, 1].max()
-            shapes.append([level, np.abs(near[:, 0]).min(), np.abs(near[:, 0]).max(),
+            center = 0.
+            if level < -.1 * size:
+                x = near[:, 0]
+                split = level * slope
+                left, right = x[x < split], x[x >= split]
+                if len(left) and len(right):
+                    center = .5 * (left.max() + right.min())
+            distance = np.abs(near[:, 0] - center)
+            shapes.append([level, center, distance.min(), distance.max(),
                            (high + low) / 2, (high - low) / 2])
     if not shapes:
         return None
     heights, *profiles = np.array(shapes).T
     result = positions.copy()
-    for piece in pieces:
+    for panel in panels:
+        if not _automatic_trouser_panel(panel, torso, base):
+            continue
+        piece = panel.piece
         rows = mesh.vertex_piece == mesh.pieces.index(piece.id)
         x, y = mesh.rest[rows].T
-        # The fork is lower than the hip, on opposite edges of front and back.
-        front = piece.points[piece.outline[2].start][1] < piece.points[piece.outline[5].start][1]
         offset = (positions[rows].mean(axis=0) - torso.location) @ frame
         side, face = np.sign(offset[:2])
 
-        def profile(indices):
-            path = np.vstack([curves.sample(edge_curve(piece, piece.outline[k]), 64) for k in indices])
+        def profile(edges):
+            path = np.vstack([curves.sample(edge_curve(piece, edge), 64) for edge in edges])
             if path[0, 1] > path[-1, 1]:
                 path = path[::-1]
             return np.interp(y, path[:, 1], path[:, 0])
 
-        inner = profile((1, 2) if front else (4, 5))
-        outer = profile((4, 5) if front else (1, 2))
+        inner, outer = profile(panel.inner), profile(panel.outer)
         if np.any(np.abs(inner - outer) < 1e-6 * size):
             return None
         # Distance across this row, from side seam to inseam or center.
         t = np.clip((x - outer) / (inner - outer), 0., 1.)
-        waist = edge_curve(piece, piece.outline[3])[:, 1]
+        waist = np.concatenate([edge_curve(piece, e)[:, 1] for e in panel.waist])
         # Level the back waist, leaving the extra seat length below it.
         z = y - waist.min() + _TROUSER_WAIST * size
         z -= t * np.ptp(waist) * np.clip((y - waist.min()) / (.3 * size) + 1, 0, 1)
-        inside, outside, middle, depth = [np.interp(z, heights, p) for p in profiles]
+        if base is not None:
+            # Start a longer size at the original ankle, clear of the foot.
+            ankle = min(base.points[v][1] for v in piece.points) - piece.placement.height
+            if z.min() < ankle < 0:
+                z = np.maximum(z, z * (ankle / z.min()))
+        center, inside, outside, middle, depth = [np.interp(z, heights, p) for p in profiles]
         pad = .021 * size + .027 * size * np.clip(1 - np.abs(z) / (.18 * size), 0, 1)
         outside += pad
         inside = np.maximum(gap, inside - pad)
@@ -2980,7 +3055,7 @@ def trouser_positions(torso, pieces, length, mesh, positions, skin):
         # Keep the inseams open where the thighs nearly touch.
         space = gap + .032 * size * np.clip(1 - np.abs(z + .15 * size) / (.15 * size), 0., 1.) * t
         out = middle + face * (space + (depth + pad) * along)
-        result[rows] = np.column_stack([side * across, out, z]) @ frame.T + torso.location
+        result[rows] = np.column_stack([center + side * across, out, z]) @ frame.T + torso.location
     return result
 
 
@@ -3779,14 +3854,14 @@ def _merge_garment(target, source, replace_default_fabric=False):
         qb = np.asarray(b.rotation, dtype=float)
         return abs(float(qa @ qb)) >= 1.0 - 1e-5
 
-    target_used_guides = {
-        p.placement.guide for p in target.pieces
-        if p.placement is not None and p.placement.guide is not None
-    }
-    src_used_guides = {
-        p.placement.guide for p in src.pieces
-        if p.placement is not None and p.placement.guide is not None
-    }
+    def used_guides(garment):
+        used = {p.placement.guide for p in garment.pieces if p.placement and p.placement.guide}
+        # Trouser panels refer to the legs, but their shared waist needs the torso too.
+        used.update(torso.id for torso, *_ in trouser_panels(garment))
+        return used
+
+    target_used_guides = used_guides(target)
+    src_used_guides = used_guides(src)
     target_had_guides = bool(target.guides)
     existing_guide_names = {g.name for g in target.guides}
     for g in src.guides:
