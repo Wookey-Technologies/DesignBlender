@@ -1190,7 +1190,8 @@ pose, including smoothing, thickness and hand edits. Choose **Show > Finished**
 to see it and check its surface details, including piping and binding.
 **Finished triangles** names the object and body, gives a nearby point in
 world coordinates and marks the affected triangles in orange. Use the marks
-to inspect the finished surface. The selection icons apply to simulated cloth.
+to inspect the finished surface. The selection icons switch to the simulated
+cloth and select its vertices. Check again after a change of frame or pose.
 
 A dart, pleat or cut can leave sewn neighbours overlapping by a fraction of a
 millimeter along their shared seam. Check Garment lists these overlaps, but you
@@ -1480,6 +1481,9 @@ per Level** puts all levels in one file; they overlap until the engine's LOD
 system is configured. Export checks every destination before writing any level.
 It warns if the finished mesh or an exported level crosses the chosen body
 in the current pose. Inspect the named object before using the files.
+For glTF, apply any extra modifiers you want to keep on a level before
+exporting. The check and the file include skinning and leave out other
+unapplied modifiers.
 Choose a new name or move older exports first; existing files are kept.
 Exports include the current rig and skin weights,
 without animation clips. Check the pose and material in your destination

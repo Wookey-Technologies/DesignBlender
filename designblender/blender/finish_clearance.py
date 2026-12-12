@@ -10,6 +10,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+from .. import solver
 from ..core import checks, drape, finish, measure
 from ..export import body_record
 from . import body, drape_record, shape_object
@@ -179,7 +180,7 @@ def _signed(tree, points, surface):
     return length, direction
 
 
-def enclosed(points, triangles, bp, bt, inside):
+def enclosed(points, triangles, bp, bt, inside, crossings=()):
     """Without a crossing, a whole connected patch must be inside or outside.
 
     A folded sliver or a cap over a hole can give a wrong nearest normal.
@@ -187,15 +188,11 @@ def enclosed(points, triangles, bp, bt, inside):
     """
     if not inside.any():
         return inside
-    parent = np.arange(len(points))
-    faces = triangles
-    while len(faces):
-        labels = parent[faces]
-        low = labels.min(axis=1)
-        np.minimum.at(parent, labels, low[:, None])
-        while not np.array_equal(parent, higher := parent[parent]):
-            parent = higher
-        faces = faces[labels.max(axis=1) != low]
+    parent = solver.components(len(points), triangles)
+    if len(crossings):
+        inside = inside & ~np.isin(parent, parent[triangles[crossings, 0]])
+        if not inside.any():
+            return inside
     patches, first = np.unique(parent[inside], return_index=True)
     confirmed = checks.check_body_penetration(bp, bt, points[inside][first])
     return inside & np.isin(parent, patches[confirmed.vertices])
@@ -204,10 +201,11 @@ def enclosed(points, triangles, bp, bt, inside):
 @contextmanager
 def enabled(context, objects):
     """Blender returns the unmodified mesh for objects disabled in the viewport."""
+    from . import finished_mesh
     hidden = [obj for obj in objects if obj.hide_viewport]
     try:
         for obj in hidden:
-            obj.hide_viewport = False
+            finished_mesh.enable_in_viewport(obj)
         yield
     finally:
         for obj in hidden:

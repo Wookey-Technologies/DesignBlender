@@ -294,6 +294,48 @@ def test_check_finished_mesh_shows_crossing_on_the_shell(ui):
     text = ' '.join(label for label, _, _ in content.labels)
     assert 'Linen skirt crosses Dress form' in text, text
     yield from panel_picture(ui, check_tools.DESIGNBLENDER_PT_checks, 'finished-crossing')
+    batches = check_tools._mark_batches.copy()
+    assert set(batches) == {'TRIS', 'LINES'}
+    ui.area.tag_redraw()
+    yield
+    assert batches == check_tools._mark_batches
+    with ui.context():
+        assert bpy.ops.designblender.check_garment() == {'FINISHED'}
+    yield
+    assert all(check_tools._mark_batches[k] is not batch for k, batch in batches.items())
+
+
+def test_check_select_simulated_finding_from_finished_and_undo(ui):
+    from blender.test_check_tools import _make_cylinder_object, _make_draped_tube
+    from designblender.blender import finished_mesh
+
+    _clear_scene()
+    root, cloth, _ = _make_draped_tube()
+    target = _make_cylinder_object()
+    bpy.context.scene.designblender.body = target
+    finished_mesh.create(root, store.load(root))
+    target.location.x = .06
+    yield from _setup_3d_view(ui, target=(0., 0., .5), distance=1.05)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Show finished garment')
+        assert bpy.ops.designblender.check_garment() == {'FINISHED'}
+    yield
+    assert cloth.hide_viewport
+    inside = next(f for f in check_tools._findings if f.kind == 'body_penetration')
+    assert inside.count and any(f.kind == 'finished_crossing' for f in check_tools._findings)
+    with ui.context():
+        assert bpy.ops.designblender.select_check_finding(kind=inside.kind) == {'FINISHED'}
+    yield
+    assert bpy.context.edit_object == cloth and not cloth.hide_viewport
+    assert root.designblender_finish.show == 'SIMULATED'
+    cloth.update_from_editmode()
+    assert {v.index for v in cloth.data.vertices if v.select} == set(inside.vertices)
+    ui.screenshot('checks-selected-simulation')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert bpy.context.mode == 'OBJECT'
+    assert state.root(bpy.context).designblender_finish.show == 'FINISHED'
 
 
 def test_check_stale_results_hide_old_ok_and_warn_at_finish(ui):

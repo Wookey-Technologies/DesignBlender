@@ -160,6 +160,20 @@ class FinishClearanceTest(unittest.TestCase):
         self.assertIn('is inside', found.message)
         self.assertEqual(found.count, len(surface(obj)[1]))
 
+    def test_crossing_outer_ring_does_not_hide_a_buried_lining(self):
+        from designblender.blender import finish_checks
+        sample = ring(layers=2, layer_gap=-.035)
+        root = sample[0]
+        obj = create(sample)
+        root.designblender_finish.thickness = False
+        collision = body.read(bpy.context, cylinder())
+        outer, lining = finish_checks.findings(bpy.context, root, collision)
+        self.assertIn('crosses', outer.message)
+        self.assertIn('is inside', lining.message)
+        self.assertEqual(lining.count, len(surface(obj)[1]) // 2)
+        self.assertLess(np.linalg.norm(lining.detail['marks'][:, :, :2], axis=2).max(), .16)
+        self.assertEqual(finish_checks.export_warnings(bpy.context, root), [outer.message, lining.message])
+
     def test_density_leaves_an_untracked_or_hand_cut_mesh_in_place(self):
         from designblender.blender import finish_edits
         cylinder()

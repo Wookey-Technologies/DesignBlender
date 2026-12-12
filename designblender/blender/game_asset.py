@@ -49,7 +49,10 @@ def shown(root):
 
 def _hide(obj, hidden):
     if obj.hide_viewport != hidden:
-        obj.hide_viewport = hidden
+        if hidden:
+            obj.hide_viewport = True
+        else:
+            finished_mesh.enable_in_viewport(obj)
     if obj.hide_render != hidden:
         obj.hide_render = hidden
     if not hidden and obj.name in bpy.context.view_layer.objects and obj.hide_get():
@@ -523,6 +526,22 @@ class DESIGNBLENDER_OT_stop_game_asset(Operator):
         return {'FINISHED'}
 
 
+def _export_warnings(context, root, objects, kind):
+    """Check glTF levels with skinning but without unapplied modifiers."""
+    from . import finish_checks
+    skipped = [m for obj in objects for m in obj.modifiers
+               if kind == 'GLTF' and m.show_viewport and m.type != 'ARMATURE']
+    warnings = [f'glTF leaves out {m.name} on {m.id_data.name}. Apply it before export to keep its effect.'
+                for m in skipped]
+    try:
+        for modifier in skipped:
+            modifier.show_viewport = False
+        return warnings + finish_checks.export_warnings(context, root, objects)
+    finally:
+        for modifier in skipped:
+            modifier.show_viewport = True
+
+
 def export(context, root, path, kind, separate, report=None):
     """Write the levels and their armature. Returns the files written."""
     objects = levels(root)
@@ -547,8 +566,7 @@ def export(context, root, path, kind, separate, report=None):
         if rig:
             rig.hide_viewport = False
             rig.hide_set(False)
-        from . import finish_checks
-        for warning in finish_checks.export_warnings(context, root, objects):
+        for warning in _export_warnings(context, root, objects, kind):
             if report:
                 report({'WARNING'}, warning)
             else:
@@ -559,7 +577,8 @@ def export(context, root, path, kind, separate, report=None):
             layer.objects.active = group[0]
             if kind == 'GLTF':
                 bpy.ops.export_scene.gltf(filepath=target, export_format='GLB', use_selection=True, export_animations=False,
-                                          export_yup=True, export_skins=rig is not None, export_extras=False)
+                                          export_yup=True, export_skins=rig is not None, export_extras=False,
+                                          export_apply=False)
             else:
                 bpy.ops.export_scene.fbx(filepath=target, use_selection=True, object_types={'ARMATURE', 'MESH'},
                                          bake_anim=False, add_leaf_bones=False, mesh_smooth_type='FACE',

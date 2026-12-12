@@ -80,6 +80,14 @@ def refresh_graphics(root, piece_ids):
     obj.data[_PIECES] = piece_ids
 
 
+def enable_in_viewport(obj):
+    """Catch up with animation Blender skipped while the mesh was disabled."""
+    obj.hide_viewport = False
+    for block in (obj, obj.data, obj.data.shape_keys):
+        if block and block.animation_data:
+            block.update_tag(refresh={'TIME'})
+
+
 def show(root, finished):
     """Show one surface in both the viewport and renders."""
     from . import game_asset
@@ -93,7 +101,10 @@ def show(root, finished):
         if obj is not None:
             if obj.hide_viewport != hidden:
                 changed = True
-                obj.hide_viewport = hidden
+                if hidden:
+                    obj.hide_viewport = True
+                else:
+                    enable_in_viewport(obj)
             if obj.hide_render != hidden:
                 obj.hide_render = hidden
             # Also clear a hide performed with H when this surface is selected.
@@ -162,7 +173,8 @@ def _set_density(self, value):
 
 
 def _clearance(obj):
-    from . import finish_armature, finish_clearance, finish_edits, surface_parts
+    from . import check_tools, finish_armature, finish_clearance, finish_edits, surface_parts
+    check_tools.invalidate()
     attached = obj.get(finish_armature._RIG)
     if (obj.mode == 'OBJECT' and (attached or obj.data.get(finish_clearance._BODY))
             and finish_edits.tracked_layout(obj.data)):

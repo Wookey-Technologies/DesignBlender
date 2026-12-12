@@ -312,6 +312,41 @@ class GameAssetTest(unittest.TestCase):
         self.assertTrue(finished.hide_viewport)
         self.assertFalse(level.hide_viewport)
 
+    def test_gltf_checks_the_level_without_an_unapplied_correction(self):
+        from blender.test_check_tools import _make_cylinder_object
+        from blender.test_finish_clearance import surface
+        from designblender.blender import body
+        from designblender.core import checks
+        root, _, _ = _make_draped_tube()
+        finished_mesh.create(root, store.load(root))
+        level, = make(root, (5000,))
+        target = _make_cylinder_object()
+        bpy.context.scene.designblender.body = target
+        collision = body.read(bpy.context, target)
+        level.location.x += .05
+        modifier = level.modifiers.new('Fit to body', 'DISPLACE')
+        modifier.direction = 'X'
+        modifier.mid_level = 0
+        modifier.strength = -.05
+
+        def crossings(obj):
+            return checks.check_surface_crossings(*surface(obj), collision.positions, collision.triangles).count
+
+        self.assertEqual(crossings(level), 0)
+        messages = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder, 'level.glb'))
+            game_asset.export(bpy.context, root, path, 'GLTF', False,
+                              report=lambda level, text: messages.append(text))
+            before = set(bpy.context.scene.objects)
+            bpy.ops.import_scene.gltf(filepath=path)
+            imported, = [o for o in bpy.context.scene.objects if o not in before and o.type == 'MESH']
+            self.assertGreater(crossings(imported), 0)
+        self.assertTrue(any(level.name + ' crosses ' + target.name in w for w in messages), messages)
+        self.assertTrue(any(modifier.name in w and level.name in w for w in messages), messages)
+        self.assertTrue(modifier.show_viewport)
+        self.assertEqual(crossings(level), 0)
+
     def test_export_checks_all_actual_destinations_before_writing(self):
         root, _, _ = self.fixture()
         objects = make(root, (260, 120))

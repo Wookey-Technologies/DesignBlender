@@ -24,28 +24,34 @@ def _affected(points, triangles, tree, surface):
     bp, bt, _ = surface
     cloth = BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
     pairs = np.asarray(cloth.overlap(tree), int).reshape(-1, 2)
+    crossing = np.zeros(len(triangles), bool)
     if len(pairs):
         # Reject mere edge contact using the same test as the simulated cloth.
         hit = checks._triangles_intersect(
             np.concatenate((points, bp)), np.concatenate((triangles, bt + len(points))),
             pairs[:, 0], pairs[:, 1] + len(triangles))
-        if hit.any():
-            return np.unique(pairs[hit, 0]), 'crosses'
+        crossing[pairs[hit, 0]] = True
     distance, _ = finish_clearance._signed(tree, points, surface)
     # Blender's overlap test skips coplanar faces. Test just the contact area.
     touching = np.flatnonzero((np.abs(distance) <= 1e-10)[triangles].any(axis=1))
     if len(touching):
         found = checks.check_surface_crossings(points, triangles[touching], bp, bt)
-        if found.count:
-            return touching[found.triangles], 'crosses'
-    inside = finish_clearance.enclosed(points, triangles, bp, bt, distance < -1e-10)
-    return np.flatnonzero(inside[triangles].any(axis=1)), 'is inside'
+        crossing[touching[found.triangles]] = True
+    faces = np.flatnonzero(crossing)
+    if len(faces):
+        yield faces, 'crosses'
+    # A separate lining can be buried even when the outer shell crosses.
+    inside = finish_clearance.enclosed(points, triangles, bp, bt, distance < -1e-10, faces)
+    buried = np.flatnonzero(inside[triangles].any(axis=1))
+    if len(buried):
+        yield buried, 'is inside'
 
 
 def _piece(obj, data, face, names):
     attribute = data.attributes.get(shape_object._PIECE)
-    if attribute and attribute.domain == 'FACE':
-        index = attribute.data[data.loop_triangles[face].polygon_index].value
+    polygon = data.loop_triangles[face].polygon_index
+    if attribute and attribute.domain == 'FACE' and polygon < len(attribute.data):
+        index = attribute.data[polygon].value
         pieces = obj.data.get(finished_mesh._PIECES, ())
         if 0 <= index < len(pieces) and pieces[index] in names:
             return ' on ' + names[pieces[index]]
@@ -67,26 +73,29 @@ def findings(context, root, collision, levels=()):
         graph = context.evaluated_depsgraph_get()
         for obj in items:
             evaluated = obj.evaluated_get(graph)
-            data = evaluated.data
             if not evaluated.is_evaluated:
                 message = f'Enable {obj.name} in this view layer to check it against {target.name}.'
                 result.append(checks.Finding('finished_crossing', 'Finished triangles', message,
                                               0, np.empty(0, int), skipped=True))
                 continue
-            if not len(data.polygons):
-                continue
-            world = np.array(evaluated.matrix_world)
-            points = finish_clearance._positions(data) @ world[:3, :3].T + world[:3, 3]
-            triangles = finish_clearance._triangles(data)
-            faces, problem = _affected(points, triangles, tree, surface)
-            if not len(faces):
-                continue
-            marks = points[triangles[faces]]
-            piece = _piece(obj, data, int(faces[0]), names)
-            near = ', '.join(f'{v:.4f}' for v in marks[0].mean(axis=0))
-            message = f'{obj.name} {problem} {target.name}{piece} near ({near}) m in world space.'
-            result.append(checks.Finding('finished_crossing', 'Finished triangles', message,
-                                          len(faces), np.empty(0, int), detail={'marks': marks, 'object': obj.name}))
+            # In Edit Mode evaluated.data can have no faces or empty attributes.
+            data = evaluated.to_mesh()
+            try:
+                if not len(data.polygons):
+                    continue
+                world = np.array(evaluated.matrix_world)
+                points = finish_clearance._positions(data) @ world[:3, :3].T + world[:3, 3]
+                triangles = finish_clearance._triangles(data)
+                for faces, problem in _affected(points, triangles, tree, surface):
+                    marks = points[triangles[faces]]
+                    piece = _piece(obj, data, int(faces[0]), names)
+                    near = ', '.join(f'{v:.4f}' for v in marks[0].mean(axis=0))
+                    message = f'{obj.name} {problem} {target.name}{piece} near ({near}) m in world space.'
+                    result.append(checks.Finding('finished_crossing', 'Finished triangles', message,
+                                                  len(faces), np.empty(0, int),
+                                                  detail={'marks': marks, 'object': obj.name}))
+            finally:
+                evaluated.to_mesh_clear()
     return result
 
 
