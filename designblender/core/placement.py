@@ -2,6 +2,7 @@
 """Where pieces start in 3D, from their Placement."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -40,7 +41,17 @@ def positions(garment, piece, rest):
             f"{piece.name} is placed on missing guide {placement.guide}; "
             "choose another guide or clear it"
         )
-    return _place_on_guide(guide, placement, rest, piece.name)
+    # The copy's translation records the separation at the guide origin.
+    # Carry that part around the bend while keeping the shared translation.
+    from . import layers
+    offset = 0.
+    if placement.wrap and garment.seams:
+        stack = layers._stacks(garment, [p.id for p in garment.pieces])[piece.id]
+        base = next(p.placement for p in garment.pieces if p.id in stack)
+        if base and base != placement and replace(base, location=placement.location) == placement:
+            normal = rotation_matrix(placement.rotation) @ guide_frame(guide, placement.around, placement.height)[3]
+            offset = np.subtract(placement.location, base.location) @ normal
+    return _place_on_guide(guide, placement, rest, piece.name, offset)
 
 
 def move_origin(garment, piece, origin, angle):
@@ -87,7 +98,7 @@ def guide_frame(guide, around, height):
             rot @ np.array([inv_sec * cos_a, inv_sec * sin_a, -sin_b]))
 
 
-def _place_on_guide(guide, placement, rest, piece_name):
+def _place_on_guide(guide, placement, rest, piece_name, offset=0.):
     """Roll 2D pattern points onto a cylinder or cone guide without stretching."""
     slope = (guide.end_radius - guide.start_radius) / guide.length
     radius = guide.start_radius + slope * placement.height
@@ -128,6 +139,10 @@ def _place_on_guide(guide, placement, rest, piece_name):
     half_bend = 0.5 * q * arc * arc * np.sinc(0.5 * angle / math.pi) ** 2
     cy = (2.0 * v + gamma * (u * u + v * v)) / (q + 1.0) - gamma * half_bend
     cn = -kappa * half_bend
+    if offset:
+        # Change in the unit normal from the origin to each point of the wrap.
+        factor = offset * kappa / q
+        cx, cy, cn = cx + factor * cx, cy - factor * gamma * half_bend, cn + factor * cn
 
     world_origin, *frame = guide_frame(guide, placement.around, placement.height)
     basis = np.array(frame) @ rotation_matrix(placement.rotation).T

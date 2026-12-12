@@ -346,22 +346,14 @@ def set_fold(garment, line_ids, angle, direction="mountain"):
         line.fold = Fold(float(angle), direction)
 
 
-def _unused_cutout_name(garment, base):
-    names = {piece.name for piece in garment.pieces}
-    name, number = f"{base} Cutout", 1
-    while name in names:
-        number += 1
-        name = f"{base} Cutout {number}"
-    return name
-
-
 def line_to_piece(garment, line_id):
     """Make one new piece from a closed internal line, lying right over it."""
     piece, line = _find(garment, line_id, "lines")
     if not line.closed:
         raise EditError("Only closed lines can be made into pieces")
     local_curves = [editing.edge_curve(piece, edge) for edge in line.edges]
-    new_piece = editing._add_piece(garment, _unused_cutout_name(garment, piece.name), local_curves)
+    name = editing._unused_name({p.name for p in garment.pieces}, f"{piece.name} Cutout")
+    new_piece = editing._add_piece(garment, name, local_curves)
     new_piece.layout.position = editing._vec(editing.to_table(piece, new_piece.layout.position))
     new_piece.layout.rotation = piece.layout.rotation
     new_piece.grain, new_piece.fabric = piece.grain, piece.fabric

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import fabrics, measure, sewing
+from . import fabrics, layers, measure, sewing
 
 MAX_WELD_GAP = 0.005  # meters (5 mm)
 
@@ -102,7 +102,7 @@ def build(garment, shape, chains):
     chains = sewing.sewn_runs(garment, SimpleNamespace(chains=chains))
     pieces = {p.id: p for p in garment.pieces}
     active = np.array([pid in pieces and pieces[pid].state != "off" for pid in shape.pieces])
-    own, tris = shape.vertex_piece, shape.triangles
+    own, tris = shape.vertex_piece, layers.oriented_triangles(garment, shape)
     tris = tris[active[own[tris]].all(axis=1)]
     n = len(shape.positions)
     edges = _edges(tris)

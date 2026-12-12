@@ -505,6 +505,7 @@ def check_flipped_seams(positions, triangles, chains):
 
 def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
     """Run the garment checks, adding a body crossing row when needed."""
+    from .layers import oriented_triangles
     from .sewing import sewn_runs
     chains = sewn_runs(garment, mesh)
     moving, layers = None, ()
@@ -518,10 +519,11 @@ def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
                         detail={"deepest": 0.0}, skipped=True))
     crossing = (check_surface_crossings(positions, mesh.triangles, body_vertices, body_triangles, moving=moving)
                 if body_vertices is not None and body_triangles is not None else None)
+    surface = oriented_triangles(garment, mesh) if hasattr(mesh, 'vertex_piece') else mesh.triangles
     return [
         pen,
         check_cloth_crossings(positions, mesh.triangles, chains, moving=moving),
         check_open_seams(positions, chains, triangles=mesh.triangles, layers=layers),
         check_seam_lengths(garment, chains),
-        check_flipped_seams(positions, mesh.triangles, chains),
+        check_flipped_seams(positions, surface, chains),
     ] + ([crossing] if crossing is not None and crossing.count else [])

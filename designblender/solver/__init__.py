@@ -174,7 +174,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
     from .tacks import tack_holds
     from .hardware_weight import point_masses
     from ..core.sewing import sewn_runs
-    from ..core import surface_seams
+    from ..core import layers, surface_seams
 
     pieces = [garment.piece(p) for p in mesh.pieces]
     if not pieces:
@@ -239,13 +239,14 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
     warnings.extend(messages)
     masses, messages = point_masses(garment, mesh, metric, fabrics, triangle_fabric, hardware_footprints)
     warnings.extend(messages)
+    levels = layers.contact_layers(garment, pieces, chains, mesh.vertex_piece, positions)
     return ClothInput(
         separate(positions, mesh.triangles, sewn, fixed), rest, mesh.triangles, metric, fixed,
         sewn, fabrics, triangle_fabric, folds,
         [0 if c.gap else angle(seams[c.seam].fold) for c in chains],
         body_holds(garment, mesh, np.asarray(positions)), held, button_holds(garment, mesh),
         _elastic_segments(garment, mesh), any(p.shrink_warp or p.shrink_weft or (p.steam is not None and bool(p.steam.values)) for p in pieces),
-        [pieces[i].layer for i in mesh.triangle_piece] if len({p.layer for p in pieces}) > 1 else [],
+        [levels[i] for i in mesh.triangle_piece] if len(set(levels)) > 1 else [],
         [pieces[i].pressure if pieces[i].state == 'active' else 0 for i in mesh.triangle_piece]
         if any(p.pressure and p.state == 'active' for p in pieces) else [], masses,
         surface_names=[pieces[i].name for i in sorted({int(mesh.vertex_piece[v]) for c in chains if c.gap

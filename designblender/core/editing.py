@@ -337,8 +337,8 @@ def delete_pieces(garment, piece_ids):
     buttons.reconcile(garment)
 
 
-def _copy_pieces(garment, piece_ids):
-    """Copy pieces and complete seams, attachments and pairs, renewing IDs."""
+def _copy_pieces(garment, piece_ids, *, cloth_only=False):
+    """Copy pieces and complete seams and pairs, optionally leaving fittings and finishes behind."""
     new = {}  # old ID -> new ID
 
     def renew(old_id):
@@ -348,6 +348,8 @@ def _copy_pieces(garment, piece_ids):
     copies = []
     for piece_id in piece_ids:
         piece = copy.deepcopy(garment.piece(piece_id))
+        if cloth_only:
+            piece.graphics, piece.buttons, piece.buttonholes, piece.hardware = [], [], [], []
         piece.id = renew(piece.id)
         piece.points = {renew(i): p for i, p in piece.points.items()}
         for edge in piece_edges(piece):
@@ -363,19 +365,32 @@ def _copy_pieces(garment, piece_ids):
         piece.pins, piece.tack_points = [], []
         piece.placement = None
         if piece.symmetry is not None:
-            piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items()}
+            piece.symmetry = {new[a]: new[b] for a, b in piece.symmetry.items() if a in new}
         copies.append(piece)
     from . import buttons
     buttons.remap_copies(copies, new)
     garment.pieces.extend(copies)
 
     for seam in list(garment.seams):
+        if cloth_only and seam.zipper is not None:
+            continue
         if all(span.edge in new for span in seam.a + seam.b):
             seam = copy.deepcopy(seam)
-            seam.id = garment.new_id("seam")
+            seam.id = renew(seam.id)
             for span in seam.a + seam.b:
                 span.edge = new[span.edge]
             garment.seams.append(seam)
+    if not cloth_only:
+        _copy_finishes(garment, new)
+    for pair in list(garment.pairs):
+        if pair.a in new and pair.b in new:
+            match = {new[a]: new[b] for a, b in pair.match.items() if a in new and b in new}
+            garment.pairs.append(Pair(
+                garment.new_id("pair"), new[pair.a], new[pair.b], pair.shape, pair.placement, match))
+    return copies, new
+
+
+def _copy_finishes(garment, new):
     for collection, kind in ((garment.attachments, 'attachment'), (garment.elastics, 'elastic'), (garment.trims, 'trim')):
         for item in list(collection):
             spans = [s for s in item.spans if s.edge in new]
@@ -391,12 +406,15 @@ def _copy_pieces(garment, piece_ids):
             for span in other.spans:
                 span.edge = new[span.edge]
             garment.stitches.append(other)
-    for pair in list(garment.pairs):
-        if pair.a in new and pair.b in new:
-            match = {new[a]: new[b] for a, b in pair.match.items() if a in new and b in new}
-            garment.pairs.append(Pair(
-                garment.new_id("pair"), new[pair.a], new[pair.b], pair.shape, pair.placement, match))
-    return copies, new
+
+
+def _unused_name(names, base):
+    name, number = base, 2
+    while name in names:
+        name = f"{base} {number}"
+        number += 1
+    names.add(name)
+    return name
 
 
 def duplicate_pieces(garment, piece_ids, offset):
@@ -408,12 +426,7 @@ def duplicate_pieces(garment, piece_ids, offset):
     copies, _ = _copy_pieces(garment, piece_ids)
     for piece in copies:
         base = re.sub(r" Copy(?: \d+)?$", "", piece.name) + " Copy"
-        name, number = base, 2
-        while name in names:
-            name = f"{base} {number}"
-            number += 1
-        piece.name = name
-        names.add(name)
+        piece.name = _unused_name(names, base)
         piece.layout.position = _vec(np.add(piece.layout.position, offset))
     return copies
 

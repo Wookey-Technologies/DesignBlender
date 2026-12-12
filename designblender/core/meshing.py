@@ -101,7 +101,7 @@ def build(garment, cdt, pieces=None, *, piece_mesher=None):
     from . import drape
     mesh.pattern = drape.pattern(garment)
     _surface_seams(garment, mesh)
-    _separate_sewn_edges(mesh)
+    _separate_sewn_edges(mesh, np.array([p.layer for p in pieces]))
     return mesh
 
 
@@ -122,9 +122,13 @@ def _surface_seams(garment, mesh):
             chain.gap = thickness + .0015
 
 
-def _separate_sewn_edges(mesh):
+def _separate_sewn_edges(mesh, layers):
     """Keep distinct interior edges distinct when their ends are sewn together."""
-    if not any((mesh.vertex_piece[c.a] == mesh.vertex_piece[c.b]).any() for c in mesh.chains):
+    # The same diagonal can also run across a corner of two joined layers.
+    if not any(c.seam.startswith('layer-')
+               or (mesh.vertex_piece[c.a] == mesh.vertex_piece[c.b]).any()
+               or (layers[mesh.vertex_piece[c.a]] != layers[mesh.vertex_piece[c.b]]).any()
+               for c in mesh.chains):
         return
     parent = np.arange(len(mesh.rest))
 
@@ -153,7 +157,10 @@ def _separate_sewn_edges(mesh):
     groups = {}
     for edge in owners:
         groups.setdefault(tuple(sorted(root(v) for v in edge)), []).append(edge)
-    fixed = {tuple(sorted((a, b))) for ids in mesh.edge_vertices.values() for a, b in zip(ids, ids[1:])}
+    # An internal line may be just one segment between two sewn points.
+    # Keep the pairings fixed, but let unsewn creases gain a midpoint.
+    fixed = {tuple(sorted((a, b))) for chain in mesh.chains for ids in (chain.a, chain.b)
+             for a, b in zip(ids, ids[1:])}
     split = {}
     rest, pieces = list(mesh.rest), list(mesh.vertex_piece)
     for edges in groups.values():
@@ -169,6 +176,15 @@ def _separate_sewn_edges(mesh):
             total -= 2
     if not split:
         return
+    for key, ids in mesh.edge_vertices.items():
+        path = [ids[0]]
+        for a, b in zip(ids, ids[1:]):
+            edge = tuple(sorted((a, b)))
+            if edge in split:
+                path.append(split[edge])
+            path.append(b)
+        if len(path) != len(ids):
+            mesh.edge_vertices[key] = np.array(path)
     # Subdivide both faces of each edge, keeping the front winding.
     faces, face_pieces = [], []
     for tri, piece in zip(mesh.triangles, mesh.triangle_piece):
