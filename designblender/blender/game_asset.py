@@ -253,7 +253,8 @@ def make(root, size, targets, occlusion):
             while True:
                 yield .37, f'Fitting LOD{number} to the cloth'
                 fitted = game_mesh.fit(model, surface, locked)
-                contacts = game_mesh.body_intersections(model, surface, fitted, collision)
+                contacts = np.union1d(game_mesh.body_intersections(model, surface, fitted, collision),
+                                      game_mesh.layer_intersections(model, surface, fitted))
                 if not len(contacts) or surface.count() >= model.surface.count():
                     break
                 # Keep contact areas detailed; simplify the rest of the cloth.
@@ -263,7 +264,7 @@ def make(root, size, targets, occlusion):
                 while True:
                     try:
                         next(reducing)
-                        yield .37, f'Keeping LOD{number} clear of the body'
+                        yield .37, f'Keeping LOD{number} clear of the body and layers'
                     except StopIteration as done:
                         surface = done.value[0]
                         break

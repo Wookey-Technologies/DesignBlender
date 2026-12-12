@@ -70,10 +70,16 @@ def _modifier(obj, kind):
 
 
 @lru_cache(maxsize=32)
+def layer_info(text, pieces):
+    """Layer numbers and fronts at the last finish, even after pattern edits."""
+    garment = document.loads(text)
+    ids = layers.turned_pieces(garment, pieces)
+    levels = {p.id: p.layer for p in garment.pieces}
+    return np.array([levels.get(pid, 0) for pid in pieces]), np.array([pid in ids for pid in pieces], bool)
+
+
 def turned(text, pieces):
-    """Fronts reversed when this mesh was sewn, even if the pattern has changed since."""
-    ids = layers.turned_pieces(document.loads(text), pieces) if text else set()
-    return np.array([pid in ids for pid in pieces], bool)
+    return layer_info(text, pieces)[1] if text else np.zeros(len(pieces), bool)
 
 
 def refresh_graphics(root, piece_ids):
@@ -218,8 +224,7 @@ def _clearance(obj):
     check_tools.invalidate()
     finish_animation.stop(obj.parent, 'Finish settings changed. Use Follow Animation again.')
     attached = obj.get(finish_armature._RIG)
-    if (obj.mode == 'OBJECT' and (attached or obj.data.get(finish_clearance._BODY))
-            and finish_edits.tracked_layout(obj.data)):
+    if obj.mode == 'OBJECT' and finish_edits.tracked_layout(obj.data):
         with finish_edits.automatic(obj), finish_edits.before_sculpt(obj.data):
             if attached:
                 finish_armature.clearance(obj)
@@ -563,6 +568,13 @@ def _create(root, garment, *, refresh_parts=True, edits=None, recording=None):
     obj[_THICKNESS] = local_thickness
     data[_UNIT] = cloth_scale.mesh_unit(shape)
     weights = result.thickness / thickest
+    # The two sides of a turned seam meet in one fold. Taper the shell
+    # there so Solidify does not push either inside face through the other.
+    text = document.dumps(garment)
+    reverse = turned(text, tuple(shape.pieces))[result.face_piece]
+    if reverse.any():
+        flipped = np.repeat(reverse, [len(f) for f in faces])
+        weights[np.intersect1d(corners[flipped], corners[~flipped])] = 0
     data[_WEIGHTS] = weights.astype(np.float32).tolist()
     for weight in np.unique(weights):
         vertices = np.flatnonzero((weights == weight) & ~painted)
@@ -573,7 +585,7 @@ def _create(root, garment, *, refresh_parts=True, edits=None, recording=None):
     stamp = _stamp(cloth) if cloth else ""
     if cloth:
         _stamps[cloth.session_uid] = stamp
-    obj[_SOURCE], obj[_DOCUMENT] = stamp, document.dumps(garment)
+    obj[_SOURCE], obj[_DOCUMENT] = stamp, text
     obj[_COLORWAY] = garment.current_colorway
     obj[_TOPOLOGY], obj[_QUAD_SIZE] = settings.topology, settings.quad_size
     obj[_MATERIALS] = {fid: colorway_look.material(root, fid, garment.current_colorway)
