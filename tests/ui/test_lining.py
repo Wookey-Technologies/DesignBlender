@@ -40,6 +40,14 @@ def test_lining_refusal_names_the_piece_until_the_next_edit(ui):
         assert (saved(), cloth()) == before
         assert p.name in layer_tools.last_failure(bpy.context)
         assert state.selection == {p.id}
+        body.location.z -= .03
+        bpy.context.view_layer.update()
+        yield
+        assert layer_tools.last_failure(bpy.context) is None
+        body.location.z += .03
+        bpy.context.view_layer.update()
+        yield from click_property(ui, sidebar, 'add_layer_inside()')
+        assert p.name in layer_tools.last_failure(bpy.context)
         p.placement.location = (0., 0., .02)
         store.save(root, g)
         shape_object.sync(root, g, reset=[p.id])

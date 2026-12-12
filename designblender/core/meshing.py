@@ -56,12 +56,14 @@ class GarmentMesh:
     chains: list  # SeamChain
     edge_vertices: dict  # edge ID -> vertices from its start to its end
     pattern: dict | None = None  # material landmarks for carrying a drape
+    seam_ends: dict | None = None  # span ends along each paired walk, for hardware
 
 
-def build(garment, cdt, pieces=None, *, piece_mesher=None):
+def build(garment, cdt, pieces=None, *, piece_mesher=None, match_breaks=True):
     """Mesh every piece that is not off, and pair up the enabled seams.
 
     `pieces` limits this to some piece IDs. Seams to other pieces are left out.
+    Disable break matching only to recover the layout of older saved cloth.
     """
     pieces = [p for p in garment.pieces
               if p.state != "off" and (pieces is None or p.id in pieces)]
@@ -71,8 +73,8 @@ def build(garment, cdt, pieces=None, *, piece_mesher=None):
         if s.enabled and all(span.edge in outlines.curve for span in s.a + s.b)
     ]
     sides = [(s.id, _Side(s.a, outlines), _Side(s.b, outlines)) for s in seams]
-    for _, a, b in sides:
-        _match_breaks(a, b, outlines)
+    if match_breaks:
+        _match_breaks(sides, outlines)
     _cut_where_lines_touch(pieces, outlines)
     for elastic in garment.elastics:
         for span in elastic.spans:
@@ -108,6 +110,8 @@ def build(garment, cdt, pieces=None, *, piece_mesher=None):
     )
     from . import drape
     mesh.pattern = drape.pattern(garment)
+    mesh.seam_ends = {sid: (a.ends, b.ends) for sid, a, b in sides
+                      if len(a.spans) > 1 or len(b.spans) > 1}
     _surface_seams(garment, mesh)
     _separate_sewn_edges(mesh, np.array([p.layer for p in pieces]))
     return mesh
@@ -344,23 +348,50 @@ class _Side:
                 yield span.edge, i, backward, along(cuts[near]), along(cuts[far])
 
 
-def _match_breaks(a, b, edges):
-    """Meet at one fraction where both sides change pieces together.
-
-    A small drafting difference would otherwise sew a sliver of the panel
-    to the opposite band. Keep staggered joins and all pattern points.
-    """
+def _nearby_breaks(a, b, edges):
+    """Compare the original spans before moving either end of a short piece."""
     i = j = 0
     while i + 1 < len(a.spans) and j + 1 < len(b.spans):
         x, y = a.ends[i], b.ends[j]
-        if abs(x - y) <= min(a.break_tolerance(i, edges), b.break_tolerance(j, edges)):
-            a.ends[i] = a.starts[i + 1] = b.ends[j] = b.starts[j + 1] = (x + y) / 2
+        limit = min(a.break_tolerance(i, edges), b.break_tolerance(j, edges))
+        # Uniform scaling can move an exact match a few ulps past the limit.
+        if limit and abs(x - y) <= limit + 1e-12:
+            yield i, j, (x + y) / 2
             i += 1
             j += 1
         elif x < y:
             i += 1
         else:
             j += 1
+
+
+def _match_breaks(sides, edges):
+    """Avoid sewing a sliver of the panel to the opposite band.
+
+    A walk can also be sewn to a backing. Use the same fractions on every
+    copy, or sharing a cut through the backing will keep moving it.
+    """
+    changes = {}
+    for _, a, b in sides:
+        for i, j, fraction in _nearby_breaks(a, b, edges):
+            changes.setdefault(a, {})[i] = fraction
+            changes.setdefault(b, {})[j] = fraction
+    if not changes:
+        return
+
+    def walk(side):
+        return tuple((s.edge, s.start, s.end) for s in side.spans)
+
+    shared = {}
+    for side, cuts in changes.items():
+        key = walk(side)
+        shared.setdefault(key, {}).update(cuts)
+        reverse = tuple((edge, end, start) for edge, start, end in reversed(key))
+        shared.setdefault(reverse, {}).update((len(key) - 2 - i, 1 - f) for i, f in cuts.items())
+    for _, a, b in sides:
+        for side in (a, b):
+            for i, fraction in shared.get(walk(side), {}).items():
+                side.ends[i] = side.starts[i + 1] = fraction
 
 
 def _cut_where_lines_touch(pieces, edges):

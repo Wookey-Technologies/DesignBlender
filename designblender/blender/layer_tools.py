@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import bpy
 import numpy as np
+from bpy.app.handlers import persistent
 from bpy.types import Operator
 from mathutils.bvhtree import BVHTree
 
@@ -26,6 +27,19 @@ def last_failure(context):
     """Keep the reason beside the buttons for the selection that failed."""
     if _failure and _failure[0] == _selection(context):
         return _failure[1]
+
+
+@persistent
+def _body_changed(scene, depsgraph):
+    global _failure
+    if not _failure:
+        return
+    target = scene.designblender.body
+    if target and target.session_uid == _failure[0][2] and any(
+            (u.is_updated_geometry or u.is_updated_transform)
+            and u.id.original in (target, target.data) for u in depsgraph.updates):
+        _failure = None
+        state.redraw(bpy.context)
 
 
 def _fronts(mesh, positions, chosen, unit):
@@ -193,10 +207,12 @@ _CLASSES = (DESIGNBLENDER_OT_add_layer_outside, DESIGNBLENDER_OT_add_layer_insid
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    bpy.app.handlers.depsgraph_update_post.append(_body_changed)
 
 
 def unregister():
     global _failure
     _failure = None
+    bpy.app.handlers.depsgraph_update_post.remove(_body_changed)
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

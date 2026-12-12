@@ -1233,6 +1233,7 @@ Blender's Material Properties.
 
 Simulate again after changing Closed. Only the zipped part is sewn. The closure
 ends at the nearest cloth point, so smaller particle spacing gives finer control.
+At a join between pieces, the slider stays on the last sewn pair of points.
 Teeth and pull follow the drape and finished mesh and hide during simulation.
 **Remove Zipper** returns it to a plain seam. Remove it before Join Pieces.
 Sansar export omits the teeth and pull.
