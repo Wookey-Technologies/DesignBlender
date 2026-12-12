@@ -466,3 +466,15 @@ def test_finished_mesh_follow_animation_one_undo(ui):
     assert finish_animation.showing(root)
     assert animation_cache.enabled(finished_mesh.find(root))
     assert not finished_mesh.find(root).hide_viewport
+
+    from test_fabric_panels import _drag_slider
+    x, y = yield from find_property(ui, sidebar, 'density')
+    value = root.designblender_finish.density
+    yield from _drag_slider(ui, x, y, cancel=True)
+    bpy.context.scene.frame_set(1)
+    assert root.designblender_finish.density == value
+    assert finish_animation.showing(root) and root not in animation_cache._staging
+    yield from _drag_slider(ui, x, y)
+    yield
+    assert root.designblender_finish.density != value
+    assert not finish_animation.active(root)

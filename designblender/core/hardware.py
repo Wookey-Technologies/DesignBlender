@@ -267,8 +267,8 @@ def frames(garment, surface, cache):
     normal = np.cross(corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0])
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-30)
     delta = rest[found, 1:]-rest[found, :1]
-    area = delta[:, 0, 0]*delta[:, 1, 1]-delta[:, 0, 1]*delta[:, 1, 0]
-    normal *= np.where(area < 0, -1, 1)[:, None]
+    # Only the thickness shell reverses the piece's own front normal.
+    normal[found >= front_count] *= -1
     grain = np.array([p.grain for p, _ in items])
     direction = np.column_stack((-np.sin(grain), np.cos(grain)))
     coefficients = np.linalg.solve(delta.transpose(0, 2, 1), direction[..., None])[..., 0]

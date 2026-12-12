@@ -103,6 +103,39 @@ def test_place_print_drag_turn_match_cancel_and_undo(ui):
     assert state.root(bpy.context)[store.PROPERTY] == rotated
 
 
+def test_place_print_escape_keeps_finished_playback(ui):
+    from animation_samples import playback
+    from designblender.blender import animation_cache, finish_animation, shape_object
+    from designblender.core.document import Placement
+
+    g = ui.create(((-.15, -.15), (.15, .15)))
+    root = state.root(bpy.context)
+    g.particle_distance = .04
+    g.pieces[0].placement = Placement()
+    store.save(root, g)
+    cloth = shape_object.sync(root, g)
+    fabric_look.set_image(fabric_look.material(root, g.default_fabric), bpy.data.images.new('Print', 8, 8))
+    bpy.context.scene.designblender.body = None
+    playback(root, cloth)
+    finish, _ = finish_animation.follow(root)
+    before = root[store.PROPERTY], cloth[animation_cache.PROPERTY], finish[animation_cache.PROPERTY]
+    ui.tool('place_print')
+    yield
+    ui.move((0, 0))
+    yield
+    ui.send('LEFTMOUSE', 'PRESS')
+    yield
+    ui.move((.04, 0))
+    yield
+    assert ui.garment().pieces[0].print_x > .03
+    yield from ui.key('ESC')
+    ui.send('LEFTMOUSE', 'RELEASE')
+    yield
+    bpy.context.scene.frame_set(2)
+    assert finish_animation.showing(root)
+    assert before == (root[store.PROPERTY], cloth[animation_cache.PROPERTY], finish[animation_cache.PROPERTY])
+
+
 def test_place_print_during_simulation_keeps_the_same_run(ui):
     from designblender.blender import fit_map, seam_view, simulate
     from test_simulate import set_up, start, until

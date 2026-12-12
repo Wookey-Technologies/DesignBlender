@@ -104,19 +104,18 @@ class Surface(tuple):
     """Front triangles, with the back available to folded edge treatments."""
 
 
-def _surface(source, depsgraph, both=False, cache=None, world=None):
+def _surface(source, depsgraph, both=False, cache=None, world=None, hit_face=None):
     """Evaluated front triangles, after subdivision and thickness.
 
-    Fronts have positive rest area, backs negative, and rims no rest area.
-    This works for mirrored outlines too: the cloth mesh always winds toward
-    its front. Corner rest coordinates keep the two sides of a weld separate.
+    A front has the piece's original winding, a back the opposite, and a
+    rim no rest area. Corner rest coordinates separate the sides of a weld.
     """
     evaluated = source.evaluated_get(depsgraph)
     mesh = evaluated.to_mesh()
     hidden = (hidden_pieces.hidden(source.parent) if source.parent is not None and shape_object._MARK in source.data
               else frozenset())
     try:
-        signature = (source.session_uid, source.data.session_uid, len(mesh.vertices), len(mesh.loops), len(mesh.polygons), both, hidden)
+        signature = (source.session_uid, source.data.session_uid, len(mesh.vertices), len(mesh.loops), len(mesh.polygons), both, hidden, hit_face)
         if cache is not None and cache.get('signature') == signature:
             local = np.empty(len(mesh.vertices)*3, np.float32)
             mesh.vertices.foreach_get('co', local)
@@ -149,11 +148,21 @@ def _surface(source, depsgraph, both=False, cache=None, world=None):
         owner = own[faces] if own_attr.domain == 'FACE' else own[vertices.reshape(-1, 3)[:, 0]]
         area = polylines._cross(flat[:, 1]-flat[:, 0], flat[:, 2]-flat[:, 0])
         pieces = list(source.data.get(shape_object._MARK, source.data.get(finished_mesh._PIECES, ())))
+        if finished_mesh._PIECES in source.data:
+            turned = finished_mesh.turned(source.get(finished_mesh._DOCUMENT), tuple(pieces))
+            area[turned[owner]] *= -1
         if hidden:
             # Details treat a hidden piece like one that is not placed.
             pieces = [None if piece in hidden else piece for piece in pieces]
             area[np.array([piece is None for piece in pieces])[owner]] = 0
         front = area > 1e-20
+        if hit_face is not None:
+            # Pick on the actual side hit. A rim maps to its own piece's nearest edge.
+            hit = faces == hit_face
+            if not hit.any():
+                return None
+            target = hit & (np.abs(area) > 1e-20)
+            front = target if target.any() else front & (owner == owner[hit][0])
         local = np.empty(len(mesh.vertices) * 3, np.float32)
         mesh.vertices.foreach_get('co', local)
         if world is None:

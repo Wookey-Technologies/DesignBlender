@@ -164,6 +164,10 @@ class ZipperTest(unittest.TestCase):
         cloth = np.concatenate((rest, np.zeros((len(rest), 3, 1))), axis=2)
         surface = ([p.id for p in g.pieces], np.repeat((0, 1), 2), rest, cloth)
         assert_outward(self, *zippers.hardware(g, surface))
+        turned = (*surface[:2], rest[:, ::-1], cloth[:, ::-1])
+        before, after = [zippers._sample(g, g.seams[0].a, [.5], s) for s in (surface, turned)]
+        np.testing.assert_allclose(after[2], -before[2])
+        np.testing.assert_allclose(after[3], before[3])
 
     def test_seam_edits_folds_and_deleted_spans_keep_or_remove_hardware(self):
         g = two_panels()

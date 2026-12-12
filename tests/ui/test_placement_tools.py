@@ -241,6 +241,12 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     assert drape_record.read(shape_object.find(state.root(bpy.context)).data) == record
 
     # 3. ESC mid-drag restores both document and 3D shape.
+    from animation_samples import playback
+    from designblender.blender import animation_cache, finish_animation
+    root = state.root(bpy.context)
+    playback(root, shape_object.find(root))
+    finish, _ = finish_animation.follow(root)
+    yield
     ui.at = start_px
     ui.send("MOUSEMOVE", "NOTHING")
     yield
@@ -258,10 +264,12 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     assert math.isclose(g_esc.piece(front_id).placement.height, orig_height, abs_tol=1e-6)
     assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
     assert drape_record.read(shape_object.find(state.root(bpy.context)).data) == record
+    assert finish_animation.showing(root) and animation_cache.enabled(finish)
 
     # 4. Shift-drag turns (tilts) the piece; one undo step restores it.
     yield from _drag_pixels(ui, start_px, (start_px[0] + 50, start_px[1]), shift=True)
     g_turn = ui.garment()
+    assert not finish_animation.active(root)
     assert abs(g_turn.piece(front_id).placement.tilt - orig_tilt) > 0.4
     assert math.isclose(g_turn.piece(front_id).placement.around, orig_around, abs_tol=1e-6)
     assert math.isclose(g_turn.piece(front_id).placement.height, orig_height, abs_tol=1e-6)

@@ -140,6 +140,26 @@ class DESIGNBLENDER_OT_add_pin(Operator):
         return {'FINISHED'}
 
 
+def _drag_root(drag):
+    root = bpy.data.objects.get(drag.root)
+    if root and drag.runner is simulate._runner and (drag.member is not None or root[store.PROPERTY] == drag.saved):
+        return root
+
+
+def _cancel_move(drag, context):
+    root = _drag_root(drag)
+    if root is None:
+        # An undo or another edit has already replaced the preview.
+        animation_cache.commit_playback(drag.playback)
+        return
+    if drag.member:
+        save(context, drag.before, drag.pin_id, member=drag.member)
+    else:
+        store.save(root, drag.before)
+        animation_cache.restore_playback(root, drag.playback)
+        state.redraw(context)
+
+
 class DESIGNBLENDER_OT_move_pin(Operator):
     """Drag a pin to move its held place. Alt-click to remove it"""
     bl_idname = 'designblender.move_pin'
@@ -196,20 +216,19 @@ class DESIGNBLENDER_OT_move_pin(Operator):
         state.redraw(context)
         return {'RUNNING_MODAL'}
 
+    def cancel(self, context):
+        _cancel_move(self, context)
+
     def modal(self, context, event):
         active = state.root(context)
-        root = bpy.data.objects.get(self.root)
+        root = _drag_root(self)
         if (root is None or active is None or active.name != self.active
-                or self.runner is not simulate._runner):
-            return {'CANCELLED'}
-        if self.member is None and root[store.PROPERTY] != self.saved:
-            return {'CANCELLED'}
-        if event.type == 'ESC' and event.value == 'PRESS':
-            save(context, self.before, self.pin_id, member=self.member)
-            animation_cache.restore_playback(root, self.playback)
+                or (event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS')):
+            _cancel_move(self, context)
             return {'CANCELLED'}
         if ((event.type == 'LEFTMOUSE' and event.value == 'RELEASE')
                 or event.type == 'WINDOW_DEACTIVATE' or event.type == 'MIDDLEMOUSE'):
+            animation_cache.commit_playback(self.playback)
             if self.member is None and self.garment != self.before:
                 bpy.ops.ed.undo_push(message='Move pin')
             return {'FINISHED', 'PASS_THROUGH'} if event.type != 'LEFTMOUSE' else {'FINISHED'}
@@ -219,7 +238,8 @@ class DESIGNBLENDER_OT_move_pin(Operator):
             if point is not None:
                 target = shape_object.world_matrix(root).inverted() @ point
                 pins.set(self.garment, [self.pin_id], target=tuple(target))
-                save(context, self.garment, self.pin_id, member=self.member)
+                with animation_cache.preview(self.playback):
+                    save(context, self.garment, self.pin_id, member=self.member)
                 self.saved = root[store.PROPERTY]
             return {'RUNNING_MODAL'}
         return {'PASS_THROUGH'}

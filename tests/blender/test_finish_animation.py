@@ -18,8 +18,8 @@ from blender.test_finished_mesh import flat_panels
 from blender.test_finish_clearance import cylinder, ring, surface, tree
 from designblender.blender import (animation_cache, body, button_mesh, check_tools, finish_animation,
                                    finish_armature, finish_clearance, finished_mesh, fold_tools, game_asset,
-                                   hardware_mesh, outfit, shape_object, state, store, surface_parts, trim_mesh)
-from designblender.core import buttons, checks, colorways, document, editing, hardware
+                                   hardware_mesh, outfit, pin_tools, shape_object, state, store, surface_parts, trim_mesh)
+from designblender.core import buttons, checks, colorways, document, editing, hardware, pins
 from designblender.export import point_cache
 
 
@@ -514,6 +514,49 @@ class FollowTest(unittest.TestCase):
         self.assertEqual(self.scene.frame_current_final, 2.25)
         self.assertAlmostEqual(np.abs(check.call_args.args[3][:, 2]).max(), .0005)
         self.assertFalse(any(f.count for f in check_tools._findings if f.kind == 'finished_crossing'))
+
+    def test_cancel_fields_preserves_every_baked_detail_and_the_displayed_frame(self):
+        root, cloth = garment()
+        g = store.load(root)
+        pin = pins.add(g, g.pieces[0].id, (0, 0))
+        store.save(root, g)
+        pin_tools.select(bpy.context, pin.id)
+        playback(root, cloth)
+        finish_animation.follow(root)
+        root.rotation_euler.z, root.location = .32, (1, 2, 3)
+        root.scale = (.85,) * 3
+        self.scene.frame_set(2, subframe=.5)
+        before = visible(root)
+        saved = {o.name: o[animation_cache.PROPERTY] for o in root.children}
+        for settings, field, change in ((self.scene.designblender_pin, 'radius', 15),
+                                        (self.scene.designblender_placement, 'location', (.1, 0, 1))):
+            value = getattr(settings, field)
+            original = tuple(value) if field == 'location' else value
+            setattr(settings, field, change)
+            bpy.context.view_layer.update()
+            self.assertFalse(animation_cache.enabled(cloth))
+            setattr(settings, field, original)
+            self.scene.frame_set(1)
+            self.scene.frame_set(2, subframe=.5)
+            self.assertTrue(finish_animation.showing(root))
+            self.assertNotIn(finish_animation._WARNING, root)
+            self.assertEqual(saved, {o.name: o[animation_cache.PROPERTY] for o in root.children})
+            for name, expected in before.items():
+                np.testing.assert_allclose(visible(root)[name], expected, atol=1e-6)
+
+    def test_print_field_uses_the_renamed_source_cache(self):
+        g, root, cloth = flat_panels(.04)
+        state.selection.add(g.pieces[0].id)
+        playback(root, cloth)
+        finish_animation.follow(root)
+        source = animation_cache.modifier_for(cloth)
+        source.name = 'Custom motion'
+        settings = self.scene.designblender_fabric
+        settings.piece_print_x = 10
+        self.assertEqual(settings.piece_print_x, 10)
+        self.scene.frame_set(2)
+        self.assertTrue(finish_animation.showing(root))
+        self.assertEqual(animation_cache.modifier_for(cloth), source)
 
     def test_cancel_fold_preview_restores_finished_playback(self):
         g, root, cloth = flat_panels(.04)
