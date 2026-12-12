@@ -2,6 +2,7 @@
 """Prepare a replacement on private objects before changing a finished garment."""
 
 from contextlib import contextmanager
+import json
 
 import bpy
 from bpy.types import Operator
@@ -72,7 +73,7 @@ def discard(obj):
 
 def _install_part(obj, spare, root):
     """Publish prepared detail geometry while keeping the user's object ID."""
-    from . import finish_edits
+    from . import animation_cache, finish_edits
     old = obj.data
     empty = bpy.data.meshes.new('Prepared Detail')
     groups = [(group.name, group.lock_weight) for group in spare.vertex_groups]
@@ -93,6 +94,11 @@ def _install_part(obj, spare, root):
         del obj[key]
     for key in spare.keys():
         obj[key] = finish_edits._plain(spare[key])
+    cache = animation_cache.modifier_for(spare)
+    if cache:
+        entry = animation_cache.record(spare)
+        entry['modifier'] = obj.modifiers[cache.name].persistent_uid
+        obj[animation_cache.PROPERTY] = json.dumps(entry)
     obj.parent = root
     obj.matrix_world = spare.matrix_world.copy()
     _set_visibility(obj, _visibility(spare))
@@ -126,7 +132,9 @@ def restoring(root, *, looks=False):
             continue
         spare = item.copy()
         details.append((item, spare, spare.as_pointer(), item.name, _visibility(item)))
-        if not looks:
+        if looks:
+            spare.parent = None  # a look refresh can evaluate the live detail list
+        else:
             spare.data = item.data.copy()
             for collection in item.users_collection:
                 collection.objects.link(spare)

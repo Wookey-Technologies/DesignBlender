@@ -106,7 +106,7 @@ class _Preview:
         self.obj = obj
         self.before = shape_object.read(obj).positions
         self.animation = obj.get(animation_cache.PROPERTY)
-        modifier = obj.modifiers.get(animation_cache.MODIFIER)
+        modifier = animation_cache.modifier_for(obj)
         self.playback = (modifier.show_viewport, modifier.show_render) if modifier is not None else None
         self.finished = bool(obj.parent.get(finished_mesh._SHOW))
         self.level = game_asset.shown(obj.parent)
@@ -114,17 +114,21 @@ class _Preview:
 
     def move(self, positions):
         self.moved = True
+        animation_cache._staging.add(self.obj.parent)
         shape_object.move(self.obj, positions)
 
     def restore(self):
         if not self.moved:
             return
-        shape_object.move(self.obj, self.before)
-        if self.animation is not None:
-            self.obj[animation_cache.PROPERTY] = self.animation
-            modifier = self.obj.modifiers.get(animation_cache.MODIFIER)
-            if modifier is not None and self.playback is not None:
-                modifier.show_viewport, modifier.show_render = self.playback
+        try:
+            shape_object.move(self.obj, self.before)
+            if self.animation is not None:
+                self.obj[animation_cache.PROPERTY] = self.animation
+                modifier = animation_cache.modifier_for(self.obj)
+                if modifier is not None and self.playback is not None:
+                    modifier.show_viewport, modifier.show_render = self.playback
+        finally:
+            animation_cache._staging.discard(self.obj.parent)
         if self.level:
             game_asset.show(self.obj.parent, self.level)
         else:

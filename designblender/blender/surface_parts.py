@@ -7,6 +7,7 @@ from bpy.app.handlers import persistent
 from ..core import document, polylines
 from . import finished_mesh, hidden_pieces, shape_object, simulate, store
 
+_PIECE = 'designblender_hardware_piece'
 _dirty = set()
 _busy = set()
 _active = set()
@@ -103,7 +104,7 @@ class Surface(tuple):
     """Front triangles, with the back available to folded edge treatments."""
 
 
-def _surface(source, depsgraph, both=False, cache=None):
+def _surface(source, depsgraph, both=False, cache=None, world=None):
     """Evaluated front triangles, after subdivision and thickness.
 
     Fronts have positive rest area, backs negative, and rims no rest area.
@@ -119,7 +120,8 @@ def _surface(source, depsgraph, both=False, cache=None):
         if cache is not None and cache.get('signature') == signature:
             local = np.empty(len(mesh.vertices)*3, np.float32)
             mesh.vertices.foreach_get('co', local)
-            world = np.array(shape_object.world_matrix(source))
+            if world is None:
+                world = np.array(shape_object.world_matrix(source))
             positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
             result = Surface((*cache['front'], positions[cache['front_vertices']]))
             result.vertices = cache['front_vertices']
@@ -154,7 +156,8 @@ def _surface(source, depsgraph, both=False, cache=None):
         front = area > 1e-20
         local = np.empty(len(mesh.vertices) * 3, np.float32)
         mesh.vertices.foreach_get('co', local)
-        world = np.array(shape_object.world_matrix(source))
+        if world is None:
+            world = np.array(shape_object.world_matrix(source))
         positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
         corners = positions[vertices.reshape(-1, 3)]
         result = Surface((pieces, owner[front], flat[front].astype(float), corners[front]))
@@ -187,13 +190,32 @@ def refresh_looks(root, garment):
         obj = find(root, kind.MARK)
         if obj is None:
             continue
-        materials = _materials(root, list(kind.items(garment)), obj, kind)
-        if list(obj.data.materials) != materials:
-            if obj.data.users > 1:
-                obj.data = obj.data.copy()
-            obj.data.materials.clear()
+        items = list(kind.items(garment))
+        materials = _materials(root, items, obj, kind)
+        regroup = kind.SHARED and list(obj.data.get(kind.GROUPS, ())) != kind.groups(garment)
+        if not regroup and list(obj.data.materials) == materials:
+            continue
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+        data = obj.data
+        if regroup:
+            # Buttons can split or join a color group. Read the new face slots
+            # without replacing any of the recorded vertices.
+            surface = _surface(finished_mesh.find(root), bpy.context.evaluated_depsgraph_get())
+            _, _, indices = kind.geometry(garment, surface, {})
+            if len(indices) != len(data.polygons):
+                raise ValueError(f'{kind.NAME} changed shape. Update the finished mesh first.')
+            data[kind.GROUPS] = kind.groups(garment)
+        else:
+            indices = np.empty(len(data.polygons), np.int32)
+            data.polygons.foreach_get('material_index', indices)
+        if list(data.materials) != materials:
+            data.materials.clear()
             for mat in materials:
-                obj.data.materials.append(mat)
+                data.materials.append(mat)
+        data[kind._SLOTS] = [sid for sid, _, _ in items]
+        data.polygons.foreach_set('material_index', np.asarray(indices, np.int32))
+        data.update()
 
 
 def refresh(root, garment=None, live=False, depsgraph=None):
@@ -212,6 +234,14 @@ def refresh(root, garment=None, live=False, depsgraph=None):
             garment = colorways.at_colorway(garment, chosen)
         else:
             garment = document.loads(finished[finished_mesh._DOCUMENT])
+    from . import finish_animation
+    if finish_animation.showing(root):
+        if not live:
+            refresh_looks(root, garment)
+            finish_animation.visibility(root)
+        _dirty.discard(root.name)
+        _busy.discard(root.name)
+        return
     if live_cache is not None:
         live_cache['document'] = root[store.PROPERTY], garment
     else:
@@ -290,6 +320,8 @@ def refresh(root, garment=None, live=False, depsgraph=None):
                     data.materials.append(mat)
             if not same:
                 data[kind._SLOTS] = [sid for sid, _, _ in items]
+                if kind.SHARED:
+                    data[kind.GROUPS] = kind.groups(garment)
                 data.polygons.foreach_set('material_index', np.array(indices, np.int32))
                 data.polygons.foreach_set('use_smooth', np.ones(len(faces), bool))
                 if 'uv' in cache:
@@ -325,6 +357,9 @@ def _watch():
 
 
 def _visibility(obj, source):
+    if (_PIECE in obj and source and shape_object._MARK in source.data
+            and obj[_PIECE] in hidden_pieces.hidden(source.parent)):
+        source = None
     for field in ('hide_viewport', 'hide_render'):
         value = getattr(source, field) if source else True
         if getattr(obj, field) != value:
@@ -366,8 +401,10 @@ def playing():
 
 @persistent
 def _frame_changed(scene, depsgraph=None):
-    from . import animation_cache, finish_armature
+    from . import animation_cache, finish_animation, finish_armature
     for root in store.roots(scene):
+        if finish_animation.showing(root) or finish_animation.baking(root):
+            continue
         source = _source(root)
         if source is None or not any(root.get(k._HAS) for k in kinds()):
             continue
@@ -407,7 +444,10 @@ def _changed(scene, depsgraph):
                if u.is_updated_geometry or u.is_updated_transform}
     if not updated:
         return
+    from . import finish_animation
     for root in store.roots(scene):
+        if finish_animation.showing(root):
+            continue  # native playback already updates every detail
         if not any(root.get(k._HAS) for k in kinds()):
             continue
         _active.add(root.name)

@@ -388,6 +388,8 @@ class DESIGNBLENDER_OT_clear_animation(Operator):
 
     def execute(self, context):
         root = state.root(context)
+        from . import finish_animation
+        finish_animation.stop(root)
         animation_cache.clear(shape_object.find(root))
         from . import surface_parts
         context.view_layer.update()
@@ -409,10 +411,16 @@ def panel(layout, context):
     root = state.root(context)
     saved = animation_cache.record(shape_object.find(root)) if root else None
     if saved is not None:
-        layout.label(text='Animation is out of date' if saved['stale'] else f"Animation: frames {saved['start']}–{saved['end']}")
+        if saved['stale']:
+            layout.label(text='Animation is out of date')
+        elif saved.get('unavailable'):
+            layout.label(text='Check the cloth cache', icon='ERROR')
+        else:
+            layout.label(text=f"Animation: frames {saved['start']}–{saved['end']}")
         layout.operator(DESIGNBLENDER_OT_animation_drape.bl_idname)
         layout.operator(DESIGNBLENDER_OT_clear_animation.bl_idname)
-        layout.label(text='Finished Mesh shows the drape.')
+        from . import finish_animation
+        finish_animation.panel(layout, context, root)
     if _message:
         seam_view.labels(layout, context, _message)
 
