@@ -132,6 +132,7 @@ wanted, measured from the seam's starting end. Use the zipper's **Flip** control
 belongs at the other end. Leave the hem and waistband ends open at that side
 as well if the opening must pass through them. Inspect the seam ticks, place
 both sides clear of the body, and simulate again.
+See [Sew a skirt zipper through the waistband](skirt-zipper.md) for the click order.
 
 This gives a side zip without drafting an overlapping fly flap. A fly also
 needs an outside overlap and an inner facing; a zipper's visible width does

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import bpy
 
-from designblender.blender import shape_object, state, store
+from designblender.blender import layer_tools, shape_object, state, store
 from designblender.core import document
 from panel_helpers import click_property
 from test_fabric_panels import _open_sidebar
@@ -19,6 +19,39 @@ def frame(ui):
 def cloth():
     shape = shape_object.read(shape_object.find(state.root(bpy.context)))
     return tuple(a.tobytes() for a in (shape.positions, shape.rest, shape.vertex_piece, shape.triangles))
+
+
+def test_lining_refusal_names_the_piece_until_the_next_edit(ui):
+    g = ui.create(((-.16, -.1), (.16, .1)))
+    p = g.pieces[0]
+    p.placement = document.Placement()
+    root = state.root(bpy.context)
+    store.save(root, g)
+    shape_object.sync(root, g)
+    bpy.ops.mesh.primitive_cube_add(size=.1, location=(0., 0., -.051))
+    body = bpy.context.object
+    bpy.context.scene.designblender.body = body
+    try:
+        state.selection.add(p.id)
+        sidebar = yield from _open_sidebar(ui, 'Cloth')
+        before = saved(), cloth()
+        yield from click_property(ui, sidebar, 'add_layer_inside()')
+        ui.screenshot('lining_no_room')
+        assert (saved(), cloth()) == before
+        assert p.name in layer_tools.last_failure(bpy.context)
+        assert state.selection == {p.id}
+        p.placement.location = (0., 0., .02)
+        store.save(root, g)
+        shape_object.sync(root, g, reset=[p.id])
+        yield
+        assert layer_tools.last_failure(bpy.context) is None
+        yield from click_property(ui, sidebar, 'add_layer_inside()')
+        assert len(ui.garment().pieces) == 2
+        assert layer_tools.last_failure(bpy.context) is None
+    finally:
+        bpy.context.scene.designblender.body = None
+        bpy.data.objects.remove(body, do_unlink=True)
+        ui.area.spaces.active.show_region_ui = False
 
 
 def test_lining_buttons_sew_free_or_selected_edges_in_one_undo(ui):

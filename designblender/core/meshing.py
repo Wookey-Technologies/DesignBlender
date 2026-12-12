@@ -71,6 +71,8 @@ def build(garment, cdt, pieces=None, *, piece_mesher=None):
         if s.enabled and all(span.edge in outlines.curve for span in s.a + s.b)
     ]
     sides = [(s.id, _Side(s.a, outlines), _Side(s.b, outlines)) for s in seams]
+    for _, a, b in sides:
+        _match_breaks(a, b, outlines)
     _cut_where_lines_touch(pieces, outlines)
     for elastic in garment.elastics:
         for span in elastic.spans:
@@ -225,7 +227,7 @@ class _Edges:
 
     def __init__(self, garment, pieces):
         self.curve, self.length, self.cuts, self.spacing, self.ends = {}, {}, {}, {}, {}
-        self.piece_spacing = {}
+        self.piece_spacing, self.owner = {}, {}
         self.unit = garment.particle_distance / 0.01
         self.merge_distance = MERGE_DISTANCE * self.unit
         for piece in pieces:
@@ -256,6 +258,7 @@ class _Edges:
                 if length <= self.merge_distance:
                     raise MeshError(f"{piece.name}: {edge.id} has no length")
                 self.curve[edge.id] = curve
+                self.owner[edge.id] = piece.id
                 self.length[edge.id] = length
                 self.cuts[edge.id] = [0.0, 1.0]
                 # A free folded end also needs a midpoint: a neighboring seam
@@ -308,6 +311,14 @@ class _Side:
                 if -slack <= part <= 1 + slack:
                     yield low + min(max(part, 0.0), 1.0) * (high - low)
 
+    def break_tolerance(self, i, edges):
+        """Allow a small fraction of a sample, even beside a short span."""
+        left, right = self.spans[i].edge, self.spans[i + 1].edge
+        if edges.owner[left] == edges.owner[right]:
+            return 0.
+        spacing = min(edges.spacing[left], edges.spacing[right]) / self.length
+        return .05 * min(spacing, self.ends[i] - self.starts[i], self.ends[i + 1] - self.ends[i])
+
     def cut(self, position, edges):
         """Cut the edge or edges at a position along this side."""
         new = False
@@ -331,6 +342,25 @@ class _Side:
             for i in steps:
                 near, far = (i + 1, i) if backward else (i, i + 1)
                 yield span.edge, i, backward, along(cuts[near]), along(cuts[far])
+
+
+def _match_breaks(a, b, edges):
+    """Meet at one fraction where both sides change pieces together.
+
+    A small drafting difference would otherwise sew a sliver of the panel
+    to the opposite band. Keep staggered joins and all pattern points.
+    """
+    i = j = 0
+    while i + 1 < len(a.spans) and j + 1 < len(b.spans):
+        x, y = a.ends[i], b.ends[j]
+        if abs(x - y) <= min(a.break_tolerance(i, edges), b.break_tolerance(j, edges)):
+            a.ends[i] = a.starts[i + 1] = b.ends[j] = b.starts[j + 1] = (x + y) / 2
+            i += 1
+            j += 1
+        elif x < y:
+            i += 1
+        else:
+            j += 1
 
 
 def _cut_where_lines_touch(pieces, edges):
