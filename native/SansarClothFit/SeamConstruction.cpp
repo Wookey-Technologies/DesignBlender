@@ -4,6 +4,7 @@
 #include "SeamModel.h"
 #include "Bvh.h"
 #include "Geometry.h"
+#include <map>
 namespace SansarClothFit {
 // A free return fold can cover a second seam before its panels meet.
 // Only guide it if a stitch actually goes through the flap.
@@ -129,8 +130,22 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
     std::fill(support.begin(),support.end(),0);
     grow(anchors,support,true);
     guidedChains.resize(chains.size());
-    for(size_t i=0;i<chains.size();++i)
-        if(support[chains[i].a.front()]&&!chains[i].permanent)guidedChains[i]=1;
+    // Splitting a seam repeats the same stitch at both ends of the
+    // split. Only a point sewn to different partners joins several runs.
+    std::map<uint32_t,uint32_t> partners;
+    auto note=[&](uint32_t v,uint32_t w){
+        auto [it,added]=partners.emplace(v,w);
+        if(!added&&it->second!=w)it->second=invalidId;
+    };
+    for(size_t i=0;i<chains.size();++i){
+        const auto& c=chains[i];
+        if(support[c.a.front()]&&!c.permanent)guidedChains[i]=1;
+        if(!guidedChains[i]||c.closed)continue;
+        note(c.a.front(),c.b.front());note(c.b.front(),c.a.front());
+        note(c.a.back(),c.b.back());note(c.b.back(),c.a.back());
+    }
+    guidedJunctions.clear();
+    for(auto [v,w]:partners)if(w==invalidId)guidedJunctions.push_back(v);
     std::vector<std::pair<uint32_t,uint32_t>> links;
     for(uint32_t v=0;v<folds.size();++v)
         if(folds[v].anchor!=invalidId)links.emplace_back(folds[v].anchor,v);
@@ -147,6 +162,9 @@ void SeamModel::guideGuess(const Soa3& seed,const Soa3& x,const std::vector<doub
     // Keep initially smooth runs from doubling back as long stitches
     // shorten. At a free end the two corners can curl into the next
     // stitch. Carry a straight edge with its attached end during sewing.
+    auto corner=[&](uint32_t v){
+        return pins[v]==0&&std::binary_search(guidedJunctions.begin(),guidedJunctions.end(),v);
+    };
     for(size_t i=0;i<chains.size();++i)if(guidedChains[i])for(auto* side:{&chains[i].a,&chains[i].b}){
         const auto& c=chains[i];
         const auto& edge=*side;
@@ -173,10 +191,11 @@ void SeamModel::guideGuess(const Soa3& seed,const Soa3& x,const std::vector<doub
             Vec3 d=(x.get(a)*lb+x.get(b)*la)/(la+lb)-x.get(v);
             Vec3 move=d*std::min(.2,.001/std::max(1e-10,length(d)));
             guess.set(v,guess.get(v)+move);
-            // Where seams meet, a corner can double back over the next
-            // stitch. Let it take the opposite side of the correction.
-            if(j==1&&!freeEnd(a)&&pins[a]==0)guess.set(a,guess.get(a)-move);
-            if(j+2==edge.size()&&!freeEnd(b)&&pins[b]==0)guess.set(b,guess.get(b)-move);
+            // On a three-point run both corners share one correction.
+            bool left=j==1&&corner(a),right=j+2==edge.size()&&corner(b);
+            if(left&&right)move=move*.5;
+            if(left)guess.set(a,guess.get(a)-move);
+            if(right)guess.set(b,guess.get(b)-move);
         }
     }
 }
