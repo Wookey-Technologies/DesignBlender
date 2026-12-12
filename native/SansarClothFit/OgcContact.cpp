@@ -67,7 +67,6 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
             if(!(preparedGamma*(sign*(p.supports[k]-plane)-std::max(reserve,skin))>proofMargin))return false;}
         return true;
     };
-    const double margin=t.outfit?q*.5:q*.125, broadRadius=t.outfit?2*q:1.25*q;
     out.queryRadius = q;
     out.clearance = clearance;
     out.bodySkinCoverage = !animatedColliderPairs&&!activeOnly;
@@ -108,6 +107,10 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     shareFixed=shareFixed&&cache->fixedQueryDuplicateCount!=0;
     if(cache&&cache->fixedQueriesShared!=shareFixed)reuse=false;
     const bool pruneFixed=cache&&cache->pruneFixedBroadphase&&preparedGamma>0&&!animatedColliderPairs&&!activeOnly;
+    // Prepared bounds can spend nearly half the query radius in one move.
+    // Keep a full extra radius for the combined motion of both sides.
+    const double margin=t.outfit||pruneFixed?q*.5:q*.125;
+    const double broadRadius=q+2*margin;
     if(cache&&cache->fixedBroadphasePruned!=pruneFixed)reuse=false;
     if(pruneFixed&&reuse)for(uint32_t v=0;v<x.size();++v)if(!t.movingVertex(v))
         if(x.x[v]!=cache->anchor.x[v]||x.y[v]!=cache->anchor.y[v]||x.z[v]!=cache->anchor.z[v]){reuse=false;break;}
@@ -124,8 +127,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         // outside this radius while the sole moving side travels at most q/2.
         fixedRadius=std::min(q,std::max(.55*q+reserve+skin+rounding,activeThickness+fixedThickness+clearance+rounding));
     }
-    // Outfits retain 2q with q/2 travel per primitive; single garments keep
-    // 1.25q with q/8 travel. Missing pairs cannot enter q before a refresh.
+    // Missing pairs cannot enter the query band before a refresh.
     if(reuse)for(uint32_t v=0;v<x.size();++v)if((!activeOnly||t.meshes[t.vertexMesh[v]].active)&&
         length(x.get(v)-cache->anchor.get(v))>margin){reuse=false;break;}
     uint32_t partitions=executor?64:1;
@@ -207,6 +209,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         auto* cached=cache?&cache->buckets[partition].faces:nullptr;
         if(cached&&!reuse)cached->offsets[v/partitions]=cached->ends[v/partitions]=checkedIndex(cached->ids.size());
         if(shareFixed&&cache->fixedVertexRepresentative[v]!=v){++sharedQueries;continue;}
+        if(reuse&&cached->offsets[v/partitions]==cached->ends[v/partitions])continue;
         Aabb b;
         b.add(x.get(v));
         Aabb fixedBox=b.expanded(fixedRadius+(cache?margin:0));
@@ -333,6 +336,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     for (uint32_t e = partition; e < t.edgeA.size(); e+=partitions) {
         auto* cached=cache?&cache->buckets[partition].edges:nullptr;
         if(cached&&!reuse)cached->offsets.push_back(checkedIndex(cached->ids.size()));
+        if(reuse&&cached->offsets[e/partitions]==cached->offsets[e/partitions+1])continue;
         if(activeOnly&&!t.meshes[t.edgeMesh[e]].active)continue;
         // Inactive queries prune to active leaves in this mode. If all such
         // leaves have smaller IDs, j>e can never hold: every pair was already
