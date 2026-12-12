@@ -12,7 +12,7 @@ from mathutils import Matrix
 import designblender
 import odd_avatars
 from designblender import solver
-from designblender.blender import body, shape_object, starter_tools, state, store
+from designblender.blender import body, placement_tools, shape_object, starter_tools, state, store
 from designblender.core import buttons, checks, folding, meshing, placement, starter_shirt
 from test_placement_tools import make_standing_body
 
@@ -71,6 +71,8 @@ class ShirtPlacementTest(unittest.TestCase):
         move = Matrix.Translation((2, 0, 0)) @ Matrix.Rotation(.4, 4, 'Z')
         root.matrix_world = move @ root.matrix_world
         bpy.context.view_layer.update()
+        for guide in g.guides:
+            np.testing.assert_allclose(shape_object.manual_transform(root, guide.id), move, atol=1e-6)
         with tempfile.TemporaryDirectory() as tmp:
             starter_tools._custom_starters_dir = Path(tmp)
             self.addCleanup(setattr, starter_tools, '_custom_starters_dir', None)
@@ -87,6 +89,34 @@ class ShirtPlacementTest(unittest.TestCase):
         torso = next(v for v in store.load(state.root(bpy.context)).guides if v.name == 'Torso')
         self.assertAlmostEqual(torso.location[0], 2, places=5)
 
+    def test_moved_manual_guides_can_be_detached_and_refitted(self):
+        bpy.context.scene.cursor.location = (2, 0, 0)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt', manual_placement=True), {'FINISHED'})
+        root = state.root(bpy.context)
+        root.location.x += 1
+        bpy.context.view_layer.update()
+        g = store.load(root)
+        front = next(p for p in g.pieces if p.name == 'Left Front')
+        state.selection.clear()
+        state.selection.add(front.id)
+        center = shape_object.placed_positions(root, g, front, [[0, 0]])
+        bpy.context.scene.designblender_placement.guide = 'NONE'
+        g = store.load(root)
+        self.assertIsNone(g.piece(front.id).placement.guide)
+        np.testing.assert_allclose(shape_object.placed_positions(root, g, g.piece(front.id), [[0, 0]]), center, atol=1e-6)
+        odd_avatars.build('person')
+        frames = shape_object.manual_frames(root)
+        with patch.object(placement_tools, '_sync_and_save', side_effect=placement.PlacementError('Cannot place')):
+            with self.assertRaisesRegex(RuntimeError, 'Cannot place'):
+                bpy.ops.designblender.fit_guides()
+        for key, frame in shape_object.manual_frames(root).items():
+            np.testing.assert_array_equal(frame, frames[key])
+        self.assertEqual(shape_object.manual_frames(root).keys(), frames.keys())
+        self.assertEqual(bpy.ops.designblender.fit_guides(), {'FINISHED'})
+        for guide in store.load(root).guides:
+            if guide.name.endswith(' Arm'):
+                self.assertIsNone(shape_object.manual_transform(root, guide.id))
+
     def test_manual_fallback_preserves_fold_through_temporary_obstruction(self):
         odd_avatars.build('seated')
         with self.assertRaisesRegex(RuntimeError, 'body or pose.*Manual at Cursor'):
@@ -99,6 +129,22 @@ class ShirtPlacementTest(unittest.TestCase):
         state.selection.update(p.id for p in g.pieces)
         self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
         self.assertGreater(starter_shirt.collar_seam(store.load(root)).fold.angle, math.radians(170))
+
+    def test_applying_size_scales_manual_guides_about_the_garment_origin(self):
+        bpy.context.scene.cursor.location = (2, 0, 0)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt', manual_placement=True), {'FINISHED'})
+        root = state.root(bpy.context)
+        root.scale = (1.3,) * 3
+        bpy.context.view_layer.update()
+        mesh, before, _ = shape_object.starting_shape(root, store.load(root))
+        self.assertEqual(bpy.ops.designblender.apply_size(), {'FINISHED'})
+        state.selection.update(mesh.pieces)
+        self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+        g = store.load(root)
+        self.assertGreater(starter_shirt.collar_seam(g).fold.angle, math.radians(170))
+        _, after, _ = shape_object.starting_shape(root, g)
+        # Fold spacing follows the thickness of the fabric after resizing.
+        np.testing.assert_allclose(after, before, atol=.001)
 
     def test_add_and_redo_share_the_fit_and_folded_mesh(self):
         odd_avatars.build('person')

@@ -79,7 +79,7 @@ _SETTINGS = {
     'seam_allowance': 'set_pieces set_edges',
     'starter_jacket': 'place',
     'starter_shirt': 'place seat_collar',
-    'starters': 'place_on_human_guides clear_pieces_from_body transform_garment_placement move_guides',
+    'starters': 'place_on_human_guides clear_pieces_from_body transform_garment_placement move_guides scale_manual_guides',
 }
 EXEMPT = {}
 for modules, reason in (

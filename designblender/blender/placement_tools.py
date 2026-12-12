@@ -521,7 +521,7 @@ def _set_guide(self, value):
                 loc_flat = world_origin + np.asarray(place.location, dtype=float)
                 root = state.root(context)
                 shape_object.size_factor(root)
-                world = np.array(root.matrix_world)
+                world = shape_object.manual_frames(root).get(place.guide, np.array(root.matrix_world))
                 rot_flat = np.linalg.solve(world[:3, :3], rot_flat)
                 rot_flat /= np.linalg.norm(rot_flat, axis=0)
                 loc_flat = np.linalg.solve(world[:3, :3], loc_flat - world[:3, 3])
@@ -717,12 +717,15 @@ class DESIGNBLENDER_OT_fit_guides(Operator):
             fitted = body_guides.fit(body_mesh.positions, body_mesh.triangles)
             facing_sign = body.facing(body_mesh.positions, body_mesh.triangles)
             affected = fit_guides(garment, fitted)
-            if affected:
-                _sync_and_save(context, root, garment, reset=affected)
-            else:
-                store.save(root, garment)
-                state.garment(context)
-                state.redraw(context)
+            names = {row[0] for row in fitted}
+            ids = [g.id for g in garment.guides if g.name in names]
+            with shape_object.refitting_guides(root, ids):
+                if affected:
+                    _sync_and_save(context, root, garment, reset=affected)
+                else:
+                    store.save(root, garment)
+                    state.garment(context)
+                    state.redraw(context)
             context.scene.designblender_placement.detected_facing = "POS_Y" if facing_sign > 0 else "NEG_Y"
         except (body.BodyError, body_guides.GuideError, placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
@@ -945,6 +948,11 @@ def _pointer_on_guide(context, event, guide, distance, fallback_height=None):
     coord = (event.mouse_x - region.x, event.mouse_y - region.y)
     origin = region_2d_to_origin_3d(region, rv3d, coord)
     direction = region_2d_to_vector_3d(region, rv3d, coord)
+    transform = shape_object.manual_transform(state.root(context), guide.id)
+    if transform is not None:
+        inverse = transform.inverted()
+        origin = inverse @ origin
+        direction = (inverse.to_3x3() @ direction).normalized()
     point = ray_to_guide_point(origin, direction, guide, distance, fallback_height)
     return placement.closest_on_guide(guide, point)
 
@@ -1153,6 +1161,7 @@ def _draw_guides():
         return
 
     shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+    root = state.root(context)
     rev = state.revision()
     if _wire_cache is None or _wire_cache[0] != rev:
         batches = {}
@@ -1187,7 +1196,13 @@ def _draw_guides():
                 if (guide.id in active) == is_active:
                     batch = batches.get(guide.id)
                     if batch is not None:
-                        batch.draw(shader)
+                        transform = shape_object.manual_transform(root, guide.id)
+                        if transform is None:
+                            batch.draw(shader)
+                        else:
+                            with gpu.matrix.push_pop():
+                                gpu.matrix.multiply_matrix(transform)
+                                batch.draw(shader)
     finally:
         gpu.state.depth_test_set(prev_depth)
         gpu.state.depth_mask_set(prev_mask)

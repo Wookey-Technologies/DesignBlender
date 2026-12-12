@@ -434,3 +434,32 @@ def test_starters_shirt_fold_and_undo(ui):
     yield
     assert state.root(bpy.context) is None
     ui.area.spaces.active.show_region_ui = False
+
+
+def test_starters_moved_shirt_guides_and_undo(ui):
+    _clear_extra_objects()
+    bpy.context.scene.cursor.location = (-.5, 0, 0)
+    yield from _setup_3d_view(ui, target=(.5, 0, 1.2), distance=2.5)
+    with ui.context():
+        assert bpy.ops.designblender.add_starter(kind='shirt', manual_placement=True) == {'FINISHED'}
+    yield
+    bpy.context.scene.designblender_placement.show_guides = True
+    root = state.root(bpy.context)
+    before = shape_object.read(shape_object.find(root)).positions
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before moving the shirt')
+        assert bpy.ops.transform.translate('EXEC_DEFAULT', True, value=(1, 0, 0)) == {'FINISHED'}
+    yield
+    root = state.root(bpy.context)
+    for guide in ui.garment().guides:
+        assert np.allclose(shape_object.manual_transform(root, guide.id).translation, (1, 0, 0))
+    ui.screenshot('starters_moved_shirt_guides')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    root = state.root(bpy.context)
+    np.testing.assert_allclose(shape_object.read(shape_object.find(root)).positions, before, atol=1e-6)
+    for guide in ui.garment().guides:
+        assert np.allclose(shape_object.manual_transform(root, guide.id), np.eye(4))
+    bpy.context.scene.designblender_placement.show_guides = False
+    ui.area.spaces.active.show_region_ui = False

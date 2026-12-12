@@ -2384,12 +2384,8 @@ def draft(kind, **measurements):
     editing.scale_garment(garment, 1.0 / factor)
     # Here the stand-in body and notions shrink with the draft. Resizing
     # a pattern on an existing body normally leaves those sizes alone.
-    garment.guides = scale_guides(garment.guides, 1.0 / factor)
+    scale_manual_guides(garment, 1.0 / factor, {g.id: np.eye(4) for g in garment.guides})
     for piece in garment.pieces:
-        place = piece.placement
-        if place and place.guide:
-            place.height /= factor
-            place.location = tuple(v / factor for v in place.location)
         for button in piece.buttons:
             button.diameter /= factor
         for hole in piece.buttonholes:
@@ -3392,6 +3388,22 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
             "frame_radial": tuple(float(v) for v in section.radial),
         })
     return props
+
+
+def scale_manual_guides(garment, factor, frames):
+    """Resize each stand-in guide about its garment origin, leaving body guides alone."""
+    for guide in garment.guides:
+        if guide.id in frames:
+            center = frames[guide.id][:3, 3]
+            guide.location = tuple(center + (guide.location - center) * factor)
+            guide.length *= factor
+            guide.start_radius *= factor
+            guide.end_radius *= factor
+    for piece in garment.pieces:
+        place = piece.placement
+        if place and place.guide in frames:
+            place.height *= factor
+            place.location = tuple(v * factor for v in place.location)
 
 
 def scale_guides(guides, factor):
