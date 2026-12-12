@@ -320,6 +320,19 @@ class PlacementToolsTest(unittest.TestCase):
             self.assertEqual(actual.pieces, expected.pieces)
             np.testing.assert_array_equal(actual.rest, expected.rest.astype(np.float32))
 
+    def test_placement_reuses_the_mesh_built_for_a_spacing_change(self):
+        root, front, _ = self.placed_scene()
+        garment = store.load(root)
+        garment.piece(front).particle_distance = .01
+        store.save(root, garment)
+        settings = bpy.context.scene.designblender_placement
+        meshing = shape_object.meshing
+        with patch.object(meshing, 'build', wraps=meshing.build) as build:
+            settings.height += .01
+            settings.height += .01
+            self.assertEqual(build.call_count, 1)
+        placement_tools._forget_field_edit()
+
     def test_unchanged_numeric_value_preserves_cloth(self):
         root, _, _ = self.placed_scene()
         obj = shape_object.find(root)

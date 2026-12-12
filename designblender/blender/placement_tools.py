@@ -344,9 +344,9 @@ def _report_error(message):
         pass
 
 
-def _sync_and_save(context, root, garment, reset=()):
+def _sync_and_save(context, root, garment, reset=(), *, starting=None):
     """Rebuild affected pieces in 3D, then save the document."""
-    shape_object.sync(root, garment, reset)
+    shape_object.sync(root, garment, reset, starting=starting)
     store.save(root, garment)
     _keep_folds(context, root, garment, reset)
     state.garment(context)
@@ -388,19 +388,18 @@ def _field_stamp(root):
 
 def _apply_placement(context, edit, garment, affected):
     from . import fold_tools
-    from .delaunay import cdt
-    shape = shape_object.read(edit.obj) if edit.obj else None
-    # Placement never changes the pattern. Check the generated mesh once per
-    # edit, including enabled pieces, spacing and cuts, without testing hand edits.
+    # Placement never changes the pattern. Check the generated mesh once
+    # per edit, and reuse it if the displayed cloth needs a rebuild.
+    starting = None
     if edit.placement_stamp is None:
-        known = set(shape.pieces) if shape else set()
-        ready = [p.id for p in garment.pieces if p.state != 'off' and (p.placement or p.id in known)]
-        if not ready:
+        starting = shape_object.starting_shape(edit.root, garment, reset=affected)
+        if not starting[0].pieces:
             # Keep the painted object alive until release.
             edit.clear_cloth = True
             store.save(edit.root, garment)
             return
-        edit.placement_stamp = shape_object.topology_stamp(meshing.build(garment, cdt, ready))
+        edit.placement_stamp = shape_object.topology_stamp(starting[0])
+    shape = shape_object.read(edit.obj) if edit.obj else None
     if (shape and edit.obj.mode != 'EDIT' and set(affected) <= set(shape.pieces)
             and not fold_tools.folded(edit.root) and edit.obj.data.get(shape_object._TOPOLOGY) == edit.placement_stamp):
         positions, changed = _placed(edit.root, garment, shape, affected)
@@ -409,7 +408,7 @@ def _apply_placement(context, edit, garment, affected):
         store.save(edit.root, garment)
     else:
         edit.protect(edit.obj)
-        _sync_and_save(context, edit.root, garment, reset=affected)
+        _sync_and_save(context, edit.root, garment, reset=affected, starting=starting)
 
 
 def _edit_single_placement(context, mutate, field, value):
