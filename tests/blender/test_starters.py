@@ -150,6 +150,19 @@ class StarterBlenderTest(unittest.TestCase):
                 axis = np.array(form.matrix_world)[:3, :3] @ np.array([0., 1., 0.])
                 self.assertGreater(float(x[mesh.vertex_piece == front].mean(0) @ axis) * expected, .1)
 
+    def test_body_picker_before_a_garment_and_excludes_its_cloth(self):
+        settings = bpy.context.scene.designblender
+        poll = state.SceneSettings.__annotations__["body"].keywords["poll"]
+        avatar = _make_cylinder_obj()
+        self.assertIsNone(settings.garment)
+        self.assertTrue(poll(settings, avatar))
+        settings.body = avatar
+        bpy.ops.designblender.add_starter(kind="tube")
+        root = state.root(bpy.context)
+        self.assertTrue(poll(settings, avatar))
+        self.assertFalse(poll(settings, root))
+        self.assertFalse(poll(settings, shape_object.find(root)))
+
     def test_human_guide_placement_and_free_group_transforms(self):
         # Standing human body: Top takes measurements and placements from human guides.
         human = make_standing_body("Human", facing_y=1)

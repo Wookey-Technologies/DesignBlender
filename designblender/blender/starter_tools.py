@@ -1348,6 +1348,7 @@ class DESIGNBLENDER_PT_starters(Panel):
         from . import simulate
 
         layout = self.layout
+        layout.operator("designblender.open_garment_workspace", icon="WORKSPACE")
         main = context.scene.designblender
         settings = context.scene.designblender_starters
         choice = settings.starter

@@ -193,7 +193,8 @@ def simulation_failure(context):
 
 def recovery_panel(layout, context):
     root = state.root(context)
-    if root is None or _failure != (root.session_uid, simulate._message):
+    message = simulate.summary(context)
+    if not message or _failure != (root.session_uid, message):
         return
     from .seam_view import labels
     layout.operator('designblender.check_garment', text='Check Current Cloth', icon='VIEWZOOM')

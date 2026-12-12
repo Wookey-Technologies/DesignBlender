@@ -133,6 +133,20 @@ class PlacementToolsTest(unittest.TestCase):
         state.selection.add(front)
         return root, front, back
 
+    def test_whole_garment_keeps_cloth_selected_when_root_is_not_selectable(self):
+        root, _, _ = self.placed_scene()
+        cloth = shape_object.find(root)
+        for obj in bpy.context.selected_objects:
+            obj.select_set(False)
+        cloth.select_set(True)
+        bpy.context.view_layer.objects.active = cloth
+        root.hide_select = True
+        area = next(a for a in bpy.context.screen.areas if a.type == "VIEW_3D")
+        with bpy.context.temp_override(area=area):
+            self.assertEqual(bpy.ops.designblender.select_whole_garment(), {"CANCELLED"})
+            self.assertEqual(bpy.context.selected_objects, [cloth])
+            self.assertEqual(bpy.context.view_layer.objects.active, cloth)
+
     def test_numeric_cancel_restores_document_and_deformed_cloth(self):
         root, _, _ = self.placed_scene()
         settings = bpy.context.scene.designblender_placement
@@ -717,6 +731,9 @@ class PlacementToolsTest(unittest.TestCase):
             def box(self):
                 return self
 
+            def separator(self):
+                pass
+
         def draw_labels():
             fake = _FakeLayout()
             placement_tools.DESIGNBLENDER_PT_placement.draw(type("_P", (), {"layout": fake})(), bpy.context)
@@ -725,6 +742,9 @@ class PlacementToolsTest(unittest.TestCase):
         # Nothing selected: clear heading and Piece dropdown.
         state.selection.clear()
         labels, props = draw_labels()
+        self.assertIn("Piece Placement", labels)
+        self.assertIn("G move · R rotate", labels)
+        self.assertIn("Uniform S size", labels)
         self.assertIn("Placing (none selected):", labels)
         self.assertIn("piece", props)
 

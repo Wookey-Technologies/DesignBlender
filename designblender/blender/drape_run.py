@@ -102,6 +102,7 @@ def resize(run):
 def begin(run, bodies):
     if hasattr(run, 'entries'):
         # The primary run now has every resized member and Keep Still surface.
+        seam_view.watch_run(run, bpy.context.scene.designblender.body)
         start_clearance.prepare(run.entries, bodies)
         if len(run.entries) > 1:
             run.combined.positions = np.concatenate([data.positions for _, data, _ in run.entries])

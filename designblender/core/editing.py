@@ -14,6 +14,7 @@ shape-linked partner is the mirror image across its local Y axis.
 import copy
 import dataclasses
 import math
+import re
 
 import numpy as np
 
@@ -403,8 +404,16 @@ def duplicate_pieces(garment, piece_ids, offset):
 
     The copies are not placed in 3D. Returns them in the order given.
     """
+    names = {p.name for p in garment.pieces}
     copies, _ = _copy_pieces(garment, piece_ids)
     for piece in copies:
+        base = re.sub(r" Copy(?: \d+)?$", "", piece.name) + " Copy"
+        name, number = base, 2
+        while name in names:
+            name = f"{base} {number}"
+            number += 1
+        piece.name = name
+        names.add(name)
         piece.layout.position = _vec(np.add(piece.layout.position, offset))
     return copies
 

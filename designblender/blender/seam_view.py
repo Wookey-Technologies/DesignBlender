@@ -13,6 +13,8 @@ from . import hidden_pieces, pattern_editor, shape_object, state, store
 
 _display = None
 _others = {}
+_inputs = set()  # root IDs, including garments kept still
+_obstacles = {}  # body and stationary cloth names to object and mesh IDs
 
 
 class Display:
@@ -64,10 +66,11 @@ class Display:
         obj.data.loops.foreach_get('vertex_index', self.loops)
 
     def valid(self):
-        root, obj = bpy.data.objects.get(self.root), bpy.data.objects.get(self.object)
+        obj = bpy.data.objects.get(self.object)
+        root = obj.parent if obj is not None else None
         return (root is not None and root.session_uid == self.root_uid
                 and root.get(store.PROPERTY) == self.document
-                and obj is not None and obj.session_uid == self.object_uid
+                and obj.session_uid == self.object_uid
                 and obj.type == 'MESH' and obj.data.session_uid == self.mesh_uid
                 and obj.mode == 'OBJECT' and shape_object.world_matrix(obj) == self.matrix)
 
@@ -111,6 +114,28 @@ def clear(*_):
     global _display
     _display = None
     _others.clear()
+    _inputs.clear()
+    _obstacles.clear()
+
+
+def watch_run(run, target):
+    """Track the inputs even when the garment has no seams to display."""
+    _inputs.update(member.root_uid for member in [*run.members, *run.obstacles])
+    objects = [bpy.data.objects[other.shape] for other in run.obstacles]
+    if target is not None:
+        objects.append(target)
+    for obj in objects:
+        _obstacles[obj.name] = obj.session_uid, obj.data.session_uid
+
+
+def invalidate_run(root=None):
+    """An edit makes the last run's advice unsafe, including its Undo hint."""
+    from . import simulate
+    # Fit and pin changes are saved before the run publishes its message.
+    if simulate._message and (root is None or root.session_uid in _inputs):
+        simulate._message_owner = None
+        _inputs.clear()
+        _obstacles.clear()
 
 
 def current(context):
@@ -121,6 +146,7 @@ def current(context):
         return None
     if not display.valid():
         if display.stopped:
+            invalidate_run()
             if display is _display:
                 _display = None
             else:
@@ -132,6 +158,14 @@ def current(context):
 def changed(scene, depsgraph):
     """Only reread stopped geometry when Blender says it changed."""
     global _display
+    if _obstacles:
+        updates = {u.id.original.session_uid for u in depsgraph.updates
+                   if u.is_updated_geometry or u.is_updated_transform}
+        for name, (object_id, mesh_id) in _obstacles.items():
+            obj = bpy.data.objects.get(name)
+            if obj is None or obj.session_uid != object_id or object_id in updates or mesh_id in updates:
+                invalidate_run()
+                break
     for display in list(_others.values()) + ([_display] if _display else []):
         if not display.stopped:
             continue
@@ -139,10 +173,15 @@ def changed(scene, depsgraph):
         if (not display.valid() or any(update.is_updated_geometry
                 and update.id.original in (obj, obj.data) and not display.unchanged_geometry(obj)
                 for update in depsgraph.updates)):
+            invalidate_run()
             if display is _display:
                 _display = None
             else:
                 _others.pop(display.root, None)
+        elif obj.parent.name != display.root:
+            if display is not _display:
+                _others[obj.parent.name] = _others.pop(display.root)
+            display.root = obj.parent.name
 
 
 def wrapped(context, text):
@@ -229,7 +268,7 @@ def _draw(context, display):
     if display._batches is None:
         outline = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
         color = gpu.shader.from_builtin('POLYLINE_SMOOTH_COLOR')
-        shown = np.repeat(hidden_pieces.shown_vertices(bpy.data.objects[display.root], display.mesh)[display._pairs].all(axis=1), 2)
+        shown = np.repeat(hidden_pieces.shown_vertices(obj.parent, display.mesh)[display._pairs].all(axis=1), 2)
         if not shown.any():
             return
         batch = batch_for_shader(color, 'LINES', {'pos': display.lines[shown], 'color': display.line_colors[shown]})

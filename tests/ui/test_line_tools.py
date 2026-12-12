@@ -166,14 +166,14 @@ def test_select_internal_line_panel_and_make_piece(ui):
         yield
 
     # Click Valley in the Line panel -> one undo step.
-    yield from click_panel(170, 282)
+    yield from click_panel(170, 318)
     ui.screenshot("line_panel")
     line = ui.garment().pieces[0].lines[0]
     assert math.isclose(line.fold.angle, math.pi / 2, abs_tol=1e-6)
     assert line.fold.direction == "valley"
 
     # Click Hole in the Line panel -> one undo step.
-    yield from click_panel(40, 235)
+    yield from click_panel(40, 271)
     assert ui.garment().pieces[0].lines[0].hole, "clicking Hole checkbox should toggle hole on"
     ui.screenshot("line_hole")
 
