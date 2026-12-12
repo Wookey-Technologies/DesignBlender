@@ -12,6 +12,35 @@ C++17 compiler, and downloads Eigen 3.4.0 the first time. The library goes to
 `designblender/solver/bin/`, which is not committed. Without it, the rest of
 the add-on still works and the solver reports that it is unavailable.
 
+### Very small garments
+
+Library version 26 still takes meters. Below 31.25 mm the Python adapter
+uses a power of two that brings the largest flat panel into the 50–100 cm
+range. Between 31.25 and 50 mm, enlargement falls exponentially from 32
+to 1 so Fit can cross 31.25 mm without a sudden change in clearance.
+One scale covers the whole outfit and all frames of a run. The local outline
+includes curve extrema and excludes layout spacing and unplaced pieces.
+Cloth supplied directly without a pattern uses the original 31.25 mm cutoff.
+Distances from the first point of each connected component guard against
+small charts describing full-size surfaces, regardless of facing.
+
+If one working meter covers `u` scene meters, lengths entering the solver
+are divided by `u`. Areas, point masses and area-weighted grip stiffnesses
+are divided by `u²`. Elastic stiffness in N/m is multiplied by `u` because
+the specified force acts over a longer segment. The enlarged character
+uses the same seconds, gravity, wind, pressure, fabric density, stretch and
+bending settings. Returned positions and step motion are multiplied by
+`u`. This keeps the native triangle area bounds, contact band, welding
+and settling tests in the same units as a full-size solve.
+
+The minimum search radius includes thickness, 0.5 mm clearance, 0.5 mm
+for body contact and 0.002 mm of headroom, all in working units. It must
+fit within 80% of the fifth percentile of triangle heights for each
+connected piece. Report the implied height in scene units. Particle
+distance only estimates that height, particularly near short edges.
+
+### Measurements
+
 See [small-detail measurements](SMALL_DETAILS.md) for the measured effects of
 clipped corners, darts and other short edges on falling and settled drape.
 See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.

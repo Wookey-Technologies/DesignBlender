@@ -285,7 +285,7 @@ _FABRIC_FLOATS = (  # field, label, scale, minimum, soft minimum/maximum, step, 
     ("bend_warp", "Warp Bend (µN·m)", 1e6, 0, 0, 200, 50, 1),
     ("bend_weft", "Weft Bend (µN·m)", 1e6, 0, 0, 200, 50, 1),
     ("friction", "Friction", 1, 0, 0, 1, 1, 2),
-    ("thickness", "Thickness (mm)", 1e3, 1e-3, 0.1, 3, 5, 2),
+    ("thickness", "Thickness (mm)", 1e3, 1e-3, 0.1, 3, 5, 4),
 )
 _properties = {}
 for scope in ("garment", "piece"):

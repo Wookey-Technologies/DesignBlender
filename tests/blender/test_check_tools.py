@@ -74,6 +74,12 @@ def editing_copy(root):
 
 
 class CheckToolsTest(unittest.TestCase):
+    def test_open_miniature_seam_keeps_its_nonzero_gap_in_the_panel(self):
+        finding = checks.Finding('open_seam', 'Open seams', '', 1, np.empty(0, dtype=int),
+                                 detail={'max_gap': .00004})
+        self.assertEqual(check_tools._finding_summary(bpy.context, finding),
+                         'Open seams: 1 (max 0.04 mm)')
+
     def test_seam_gap_summary_always_uses_millimeters(self):
         finding = checks.Finding('open_seam', 'Open seams', '', 1, np.empty(0, dtype=int),
                                  detail={'max_gap': .0028})

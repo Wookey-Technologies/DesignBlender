@@ -127,18 +127,20 @@ class Binding:
 
 
 class Motion:
-    def __init__(self, data, bodies, clearance):
+    def __init__(self, data, bodies, clearance, unit=None):
         self.data, self.bodies = data, bodies
         self.holds = None
         if bodies and data.holds:
             gaps = clearance
             if data.layers:
+                if unit is None:
+                    unit = data.working_unit()
                 levels = np.unique(data.layers)
                 ranks = np.searchsorted(levels, data.layers)
                 vertex_rank = np.zeros(len(data.positions), int)
                 np.maximum.at(vertex_rank, data.triangles.ravel(), np.repeat(ranks, 3))
                 held = np.concatenate([h.vertices for h in data.holds])
-                gap = data.thickness + .0015
+                gap = data.thickness + .0015 * unit
                 gaps = clearance + vertex_rank[held]*gap
             self.holds = Binding(np.concatenate([h.reference for h in data.holds]), bodies, gaps)
         self.pins = []

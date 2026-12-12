@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import editing, mirror_sewing, picking, sewing, sizes
+from . import cloth_scale, editing, mirror_sewing, picking, sewing, sizes
 from .document import Seam, Span
 from .editing import EditError
 from .seam_gaps import MAX_SEAM_GAP
@@ -77,20 +77,22 @@ def _stacks(garment, ids):
     return groups
 
 
-def contact_layers(garment, pieces, chains=(), vertex_piece=None, positions=None):
+def contact_layers(garment, pieces, chains=(), vertex_piece=None, positions=None, *, unit=None):
     """Keep numbered layers while sewing panels together. Once joined, let
     the seams and ordinary contact hold the lining against its own shell.
     Rearranging a closed stack can turn part of it through a fold or limb.
     """
     groups = _stacks(garment, [p.id for p in pieces])
     sewing_panels = set()
+    if unit is None and chains:
+        unit = cloth_scale.pattern_unit(pieces)
     for chain in chains:
         if not len(chain.a):
             continue
         a, b = (pieces[vertex_piece[side[0]]].id for side in (chain.a, chain.b))
         if (groups[a] is not groups[b] and not chain.gap
                 and (len(groups[a]) > 1 or len(groups[b]) > 1)
-                and np.any(np.linalg.norm(positions[chain.a] - positions[chain.b], axis=1) > MAX_SEAM_GAP)):
+                and np.any(np.linalg.norm(positions[chain.a] - positions[chain.b], axis=1) > MAX_SEAM_GAP * unit)):
             sewing_panels.update(groups[a], groups[b])
     levels = {}
     for p in pieces:
@@ -169,7 +171,8 @@ def add_layer(garment, piece_ids, edge_ids=(), *, outside, mirror=False, copied_
         raise EditError("Select pieces or outline edges to add a layer")
 
     def offset(view):
-        return picking.garment_bounds(view)[0][1] - picking.garment_bounds(view, ids)[1][1] - .05
+        gap = .05 * cloth_scale.pattern_unit(view.pieces)
+        return picking.garment_bounds(view)[0][1] - picking.garment_bounds(view, ids)[1][1] - gap
 
     shift = min(offset(garment if s.name == garment.current_size else sizes.at_size(garment, s.name))
                 for s in garment.sizes)

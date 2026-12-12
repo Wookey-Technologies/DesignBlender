@@ -3,7 +3,7 @@
 
 import numpy as np
 
-from . import curves, drape, editing, sewing, shaping
+from . import cloth_scale, curves, drape, editing, sewing, shaping
 
 MAX_TEETH = 4096  # per seam, regardless of particle distance
 
@@ -19,7 +19,12 @@ def side_points(garment, spans, fractions, *, strict=False):
     lengths = lengths[lengths > 0]
     stops = np.r_[0, np.cumsum(lengths)]
     along = np.asarray(fractions) * stops[-1]
-    which = np.clip(np.searchsorted(stops, along, side='right') - 1, 0, len(spans)-1)
+    # At a corner Match at Seam takes the outgoing tangent. Adding the
+    # lengths of split spans can put the midpoint just short of that corner.
+    lookup = along
+    if strict and len(spans) > 1 and cloth_scale.pattern_unit(garment.pieces) < 1:
+        lookup = along + 4 * np.spacing(along)
+    which = np.clip(np.searchsorted(stops, lookup, side='right') - 1, 0, len(spans)-1)
     result, inward = [], {}
     for distance, index in zip(along, which):
         span = spans[index]

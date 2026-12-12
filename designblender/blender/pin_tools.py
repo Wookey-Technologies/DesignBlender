@@ -9,7 +9,7 @@ from bpy.props import EnumProperty, FloatProperty, PointerProperty, StringProper
 from bpy.types import Menu, Operator, Panel, PropertyGroup, WorkSpaceTool
 from mathutils import Vector, geometry
 
-from ..core import document, pins
+from ..core import cloth_scale, document, pins
 from ..solver.point_holds import pin_holds
 from . import animation_cache, cloth_drag, fabric_panels, line_tools, pattern_editor, pin_view, shape_object, simulate, state, store
 
@@ -107,7 +107,8 @@ def add_drag(context, drag):
     garment = copy.deepcopy(member.garment)
     root = bpy.data.objects[member.root]
     target = shape_object.world_matrix(root).inverted() @ Vector(drag.target)
-    pin = pins.add(garment, drag.piece, tuple(drag.pattern), radius=.02, target=tuple(target),
+    radius = .02 * cloth_scale.mesh_unit(drag.mesh)
+    pin = pins.add(garment, drag.piece, tuple(drag.pattern), radius=radius, target=tuple(target),
                    hold=context.scene.designblender_pin.hold)
     global selected
     selected = root.name, pin.id

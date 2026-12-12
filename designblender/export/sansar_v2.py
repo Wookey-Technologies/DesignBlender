@@ -8,7 +8,7 @@ import math
 import numpy as np
 
 from .. import solver
-from ..core import buttons, curves, editing, layers, measure, pins, sewing, tacks
+from ..core import buttons, cloth_scale, curves, editing, layers, measure, pins, sewing, tacks
 from ..core.seam_gaps import MAX_SEAM_GAP
 from ..solver import tacks as tack_hold
 from . import sansar, sansar_glb as glb, sansar_v2_bands, sansar_v2_check
@@ -110,6 +110,9 @@ def _fabrics(garment, pieces, warnings):
         bending = piece.interfacing.bending if piece.interfacing else 1
         key = (f.id, (stretch, bending) if piece.interfacing else None)
         if key not in used:
+            if f.thickness < .0001:
+                raise ExportError(f"{f.name} is {cloth_scale.mm(f.thickness)} mm thick. Sansar v2 requires at "
+                                  "least 0.1 mm. Keep the finished mesh or use the Sansar v1 fabric preset.")
             warp, weft = f.stretch_warp * stretch, f.stretch_weft * stretch
             poisson = .2 * warp / weft
             limited = min(poisson, .49, math.nextafter(math.sqrt(warp / weft), 0))
@@ -137,7 +140,9 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     chains = sewing.sewn_runs(garment, mesh)
     # Pieces sewn onto an internal line stay separate surfaces: a welded line
     # there would give one edge three triangles.
-    closed = [c for c in chains if not c.gap and (np.linalg.norm(positions[c.a] - positions[c.b], axis=1) <= MAX_SEAM_GAP).all()]
+    unit = cloth_scale.mesh_unit(mesh)
+    closed = [c for c in chains if not c.gap and
+              (np.linalg.norm(positions[c.a] - positions[c.b], axis=1) <= MAX_SEAM_GAP * unit).all()]
     binding, welded_pos = sansar._weld(pieces, mesh, positions, closed)
     if facing == '-Y':
         welded_pos[:, :2] *= -1
@@ -243,7 +248,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
                 ids = np.unique(binding[pins.vertices(piece, pin, mesh)])
                 if len(ids):
                     attachments.append(dict(name=pin.id, kind=kind, particles=listing(ids)))
-        grips += [(tack.id, point.position, tack_hold.RADIUS, 'body') for tack in garment.tacks if tack.b is None
+        grips += [(tack.id, point.position, tack_hold.RADIUS * unit, 'body') for tack in garment.tacks if tack.b is None
                   for point in piece.tack_points if point.id == tack.a]
         for name, position, radius, kind in grips:
             foot, _ = measure.tri_closest_features(np.asarray(position), *flat.transpose(1, 0, 2))

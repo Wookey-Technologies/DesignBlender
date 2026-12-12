@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import curves, editing, lines
+from . import cloth_scale, curves, editing, lines
 from .document import piece_edges
 from .seam_gaps import MAX_SEAM_GAP
 
@@ -165,11 +165,12 @@ def pattern_paths(garment, paths, world_to_local=None):
             gap = path.world[0] - previous.world[-1]
             if world_to_local is not None:
                 gap = world_to_local[:3, :3] @ gap
-            allowed = MAX_SEAM_GAP
+            unit = cloth_scale.pattern_unit(garment.pieces)
+            allowed = MAX_SEAM_GAP * unit
             outline = {e.id for p in garment.pieces for e in p.outline}
             if ends[-1][0] not in outline or start[0] not in outline:
                 fabrics = {f.id: f for f in garment.fabrics}
-                allowed += max(fabrics[p.fabric or garment.default_fabric].thickness for p in garment.pieces) + .0015
+                allowed += max(fabrics[p.fabric or garment.default_fabric].thickness for p in garment.pieces) + .0015 * unit
             if np.linalg.norm(gap) > allowed + 1e-7:
                 raise editing.EditError("The line crosses an open seam. Close the sewing or draw each piece separately")
         result.append((piece.id, places))

@@ -19,7 +19,8 @@ def details(data):
 
 
 class Progress:
-    def __init__(self, data):
+    def __init__(self, data, unit=1.):
+        self.limit = MAX_SEAM_GAP * unit
         info = details(data)
         self.info = {s.id: s for s in info}
         self.unequal = {s.id for s in info if abs(s.lengths[0] - s.lengths[1])
@@ -51,22 +52,23 @@ class Progress:
         # Observe each seam separately. The display tolerance gives useful
         # closure an absolute scale, so vanishing residuals cannot keep waiting.
         # Native sewing is still pending even when display closure passes.
-        pending = Gaps(gaps.maxima + MAX_SEAM_GAP, gaps.means + MAX_SEAM_GAP,
+        pending = Gaps(gaps.maxima + self.limit, gaps.means + self.limit,
                        gaps.distances, np.ones(len(gaps.maxima), bool), gaps.widest)
         if not self.history.update(step, pending).all():
             return
         mismatched = [i for i, sid in enumerate(self.measure.seams)
-                      if sid in self.unequal and gaps.maxima[i] > MAX_SEAM_GAP]
+                      if sid in self.unequal and gaps.maxima[i] > self.limit]
         index = max(mismatched, key=lambda i: gaps.maxima[i]) if mismatched else int(gaps.maxima.argmax())
         info = self.info[self.measure.seams[index]]
         gap = gaps.maxima[index]
-        message = f'{info.stop_prefix}{gap * 1000:.2f} mm. '
+        width = f'{gap * 1000:.2f}' if self.limit == MAX_SEAM_GAP else f'{gap * 1000:.3g}'
+        message = f'{info.stop_prefix}{width} mm. '
         a, b = info.lengths
         if info.id in self.unequal:
             message += (f'The pattern edges have different lengths ({a * 100:.1f} cm and {b * 100:.1f} cm). '
                         'Check their lengths or intended gathering. ')
-        elif gap <= MAX_SEAM_GAP:
-            message += ('The gaps are within 2 mm, but the solver could not safely finish the join. '
+        elif gap <= self.limit:
+            message += (f'The gaps are within {self.limit * 1000:g} mm, but the solver could not safely finish the join. '
                         'Contact or a fold may be in the way. ')
         else:
             message += 'A body part, another layer or the placement may be in the way. '

@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import fabrics, layers, measure, sewing
+from . import cloth_scale, fabrics, layers, measure, sewing
 
-MAX_WELD_GAP = 0.005  # meters (5 mm)
+MAX_WELD_GAP = 0.005  # working meters
 
 
 def clearance_limits(positions, faces, thickness):
@@ -92,7 +92,7 @@ def build(garment, shape, chains):
     """Make a welded surface without changing the shape or garment.
 
     Only paired boundary edges with opposite winding qualify. Stretches with a
-    gap over 5 mm stay open. All qualifying stretches join simultaneously, including
+    gap over the weld limit stay open. All qualifying stretches join simultaneously, including
     transitive corner joins. If the quotient collapses a face, crowds an edge,
     reverses fronts, or disconnects a vertex's face fan, discard every stretch
     touching that invalid vertex group and repeat. This conservative rule is
@@ -107,6 +107,7 @@ def build(garment, shape, chains):
     n = len(shape.positions)
     edges = _edges(tris)
     enabled = {s.id for s in garment.seams if s.enabled}
+    limit = MAX_WELD_GAP * cloth_scale.mesh_unit(shape)
     segments, opened = [], set()
     for chain in chains:
         if chain.seam not in enabled:
@@ -117,8 +118,8 @@ def build(garment, shape, chains):
         ids = np.flatnonzero(valid)
         ids = ids[active[own[a[ids]]] & active[own[b[ids]]]]
         gaps = np.linalg.norm(shape.positions[a[ids]] - shape.positions[b[ids]], axis=1)
-        close[ids] = np.abs(gaps-chain.gap) <= MAX_WELD_GAP
-        if np.any(np.abs(gaps-chain.gap) > MAX_WELD_GAP):
+        close[ids] = np.abs(gaps-chain.gap) <= limit
+        if np.any(np.abs(gaps-chain.gap) > limit):
             opened.add(chain.seam)
         if chain.gap:
             continue

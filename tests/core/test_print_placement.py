@@ -114,6 +114,28 @@ class PrintPlacementTest(unittest.TestCase):
             fabrics.set_piece(changed, [b.id], **change)
             self.assertIn('Print placements differ', ' '.join(shaping.join(changed, seam.id)['messages']))
 
+    def test_miniature_midpoint_at_a_corner_uses_the_outgoing_tangent(self):
+        g, a = self.g, self.a
+        editing.scale_garment(g, .05)
+        b = editing.add_rectangle(g, 'Corner', (0, 0), (.02, math.nextafter(.02, 0.)))
+        seam = sewing.add_seam(g, [Span(a.outline[1].id)], [Span(e.id) for e in b.outline[:2]])
+        fabrics.match_print(g, seam.id)
+        anchor = np.array(b.points[b.outline[1].start])
+        step = np.array((0., .00001))
+        np.testing.assert_allclose(uv(a, [[.0075, 0], [.0075, step[1]]]),
+                                   uv(b, [anchor, anchor + step]), rtol=0, atol=1e-15)
+
+    def test_join_compares_miniature_print_origins_in_working_meters(self):
+        g, a = self.g, self.a
+        b = editing.add_rectangle(g, 'Right', (0., -.2), (.3, .2))
+        b.grain = a.grain
+        seam = sewing.add_seam(g, [Span(a.outline[1].id)], [Span(b.outline[3].id, 1., 0.)])
+        editing.scale_garment(g, .05)
+        fabrics.match_print(g, seam.id)
+        self.assertEqual(shaping.join(copy.deepcopy(g), seam.id)['messages'], [])
+        fabrics.set_piece(g, [b.id], print_x=b.print_x + 5e-10)
+        self.assertIn('Print placements differ', ' '.join(shaping.join(g, seam.id)['messages']))
+
     def test_collapsed_span_does_not_move_a_print(self):
         g, a = self.g, self.a
         b = editing.add_rectangle(g, 'Right', (0., -.2), (.3, .2))

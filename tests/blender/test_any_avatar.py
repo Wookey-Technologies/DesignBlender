@@ -14,7 +14,7 @@ from designblender.export.body_record import mesh_sha256
 from designblender import solver
 from designblender.solver import sansar_clothfit
 from designblender.core.document import new_garment
-from designblender.core import meshing
+from designblender.core import fabrics, meshing
 from designblender.blender.delaunay import cdt
 from samples import add_rectangle
 from any_avatar import human, trousers, tube
@@ -165,6 +165,27 @@ class PreparationTest(unittest.TestCase):
                 self.assertAlmostEqual(girth, 16 * .005 * np.sin(np.pi / 8) * scale,
                                        delta=1e-6 * scale)
                 self.assert_solver_accepts(result, scale)
+
+    def test_miniature_body_keeps_a_usable_union_for_the_scaled_solve(self):
+        bm = bmesh.new()
+        for radius, center in ((.01, (0, 0, .01)), (.007, (.0081, .0007, .018))):
+            bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=radius,
+                                      matrix=Matrix.Translation(center))
+        obj = avatar(bm, 'Small overlapping spheres')
+        messages = []
+        surface = body.read(bpy.context, obj, report=messages.append)
+        self.assertTrue(closed(surface))
+        self.assertNotIn('rebuilt', ' '.join(messages))
+        g = new_garment('Cap')
+        add_rectangle(g, 'Top', .01, .01)
+        g.particle_distance = .0005
+        fabrics.apply_preset(g, g.default_fabric, 'Cotton Poplin')
+        mesh = meshing.build(g, cdt)
+        positions = np.column_stack((mesh.rest - .005, np.full(len(mesh.rest), .029)))
+        data, _ = solver.cloth_input(g, mesh, positions)
+        sim = solver.backend().start(data, [surface], gravity=0.)
+        self.addCleanup(sim.close)
+        sim.step(1 / 120)
 
     def test_small_sliver_union_is_repaired_before_solver_start(self):
         for scale in (.1, .03):

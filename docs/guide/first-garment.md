@@ -138,7 +138,7 @@ When Settled** so you have time to fit the top. Click **Simulate**. The seams
 start pulling together while the panels stay near their starting height.
 Watch **Sewing** and the colored lines across open seams. This top has four
 seams to close; neck and arm openings do not count. **All seams are closed**
-means the sewn points are within 2 mm.
+means the sewn edges have joined.
 
 Let it reach about **150** steps. Then enable **Gravity** while it runs, even
 if small seam gaps remain. Give it another **100** steps
@@ -216,7 +216,8 @@ and keep **Format** at **Version 1 (current Sansar)**, with **Fabric** set to
 Choose a location and export `sleeveless-top.glb`.
 
 Export uses the simulated garment, not Finished Mesh's extra smoothing and
-thickness. The seams must be closed; a gap over **2 mm** prevents export. Read
+thickness. A gap over **2 mm** on this top prevents export. The limit is
+lower for [very small garments](reference.md#very-small-garments). Read
 any messages about missing images or omitted details.
 
 **Version 2 (draft)** keeps more cloth settings. The Sansar reader handled

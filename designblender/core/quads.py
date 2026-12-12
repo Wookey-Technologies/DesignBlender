@@ -5,7 +5,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from . import drape, fabrics, finish, layers, meshing
+from . import cloth_scale, drape, fabrics, finish, layers, meshing, sewing
 
 
 def mesh(garment, cdt, size, pieces=None):
@@ -59,13 +59,14 @@ def carry(source, target, chains=(), *, cache=None):
         cache = {}
     if 'samples' not in cache:
         cache['samples'] = _samples(source, target, chains)
-    corners, weights, sides = cache['samples']
+    corners, weights, sides, unit = cache['samples']
     positions = np.einsum('ni,nij->nj', weights, source.positions[corners])
     for old, side, vertices, at, fractions in sides:
         values = (source.positions[side] if old.gap else
                   (source.positions[old.a] + source.positions[old.b]) / 2)
         positions[vertices] = np.column_stack([np.interp(at, fractions, values[:, i]) for i in range(3)])
-    return drape.Shape(target.pieces, target.vertex_piece, target.rest, target.triangles, positions)
+    return drape.Shape(target.pieces, target.vertex_piece, target.rest, target.triangles, positions,
+                       target.pattern, source_unit=unit)
 
 
 def _samples(source, target, chains):
@@ -104,6 +105,8 @@ def _samples(source, target, chains):
         factors[target.vertex_piece == i] = weights
     # Curved borders can lie outside the old chords. Sewn samples must use
     # the same interpolation on both sides, including across span breaks.
+    unit = cloth_scale.mesh_unit(source if source.pattern else target)
+    limit = finish.MAX_WELD_GAP * unit
     for old in chains:
         valid = (old.a >= 0) & (old.b >= 0)
         if len(old.a) < 2 or not valid.all():
@@ -112,7 +115,7 @@ def _samples(source, target, chains):
         if fractions is None:
             lengths = np.linalg.norm(np.diff(source.rest[old.a], axis=0), axis=1)
             fractions = np.r_[0, np.cumsum(lengths)]/max(lengths.sum(), 1e-30)
-        close = np.abs(np.linalg.norm(source.positions[old.a]-source.positions[old.b], axis=1)-old.gap) <= finish.MAX_WELD_GAP
+        close = np.abs(np.linalg.norm(source.positions[old.a]-source.positions[old.b], axis=1)-old.gap) <= limit
         for new in target.chains:
             if new.seam != old.seam:
                 continue
@@ -122,7 +125,35 @@ def _samples(source, target, chains):
                     & close[interval] & close[interval+1])
             for old_side, new_side in ((old.a, new.a), (old.b, new.b)):
                 sides.append((old, old_side, new_side[keep], at[keep], fractions))
-    return samples, factors, sides
+    return samples, factors, sides, unit
+
+
+def _backwards(garment, mesh, result):
+    """Two open borders in the same plane must not both face away from the gap."""
+    edges = finish._edges(result.faces)
+
+    def behind(a, b, other):
+        sides = edges.get(tuple(sorted((a, b))), ())
+        if len(sides) != 1:
+            return False
+        face, (start, end) = sides[0]
+        third = next(v for v in result.faces[face] if v not in (start, end))
+        p, q, r = result.positions[[start, end, third]]
+        normal = np.cross(q - p, r - p)
+        gap = result.positions[other] - p
+        if np.max(np.abs(gap @ normal)) > 1e-9 * np.linalg.norm(normal):
+            return False
+        inward = np.cross(normal, q - p)
+        return np.all(gap @ inward > (r - p) @ inward)
+
+    for chain in sewing.sewn_runs(garment, mesh):
+        if chain.gap:
+            continue
+        a, b = result.vertex_map[chain.a], result.vertex_map[chain.b]
+        for i in np.flatnonzero((a[:-1] != b[:-1]) & (a[1:] != b[1:])):
+            if behind(a[i], a[i+1], b[i:i+2]) and behind(b[i], b[i+1], a[i:i+2]):
+                return True
+    return False
 
 
 def build(garment, shape, mesh):
@@ -132,10 +163,12 @@ def build(garment, shape, mesh):
     own = np.array([pid in active for pid in shape.pieces])
     triangles = layers.oriented_triangles(garment, shape)
     before = shape.positions[triangles[own[shape.vertex_piece[triangles]].all(axis=1)]]
-    after = result.positions[result.faces]
     old_normal = np.cross(before[:, 1]-before[:, 0], before[:, 2]-before[:, 0])
+
+    after = result.positions[result.faces]
     new_normal = np.cross(after[:, 1]-after[:, 0], after[:, 2]-after[:, 0])
-    if (np.einsum('ij,ij->i', old_normal, new_normal) < 0).any():
+    if ((np.einsum('ij,ij->i', old_normal, new_normal) < 0).any()
+            or (result.open_seams and cloth_scale.mesh_unit(shape) < 1 and _backwards(garment, mesh, result))):
         raise meshing.MeshError('Sewn edges would turn the cloth inside out. Close the seams in simulation before finishing.')
     protected = {tuple(sorted(pair)) for ids in mesh.edge_vertices.values()
                  for pair in zip(result.vertex_map[ids[:-1]], result.vertex_map[ids[1:]])}

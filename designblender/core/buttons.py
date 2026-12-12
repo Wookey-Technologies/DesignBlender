@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import editing, graphics
+from . import cloth_scale, editing, graphics
 from .document import Button, Buttonhole, Hardware
 from .editing import EditError, _rotation, _vec
 
@@ -540,10 +540,11 @@ def _button_shape():
     return np.concatenate((vertices, thread)), faces, parts
 
 
-def _buttonhole(hole):
+def _buttonhole(hole, unit):
     """Flat paths of a buttonhole: its rounded border, short stitches and slit."""
-    width = min(.0012, hole.length/4)
-    half = hole.length/2-width
+    length = hole.length / unit
+    width = min(.0012, length/4)
+    half = length/2-width
     angle = np.linspace(-math.pi/2, math.pi/2, 9)
     ends = np.column_stack((half+width*np.cos(angle), width*np.sin(angle)))
     border = np.concatenate((ends, -ends, ends[:1]))
@@ -552,12 +553,13 @@ def _buttonhole(hole):
                              for a, b in zip(border[:-1], border[1:])] + [border[-1:]])
     x = np.arange(-half, half+.00001, .0012)
     stitches = np.array([[[v, side*width*.65], [v, side*(width+.0007)]] for side in (-1, 1) for v in x])
-    cut = np.linspace([-hole.length/2, 0], [hole.length/2, 0], max(2, int(hole.length/.001)+1))
-    return border[None], stitches, cut[None]
+    cut = np.linspace([-length/2, 0], [length/2, 0], max(2, int(length/.001)+1))
+    return border[None] * unit, stitches * unit, cut[None] * unit
 
 
 def hardware(garment, surface, *, fastened=None):
     """Vertices in world meters, faces and material indices of every button and buttonhole."""
+    unit = cloth_scale.pattern_unit(garment.pieces)
     vertices, faces, materials = [], [], []
     slots = {sid: i for i, (sid, _, _) in enumerate(material_items(garment))}
     keys = material_keys(garment)
@@ -598,15 +600,15 @@ def hardware(garment, surface, *, fastened=None):
             if button.fastened and button.hole in turned:
                 target = turned[button.hole]
                 # A button must not jump between layers as the gap varies during playback.
-                near = np.linalg.norm(frame[0]-target[0]) <= .03
+                near = np.linalg.norm(frame[0]-target[0]) <= .03 * unit
                 if fastened is not None:
                     near = fastened.setdefault(button.id, near)
                 if near:
                     frame = target
-            put(frame[0] + frame[3]*.0005 + button.diameter * shape @ frame[1:], polygons,
+            put(frame[0] + frame[3]*(.0005 * unit) + button.diameter * shape @ frame[1:], polygons,
                 [slots[keys[button.id]+part] for part in parts])
         for hole in piece.buttonholes:
-            paths = _buttonhole(hole)
+            paths = _buttonhole(hole, unit)
             flat = np.concatenate([p.reshape(-1, 2) for p in paths]) @ _rotation(hole.rotation).T + hole.position
             found = _frames(surface, piece.id, flat)
             if found is None:
@@ -618,7 +620,7 @@ def hardware(garment, surface, *, fastened=None):
                 start = rows.stop
                 own, on = frames[rows].reshape(*path.shape[:2], 4, 3), valid[rows].reshape(path.shape[:2]).all(axis=1)
                 if on.any():
-                    points, polygon = _tubes(own[on, :, 0]+own[on, :, 3]*lift, own[on, :, 3], radius)
+                    points, polygon = _tubes(own[on, :, 0]+own[on, :, 3]*(lift * unit), own[on, :, 3], radius * unit)
                     put(points, polygon, [slots[keys[hole.id]+part]] * len(polygon))
     return (np.concatenate(vertices) if vertices else np.empty((0, 3))), faces, materials
 

@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import curves, editing, meshing
+from . import cloth_scale, curves, editing, meshing
 from .document import Fabric
 from .editing import EditError
 from .fabric_presets import PRESETS
@@ -54,16 +54,19 @@ def _check_spacing(spacing, pieces):
     if not math.isfinite(spacing) or spacing <= 0:
         raise EditError("Particle distance must be more than zero")
     if spacing <= meshing.MERGE_DISTANCE:
-        raise EditError("Particle distance is too small to mesh")
+        raise EditError(f"Particle distance must be more than {meshing.MERGE_DISTANCE * 1000:g} mm to mesh.")
     for piece in pieces:
-        if _loop_area(piece, piece.outline) / spacing**2 > meshing.MAX_PIECE_VERTICES:
-            raise EditError(f"{piece.name}: the particle distance is too small for its size")
+        area = _loop_area(piece, piece.outline)
+        if area / spacing**2 > meshing.MAX_PIECE_VERTICES:
+            raise EditError(meshing.spacing_message(piece.name, area))
 
 
-def _preset_values(preset):
+def _preset_values(garment, preset):
     if preset not in PRESETS:
         raise EditError(f"Unknown fabric preset {preset!r}")
-    return PRESETS[preset]
+    values = PRESETS[preset].copy()
+    values["thickness"] *= cloth_scale.pattern_unit(garment.pieces)
+    return values
 
 
 # --- Fabric operations --------------------------------------------------------
@@ -71,7 +74,7 @@ def _preset_values(preset):
 
 def add_fabric(garment, preset="Cotton Poplin"):
     """Add a new fabric from `PRESETS` with an unused name."""
-    values = _preset_values(preset)
+    values = _preset_values(garment, preset)
     fabric = Fabric(id=garment.new_id("fabric"), name=_unused_name(garment, preset), **values)
     garment.fabrics.append(fabric)
     from . import colorways
@@ -103,7 +106,7 @@ def duplicate_fabric(garment, fabric_id):
 def apply_preset(garment, fabric_id, preset):
     """Overwrite an existing fabric's properties and color from a preset."""
     fabric = find_fabric(garment, fabric_id)
-    values = _preset_values(preset)
+    values = _preset_values(garment, preset)
     for field, value in values.items():
         setattr(fabric, field, value)
 

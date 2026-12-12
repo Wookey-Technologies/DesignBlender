@@ -68,6 +68,34 @@ Smaller **Particle Distance (mm)** adds more cloth points. It captures smaller
 curves and folds but takes longer to simulate. The piece can override the
 garment's spacing in **Selected Item** with a whole piece selected. The arrow beside it is **Use Garment Default**.
 
+### Very small garments
+
+When every participating piece is under 50 mm wide and high in its own
+flat pattern, **Simulate** enlarges the cloth and body together for the
+calculation, then shrinks the result back. Above 31.25 mm the enlargement
+gradually tapers off, reaching ordinary size at 50 mm. Gravity, wind, pressure and the way the fabric bends act
+as on the enlarged character. The result will differ from a physical doll
+dressed in full-thickness fabric.
+
+The largest outline sets the scale, including curves. Moving or turning the
+pieces, changing Particle Distance or choosing a different Quad Size leaves
+that scale alone. Presets and new pins and bands use placed pieces when
+available. Before the first placement they use the enabled draft pieces.
+
+For example, a 10 mm piece becomes
+640 mm for the calculation. The usual 2 mm seam check then allows
+0.03125 mm in the scene. Sewing, pocket and weld distances shrink by the
+same factor, as does the extra space left when adding a lining. **Follow
+Animation** keeps the first frame's welds throughout the recording.
+The pattern, particle distance, fabric thickness,
+pin targets, recorded frames and exported geometry all use the actual size.
+Starters and fabric presets give you thin fabric. If you type a thickness
+yourself, the solver uses that value.
+
+If the solver reports that triangles are too narrow, check the height it
+needs in millimeters. Increasing **Particle Distance** often helps. A narrow
+tip or a short marked edge may also need editing.
+
 ## Select on Cloth
 
 Choose **Select on Cloth** in the 3D toolbar, or in **N > Selection**. Hovering
@@ -511,8 +539,11 @@ these permanent joins and refuses them by piece name before writing a file.
 
 You can simulate garments with pockets together with other garments. If a
 moving garment has these joins, the thickest fabric used by each garment must be
-within **1 mm** of the others. Otherwise the run names the pieces and asks you to
-match thicknesses or simulate the garments separately. Joins on a garment set
+within **1 mm** of the others at ordinary size. For [very small garments](#very-small-garments),
+the largest piece in the outfit sets this limit. With a 10 mm largest piece
+the allowed difference is **0.015625 mm**. Match thicknesses or simulate
+separately if the difference is larger. Simulate a pocket garment separately
+if the outfit changes its stitch clearance. Joins on a garment set
 to **Keep Still** do not move, so they set no limit.
 
 ## Simulating and fitting
@@ -530,6 +561,7 @@ or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
 current shape. Undo restores the shape before that run.
 
 The panel reports how many sewn seams are still open and the widest gap.
+The distances below shrink for [very small garments](#very-small-garments).
 **All seams are closed** means ordinary edges have joined. A gap even smaller
 than **2 mm** can still be waiting for a safe join. Sewing onto an internal
 line leaves room for cloth contact, with a target gap equal to the thickest
@@ -1119,7 +1151,9 @@ least three on one piece for **Space Evenly**.
 Select buttons and holes, then **Fasten**. Pairing follows piece order, then
 bottom to top within each piece. Read the message for parts left unpaired.
 **Unfasten** removes the pairing. A fastened button displays on its hole when
-they are within 3 cm; otherwise it displays on its own piece. During simulation,
+they are within 3 cm, less for [very small garments](#very-small-garments).
+Farther away it displays on its own piece. **Follow Animation** keeps the
+first frame's choice. During simulation,
 a fastened button pulls its spot of cloth to its buttonhole and holds it there.
 Unfasten it to let the front open. Place the two pieces close together before
 simulating, with the buttonhole side on the outside.
@@ -1257,7 +1291,8 @@ Higher layers recover toward the outside; ordinary cloth contact keeps the
 order after that. Equal numbers use ordinary cloth contact throughout.
 
 Near the body, outside means away from its nearest surface, in any pose.
-More than 25 cm from the body, the lower piece's front sets the outside.
+Beyond 25 cm from the body, the lower piece's front sets the outside.
+This distance shrinks for [very small garments](#very-small-garments).
 Recovery never overrides body or cloth checks. If the starting shape cannot
 be separated, spread the pieces apart and simulate again.
 
@@ -1316,7 +1351,8 @@ and both Sansar formats turn the lining faces inward to weld the closed edges.
 In **3D View > DesignBlender > Checks**, click **Check Garment** before or after draping.
 Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
 **Seam lengths** and **Inside-out seams** check different problems. The checks
-show seam gaps in millimeters and flag gaps over 2 mm and flat length
+show gaps in millimeters. They flag gaps above the sewing limit (normally
+2 mm, less for [very small garments](#very-small-garments)) and flat length
 differences over 5%. No body chosen means the body check is skipped. A skipped check has not passed.
 
 **Body crossings** appears when cloth triangles pass through the body, including
@@ -1658,10 +1694,15 @@ Finished Mesh smoothing/thickness are not included in the export.
 Both versions warn if the separate finished mesh crosses the chosen body.
 You can still export the drape and adjust the finish later.
 Simulate on the intended body first. Version 1 refuses seam gaps over
-2 mm, using the same limit as sewing feedback and Check Garment. It welds the
+2 mm (less for [very small garments](#very-small-garments)), using the same limit as sewing feedback and Check Garment. It welds the
 closed seam edges. Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
+
+Both formats need at least 0.015812 mm² per flat triangle. Version 2
+also needs fabric at least 0.1 mm thick. For a smaller character, keep the
+Finished Mesh or try Version 1 with a Sansar fabric preset if the triangles
+are large enough.
 
 Fabric tint, prints, graphics and topstitching bake to one opaque image.
 **Texture Size** offers 1024, 2048 or 4096 when images or stitching need it.

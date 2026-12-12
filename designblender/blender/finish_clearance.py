@@ -11,7 +11,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from .. import solver
-from ..core import checks, drape, finish, measure
+from ..core import checks, cloth_scale, drape, finish, measure
 from ..export import body_record
 from . import body, drape_record, shape_object
 
@@ -141,7 +141,7 @@ def eligible(collision, shape, mapping, count, original=None):
     bp, bt = collision.positions, collision.triangles
     tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
     surface = bp, bt, checks._body_normals(bp, bt)[:4]
-    good = _signed(tree, source.positions, surface)[0] >= -1e-6
+    good = _signed(tree, source.positions, surface)[0] >= -1e-6 * cloth_scale.mesh_unit(source)
     faces = (source.triangles if original is not None else
              shape.triangles[(mapping[shape.triangles] >= 0).all(axis=1)])
     cloth = BVHTree.FromPolygons(source.positions.tolist(), faces.tolist(), all_triangles=True)
@@ -280,7 +280,8 @@ def _correct(obj):
         data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
         return _positions(data) @ world[:3, :3].T + world[:3, 3], _triangles(data)
 
-    write(clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible))
+    write(clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible,
+                      unit=mesh.get(finished_mesh._UNIT, 1.)))
     if previous is None:
         previous = mesh.attributes.new(_DELTA, 'FLOAT_VECTOR', 'POINT')
     delta = (coords.astype(np.float32) - local).astype(np.float32)
@@ -292,7 +293,7 @@ def _correct(obj):
             _cache.popitem(last=False)
 
 
-def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible=None, *, contact=None):
+def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible=None, *, unit=1., contact=None):
     """Return corrected control points for one pose, all in world space.
 
     evaluate(points) supplies the finished positions and triangles, including
@@ -306,20 +307,20 @@ def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligib
     if eligible is not None:
         eligible = eligible & (distance >= -limits)
     else:
-        eligible = distance >= -1e-6
+        eligible = distance >= -1e-6 * unit
         baseline_hits = base.overlap(tree)
         if baseline_hits:
             eligible[np.unique(faces[np.unique(np.array(baseline_hits)[:, 0])])] = False
     limits[~eligible] = 0
     # Do not let a correction pass through another fold, pocket or cloth layer.
     for i in np.flatnonzero(eligible):
-        start = Vector(source[i]) + Vector(normal[i]) * 1e-7
+        start = Vector(source[i]) + Vector(normal[i]) * (1e-7 * unit)
         hit, _, _, length = base.ray_cast(start, Vector(normal[i]), float(limits[i] * 2))
         if hit is not None:
             limits[i] = min(limits[i], max(0, min(length * .45, (length - shell) * .8)))
     required = np.zeros(len(source))
     amount = required.copy()
-    margin = max(1e-7, fabric_thickness * .01)
+    margin = max(1e-7 * unit, fabric_thickness * .01)
     last = np.zeros(len(faces))
     best, score = source, None
     for _ in range(12):

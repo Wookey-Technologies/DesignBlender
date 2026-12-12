@@ -63,6 +63,29 @@ def _make_two_piece_garment():
 
 
 class WeldingTest(unittest.TestCase):
+    def test_small_seam_limits_agree_before_and_after_export(self):
+        from types import SimpleNamespace
+        from designblender.core import checks, editing, finish
+        from designblender.export import sansar_v2
+
+        g = _make_two_piece_garment()
+        editing.scale_garment(g, 1 / 64)
+        g.fabrics[0].thickness /= 64
+        mesh, pos = _two_piece_mesh(g, gap=.01)
+        mesh.rest[:] /= 64
+        pos /= 64
+        shape = SimpleNamespace(**vars(mesh), positions=pos)
+        self.assertEqual(next(f.count for f in checks.run_all(g, mesh, pos) if f.kind == 'open_seam'), 1)
+        self.assertEqual(finish.build(g, shape, mesh.chains).open_seams, 1)
+        with self.assertRaisesRegex(sansar.ExportError, 'maximum is 0.03125 mm'):
+            sansar.prepare(g, mesh, pos)
+        pos[4:, 0] -= .01 / 64
+        self.assertEqual(finish.build(g, shape, mesh.chains).open_seams, 0)
+        welded = sansar.prepare(g, mesh, pos)
+        self.assertAlmostEqual(np.ptp(welded.positions[:, 0]), .7 / 64)
+        with self.assertRaisesRegex(sansar.ExportError, '0.009375 mm thick.*at least 0.1 mm'):
+            sansar_v2.prepare(g, mesh, pos)
+
     def test_pins_warn_once_and_keep_the_draped_shape(self):
         g = _make_two_piece_garment()
         mesh, pos = _two_piece_mesh(g)

@@ -4,7 +4,7 @@
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
-from ..core import checks
+from ..core import checks, cloth_scale
 from . import body, finish_clearance, finished_mesh, shape_object, store, surface_parts
 
 
@@ -64,10 +64,18 @@ def findings(context, root, collision, levels=()):
     if not items or collision is None:
         return []
     target = context.scene.designblender.body
+    garment = store.load(root)
+    obj = finished_mesh.find(root)
+    unit = obj.data.get(finished_mesh._UNIT) if obj else None
+    if unit is None:
+        unit = cloth_scale.pattern_unit(garment.pieces)
+    # Test intersections in working meters, but draw and report the actual pose.
     bp, bt = collision.positions, collision.triangles
+    if unit != 1:
+        bp = bp / unit
     tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
     surface = bp, bt, checks._body_normals(bp, bt)[:4]
-    names = {p.id: p.name for p in store.load(root).pieces}
+    names = {p.id: p.name for p in garment.pieces}
     result = []
     with finish_clearance.enabled(context, items):
         graph = context.evaluated_depsgraph_get()
@@ -86,10 +94,11 @@ def findings(context, root, collision, levels=()):
                 world = np.array(evaluated.matrix_world)
                 points = finish_clearance._positions(data) @ world[:3, :3].T + world[:3, 3]
                 triangles = finish_clearance._triangles(data)
-                for faces, problem in _affected(points, triangles, tree, surface):
+                working = points / unit if unit != 1 else points
+                for faces, problem in _affected(working, triangles, tree, surface):
                     marks = points[triangles[faces]]
                     piece = _piece(obj, data, int(faces[0]), names)
-                    near = ', '.join(f'{v:.4f}' for v in marks[0].mean(axis=0))
+                    near = ', '.join(f'{v:.4f}' if unit == 1 else f'{v:.7g}' for v in marks[0].mean(axis=0))
                     message = f'{obj.name} {problem} {target.name}{piece} near ({near}) m in world space.'
                     result.append(checks.Finding('finished_crossing', 'Finished triangles', message,
                                                   len(faces), np.empty(0, int),

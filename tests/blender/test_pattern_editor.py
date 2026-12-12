@@ -6,7 +6,7 @@ import numpy as np
 
 import designblender
 from designblender.blender import pattern_editor, state, store
-from designblender.core import document, editing, fabrics, picking, sewing
+from designblender.core import document, editing, fabrics, picking, pins, sewing
 from designblender.core.document import Edge, InternalLine, Span
 from samples import two_panels
 
@@ -21,6 +21,14 @@ class PatternEditorTest(unittest.TestCase):
         self.assertIsNone(state.garment(bpy.context))
         self.assertEqual(bpy.ops.designblender.new_garment(), {"FINISHED"})
         self.assertEqual(state.garment(bpy.context).pieces, [])
+
+    def test_pinned_short_edge_still_has_visible_dashes_on_miniature_cloth(self):
+        g = document.new_garment('Cuff')
+        p = editing.add_rectangle(g, 'Band', (0, 0), (.002, .02))
+        pins.add_paths(g, [p.outline[0].id])
+        drawing = pattern_editor.build(g, set(), None)
+        path, = [path for path, _, color in drawing.lines if color == (1, .4, .3, 1)]
+        self.assertGreater(len(path), 1)
 
     def test_signed_length_input_can_be_incomplete(self):
         for text in ('', '-', '+'):
