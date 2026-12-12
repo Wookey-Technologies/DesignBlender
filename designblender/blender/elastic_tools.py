@@ -135,7 +135,17 @@ class DESIGNBLENDER_PT_treatments(Panel):
                      None if p.interfacing is None else (p.interfacing.stretch, p.interfacing.bending))
                     for p in _items(g, False)}) > 1:
                 layout.label(text='Mixed piece treatments')
-        if not selected_edges(g) and not _items(g, False):
+        outlines = {p.id for p in g.pieces if any(e.id in state.selection for e in p.outline)}
+        whole = any(p.id not in outlines for p in _items(g, False))
+        if outlines or whole:
+            layout.separator()
+            if outlines and whole:
+                layout.label(text='Sew selected edges and pieces')
+            else:
+                layout.label(text='Sew selected edges' if outlines else 'Sew all free outline edges')
+            layout.operator('designblender.add_layer_outside')
+            layout.operator('designblender.add_layer_inside')
+        elif not selected_edges(g):
             layout.label(text='Select edges, internal lines or pieces')
 
 

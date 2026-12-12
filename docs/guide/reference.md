@@ -1164,10 +1164,51 @@ be separated, spread the pieces apart and simulate again.
 push toward its back. Pressure turns with the cloth and acts over its current
 area; sew panels around their edges to make a cushion or puffer chamber.
 Pins, held bands and Fit still work. Frozen pieces ignore pressure. Values
-outside −100,000 to 100,000 Pa are refused. Copies, cuts and mirror-linked
-edits keep both settings; joining different settings keeps the first piece's
+outside −100,000 to 100,000 Pa are refused. Ordinary duplicates, cuts and
+mirror-linked edits keep both settings. Joining different settings keeps the first piece's
 values with a message. Sansar v1 keeps the draped shape and warns once that
 it has no layer or pressure settings.
+
+### Sew a lining or a padded panel
+
+Place the pieces in 3D and stop simulation. Select the front and back of a
+sleeveless top, then choose **Cloth > Elastic and Piece Treatments > Add Layer
+Inside**. The lining starts just inside the cloth, one layer lower. **Add Layer
+Outside** puts a shell one layer higher. The new pieces are selected below the
+pattern so you can change their fabric.
+
+By default the two layers join along every free part of the outline, including
+the neck, armholes and hem. To leave the hem open, use **Edit Shape** to select
+just the neck and armhole edges on both pieces instead. Already sewn or bound
+sections stay reserved. Each piece without selected edges uses its full free
+outline. **Mirror Sewing** also joins the matching free edge on mirrored cloth.
+
+For a third layer, select a free edge on the layer nearest the new one.
+With matching outlines you can also select that edge on the original.
+The new seam always goes to the neighboring layer. If there is no room, move
+the cloth away from the body or open tight folds and try again before draping.
+Give each layer a different number before adding another.
+You can move vertices by hand. Add the layer before changing the mesh's faces
+or vertex count. Select folded layers together when using **Reset**.
+
+The copy keeps the fabric and its repeating print, darts, internal lines,
+folds, pleats and seams entirely within the selection. Include a pocket to
+copy its sewing. Seams to other pieces stay on the originals, as do zippers
+(the opening stays open), buttons, buttonholes, hardware, logos, trims,
+topstitching, elastic, held bands, pins and tacks.
+
+For padding, close the whole perimeter. With cloth fronts facing out, set
+**Pressure** to **10 Pa** before **Add Layer Inside**, or **−10 Pa** before
+**Add Layer Outside**. Reverse the signs if the fronts face in. The copy gets
+the opposite pressure so the two faces inflate apart. Start with **Gravity**
+off to let the seams close, then turn it on to let the garment settle. If
+pressure keeps a seam open, sew at zero pressure first. Then select each
+layer in turn, set equal and opposite pressures and simulate again.
+
+While separate panels come together, layer numbers help keep the lining
+inside. Once the panels meet, sewing and cloth contact keep the layers apart.
+You can save the drape and resume with different pressure. **Finished Mesh**
+and both Sansar formats turn the lining faces inward to weld the closed edges.
 
 ## Checks and measuring
 

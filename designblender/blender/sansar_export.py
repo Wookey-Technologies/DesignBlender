@@ -14,7 +14,7 @@ from bpy.types import Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ExportHelper
 import numpy as np
 
-from ..core import colorways, document, meshing, placement
+from ..core import colorways, document, layers, meshing, placement
 from ..export import sansar, sansar_glb, sansar_v2, texture_bake
 from ..export.sansar import ExportError
 from . import colorway_tools, drape_record, sansar_textures, shape_object, state, store
@@ -272,7 +272,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
     atlas = None
     if textured:
         pieces = [garment.piece(pid) for pid in mesh.pieces]
-        rest = mesh.rest[mesh.triangles]
+        rest = mesh.rest[layers.oriented_triangles(garment, mesh)]
         try:
             atlas = texture_bake.bake(pieces, rest, mesh.triangle_piece, welded.corner_uvs, looks, int(texture_size))
         except ValueError as error:

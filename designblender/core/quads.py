@@ -5,7 +5,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from . import drape, fabrics, finish, meshing
+from . import drape, fabrics, finish, layers, meshing
 
 
 def mesh(garment, cdt, size, pieces=None):
@@ -114,7 +114,8 @@ def build(garment, shape, mesh):
     result = finish.build(garment, shape, mesh.chains)
     active = {p.id for p in garment.pieces if p.state != 'off'}
     own = np.array([pid in active for pid in shape.pieces])
-    before = shape.positions[shape.triangles[own[shape.vertex_piece[shape.triangles]].all(axis=1)]]
+    triangles = layers.oriented_triangles(garment, shape)
+    before = shape.positions[triangles[own[shape.vertex_piece[triangles]].all(axis=1)]]
     after = result.positions[result.faces]
     old_normal = np.cross(before[:, 1]-before[:, 0], before[:, 2]-before[:, 0])
     new_normal = np.cross(after[:, 1]-after[:, 0], after[:, 2]-after[:, 0])
@@ -169,7 +170,7 @@ def pair(triangles, rest, positions, own, garment, pieces, protected):
         turn = arms[:, 0]*np.roll(arms, -1, axis=0)[:, 1]-arms[:, 1]*np.roll(arms, -1, axis=0)[:, 0]
         length = np.linalg.norm(arms, axis=1)
         # Corners between about 15 and 165 degrees; two triangles are better than a sliver.
-        if (turn <= .25 * length * np.roll(length, -1)).any():
+        if (turn * np.sign(turn[0]) <= .25 * length * np.roll(length, -1)).any():
             continue
         solid = positions[quad]
         front = np.cross(np.roll(solid, -1, axis=0)-solid, np.roll(solid, -2, axis=0)-solid)
