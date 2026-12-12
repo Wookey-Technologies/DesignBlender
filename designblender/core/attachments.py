@@ -3,6 +3,7 @@
 
 import math
 
+from . import cloth_scale
 from .document import ATTACHMENT_REGIONS, Attachment, Span
 from .editing import EditError
 
@@ -77,6 +78,7 @@ def add_attachment(garment, edge_ids, region):
                 raise EditError("An edge is already fully covered by an attachment")
     spans = _ordered_spans([edge for edge_id, (_, edge) in owners.items() if edge_id in wanted])
     attachment = Attachment(garment.new_id("attachment"), region, spans)
+    attachment.width *= cloth_scale.pattern_unit(garment.pieces)
     garment.attachments.append(attachment)
     return attachment
 

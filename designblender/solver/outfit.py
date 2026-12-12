@@ -27,11 +27,18 @@ def combine(garments):
         return data, [slice(0, len(data.positions))]
     sewn_on = [f'{name}: {piece}' for name, data, _ in garments for piece in data.surface_names]
     thicknesses = [data.thickness for _, data, _ in garments]
-    # The thickest fabric sets the space under every sewn-on piece. Seam checks
-    # allow 2 mm, so a smaller difference leaves the garment's own seams closed.
-    if sewn_on and max(thicknesses) - min(thicknesses) > .001:
-        raise SolverError(f"{' and '.join(sewn_on)}: sewing onto internal lines needs garments whose thickest fabrics "
-                          "are within 1 mm of each other. Simulate these garments separately or match their thicknesses.")
+    units = [data.working_unit() for _, data, _ in garments]
+    unit = max(units)
+    # All pocket stitches share the outfit's contact gap. Leave half of
+    # each garment's check tolerance for the stitch itself.
+    if sewn_on:
+        for (_, data, _), own in zip(garments, units):
+            if data.surface_names and own != unit:
+                raise SolverError(f"{' and '.join(sewn_on)}: the pocket and outfit need different clearances. "
+                                  "Simulate these garments separately.")
+        if max(thicknesses) - min(thicknesses) > .001 * unit:
+            raise SolverError(f"{' and '.join(sewn_on)}: sewing onto internal lines needs garments whose thickest "
+                              f"fabrics are within {unit:g} mm of each other. Simulate separately or match their thicknesses.")
     positions, rest, triangles, metric, locked, materials = [], [], [], [], [], []
     fabrics, seams, angles, holds, pins, buttons, elastics, layers, pressures, tacks, seam_info = ([] for _ in range(11))
     folds, ranges, masses, level, offset, left = {}, [], [], 0, 0, 0.
@@ -41,7 +48,7 @@ def combine(garments):
         positions.append(data.positions)
         flat = data.rest.copy()
         flat[:, 0] += left - flat[:, 0].min()
-        left = flat[:, 0].max() + 1
+        left = flat[:, 0].max() + unit
         rest.append(flat)
         triangles.append(data.triangles + offset)
         metric.append(data.metric)
@@ -77,11 +84,10 @@ def combine(garments):
         metric_rest=any(d.metric_rest for _, d, _ in garments), layers=(np.asarray(layers) - 1000).tolist(),
         pressures=pressures if any(pressures) else [], point_masses=masses if any(masses) else [], garments=ranges, tacks=tacks,
         surface_names=[f'{name}: {piece}' for name, data, _ in garments for piece in data.surface_names],
-        seam_info=seam_info)
+        seam_info=seam_info, _pattern_unit=unit)
     if values.keys() != {f.name for f in fields(ClothInput)}:
         raise RuntimeError('Handle every ClothInput field when combining garments')
-    result = ClothInput(**values)
-    return result, ranges
+    return ClothInput(**values), ranges
 
 
 class Backend:

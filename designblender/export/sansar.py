@@ -12,7 +12,7 @@ import math
 import numpy as np
 
 from . import sansar_glb, sansar_payload
-from ..core import editing, layers, sewing, tacks
+from ..core import cloth_scale, editing, layers, sewing, tacks
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 
 MAX_COORDINATE = 100.0  # meters
@@ -296,14 +296,14 @@ def _weld(pieces, mesh, positions, chains):
         groups.setdefault(find(v), []).append(v)
 
     measure = SeamGaps(chains)
-    gaps = measure.measure(positions)
+    limit = MAX_SEAM_GAP * cloth_scale.mesh_unit(mesh)
+    gaps = measure.measure(positions, limit)
     if gaps.open.any():
         worst_gap = gaps.widest
         worst_pair = measure.pairs[int(gaps.distances.argmax())]
         worst_members = groups[find(int(worst_pair[0]))]
         involved = sorted({int(mesh.vertex_piece[v]) for v in worst_members})
         names = [pieces[i].name for i in involved]
-        gap_mm = worst_gap * 1000.0
         if len(names) == 1:
             where = f"Seam on {names[0]}"
         elif len(names) == 2:
@@ -311,7 +311,7 @@ def _weld(pieces, mesh, positions, chains):
         else:
             where = f"Seam between {', '.join(names[:-1])} and {names[-1]}"
         raise ExportError(
-            f"{where} is still open ({gap_mm:.1f} mm gap; maximum is {MAX_SEAM_GAP * 1000:.0f} mm). "
+            f"{where} is still open ({cloth_scale.mm(worst_gap)} mm gap, maximum is {limit * 1000:g} mm). "
             "Simulate until all seams close before exporting."
         )
 
@@ -366,7 +366,7 @@ def _check_topology(pieces, mesh, welded_pos, triangles):
         count = int(flat.sum())
         raise ExportError(
             f"{piece}: {count} triangle(s) became degenerate after welding seams. "
-            "Simulate further or adjust the pattern near the seam before exporting."
+            "Sansar needs at least 0.00005 mm² per triangle. Check the pattern near the seam."
         )
 
     # Duplicate triangles (same 3 particles in any order).
@@ -521,7 +521,8 @@ def _layout_pattern(garment, pieces, mesh):
     for t_idx, (a, b, c) in enumerate(cr32.tolist()):
         if sansar_payload.is_degenerate_triangle(a, b, c):
             piece = pieces[int(mesh.triangle_piece[t_idx])].name
-            raise ExportError(f"{piece}: a pattern triangle is too small or flat to export.")
+            raise ExportError(f"{piece}: a pattern triangle is too small or flat to export. "
+                              "Use at least 0.015812 mm² per triangle. Increase particle distance or widen narrow parts.")
 
     # Uniform scale into [_UV_MARGIN, 1 - _UV_MARGIN]; +X -> +U and +Y -> +V keeps front readable.
     uv_scale = (1.0 - 2.0 * _UV_MARGIN) / span

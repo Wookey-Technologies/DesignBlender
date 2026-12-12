@@ -9,6 +9,7 @@ import bpy
 from bpy.props import EnumProperty, PointerProperty
 from bpy.types import Object, PropertyGroup
 
+from ..core import cloth_scale
 from ..core.document import piece_edges
 from . import store
 
@@ -99,7 +100,7 @@ def length_label(context, name):
 
 def format_gap(meters):
     """Seam gaps always match the millimeter sewing and export reports."""
-    return f"{meters * 1000:.1f} mm"
+    return f"{cloth_scale.mm(meters)} mm"
 
 
 def parse_length(context, text):

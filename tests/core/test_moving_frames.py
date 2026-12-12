@@ -72,6 +72,19 @@ class MovingFrameTest(unittest.TestCase):
         np.testing.assert_allclose(targets[:3, 2], -.01, atol=1e-14)
         np.testing.assert_allclose(targets[3:, 2], -.0121, atol=1e-14)
 
+    def test_miniature_outer_band_tracks_the_body_at_its_own_clearance(self):
+        unit = 1 / 64
+        body = Body(self.body.positions * unit, self.body.triangles)
+        points = np.array(((.1, .1, -.01), (.8, .1, -.01), (.1, .3, -.01)) * 2) * unit
+        triangles = np.arange(6).reshape(2, 3)
+        data = ClothInput(points, points[:, :2], triangles, points[triangles, :2], np.zeros(6, bool), [],
+                          [Fabric('fabric-1', 'Cotton', thickness=.0006 * unit)], np.zeros(2, int),
+                          layers=[2, 3], holds=[SimpleNamespace(vertices=np.arange(6), reference=points)])
+        motion = Motion(data, [body], .003 * unit)
+        body.positions[:, 2] += .001
+        targets = motion.holds.positions([body])
+        np.testing.assert_allclose(targets[:, 2], .001 - np.repeat([.003, .0051], 3) * unit)
+
     def test_batched_bindings_match_exhaustive_search_on_moving_faces(self):
         from designblender.core.measure import nearest_triangle
         rng = np.random.default_rng(183)

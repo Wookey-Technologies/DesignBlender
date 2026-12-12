@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..core import measure, tacks
+from ..core import cloth_scale, measure, tacks
 from .holds import DEFAULT_STIFFNESS
 from .point_holds import Patch, patch
 
@@ -36,6 +36,7 @@ def _inside(mesh, grip):
 def tack_holds(garment, mesh, body_points=None):
     """(holds, warnings). body_points gives each body tack's place in the scene."""
     result, warnings = [], []
+    radius = RADIUS * cloth_scale.mesh_unit(mesh)
     for tack in garment.tacks:
         ends = tacks.ends(garment, tack)
         if any(piece.id not in mesh.pieces for piece, _ in ends):
@@ -43,12 +44,12 @@ def tack_holds(garment, mesh, body_points=None):
         if all(piece.state == 'frozen' for piece, _ in ends):
             continue
         names = ' and '.join(dict.fromkeys(piece.name for piece, _ in ends))
-        grips = [patch(mesh, piece.id, point.position, RADIUS) for piece, point in ends]
+        grips = [patch(mesh, piece.id, point.position, radius) for piece, point in ends]
         if any(grip is None for grip in grips):
             warnings.append(f'{names}: a tack outside its cloth was ignored.')
             continue
         for grip in grips:
-            grip.stiffness *= np.pi * RADIUS**2 * STIFFNESS / grip.stiffness.sum()
+            grip.stiffness *= np.pi * radius**2 * STIFFNESS / grip.stiffness.sum()
         if tack.b is None:
             target = (body_points or {}).get(tack.id)
             if target is None:

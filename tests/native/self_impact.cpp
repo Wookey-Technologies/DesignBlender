@@ -503,7 +503,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==25,"Sewing under folds with static swatch support needs library version 25");
+    require(dbs_version()==26,"Miniature garment support needs library version 26");
     for(bool still : {false,true})
     {
         dbs_session s(1);

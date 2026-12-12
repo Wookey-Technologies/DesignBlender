@@ -5,6 +5,8 @@ import numpy as np
 from bpy_extras import view3d_utils
 from mathutils import Vector, geometry
 
+from ..core import cloth_scale
+
 
 def view_at(context, x, y):
     """The 3D window region under window coordinates, excluding its controls."""
@@ -46,12 +48,12 @@ def flat_point(mesh, triangle, positions, point):
 
 
 def patch(mesh, locked, triangle, positions, point):
-    """Points within 2 cm in this piece's pattern, and their starting offsets."""
+    """Points within 2 working cm in this piece's pattern, and their starting offsets."""
     corners = mesh.triangles[triangle]
     pattern = flat_point(mesh, triangle, positions, point)
     distance = np.linalg.norm(mesh.rest - pattern, axis=1)
     own = (mesh.vertex_piece == mesh.vertex_piece[corners[0]]) & ~locked
-    vertices = np.flatnonzero(own & (distance <= 0.02))
+    vertices = np.flatnonzero(own & (distance <= .02 * cloth_scale.mesh_unit(mesh)))
     if not len(vertices) and own[corners].any():  # coarse cloth can have no point inside
         available = corners[own[corners]]
         vertices = available[[np.argmin(distance[available])]]

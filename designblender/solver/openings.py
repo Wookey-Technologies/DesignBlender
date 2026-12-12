@@ -12,7 +12,7 @@ _STEP = 0.02  # of the cloth's own spacing, moved by each side
 _SAME = 1e-6  # m
 
 
-def separate(positions, triangles, seams, fixed):
+def separate(positions, triangles, seams, fixed, unit=1.):
     """Return positions with unsewn points that coincide moved slightly apart.
 
     `seams` holds the (a, b) vertex pairs that are still sewn. Points sewn to
@@ -21,7 +21,7 @@ def separate(positions, triangles, seams, fixed):
     """
     positions = np.asarray(positions, float)
     used = np.unique(triangles)
-    keys = np.round(positions[used] / _SAME).astype(np.int64)
+    keys = np.round(positions[used] / (_SAME * unit)).astype(np.int64)
     _, place, counts = np.unique(keys, axis=0, return_inverse=True, return_counts=True)
     place = place.ravel()
     shared = np.flatnonzero(counts[place] > 1)

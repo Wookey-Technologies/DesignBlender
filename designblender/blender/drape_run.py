@@ -23,11 +23,7 @@ def obstacle(root):
     fabrics = garment.fabrics
     assigned = [next(i for i, f in enumerate(fabrics) if f.id == (p.fabric or garment.default_fabric)) for p in pieces]
     owners = shape.vertex_piece[shape.triangles[:, 0]]
-    rest, left = shape.rest.copy(), 0.
-    for index in range(len(pieces)):
-        own = shape.vertex_piece == index
-        rest[own, 0] += left - rest[own, 0].min()
-        left = rest[own, 0].max() + 1
+    rest, unit = solver.flat_layout(shape)
     chains = [SeamChain(c['seam'], np.array(c['a'], int), np.array(c['b'], int), gap=c.get('gap', 0))
               for c in (shape.topology or {}).get('chains', [])]
     solver.check_sewing(garment, shape, chains)
@@ -38,7 +34,8 @@ def obstacle(root):
     data = solver.ClothInput(shape.positions, rest, shape.triangles, shape.rest[shape.triangles],
         np.ones(len(rest), bool),
         sewn, fabrics, np.asarray(assigned)[owners],
-        layers=[levels[i] for i in owners], seam_info=solver.seam_information(garment, chains))
+        layers=[levels[i] for i in owners], seam_info=solver.seam_information(garment, chains),
+        _pattern_unit=unit)
     return SimpleNamespace(root=root.name, root_uid=root.session_uid, shape=obj.name,
         mesh=obj.data.session_uid, count=len(rest), saved=root[store.PROPERTY], data=data,
         root_matrix=shape_object.world_matrix(root), shape_matrix=shape_object.world_matrix(obj))
@@ -48,16 +45,37 @@ def obstacle_changed(run, scene):
     return changed(run, scene) is not None
 
 
-def prepare(run, root, bodies, settings):
+def inputs(run, root, context, *, sized=True):
+    """Read a moving member without writing to its Blender objects."""
     run.size = shape_object.size_factor(root)
+    if root.mode != "OBJECT" or any(child.mode != "OBJECT" for child in root.children):
+        raise solver.SolverError("Leave Edit Mode before applying the garment size")
     run.garment = store.load(root)
-    run.mesh_data, run.positions, left_out = shape_object.starting_shape(root, run.garment)
+    run.tack_places, run.tacks_moved, lost = tack_body.resolve(context, root, run.garment, context.scene.designblender.body)
+    return _cloth(run, root, run.size if sized else 1.), lost
+
+
+def _cloth(run, root, size):
+    run.mesh_data, run.positions, run.left_out = shape_object.starting_shape(root, run.garment, size=size)
     if not run.mesh_data.pieces:
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
-    context = bpy.context
-    run.tack_places, run.tacks_moved, lost = tack_body.resolve(context, root, run.garment, context.scene.designblender.body)
-    run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
+    matrix = np.array(shape_object.world_matrix(root))
+    matrix[:3, :3] /= size
+    run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, matrix,
         hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places)
+    return warnings
+
+
+def apply_inputs(run, root):
+    if run.size != 1:
+        shape_object.apply_size(root)
+    tack_body.keep(root, run.tack_places, run.tacks_moved)
+    if run.size != 1 or run.tacks_moved:
+        run.garment = store.load(root)
+
+
+def prepare(run, root, bodies, settings):
+    warnings, lost = inputs(run, root, bpy.context, sized=False)
     run.input_warning_count = len(warnings)
     run.hold_key = None
     run.simulated_body = bodies[0] if bodies else None
@@ -72,34 +90,24 @@ def prepare(run, root, bodies, settings):
         if any(p.body for p in run.data.pins):
             warnings.append('No body is selected. Body pins will stay in place for this drape.')
     warnings.extend(lost)
-    if left_out:
-        warnings.append('Left out because they are not placed: ' + ', '.join(p.name for p in left_out))
+    if run.left_out:
+        warnings.append('Left out because they are not placed: ' + ', '.join(p.name for p in run.left_out))
     run.warnings = warnings
     run.root, run.saved = root.name, root[store.PROPERTY]
     run.pins_changed = False
     run.root_uid = root.session_uid
     run.root_matrix = shape_object.world_matrix(root)
     run.frozen = bool(run.data.locked.any())
-    run.left_out = left_out
 
 
 def resize(run):
+    """Rebuild the cloth and hardware on a sized copy before combining."""
     root = bpy.data.objects[run.root]
-    shape_object.apply_size(root)
-    tack_body.keep(root, run.tack_places, run.tacks_moved)
-    if run.tacks_moved:
-        run.garment = store.load(root)
     if run.size != 1:
-        run.garment = store.load(root)
-        run.mesh_data, run.positions, _ = shape_object.starting_shape(root, run.garment)
-        run.data, prepared = solver.cloth_input(run.garment, run.mesh_data, run.positions, shape_object.world_matrix(root),
-            hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places)
-        run.warnings[:run.input_warning_count] = prepared
+        run.warnings[:run.input_warning_count] = _cloth(run, root, run.size)
     if run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.resume(shape_object.find(root), root[store.PROPERTY], run.garment,
                                           run.mesh_data, run.simulated_body, run.data)
-    run.saved = root[store.PROPERTY]
-    run.root_matrix = shape_object.world_matrix(root)
 
 
 def begin(run, bodies):
@@ -118,6 +126,9 @@ def begin(run, bodies):
                 run.combined.seam_info[i] = shown
                 run.seam_owners[shown.stop_prefix] = run.entries[int(index)][0]
     root = bpy.data.objects[run.root]
+    apply_inputs(run, root)
+    run.saved = root[store.PROPERTY]
+    run.root_matrix = shape_object.world_matrix(root)
     obj = shape_object.show(root, run.mesh_data, run.positions)
     run.shape, run.mesh, run.count = obj.name, obj.data.session_uid, len(run.positions)
     run.shape_matrix = shape_object.world_matrix(obj)

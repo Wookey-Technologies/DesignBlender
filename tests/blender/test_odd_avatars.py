@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Small workflow regression; the larger rendered trial is measure_odd_avatars.py."""
+from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,7 +14,7 @@ from mathutils.bvhtree import BVHTree
 import designblender
 from designblender import solver
 from designblender.blender import body, shape_object, starter_tools, store
-from designblender.core import body_guides, document, starters
+from designblender.core import body_guides, cloth_scale, document, starters
 import dressing
 import odd_avatars
 
@@ -162,6 +164,50 @@ class OddAvatarTest(unittest.TestCase):
         top, _ = dressing.start(bpy.context, avatar, 'tshirt')
         self.assertIsNotNone(top)
         self.assertLess(store.load(top).particle_distance, .002)
+        garment, mesh, positions = dressing.drape(top)
+        cloth, _ = solver.cloth_input(garment, mesh, positions, np.array(top.matrix_world))
+        surface = body.read(bpy.context, avatar.object)
+        simulation = solver.backend().start(cloth, [surface], gravity=0.)
+        try:
+            simulation.step(1 / 120)
+            self.assertTrue(np.isfinite(simulation.positions()).all())
+            self.assertLess(np.ptp(simulation.positions(), axis=0).max(), .03)
+        finally:
+            simulation.close()
+
+    def test_cape_just_above_31_mm_keeps_the_outline_scale(self):
+        with patch.dict(odd_avatars._MESHES, {'small': (odd_avatars._scaled(.0305), [], True)}):
+            avatar = odd_avatars.build('small')
+            root, _ = dressing.start(bpy.context, avatar, 'cape')
+            garment, mesh, positions = dressing.drape(root)
+            data, _ = solver.cloth_input(garment, mesh, positions)
+            self.assertEqual(data.working_unit(), cloth_scale.pattern_unit(garment.pieces))
+            sim = solver.backend().start(data, [body.read(bpy.context, avatar.object)], gravity=0.)
+            self.addCleanup(sim.close)
+            sim.step(1 / 120)
+
+    def test_tiny_cape_resumes_after_fit_across_31_mm_and_reopening(self):
+        avatar = odd_avatars.build('3 cm tall')
+        root, _ = dressing.start(bpy.context, avatar, 'cape')
+        before, original, _ = dressing.drape(root)
+        run = dressing.simulate(bpy.context, close=1, hang=35, fit=1.03)
+        self.assertFalse(run.refused)
+        self.assertGreater(run.fit, 1.02)
+        fitted, mesh, _ = dressing.drape(root)
+        # The solver can finish another step between requesting Stop and saving.
+        def width(m):
+            return max(np.ptp(m.rest[m.vertex_piece == i], axis=0).max() for i in range(len(m.pieces)))
+        self.assertGreater(width(mesh), .03125)
+        self.assertAlmostEqual(fitted.particle_distance / before.particle_distance, width(mesh) / width(original))
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'Fitted cape.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        saved = store.load(bpy.context.scene.designblender.garment)
+        self.assertEqual(saved.particle_distance, fitted.particle_distance)
+        resumed = dressing.simulate(bpy.context, close=1, hang=1)
+        self.assertFalse(resumed.refused, resumed.messages)
+        self.assertGreater(resumed.steps, 0)
 
     def test_intersecting_round_parts_are_usable_by_the_solver(self):
         for name in ('separate pieces', 'crowded edges'):

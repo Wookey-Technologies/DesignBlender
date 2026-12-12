@@ -11,7 +11,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from ..core import colorways, document, drape, fabrics, finish, layers, meshing, placement, quads, sewing
+from ..core import cloth_scale, colorways, document, drape, fabrics, finish, layers, meshing, placement, quads, sewing
 from . import colorway_look, colorway_tools, fabric_look, graphic_look, shape_object, simulate, state, store
 
 MARK = "designblender_finished"
@@ -23,6 +23,7 @@ _SHOW = "designblender_show_finished"
 _GROUP = "Fabric Thickness"
 _ASSIGNED = "designblender_finish_material"
 _THICKNESS = "designblender_finish_thickness"  # as last set from the fabrics
+_UNIT = "designblender_finish_unit"  # scene meters per working meter at the last rebuild
 _WEIGHTS = "designblender_finish_weights"
 _EVEN_OFFSET = "designblender_finish_even_offset"
 _PIECES = "designblender_finish_pieces"
@@ -554,6 +555,7 @@ def _create(root, garment, *, refresh_parts=True, edits=None, recording=None):
     if solid is not None and (_THICKNESS not in obj or solid.thickness == np.float32(obj[_THICKNESS])):
         solid.thickness = local_thickness  # unless the user set their own
     obj[_THICKNESS] = local_thickness
+    data[_UNIT] = cloth_scale.mesh_unit(shape)
     weights = result.thickness / thickest
     data[_WEIGHTS] = weights.astype(np.float32).tolist()
     for weight in np.unique(weights):
@@ -617,8 +619,9 @@ def _source(root, mesh, positions, chains=None):
             mapping = np.array([lookup.get((int(piece), *point), -1)
                                 for piece, point in zip(mesh.vertex_piece, mesh.rest.astype(np.float32))])
             chains = [meshing.SeamChain(c.seam, mapping[c.a], mapping[c.b], c.fractions, c.gap) for c in chains]
+            current.pattern = mesh.pattern
             return current, chains
-    return drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, positions), chains
+    return drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, positions, mesh.pattern), chains
 
 
 class DESIGNBLENDER_OT_create_finished_mesh(Operator):

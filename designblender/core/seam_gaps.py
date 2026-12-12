@@ -6,7 +6,9 @@ from itertools import combinations
 
 import numpy as np
 
-MAX_SEAM_GAP = .002  # meters (2 mm), also used by checks and export
+from . import cloth_scale
+
+MAX_SEAM_GAP = .002  # working meters, also used by checks and export
 CLOSED_MESSAGE = "All seams are closed"
 
 
@@ -174,7 +176,7 @@ class SeamGaps:
         if not gaps.open.any():
             return CLOSED_MESSAGE if self.seams else "No seams to sew"
         count = int(gaps.open.sum())
-        return f"Sewing: {count} of {len(self.seams)} seams open, {gaps.widest * 1000:.1f} mm"
+        return f"Sewing: {count} of {len(self.seams)} seams open, {cloth_scale.mm(gaps.widest)} mm"
 
 
 class StallHistory:

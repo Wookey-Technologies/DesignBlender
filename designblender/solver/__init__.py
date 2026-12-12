@@ -19,6 +19,7 @@ from typing import Protocol
 
 import numpy as np
 
+from ..core import cloth_scale
 from ..core.document import Fabric
 from ..core.fabric_metric import rest_metric
 
@@ -84,6 +85,16 @@ class ClothInput:
     surface_names: list = field(default_factory=list)  # pieces in permanent sewn-on joins, for refusals
     tacks: list = field(default_factory=list)  # TackHold threads
     seam_info: list[SeamInfo] = field(default_factory=list)  # aligned with seams; optional for raw cloth
+
+    # Generated cloth keeps its outline scale through layout and combining.
+    _pattern_unit: float | None = field(default=None, kw_only=True, repr=False)
+
+    def working_unit(self, groups=None):
+        if self._pattern_unit == 1:
+            return 1.
+        if groups is None:
+            groups = components(len(self.rest), self.triangles)
+        return cloth_scale.unit(self.rest, groups, self.positions, outline_unit=self._pattern_unit)
 
     @property
     def thickness(self):
@@ -162,6 +173,18 @@ def free_motion_damping():
     return -math.log(.985) / STEP
 
 
+def flat_layout(mesh):
+    """Separate panels by a working meter for moving and fixed cloth alike."""
+    unit = cloth_scale.mesh_unit(mesh)
+    rest = mesh.rest.copy()
+    left = 0.0
+    for i in range(len(mesh.pieces)):
+        own = mesh.vertex_piece == i
+        rest[own, 0] += left - rest[own, 0].min()
+        left = rest[own, 0].max() + unit
+    return rest, unit
+
+
 def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprints=None, body_points=None):
     """Combine a meshed garment and its starting shape.
 
@@ -201,13 +224,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
                 stretch_warp=source.stretch_warp * facing.stretch, shear=source.shear * facing.stretch,
                 bend_warp=source.bend_warp * facing.bending, bend_weft=source.bend_weft * facing.bending))
 
-    rest = mesh.rest.copy()
-    left = 0.0
-    for i in range(len(pieces)):
-        own = mesh.vertex_piece == i
-        rest[own, 0] += left - rest[own, 0].min()
-        left = rest[own, 0].max() + 1.0
-
+    rest, unit = flat_layout(mesh)
     frozen = np.array([p.state == "frozen" for p in pieces])
 
     def angle(fold):
@@ -239,9 +256,10 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
     warnings.extend(messages)
     masses, messages = point_masses(garment, mesh, metric, fabrics, triangle_fabric, hardware_footprints)
     warnings.extend(messages)
-    levels = layers.contact_layers(garment, pieces, chains, mesh.vertex_piece, positions)
+    levels = layers.contact_layers(garment, pieces, chains, mesh.vertex_piece, positions, unit=unit)
     return ClothInput(
-        separate(positions, mesh.triangles, sewn, fixed), rest, mesh.triangles, metric, fixed,
+        separate(positions, mesh.triangles, sewn, fixed, unit),
+        rest, mesh.triangles, metric, fixed,
         sewn, fabrics, triangle_fabric, folds,
         [0 if c.gap else angle(seams[c.seam].fold) for c in chains],
         body_holds(garment, mesh, np.asarray(positions)), held, button_holds(garment, mesh),
@@ -251,7 +269,7 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
         if any(p.pressure and p.state == 'active' for p in pieces) else [], masses,
         surface_names=[pieces[i].name for i in sorted({int(mesh.vertex_piece[v]) for c in chains if c.gap
                                                       for v in np.r_[c.a, c.b]})], tacks=tacked,
-        seam_info=seam_information(garment, chains)), warnings
+        seam_info=seam_information(garment, chains), _pattern_unit=unit), warnings
 
 
 def seam_information(garment, chains):

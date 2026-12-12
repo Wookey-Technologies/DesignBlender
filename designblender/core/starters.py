@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import body_guides, curves, document, editing, fabrics, mirroring, picking, placement, polylines, sewing, symmetry
+from . import body_guides, cloth_scale, curves, document, editing, fabrics, mirroring, picking, placement, polylines, sewing, symmetry
 from .document import Edge, Garment, Layout, Notch, Pair, Piece, Placement, Span, piece_edges
 from .editing import EditError, _vec, edge_curve
 
@@ -2616,7 +2616,8 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
 
     z_crotch = torso.location[2]
     z_sh = z_crotch + torso.length
-    clear = max(0.02 * torso.length, 1e-3)
+    minimum_gap = .001 * cloth_scale.pattern_unit(garment.pieces)
+    clear = max(0.02 * torso.length, minimum_gap)
 
     if kind in ("sleeveless_top", "tshirt"):
         front = piece_by("Front")
@@ -2628,7 +2629,7 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
             sh_lift = 0.04 * torso.length
         else:
             # T-shirt bodice stays slightly wider/flatter so sleeve caps never touch the bodice at start.
-            offset_d = max(0.04 * torso.length, 1e-3)
+            offset_d = max(0.04 * torso.length, minimum_gap)
             wrap_val = 0.58
             sh_lift = 0.055 * torso.length
         for piece, around in ((front, front_around), (back, back_around)):
@@ -2681,8 +2682,8 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
             y_crotch_local = fl.points[fl.outline[1].end][1]
             # Place crotch just below leg_g start (pelvis base) so inseams & crotch close unobstructed,
             # while the full rise puts the waistband above the hips where it catches cleanly under gravity.
-            out_pad = max(0.02 * torso.length, 1e-3)
-            gap_x = max(0.012 * torso.length, 1e-3)
+            out_pad = max(0.02 * torso.length, minimum_gap)
+            gap_x = max(0.012 * torso.length, minimum_gap)
             for face_vec, lp, rp in ((front_dir, fl, fr), (back_dir, bl, br)):
                 for side_sign, leg_g, piece in ((float(facing_y), leg_l, lp), (-float(facing_y), leg_r, rp)):
                     rot_g = placement.rotation_matrix(leg_g.rotation)
@@ -2710,7 +2711,7 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
         z_waist_target = z_crotch + 0.34 * torso.length
         z_origin = z_waist_target - y_hi
         r_depth = 0.72 * torso.start_radius + clear
-        center_gap = max(0.012 * torso.length, 1e-3)
+        center_gap = max(0.012 * torso.length, minimum_gap)
         fl_pts = np.array(list(fl.points.values()), dtype=float)
         bl_pts = np.array(list(bl.points.values()), dtype=float)
         yaw_f, yaw_b = math.radians(16.0), math.radians(18.0)
@@ -2748,10 +2749,10 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
     if kind == "poncho":
         front, back = piece_by("Front"), piece_by("Back")
         cx, cy = torso.location[0], torso.location[1]
-        z_top = (neck.location[2] if neck else z_sh) + max(0.03 * torso.length, 1e-3)
+        z_top = (neck.location[2] if neck else z_sh) + max(0.03 * torso.length, minimum_gap)
         pitch = math.radians(34.0)
         cp, sp = math.cos(pitch), math.sin(pitch)
-        gap = max(0.015 * torso.length, 1e-3)
+        gap = max(0.015 * torso.length, minimum_gap)
         for piece, sgn in ((front, float(facing_y)), (back, -float(facing_y))):
             if piece is None:
                 continue
@@ -2769,8 +2770,8 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
         left = piece_by("Left Front")
         right = piece_by("Right Front")
         cx, cy = torso.location[0], torso.location[1]
-        z_top = (neck.location[2] if neck else z_sh) + max(0.015 * torso.length, 1e-3)
-        r_top = (neck.start_radius if neck else 0.35 * torso.end_radius) + max(0.02 * torso.length, 1e-3)
+        z_top = (neck.location[2] if neck else z_sh) + max(0.015 * torso.length, minimum_gap)
+        r_top = (neck.start_radius if neck else 0.35 * torso.end_radius) + max(0.02 * torso.length, minimum_gap)
         flare_ang = math.radians(42.0)
         sf, cf = math.sin(flare_ang), math.cos(flare_ang)
         yaw_off = 0.0 if facing_y >= 0 else math.pi
@@ -3157,9 +3158,10 @@ def _push_pieces(garment, mesh, bsurf, world, piece_ids, margin, straight=False)
         lo, hi = picking.piece_bounds(piece)
         spans.append(float(np.linalg.norm(hi - lo)))
     garment_size = max(spans) if spans else 0.5
+    unit = cloth_scale.mesh_unit(mesh)
     if margin is None:
-        margin = max(0.008 * garment_size, 1e-4)
-    max_push = max(0.35 * garment_size, 1e-3)
+        margin = max(0.008 * garment_size, 1e-4 * unit)
+    max_push = max(0.35 * garment_size, 1e-3 * unit)
     step = max(0.75 * margin, max_push / 32.0)
 
     target_ids = None if piece_ids is None else set(piece_ids)

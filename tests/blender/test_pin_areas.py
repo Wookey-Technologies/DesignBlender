@@ -19,6 +19,69 @@ from test_pin_solver import sheet, STEP
 
 
 class PinAreasTest(unittest.TestCase):
+    def test_edge_and_area_keep_their_vertices_when_shrunk(self):
+        g, p, mesh, positions = sheet(.02)
+        pins.add_paths(g, [p.outline[2].id])
+        chosen = mesh.rest[:, 1] < .045
+        loops = pins.outline(mesh.rest[mesh.triangles], chosen[mesh.triangles])
+        pins.add_area(g, p.id, document.PinArea(loops, p.points))
+        before, _ = solver.cloth_input(g, mesh, positions)
+        editing.scale_garment(g, 1 / 16)
+        small = meshing.build(g, cdt)
+        after, warnings = solver.cloth_input(g, small, positions / 16)
+        self.assertFalse(warnings)
+        self.assertEqual(len(after.pins), 2)
+        for a, b in zip(before.pins, after.pins, strict=True):
+            np.testing.assert_array_equal(a.patch.vertices, b.patch.vertices)
+            np.testing.assert_allclose(a.patch.stiffness, b.patch.stiffness * 16**2)
+            np.testing.assert_allclose(b.target + b.offsets, positions[b.patch.vertices] / 16)
+
+    def pinned_skirt(self, unit):
+        g, _, before, body = skirt(distance=.035, height=.15)
+        g.attachments.clear()
+        editing.scale_garment(g, unit)
+        g.fabrics[0].thickness *= unit
+        p, q = g.pieces
+        pins.add_paths(g, [p.outline[2].id], 'body')
+        loop = [(-.1, -.04), (.1, -.04), (.1, .04), (-.1, .04), (-.1, -.04)]
+        area = document.PinArea([list(map(tuple, np.array(loop) * unit))], q.points)
+        pins.add_area(g, q.id, area, 'body')
+        pins.add(g, p.id, (0, 0), hold='body')
+        data, warnings = solver.cloth_input(g, meshing.build(g, cdt), before.positions * unit)
+        self.assertFalse(warnings)
+        self.assertEqual(data.working_unit(), unit)
+        self.assertEqual([pin.distributed for pin in data.pins], [True, False, True])
+        body.positions *= unit
+        return data, body
+
+    def test_live_body_pins_keep_their_strength_after_removing_a_spot(self):
+        def drape(unit):
+            data, body = self.pinned_skirt(unit)
+            sim = solver.backend().start(data, [body])
+            try:
+                sim.step(STEP)
+                sim.set_pins([pin for pin in data.pins if pin.distributed])
+                sim.step(STEP)
+                return sim.positions() / unit
+            finally:
+                sim.close()
+
+        np.testing.assert_allclose(drape(1/64), drape(1.), atol=1e-11, rtol=0)
+
+    def test_body_pins_on_a_moving_miniature_skirt(self):
+        def replay(unit):
+            data, body = self.pinned_skirt(unit)
+            sim = solver.backend().start_animation(data, [body])
+            try:
+                sim.step(STEP)
+                first = sim.positions()
+                moved = replace(body, positions=body.positions + np.array((.002, 0, 0)) * unit)
+                return np.stack((first, advance(sim, [moved], seconds=2*STEP))) / unit
+            finally:
+                sim.close()
+
+        np.testing.assert_allclose(replay(1/64), replay(1.), atol=1e-11, rtol=0)
+
     def test_subdivision_roundoff_is_merged_on_each_side_of_a_weld(self):
         flat = np.array([[(0., 0.), (.1, 0.), (.1, .1)], [(.4, 0.), (.3, .1), (.3, 0.)]])
         flat = np.concatenate((flat, flat + 1e-8))

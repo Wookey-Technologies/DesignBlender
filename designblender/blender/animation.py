@@ -13,7 +13,7 @@ from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
 from ..solver import outfit as cloth_scene
-from . import animation_cache, body, drape_record, drape_run, finished_mesh, hardware_mesh, outfit, seam_view, shape_object, start_clearance, state, store, tack_body, wind
+from . import animation_cache, body, drape_record, drape_run, finished_mesh, outfit, seam_view, shape_object, start_clearance, state, store, tack_body, wind
 
 _job = None
 _message = ''
@@ -88,29 +88,22 @@ class Job:
                 member.data = obstacle.data
                 entries.append((root.name, member.data, True))
                 continue
-            shape_object.apply_size(root)
-            garment = store.load(root)
-            mesh, positions, left_out = shape_object.starting_shape(root, garment)
-            if not mesh.pieces:
-                raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
-            if left_out:
+            warnings, lost = drape_run.inputs(member, root, context)
+            if member.left_out:
                 raise solver.SolverError(f'{root.name}: Place every active piece before simulating an animation.')
-            places, moved, lost = tack_body.resolve(context, root, garment, self.target)
-            tack_body.keep(root, places, moved)
             self.warnings.extend(lost)
-            data, warnings = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root),
-                hardware_footprints=hardware_mesh.footprints(root, garment), body_points=places)
             self.warnings.extend(w for w in warnings if w.startswith('Hardware '))
             warnings = [w for w in warnings if not w.startswith('Hardware ')]
             if warnings:
                 raise solver.SolverError(f'{root.name}: ' + ' '.join(warnings))
-            if not bodies and settings.gravity and not settings.floor and not data.pins:
+            if not bodies and settings.gravity and not settings.floor and not member.data.pins:
                 raise solver.SolverError('Choose a body, turn on the floor, or turn off gravity')
-            member.data, member.mesh_data, member.positions = data, mesh, positions
             self.members.append(member)
-            entries.append((root.name, data, False))
+            entries.append((root.name, member.data, False))
         start_clearance.prepare(entries, bodies)
         data, ranges = cloth_scene.combine(entries)
+        for member in self.members:
+            drape_run.apply_inputs(member, member.root)
         outfit.remember(self.root, choices)
         for index, (member, region) in enumerate(zip(self.participants, ranges)):
             member.index, member.region = index, region

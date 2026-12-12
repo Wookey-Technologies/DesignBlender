@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 
-from . import curves, editing, lines, polylines
+from . import cloth_scale, curves, editing, lines, polylines
 from .document import Edge, Fold, Pair, Seam, Span, piece_edges, validate
 from .editing import EditError, MIN_LENGTH, edge_curve, linked_partner, to_local
 
@@ -907,7 +907,8 @@ def _join_one(garment, seam, keep_line, pinned):
     graphics.reframe(b, -rot.T @ offset, -angle)
     if placed:
         turn = a.grain + a.print_angle - (b.grain + b.print_angle + angle)
-        if (math.hypot(a.print_x - b.print_x, a.print_y - b.print_y) > 1e-9
+        shift = math.hypot(a.print_x - b.print_x, a.print_y - b.print_y)
+        if (shift > 1e-9 * cloth_scale.pattern_unit(garment.pieces)
                 or abs(math.remainder(turn, math.tau)) > 1e-8):
             messages.append(f"Print placements differ after joining. Kept {a.name}'s print placement")
     from . import steam

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import curves
+from . import cloth_scale, curves
 from .document import piece_edges
 from .editing import edge_curve
 
@@ -27,6 +27,12 @@ MAX_PIECE_VERTICES = 200_000
 
 class MeshError(ValueError):
     """The pattern cannot be meshed. The message names the piece or seam."""
+
+
+def spacing_message(name, area):
+    """Minimum spacing for the point budget, rounded up in scene units."""
+    minimum = math.ceil(math.sqrt(area / MAX_PIECE_VERTICES) * 1e9) / 1e6
+    return f"{name}: use a particle distance of at least {minimum:.9g} mm for a piece this size."
 
 
 @dataclass
@@ -116,10 +122,11 @@ def _surface_seams(garment, mesh):
     fabrics = {f.id: f for f in garment.fabrics}
     thickness = max((fabrics[garment.piece(pid).fabric or garment.default_fabric].thickness
                      for pid in mesh.pieces), default=0)
+    gap = thickness + .0015 * cloth_scale.mesh_unit(mesh)
     for chain in mesh.chains:
         if any(edges.get(tuple(sorted((a, b)))) == 2 for side in (chain.a, chain.b)
                for a, b in zip(side, side[1:])):
-            chain.gap = thickness + .0015
+            chain.gap = gap
 
 
 def _separate_sewn_edges(mesh, layers):
@@ -447,7 +454,7 @@ def _sample_piece(piece, edges, counts):
     spacing = round(edges.piece_spacing[piece.id] / edges.unit, 12)
     area = abs(_signed_area(loops[0]))
     if area / spacing**2 > MAX_PIECE_VERTICES:
-        raise MeshError(f"{piece.name}: the particle distance is too small for its size")
+        raise MeshError(spacing_message(piece.name, area * edges.unit**2))
 
     return points, segments, samples, loops, spacing
 

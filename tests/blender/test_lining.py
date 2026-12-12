@@ -63,6 +63,37 @@ class LiningTest(unittest.TestCase):
         finally:
             sim.close()
 
+    def test_miniature_lining_keeps_its_lift_on_reset_and_sews(self):
+        editing.scale_garment(self.g, 1 / 8)
+        self.g.fabrics[0].thickness /= 32
+        self.install()
+        self.assertEqual(self.add(False), {'FINISHED'})
+        gap = 1.5 * self.g.fabrics[0].thickness + .002 / 32
+        self.assertAlmostEqual(store.load(self.root).pieces[1].placement.location[2], -gap)
+        shape = self.shape()
+        np.testing.assert_allclose(shape.positions[shape.vertex_piece == 1, 2], -gap)
+        self.reset()
+        shape = self.shape()
+        np.testing.assert_allclose(shape.positions[shape.vertex_piece == 1, 2], -gap)
+        self.simulate()
+
+    def test_miniature_lining_keeps_its_layer_until_the_side_seam_closes(self):
+        g, p = self.g, self.p
+        q = editing.add_rectangle(g, 'Side', (.09, -.09), (.27, .09))
+        q.placement = d.Placement(location=(.18, 0., 0.))
+        sewing.add_seam(g, [d.Span(p.outline[1].id)], [d.Span(q.outline[3].id, 1, 0)])
+        editing.scale_garment(g, 1 / 8)
+        (lining,), _ = layers.add_layer(g, [p.id], outside=False)
+        lining.placement = d.Placement(location=(0., 0., -.0001))
+        self.install()
+        mesh, points, _ = shape_object.starting_shape(self.root, g)
+        side = mesh.vertex_piece == 1
+        for gap, open_seam in ((.0001, True), (.00004, False)):
+            placed = points.copy()
+            placed[side, 0] += gap
+            data, _ = solver.cloth_input(g, mesh, placed)
+            self.assertEqual(bool(data.layers), open_seam)
+
     def test_hand_edited_face_on_unselected_panel_stays_intact(self):
         q = editing.add_rectangle(self.g, 'Other', (.4, -.09), (.58, .09))
         q.placement = d.Placement(location=(.5, 0., 0.))

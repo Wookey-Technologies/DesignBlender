@@ -68,6 +68,61 @@ class FollowTest(unittest.TestCase):
         self.assertTrue(finish_animation.showing(root))
         return root, cloth
 
+    def test_miniature_quad_recording_keeps_an_open_seam_and_follows_both_panels(self):
+        g = document.new_garment('Small cape')
+        g.particle_distance = .002
+        g.fabrics[0].thickness /= 32
+        a, b = [editing.add_rectangle(g, name, (0, 0), (.01, .02)) for name in ('Left', 'Right')]
+        a.placement = document.Placement()
+        b.placement = document.Placement(location=(.0105, 0, 0))
+        g.seams.append(document.Seam(g.new_id('seam'), [document.Span(a.outline[1].id)],
+                                     [document.Span(b.outline[3].id, 1, 0)]))
+        root = store.create(bpy.context, g)
+        self.scene.designblender.garment = root
+        cloth = shape_object.sync(root, g)
+        shape = shape_object.read(cloth)
+        moved = shape.positions.copy()
+        moved[shape.vertex_piece == 1, 2] += .001
+        record(root, cloth, [shape.positions, moved])
+        settings = root.designblender_finish
+        settings.topology, settings.quad_size = 'QUADS', .001
+        settings.density, settings.thickness = 0, False
+        obj, opened = finish_animation.follow(root)
+        self.assertEqual(opened, 1)
+        for frame in (2, 1, 2):
+            self.scene.frame_set(frame)
+            x, _, z = visible(root)[obj.name].T
+            right = x > .00525
+            self.assertAlmostEqual(x[right].min() - x[~right].max(), .0005, places=8)
+            np.testing.assert_allclose(z, right * (frame - 1) * .001, atol=1e-9)
+
+    def test_miniature_finish_does_not_lift_a_buried_panel_out_of_the_body(self):
+        bpy.ops.mesh.primitive_cube_add(size=.03, location=(0, 0, -.015))
+        target = self.scene.designblender.body = bpy.context.object
+        g = document.new_garment('Lining')
+        g.particle_distance = .002
+        g.fabrics[0].thickness /= 32
+        p = editing.add_rectangle(g, 'Inside', (0, 0), (.01, .02))
+        p.placement = document.Placement(location=(0, 0, -.0000005))
+        root = store.create(bpy.context, g)
+        self.scene.designblender.garment = root
+        cloth = shape_object.sync(root, g)
+        start = shape_object.read(cloth).positions
+        record(root, cloth, [start, start + (0, 0, .001)])
+        settings = root.designblender_finish
+        settings.density, settings.thickness = 0, False
+        obj, _ = finish_animation.follow(root)
+        self.scene.frame_set(1)
+        np.testing.assert_allclose(visible(root)[obj.name][:, 2], -.0000005, atol=1e-10)
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        found, = [f for f in check_tools._findings if f.kind == 'finished_crossing']
+        self.assertIn(target.name, found.message)
+        self.assertIn('is inside', found.message)
+        np.testing.assert_allclose(found.detail['marks'][:, :, 2], -.0000005, atol=1e-10)
+        self.scene.frame_set(2)
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertFalse(any(f.count for f in check_tools._findings if f.kind == 'finished_crossing'))
+
     def test_scrub_play_switch_and_return_with_all_details_and_moving_parent(self):
         root, cloth = self.details()
         self.scene.frame_set(1)
