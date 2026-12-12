@@ -1,6 +1,6 @@
 # Solver time on garments (#38)
 
-Library 28 at e8f2508 → 29. Blender 5.3.1, M4 Max, one solver thread.
+Library 28 at e8f2508 → 29 before review. Blender 5.3.1, M4 Max, one solver thread.
 The builds took turns every ten steps, reversing order each time. Timings
 include stepping and reading positions, excluding setup. Other jobs competed
 for CPU time. For example, the trousers took 2.65 times as much CPU time
@@ -57,13 +57,28 @@ The clipped corner and 15° dart already fell 0.947–0.948 m in half a
 second on version 28 at 20, 10 and 5 mm spacing. Version 29 matched those
 paths. See [the earlier measurements](SMALL_DETAILS.md).
 
+## Sewing near a dense body
+
+After the runs above, we combined the two searches for unlocked static
+cloth. We also changed how single garments sew near a dense body. If over
+three quarters of the saved pairs involve a fixed surface beyond both the
+search radius and the narrow body band, the next search rebuilds the shorter
+list. The travel limit drops to one eighth of the radius at the same time.
+
+Two 36 × 18 cm panels started 6 cm apart, 14 mm above a 40,880-triangle
+box, with 30 mm spacing and gravity off. With one thread, version 28 took
+1.47 and 1.50 CPU seconds and the revised version 29 took 1.13 and 1.22
+seconds in the same two runs. Positions matched at every step through
+sewing at step 181. The first search still builds the wide list.
+
 ## Balance at the motion stop (#217)
 
-Force is the norm of the free-point forces divided by the norm of their
-weights, using fresh contacts and zero slip. The next columns use the
-last step for friction and the 95th percentile of individual zero-slip
-ratios. Static friction is unknown. The last two columns give displacement
-after one more second of normal stepping.
+Force is the norm of the free-point forces from `physicalBlock` divided by
+the norm of their weights, using fresh contacts and zero slip. These ratios
+exclude inertia and the extra recovery force Simulate adds above 1.1 stretch.
+The next columns use the last step for friction and the 95th percentile
+of individual zero-slip ratios. Static friction is unknown. The last two
+columns give displacement after one more second of normal stepping.
 
 | Job | Force / weight | With last slip | Point p95 | RMS mm | Max mm |
 | --- | ---: | ---: | ---: | ---: | ---: |

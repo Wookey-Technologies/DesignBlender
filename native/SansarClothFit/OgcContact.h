@@ -89,6 +89,7 @@ struct CandidateCache {
     bool fixedQueriesShared = false;
     bool pruneFixedBroadphase = true; // the existing query ball proves distant fixed pairs redundant
     bool fixedBroadphasePruned = false;
+    bool narrowSewing = false;
     const Topology* source = nullptr;
     std::vector<MeshRange> meshes;
     std::vector<std::pair<uint32_t,uint32_t>> stitches;

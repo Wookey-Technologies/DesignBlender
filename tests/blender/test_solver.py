@@ -369,6 +369,16 @@ class SimulationTest(unittest.TestCase):
                 finally:
                     sim.close()
 
+    def test_three_mm_clipped_corner_falls_freely(self):
+        from measure_small_details import free_fall
+
+        # The clipped panel bends. Compare its mean drop with half a second
+        # of free fall under the same drag as test_free_fall.
+        for distance in (0.02, 0.01):
+            with self.subTest(distance=distance):
+                fall = free_fall("clipped", distance)
+                np.testing.assert_allclose(fall["mean_m"], 0.946937, rtol=0.01)
+
     def test_cloth_too_fine_for_its_thickness_is_refused(self):
         _, data = self.sheet(0.05, distance=0.002)
         with self.assertRaisesRegex(solver.SolverError, "at least 4 mm"):

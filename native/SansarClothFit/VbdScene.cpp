@@ -813,14 +813,17 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     }
     candidateCache.shareFixedQueries=shareFixedContactQueries;
     candidateCache.pruneFixedBroadphase=pruneFixedContactBroadphase;
+    // Rest neighbors need separation planes even without repulsion. Gather
+    // them in the same pass unless static cloth needs the full locked search.
+    const bool restBounds=trajectory.exact()&&!trajectory.analytic();
+    const auto& locks=topology.vertexLocked;
+    const bool combined=restBounds&&(topology.outfit||animatedBody||
+        (cacheCandidates&&std::none_of(locks.begin(),locks.end(),[](uint8_t held){return held;})));
     auto b = detectContacts(topology, positions, faceBvh, edgeBvh, queryRadius, .0005, !trajectory.exact(),parallelFor,trajectory.analytic(),cacheCandidates?&candidateCache:nullptr,recycle,
-        (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy,(topology.outfit||animatedBody)&&trajectory.exact()&&!trajectory.analytic());
+        (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy,combined);
     b.separationReserve=1e-7; // keep runtime chords outside the observer's 10 nm coplanar band
     b.keepZeroGapReserve=dynamicStrainLimiting&&trajectory.exact()&&!quasiStatic&&seams.progress==1;
-    // Rest proximity disables thickness repulsion, never geometric separation.
-    // Outfits and animation gathered these with ordinary contacts, in the same order.
-
-    if(!topology.outfit&&!animatedBody&&trajectory.exact()&&!trajectory.analytic())
+    if(restBounds&&!combined)
         appendRestNearSelfBounds(topology,positions,faceBvh,edgeBvh,b,parallelFor,cacheCandidates?&candidateCache:nullptr);
     for(const auto& stitch:seams.stitches)if(seams.progress>0&&stitch.initialGap>1e-12){
         Vec3 d{};for(unsigned k=0;k<4;++k)if(stitch.weights[k]!=0)d+=positions.get(stitch.vertices[k])*stitch.weights[k];

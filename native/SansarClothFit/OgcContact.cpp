@@ -77,8 +77,11 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     for (const auto& mesh : t.meshes)
         if(mesh.active){activeEdgeEnd=std::max(activeEdgeEnd,mesh.edgeEnd);
             for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
-                if(t.movingVertex(v))activeBox.add(x.get(v));
-                else lockedCloth=true;
+                if(t.movingVertex(v)){activeBox.add(x.get(v));continue;}
+                lockedCloth=true;
+                // A moving face extends all the way to its locked corners.
+                for(auto k=t.neighbors.offsets[v];k<t.neighbors.offsets[v+1];++k)
+                    if(t.movingVertex(t.neighbors.ids[k])){activeBox.add(x.get(v));break;}
             }
         }else ++frozenMeshes;
     bool sameProfile=cache&&cache->clearance==clearance&&
@@ -114,8 +117,10 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     const bool pruneFixed=cache&&cache->pruneFixedBroadphase&&preparedGamma>0&&!animatedColliderPairs&&!activeOnly;
     // A closing stitch can spend nearly half the radius in one move.
     // Once joined, keep the smaller list for single garments.
-    const bool wide=t.outfit||(pruneFixed&&!t.stitched.empty());
-    const double margin=wide?q*.5:q*.125;
+    if(cache&&(!sameProfile||cache->radius!=q))cache->narrowSewing=false;
+    const bool wide=t.outfit||(pruneFixed&&!t.stitched.empty()&&!cache->narrowSewing);
+    const double narrowMargin=q*.125;
+    const double margin=wide?q*.5:narrowMargin;
     const double broadRadius=q+2*margin;
     if(cache&&cache->fixedBroadphasePruned!=pruneFixed)reuse=false;
     if(pruneFixed&&reuse)for(uint32_t v=0;v<x.size();++v)if(!t.movingVertex(v))
@@ -140,6 +145,9 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         length(x.get(v)-cache->anchor.get(v))>margin){reuse=false;break;}
     uint32_t partitions=executor?64:1;
     if(reuse&&cache->buckets.size()!=partitions)reuse=false;
+    const bool checkBody=wide&&!t.outfit&&!reuse&&frozenMeshes;
+    const double farDistance=std::max(q,fixedRadius+narrowMargin);
+    std::array<size_t,64> farBodyPairs{};
     speedCount(reuse?SpeedCounter::CacheReuse:SpeedCounter::CacheRefresh);
     std::vector<uint8_t> temporaryChanged;
     auto& changed=cache?cache->changed:temporaryChanged;
@@ -252,6 +260,8 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
                     t.contactBand(vm,fm,clearance));
                     for(auto a:tri)sewn|=t.isStitched(v,a);}
                 const bool restPair=gap==0&&vm==fm&&!t.meshes[vm].solid&&!sewn;
+                if(checkBody&&d>farDistance&&(!t.meshes[vm].active||!t.meshes[fm].active))
+                    ++farBodyPairs[partition];
                 if(cached&&!reuse){cachedIndex=checkedIndex(cached->ids.size());cached->ids.push_back(f);cached->gaps.push_back(gap);
                     cached->sewn.push_back(sewn);cached->distances.push_back(d);cached->planes.emplace_back();}
                 if(d>q||(restPair&&!restNear))return;
@@ -377,6 +387,8 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
                     t.contactBand(t.edgeMesh[e],t.edgeMesh[j],clearance));
                     for(auto u:{a,bv})for(auto v:{c,d})sewn|=t.isStitched(u,v);}
                 const bool restPair=gap==0&&t.edgeMesh[e]==t.edgeMesh[j]&&!t.meshes[t.edgeMesh[e]].solid&&!sewn;
+                if(checkBody&&dis>farDistance&&(!t.meshes[t.edgeMesh[e]].active||!t.meshes[t.edgeMesh[j]].active))
+                    ++farBodyPairs[partition];
                 if(cached&&!reuse){cachedIndex=checkedIndex(cached->ids.size());cached->ids.push_back(j);cached->gaps.push_back(gap);
                     cached->sewn.push_back(sewn);cached->distances.push_back(dis);cached->planes.emplace_back();}
                 if(dis>q||(restPair&&!restNear))return;
@@ -459,6 +471,17 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         fitCheckpoint();
     } else if(executor)executor(0,partitions,work);else work(0);
     if(cache){cache->valid=true;cache->narrowReference=x;}
+    if(checkBody){
+        // Narrowing the margin can quadruple the number of searches. Switch
+        // only if distant body pairs make the list over four times as large.
+        size_t pairs=0;
+        for(const auto& b:cache->buckets)pairs+=b.faces.ids.size()+b.edges.ids.size();
+        const size_t far=std::accumulate(farBodyPairs.begin(),farBodyPairs.end(),size_t(0));
+        if(pairs>4*(pairs-far)){
+            cache->narrowSewing=true;
+            cache->valid=false; // rebuild both the list and its travel limit
+        }
+    }
     SpeedScope mergeProfile(SpeedKernel::ContactMerge);
     std::array<size_t,65> candidateOffsets{},contactOffsets{};
     for(uint32_t p=0;p<partitions;++p){size_t nc=0,nt=0;

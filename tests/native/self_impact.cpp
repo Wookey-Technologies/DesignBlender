@@ -248,6 +248,142 @@ static void translatedBodyBound()
     require(checked > 0,"Body-bound reuse was not exercised");
 }
 
+static void sameBounds(const cf::ContactBatch& fresh, const cf::ContactBatch& retained)
+{
+    require(!fresh.candidates.empty() && retained.candidates.size() == fresh.candidates.size(),
+            "The retained search missed a neighbor");
+    for (size_t i = 0; i < fresh.candidates.size(); ++i)
+    {
+        const auto& a = fresh.candidates[i];
+        const auto& b = retained.candidates[i];
+        require(a.type == b.type && a.a == b.a && a.b == b.b && a.distance == b.distance && a.gap == b.gap,
+                "The retained search changed a pair or its order");
+        const auto& p = fresh.datPlanes[i];
+        const auto& q = retained.datPlanes[i];
+        require(p.normal == q.normal && p.supports == q.supports,
+                "The retained search changed a separation plane");
+    }
+}
+
+static void sewingAboveBody()
+{
+    // Both sides of the seam slide just outside the search radius.
+    cf::MeshInput cloth, body;
+    cloth.positions = {{0,0,.014},{.03,0,.014},{0,.03,.014},
+                       {0,.09,.014},{.03,.09,.014},{0,.12,.014}};
+    cloth.triangles = {{0,1,2},{3,4,5}};
+    cloth.halfThickness = .0003;
+    cloth.bodySkinOffset = .0025;
+    body.solid = true;
+    for (uint32_t j = 0; j <= 24; ++j)
+        for (uint32_t i = 0; i <= 6; ++i)
+        {
+            body.positions.push_back({.005*i,.005*j,0});
+            if (i && j)
+            {
+                const auto v = 7*j+i;
+                body.triangles.push_back({v-8,v-7,v-1});
+                body.triangles.push_back({v-1,v-7,v});
+            }
+        }
+    cf::Topology t;
+    cf::Soa3 x, rest;
+    t.add(cloth,true,x,rest);
+    t.add(body,false,x,rest);
+    t.stitched = {{2,3},{3,2}};
+    t.cook();
+    cf::Bvh faces, edges;
+    faces.build(t,x,false);
+    edges.build(t,x,true);
+    cf::CandidateCache cache;
+    auto gather = [&](cf::CandidateCache& pairs) {
+        return cf::detectContacts(t,x,faces,edges,.01273,.0005,false,{},false,&pairs,nullptr,.85,1e-7,nullptr,true);
+    };
+    require(gather(cache).candidates.empty(), "The body is already in range");
+    for (uint32_t v = 0; v < 6; ++v) x.x[v] += .0002;
+    require(gather(cache).candidates.empty(), "Sliding brought the body into range");
+    for (const auto& bucket : cache.buckets)
+        require(bucket.faces.ids.empty() && bucket.edges.ids.empty(),
+                "Sewing kept the distant surface in the contact list");
+
+    // The shorter list must be refreshed before half a radius of travel.
+    for (uint32_t v = 0; v < 6; ++v) x.z[v] = .0085;
+    auto retained = gather(cache);
+    cf::CandidateCache fresh;
+    sameBounds(gather(fresh),retained);
+}
+
+static void sewingNearAndFarSurfaces()
+{
+    // A near surface and two just beyond the radius. The wider list still
+    // saves searches while sewing because the travel limit is four times larger.
+    MovingCloth cloth;
+    cloth.triangle(flat(0));
+    cloth.triangle(flat(0,4));
+    auto& t = cloth.topology;
+    auto& x = cloth.positions;
+    for (double z : {-.008,-.014,-.015})
+    {
+        cf::MeshInput surface;
+        surface.positions = flat(z);
+        surface.triangles = {{0,1,2}};
+        surface.solid = true;
+        t.add(surface,false,x,cloth.rest);
+    }
+    t.stitched = {{0,3},{3,0}};
+    t.meshes[0].bodySkinOffset = .0025;
+    t.cook();
+    cf::Bvh faces, edges;
+    faces.build(t,x,false);
+    edges.build(t,x,true);
+    cf::CandidateCache cache;
+    auto gather = [&] {
+        return cf::detectContacts(t,x,faces,edges,.01273,.0005,false,{},false,&cache,nullptr,.85);
+    };
+    require(!gather().candidates.empty(), "No close surface to sew against");
+    for (uint32_t v = 0; v < 6; ++v) x.x[v] += .004;
+    gather();
+    require(cache.anchor.x[0] != x.x[0], "Ordinary body contact shortened the sewing margin");
+}
+
+static void partlyLockedFace()
+{
+    // A locked tip lies above a face, far from its one free corner.
+    cf::MeshInput cloth;
+    cloth.positions = {{0,.012,.0003},{-.01,.010,.008},{.01,.010,.008},
+                       {-.05,0,0},{.05,0,0},{0,.06,0}};
+    cloth.rest = {{0,-.001,0},{-.01,-.009,0},{.01,-.009,0},
+                  {-.05,0,0},{.05,0,0},{0,.06,0}};
+    cloth.triangles = {{0,1,2},{3,4,5}};
+    cloth.locked = {1,1,1,1,1,0};
+    cloth.halfThickness = .0003;
+    cf::Topology t;
+    cf::Soa3 x, rest;
+    t.add(cloth,true,x,rest);
+    t.cook();
+    cf::Bvh faces, edges;
+    faces.build(t,x,false);
+    edges.build(t,x,true);
+    auto direct = cf::detectContacts(t,x,faces,edges,.006);
+    cf::appendRestNearSelfBounds(t,x,faces,edges,direct);
+    require(direct.candidates.size() == 1 && direct.candidates[0].type == cf::PairType::VertexFace &&
+            direct.candidates[0].a == 0 && direct.candidates[0].b == 1, "Missing the tip above the face");
+    cf::ContactExecutor reverse = [](uint32_t begin,uint32_t end,const auto& work) {
+        while (end > begin) work(--end);
+    };
+    for (bool combined : {false,true})
+    {
+        cf::CandidateCache cache;
+        auto batch = cf::detectContacts(t,x,faces,edges,.006,.0005,false,reverse,false,&cache,nullptr,.85,1e-7,nullptr,combined);
+        if (!combined) cf::appendRestNearSelfBounds(t,x,faces,edges,batch,reverse,&cache);
+        sameBounds(direct,batch);
+        cf::PreparedDat bounds;
+        bounds.prepare(t,x,batch,.85);
+        const double fraction = bounds.fraction(5,x.get(5),{0,0,.002});
+        require(.0003 > .2*.002*fraction, "The free corner pulled the face through the locked tip");
+    }
+}
+
 static void fusedRestSearch()
 {
     cf::MeshInput input;
@@ -261,14 +397,7 @@ static void fusedRestSearch()
     auto reference=cf::detectContacts(t,x,faces,edges,.02,.0005,false,{},false,&cache);
     cf::appendRestNearSelfBounds(t,x,faces,edges,reference);
     auto fused=cf::detectContacts(t,x,faces,edges,.02,.0005,false,{},false,&cache,nullptr,0,cf::separationEpsilon,nullptr,true);
-    require(!reference.candidates.empty()&&fused.candidates.size()==reference.candidates.size(),
-            "Sharing the search dropped rest-near self constraints");
-    for(size_t i=0;i<reference.candidates.size();++i){const auto& a=reference.candidates[i];const auto& b=fused.candidates[i];
-        require(a.type==b.type&&a.a==b.a&&a.b==b.b&&a.distance==b.distance&&a.gap==b.gap,
-                "Sharing the search reordered rest-near constraints");
-        const auto& p=reference.datPlanes[i];const auto& q=fused.datPlanes[i];
-        require(p.normal.x==q.normal.x&&p.normal.y==q.normal.y&&p.normal.z==q.normal.z&&p.supports==q.supports,
-                "Sharing the search changed a rest-near contact plane");}
+    sameBounds(reference,fused);
 
     // Two panels approach while a stitch closes. Their other corners still
     // need geometric bounds, even though there is no repulsion at rest.
@@ -280,7 +409,12 @@ static void fusedRestSearch()
     auto gather=[&] {
         return cf::detectContacts(t,x,faces,edges,.02,.0005,false,reverse,false,&cache,nullptr,.85);
     };
+    cf::CandidateCache combinedCache;
+    auto combined=[&] {
+        return cf::detectContacts(t,x,faces,edges,.02,.0005,false,reverse,false,&combinedCache,nullptr,.85,1e-7,nullptr,true);
+    };
     require(gather().candidates.empty(),"The panels already touch");
+    require(combined().candidates.empty(),"The combined search reported distant panels");
     const auto anchor=cache.anchor;
     for(uint32_t v=0;v<6;++v)x.z[v]+=v<3?.009:-.009;
     auto retained=gather();
@@ -289,14 +423,10 @@ static void fusedRestSearch()
     cf::appendRestNearSelfBounds(t,x,faces,edges,retained,reverse,&cache);
     auto fresh=cf::detectContacts(t,x,faces,edges,.02,.0005,false,reverse);
     cf::appendRestNearSelfBounds(t,x,faces,edges,fresh,reverse);
-    require(fresh.candidates.size()>ordinary&&retained.candidates.size()==fresh.candidates.size(),
-            "The retained search missed approaching rest neighbors");
-    for(size_t i=0;i<fresh.candidates.size();++i){
-        const auto& a=fresh.candidates[i];const auto& b=retained.candidates[i];
-        require(a.type==b.type&&a.a==b.a&&a.b==b.b&&a.distance==b.distance&&a.gap==b.gap&&
-                fresh.datPlanes[i].supports==retained.datPlanes[i].supports,
-                "Reusing sewing pairs changed the bounds or their order");
-    }
+    require(fresh.candidates.size()>ordinary,"No approaching rest neighbors");
+    sameBounds(fresh,retained);
+    sameBounds(fresh,combined());
+    require(combinedCache.anchor.z==anchor.z,"The combined search discarded its sewing margin");
 
     // A locked panel can still be a rest neighbor of a moving panel.
     // Check both directions, including a locked query against a moving face.
@@ -307,8 +437,7 @@ static void fusedRestSearch()
     cf::appendRestNearSelfBounds(t,x,faces,edges,held,reverse,&cache);
     auto direct=cf::detectContacts(t,x,faces,edges,.02,.0005,false,reverse);
     cf::appendRestNearSelfBounds(t,x,faces,edges,direct,reverse);
-    require(!direct.candidates.empty()&&held.candidates.size()==direct.candidates.size(),
-            "Fixed-body pruning dropped a locked cloth neighbor");
+    sameBounds(direct,held);
 }
 
 static void animationRestSearch()
@@ -324,12 +453,14 @@ static void animationRestSearch()
         const uint8_t locked[3]{};
         const dbs_fabric fabric{3000,3000,25,0,.15,0,.0006};
         require(dbs_set_cloth(&s,xyz,xyz,locked,3,ids,metric,1,fabricIds,&fabric,1),s.message);
-        const auto before=cf::speedTotals.nanos[size_t(cf::SpeedKernel::RestNearBounds)].load();
+        const auto& calls=cf::speedTotals.calls;
+        const auto before=calls[size_t(cf::SpeedKernel::RestNearBounds)].load();
+        const auto gathers=calls[size_t(cf::SpeedKernel::ContactGather)].load();
         require(animation?dbs_start_animation(&s,0,-INFINITY,.02):dbs_start(&s,0,-INFINITY,.02),s.message);
         require(dbs_step(&s,1./120),s.message);
-        const auto after=cf::speedTotals.nanos[size_t(cf::SpeedKernel::RestNearBounds)].load();
-        require(animation?after==before:after>before,
-                "Animation repeated its rest-near search, or static cloth changed its search path.");
+        require(calls[size_t(cf::SpeedKernel::ContactGather)].load()>gathers,"No contact search ran");
+        require(calls[size_t(cf::SpeedKernel::RestNearBounds)].load()==before,
+                "Unlocked static or animated cloth repeated the rest-near search");
     }
 }
 
@@ -655,6 +786,9 @@ int main()
 {
     try
     {
+        partlyLockedFace();
+        sewingAboveBody();
+        sewingNearAndFarSurfaces();
         fusedRestSearch();
         animationRestSearch();
         cachedClothCarry();
