@@ -44,6 +44,29 @@ class SeamClearanceTest(unittest.TestCase):
         self.assertIs(seam_clearance.separate(p, rest, triangles, seams, obstacles=(read.append(1) for _ in '1')), p)
         self.assertEqual(read, [])
 
+    def test_rounding_moves_the_crossing_to_the_next_stitch(self):
+        # Two folded strips. The last stitch crosses in the solver and
+        # the first crosses when the same positions are saved by Blender.
+        edges = [(.046, 1.628), (.064, 1.62), (.064, 1.62), (.049, 1.632)]
+        p = np.array([(x, y, z) for x, z in edges for y in (0, .02, .04)])
+        p[3, 0] += 2e-8
+        p[4, 0] -= 1e-8
+        p[6, 2] += 1e-8
+        p[8, 2] -= 1e-8
+        rest = np.array([(x, y) for x in range(4) for y in range(3)]) * .02
+        faces = np.array([[0, 3, 1], [1, 3, 4], [1, 4, 2], [2, 4, 5],
+                          [6, 9, 7], [7, 9, 10], [7, 10, 8], [8, 10, 11]])
+        seams = [(np.array([3, 4, 5]), np.array([6, 7, 8]))]
+        self.assertTrue(crossings(p, faces))
+        self.assertTrue(crossings(p.astype(np.float32), faces))
+        result = seam_clearance.separate(p, rest, faces, seams)
+        self.assertFalse(crossings(result, faces))
+        self.assertFalse(crossings(result.astype(np.float32), faces))
+        # Keep a small opening on both sides along the affected run.
+        moved = np.linalg.norm(result[3:9] - p[3:9], axis=1)
+        self.assertTrue(np.all((moved > 0) & (moved < 1e-5)))
+        np.testing.assert_array_equal(result[[0, 1, 2, 9, 10, 11]], p[[0, 1, 2, 9, 10, 11]])
+
     def test_deep_unsewn_and_held_crossings_stay(self):
         for overlap, sewn, held in ((.25, True, False), (.0004, False, False), (.0004, True, True)):
             p, rest, triangles, seams = sewn_overlap(overlap)

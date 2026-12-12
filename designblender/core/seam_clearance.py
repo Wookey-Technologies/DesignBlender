@@ -31,22 +31,43 @@ def separate(positions, rest, triangles, seams, *, locked=None, obstacles=()):
     for index, (a, b) in enumerate(seams):
         for vertex in np.r_[a, b].tolist():
             sewn[vertex].add(index)
-    obstacles, changed = list(obstacles), False
-    for group in _groups(pairs, tris):
-        points = _seam_points(group, tris, sewn)
-        back = {v: step for v in points if not locked[v] and (step := _inward(v, pos, rest, tris)) is not None}
-        result = _draw_back(back, pos, tris, moving, obstacles) if back else None
-        if result is not None:
-            pos, changed = result, True
-    return pos if changed else positions
+    obstacles = list(obstacles)
+
+    def open_groups(current, groups, *, together=False):
+        failed = []
+        for group in groups:
+            points = _seam_points(group, tris, sewn)
+            back = {v: step for v in points if not locked[v]
+                    and (step := _inward(v, current, rest, tris)) is not None}
+            if not back:
+                continue
+            result = _draw_back(back, current, tris, moving, obstacles, together)
+            if result is None:
+                failed.append(group)
+            else:
+                current = result
+        return current, failed
+
+    opened, failed = open_groups(pos, _groups(pairs, tris))
+    if failed:
+        # Rounding for the saved mesh can make the next stitch cross too.
+        # Give the same clearance check room to open both together.
+        rounded = checks._crossing_pairs(opened.astype(np.float32).astype(float), tris, moving=moving)
+        if len(rounded):
+            groups = _groups(np.concatenate(failed), tris, rounded)
+            opened, _ = open_groups(opened, groups, together=True)
+    return positions if opened is pos else opened
 
 
-def _groups(pairs, tris):
+def _groups(pairs, tris, rounded=None):
     """Crossing pairs that share points, which have to be opened together."""
+    count = len(pairs)
+    if rounded is not None:
+        pairs = np.concatenate((pairs, rounded))
     points = tris[pairs].reshape(-1, 6)
     labels = checks._vertex_groups(tris.max() + 1, [(np.repeat(points[:, 0], 5), points[:, 1:].ravel())])
     labels = labels[points[:, 0]]
-    return [pairs[labels == label] for label in np.unique(labels)]
+    return [pairs[labels == label] for label in np.unique(labels[:count])]
 
 
 def _seam_points(pairs, tris, sewn):
@@ -85,7 +106,7 @@ def _inward(vertex, pos, rest, tris):
     return None
 
 
-def _draw_back(back, pos, tris, moving, obstacles):
+def _draw_back(back, pos, tris, moving, obstacles, together):
     """Move the points that have to move until their triangles are clear, or return None.
 
     The step doubles from a thousandth of the allowed reach, so it stays small.
@@ -116,9 +137,12 @@ def _draw_back(back, pos, tris, moving, obstacles):
     amount = next((x for x in 2. ** np.arange(-10, 1) if clear(move(x, used))), None)
     if amount is None:
         return None
-    for i in range(len(ids)):
-        used[i] = False
-        used[i] = not clear(move(amount, used))
+    # On a retry keep both sides of the overlap open along the whole
+    # group. Pulling back alternating points can kink a tight fold.
+    if not together:
+        for i in range(len(ids)):
+            used[i] = False
+            used[i] = not clear(move(amount, used))
     result = move(amount, used)
     if any(checks.check_surface_crossings(result, tris[faces], points, surface).count
            for points, surface in obstacles):
