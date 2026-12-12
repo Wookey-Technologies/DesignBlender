@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 from designblender.blender import body, collision_body
 from designblender.core import checks
@@ -53,6 +53,72 @@ class PreparationTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         body._cache.clear()
+
+    def test_rotating_a_closed_mesh_cannot_turn_the_collision_copy_inside_out(self):
+        bm = bmesh.new()
+        cube(bm)
+        obj = avatar(bm, "Turned prop")
+        obj.matrix_world = Matrix.Rotation(np.pi, 4, 'Y')
+        original = [tuple(f.vertices) for f in obj.data.polygons]
+        for surface in (body.read(bpy.context, obj), body.AnimationBody(bpy.context, obj).initial):
+            a, b, c = surface.positions[surface.triangles].transpose(1, 0, 2)
+            self.assertAlmostEqual(np.einsum('ij,ij->', a, np.cross(b, c)) / 6, 1., places=5)
+        self.assertEqual([tuple(f.vertices) for f in obj.data.polygons], original)
+
+    def test_signed_volume_is_checked_separately_for_each_closed_part(self):
+        bm = bmesh.new()
+        try:
+            cube(bm)
+            small = cube(bm, (2, 0, 0), (.1, .1, .1))
+            bmesh.ops.reverse_faces(bm, faces=[f for f in bm.faces if f.verts[0] in small['verts']])
+            surface = collision_body.solid_arrays(bm, "Two parts")
+            a, b, c = surface.positions[surface.triangles].astype(float).transpose(1, 0, 2)
+            self.assertAlmostEqual(np.einsum('ij,ij->', a, np.cross(b, c)) / 6, 1.001)
+        finally:
+            bm.free()
+
+    def test_flat_closed_part_names_the_body_and_a_blender_repair(self):
+        bm = bmesh.new()
+        verts = [bm.verts.new(p) for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0))]
+        for face in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)):
+            bm.faces.new([verts[i] for i in face])
+        obj = avatar(bm, "Flat form")
+        with self.assertRaisesRegex(body.BodyError, "Flat form, part 1.*volume.*Edit Mode.*Solidify"):
+            body.read(bpy.context, obj)
+
+    def test_flat_part_on_a_joined_body_reports_a_world_point_on_that_part(self):
+        bm = bmesh.new()
+        cube(bm)
+        verts = [bm.verts.new((x, y, 3)) for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))]
+        for face in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)):
+            bm.faces.new([verts[i] for i in face])
+        with self.assertRaisesRegex(collision_body.PreparationError, r"world XYZ \([01], [01], 3\) m"):
+            collision_body.solid_arrays(bm, "Prop")
+        obj = avatar(bm, "Prop")
+        obj.location = (4., 5., 6.)
+        with self.assertRaisesRegex(body.BodyError, r"Prop, part 2.*world XYZ \([45], [56], 9\) m.*volume"):
+            body.read(bpy.context, obj)
+
+    def test_enclosed_miniature_shell_away_from_the_origin(self):
+        bm = bmesh.new()
+        for size in (.03, .015):
+            cube(bm, (1, 1, 1), (size,) * 3)
+        obj = avatar(bm)
+        changes = []
+        surface = body.read(bpy.context, obj, report=changes.append)
+        self.assertEqual(len(surface.positions), 8)
+        np.testing.assert_allclose(np.ptp(surface.positions, axis=0), .03, atol=1e-7)
+        self.assertIn("removed enclosed parts", changes[0])
+
+    def test_repeated_ray_hit_uses_winding_instead_of_counting_twice(self):
+        bm = bmesh.new()
+        self.addCleanup(bm.free)
+        cube(bm, (1, 1, 1), (.03,) * 3)
+        hit = Vector((1.015, 1.006, 1.008))
+        tree = Mock()
+        tree.ray_cast.side_effect = [(hit, None, 2, 0.)] * 2
+        self.assertTrue(collision_body._inside(tree, bm, Vector((1.,) * 3), .03))
+        self.assertGreater(tree.ray_cast.call_args.args[0].x, hit.x)
 
     def test_clean_closed_arrays_match_the_original_reader_exactly(self):
         bm = bmesh.new()

@@ -36,17 +36,17 @@ class AnimationBody:
                 try:
                     if any(len(e.link_faces) > 2 for e in part.edges):
                         raise BodyError(f"{self.name}: separate or repair faces that share more than two sides before animating.")
-                    bmesh.ops.recalc_face_normals(part, faces=list(part.faces))
+                    collision_body.recalculate(part)
                     open_triangles = collision_body.arrays(part).triangles
                     boundary = [e for e in part.edges if e.is_boundary]
                     bmesh.ops.holes_fill(part, edges=boundary, sides=0)
-                    bmesh.ops.recalc_face_normals(part, faces=list(part.faces))
+                    collision_body.recalculate(part)
                     size = float(np.ptp(positions[source], axis=0).max())
                     if size <= 1e-10:
                         raise BodyError(f"{self.name}: close or thicken its damaged surface before animating.")
                     sheet = (not collision_body._closed(part) or
                              abs(part.calc_volume()) <= sum(f.calc_area() for f in part.faces) * size * .01)
-                    triangles = open_triangles if sheet else collision_body.arrays(part).triangles
+                    triangles = open_triangles if sheet else collision_body.solid_arrays(part, self.name).triangles
                     if sheet:
                         # Both sides and each boundary keep their original indices.
                         n = len(source)
@@ -68,6 +68,8 @@ class AnimationBody:
                     part.free()
             if not self.parts:
                 raise BodyError(f"{self.name} has no faces. Choose a mesh with a surface.")
+        except collision_body.PreparationError as error:
+            raise BodyError(str(error)) from error
         finally:
             bm.free()
         self.initial = self._prepare(positions)
@@ -166,7 +168,7 @@ def _read(context, mesh, matrix, name, closed):
         loose = sum(n < 2 for n in count)
         crowded = sum(n > 2 for n in count)
         if not loose and not crowded:
-            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)  # outward, for every separate part
+            collision_body.recalculate(bm)
         bm.verts.index_update()
         positions = np.array([v.co for v in bm.verts])
         triangles = np.array([[corner.vert.index for corner in t] for t in bm.calc_loop_triangles()])

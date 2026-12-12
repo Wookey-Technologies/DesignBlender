@@ -93,6 +93,14 @@ def make_two_piece_tube(radius=0.22, height=0.5, segs=12, rings=8, flip_back=Fal
 
 
 class BodyPenetrationTest(unittest.TestCase):
+    def test_miniature_shell_normals_stay_outward_far_from_the_origin(self):
+        points, faces = make_uv_sphere(.015, center=(20.,) * 3)
+        points = points.astype(np.float32)
+        for triangles in (faces, faces[:, ::-1]):
+            normals = checks._body_normals(points, triangles)[0]
+            outward = points[triangles].mean(axis=1) - 20.
+            self.assertTrue((np.sum(normals * outward, axis=1) > 0).all())
+
     def test_folded_remesh_sliver_does_not_report_exterior_cloth_inside(self):
         # Opposite normals on a zero-volume fin used to normalize roundoff.
         vertices = np.array([

@@ -10,7 +10,7 @@ import numpy as np
 from .. import solver
 from ..core import colorways, layers, steam
 from ..core.meshing import SeamChain
-from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
+from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
 
 
 def obstacle(root):
@@ -110,11 +110,25 @@ def resize(run):
                                           run.mesh_data, run.simulated_body, run.data)
 
 
+def _prepare_start(run, bodies):
+    start_clearance.prepare(run.entries, bodies)
+    if not bodies:
+        return
+    # Check the positions going to the solver, including sewing offsets.
+    surfaces = {}
+    for member in run.members:
+        warning = finish_checks.placement_warning(member.garment, member.mesh_data, member.data.positions,
+                                                  member.simulated_body, surfaces=surfaces)
+        if warning:
+            member.warnings.append(warning)
+            run.report({'WARNING'}, f'{member.root}: {warning}' if len(run.entries) > 1 else warning)
+
+
 def begin(run, bodies):
     if hasattr(run, 'entries'):
         # The primary run now has every resized member and Keep Still surface.
         seam_view.watch_run(run, bpy.context.scene.designblender.body)
-        start_clearance.prepare(run.entries, bodies)
+        _prepare_start(run, bodies)
         if len(run.entries) > 1:
             run.combined.positions = np.concatenate([data.positions for _, data, _ in run.entries])
             # Each garment may have a seam-1. Keep the unique solver key but

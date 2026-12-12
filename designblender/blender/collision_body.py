@@ -7,7 +7,8 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from ..solver import Body
+from ..core import checks
+from ..solver import Body, components
 
 
 class PreparationError(ValueError):
@@ -18,6 +19,35 @@ def arrays(bm):
     bm.verts.index_update()
     return Body(np.array([v.co for v in bm.verts]),
                 np.array([[c.vert.index for c in t] for t in bm.calc_loop_triangles()]))
+
+
+def recalculate(bm):
+    # Recalculate Outside uses the current face normals to choose a side.
+    # They can still be in object space after a transform, or missing on new faces.
+    bm.normal_update()
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+
+
+def _near(point):
+    return "near world XYZ (" + ", ".join(f"{v:.7g}" for v in point) + ") m"
+
+
+def solid_arrays(bm, name):
+    """Check the actual triangles sent to the solver, one closed part at a time."""
+    surface = arrays(bm)
+    points, faces = surface.positions, surface.triangles
+    # Measure from a point in each part, even far from the scene origin.
+    part = components(len(points), faces)[faces[:, 0]]
+    a, b, c = points[faces].transpose(1, 0, 2)
+    volume = np.bincount(part, weights=checks._volume_terms(a, b, c, points[part]))
+    bad = (volume[part] == 0) | ~np.isfinite(volume[part])
+    if bad.any():
+        index = np.flatnonzero(bad)[0]
+        raise PreparationError(f"{name} encloses no usable volume {_near(a[index])}. "
+                               "In Edit Mode check for overlapping faces, or add thickness with Solidify.")
+    inward = volume[part] < 0
+    faces[inward] = faces[inward, ::-1]
+    return surface
 
 
 def _parts(bm):
@@ -130,7 +160,7 @@ def _usable_union(bm):
 
 def _voxel(context, bm, size):
     result = _modified(context, bm, "REMESH", size)
-    bmesh.ops.recalc_face_normals(result, faces=list(result.faces))
+    recalculate(result)
     result.normal_update()
     # Cover the original surface despite the grid rounding inward at corners.
     for vertex in result.verts:
@@ -142,8 +172,8 @@ def _repair(context, bm, label, changes):
     size = _size(bm)
     if size <= 1e-10:
         bm.free()
-        raise PreparationError(f"{label} has no usable surface. Delete it or give it some thickness.")
-    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+        raise PreparationError(f"{label} has no usable surface. Delete it in Edit Mode or add thickness with Solidify.")
+    recalculate(bm)
     if not _closed(bm):
         boundary = [e for e in bm.edges if e.is_boundary]
         simple = all(e.is_manifold or e.is_boundary for e in bm.edges)
@@ -151,7 +181,7 @@ def _repair(context, bm, label, changes):
         try:
             if simple:
                 bmesh.ops.holes_fill(bm, edges=boundary, sides=0)
-                bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+                recalculate(bm)
             area = sum(f.calc_area() for f in bm.faces)
             if simple and _closed(bm) and abs(bm.calc_volume()) > area * size * .01:
                 changes.add("closed openings")
@@ -168,21 +198,30 @@ def _repair(context, bm, label, changes):
         changes.add("rebuilt damaged parts")
     if not _closed(bm) or abs(bm.calc_volume()) <= size**3 * 1e-12:
         bm.free()
-        raise PreparationError(f"{label} could not form a collision surface. Delete it or give it some thickness.")
-    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+        raise PreparationError(f"{label} could not enclose a volume. Delete overlapping faces in Edit Mode "
+                               "or add thickness with Solidify.")
+    recalculate(bm)
     return bm
 
 
-def _inside(tree, point, size):
+def _inside(tree, part, point, size):
     direction = Vector((.819, .337, .465)).normalized()
-    count = 0
     origin = Vector(point)
+    seen = set()
     while True:
-        hit, _, _, _ = tree.ray_cast(origin, direction)
+        hit, _, face, _ = tree.ray_cast(origin, direction)
         if hit is None:
-            return count % 2 == 1
-        count += 1
-        origin = hit + direction * (size * 1e-6)
+            return len(seen) % 2 == 1
+        if face in seen:
+            # A repeated hit makes the ray count unreliable.
+            surface = arrays(part)
+            a, b, c = surface.positions[surface.triangles].astype(float).transpose(1, 0, 2)
+            return checks._inside_closed(a, b, c, np.array(point))
+        seen.add(face)
+        # All three components point forward. Advance at least one float32
+        # step even when the part is small compared with its world position.
+        step = hit + direction * (size * 1e-6)
+        origin = Vector(np.nextafter(np.asarray(step, np.float32), np.float32(np.inf)))
 
 
 def _outer(context, parts, changes, name):
@@ -202,9 +241,9 @@ def _outer(context, parts, changes, name):
                 group = groups[i] | groups[j]
                 for k in group:
                     groups[k] = group
-            elif _inside(trees[j], next(iter(parts[i].verts)).co, float((high - low).max())):
+            elif _inside(trees[j], parts[j], next(iter(parts[i].verts)).co, float((high - low).max())):
                 hidden.add(i)
-            elif _inside(trees[i], next(iter(parts[j].verts)).co, float((hi - lo).max())):
+            elif _inside(trees[i], parts[i], next(iter(parts[j].verts)).co, float((hi - lo).max())):
                 hidden.add(j)
     if hidden:
         changes.add("removed enclosed parts")
@@ -232,7 +271,7 @@ def _outer(context, parts, changes, name):
                 joined = _copy([f for k in sorted(group) for f in parts[k].faces])
                 rebuilt = _voxel(context, joined, _size(joined) / 256)
                 changes.add("rebuilt overlapping parts")
-            bmesh.ops.recalc_face_normals(rebuilt, faces=list(rebuilt.faces))
+            recalculate(rebuilt)
             if not _usable_union(rebuilt):
                 rebuilt.free()
                 labels = ', '.join(str(k + 1) for k in sorted(group))
@@ -252,12 +291,12 @@ def prepare(context, bm, name):
     loose = [v for v in bm.verts if not v.link_faces]
     if loose:
         bmesh.ops.delete(bm, geom=loose, context="VERTS")
-    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    recalculate(bm)
     # Keep the vertex and triangle order of clean closed avatars, including mirrors.
     if _closed(bm):
         parts = _parts(bm)
         if len(parts) == 1 and abs(bm.calc_volume()) > _size(bm)**3 * 1e-12:
-            return arrays(bm), "", False
+            return solid_arrays(bm, name), "", False
     seen, duplicate = set(), []
     for face in bm.faces:
         key = frozenset(face.verts)
@@ -273,21 +312,23 @@ def prepare(context, bm, name):
     parts = []
     try:
         for i, faces in enumerate(_parts(bm)):
-            label = f"{name}, part {i + 1}"
+            label = f"{name}, part {i + 1} {_near(faces[0].verts[0].co)}"
             try:
                 parts.append(_repair(context, _copy(faces), label, changes))
             except PreparationError:
                 raise
             except (ValueError, RuntimeError) as error:
-                raise PreparationError(f"{label} could not be closed. Delete it or give it some thickness.") from error
+                raise PreparationError(f"{label} could not be closed. Delete it in Edit Mode "
+                                       "or add thickness with Solidify.") from error
         if not parts:
-            raise PreparationError(f"{name}, part 1 has no usable faces. Delete it or give it some thickness.")
+            raise PreparationError(f"{name}, part 1 has no usable faces. Delete it in Edit Mode "
+                                   "or add thickness with Solidify.")
         parts = _outer(context, parts, changes, name)
         if not changes:
-            return arrays(bm), "", False
+            return solid_arrays(bm, name), "", False
         positions, triangles, count = [], [], 0
         for part in parts:
-            data = arrays(part)
+            data = solid_arrays(part, name)
             positions.append(data.positions)
             triangles.append(data.triangles + count)
             count += len(data.positions)
