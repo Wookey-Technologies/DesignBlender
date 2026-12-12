@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import bpy
 import numpy as np
+from bpy.app.handlers import persistent
 from bpy.types import Operator
 from mathutils.bvhtree import BVHTree
 
@@ -12,6 +13,33 @@ from ..core import checks, cloth_scale, document, drape, editing, folding, layer
 from . import body, fold_tools, mirror_sewing, shape_object, state, store
 from .delaunay import cdt
 from .edit_tools import Command
+
+_failure = None
+
+
+def _selection(context):
+    target = context.scene.designblender.body
+    return (state.root(context).session_uid, state.revision(), target.session_uid if target else None,
+            frozenset(state.selection))
+
+
+def last_failure(context):
+    """Keep the reason beside the buttons for the selection that failed."""
+    if _failure and _failure[0] == _selection(context):
+        return _failure[1]
+
+
+@persistent
+def _body_changed(scene, depsgraph):
+    global _failure
+    if not _failure:
+        return
+    target = scene.designblender.body
+    if target and target.session_uid == _failure[0][2] and any(
+            (u.is_updated_geometry or u.is_updated_transform)
+            and u.id.original in (target, target.data) for u in depsgraph.updates):
+        _failure = None
+        state.redraw(bpy.context)
 
 
 def _fronts(mesh, positions, chosen, unit):
@@ -110,10 +138,16 @@ def _prepare(context, root, garment, sources, edges, outside):
         if not new[chain.a[0]] and mesh.vertex_piece[chain.b[0]] in padded:
             result[chain.b] = result[chain.a]
     if collider is not None:
-        if (checks.check_surface_crossings(result, mesh.triangles[moving],
-                                           collider.positions, collider.triangles).count
-                or checks.check_body_penetration(collider.positions, collider.triangles, result[new]).count):
-            raise editing.EditError("No room for a layer here. Move the pieces farther from the body and try again")
+        hits = checks.check_surface_crossings(result, mesh.triangles[moving],
+                                              collider.positions, collider.triangles).vertices
+        if not len(hits):
+            inside = checks.check_body_penetration(collider.positions, collider.triangles, result[new])
+            hits = np.flatnonzero(new)[inside.vertices]
+        if len(hits):
+            copy = mesh.pieces[mesh.vertex_piece[hits[0]]]
+            name = garment.piece(neighbors[created.index(copy)]).name
+            raise editing.EditError(f"No room for a layer at {name}. Move the pieces farther from the body "
+                                    "in Placement and add the layer before draping.")
     if checks.check_cloth_crossings(result, mesh.triangles, moving=moving).count:
         raise editing.EditError("The new layer crosses cloth. Spread the pieces or open tight folds first")
     return created, mesh, result, ids
@@ -121,7 +155,9 @@ def _prepare(context, root, garment, sources, edges, outside):
 
 class _AddLayer(Command):
     def execute(self, context):
+        global _failure
         from . import simulate
+        _failure = None
         if simulate.running():
             self.report({'WARNING'}, "Stop simulation before adding a layer")
             return {'CANCELLED'}
@@ -134,6 +170,8 @@ class _AddLayer(Command):
             store.save(root, garment)
         except (editing.EditError, document.DocumentError, meshing.MeshError, placement.PlacementError,
                 body.BodyError) as error:
+            _failure = _selection(context), str(error)
+            state.redraw(context)
             self.report({'WARNING'}, str(error))
             return {'CANCELLED'}
         shape_object.show(root, mesh, result)
@@ -169,8 +207,12 @@ _CLASSES = (DESIGNBLENDER_OT_add_layer_outside, DESIGNBLENDER_OT_add_layer_insid
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    bpy.app.handlers.depsgraph_update_post.append(_body_changed)
 
 
 def unregister():
+    global _failure
+    _failure = None
+    bpy.app.handlers.depsgraph_update_post.remove(_body_changed)
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

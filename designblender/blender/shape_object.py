@@ -126,16 +126,38 @@ def size_factor(root):
     return factor
 
 
-def _size_pattern(garment, shape, factor, frames):
+def saved_layout(garment, mesh, stamp):
+    """Recover the generated vertex order behind hand edits and recordings."""
+    if (stamp and any(len(s.a) > 1 and len(s.b) > 1 for s in garment.seams)
+            and topology_stamp(mesh) != stamp):
+        try:
+            previous = meshing.build(garment, cdt, mesh.pieces, match_breaks=False)
+        except meshing.MeshError:
+            return mesh  # A new pattern may only mesh with matched breaks.
+        if topology_stamp(previous) == stamp:
+            return previous
+    return mesh
+
+
+def _size_pattern(garment, shape, factor, frames, stamp):
     """Resize local copies, preserving the mapping from edited vertices."""
     from ..core import starters
-    old_mesh = meshing.build(garment, cdt, shape.pieces) if shape is not None else None
+    if shape is not None:
+        generated = meshing.build(garment, cdt, shape.pieces)
+        old_mesh = saved_layout(garment, generated, stamp)
     editing.scale_garment(garment, factor)
     if frames:
         starters.scale_manual_guides(garment, factor, frames)
     if shape is None:
         return None, None
-    mesh = meshing.build(garment, cdt, shape.pieces)
+    mesh = meshing.build(garment, cdt, shape.pieces, match_breaks=old_mesh is generated)
+    if (old_mesh.pieces != mesh.pieces
+            or not np.array_equal(old_mesh.vertex_piece, mesh.vertex_piece)
+            or not np.array_equal(old_mesh.triangles, mesh.triangles)
+            or not np.allclose(old_mesh.rest * factor, mesh.rest, rtol=1e-7,
+                               atol=garment.particle_distance * 1e-7)):
+        raise placement.PlacementError("The mesh changed during resizing. Keep the current size "
+                                       "and check the pattern before applying size again")
     rest = shape.rest * factor
     # Generated vertices use the new mesh's exact float32 rest coordinates.
     lookup = {(old_mesh.pieces[int(p)], *r): i for i, (p, r) in
@@ -145,7 +167,11 @@ def _size_pattern(garment, shape, factor, frames):
         if j is not None:
             rest[i] = mesh.rest[j]
     shape.rest = rest.astype(np.float32).astype(float)
-    shape.pattern, shape.topology = mesh.pattern, drape.topology(mesh)
+    shape.pattern = mesh.pattern
+    # Edited or out-of-date cloth may no longer use the generated indices.
+    shape.topology = (drape.topology(mesh) if shape.pieces == mesh.pieces
+                      and np.array_equal(shape.vertex_piece, mesh.vertex_piece)
+                      and np.array_equal(shape.rest, mesh.rest.astype(np.float32)) else None)
     return old_mesh, mesh
 
 
@@ -165,7 +191,8 @@ def apply_size(root):
         return
     targets = {pin.id: pin.target for piece in garment.pieces for pin in piece.pins if pin.target is not None}
     shape = read(obj) if obj is not None else None
-    old_mesh, mesh = _size_pattern(garment, shape, factor, manual_frames(root))
+    stamp = obj.data.get(_TOPOLOGY) if obj else None
+    old_mesh, mesh = _size_pattern(garment, shape, factor, manual_frames(root), stamp)
     if obj is not None:
         rest = shape.rest
         data = obj.data.copy()
@@ -174,7 +201,10 @@ def apply_size(root):
             data[_TOPOLOGY] = topology_stamp(mesh)
         if mesh.pattern is not None:
             data[_PATTERN] = json.dumps(mesh.pattern)
-            data[_CONNECTIVITY] = json.dumps(shape.topology)
+            if shape.topology is not None:
+                data[_CONNECTIVITY] = json.dumps(shape.topology)
+            elif _CONNECTIVITY in data:
+                del data[_CONNECTIVITY]
         _replace_mesh(obj, data)
     old_world = root.matrix_world.copy()
     inverses = [child.matrix_parent_inverse.copy() for child in children]
@@ -512,7 +542,7 @@ def starting_shape(root, garment, reset=(), *, size=1.):
     frames = manual_frames(root)
     if size != 1:
         try:
-            _size_pattern(garment, shape, size, frames)
+            _size_pattern(garment, shape, size, frames, obj.data.get(_TOPOLOGY) if obj else None)
         except editing.EditError as error:
             raise placement.PlacementError(str(error)) from error
         world[:3, :3] /= size

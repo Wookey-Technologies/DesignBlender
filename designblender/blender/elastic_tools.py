@@ -9,7 +9,7 @@ from bpy.types import Panel, PropertyGroup
 
 from ..core import elastic, lines
 from ..core.document import Interfacing
-from . import fabric_panels, pattern_editor, state
+from . import fabric_panels, layer_tools, pattern_editor, seam_view, state
 
 
 def selected_edges(g):
@@ -135,6 +135,11 @@ class DESIGNBLENDER_PT_treatments(Panel):
         whole = any(p.id not in outlines for p in _items(g, False))
         if outlines or whole:
             layout.separator()
+            failure = layer_tools.last_failure(context)
+            if failure:
+                box = layout.box()
+                box.label(text='Layer not added', icon='ERROR')
+                seam_view.labels(box, context, failure)
             if outlines and whole:
                 layout.label(text='Sew selected edges and pieces')
             else:
