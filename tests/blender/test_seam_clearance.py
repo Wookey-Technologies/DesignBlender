@@ -12,7 +12,7 @@ import designblender
 from designblender import solver
 from designblender.blender import animation, body, check_tools, drape_run, outfit, shape_object, shape_tools, simulate, start_clearance, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import checks, document, editing, lines, meshing, sewing, shaping
+from designblender.core import checks, document, editing, lines, meshing, seam_clearance, sewing, shaping
 from test_placement_tools import make_standing_body
 from test_start_checks import submitted_run
 from test_outfit import Run
@@ -87,6 +87,18 @@ def assert_weld(self, data):
 
 
 class SeamJunctionTest(unittest.TestCase):
+    def test_miniature_junction_uses_the_cloths_sewing_reserve(self):
+        data = fan(3, 8, False)
+        data.positions /= 16
+        data.rest /= 16
+        data.metric /= 16
+        unit = data.working_unit()
+        self.assertLess(unit, 1)
+        before = data.positions.copy()
+        start_clearance.prepare([('Small fan', data, False)], [])
+        moved = np.linalg.norm(data.positions[[0, 3]] - before[[0, 3]], axis=1)
+        np.testing.assert_allclose(moved, seam_clearance.SETBACK * unit)
+
     def test_touching_pair_moves_to_meet_the_other_panels_in_either_seam_order(self):
         # The other ends of the first seam start 16 mm apart or also touch.
         for count, gap in ((3, 8), (4, 8), (4, 0)):

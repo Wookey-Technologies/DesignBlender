@@ -13,7 +13,7 @@ def prepare(entries, bodies):
         if not still:
             data.positions = seam_clearance.separate(
                 data.positions, data.rest, data.triangles, data.seams,
-                gaps=[s.gap for s in data.seam_info], locked=data.locked,
+                gaps=[s.gap for s in data.seam_info], unit=data.working_unit(), locked=data.locked,
                 obstacles=_obstacles(data, entries, bodies))
 
 
