@@ -161,6 +161,22 @@ class SeamViewTest(unittest.TestCase):
         self.assertIn('All seams are closed', self.panel_text())
         self.assertFalse(self.display.stall_text())
 
+    def test_sewing_splits_waiting_joins_from_gaps_over_the_finish_limit(self):
+        first, second = self.mesh.chains
+        self.display.limit = .0005
+        self.positions[first.b] = self.positions[first.a] + (0, 0, self.display.limit)
+        self.display.update(self.obj, self.positions, 1, 0, False)
+        text = self.panel_text()
+        self.assertIn('1 seam waiting to join', text)
+        self.assertIn('1 too wide to weld', text)
+        self.assertIn('Widest gap: 32.0 mm', text)
+        self.positions[second.b] = self.positions[second.a] + (0, 0, .0003)
+        self.display.update(self.obj, self.positions, 2, 0, False)
+        text = self.panel_text()
+        self.assertIn('2 seams waiting to join', text)
+        self.assertIn('Gaps within finish limit', text)
+        self.assertIn('Widest gap: 0.5 mm', text)
+
     def test_long_piece_names_wrap_and_reserve_the_same_heading_height(self):
         self.display.names = ['Front', 'Very long gathered sleeve panel and back collar facing', 'W' * 80]
         self.display.measure.seams = ['seam-1', 'seam-2', 'seam-3']

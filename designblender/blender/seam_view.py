@@ -198,13 +198,13 @@ def changed(scene, depsgraph):
             display.root = obj.parent.name
 
 
-def wrapped(context, text):
+def wrapped(context, text, *, inset=0):
     """Labels do not wrap themselves; leave room for sidebar padding."""
     scale = context.preferences.system.ui_scale or 1
     region = context.region
     # Popovers draw with the window's context, but are narrower than a sidebar.
     available = region.width / scale if getattr(region, 'type', None) == 'UI' else 220
-    width = max(20, min(available, 300) - 60)
+    width = max(20, min(available, 300) - 60 - inset)
     blf.size(0, 11)
     result, line = [], ''
     for word in text.split():
@@ -230,8 +230,8 @@ def wrapped(context, text):
     return result + ([line] if line else []) or ['']
 
 
-def labels(layout, context, text, rows=0):
-    lines = wrapped(context, text)
+def labels(layout, context, text, rows=0, *, inset=0):
+    lines = wrapped(context, text, inset=inset)
     for line in lines:
         layout.label(text=line)
     for _ in range(max(0, rows - len(lines))):
@@ -277,12 +277,19 @@ def _panel(layout, context, display):
         return
     box = layout.column(align=True)
     gaps = display.gaps
-    if gaps.open.any():
-        labels(box, context, f'Sewing: {int(gaps.open.sum())} of {len(display.measure.seams)} seams open')
-        widest = gaps.maxima[gaps.open].max()
-        labels(box, context, f'Widest gap: {cloth_scale.mm(widest)} mm')
+    count = int(gaps.open.sum())
+    if count:
+        wide = int(np.count_nonzero(gaps.maxima > display.limit))
+        waiting = count - wide
+        if waiting:
+            labels(box, context, f'{waiting} seam{"s" if waiting != 1 else ""} waiting to join')
+        else:
+            labels(box, context, f'Sewing: {count} of {len(display.measure.seams)} seams open')
+        labels(box, context, f'{wide} too wide to weld' if wide else 'Gaps within finish limit')
+        labels(box, context, f'Widest gap: {cloth_scale.mm(gaps.widest)} mm')
     else:
         labels(box, context, display.measure.summary(gaps))
+        box.label(text=' ')
         box.label(text=' ')
     for index, text in enumerate(display.stall_text()):
         labels(box, context, text, rows=display.name_rows(context) if index == 0 else 0)

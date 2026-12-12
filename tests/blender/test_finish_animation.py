@@ -708,6 +708,21 @@ class FollowTest(unittest.TestCase):
             for name, expected in before.items():
                 np.testing.assert_allclose(visible(root)[name], expected, atol=1e-6)
 
+    def test_detail_edit_only_retires_the_finished_bake_on_commit(self):
+        root, cloth = self.details()
+        state.selection.add(store.load(root).pieces[0].buttons[0].id)
+        settings = self.scene.designblender_buttons
+        original = settings.diameter
+        settings.diameter = 24
+        self.assertTrue(animation_cache.enabled(cloth))
+        settings.diameter = original
+        fabric_panels._forget_field_edit()
+        self.assertTrue(finish_animation.showing(root))
+        settings.diameter = 24
+        fabric_panels._forget_field_edit()
+        self.assertTrue(animation_cache.enabled(cloth))
+        self.assertFalse(finish_animation.active(root))
+
     def test_print_field_uses_the_renamed_source_cache(self):
         g, root, cloth = flat_panels(.04)
         state.selection.add(g.pieces[0].id)

@@ -135,11 +135,6 @@ class DESIGNBLENDER_PT_treatments(Panel):
         whole = any(p.id not in outlines for p in _items(g, False))
         if outlines or whole:
             layout.separator()
-            failure = layer_tools.last_failure(context)
-            if failure:
-                box = layout.box()
-                box.label(text='Layer not added', icon='ERROR')
-                seam_view.labels(box, context, failure)
             if outlines and whole:
                 layout.label(text='Sew selected edges and pieces')
             else:
@@ -148,6 +143,11 @@ class DESIGNBLENDER_PT_treatments(Panel):
             layout.operator('designblender.add_layer_inside')
         elif not selected_edges(g):
             layout.label(text='Select edges, internal lines or pieces')
+        message = layer_tools.last_failure(context)
+        if message:
+            box = layout.box()
+            box.label(text='Layer not added', icon='ERROR')
+            seam_view.labels(box.column(align=True), context, message, inset=20)
 
 
 _CLASSES = (TreatmentSettings, DESIGNBLENDER_PT_treatments)

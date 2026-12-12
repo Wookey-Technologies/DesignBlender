@@ -3,7 +3,8 @@ import copy
 import json
 import unittest
 
-from designblender.core import colorways as cw, document as d, editing, fabrics, graphics, hardware, shaping, sizes, starters
+from designblender.core import (buttons, colorways as cw, document as d, editing, fabrics, graphics,
+                                hardware, mirroring, pins, shaping, sizes, starters)
 from samples import two_panels
 
 
@@ -21,6 +22,70 @@ def garment():
 
 
 class ColorwaysTest(unittest.TestCase):
+    def test_artwork_in_named_sizes_keeps_the_same_cloth_and_live_pins(self):
+        g = garment()
+        sizes.from_percent(g, {'Large': 110})
+        sizes.switch(g, 'Large')
+        live = copy.deepcopy(g)
+        pin = pins.add(live, live.pieces[0].id, (.2, .3))
+        original = cw.physical_key(g)
+        art = graphics.add_graphic(g, g.pieces[0].id, g.new_id('image'))
+        graphics.set_graphic(g, art.id, width=.12, rotation=.5, position=(.23, .26))
+        graphics.reorder_graphic(g, art.id, 0)
+        graphics.delete_graphic(g, g.pieces[0].graphics[1].id)
+        graphics.transfer(g, art.id, g.pieces[1].id)
+        self.assertEqual(original, cw.physical_key(g))
+        cw.copy_looks(live, g)
+        d.validate(live)
+        for name in ('Base', 'Large'):
+            saved = sizes.at_size(live, name)
+            self.assertEqual(saved.pieces[0].pins[0].id, pin.id)
+            self.assertFalse(saved.pieces[0].graphics)
+            self.assertEqual(saved.pieces[1].graphics, sizes.at_size(g, name).pieces[1].graphics)
+
+    def test_surface_details_and_physical_edits(self):
+        g = garment()
+        styled = copy.deepcopy(g)
+        styled.seams[0].zipper.width *= 2
+        styled.pieces[0].buttons[0].diameter *= 2
+        styled.pieces[0].buttons[0].position = (.2, .2)
+        styled.pieces[0].buttonholes[0].length *= 2
+        styled.trims[0].width *= 2
+        styled.stitches.clear()
+        self.assertEqual(cw.physical_key(g), cw.physical_key(styled))
+        self.assertNotEqual(cw.physical_key(g, finished=True), cw.physical_key(styled, finished=True))
+        for obj, field, value in (
+            (styled.seams[0].zipper, 'closed', .5), (styled.seams[1], 'enabled', False),
+            (styled.fabrics[0], 'density', .37), (styled.pieces[0], 'grain', .4),
+            (styled.pieces[0], 'layer', 2), (styled.pieces[0], 'pressure', 1.),
+            (styled, 'particle_distance', .02),
+        ):
+            old = getattr(obj, field)
+            setattr(obj, field, value)
+            self.assertNotEqual(cw.physical_key(g), cw.physical_key(styled), field)
+            setattr(obj, field, old)
+
+    def test_mirrored_details_only_change_cloth_when_fastened_or_weighted(self):
+        g = d.new_garment('Fronts')
+        front = editing.add_rectangle(g, 'Left', (-.2, -.2), (.2, .2))
+        mirroring.mirror_copy(g, [front.id])
+        before = cw.physical_key(g)
+        button = buttons.add(g, front.id, (.1, .1))
+        buttons.add(g, front.id, (.1, -.1), buttonhole=True)
+        stud = hardware.add(g, front.id, g.new_id('mesh'), (.05, .05))
+        self.assertEqual(before, cw.physical_key(g))
+        stud.weight = 10.
+        self.assertNotEqual(before, cw.physical_key(g))
+        stud.weight = 0.
+        hole = g.pieces[1].buttonholes[0]
+        buttons.fasten(g, [button.id], [hole.id])
+        held = cw.physical_key(g)
+        self.assertNotEqual(before, held)
+        button.diameter *= 2
+        self.assertEqual(held, cw.physical_key(g))
+        hole.position = (-.1, .05)
+        self.assertNotEqual(held, cw.physical_key(g))
+
     def test_cut_and_join_reconcile_looks_before_transaction_validation(self):
         from test_join import cut_fixture
         g, piece, line = cut_fixture()

@@ -563,7 +563,9 @@ when seams have closed and the cloth rests. Turn it off if you want time to fit
 or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
 current shape. Undo restores the shape before that run.
 
-The panel reports how many sewn seams are still open and the widest gap.
+The panel separates seams **waiting to join** from gaps **too wide to weld**.
+**Gaps within finish limit** means every measured seam passes the gap check
+for **Create Finished Mesh**. You can still let sewing finish before adding gravity.
 The distances below shrink for [very small garments](#very-small-garments).
 **All seams are closed** means ordinary edges have joined. A gap even smaller
 than **2 mm** can still be waiting for a safe join. Sewing onto an internal
@@ -714,10 +716,12 @@ Animate the **Body** with Blender's usual tools: an armature, shape keys,
 object keys or constraints. Animals, robots and bodies made of several shells
 work the same way. First use **Simulate** to sew and drape the garment.
 
-In **Simulation**, choose **Start Frame** and **End Frame**, then click
-**Simulate Animation**. The current drape starts at Start Frame. Gravity and
+In **Simulation > Animation**, **Start Frame** and **End Frame** follow the
+scene range until you edit either one. Both values then stay with the file.
+Click **Simulate Animation**. The current drape starts at Start Frame. Gravity and
 Floor use the settings at the start of the run. Progress shows the frame being
-worked on and how many frames are kept. **Stop** or **Esc** keeps complete
+worked on and how many frames are kept. The view stays at the start pose while
+recording, then shows the last completed frame. **Stop** or **Esc** keeps complete
 frames and leaves the unfinished frame out. Blender stays available while
 the cloth is calculated.
 
@@ -738,10 +742,13 @@ the project. Before the first Save, the cache is temporary; saving copies it
 beside the .blend. **Save As** copies it beside the new file too.
 
 **Clear Animation** shows the saved drape and its details again. Switching size,
-pattern edits, hand edits to the cloth and another drape mark playback **out of
-date** and disable it.
+changing cloth or seams, editing the mesh by hand and starting another drape
+mark playback **out of date** and disable it.
 Simulate the animation again after those changes, or after editing body motion.
 Old cache files remain available for Undo; Clear does not delete them from disk.
+
+Editing graphics or colors keeps playback. If you change the shape of a baked
+detail, use **Follow Animation** again to update the finished mesh.
 
 To move the garment to another pose, go to a completed animation frame and
 click **Use Frame as Drape**. One Undo restores playback and the previous drape.
@@ -1094,6 +1101,9 @@ cutting layouts omit the repeating image and its placement. Allow extra cloth fo
 
 A graphic is a placed image, such as a logo, rather than a repeating fabric
 print. Rename a selected graphic in **Pattern > Selected Item**.
+You can add, change or remove artwork, adjust a print and change colors while
+sewing. The look updates immediately in Material Preview. Changes to the cut,
+seams or fabric behavior still stop the run.
 Select a piece and use **Details > Graphics / Logos > Add Graphic** to open an
 image. The image list and plus button add one already loaded. Select it with the **Graphics**
 tool or its panel row. Adding an image or choosing its row activates **Graphics**.
@@ -1245,6 +1255,10 @@ Button** or **Add Buttonhole** in the toolbar or **Buttons and Buttonholes**
 panel. Click inside cloth. **Select Buttons** selects with click, Shift-click
 or a box. Drag or **G** moves; **R** turns a buttonhole; **Shift D** duplicates;
 **Delete Selected** or **Delete** removes. **Esc** cancels a placement or move.
+
+Linked halves share buttons and buttonholes even with **Mirror Sewing** off.
+For one row, select the front piece and turn off **Pattern > Mirror > Mirror
+Shape** before placing the first button. This also unlinks future shape edits.
 
 The panel edits **X (mm)**, **Y (mm)**, **Diameter (mm)** for buttons,
 **Length (mm)** and **Rotation (°)** for buttonholes, and **Color**. Select at
@@ -1424,8 +1438,9 @@ outline. **Mirror Sewing** also joins the matching free edge on mirrored cloth.
 For a third layer, select a free edge on the layer nearest the new one.
 With matching outlines you can also select that edge on the original.
 The new seam always goes to the neighboring layer. If you see **Layer not
-added**, read the reason beside the buttons. If there is no room, move the
-named piece away from the body or open tight folds and try again before draping.
+added**, read the reason just below the two **Add Layer** buttons. If there
+is no room, move the named piece away from the body or open tight folds
+and try again before draping.
 Give each layer a different number before adding another.
 You can move vertices by hand. Add the layer before changing the mesh's faces
 or vertex count. Select folded layers together when using **Reset**.
