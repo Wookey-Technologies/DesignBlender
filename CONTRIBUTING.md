@@ -70,7 +70,9 @@ the Blender files.
 This leaves room for two test runs on the same machine. Each process has its
 own working directory, build folder, temporary files, and Blender settings.
 The runner prints failed processes in full, followed by one count and time.
-Missing tests, incomplete results, and crashed processes fail the run.
+Missing tests, incomplete results, and crashed processes fail the run. A file
+that runs for 30 minutes counts as stuck. Tests that check speed measure
+processor time, so other work on the machine matters less.
 
 Run one file with `scripts/test.sh tests/blender/test_fabrics.py` or
 `scripts/test.sh tests/core/test_document.py`. File runs skip the other tests

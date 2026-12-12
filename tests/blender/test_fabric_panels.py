@@ -532,7 +532,7 @@ class PresetSolverTest(unittest.TestCase):
         half = 0.06
         cube = solid_cube(2 * half, center)
         steps = 240  # 2 simulated seconds at 1/120 s
-        total_start = time.perf_counter()
+        total_start = time.process_time()
 
         for preset_name in presets:
             with self.subTest(preset=preset_name):
@@ -548,7 +548,7 @@ class PresetSolverTest(unittest.TestCase):
                 data, warnings = solver.cloth_input(g, mesh, start)
                 self.assertEqual(warnings, [])
 
-                t0 = time.perf_counter()
+                t0 = time.process_time()
                 sim = solver.backend().start(data, [cube])
                 try:
                     for _ in range(steps):
@@ -556,7 +556,7 @@ class PresetSolverTest(unittest.TestCase):
                     end = sim.positions()
                 finally:
                     sim.close()
-                elapsed = time.perf_counter() - t0
+                elapsed = time.process_time() - t0
 
                 clearance = np.max(np.abs(end - center), axis=1).min() - half
                 stretch = largest_stretch(mesh, end)
@@ -569,6 +569,6 @@ class PresetSolverTest(unittest.TestCase):
                 self.assertGreater(end[:, 2].max(), center[2] + half)
                 self.assertLess(end[:, 2].min(), center[2] + half - 0.02)
 
-        total_elapsed = time.perf_counter() - total_start
+        total_elapsed = time.process_time() - total_start
         print(f"(total {total_elapsed:.2f}s) ", end="")
         return total_elapsed
