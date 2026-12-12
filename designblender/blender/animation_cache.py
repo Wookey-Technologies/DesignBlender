@@ -17,17 +17,34 @@ from . import shape_object, store
 
 PROPERTY = 'designblender_animation'
 MODIFIER = 'Garment Animation'
+_SETTINGS = dict(cache_format='PC2', frame_scale=1, interpolation='LINEAR', time_mode='FRAME',
+                 play_mode='SCENE', deform_mode='OVERWRITE', factor=1, vertex_group='',
+                 forward_axis='POS_Y', up_axis='POS_Z')
 _saving = False
+_staging = set()  # temporary cloth changes that can still be rolled back
+_verified = {}  # last successful check per file in this project
 
 
 def record(obj):
     return json.loads(obj[PROPERTY]) if obj is not None and PROPERTY in obj else None
 
 
+def modifier_for(obj, saved=None):
+    """Only touch the modifier we made, even if the user renamed it."""
+    if saved is None:
+        saved = record(obj)
+    if saved is None:
+        return None
+    uid = saved.get('modifier')
+    if uid is None:  # older recordings
+        modifier = obj.modifiers.get(MODIFIER)
+        return modifier if modifier and modifier.type == 'MESH_CACHE' else None
+    return next((m for m in obj.modifiers if m.type == 'MESH_CACHE' and m.persistent_uid == uid), None)
+
+
 def enabled(obj):
     saved = record(obj)
-    modifier = obj.modifiers.get(MODIFIER) if obj is not None else None
-    return saved is not None and not saved['stale'] and modifier is not None
+    return bool(saved and not saved['stale'] and not saved.get('unavailable') and modifier_for(obj, saved))
 
 
 def stamp(obj):
@@ -56,52 +73,67 @@ def writer(points):
 
 
 def clear(obj):
-    modifier = obj.modifiers.get(MODIFIER)
+    modifier = modifier_for(obj)
     if modifier is not None:
         obj.modifiers.remove(modifier)
     if PROPERTY in obj:
         del obj[PROPERTY]
 
 
-def attach(root, obj, cache, start, diagnostics):
-    clear(obj)
-    modifier = obj.modifiers.new(MODIFIER, 'MESH_CACHE')
-    modifier.cache_format = 'PC2'
+def attach(root, obj, cache, start, diagnostics, *, finish=False):
+    modifier = modifier_for(obj) or obj.modifiers.new(MODIFIER, 'MESH_CACHE')
+    modifier.show_viewport = modifier.show_render = True
+    for key, value in _SETTINGS.items():
+        setattr(modifier, key, value)
+    modifier.flip_axis = (False, False, False)
     modifier.filepath = bpy.path.relpath(cache.path) if bpy.data.filepath else cache.path
     modifier.frame_start = start
-    modifier.frame_scale = 1
-    modifier.interpolation = 'LINEAR'
-    obj.modifiers.move(len(obj.modifiers)-1, 0)  # it replaces every position, so others follow it
+    obj.modifiers.move(obj.modifiers.find(modifier.name), 0)  # it replaces every position, so others follow it
     obj[PROPERTY] = json.dumps(dict(start=start, end=start + cache.count-1,
-                                   path=cache.path,
-                                   document=root[store.PROPERTY], shape=stamp(obj), stale=False,
+                                   path=cache.path, digest=cache.digest.hexdigest(),
+                                   modifier=modifier.persistent_uid, points=cache.points,
+                                   document=None if finish else root[store.PROPERTY], shape=stamp(obj), stale=False,
                                    diagnostics=diagnostics))
 
 
 def require_range(root, start, end):
     obj = shape_object.find(root)
-    saved = record(obj)
-    if (not enabled(obj) or not store.same_cloth(saved['document'], root[store.PROPERTY])
-            or stamp(obj) != saved['shape'] or saved['start'] > start or saved['end'] < end):
-        raise ValueError(f'{root.name}: Choose Simulate Too or animate it first for frames {start}–{end}.')
     try:
         for frame in (start, end):
-            points = positions(obj, frame)
-            if points.shape != (len(obj.data.vertices), 3) or not np.isfinite(points).all():
-                raise ValueError('Invalid cached cloth')
+            positions(obj, frame)
     except (OSError, ValueError) as error:
         raise ValueError(f'{root.name}: Choose Simulate Too or animate it first for frames {start}–{end}.') from error
 
 
 def publish(members, start):
     """Publish the whole range together; an error restores every old playback."""
+    from . import finish_animation, finished_mesh
+    showing = [m.root for m in members if finish_animation.showing(m.root)]
+    _staging.update(m.root for m in members)
+    try:
+        _publish(members, start)
+    except Exception:
+        for root in showing:
+            finished_mesh.show(root, True)
+        raise
+    finally:
+        _staging.difference_update(m.root for m in members)
+    for member in members:
+        finish_animation.stop(member.root)
+
+
+def _publish(members, start):
     previous = []
     for member in members:
         obj = member.obj
-        modifier = obj.modifiers.get(MODIFIER)
-        playback = None if modifier is None else {key: getattr(modifier, key) for key in (
-            'cache_format', 'filepath', 'frame_start', 'frame_scale', 'interpolation', 'show_viewport', 'show_render')}
-        previous.append((obj, obj.data.copy(), obj.get(PROPERTY), playback, obj.modifiers.find(MODIFIER)))
+        modifier = modifier_for(obj)
+        playback = None
+        if modifier:
+            fields = (*_SETTINGS, 'filepath', 'frame_start', 'show_viewport', 'show_render')
+            playback = {key: getattr(modifier, key) for key in fields}
+            playback['flip_axis'] = tuple(modifier.flip_axis)
+        index = obj.modifiers.find(modifier.name) if modifier else None
+        previous.append((obj, obj.data.copy(), obj.get(PROPERTY), playback, index))
     try:
         for member in members:
             matrix = np.asarray(shape_object.world_matrix(member.obj))
@@ -114,14 +146,15 @@ def publish(members, start):
             obj.data = mesh
             if replaced.users == 0:
                 bpy.data.meshes.remove(replaced)
-            clear(obj)
-            if saved is not None:
-                obj[PROPERTY] = saved
-            if playback is not None:
-                modifier = obj.modifiers.new(MODIFIER, 'MESH_CACHE')
+            modifier = modifier_for(obj)
+            if playback is None:
+                clear(obj)
+            else:
                 for key, value in playback.items():
                     setattr(modifier, key, value)
-                obj.modifiers.move(len(obj.modifiers)-1, index)
+                obj.modifiers.move(obj.modifiers.find(modifier.name), index)
+            if saved is not None:
+                obj[PROPERTY] = saved
         raise
     else:
         for _, mesh, _, _, _ in previous:
@@ -137,9 +170,13 @@ def invalidate(root):
         return
     saved['stale'] = True
     obj[PROPERTY] = json.dumps(saved)
-    modifier = obj.modifiers.get(MODIFIER)
+    modifier = modifier_for(obj, saved)
     if modifier is not None:
         modifier.show_viewport = modifier.show_render = False
+    if root not in _staging:
+        from . import finish_animation
+        if finish_animation.active(root):
+            finish_animation.stop(root, 'Animation is out of date. Simulate again.')
 
 
 def accept(root, before, after):
@@ -156,14 +193,81 @@ def _cache_path(modifier):
     return Path(bpy.path.abspath(modifier.filepath)).resolve()
 
 
-def positions(obj, frame):
+@persistent
+def _forget(*_):
+    _verified.clear()
+    _staging.clear()
+
+
+def _verify_file(path, saved, points):
+    info = path.stat()
+    frames = saved['end'] - saved['start'] + 1
+    digest = saved.get('digest')
+    signature = (points, frames, digest, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    if _verified.get(path) != signature:
+        point_cache.verify(path, points, frames, digest)
+        _verified[path] = signature
+    if path.name != Path(saved['path']).name:
+        raise ValueError('The animation cache belongs to another recording.')
+
+
+def verify(obj, saved, points, *, playing=True):
+    """Hash only new or changed files. Paths in moved projects come from Blender."""
+    modifier = modifier_for(obj, saved)
+    if not modifier:
+        raise ValueError('The Mesh Cache modifier is missing.')
+    if playing and not saved.get('unavailable') and not (modifier.show_viewport and modifier.show_render):
+        raise ValueError('The Mesh Cache modifier is disabled.')
+    if (modifier.frame_start != saved['start'] or any(modifier.flip_axis)
+            or any(getattr(modifier, key) != value for key, value in _SETTINGS.items())):
+        raise ValueError('The Mesh Cache settings changed.')
+    path = _cache_path(modifier)
+    try:
+        _verify_file(path, saved, points)
+    except OSError as error:
+        raise ValueError(f'Animation cache missing or unreadable: {path.name}') from error
+    return path
+
+
+def recording(obj, *, follow=False):
+    """Check the editable cloth and its file before reading any recorded pose."""
     saved = record(obj)
-    modifier = obj.modifiers.get(MODIFIER)
-    if saved is None or saved['stale'] or modifier is None:
-        raise ValueError('Simulate the animation again before choosing a drape frame.')
+    if not saved:
+        raise ValueError('No cloth recording. Use Simulate Animation first.')
+    if saved['stale'] or not store.same_cloth(saved['document'], obj.parent[store.PROPERTY]):
+        raise ValueError('Animation is out of date. Simulate again.')
+    if obj.mode != 'OBJECT' or stamp(obj) != saved['shape']:
+        raise ValueError('The recording was made from another mesh. Simulate again.')
+    try:
+        path = verify(obj, saved, len(obj.data.vertices))
+    except ValueError:
+        modifier = modifier_for(obj, saved)
+        if follow and modifier and modifier.show_viewport and modifier.show_render:
+            # Stop Blender reading bad bytes. A restored file can be tried again.
+            saved['unavailable'] = True
+            obj[PROPERTY] = json.dumps(saved)
+            modifier.show_viewport = modifier.show_render = False
+        raise
+    if saved.pop('unavailable', False):
+        modifier = modifier_for(obj, saved)
+        obj[PROPERTY] = json.dumps(saved)
+        modifier.show_viewport = modifier.show_render = True
+    return saved, path
+
+
+def positions(obj, frame, *, clamp=False):
+    saved, path = recording(obj)
+    if clamp:
+        frame = np.clip(frame, saved['start'], saved['end'])
     if not saved['start'] <= frame <= saved['end']:
         raise ValueError('Choose a completed frame of the garment animation.')
-    local = point_cache.sample(_cache_path(modifier), frame - saved['start'])
+    return sample(obj, path, saved['start'], frame)
+
+
+def sample(obj, path, start, frame):
+    local = point_cache.sample(path, frame - start)
+    if not np.isfinite(local).all():
+        raise ValueError(f'Invalid cloth points at frame {frame}. Simulate again.')
     matrix = np.asarray(shape_object.world_matrix(obj))
     return local @ matrix[:3, :3].T + matrix[:3, 3]
 
@@ -185,25 +289,50 @@ def saved(*_):
     if not bpy.data.filepath:
         return
     from . import animation
+    moved = False
     for obj in bpy.data.objects:
         if PROPERTY not in obj:
             continue
-        modifier = obj.modifiers.get(MODIFIER)
+        entry = record(obj)
+        modifier = modifier_for(obj, entry)
         if modifier is None:
             continue
-        entry = record(obj)
-        source = Path(entry['path'])
-        if not source.exists():
-            source = _cache_path(modifier)
-        destination = folder() / source.name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if source.resolve() != destination.resolve() and source.exists():
-            shutil.copyfile(source, destination)
-        modifier.filepath = bpy.path.relpath(str(destination))
+        original = Path(entry['path'])
+        destination = folder() / original.name
+        points = entry.get('points', len(obj.data.vertices))
+        # A backup blend may still point here. Never replace an existing PC2.
+        if destination.exists():
+            try:
+                _verify_file(destination, entry, points)
+            except (OSError, ValueError):
+                continue
+        else:
+            for source in (_cache_path(modifier), original):
+                try:
+                    _verify_file(source, entry, points)
+                except (OSError, ValueError):
+                    continue
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with source.open('rb') as src, destination.open('xb') as dst:
+                    try:
+                        shutil.copyfileobj(src, dst)
+                        dst.flush()
+                    except OSError:
+                        destination.unlink(missing_ok=True)
+                        raise
+                break
+            else:
+                continue
+        relative = bpy.path.relpath(str(destination))
+        if original == destination and modifier.filepath == relative:
+            continue
+        modifier.filepath = relative
         entry['path'] = str(destination)
         before = obj[PROPERTY]
         obj[PROPERTY] = json.dumps(entry)
         animation.relocated(obj, before)
+        moved = True
+    return moved
 
 
 @persistent
@@ -211,13 +340,12 @@ def after_save(*_):
     global _saving
     if _saving or not bpy.data.filepath:
         return
-    moved = any(PROPERTY in obj and obj.modifiers.get(MODIFIER) is not None
+    moved = any(PROPERTY in obj and modifier_for(obj) is not None
                 and Path(record(obj)['path']).parent != folder()
                 for obj in bpy.data.objects)
-    if moved:
+    if moved and saved():
         # Blender assigns the destination filename after save_pre. Save once
         # more on first Save / Save As so native playback has the portable path.
-        saved()
         _saving = True
         try:
             bpy.ops.wm.save_mainfile()
@@ -226,12 +354,15 @@ def after_save(*_):
 
 
 def register():
+    bpy.app.handlers.load_pre.append(_forget)
     bpy.app.handlers.depsgraph_update_post.append(changed)
     bpy.app.handlers.save_pre.append(saved)
     bpy.app.handlers.save_post.append(after_save)
 
 
 def unregister():
+    _forget()
+    bpy.app.handlers.load_pre.remove(_forget)
     bpy.app.handlers.depsgraph_update_post.remove(changed)
     bpy.app.handlers.save_pre.remove(saved)
     bpy.app.handlers.save_post.remove(after_save)

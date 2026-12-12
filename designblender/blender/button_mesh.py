@@ -11,6 +11,11 @@ _SLOTS = 'designblender_button_slots'
 NAME = 'Buttons'
 ROUGHNESS = .4
 SHARED = True  # parts of one color use one material
+GROUPS = 'designblender_button_groups'
+
+
+def groups(garment):
+    return list(buttons.material_keys(garment).values())
 
 
 def items(garment):
@@ -18,7 +23,7 @@ def items(garment):
 
 
 def geometry(garment, surface, cache):
-    return buttons.hardware(garment, surface)
+    return buttons.hardware(garment, surface, fastened=cache.get('fastened'))
 
 
 def find(root):

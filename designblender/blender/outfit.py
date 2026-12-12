@@ -19,7 +19,10 @@ class OtherGarment(PropertyGroup):
 
 
 def visible(root, obj):
-    return root.visible_get() and obj.visible_get()
+    from . import finish_animation, finished_mesh
+    if finish_animation.showing(root):
+        obj = finished_mesh.find(root)
+    return root.visible_get() and obj is not None and obj.visible_get()
 
 
 def nearby(a, b):
@@ -75,9 +78,10 @@ def order(roots):
         root.designblender_wear_order = index
 
 
-def crossings(scene, root, mesh, positions):
+def crossings(scene, root, mesh, positions, *, frame=None):
     """Check contacts with chosen garments, selecting points on this garment."""
     from ..core import checks
+    from . import animation_cache
     garment = store.load(root)
     moving = np.array([garment.piece(pid).state != 'frozen' for pid in mesh.pieces])
     moving = moving[mesh.vertex_piece[mesh.triangles[:, 0]]]
@@ -85,7 +89,15 @@ def crossings(scene, root, mesh, positions):
     for other, mode in choices(scene, root):
         if other == root or mode == 'IGNORE':
             continue
-        if mode == 'SIMULATE':
+        obj = shape_object.find(other)
+        if frame is not None and animation_cache.enabled(obj):
+            other_mesh = shape_object.read(obj)
+            other_positions = animation_cache.positions(obj, frame, clamp=True)
+            garment = store.load(other)
+            moves = np.array([mode == 'SIMULATE' and garment.piece(pid).state != 'frozen'
+                              for pid in other_mesh.pieces])
+            other_moving = moves[other_mesh.vertex_piece[other_mesh.triangles[:, 0]]]
+        elif mode == 'SIMULATE':
             from .. import solver
             garment = store.load(other)
             other_mesh, other_positions, _ = shape_object.starting_shape(other, garment)
@@ -93,7 +105,7 @@ def crossings(scene, root, mesh, positions):
             other_positions = data.positions
             other_moving = ~np.all(data.locked[data.triangles], axis=1)
         else:
-            other_mesh = shape_object.read(shape_object.find(other))
+            other_mesh = shape_object.read(obj)
             other_positions = other_mesh.positions
             other_moving = np.zeros(len(other_mesh.triangles), bool)
         finding = checks.check_surface_crossings(positions, mesh.triangles, other_positions, other_mesh.triangles,

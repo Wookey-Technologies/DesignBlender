@@ -79,7 +79,7 @@ def deform(obj, source):
     finish_armature.follow_surface(obj, source)
 
 
-def clearance(root, source, positions, cache):
+def clearance(root, source, positions, cache, *, collision=None):
     """Keep the profile outside the body, using its current pose when attached."""
     import numpy as np
     from mathutils.bvhtree import BVHTree
@@ -89,7 +89,10 @@ def clearance(root, source, positions, cache):
     if not len(positions):
         return positions
     rig = source.get(finish_armature._RIG)
-    if rig:
+    if collision is not None:
+        bp, bt = collision.positions, collision.triangles
+        stamp = None  # a new pose for each frame of a recording
+    elif rig:
         target = bpy.context.scene.designblender.body
         if not target or not any(m.type == 'ARMATURE' and m.object == rig for m in target.modifiers):
             return positions
@@ -106,7 +109,7 @@ def clearance(root, source, positions, cache):
         stamp = (collision.session_uid, tuple(world.ravel()))
         bp = finish_clearance._positions(collision) @ world[:3, :3].T + world[:3, 3]
         bt = finish_clearance._triangles(collision)
-    if cache.get('collision_stamp') != stamp:
+    if stamp is None or cache.get('collision_stamp') != stamp:
         tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
         cache.update(collision_stamp=stamp, collision_tree=tree,
                      collision_surface=(bp, bt, checks._body_normals(bp, bt)[:4]))

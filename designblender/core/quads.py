@@ -53,9 +53,26 @@ def _piece(piece, edges, counts, cdt):
     return meshing._finish_piece(piece, edges, samples, where, out, faces)
 
 
-def carry(source, target, chains=()):
+def carry(source, target, chains=(), *, cache=None):
+    """Reuse the first frame's pattern samples and seam decisions throughout a recording."""
+    if cache is None:
+        cache = {}
+    if 'samples' not in cache:
+        cache['samples'] = _samples(source, target, chains)
+    corners, weights, sides = cache['samples']
+    positions = np.einsum('ni,nij->nj', weights, source.positions[corners])
+    for old, side, vertices, at, fractions in sides:
+        values = (source.positions[side] if old.gap else
+                  (source.positions[old.a] + source.positions[old.b]) / 2)
+        positions[vertices] = np.column_stack([np.interp(at, fractions, values[:, i]) for i in range(3)])
+    return drape.Shape(target.pieces, target.vertex_piece, target.rest, target.triangles, positions)
+
+
+def _samples(source, target, chains):
     """Barycentric drape lookup; extend the nearest triangle at curved borders."""
-    positions = np.empty((len(target.rest), 3))
+    samples = np.empty((len(target.rest), 3), int)
+    factors = np.empty((len(target.rest), 3))
+    sides = []
     for i, pid in enumerate(target.pieces):
         own = source.vertex_piece == source.pieces.index(pid)
         triangles = source.triangles[own[source.triangles].all(axis=1)]
@@ -83,7 +100,8 @@ def carry(source, target, chains=()):
             den = cross(u, v)
             second, third = cross(p, v)/den, cross(u, p)/den
             weights[ids] = np.column_stack((1-second-third, second, third))
-        positions[target.vertex_piece == i] = np.einsum('ni,nij->nj', weights, source.positions[triangles[found]])
+        samples[target.vertex_piece == i] = triangles[found]
+        factors[target.vertex_piece == i] = weights
     # Curved borders can lie outside the old chords. Sewn samples must use
     # the same interpolation on both sides, including across span breaks.
     for old in chains:
@@ -95,7 +113,6 @@ def carry(source, target, chains=()):
             lengths = np.linalg.norm(np.diff(source.rest[old.a], axis=0), axis=1)
             fractions = np.r_[0, np.cumsum(lengths)]/max(lengths.sum(), 1e-30)
         close = np.abs(np.linalg.norm(source.positions[old.a]-source.positions[old.b], axis=1)-old.gap) <= finish.MAX_WELD_GAP
-        middle = (source.positions[old.a]+source.positions[old.b])/2
         for new in target.chains:
             if new.seam != old.seam:
                 continue
@@ -104,9 +121,8 @@ def carry(source, target, chains=()):
             keep = ((at >= fractions[0]-1e-9) & (at <= fractions[-1]+1e-9)
                     & close[interval] & close[interval+1])
             for old_side, new_side in ((old.a, new.a), (old.b, new.b)):
-                values = source.positions[old_side] if old.gap else middle
-                positions[new_side[keep]] = np.column_stack([np.interp(at[keep], fractions, values[:, i]) for i in range(3)])
-    return drape.Shape(target.pieces, target.vertex_piece, target.rest, target.triangles, positions)
+                sides.append((old, old_side, new_side[keep], at[keep], fractions))
+    return samples, factors, sides
 
 
 def build(garment, shape, mesh):

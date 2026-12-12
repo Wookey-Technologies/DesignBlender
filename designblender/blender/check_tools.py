@@ -452,6 +452,20 @@ def _check_shape(root, garment):
                    edge_vertices={key: mapping[vertices] for key, vertices in mesh.edge_vertices.items()}), shape.positions
 
 
+def _animation_body(context, target, start):
+    """Use the same caps, winding and sheet thickness as the bake."""
+    scene = context.scene
+    frame, subframe = scene.frame_current, scene.frame_subframe
+    if scene.frame_current_final == start:
+        return body.AnimationBody(context, target).initial
+    try:
+        scene.frame_set(start)
+        reader = body.AnimationBody(context, target)
+    finally:
+        scene.frame_set(frame, subframe=subframe)
+    return reader.read(context, target)
+
+
 class DESIGNBLENDER_OT_check_garment(Operator):
     """Run all geometry and sewing checks on the current garment"""
 
@@ -481,14 +495,24 @@ class DESIGNBLENDER_OT_check_garment(Operator):
             if not mesh.pieces:
                 raise placement.PlacementError("Place at least one piece in 3D first")
             target = context.scene.designblender.body
-            b_mesh = body.read(context, target) if target is not None else None
-        except (solver.SolverError, meshing.MeshError, placement.PlacementError, body.BodyError) as error:
+            from . import animation_cache
+            obj = shape_object.find(root)
+            frame = context.scene.frame_current_final if member is None else None
+            if frame is not None and animation_cache.enabled(obj):
+                # Check the same pose and shells as the recording. A static body
+                # repair can enlarge overlapping parts such as walking legs.
+                positions = animation_cache.positions(obj, frame, clamp=True)
+                b_mesh = _animation_body(context, target, animation_cache.record(obj)['start']) if target else None
+            else:
+                b_mesh = body.read(context, target) if target is not None else None
+            findings = checks.run_all(garment, mesh, positions,
+                                      b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
+            if len(outfit.choices(context.scene, root)) > 1:
+                findings.append(outfit.crossings(context.scene, root, mesh, positions, frame=frame))
+        except (solver.SolverError, meshing.MeshError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        _findings = checks.run_all(garment, mesh, positions,
-                                   b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
-        if len(outfit.choices(context.scene, root)) > 1:
-            _findings.append(outfit.crossings(context.scene, root, mesh, positions))
+        _findings = findings
         if member is None and b_mesh:
             _findings.extend(finish_checks.findings(context, root, b_mesh))
         _mark_findings(mesh, positions)

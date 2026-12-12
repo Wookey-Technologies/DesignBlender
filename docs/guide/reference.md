@@ -715,13 +715,8 @@ animation there, set Start Frame to that frame and simulate a new range.
 The pattern, graphics, trims and hardware remain with the chosen drape.
 Simulate Animation uses each participating garment's current size. **Simulate
 Too** garments move together; **Keep Still** follows its existing animation;
-**Ignore** keeps its own drape or playback.
-**Finished Mesh shows the drape**, not animated playback. Choose a drape frame
-before creating a finished mesh for another pose; its body-clearance copy
-belongs to that pose only. Changing the finished mesh's **Colorway** and clicking
-**Update Finished Mesh** keeps the recording and every cloth vertex in place.
-Changes to the pattern, drape, face choice or quad size still need **Use Frame
-as Drape** before rebuilding.
+**Ignore** keeps its own drape or playback. To play the finished garment
+with all its details, use [Follow Animation](#follow-animation).
 
 Held bands and body pins follow the body surface. Space pins and frozen cloth
 follow the garment's Empty when it is animated. Fastened buttons, elastic,
@@ -738,10 +733,11 @@ particle distance for coarse cloth on fast limbs or a released pinch. Inspect
 close layers too: at 10 mm, layers can briefly reverse order even without a
 cloth crossing warning.
 
-Detailed parts can slow playback. On a 10,000-point garment with one of each
-treatment, measured frame updates took the times below on an Apple M4 Max
-with Blender 5.3.1. These include cloth evaluation and updating the parts,
-before rendering the image. More treatments and longer stitch runs cost more.
+Detailed parts can slow playback of the simulated cloth. On a 10,000-point
+garment with one of each treatment, measured frame updates took the times
+below on an Apple M4 Max with Blender 5.3.1. These include cloth evaluation
+and updating the parts, before rendering the image. More treatments and
+longer stitch runs cost more.
 
 | Treatment | Scrub or render update | Play update |
 | --- | ---: | ---: |
@@ -772,6 +768,53 @@ The range reports inside points, cloth crossing warnings and limited movement;
 inspect those frames before using the drape. The measured 45 cm jerk is a
 stress test, not a useful animation key. Release pinches and use gradual keys
 when preparing motion for a garment.
+
+### Follow Animation
+
+1. After **Simulate Animation**, open **Finished Mesh** and choose the faces,
+   density, thickness and colorway. Leave the body you animated selected under
+   **Simulation**.
+2. Click **Follow Animation**. This creates or updates the finish for the
+   recorded range and returns to your current frame. Allow time to process
+   each pose. One Undo restores the previous finish and recording.
+3. Play, scrub or render. **Show > Simulated** switches back to the cloth.
+   **Finished** brings the moving finish back. All finished details stay
+   visible during Play, including stitches, buttons and zippers.
+
+The first recorded pose determines which seams close and where the quads go.
+Check for **Partial finish** before rendering. The same points move through
+every pose. The finish checks thickness and smoothing against the moving body,
+then carries sculpting and the animated shape key mix with the cloth. Body
+clearance has travel limits. Inspect tight folds and hand edits. If the
+finish was attached to an avatar, the recording supplies its motion during
+playback.
+
+**Update Finished Mesh** can change just the colorway without baking again.
+After changing the finish geometry, density, thickness, shape keys or modifier
+animation, click **Follow Animation** again. After changing the pattern, drape
+or body motion, simulate again first. **Use Frame as Drape** keeps a single pose.
+
+**Check Garment** uses the current recorded pose. To check for crossings
+between garments, show each one and choose **Keep Still** or **Simulate Too**
+under **Other Garments**. Both views use the recorded cloth for this check.
+
+Save the file and keep its cache folder with it. Blender reads one PC2 file
+for the finish before subdivision and thickness, plus one for each detail
+mesh. Each costs 12 bytes per vertex per frame plus a small header. Dense
+stitching can take more space than the garment. If a file for the finish
+or a detail goes missing, click **Follow Animation** to rebuild it. If the
+cloth recording itself is missing or damaged, restore its original file
+or simulate again first. **Clear Animation** removes playback for both
+surfaces and leaves the files on disk for Undo.
+
+To export the motion, show **Finished** and set the scene range to the
+recorded frames. Use Blender's **File > Export** with **Alembic** (apply
+subdivision) or **USD** (enable animation and use tessellated meshes).
+Export evaluated geometry with instancing and custom properties off. For
+USD, turn off armature and shape key export. Leave **Selected Objects Only**
+off so locked details go with the surface. Hide unrelated objects from
+renders. Match the scene frame rate when reading the result back.
+**Sansar Export** still writes the saved simulated drape.
 
 ## Steam small areas
 
@@ -1416,8 +1459,9 @@ Look changes alone do not make the mesh older than its drape.
 Changing only the colorway updates material links, including graphic looks,
 without rebuilding geometry or bone weights. This also works with a recorded
 animation at any frame and keeps the recording. Hand-replaced material slots
-and face assignments stay as they are. To change the shape while a recording
-is valid, choose **Use Frame as Drape**, then update.
+and face assignments stay as they are. With a recording, use
+[Follow Animation](#follow-animation) for the full range or **Use Frame as
+Drape** and update for one pose.
 
 Choose **Quads** for cells that follow each piece's grain. **Quad Size** is in
 scene units and starts at the particle distance. Corners, holes, internal lines

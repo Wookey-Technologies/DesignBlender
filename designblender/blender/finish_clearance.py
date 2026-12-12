@@ -131,35 +131,41 @@ def capture(obj, collision, shape=None, mapping=None, original=None):
     data.from_pydata(local.tolist(), [], collision.triangles.tolist())
     obj.data[_BODY] = data
     if shape is not None:
-        source = original if original is not None else shape
-        bp, bt = collision.positions, collision.triangles
-        tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
-        surface = bp, bt, checks._body_normals(bp, bt)[:4]
-        good = _signed(tree, source.positions, surface)[0] >= -1e-6
-        faces = (source.triangles if original is not None else
-                 shape.triangles[(mapping[shape.triangles] >= 0).all(axis=1)])
-        cloth = BVHTree.FromPolygons(source.positions.tolist(), faces.tolist(), all_triangles=True)
-        hits = cloth.overlap(tree)
-        if hits:
-            good[np.unique(faces[np.unique(np.array(hits)[:, 0])])] = False
-        if original is not None:
-            contact = np.zeros(len(shape.positions), bool)
-            for i, pid in enumerate(shape.pieces):
-                own = original.vertex_piece == original.pieces.index(pid)
-                triangles = original.triangles[own[original.triangles].all(axis=1)]
-                points = shape.rest[shape.vertex_piece == i]
-                found, _ = drape._locate(original.rest, triangles, points)
-                if (found < 0).any():
-                    flat = np.column_stack((original.rest, np.zeros(len(original.rest))))
-                    lookup = BVHTree.FromPolygons(flat.tolist(), triangles.tolist(), all_triangles=True)
-                    for j in np.flatnonzero(found < 0):
-                        found[j] = lookup.find_nearest((*points[j], 0))[2]
-                contact[shape.vertex_piece == i] = good[triangles[found]].all(axis=1)
-            good = contact
-        eligible = np.ones(len(obj.data.vertices), bool)
-        used = np.flatnonzero(mapping >= 0)
-        np.logical_and.at(eligible, mapping[used], good[used])
-        obj.data.attributes.new(_ELIGIBLE, 'BOOLEAN', 'POINT').data.foreach_set('value', eligible)
+        allowed = eligible(collision, shape, mapping, len(obj.data.vertices), original)
+        obj.data.attributes.new(_ELIGIBLE, 'BOOLEAN', 'POINT').data.foreach_set('value', allowed)
+
+
+def eligible(collision, shape, mapping, count, original=None):
+    """Which finished points came from cloth clear of the body in this pose."""
+    source = original if original is not None else shape
+    bp, bt = collision.positions, collision.triangles
+    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
+    surface = bp, bt, checks._body_normals(bp, bt)[:4]
+    good = _signed(tree, source.positions, surface)[0] >= -1e-6
+    faces = (source.triangles if original is not None else
+             shape.triangles[(mapping[shape.triangles] >= 0).all(axis=1)])
+    cloth = BVHTree.FromPolygons(source.positions.tolist(), faces.tolist(), all_triangles=True)
+    hits = cloth.overlap(tree)
+    if hits:
+        good[np.unique(faces[np.unique(np.array(hits)[:, 0])])] = False
+    if original is not None:
+        contact = np.zeros(len(shape.positions), bool)
+        for i, pid in enumerate(shape.pieces):
+            own = original.vertex_piece == original.pieces.index(pid)
+            triangles = original.triangles[own[original.triangles].all(axis=1)]
+            points = shape.rest[shape.vertex_piece == i]
+            found, _ = drape._locate(original.rest, triangles, points)
+            if (found < 0).any():
+                flat = np.column_stack((original.rest, np.zeros(len(original.rest))))
+                lookup = BVHTree.FromPolygons(flat.tolist(), triangles.tolist(), all_triangles=True)
+                for j in np.flatnonzero(found < 0):
+                    found[j] = lookup.find_nearest((*points[j], 0))[2]
+            contact[shape.vertex_piece == i] = good[triangles[found]].all(axis=1)
+        good = contact
+    eligible = np.ones(count, bool)
+    used = np.flatnonzero(mapping >= 0)
+    np.logical_and.at(eligible, mapping[used], good[used])
+    return eligible
 
 
 def _signed(tree, points, surface):
@@ -286,7 +292,7 @@ def _correct(obj):
             _cache.popitem(last=False)
 
 
-def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible=None):
+def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible=None, *, contact=None):
     """Return corrected control points for one pose, all in world space.
 
     evaluate(points) supplies the finished positions and triangles, including
@@ -367,4 +373,6 @@ def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligib
         if np.max(required - before) < margin * .01:
             break
         amount = finish.smooth_clearance(required, limits, edges)
+    if contact is not None:
+        contact(normal, limits, np.linalg.norm(best - source, axis=1))
     return best

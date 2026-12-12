@@ -192,7 +192,6 @@ def _rig_frames(root, source, surface, entries, frames, found, bary):
     """Four probe points share the center's blended weights; the mesh stays rigid."""
     rig = source.get(finish_armature._RIG)
     probe = _probe(root)
-    stamp = json.dumps([(x.id, x.position, x.rotation, x.side, x.lift, p.grain) for p, x in entries])
     if not rig:
         if probe:
             data = probe.data
@@ -200,6 +199,7 @@ def _rig_frames(root, source, surface, entries, frames, found, bary):
             if not data.users:
                 bpy.data.meshes.remove(data)
         return frames
+    stamp = json.dumps([(x.id, x.position, x.rotation, x.side, x.lift, p.grain) for p, x in entries])
     if (probe is None or probe.get(_PROBE) != stamp or probe.get('source') != source
             or probe.get('source_mesh') != source.data or probe.get('rig') != rig):
         if probe is None:
@@ -239,19 +239,33 @@ def _rig_frames(root, source, surface, entries, frames, found, bary):
 
 
 def refresh(root, garment, surface, source, cache, live=False):
-    from . import surface_parts
+    from . import finish_animation, surface_parts
     entries, frames, found, bary = hardware.frames(garment, surface, cache)
     present = {x.id for _, x in entries}
     objects = {obj[MARK]: obj for obj in instances(root)}
     invalid = {item.id for (_, item), triangle in zip(entries, found) if triangle < 0}
     present -= invalid
+    # Simulated view borrows the baked objects, but not the finish's bone weights.
+    borrowed = finish_animation.active(root) and surface.mid_surface
     for key in objects.keys()-present:
+        if borrowed and objects[key].get(finish_animation._PART):
+            surface_parts._visibility(objects[key], None)
+            continue
         bpy.data.objects.remove(objects[key], do_unlink=True)
         del objects[key]
-    if len(entries):
-        frames = _rig_frames(root, source, surface, entries, frames, found, bary)
+    baking = finish_animation.baking(root)
+    matrices = []
+    if entries:
+        if not borrowed:
+            frames = _rig_frames(root, source, surface, entries, frames, found, bary)
+        # Build the whole row at once, including nonuniform scales.
+        scales = np.array([item.scale for _, item in entries])
+        matrices = np.tile(np.eye(4), (len(entries), 1, 1))
+        matrices[:, :3, :3] = frames[:, 1:].transpose(0, 2, 1)*scales[:, None, :]
+        matrices[:, :3, 3] = frames[:, 0]
+        matrices = matrices.tolist()
     missing = []
-    for (piece, item), frame, triangle in zip(entries, frames, found):
+    for (piece, item), matrix, triangle in zip(entries, matrices, found):
         if triangle < 0:
             continue
         mesh, obj = mesh_for(root, item), objects.get(item.id)
@@ -266,10 +280,8 @@ def refresh(root, garment, surface, source, cache, live=False):
             obj.hide_select = True
         elif obj.data != mesh:
             obj.data = mesh
-        center, right, up, normal = frame
-        matrix = np.eye(4)
-        matrix[:3, :3] = np.column_stack((right, up, normal))*item.scale
-        matrix[:3, 3] = center
+        if baking:
+            obj[surface_parts._PIECE] = piece.id
         obj.matrix_world = Matrix(matrix)
         surface_parts._visibility(obj, source)
     warnings = tuple(sorted(set(missing)))
