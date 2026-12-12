@@ -13,7 +13,7 @@ import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
-from ..core import cloth_scale, document, drape, editing, meshing, placement
+from ..core import cloth_scale, document, drape, editing, meshing, placement, seam_clearance
 from . import drape_record
 from .delaunay import cdt
 
@@ -439,12 +439,9 @@ def _coincident_seams(mesh, positions):
         points = positions[own]
         # A third sewn layer may still be open. Keep the touching pair exact
         # without pulling that other layer into it.
-        a, b = np.nonzero(np.triu(np.linalg.norm(points[:, None] - points[None], axis=2) <= 2e-7, 1))
-        clusters = _vertex_groups(len(own), [(a, b)])
-        for cluster in np.unique(clusters):
-            same = clusters == cluster
-            if np.count_nonzero(same) > 1:
-                result[own[same]] = points[same].mean(axis=0)
+        distance = np.linalg.norm(points[:, None] - points[None], axis=2)
+        touching = np.nonzero(np.triu(distance <= seam_clearance.TOUCH, 1))
+        result[own] = seam_clearance.shared_corners(points, touching)
     return result
 
 
