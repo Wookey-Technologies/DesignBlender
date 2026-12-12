@@ -183,9 +183,9 @@ def test_attachment_split_merge_dart_cancel_undo_redo(ui):
     assert len(ui.garment().attachments[0].spans) == 1
     yield from undo_redo(ui, before)
     # Return to the original edge for a dart crossing the held line.
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert len(ui.garment().pieces[0].outline) == 4
     ui.tool("dart")

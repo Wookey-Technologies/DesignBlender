@@ -47,7 +47,7 @@ def test_uistart_review_select_whole_garment_in_local_view(ui):
         yield from ui.key('RET')
         assert abs(root.location.x - .2) < 1e-6
         ui.screenshot('uistart_review_local_view_transform')
-        yield from ui.key('Z', oskey=True)
+        yield from ui.key('Z', ctrl=True)
         yield
         assert abs(state.root(bpy.context).location.x) < 1e-6
     finally:
@@ -91,7 +91,7 @@ def test_uistart_select_whole_garment_and_transform(ui):
     assert np.allclose(root.scale, (.75, .75, .75))
     assert abs(root.rotation_euler.z - math.radians(37)) < 1e-6
     ui.screenshot("uistart_whole_garment_transformed")
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert np.allclose(state.root(bpy.context).scale, (1, 1, 1))
 
