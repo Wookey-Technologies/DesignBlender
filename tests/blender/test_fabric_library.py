@@ -16,6 +16,7 @@ from designblender.blender import (colorway_look, fabric_library as library, fab
                                    shape_object, state, store)
 from designblender.core import colorways, document, fabrics, sizes
 from designblender.core.fabric_presets import GROUPS, ROUGHNESS
+from measure_fabric_drape import ORDER, drape
 from samples import two_panels
 
 ops = bpy.ops.designblender
@@ -502,6 +503,16 @@ class FabricLibraryTest(unittest.TestCase):
 
 
 class SwatchTest(unittest.TestCase):
+    def test_settled_drape_from_flat_and_hanging_starts(self):
+        # Use fewer points than the full 10 mm measurement.
+        g = document.new_garment("Drape")
+        samples = [fabrics.add_fabric(g, name) for name in ORDER]
+        for start in ("flat", "hanging"):
+            with self.subTest(start=start):
+                values = [drape(f, start, spacing=.015)[0] for f in samples]
+                self.assertTrue(np.all(np.diff(values) > 0), dict(zip(ORDER, values)))
+                self.assertGreater(values[-1] - values[0], 40)
+
     def test_picture_leaves_the_open_file_alone(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         g = document.new_garment("Swatch")

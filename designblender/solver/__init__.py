@@ -6,6 +6,7 @@ Must not import bpy. A backend is a module with:
     NAME            shown to the user
     unavailable()   why it cannot run here, or None if it can
     start(data, bodies, gravity, floor) -> Simulation
+    settle_swatch(data)   equilibrium positions of a clamped sample
 
 `start` may take seconds, and raises SolverError if the garment cannot be
 simulated. Use `backend()` to get one; never import a backend directly.

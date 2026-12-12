@@ -804,8 +804,10 @@ make another fabric default first. Deleted fabric assignments return to the defa
 
 **Fabric Library** has 30 built-in fabrics and any you save. Click the large
 picture to see them all, then click one. To narrow the pictures, choose a group
-or type part of a name in **Search**. Every picture shows the same round cloth
-hung over a small plate, so you can compare folds and shine.
+or type part of a name in **Search**. New pictures show a 30 cm circle of
+cloth settled over an 18 cm plate. Compare how far the hem stands out,
+the folds and the shine. A moving garment can look different. To refresh
+an older picture in **My Fabrics**, save that fabric again.
 
 | Fabric Library button | Meaning |
 | --- | --- |
@@ -832,7 +834,7 @@ their dialog, even if another window changes the library selection.
 | **Density (kg/m²)** | Weight per area. |
 | **Warp Stretch (N/m)**, **Weft Stretch (N/m)** | Resistance to stretching along and across the grain. Higher values stretch less. Warp means lengthwise threads; weft means crosswise threads. |
 | **Shear (N/m)** | Resistance to the threads skewing diagonally. |
-| **Warp Bend (µN·m)**, **Weft Bend (µN·m)** | Resistance to bending in those directions. |
+| **Warp Bend (µN·m)**, **Weft Bend (µN·m)** | Resistance to bending along and across the grain. The solver uses their average for both directions. |
 | **Friction**, **Thickness (mm)** | Sliding resistance and physical cloth thickness. Used pieces share the highest friction and thickness in the garment for contact. |
 
 Built-in fabrics are starting points, not measured samples;

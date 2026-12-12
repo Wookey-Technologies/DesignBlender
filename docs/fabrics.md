@@ -92,56 +92,88 @@ gives way in a seam or a fold.
 
 ## Drape and stretch checks
 
-`tests/measure_fabric_drape.py` measures a 30 cm circle held flat on an 18 cm
-disk, after two seconds at 1/120 s per step and 10 mm mesh spacing. The drape
-coefficient is the projected cloth area outside the disk divided by the flat
-annulus area. A low coefficient means the cloth hangs close to the disk.
-Pictures use a larger circle and smaller support to make the folds easier to
-see at thumbnail size. All pictures use the same starting waves, lights and
-camera, with each fabric's own physical values, color and roughness.
+`tests/measure_fabric_drape.py` holds a 30 cm circle flat on an 18 cm disk.
+The drape coefficient is the projected cloth area outside the disk divided
+by the flat annulus area. A low coefficient means the cloth hangs close to
+the disk. Bending length uses the mean of warp and weft bending rigidity
+divided by weight per area, raised to the one-third power.
 
-| Fabric | Bending length (cm) | Simulated drape (%) | Hem waves |
+The pictures and the table below use the same swatch, shallow starting
+waves, 10 mm grid along the yarns and static solve. Fabric color and
+roughness change under fixed lights. Ordinary garments use time steps so
+they can move while you work. A two-second snapshot can show a very
+different order. See the [strip measurements](../native/DRAPE.md).
+
+| Fabric | Bending length (cm) | Drape (%) | Folds |
 | --- | ---: | ---: | ---: |
-| Cotton Poplin | 1.7 | 37 | 4 |
-| Cotton Voile | 1.5 | 38 | 4 |
-| Silk Satin | 1.4 | 38 | 4 |
-| Crepe de Chine | 1.1 | 41 | 4 |
-| Chiffon | 1.4 | 42 | 4 |
-| Organza | 2.6 | 44 | 4 |
-| Taffeta | 1.8 | 37 | 4 |
-| Linen | 1.9 | 38 | 4 |
-| Wool Suiting | 1.6 | 34 | 4 |
-| Cotton Twill | 2.0 | 28 | 4 |
-| Denim | 2.1 | 30 | 4 |
-| Corduroy | 1.7 | 28 | 4 |
-| Canvas | 2.9 | 30 | 4 |
-| Wool Coating | 2.5 | 36 | 4 |
-| Jersey Knit | 1.2 | 12 | 11 |
-| Rib Knit | 1.1 | 9 | 14 |
-| French Terry | 1.2 | 15 | 5 |
-| Sweater Knit | 1.4 | 13 | 8 |
-| Leather | 2.8 | 11 | 10 |
-| Lambskin | 2.5 | 12 | 11 |
-| Suede | 2.2 | 14 | 10 |
-| Fleece | 1.8 | 17 | 4 |
-| Velvet | 1.8 | 33 | 4 |
-| Lace | 1.6 | 25 | 4 |
-| Tulle | 2.5 | 22 | 4 |
-| Ripstop Nylon | 1.8 | 32 | 4 |
-| Rain Shell | 2.6 | 22 | 4 |
-| Softshell | 2.4 | 17 | 8 |
-| Quilted Padding | 4.2 | 28 | 4 |
-| Neoprene | 3.7 | 27 | 8 |
+| Cotton Poplin | 1.7 | 44.4 | 7 |
+| Cotton Voile | 1.5 | 40.4 | 6 |
+| Silk Satin | 1.4 | 30.9 | 7 |
+| Crepe de Chine | 1.1 | 20.7 | 6 |
+| Chiffon | 1.4 | 27.2 | 7 |
+| Organza | 2.6 | 77.8 | 5 |
+| Taffeta | 1.8 | 58.0 | 6 |
+| Linen | 1.9 | 55.4 | 7 |
+| Wool Suiting | 1.6 | 39.6 | 8 |
+| Cotton Twill | 2.0 | 58.9 | 7 |
+| Denim | 2.1 | 63.1 | 6 |
+| Corduroy | 1.7 | 44.1 | 8 |
+| Canvas | 2.9 | 85.1 | 6 |
+| Wool Coating | 2.5 | 71.8 | 6 |
+| Jersey Knit | 1.2 | 24.4 | 7 |
+| Rib Knit | 1.1 | 20.9 | 7 |
+| French Terry | 1.2 | 23.0 | 8 |
+| Sweater Knit | 1.4 | 28.3 | 8 |
+| Leather | 2.8 | 85.5 | 6 |
+| Lambskin | 2.5 | 78.4 | 6 |
+| Suede | 2.2 | 70.3 | 7 |
+| Fleece | 1.8 | 48.4 | 8 |
+| Velvet | 1.8 | 49.0 | 8 |
+| Lace | 1.6 | 39.7 | 8 |
+| Tulle | 2.5 | 81.5 | 6 |
+| Ripstop Nylon | 1.8 | 60.8 | 5 |
+| Rain Shell | 2.6 | 84.1 | 6 |
+| Softshell | 2.4 | 75.9 | 6 |
+| Quilted Padding | 4.2 | 95.6 | 5 |
+| Neoprene | 3.7 | 91.5 | 5 |
 
-These results are not a validated textile calibration. The knitted samples
-hang closely, but the fixture does not consistently rank the wovens and leather
-as laboratory drape does. For example, the seven measured samples from D give
-simulated coefficients of 15–29%, against published values of about 12–86%.
-Starting from an already hanging shape or allowing longer settling changes the
-answer substantially. In a 60-second trial Neoprene reached 91%, but Canvas
-and Organza stayed near 51–54%. Fold counts are also sensitive to mesh spacing.
-Physical drape ordering still needs solver calibration; the published values
-above remain starting points for garment trials.
+### Starting shape
+
+Run with `-- order` to compare the same six samples from three starts.
+The hanging start drops the rim 48 mm and brings it in 24 mm.
+These are percentages. Extra digits distinguish close results.
+
+| Start | Crepe de Chine | Jersey Knit | Cotton Poplin | Denim | Canvas | Leather |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| flat | 19.51 | 26.68 | 41.20 | 64.28 | 82.27 | 82.31 |
+| waves | 20.71 | 24.36 | 44.44 | 63.13 | 85.12 | 85.47 |
+| hanging | 22.94 | 23.53 | 49.31 | 64.28 | 80.15 | 82.31 |
+
+These three starts agree on the order. The folds can settle into different
+shapes. Canvas and leather are particularly close. Adding waves to the
+already hanging start reversed that pair (86.7% and 85.6%). Mesh spacing
+can also change the order of close pairs. A swatch helps compare a light
+silk with a stiff weave. It cannot predict small differences between bolts.
+
+### Comparison with measured cloth
+
+Run with `-- lab` for the seven samples from D. The previous two-second
+test gave 15–29%. The settled test gives 17–93%. It still overestimates
+the drape coefficient of several light fabrics and produces too few folds
+for the two interlocks. The lab inputs are approximate and share an
+estimated stretch stiffness of 2,000 N/m in both directions.
+
+| Lab fabric | Bending length (cm) | Lab drape (%) | Drape (%) | Lab folds | Folds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Interlock K1 | 0.9 | 12 | 17 | 15 | 8 |
+| Interlock K2 | 1.1 | 12 | 22 | 15 | 8 |
+| Viscose W1 | 1.5 | 27 | 39 | 8 | 7 |
+| Plain W2 | 1.5 | 30 | 40 | 8 | 7 |
+| Plain W4 | 1.8 | 35 | 53 | 8 | 7 |
+| Cotton W5 | 2.3 | 80 | 70 | 3 | 6 |
+| Twill W3 | 3.5 | 86 | 93 | 3 | 6 |
+
+### Stretch
 
 The hanging-strip check uses a 5 × 20 cm strip, held across its top, with
 9.81 N/m hung from its bottom. This keeps the soft knits below the solver's
