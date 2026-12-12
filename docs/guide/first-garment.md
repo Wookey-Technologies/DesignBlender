@@ -29,8 +29,9 @@ In the mesh's Remesh settings, set **Voxel Size** to **0.012 m** and run
 then apply it. Use **Shade Smooth**. This rounds the joins between the spheres.
 The form is only a support for the top; it needs no rig or body guides.
 
-In the 3D sidebar, open **DesignBlender > Simulation**. Choose **Dress form**
-as **Body**. Save your Blender file.
+In the 3D sidebar, open **DesignBlender > Starters**. Choose **Dress form**
+as **Body**. Save your Blender file. Once you create the garment, the **Body**
+picker moves to **Simulation**.
 
 ![The armless dress form has a rounded torso, broad shoulders and a neck.](images/top-body.jpg)
 
@@ -50,13 +51,13 @@ if the toolbar is hidden. You can close the sidebar with N while drawing.
    its right end, type **9**, and release. On the remaining middle segment,
    press near its left end, type **9**, and release. You now have four added
    points along the top. The middle edge will become the neck opening.
-4. Choose **Edit Shape**. Press **N**, open **Pattern**, and find the **Point**
-   panel. It shows where the selected point is, counted from the piece's center.
+4. Choose **Edit Shape**. Press **N**, open **Pattern**, and find **Selected Item**.
+   It shows where the selected point is, counted from the piece's center.
    Click the rectangle's original top-right corner and set **X (cm)** to **22**
    and **Y (cm)** to **5**. It is now the underarm point.
 5. Click the original top-left corner and set **X (cm)** to **-22** and
    **Y (cm)** to **5**. Keep the added top points where they are.
-6. Choose **Select Piece** and click inside the shape. Open **Piece** and set
+6. Choose **Select Piece** and click inside the shape. In **Selected Item**, set
    **Name** to **Front**. With the pointer over the canvas, press **Shift D**.
    Move right, press X, type **72**, and press Enter. Name this copy **Back**.
 
@@ -114,8 +115,8 @@ points. It keeps this first drape manageable; the finished surface will be smoot
 
 Choose **Select Piece** and click Front. Switch to **3D Viewport** and open
 **DesignBlender > Placement**. Click **Place Free**. Set the fields below.
-Repeat for Back by selecting it in the Pattern Editor, or clear whole-piece
-selection there and use the Placement **Piece** list.
+Repeat for Back by selecting it in the Pattern Editor, or click **Choose Piece**
+in Placement to clear whole-piece selection and use its list.
 
 | Piece | Position in Garment X, Y, Z (m) | Rotation in Garment X, Y, Z |
 | --- | --- | --- |
@@ -126,7 +127,7 @@ These positions locate each piece's center. The cloth should stand vertically
 in front of and behind the form, with its shoulder edges above the body's
 shoulders and space between cloth and skin. Orbit the
 view to check both pieces. Choose **Body: Dress form** in Simulation if needed.
-We do not use **Fit Guides to Body** for this example.
+We do not use **Create / Fit Human Guides** for this example.
 
 ![Front is placed outside the dress form; the Placement panel shows free position and rotation fields.](images/top-placed.jpg)
 
@@ -141,7 +142,7 @@ means the sewn points are within 2 mm.
 
 Let it reach about **150** steps. Then enable **Gravity** while it runs, even
 if small seam gaps remain. Give it another **100** steps
-to hang. Double-click the **Fit** number beside
+to hang. Double-click the **Fit** number below
 **Stop**, type **104**, and press Enter. This grows the whole pattern to
 **104%** of its starting size. Wait for the cloth to respond. Fit changes the
 size gradually; the typed target is not an instant new drape.
@@ -184,7 +185,7 @@ surface detail, separate from the seams that hold the top together.
 2. Choose **Edit Shape**. Select the hem edge, both curved armhole edges and
    the neck edge on Front and Back. Use **Shift-click** to add each edge.
    Click edge middles, away from their points and handles.
-3. Open **Pattern > Topstitching** and click **Add Topstitching**. Keep its
+3. Open **Details > Topstitching** and click **Add Topstitching**. Keep its
    defaults: **Offset (mm) 6**, **Rows 1**, **Spacing (mm) 3**, **Stitch Length
    (mm) 3**, **Gap (mm) 1**, and **Thickness (mm) 0.5**. This adds a single
    contrasting row around the open borders. Spacing matters when you add more rows.

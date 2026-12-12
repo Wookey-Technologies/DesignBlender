@@ -190,7 +190,7 @@ def wrapped(context, text):
     region = context.region
     # Popovers draw with the window's context, but are narrower than a sidebar.
     available = region.width / scale if getattr(region, 'type', None) == 'UI' else 220
-    width = max(20, min(available, 300) - 40)
+    width = max(20, min(available, 300) - 60)
     blf.size(0, 11)
     result, line = [], ''
     for word in text.split():
@@ -224,6 +224,27 @@ def labels(layout, context, text, rows=0):
         layout.label(text=' ')
 
 
+def narrow(context):
+    return (context.region is not None and context.region.type == 'UI'
+            and context.region.width / (context.preferences.system.ui_scale or 1) < 240)
+
+
+def labels_prop(layout, context, settings, field):
+    """Keep a property's name and units readable in a narrow sidebar."""
+    if narrow(context):
+        label = settings.bl_rna.properties[field].name
+        if settings.bl_rna.properties[field].type == 'BOOLEAN':
+            row = layout.row(align=True)
+            row.prop(settings, field, text='')
+            labels(row.column(align=True), context, label)
+        else:
+            col = layout.column(align=True)
+            labels(col, context, label)
+            col.prop(settings, field, text='')
+    else:
+        layout.prop(settings, field)
+
+
 def panel(layout, context):
     displays = ([_display] if _display else []) + list(_others.values())
     if len(displays) > 1:
@@ -241,10 +262,10 @@ def _panel(layout, context, display):
     box = layout.column(align=True)
     gaps = display.gaps
     if gaps.open.any():
-        box.label(text=f'Sewing: {int(gaps.open.sum())} of {len(display.measure.seams)} seams open')
-        box.label(text=f'Widest gap: {gaps.widest * 1000:.1f} mm')
+        labels(box, context, f'Sewing: {int(gaps.open.sum())} of {len(display.measure.seams)} seams open')
+        labels(box, context, f'Widest gap: {gaps.widest * 1000:.1f} mm')
     else:
-        box.label(text=display.measure.summary(gaps))
+        labels(box, context, display.measure.summary(gaps))
         box.label(text=' ')
     for index, text in enumerate(display.stall_text()):
         labels(box, context, text, rows=display.name_rows(context) if index == 0 else 0)

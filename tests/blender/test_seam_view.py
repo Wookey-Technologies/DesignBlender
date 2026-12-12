@@ -32,6 +32,9 @@ class Layout:
 
     operator = prop
 
+    def panel(self, *_args, **_kwargs):
+        return self, None
+
 
 class SeamViewTest(unittest.TestCase):
     @classmethod
@@ -54,7 +57,7 @@ class SeamViewTest(unittest.TestCase):
         self.obj = shape_object.show(self.root, self.mesh, self.positions)
         seam_view.begin(self.root, self.obj, self.garment, self.mesh, self.positions)
         self.display = seam_view._display
-        self.context = SimpleNamespace(scene=bpy.context.scene, region=SimpleNamespace(width=280),
+        self.context = SimpleNamespace(scene=bpy.context.scene, region=SimpleNamespace(type='UI', width=280),
                                        preferences=bpy.context.preferences, window_manager=bpy.context.window_manager)
 
     def tearDown(self):

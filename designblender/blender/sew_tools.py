@@ -553,9 +553,8 @@ class DESIGNBLENDER_PT_seam(Panel):
         on = all(seam.enabled for seam in seams)
         layout.operator(DESIGNBLENDER_OT_toggle_seam.bl_idname, text="Turn Off" if on else "Turn On")
         layout.operator(DESIGNBLENDER_OT_delete.bl_idname, icon="TRASH")
-        from . import fold_tools, zipper_tools
+        from . import fold_tools, seam_options, zipper_tools
         zipper_tools.draw(layout, context, seams)
-        from . import seam_options
         seam_options.draw(layout, context)
         fold_tools.draw_button(layout)
 
@@ -600,7 +599,7 @@ class EditSeamTool(PatternWorkSpaceTool, WorkSpaceTool):
 
 _CLASSES = (
     DESIGNBLENDER_OT_sew, DESIGNBLENDER_OT_sew_part, DESIGNBLENDER_OT_edit_seam,
-    DESIGNBLENDER_OT_reverse_seam, DESIGNBLENDER_OT_toggle_seam, DESIGNBLENDER_PT_seam,
+    DESIGNBLENDER_OT_reverse_seam, DESIGNBLENDER_OT_toggle_seam,
 )
 _TOOLS = (SewTool, SewPartTool, EditSeamTool)
 

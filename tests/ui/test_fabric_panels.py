@@ -6,7 +6,8 @@ import numpy as np
 
 from designblender.blender import fabric_panels, pattern_editor, shape_object, state, store
 from designblender.core import fabrics
-from designblender.core.document import Edge, InternalLine, Placement, Seam, Span
+from designblender.core.document import Edge, InternalLine, Notch, Placement, Seam, Span
+from panel_helpers import find_property, property_bounds, sidebar_width
 
 LEFT = ((-0.25, -0.15), (-0.05, 0.15))
 RIGHT = ((0.05, -0.15), (0.25, 0.15))
@@ -19,13 +20,13 @@ def _scroll_sidebar_top(ui, sidebar):
         yield
 
 
-def _open_sidebar(ui):
+def _open_sidebar(ui, category="Pattern"):
     ui.area.spaces.active.show_region_ui = True
     yield
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
-    sidebar.active_panel_category = "Pattern"
-    yield
-    yield
+    sidebar.active_panel_category = category
+    for _ in range(12):
+        yield
     yield from _scroll_sidebar_top(ui, sidebar)
     return sidebar
 
@@ -130,8 +131,9 @@ def test_piece_and_fabric_panels_ui_and_screenshots(ui):
     ui.screenshot("fabric_panels_multi")
     bpy.context.scene.designblender.unit = "CM"
 
-    # Deselect pieces so the full Fabric panel (down to Friction & Thickness) is visible.
+    # Fabric has its own tab; physical coefficients start closed.
     state.selection.clear()
+    sidebar.active_panel_category = "Fabric"
     yield
     yield
     ui.screenshot("fabric_panel_full")
@@ -156,7 +158,11 @@ def test_fabric_panel_slider_drag_undo_and_esc_restore(ui):
     def check_slider(name, read_value, y_top, y_bottom, dx=60):
         orig_text = _doc_text()
         orig_val = read_value()
-        pos = yield from _find_slider(ui, sidebar, read_value, y_top, y_bottom, dx=dx)
+        field = {"Garment Particle Distance": "garment_particle_distance", "Piece Grain": "piece_grain",
+                 "Piece Particle Distance": "piece_particle_distance", "Fabric Density": "fabric_density",
+                 "Fabric Warp Bend": "fabric_bend_warp"}[name]
+        _, y = yield from find_property(ui, sidebar, field)
+        pos = yield from _find_slider(ui, sidebar, read_value, y, y - 1, dx=dx)
         assert pos is not None, f"Could not locate {name} slider"
         assert _doc_text() == orig_text, f"Esc during {name} probe did not restore document exactly"
         x_start, y = pos
@@ -210,10 +216,16 @@ def test_fabric_panel_slider_drag_undo_and_esc_restore(ui):
         lambda: ui.garment().piece(p1_id).particle_distance,
         y_grain - 10, max(y_grain - 80, sidebar.y + 40),
     )
-    # 4. Fabric Density and Warp Bend (deselect pieces so Fabric panel sits near top)
+    # 4. Fabric Density and Warp Bend, under the closed behavior section.
     state.selection.clear()
+    sidebar.active_panel_category = "Fabric"
     yield
     yield
+    x, y = yield from find_property(ui, sidebar, 'fabric_texture_width')
+    ui.at = sidebar.x + 28, y - 36
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
     y_den = yield from check_slider(
         "Fabric Density",
         lambda: ui.garment().fabrics[0].density,
@@ -224,6 +236,11 @@ def test_fabric_panel_slider_drag_undo_and_esc_restore(ui):
         lambda: ui.garment().fabrics[0].bend_warp,
         y_den - 40, sidebar.y + 40,
     )
+    _, y = yield from find_property(ui, sidebar, 'fabric_texture_width')
+    ui.at = sidebar.x + 28, y - 36
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
 
 
 def test_fabric_operators_undo_and_keep_simulated_shape(ui):
@@ -386,8 +403,8 @@ def test_fabric_committed_drag_does_not_cancel_a_later_edit(ui):
     state.selection.add(pid)
     sidebar = yield from _open_sidebar(ui)
     top = sidebar.y + sidebar.height
-    pos = yield from _find_slider(ui, sidebar, lambda: ui.garment().piece(pid).particle_distance,
-                                  top - 260, sidebar.y + 40)
+    _, y = yield from find_property(ui, sidebar, 'piece_particle_distance')
+    pos = yield from _find_slider(ui, sidebar, lambda: ui.garment().piece(pid).particle_distance, y, y - 1)
     assert pos is not None, "Could not locate piece particle distance"
     yield from _drag_slider(ui, *pos)
     assert ui.garment().piece(pid).particle_distance is not None
@@ -418,9 +435,15 @@ def test_exact_drafting_point_and_edge_sidebar_undo_redo_and_esc(ui):
         assert not fabric_panels.DESIGNBLENDER_PT_edge.poll(bpy.context)
     yield
     yield
-    # The preceding test may have scrolled this tab. Reset after the Point
-    # panel appears: changing the selected kind also changes the panel layout.
-    yield from _scroll_sidebar_top(ui, sidebar)
+    # After the inspector shrinks, wheel events below its last panel can
+    # zoom the canvas. Reframe so the next edge click stays on screen.
+    def show_inspector():
+        yield from _scroll_sidebar_top(ui, sidebar)
+        with ui.context():
+            assert bpy.ops.designblender.frame_pattern(everything=True) == {"FINISHED"}
+        yield
+
+    yield from show_inspector()
     ui.screenshot("exact_drafting_point")
 
     read_x = lambda: ui.garment().pieces[0].points[pid][0]
@@ -452,7 +475,7 @@ def test_exact_drafting_point_and_edge_sidebar_undo_redo_and_esc(ui):
         assert not fabric_panels.DESIGNBLENDER_PT_point.poll(bpy.context)
     yield
     yield
-    yield from _scroll_sidebar_top(ui, sidebar)
+    yield from show_inspector()
     ui.screenshot("exact_drafting_edge")
 
     from designblender.core import curves, editing
@@ -478,3 +501,112 @@ def test_exact_drafting_point_and_edge_sidebar_undo_redo_and_esc(ui):
     assert _doc_text() == after, "Esc on Edge Length failed to restore exact JSON"
     ui.area.spaces.active.show_region_ui = False
     yield
+
+
+def test_selected_item_stable_slot_and_narrow_fabric_tabs(ui):
+    from designblender.core import graphics, lines
+    g = ui.create(LEFT, RIGHT)
+    root = state.root(bpy.context)
+    work = store.load(root)
+    a, b = work.pieces
+    graphic = graphics.add_graphic(work, a.id)
+    line = lines.add_line(work, a.id, [(-.15, -.05), (-.15, .05)])
+    notch = Notch(work.new_id('notch'), a.outline[0].id, .5)
+    a.notches.append(notch)
+    work.seams.append(Seam(work.new_id('seam'), [Span(a.outline[1].id)], [Span(b.outline[3].id)]))
+    store.save(root, work)
+    text = root[store.PROPERTY]
+    sidebar = yield from _open_sidebar(ui)
+    first_row = None
+    for item, kind, field in ((a.id, 'Piece:', 'piece_name'),
+                              (a.outline[0].start, 'Point', 'point_x'),
+                              (a.outline[0].id, 'Edge', 'edge_length'),
+                              (graphic.id, 'Graphic:', 'name')):
+        state.selection.clear()
+        state.selection.add(item)
+        state.redraw(bpy.context)
+        yield
+        yield
+        with ui.context():
+            assert fabric_panels.DESIGNBLENDER_PT_selected_item.poll(bpy.context)
+        assert fabric_panels.selection_names(ui.garment())[0].startswith(kind)
+        bounds = yield from property_bounds(ui, sidebar, field)
+        first_row = bounds[3] if first_row is None else first_row
+        assert bounds[3] == first_row, (kind, first_row, bounds)
+        ui.screenshot('selected_item_' + kind.rstrip(':'))
+    state.selection.clear()
+    state.selection.add(work.seams[0].id)
+    state.redraw(bpy.context)
+    for _ in range(12):
+        yield
+    assert fabric_panels.selection_names(ui.garment()) == ['Seam: Piece 1 / Piece 2']
+    ui.screenshot('selected_item_seam')
+    for item, kind in ((line, 'Internal line'), (notch.id, 'Notch')):
+        state.selection.clear()
+        state.selection.add(item)
+        state.redraw(bpy.context)
+        yield
+        yield
+        assert fabric_panels.selection_names(ui.garment())[0].startswith(kind)
+        ui.screenshot('selected_item_' + kind.replace(' ', '_'))
+    state.selection.clear()
+    state.redraw(bpy.context)
+    yield
+    yield
+    ui.screenshot('selected_item_empty')
+    assert root[store.PROPERTY] == text, 'Selection and panel drawing changed the garment'
+    sidebar.active_panel_category = 'Fabric'
+    yield
+    yield
+    yield from sidebar_width(ui, sidebar, 190)
+    assert 160 <= sidebar.width < 240, sidebar.width
+    ui.screenshot('fabric_narrow_appearance')
+    _, y = yield from find_property(ui, sidebar, 'fabric_texture_width')
+    ui.at = sidebar.x + 28, y - 36
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(25):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    ui.screenshot('fabric_narrow_behavior')
+    assert root[store.PROPERTY] == text, 'Opening Fabric behavior changed physical defaults'
+    yield from sidebar_width(ui, sidebar, 275)
+
+
+def test_3d_selection_fabric_behavior_fields(ui):
+    from test_placement_tools import _setup_3d_view
+    g = ui.create(LEFT, RIGHT)
+    root = state.root(bpy.context)
+    state.selection.add(g.pieces[0].id)
+    yield from _setup_3d_view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    sidebar.active_panel_category = 'Selection'
+    yield
+    yield
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(45):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    _, y = yield from find_property(ui, sidebar, 'fabric_texture_width')
+    ui.at = sidebar.x + 60, y - 36
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield
+    yield from ui.key('LEFTMOUSE')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(20):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    ui.screenshot('selection_3d_fabric_behavior')
+    for field, *_ in fabric_panels._FABRIC_FLOATS:
+        yield from find_property(ui, sidebar, 'fabric_' + field)
+    text = root[store.PROPERTY]
+    x, y = yield from find_property(ui, sidebar, 'fabric_density')
+    yield from _drag_slider(ui, x, y, dx=40)
+    assert state.root(bpy.context)[store.PROPERTY] != text
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == text

@@ -4,7 +4,7 @@
 
 Choose a pattern with openings for the parts it must pass around. A shirt with
 two sleeves cannot cover extra arms or wings without changes to the pattern.
-**Add Starter** tries standing human guides for tops, jackets, trousers, capes and
+**Add** tries standing human guides for tops, jackets, trousers, capes and
 ponchos. If the body or the starter's openings cannot follow those guides,
 it refuses without adding cloth. Choose **Manual at Cursor** to draft for hand
 placement: use **G/R/S**, adjust the openings and use pins before simulating.
@@ -16,9 +16,8 @@ horizontal neck or tail. A short skirt on a wide section starts with less
 flare so the flat pieces can be cut; use **F9** to adjust it. Give a smooth
 limb tube support with a pin or **Attach to Body** if it slides off.
 
-**Around Body** measures tubes, scarves and skirts. One skin point cannot
-establish the torso, neck and limb openings of a top, jacket, trousers, cape or poncho;
-those starters need fitted guides or **Manual at Cursor**. A bent torso, extra
+One skin point cannot establish the torso, neck and limb openings of a top,
+jacket, trousers, cape or poncho. Those starters need fitted guides or **Manual at Cursor**. A bent torso, extra
 limbs or wing roots can make a human starter unsuitable. Use another starter
 or change the pattern instead of forcing the guides onto that body.
 
@@ -95,7 +94,7 @@ then Shade Smooth.
 Put the 3D cursor at the world origin, then set the object's origin to the
 3D cursor. Give this body **Rotation Z 37°**, uniform **Scale 0.75**, and
 **Location 0.15, −0.1, 0 m**. This makes it smaller and turns it away from the
-world axes. Leave that object scale in place. Set **Simulation > Body** to
+world axes. Leave that object scale in place. Set **Starters > Body** to
 **Four-legged form**.
 
 ![The form has four legs and a tapered neck, and stands at an angle to the world axes.](images/animal-body.jpg)
@@ -104,7 +103,7 @@ world axes. Leave that object scale in place. Set **Simulation > Body** to
 
 1. Open **Pattern Editor**, click **New Garment**, and use **Unit: Centimeters**.
 2. With **Rectangle Piece**, click a lower-left corner, point up and right,
-   type **20x12**, and press Enter. Name the piece **A** in Piece.
+   type **20x12**, and press Enter. Name the piece **A** in **Selected Item**.
 3. Draw three more **20x12** rectangles beside it. Name them **B**, **C** and
    **D**, from left to right. In the pictured layout their centers are **32 cm**
    apart horizontally, with lower edges level. The table gap does not set their 3D spacing.
@@ -113,8 +112,8 @@ world axes. Leave that object scale in place. Set **Simulation > Body** to
    both edges for every seam. Keep the horizontal edges open.
 5. In **Fabric**, open **Fabric Library**, click the picture, choose **Cotton
    Poplin** and click **Replace**. Choose an orange Color.
-   Set the garment's **Particle Distance (mm)** to **10** and the fabric's
-   **Thickness (mm)** to **1**.
+   Set the garment's **Particle Distance (mm)** to **10** and, under
+   **Fabric behavior**, the fabric's **Thickness (mm)** to **1**.
 
 ![Four orange rectangles labeled A through D have paired vertical edges that sew into a ring.](images/animal-pattern.jpg)
 
@@ -136,8 +135,9 @@ positions in the garment, before moving its parent object.
 
 In **Placement**, click **Select Whole Garment**. The **Target** row shows
 the selected garment root, **Garment**. In Local View, this also brings the
-root into that view so it can be transformed. In the 3D View, use ordinary Blender
-transforms: scale it uniformly to **0.75**, rotate it **37°** around Z, and move it **0.15 m** in X
+root into that view so it can be transformed. Human guides stay in **Human placement guides (optional)**; leave it closed
+for this example. In the 3D View, use ordinary Blender transforms: scale it
+uniformly to **0.75**, rotate it **37°** around Z, and move it **0.15 m** in X
 and **−0.1 m** in Y. These match the example body's transform. Simulate will
 keep the scaled size in the pattern.
 

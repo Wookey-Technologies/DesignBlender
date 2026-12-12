@@ -441,6 +441,8 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
     bl_region_type = "UI"
     bl_category = "DesignBlender"
     bl_label = "Sansar Export"
+    bl_order = 70
+    bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
         layout = self.layout

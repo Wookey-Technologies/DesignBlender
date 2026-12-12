@@ -6,6 +6,7 @@ import bpy
 
 from designblender.blender import pattern_editor, state, store
 from designblender.core import fabrics, mirroring
+from panel_helpers import find_property
 from small_details import pattern
 from stitch_samples import tank
 from test_attachment_tools import click_pixel
@@ -35,13 +36,13 @@ def test_seam_allowance_sliders_mixed_units_reset_undo_redo_reload(ui):
     sidebar = yield from _open_sidebar(ui)
     yield from _scroll_bottom(ui, sidebar)
     ui.screenshot('allowance_panel_closed')
-    # Three collapsed sections follow Seam Allowance.
-    yield from click_pixel(ui, sidebar.x + 25, sidebar.y + 98)
+    # Only Attachment follows Seam Allowance for this selection.
+    yield from click_pixel(ui, sidebar.x + 25, sidebar.y + 42)
     yield from _scroll_bottom(ui, sidebar)
     ui.screenshot('allowance_panel_mixed_mm')
-    for field, height in [('piece', 201), ('edge', 151)]:
+    for field in ('piece', 'edge'):
         read = lambda: getattr(bpy.context.scene.designblender_allowance, field)
-        pos = sidebar.x + 160, sidebar.y + height
+        pos = yield from find_property(ui, sidebar, 'designblender_allowance.' + field)
         before = state.root(bpy.context)[store.PROPERTY]
         original = read()
         yield from _drag_slider(ui, *pos, dx=40)
@@ -61,9 +62,14 @@ def test_seam_allowance_sliders_mixed_units_reset_undo_redo_reload(ui):
         assert abs(shown * factor - a.seam_allowance) < 1e-8
         ui.screenshot('allowance_panel_mixed_' + unit.lower())
     before = state.root(bpy.context)[store.PROPERTY]
-    yield from click_pixel(ui, sidebar.x + sidebar.width - 53, sidebar.y + 151)
+    _, y = yield from find_property(ui, sidebar, 'designblender_allowance.edge')
+    yield from click_pixel(ui, sidebar.x + sidebar.width - 53, y)
     assert all(e.seam_allowance is None for e in ui.garment().pieces[0].outline[:2])
     yield from undo_redo(ui, before)
+    # Close the panel while the selection still exists. Loading clears it.
+    yield from _scroll_bottom(ui, sidebar)
+    _, y = yield from find_property(ui, sidebar, 'designblender_allowance.piece')
+    yield from click_pixel(ui, sidebar.x + 25, y + 25)
     with tempfile.TemporaryDirectory(dir='.') as folder:
         path = str(Path(folder, 'allowances.blend').resolve())
         before = state.root(bpy.context)[store.PROPERTY]
@@ -72,9 +78,6 @@ def test_seam_allowance_sliders_mixed_units_reset_undo_redo_reload(ui):
             bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
         yield
         assert state.root(bpy.context)[store.PROPERTY] == before
-    # Close the new panel so other tests keep their usual sidebar state.
-    yield from _scroll_bottom(ui, sidebar)
-    yield from click_pixel(ui, sidebar.x + 25, sidebar.y + 228)
     ui.at = sidebar.x + 80, sidebar.y + 80
     for _ in range(35):
         ui.send('WHEELUPMOUSE', 'PRESS')
@@ -112,9 +115,11 @@ def test_seam_allowance_tank_mixed_mirrored_and_refusal_screenshots(ui):
     state.selection.clear(); state.selection.add(bad.pieces[0].id)
     sidebar = yield from _open_sidebar(ui)
     yield from _scroll_bottom(ui, sidebar)
-    # Open the new panel; the preceding test closes it again.
-    yield from click_pixel(ui, sidebar.x + 25, sidebar.y + 98)
+    # Sizes and Reference Pictures separate Mirror from Seam Allowance.
+    _, y = yield from find_property(ui, sidebar, 'designblender_mirror.symmetry')
+    yield from click_pixel(ui, sidebar.x + 25, y - 95)
     yield from _scroll_bottom(ui, sidebar)
+    yield from find_property(ui, sidebar, 'designblender_allowance.piece')
     with ui.context():
         bpy.ops.designblender.frame_pattern(everything=True)
     yield

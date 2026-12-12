@@ -354,6 +354,8 @@ class DESIGNBLENDER_PT_fit_map(Panel):
     bl_region_type = 'UI'
     bl_category = 'DesignBlender'
     bl_label = 'Fit Map'
+    bl_order = 40
+    bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):
         settings = context.scene.designblender_fit_map

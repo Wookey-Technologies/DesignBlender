@@ -1328,33 +1328,68 @@ def draw_size(layout, root):
 
 
 def _placing_label(selected):
-    names = [p.name for p in selected]
-    text = "Placing: " + ", ".join(names)
-    if len(names) <= 2 or (len(names) == 3 and len(text) <= 32):
-        return text
-    return f"Placing: {names[0]}, {names[1]} (+{len(names) - 2} more)"
+    names = ", ".join(p.name for p in selected[:2])
+    more = f" (+{len(selected) - 2} more)" if len(selected) > 2 else ""
+    return f"Selected pieces ({len(selected)}): {names}{more}"
+
+
+class DESIGNBLENDER_OT_choose_placement_piece(Operator):
+    bl_idname = "designblender.choose_placement_piece"
+    bl_label = "Choose Piece"
+    bl_description = "Clear whole-piece pattern selection and use the Placement piece list"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context):
+        garment = state.garment(context)
+        if garment is None:
+            return {"CANCELLED"}
+        state.selection.difference_update(p.id for p in garment.pieces)
+        state.redraw(context)
+        return {"FINISHED"}
 
 
 class DESIGNBLENDER_OT_select_whole_garment(Operator):
-    """Select the garment root for Blender's move, rotate and uniform scale"""
-
     bl_idname = "designblender.select_whole_garment"
     bl_label = "Select Whole Garment"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_description = "Select the garment parent for Blender's move, rotate and uniform scale"
+    bl_options = {"UNDO"}
 
     @classmethod
     def poll(cls, context):
         root = state.root(context)
-        return (context.area is not None and context.area.type == "VIEW_3D"
-                and context.mode == "OBJECT" and root is not None
-                and root.name in context.view_layer.objects)
+        if context.mode != "OBJECT" or root is None:
+            return False
+        if context.view_layer.objects.get(root.name) != root:
+            cls.poll_message_set("Include the garment collection in this view layer first")
+            return False
+        if root.hide_select:
+            cls.poll_message_set("Allow selection of the garment in the Outliner first")
+            return False
+        # visible_get also excludes objects outside the current Local View.
+        view = context.space_data
+        local = view and view.type == "VIEW_3D" and view.local_view
+        if (root.hide_viewport or root.hide_get(view_layer=context.view_layer)
+                or (not local and not root.visible_get(view_layer=context.view_layer))):
+            cls.poll_message_set("Show the garment and its collection in the Outliner first")
+            return False
+
+        def selectable(layer, allowed=True):
+            allowed = allowed and not (layer.exclude or layer.hide_viewport or layer.collection.hide_viewport
+                                      or layer.collection.hide_select)
+            return allowed and (root.name in layer.collection.objects
+                                or any(selectable(child, allowed) for child in layer.children))
+
+        if not selectable(context.view_layer.layer_collection):
+            cls.poll_message_set("Allow selection of the garment collection in the Outliner first")
+            return False
+        return True
 
     def execute(self, context):
         root = state.root(context)
-        if context.space_data.local_view:
-            root.local_view_set(context.space_data, True)
-        root.hide_set(False)
-        if not root.visible_get(viewport=context.space_data) or root.hide_select:
+        view = context.space_data if context.space_data and context.space_data.type == "VIEW_3D" else None
+        if view and view.local_view:
+            root.local_view_set(view, True)
+        if not root.visible_get(viewport=view) or root.hide_select:
             self.report({"WARNING"}, "Make the garment root visible and selectable first")
             return {"CANCELLED"}
         for obj in context.selected_objects:
@@ -1370,6 +1405,7 @@ class DESIGNBLENDER_PT_placement(Panel):
     bl_region_type = "UI"
     bl_category = "DesignBlender"
     bl_label = "Placement"
+    bl_order = 20
 
     def draw(self, context):
         layout = self.layout
@@ -1379,19 +1415,16 @@ class DESIGNBLENDER_PT_placement(Panel):
             layout.label(text="Create or choose a garment first")
             return
 
+        from . import seam_view
         root = state.root(context)
-        layout.operator(DESIGNBLENDER_OT_select_whole_garment.bl_idname, icon="OBJECT_ORIGIN")
+        layout.operator(DESIGNBLENDER_OT_select_whole_garment.bl_idname)
+        seam_view.labels(layout, context, f"Whole garment: {root.name}")
         active = context.view_layer.objects.active
-        layout.label(text=f"Target: {active.name if active else 'None'}")
-        col = layout.column(align=True)
-        col.label(text="G move · R rotate")
-        col.label(text="Uniform S size")
+        seam_view.labels(layout, context, f"Target: {active.name if active else 'None'}")
+        seam_view.labels(layout, context, "G move · R rotate")
+        seam_view.labels(layout, context, "Uniform S size")
         draw_size(layout, root)
-        layout.separator()
         layout.label(text="Piece Placement")
-        layout.operator(DESIGNBLENDER_OT_fit_guides.bl_idname, icon="OUTLINER_OB_ARMATURE")
-        layout.prop(settings, "facing")
-        layout.prop(settings, "show_guides")
 
         if not garment.pieces:
             layout.label(text="Add pieces in the Pattern Editor")
@@ -1401,29 +1434,18 @@ class DESIGNBLENDER_PT_placement(Panel):
         targets = _target_pieces(context, garment)
         col = layout.column(align=True)
         if selected:
-            col.label(text=_placing_label(selected))
-            col.label(text="Selected in Pattern Editor")
+            seam_view.labels(col, context, _placing_label(selected))
+            col.operator(DESIGNBLENDER_OT_choose_placement_piece.bl_idname)
         else:
-            col.label(text="Placing (none selected):")
-            col.prop(settings, "piece")
+            col.label(text="Choose piece")
+            col.prop(settings, "piece", text="")
 
         box = layout.box()
-        box.label(text="Place")
-        row = box.row(align=True)
-        row.operator(DESIGNBLENDER_OT_place_free.bl_idname, text="Free")
-        row.operator(DESIGNBLENDER_OT_place_on_sewn_lines.bl_idname, text="On Sewn Lines")
-        if garment.guides:
-            for guide in garment.guides:
-                row = box.row(align=True)
-                row.label(text=guide.name)
-                front = row.operator(DESIGNBLENDER_OT_place_on_guide.bl_idname, text="Front")
-                front.guide_id = guide.id
-                front.side = "FRONT"
-                back = row.operator(DESIGNBLENDER_OT_place_on_guide.bl_idname, text="Back")
-                back.guide_id = guide.id
-                back.side = "BACK"
+        box.operator(DESIGNBLENDER_OT_place_free.bl_idname, text="Place Free")
+        box.operator("wm.tool_set_by_id", text="Place Piece").name = PlacePieceTool.bl_idname
+        box.operator(DESIGNBLENDER_OT_place_on_sewn_lines.bl_idname, text="On Sewn Lines")
 
-        row = layout.row(align=True)
+        row = layout.column(align=True) if seam_view.narrow(context) else layout.row(align=True)
         row.operator(DESIGNBLENDER_OT_reset_placement.bl_idname, icon="LOOP_BACK")
         row.operator(DESIGNBLENDER_OT_remove_placement.bl_idname, icon="X")
 
@@ -1431,14 +1453,8 @@ class DESIGNBLENDER_PT_placement(Panel):
             piece = targets[0]
             if piece.placement is not None:
                 col = layout.column(align=True)
-                col.prop(settings, "guide")
                 if piece.placement.guide is not None:
-                    sub = col.column(align=True)
-                    sub.prop(settings, "around")
-                    sub.prop(settings, "height")
-                    sub.prop(settings, "tilt")
-                    sub.prop(settings, "wrap")
-                    sub.prop(settings, "distance")
+                    seam_view.labels(col, context, "Guide placement: edit in Human placement guides")
                 else:
                     col.prop(settings, "location")
                     col.prop(settings, "rotation")
@@ -1447,12 +1463,31 @@ class DESIGNBLENDER_PT_placement(Panel):
         else:
             layout.label(text="Select one piece to edit placement")
 
+        header, body = layout.panel("designblender_human_guides", default_closed=True)
+        seam_view.labels(header.column(align=True), context, "Human placement guides (optional)")
+        if body is not None:
+            body.operator(DESIGNBLENDER_OT_fit_guides.bl_idname, text="Create / Fit Human Guides", icon="OUTLINER_OB_ARMATURE")
+            body.prop(settings, "facing")
+            body.prop(settings, "show_guides")
+            for guide in garment.guides:
+                body.label(text=guide.name)
+                row = body.row(align=True)
+                for side in ("FRONT", "BACK"):
+                    op = row.operator(DESIGNBLENDER_OT_place_on_guide.bl_idname, text=side.title())
+                    op.guide_id, op.side = guide.id, side
+            if len(targets) == 1 and targets[0].placement is not None:
+                body.prop(settings, "guide")
+                if targets[0].placement.guide is not None:
+                    for field in ("around", "height", "tilt", "wrap", "distance"):
+                        body.prop(settings, field)
+
 
 # --- Registration -------------------------------------------------------------
 
 
 _CLASSES = (
     PlacementSettings,
+    DESIGNBLENDER_OT_choose_placement_piece,
     DESIGNBLENDER_OT_select_whole_garment,
     DESIGNBLENDER_OT_apply_size,
     DESIGNBLENDER_OT_placement_report,

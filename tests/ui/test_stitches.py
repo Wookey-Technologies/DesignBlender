@@ -14,6 +14,7 @@ from test_attachment_tools import click_pixel
 from test_fabric_panels import _drag_slider, _open_sidebar
 from test_shape_tools import undo_redo
 from test_simulate import set_up, until
+from panel_helpers import find_property
 
 
 def _scroll(ui, sidebar):
@@ -45,20 +46,14 @@ def test_stitch_add_click_delete_undo_and_panel_fields(ui):
     for _ in range(4):
         fabrics.add_fabric(work)
     store.save(root, work, undo_message='Ready stitch fields')
-    sidebar = yield from _open_sidebar(ui)
-    yield from _scroll(ui, sidebar)
-    ui.screenshot('stitch_panel_closed')
-    # Extra fabric rows keep the last header at the bottom of the sidebar.
-    yield from click_pixel(ui, sidebar.x+30, sidebar.y+14)
-    yield from _scroll(ui, sidebar)
+    sidebar = yield from _open_sidebar(ui, 'Details')
     x = sidebar.x + int(sidebar.width*.55)
     ui.screenshot('stitch_panel_open')
-    for field, y in (('offset', 195), ('rows', 170), ('spacing', 145),
-                     ('length', 120), ('gap', 95), ('thickness', 70)):
+    for field in ('offset', 'rows', 'spacing', 'length', 'gap', 'thickness'):
         read = lambda: getattr(bpy.context.scene.designblender_stitch, field)
         before = state.root(bpy.context)[store.PROPERTY]
         original = read()
-        pos = x, sidebar.y+y
+        pos = yield from find_property(ui, sidebar, field)
         yield from _drag_slider(ui, *pos, dx=40)
         assert read() != original, field
         yield from undo_redo(ui, before)
@@ -66,7 +61,7 @@ def test_stitch_add_click_delete_undo_and_panel_fields(ui):
         yield from _drag_slider(ui, *pos, dx=40, cancel=True)
         assert state.root(bpy.context)[store.PROPERTY] == committed, field
     before = state.root(bpy.context)[store.PROPERTY]
-    yield from click_pixel(ui, x, sidebar.y+220)
+    yield from click_pixel(ui, *(yield from find_property(ui, sidebar, 'name')))
     yield from ui.key('HOME')
     yield from ui.key('END', shift=True)
     yield from ui.type('Hem thread')
@@ -75,14 +70,15 @@ def test_stitch_add_click_delete_undo_and_panel_fields(ui):
     yield from undo_redo(ui, before)
     for cancel in (True, False):
         before = state.root(bpy.context)[store.PROPERTY]
-        yield from click_pixel(ui, x, sidebar.y+45)
+        color_x, color_y = yield from find_property(ui, sidebar, 'color')
+        yield from click_pixel(ui, color_x, color_y)
         ui.screenshot('stitch_color_picker')
-        yield from _drag_slider(ui, sidebar.x+220, sidebar.y+300, dx=20)
+        yield from _drag_slider(ui, sidebar.x+220, color_y-110, dx=20)
         assert state.root(bpy.context)[store.PROPERTY] != before
         if cancel:
             yield from ui.key('ESC')
         else:
-            yield from click_pixel(ui, sidebar.x-20, sidebar.y+400)
+            yield from click_pixel(ui, sidebar.x-20, color_y)
             state.selection.clear()
             state.selection.add(a.id)
         if cancel:
@@ -91,10 +87,10 @@ def test_stitch_add_click_delete_undo_and_panel_fields(ui):
             yield from undo_redo(ui, before)
     before = state.root(bpy.context)[store.PROPERTY]
     original = bpy.context.scene.designblender_stitch.offset
-    yield from click_pixel(ui, sidebar.x+sidebar.width-45, sidebar.y+195)
+    _, y = yield from find_property(ui, sidebar, 'offset')
+    yield from click_pixel(ui, sidebar.x+sidebar.width-45, y)
     assert bpy.context.scene.designblender_stitch.offset != original
     yield from undo_redo(ui, before)
-    yield from click_pixel(ui, sidebar.x+22, sidebar.y+250)
     ui.at = sidebar.x+80, sidebar.y+80
     ui.send('MOUSEMOVE', 'NOTHING')
     yield

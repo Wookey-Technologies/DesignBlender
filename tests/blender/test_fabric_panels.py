@@ -11,9 +11,9 @@ import numpy as np
 
 import designblender
 from designblender import solver
-from designblender.blender import fabric_panels, pattern_editor, shape_object, state, store
+from designblender.blender import fabric_panels, pattern_editor, select_tools, shape_object, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import document, editing, fabrics, meshing
+from designblender.core import document, editing, fabrics, lines, meshing
 from designblender.core.document import Placement
 from designblender.solver import sansar_clothfit
 from samples import add_rectangle, pair_up, two_panels
@@ -100,6 +100,42 @@ class FabricPanelsTest(unittest.TestCase):
         root = store.create(bpy.context, g)
         bpy.context.scene.designblender.garment = root
         return root, g.pieces[0].id, g.pieces[1].id
+
+    def test_selected_item_describes_lines_notches_and_all_details(self):
+        root, front, _ = self.make_garment()
+        g = store.load(root)
+        p = g.piece(front)
+        line_id = lines.add_line(g, front, [(.1, .1), (.2, .2)])
+        p.notches.append(document.Notch(g.new_id('notch'), p.outline[0].id, .5))
+        p.buttons.append(document.Button(g.new_id('button'), (.1, .1)))
+        p.buttonholes.append(document.Buttonhole(g.new_id('buttonhole'), (.2, .1)))
+        p.hardware.append(document.Hardware(g.new_id('hardware'), 'Buckle', g.new_id('mesh'), (.1, .2)))
+        g.trims.append(document.Trim(g.new_id('trim'), 'Binding', [document.Span(p.outline[0].id)]))
+        g.attachments.append(document.Attachment(g.new_id('attachment'), 'waist', [document.Span(p.outline[1].id)]))
+        store.save(root, g)
+        text = root[store.PROPERTY]
+        items = [(line_id, 'Internal line'), (p.lines[0].edges[0].id, 'Internal line'),
+                 (p.notches[0].id, 'Notch'), (p.buttons[0].id, 'Button'),
+                 (p.buttonholes[0].id, 'Buttonhole'), (p.hardware[0].id, 'Hardware'),
+                 (g.trims[0].id, 'Trim'), (g.attachments[0].id, 'Held band')]
+        for item, label in items:
+            with self.subTest(label=label):
+                state.selection.clear()
+                state.selection.add(item)
+                fake = _FakeLayout()
+                fabric_panels.DESIGNBLENDER_PT_selected_item.draw(type('_P', (), {'layout': fake})(), bpy.context)
+                self.assertTrue(any(label in text for text in fake.labels), fake.labels)
+                self.assertNotIn('Nothing selected', fake.labels)
+                self.assertEqual(fabric_panels.selection_names(g), [select_tools.describe(g, item)])
+        state.selection.update(item for item, _ in items)
+        fake = _FakeLayout()
+        fabric_panels.DESIGNBLENDER_PT_selected_item.draw(type('_P', (), {'layout': fake})(), bpy.context)
+        self.assertIn(f'{len(items)} items selected', fake.labels)
+        self.assertEqual(root[store.PROPERTY], text)
+        state.selection.clear()
+        fake = _FakeLayout()
+        fabric_panels.DESIGNBLENDER_PT_selected_item.draw(type('_P', (), {'layout': fake})(), bpy.context)
+        self.assertEqual(fake.labels, ['Nothing selected'])
 
     def test_fabric_operators_and_properties(self):
         root, front_id, _ = self.make_garment()
@@ -386,7 +422,7 @@ class FabricPanelsTest(unittest.TestCase):
 
         # Pieces whose fabrics differ in friction or thickness get a note; the document never changes.
         fake = _FakeLayout()
-        fabric_panels.DESIGNBLENDER_PT_fabric.draw(type("_P", (), {"layout": fake})(), bpy.context)
+        fabric_panels.DESIGNBLENDER_PT_fabric_behavior.draw(type("_P", (), {"layout": fake})(), bpy.context)
         self.assertFalse(any("Friction and thickness" in label for label in fake.labels))
         self.assertEqual(root[store.PROPERTY], text)
 
@@ -395,7 +431,7 @@ class FabricPanelsTest(unittest.TestCase):
         bpy.context.scene.designblender_fabric.piece_fabric = denim_id
         text = root[store.PROPERTY]
         fake = _FakeLayout()
-        fabric_panels.DESIGNBLENDER_PT_fabric.draw(type("_P", (), {"layout": fake})(), bpy.context)
+        fabric_panels.DESIGNBLENDER_PT_fabric_behavior.draw(type("_P", (), {"layout": fake})(), bpy.context)
         self.assertTrue(any("Friction and thickness" in label for label in fake.labels), fake.labels)
         self.assertEqual(root[store.PROPERTY], text)
 

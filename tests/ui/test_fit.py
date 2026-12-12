@@ -1,16 +1,122 @@
 # SPDX-License-Identifier: Apache-2.0
 import bpy
 import numpy as np
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import designblender
 from designblender import solver
-from designblender.blender import drape_record, hold_record, shape_object, simulate, state, store
+from designblender.blender import drape_record, hold_record, pattern_editor, shape_object, simulate, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
 from held_bands import skirt
 from test_resize import _scene, _shape
 from test_placement_tools import _setup_3d_view
 from test_simulate import until
+from panel_helpers import find_property, path_at, property_bounds, sidebar_width
+
+
+def test_fit_panel_bounds_stay_fixed_through_feedback_and_narrow_width(ui):
+    _scene()
+    yield from _setup_3d_view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(40):
+        ui.send('WHEELUPMOUSE', 'PRESS')
+        yield
+    panel = simulate.DESIGNBLENDER_PT_simulate
+    original = panel.draw
+    runner = SimpleNamespace(state='starting', steps=12, shown_scale=1., fit_target=1., tight=False, rest_scale=1.)
+    operator = SimpleNamespace(size=.75, frozen=False, members=[])
+    shown, message, items = None, '', []
+
+    def draw(self, context):
+        with patch.object(simulate, '_runner', shown), patch.object(simulate, '_operator', operator), patch.object(simulate, 'summary', return_value=message):
+            original(self, context)
+            items[:] = self.layout.introspect()
+
+    panel.draw = draw
+    try:
+        for width in (sidebar.width, 190):
+            if width == 190:
+                yield from sidebar_width(ui, sidebar, width)
+                assert 160 <= sidebar.width < 240, sidebar.width
+            reference = {}
+            for phase in ('stopped', 'preparing', 'running', 'fitting', 'tight', 'stopped_message'):
+                shown = None if phase.startswith('stopped') else runner
+                runner.state = 'starting' if phase == 'preparing' else 'running'
+                runner.fit_target = .95 if phase in ('fitting', 'tight') else 1.
+                runner.tight = phase == 'tight'
+                operator.frozen = phase == 'tight'
+                message = 'Pattern fitted to 95%. Stopped with open seams. Check the garment before finishing.' if phase == 'stopped_message' else ''
+                state.redraw(bpy.context)
+                yield
+                yield
+                bounds = {}
+                for field in ('simulate()', 'designblender_fit', 'gravity', 'floor'):
+                    # Blender's Copy Data Path cannot inspect a disabled Fit field.
+                    # Its row remains between the action and Gravity in stopped states.
+                    if field == 'designblender_fit' and shown is None:
+                        continue
+                    bounds[field] = yield from property_bounds(ui, sidebar, field)
+                    reference.setdefault(field, bounds[field])
+                    assert bounds[field] == reference[field], (width, phase, reference, bounds)
+                if shown is not None:
+                    left, right, bottom, top = bounds['designblender_fit']
+                    assert right - left > sidebar.width - 80, bounds
+                    assert bottom > sidebar.y and top < sidebar.y + sidebar.height
+                def strings(nodes):
+                    for item in nodes:
+                        yield item.get('draw_string', '')
+                        yield from strings(item.get('items', []))
+                assert any('Fit' in value and '%' in value for value in strings(items)), items
+                ui.screenshot(f'fit_panel_{width}_{phase}')
+            print('Stable Fit/Stop/Gravity/Floor bounds:', width, reference)
+    finally:
+        panel.draw = original
+        yield from sidebar_width(ui, sidebar, 275)
+
+
+def test_drape_header_starts_and_stops_with_sidebar_scrolled(ui):
+    _scene()
+    yield from _setup_3d_view(ui)
+    with ui.context():
+        bpy.ops.screen.area_split(direction='VERTICAL', factor=.5)
+    yield
+    other = next(a for a in ui.window.screen.areas if a.type == 'VIEW_3D' and a != ui.area)
+    other.ui_type = pattern_editor.TREE_TYPE
+    yield
+    assert 450 <= ui.area.width <= 700, ui.area.width
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    header = next(r for r in ui.area.regions if r.type == 'HEADER')
+    settings = bpy.context.scene.designblender_simulation
+    settings.gravity, settings.stop_when_settled = False, False
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    for _ in range(40):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+
+    def click_header(command):
+        for x in range(header.x + header.width - 20, header.x, -16):
+            path = yield from path_at(ui, header, x, header.y + header.height // 2)
+            if 'designblender.' + command + '(' in path:
+                yield from ui.key('LEFTMOUSE')
+                return
+        raise AssertionError('Missing header action: ' + command)
+
+    yield from click_header('simulate')
+    assert simulate.running()
+    ui.screenshot('split_header_stop_sidebar_scrolled')
+    yield from click_header('stop_simulation')
+    yield from until(lambda: not simulate.running(), 'header stopping the run')
+    ui.screenshot('split_header_simulate_sidebar_scrolled')
+    settings.gravity, settings.stop_when_settled = True, True
+    with ui.context():
+        bpy.ops.screen.area_join(source_xy=(other.x + other.width // 2, other.y + other.height // 2),
+                                 target_xy=(ui.area.x + ui.area.width // 2, ui.area.y + ui.area.height // 2))
+    yield
 
 
 def test_fit_stop_escape_failure_cancel_and_settle_keep_size_with_one_undo(ui):
@@ -153,15 +259,13 @@ def test_fit_slider_typing_and_drag_use_the_simulation_panel(ui):
         bpy.ops.designblender.simulate('INVOKE_DEFAULT')
     runner = simulate._runner
     yield from until(lambda: runner.state == 'settled', 'ready for Fit control')
-    ui.at = (ui.region.x + 300, ui.region.y + 400)
-    ui.send('MOUSEMOVE', 'NOTHING')
-    yield
-    with ui.context():
-        bpy.ops.wm.call_panel(name='DESIGNBLENDER_PT_simulate', keep_open=True)
-    yield
-    yield
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    for _ in range(40):
+        ui.send('WHEELUPMOUSE', 'PRESS')
+        yield
+    ui.at = yield from find_property(ui, sidebar, 'designblender_fit')
     ui.screenshot('fit_control')
-    ui.at = (ui.at[0] + 80, ui.at[1])
     ui.send('MOUSEMOVE', 'NOTHING')
     yield
     yield from ui.key('LEFTMOUSE')
@@ -185,7 +289,6 @@ def test_fit_slider_typing_and_drag_use_the_simulation_panel(ui):
     yield
     ui.screenshot('fit_dragged')
     assert runner.fit_target != .8, 'Dragging Fit did not change the size'
-    yield from ui.key('ESC')
     with ui.context():
         bpy.ops.designblender.stop_simulation()
     yield from until(lambda: not simulate.running(), 'Fit control stopping')

@@ -2,7 +2,8 @@
 import bpy
 
 from designblender.blender import sansar_export
-from status_helpers import panel_content, panel_picture
+from panel_helpers import find_property
+from status_helpers import panel_content
 
 
 def test_sansar_format_choice(ui):
@@ -46,15 +47,43 @@ def test_sansar_export_source_and_preset_in_panel_and_file_chooser(ui):
                 assert 'Export preset; simulation fabric is unchanged' in text, text
     settings.format = 'V1'
     assert settings.bl_rna.properties['fabric'].name == 'Sansar Fabric'
-    yield from panel_picture(ui, sansar_export.DESIGNBLENDER_PT_sansar_export, '09-after-export-panel')
+    # Open the real sidebar. In a popup the garment search can retain the
+    # shirt after the file chooser closes and the next test removes it.
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    ui.at = sidebar.x + 80, sidebar.y + 80
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    for _ in range(40):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    ui.screenshot('sansar-closed')
+    # Steam, Colorways, Draw on Body and Hardware follow Sansar Export.
+    ui.at = sidebar.x + 25, sidebar.y + 123
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
+    for _ in range(20):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    ui.screenshot('09-after-export-panel')
+    yield from find_property(ui, sidebar, 'format')
+    _, garment_y = yield from find_property(ui, sidebar, 'garment')
+    ui.at = sidebar.x + 25, garment_y + 25
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
     with ui.context():
         assert bpy.ops.designblender.export_sansar('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
     for _ in range(12):
         yield
-    browsers = [(w, a) for w in bpy.context.window_manager.windows
+
+    def browsers():
+        return [(w, a) for w in bpy.context.window_manager.windows
                 for a in w.screen.areas if a.type == 'FILE_BROWSER']
-    assert browsers, 'The export file chooser did not open'
-    window, browser = browsers[0]
+
+    opened = browsers()
+    assert opened, 'The export file chooser did not open'
+    window, browser = opened[0]
     from test_simulate import until
     yield from until(lambda: browser.spaces.active.active_operator is not None, 'export file chooser setup')
     region = next(r for r in browser.regions if r.type == 'WINDOW')
@@ -68,3 +97,4 @@ def test_sansar_export_source_and_preset_in_panel_and_file_chooser(ui):
     # Esc closes this window; a release would address a freed Blender window.
     window.event_simulate('ESC', 'PRESS', x=region.x + region.width // 2, y=region.y + region.height // 2)
     yield
+    yield from until(lambda: not browsers(), 'closing the export file chooser')

@@ -264,6 +264,14 @@ class BodyLinesTest(unittest.TestCase):
     def test_winged_draw_make_simulate_render(self):
         self.prove(winged(), winged_bands, 'winged')
 
+    def test_winged_bands_choose_both_sides_of_the_drawn_seams(self):
+        obj = winged()
+        drawn = winged_bands(obj)
+        surface = body_lines.surface(bpy.context, obj)
+        drawing, plane = body_lines.load(drawn), body_lines.plane(drawn)
+        found = body_pattern.regions(surface, drawing, plane, cdt)
+        self.assertEqual(len(body_pattern.picked(surface, drawing, plane, found)), 4)
+
     def test_200_face_draw_make_simulate_render(self):
         obj = low_poly()
         self.assertEqual(len(obj.data.polygons), 200)

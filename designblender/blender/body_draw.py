@@ -316,7 +316,8 @@ class DESIGNBLENDER_PT_body_lines(Panel):
     bl_region_type = 'UI'
     bl_category = 'DesignBlender'
     bl_label = 'Draw on Body'
-    bl_order = 0
+    bl_order = 100
+    bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
     def poll(cls, context):

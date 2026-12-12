@@ -604,7 +604,8 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
     bl_region_type = "UI"
     bl_category = "DesignBlender"
     bl_label = "Finished Mesh"
-    bl_order = 100
+    bl_order = 60
+    bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
         root = state.root(context)
@@ -614,9 +615,10 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
         settings, obj = root.designblender_finish, find(root)
         from . import finish_rebuild
         rebuild = finish_rebuild.needed(root, context.scene.designblender.body)
-        self.layout.prop(settings, "colorway")
-        self.layout.label(text="Keeps this choice when the current look changes")
-        self.layout.prop(settings, "topology", expand=True)
+        from . import seam_view
+        seam_view.labels_prop(self.layout, context, settings, "colorway")
+        seam_view.labels(self.layout, context, "Keeps this choice when the current look changes")
+        self.layout.prop(settings, "topology", expand=not seam_view.narrow(context))
         if settings.topology == 'QUADS':
             self.layout.prop(settings, "quad_size")
         if not rebuild:
@@ -630,7 +632,7 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
         self.layout.prop(settings, "thickness")
         self.layout.prop(settings, "density")
         from . import check_tools
-        check_tools.outdated_notice(self.layout, context)
+        outdated = check_tools.outdated_notice(self.layout, context)
         if rebuild:
             self.layout.operator(finish_rebuild.DESIGNBLENDER_OT_rebuild_for_body.bl_idname)
         else:
@@ -638,7 +640,7 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
                                  text="Update Finished Mesh" if obj else "Create Finished Mesh")
         row = self.layout.row()
         row.enabled = obj is not None and not simulate.running()
-        row.prop(settings, "show", expand=True)
+        row.prop(settings, "show", expand=not seam_view.narrow(context))
         if obj and obj.get(_OPEN_SEAMS, 0):
             box = self.layout.box()
             warning = box.column(align=True)
@@ -646,7 +648,8 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
             warning.label(text="Partial finish", icon="ERROR")
             opened = obj[_OPEN_SEAMS]
             warning.label(text=f"{opened} open seam{'s' if opened != 1 else ''} left unwelded")
-            box.operator('designblender.check_garment', icon='VIEWZOOM')
+            if not outdated:
+                box.operator('designblender.check_garment', icon='VIEWZOOM')
         from . import finish_edits
         copy = finish_edits.copy(root)
         if copy:

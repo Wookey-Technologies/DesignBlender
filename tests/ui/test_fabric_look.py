@@ -10,6 +10,7 @@ from mathutils import Quaternion, Vector
 from designblender.blender import drape_record, fabric_look as look, fabric_panels, pattern_editor, shape_object, state, store
 from designblender.core import fabrics, mirroring
 from designblender.core.document import Placement
+from panel_helpers import find_property
 from test_fabric_panels import _drag_slider, _find_slider, _open_sidebar
 
 
@@ -54,14 +55,14 @@ def test_fabric_look_fields_before_shape_undo_redo_esc(ui):
         color = ui.garment().fabrics[0].color
         assert tuple(look.node(_mat(), look.TINT).inputs[1].default_value[:3]) == tuple(np.float32(color))
         assert shape_object.find(state.root(bpy.context)) is None
-        sidebar = yield from _open_sidebar(ui)
-        top = sidebar.y + sidebar.height
-        for prop, low in (("fabric_roughness", top - 470), ("fabric_texture_width", top - 550)):
+        sidebar = yield from _open_sidebar(ui, "Fabric")
+        for prop in ("fabric_roughness", "fabric_texture_width"):
             def read():
                 return getattr(bpy.context.scene.designblender_fabric, prop)
             original = read()
             text = state.root(bpy.context)[store.PROPERTY]
-            pos = yield from _find_slider(ui, sidebar, read, top - 300, max(sidebar.y + 40, low), dx=100)
+            _, y = yield from find_property(ui, sidebar, prop)
+            pos = yield from _find_slider(ui, sidebar, read, y, y - 1, dx=100)
             assert pos is not None, f"Could not locate {prop}"
             assert read() == original
             yield from _drag_slider(ui, *pos, dx=100)

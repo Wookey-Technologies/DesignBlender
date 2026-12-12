@@ -1062,6 +1062,7 @@ class DESIGNBLENDER_PT_garment(Panel):
     bl_region_type = "UI"
     bl_category = "Pattern"
     bl_label = "Garment"
+    bl_order = 0
 
     @classmethod
     def poll(cls, context):

@@ -5,7 +5,8 @@ import numpy as np
 
 from designblender.blender import pattern_editor, state, store
 from designblender.core import curves, document, editing, lines, symmetry
-from test_mirror_tools import open_panel, panel_click
+from panel_helpers import click_property
+from test_mirror_tools import open_panel
 from test_shape_tools import end_drag, saved, start_drag, undo_redo
 
 BOX = ((-.2, -.15), (.2, .2))
@@ -45,14 +46,14 @@ def test_symmetry_checkbox_mouse_undo_redo_off_and_refusal(ui):
     sidebar = yield from open_panel(ui)
     ui.screenshot("symmetry_checkbox_before")
     before = saved()
-    yield from panel_click(ui, sidebar, 100, 471)
+    yield from click_property(ui, sidebar, "designblender_mirror.symmetry")
     check(ui)
     ui.screenshot("symmetry_checkbox_on")
     ui.move((0, .25))
     yield
     yield from undo_redo(ui, before)
     before = saved()
-    yield from panel_click(ui, sidebar, 100, 471)
+    yield from click_property(ui, sidebar, "designblender_mirror.symmetry")
     assert ui.garment().pieces[0].symmetry is None
     ui.move((0, .25))
     yield
@@ -63,7 +64,7 @@ def test_symmetry_checkbox_mouse_undo_redo_off_and_refusal(ui):
     p.points[p.outline[0].start] = (-.1, -.12)
     store.save(state.root(bpy.context), g, undo_message="Unmatched back")
     before = saved()
-    yield from panel_click(ui, sidebar, 100, 471)
+    yield from click_property(ui, sidebar, "designblender_mirror.symmetry")
     assert saved() == before
 
 
@@ -82,7 +83,7 @@ def test_symmetry_unfold_edge_button_mouse_undo_redo(ui):
     sidebar = yield from open_panel(ui)
     ui.screenshot("symmetry_unfold_button")
     before = saved()
-    yield from panel_click(ui, sidebar, 100, 265)
+    yield from click_property(ui, sidebar, "unfold()")
     check(ui)
     assert len(ui.garment().pieces[0].outline) == 6
     assert len(ui.garment().attachments[0].spans) == 2
@@ -212,7 +213,7 @@ def test_symmetry_axes_corners_edges_rotated_layout_mouse(ui):
         yield
         sidebar = yield from open_panel(ui)
         before = saved()
-        yield from panel_click(ui, sidebar, 100, 471)
+        yield from click_property(ui, sidebar, "designblender_mirror.symmetry")
         check(ui)
         ui.screenshot(f"symmetry_axis_{index}")
         ui.move((0, .3))

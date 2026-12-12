@@ -5,7 +5,8 @@ import numpy as np
 from designblender.blender import finish_armature, finished_mesh, shape_object
 from blender.test_finish_armature import rigged_tubes
 from blender.test_finished_mesh import flat_panels
-from test_finished_mesh import _click, _view
+from panel_helpers import click_property
+from test_finished_mesh import _view
 
 
 def test_quad_mesh_panel_attach_one_step_undo_and_update(ui):
@@ -16,11 +17,10 @@ def test_quad_mesh_panel_attach_one_step_undo_and_update(ui):
     root_name = root.name
     yield from _view(ui)
     sidebar = next(r for r in ui.area.regions if r.type == 'UI')
-    # The lower controls stay in place when topology adds the size field.
-    yield from _click(ui, sidebar.x+3*sidebar.width//4, sidebar.y+152)
+    yield from click_property(ui, sidebar, 'topology', x_fraction=.75)
     assert root.designblender_finish.topology == 'QUADS'
     yield from _bottom(ui, sidebar)
-    yield from _click(ui, sidebar.x+sidebar.width//2, sidebar.y+48)
+    yield from click_property(ui, sidebar, 'create_finished_mesh()')
     obj = finished_mesh.find(root)
     assert obj is not None and obj['designblender_quad_share'] > .8
     assert any(len(p.vertices) == 4 for p in obj.data.polygons)
@@ -30,7 +30,7 @@ def test_quad_mesh_panel_attach_one_step_undo_and_update(ui):
     with ui.context():
         bpy.ops.ed.undo_push(message='Before attaching quads')
     yield from _bottom(ui, sidebar)
-    yield from _click(ui, sidebar.x+sidebar.width//2, sidebar.y+152)
+    yield from click_property(ui, sidebar, 'attach_finished_mesh()')
     assert obj.get(finish_armature._RIG) is not None
     assert [m.type for m in obj.modifiers] == ['ARMATURE', 'SUBSURF', 'SOLIDIFY']
     ui.screenshot('quads_after_attachment')
@@ -51,7 +51,7 @@ def test_quad_mesh_panel_attach_one_step_undo_and_update(ui):
     positions[:, 2] += .01
     shape_object.move(cloth, positions)
     yield from _bottom(ui, sidebar)
-    yield from _click(ui, sidebar.x+sidebar.width//2, sidebar.y+48)
+    yield from click_property(ui, sidebar, 'create_finished_mesh()')
     obj = finished_mesh.find(root)
     assert root.designblender_finish.topology == 'QUADS'
     assert obj.get(finish_armature._RIG) is not None

@@ -215,6 +215,8 @@ class DESIGNBLENDER_PT_pins(Panel):
     bl_region_type = 'UI'
     bl_category = 'DesignBlender'
     bl_label = 'Pins'
+    bl_order = 30
+    bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
     def poll(cls, context):
