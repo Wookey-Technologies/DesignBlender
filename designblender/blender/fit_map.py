@@ -18,7 +18,7 @@ from mathutils.bvhtree import BVHTree
 
 from ..core import fit_map as measure
 from ..core.fabric_metric import rest_metric
-from . import animation_cache, body, cloth_drag, hidden_pieces, shape_object, state, store
+from . import animation_cache, body, cloth_drag, field_edit, hidden_pieces, shape_object, state, store
 
 _display = None
 _others = {}
@@ -126,13 +126,14 @@ class Display:
 
     def valid(self):
         root, obj = bpy.data.objects.get(self.root), bpy.data.objects.get(self.object)
+        preview = field_edit.pending.get(root) if not self.stopped else None
         if self.stopped:
             target = bpy.context.scene.designblender.body
             chosen = None if target is None else (target.name, target.session_uid, target.matrix_world)
             if chosen != self.body:
                 return False
         return (root is not None and root.session_uid == self.root_uid
-                and root.get(store.PROPERTY) == self.document
+                and (root.get(store.PROPERTY) == self.document or preview is not None and preview.text == self.document)
                 and obj is not None and obj.session_uid == self.object_uid
                 and obj.type == 'MESH' and obj.data.session_uid == self.mesh_uid
                 and obj.mode == 'OBJECT' and shape_object.world_matrix(obj) == self.matrix)

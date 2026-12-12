@@ -10,6 +10,7 @@ from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
 from .. import solver
+from ..core.document import DocumentError
 from ..core.meshing import MeshError
 from ..core.placement import PlacementError
 from ..solver.runner import Runner
@@ -47,6 +48,10 @@ def member(root):
     return next((m for m in _operator.members if m.root == root.name), None) if _operator and root else None
 
 
+def _finishing(settings):
+    return settings.stop_when_settled and (_runner.hanging or _runner.state == "settled")
+
+
 def _fabric_edit(run, context):
     """Accept a fabric change only if the same cloth is still on screen."""
     from ..core import colorways, document
@@ -73,12 +78,35 @@ def _fabric_edit(run, context):
             item.saved = saved
         return False
     for item, _, _, new in edits:
-        if item.pins_changed:
-            for piece in new.pieces:
-                piece.pins = item.garment.piece(piece.id).pins
-            new.next_id = max(new.next_id, item.garment.next_id)
-        item.garment = new
+        # keep() merges live pins, including their records in every size.
+        if not item.pins_changed:
+            item.garment = new
     return True
+
+
+def _restart(run, context):
+    """Rebuild masses and contacts without baking Fit into the pattern."""
+    global _message
+    _runner.stop()
+    reached, target = _runner.shown_scale, _runner.fit_target
+    size, steam_changed = run.size, run.steam_changed
+    roots = [bpy.data.objects[item.root] for item in run.members]
+    try:
+        for item, root in zip(run.members, roots):
+            drape_run.keep(item, root, bpy.data.objects[item.shape], 1., False)
+        run._start(context, fit=(reached, target))
+    except (solver.SolverError, MeshError, PlacementError, body.BodyError, DocumentError) as error:
+        run.members = []
+        _stop()
+        if reached != 1:
+            from . import fit
+            for root in roots:
+                fit.keep(root, reached)
+        _message = str(error)
+        run.report({"ERROR"}, _message)
+        return {"FINISHED"}
+    run.size, run.steam_changed = size, steam_changed
+    return {"PASS_THROUGH"}
 
 
 def _stop():
@@ -154,7 +182,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
-    def _start(self, context):
+    def _start(self, context, fit=(1., 1.)):
         global _runner
         settings = context.scene.designblender_simulation
         if abs(context.scene.unit_settings.scale_length - 1) > 1e-6:
@@ -211,6 +239,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         fit_map.clear()
         for member in self.members:
             drape_run.begin(member, bodies)
+            member.fit_display.update(bpy.data.objects[member.shape], member.positions, fit[0])
         seam_view._display, fit_map._display = self.sewing, self.fit_display
         seam_view._others = {m.root: m.sewing for m in self.members if m is not self}
         fit_map._others = {m.root: m.fit_display for m in self.members if m is not self}
@@ -219,7 +248,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
             backend = cloth_scene.Backend(backend, [name for name, _, _ in entries])
         self.runner = _runner = Runner(backend, combined, bodies, _GRAVITY if settings.gravity else 0.0,
                                        0.0 if settings.floor else None, winds=self.winds,
-                                       stop_when_settled=settings.stop_when_settled)
+                                       stop_when_settled=settings.stop_when_settled, fit=fit)
         for member in self.members:
             region = ranges[next(i for i, entry in enumerate(entries) if entry[0] == member.root)]
             drape_run.attach(member, self.runner, region)
@@ -246,7 +275,6 @@ class DESIGNBLENDER_OT_simulate(Operator):
         return None
 
     def modal(self, context, event):
-        global _message
         if self.runner is not _runner:  # ended by undo or loading a file
             return {"CANCELLED"}  # unlike FINISHED, adds no undo step
         undo = event.type == "Z" and (event.ctrl or event.oskey)
@@ -259,30 +287,19 @@ class DESIGNBLENDER_OT_simulate(Operator):
             return {"PASS_THROUGH"}
 
         settings = context.scene.designblender_simulation
-        changed = self._changed(context)
-        if (changed == "garment" and event.type == "TIMER" and settings.stop_when_settled
-                and (_runner.hanging or _runner.state == "settled")):
+        finishing = _finishing(settings)
+        if finishing and event.type == "TIMER":
             from . import field_edit
-            # A slider previews several values before release or cancellation.
+            # Wait for release or cancellation before comparing whole patterns.
             if any(bpy.data.objects.get(item.root) in field_edit.pending for item in self.members):
                 return {"PASS_THROUGH"}
+        changed = self._changed(context)
+        if changed == "garment" and (finishing or _runner.stopping):
             if not _fabric_edit(self, context):
                 return self._finish(context, "Stopped because the garment changed")
-            # Thickness changes the contact gap and density changes the masses.
-            # Start from the visible cloth with the new fabric, in this undo step.
-            _runner.stop()
-            for item in self.members:
-                drape_run.keep(item, bpy.data.objects[item.root], bpy.data.objects[item.shape],
-                               _runner.shown_scale, False)
-            try:
-                self._start(context)
-            except (solver.SolverError, MeshError, PlacementError, body.BodyError) as error:
-                self.members = []
-                _stop()
-                _message = str(error)
-                self.report({"ERROR"}, _message)
-                return {"FINISHED"}
-            return {"PASS_THROUGH"}
+            if not _runner.stopping:
+                return _restart(self, context)
+            changed = None
         if changed:
             return self._finish(context, f"Stopped because the {changed} changed")
         _runner.set_stop_when_settled(settings.stop_when_settled)
@@ -327,7 +344,10 @@ class DESIGNBLENDER_OT_simulate(Operator):
         if current == "stopped":
             return self._finish(context, "Stopped")
         if current == "settled" and settings.stop_when_settled:
-            return self._finish(context, "Settled")
+            message = "Settled"
+            if _runner.hang_warning:
+                message = _runner.hang_warning + ". Kept the first drape"
+            return self._finish(context, message)
         return {"PASS_THROUGH"}
 
     def cancel(self, context):  # Blender closed the window or is quitting
@@ -531,10 +551,15 @@ def _before_save(*_):
     if _operator is None or _before_saving:  # saving animation files saves twice
         return
     scene = bpy.data.scenes[_operator.scene]
-    for member in _operator.members:
+    # Save can arrive between a slider release and the next simulation timer.
+    # Restore the old comparison text afterwards so the timer still restarts.
+    original = [(member, member.saved) for member in _operator.members]
+    if _finishing(scene.designblender_simulation) or _runner.stopping:
+        _fabric_edit(_operator, bpy.context)
+    for member, saved in original:
         if drape_run.changed(member, scene):  # this run is about to end
             continue
-        _before_saving.append((member, drape_run.before_save(member)))
+        _before_saving.append((member, drape_run.before_save(member, saved)))
         drape_run.keep(member, bpy.data.objects[member.root], bpy.data.objects[member.shape],
                        _runner.shown_scale, _operator.settled)
 

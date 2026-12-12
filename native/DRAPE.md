@@ -56,15 +56,22 @@ contact and element bounds and lower the energy.
 
 The runner compares the largest point movement over four iterations with
 0.5 mm in working coordinates. It allows at most 36 iterations through
-2,000 cloth points and 12 above that. For larger garments it returns a shape
+2,000 moving cloth points and 12 above that. Frozen points and Keep Still
+garments do not count toward the limit. For larger garments it returns a shape
 every iteration. The sparse factor helps choose three successive directions,
 with fresh forces and matrix products each time. The cap limits the wait on
 fine meshes and while contacts are still sliding. A garment can hit this cap
 well before reaching force balance.
 
+With Floor on, the search limits downward moves before checking contacts.
+The energy and curvature include the floor band, with friction based on the
+load at the start of each iteration. The floor force is applied once.
+
 Only checked batches reach the display. Opening a seam, a crossing, a point
 inside the body or below the floor, or a solver refusal restores the sewn
-rest shape. `dbs_end_hang` restores the stepping state so an edit can wake
+rest shape. The panel reports when this happens, including when the mesh
+exceeds the memory budget for static rows.
+`dbs_end_hang` restores the stepping state so an edit can wake
 the cloth. A successful pass resumes at the last checked positions with zero
 velocity. Wind skips the pass. Recording uses timed steps throughout.
 

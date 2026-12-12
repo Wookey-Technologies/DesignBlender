@@ -1032,6 +1032,24 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited,bool
     struct Row { std::array<uint32_t,10> ids{};std::array<Vec3,10> jac{};unsigned count=0;double k=0; };
     auto batch=epoch();std::vector<Row> rows;std::vector<std::pair<uint32_t,uint32_t>> entries;
     SpeedScope rowProfile(SpeedKernel::StaticRows);
+    const double cap=.425*queryRadius*retryScale;
+    if(garment&&std::isfinite(floorZ)){
+        // Include points that can reach the floor band in this move. These
+        // contacts supply the energy and curvature only. Leave the force
+        // lookup alone because physicalBlock already applies the floor.
+        for(auto v:topology.colors.ids){
+            const auto& mesh=topology.meshes[topology.vertexMesh[v]];
+            double gap=mesh.halfThickness+.0005;
+            if(positions.z[v]-floorZ>=gap+cap)continue;
+            Contact floor{};
+            floor.vertices.fill(v);floor.weights[0]=1;
+            floor.normal={0,0,1};floor.offset={0,0,floorZ};
+            floor.gap=gap;floor.supportArea=vertexAreas[v];
+            floor.friction=std::sqrt(mesh.friction*.3);
+            batch.contacts.push_back(floor);
+        }
+        lagFriction(batch,positions,contactStiffness);
+    }
     lastFrozenEnergy=objective(positions,batch,frictionReference,dt);
     size_t activeFaces=0,activeVertices=0;for(auto m:topology.meshes)if(m.active){activeFaces+=m.faceEnd-m.faceBegin;activeVertices+=m.vertexEnd-m.vertexBegin;}
     size_t rowBudget=10*activeFaces+bendWeights.size()+7*seams.stitches.size()+seams.bends.size()+3*batch.contacts.size()+6*activeVertices+3*recoveryGuidesFrozen.size();
@@ -1218,8 +1236,11 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited,bool
     if(inner(gradient,direction)>=0)for(uint32_t v=0;v<direction.size();++v)direction.set(v,-gradient.get(v)*1e-5);
     settleMetrics.linearRelativeResidual=std::sqrt(inner(residual,residual)/std::max(initialNorm,1e-30));
     auto attempt=[&](Soa3& intent,bool common,bool allowTiny=false){SpeedScope lineProfile(SpeedKernel::LineSearch);double longest=0;for(auto v:active)longest=std::max(longest,length(intent.get(v)));
-        double cap=.425*queryRadius*retryScale;
         if(longest>cap)for(auto v:active)intent.set(v,intent.get(v)*(cap/longest));
+        // Leave the same clearance as ordinary steps before checking the
+        // resulting direction against the cloth and body.
+        if(garment&&std::isfinite(floorZ))for(auto v:active)
+            intent.z[v]=std::max(intent.z[v],-.85*std::max(0.,positions.z[v]-floorZ));
         auto bounds=truncate(topology,positions,intent,batch,boundMode,.85,common,parallelFor,&datWorkspace);metrics.limited+=bounds.limited;metrics.uncertified+=bounds.uncertified;
         std::vector<uint8_t> proposedLimited(positions.size(),0);
         for(auto v:active){bounds.fractions[v]*=skinOffsetFraction(v,positions.get(v),intent.get(v)*bounds.fractions[v]);if(bounds.fractions[v]<.999&&length(intent.get(v))>1e-12)proposedLimited[v]=1;intent.set(v,intent.get(v)*bounds.fractions[v]);}

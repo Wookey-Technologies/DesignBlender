@@ -38,15 +38,17 @@ class Runner:
     """
 
     def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None, animation=False, winds=(),
-                 stop_when_settled=False):
+                 stop_when_settled=False, fit=(1., 1.)):
         self.state = "starting"
         self.error = ""
         self.steps = 0
         self.revision = self.shown_revision = self.shown_steps = 0
         self.shown_busy = False
-        self.fit_target = self.rest_scale = self.shown_scale = 1.0
+        self.shown_scale, self.fit_target = fit
+        self.rest_scale = self.shown_scale
         self.tight = False
         self.hanging = False
+        self.hang_warning = ""
         self._auto = stop_when_settled
         self._lock = threading.Condition()
         self._stopping = threading.Event()
@@ -56,7 +58,7 @@ class Runner:
         self._pins = None
         self._held = False
         self._latest = None
-        self._latest_scale = 1.0
+        self._latest_scale = self.shown_scale
         self._latest_progress = (0, 0, False)
         self._steam = self.shown_steam = self._latest_steam = None
         self._steam_locked = np.all(data.locked[data.triangles], axis=1)
@@ -83,6 +85,7 @@ class Runner:
     def _wake(self):
         self.revision += 1
         self.hanging = False
+        self.hang_warning = ""
         if self.state == "settled":
             self.state = "running"
         self._lock.notify()
@@ -148,6 +151,10 @@ class Runner:
         with self._lock:
             self._wake()
             self._pins = list(pins)
+
+    @property
+    def stopping(self):
+        return self._stopping.is_set()
 
     def stop(self, wait=True):
         """Stop after the current step. Starting can take seconds to stop."""
@@ -248,7 +255,7 @@ class Runner:
     def _hang(self, simulation, data, resting, revision):
         # Check movement over the same window even when large meshes need
         # smaller batches to keep Stop and the cloth tools responsive.
-        dense = len(resting) > 2000
+        dense = np.count_nonzero(~data.locked) > 2000
         batch = 1 if dense else _HANG_WINDOW
         iterations = _DENSE_LIMIT if dense else _HANG_LIMIT
         limit = _HANG_STILL * data.working_unit()
@@ -265,11 +272,14 @@ class Runner:
                     if np.max(np.linalg.norm(positions - before, axis=1)) < limit:
                         break
                     before = positions
-        except SolverError:
+        except SolverError as error:
             # The sewn drape was already usable. Discard the entire pass.
             keep = False
             with self._lock:
                 self._latest = resting
+                if self.revision == revision:
+                    self.hang_warning = ("Mesh too dense for the final pass" if "scratch budget" in str(error)
+                                         else "Could not finish the final pass")
         finally:
             simulation.end_hang(keep)
 
@@ -286,7 +296,12 @@ class Runner:
             still = _STILL * max((np.linalg.norm(np.ptp(data.rest[groups == k], axis=0)) for k in active), default=0)
             before, since = None, 0
             blowing = False
-            target = scale = 1.0
+            # A fabric edit restarts from the shown drape. Fit still refers
+            # to the original pattern for the whole Simulate action.
+            target = self.fit_target
+            scale = self.shown_scale
+            if scale != 1:
+                scale = simulation.set_rest_scale(scale)
             steam_target = steam_scale = None
             while not self._stopping.is_set():
                 with self._lock:
