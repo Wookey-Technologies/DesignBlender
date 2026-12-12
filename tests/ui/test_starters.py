@@ -318,6 +318,10 @@ def test_starters_around_body_tail_drag(ui):
     axis = np.array(root.matrix_world)[:3, 2]
     assert axis @ Vector((-.23, 0., -.10)).normalized() > .97
     assert root.location.x < -.57
+    # The start ring tilts away from the click. The cuff must still
+    # end at the release, even after the flat panels move off the joint.
+    positions = shape_object.read(shape_object.find(root)).positions
+    assert abs(((positions - end) @ axis).max()) < .012
     ui.screenshot("starters_tail_created")
 
 

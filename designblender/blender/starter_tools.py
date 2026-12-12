@@ -923,6 +923,34 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
 # --- Around Body interactive modal operator ------------------------------
 
 
+def _around_body_mesh(context, target):
+    # Collision repair can cap a hole or thicken an open sheet.
+    surface = body.read(context, target, require_closed=False)
+    mesh = starters.prepare_cross_section_mesh(surface.positions, surface.triangles)
+    tree = BVHTree.FromPolygons(surface.positions.tolist(), surface.triangles.tolist(), all_triangles=True)
+    return mesh, tree
+
+
+def _measure_drag(mesh, kind, section, travel):
+    """Measure from the ring center once the pointer has moved away from the click."""
+    if abs(travel) <= section.drag_threshold:
+        return starters.around_body_properties(kind, section), section.center, None
+
+    offset = travel + float((section.point - section.center) @ section.direction)
+    if offset * travel <= 0 or abs(offset) <= section.drag_threshold:
+        raise StarterError("Drag farther past the start ring")
+    sampled = mesh.cross_section_at_offset(section, offset)
+    if sampled is not None:
+        _, center, _, loop = sampled
+    elif kind == "tube":
+        raise StarterError("No closed loop on this part. Try a shorter drag")
+    else:
+        center = section.center + offset * section.direction
+        loop = section.loop + offset * section.direction
+    props = starters.around_body_properties(kind, section, drag_offset=offset, end_section=sampled)
+    return props, center, loop
+
+
 def _closest_param_on_line(line_origin, line_dir, ray_origin, ray_dir):
     """Signed parameter s along line (line_origin + s * line_dir) closest to ray."""
     d1 = np.asarray(line_dir, dtype=float)
@@ -1077,31 +1105,23 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
     def _update_drag(self, context, event):
         sec = self._locked_section
         ray_origin, ray_dir, _, _ = self._raycast_body(context, event)
+        self._drag_properties = self._drag_end_center = self._drag_end_loop = None
         if ray_origin is None:
             return
-        # Start the drag at the click. At a joint the ring can be tilted,
-        # so the click and its center can be some distance apart along the axis.
-        offset = _closest_param_on_line(sec.point, sec.direction, np.array(ray_origin), np.array(ray_dir))
-        self._drag_end_center = sec.center + offset * sec.direction
-        self._drag_end_loop = None
-        sampled = None
-        if abs(offset) > sec.drag_threshold:
-            sampled = self._section_mesh.cross_section_at_offset(sec, offset)
-            if sampled is not None:
-                _, self._drag_end_center, _, self._drag_end_loop = sampled
-            elif self.kind == "tube":
-                self._drag_properties = None
-                context.area.header_text_set("No closed loop on this part — drag closer or Esc to cancel")
-                context.area.tag_redraw()
-                return
-            else:
-                self._drag_end_loop = sec.loop + offset * sec.direction
-
-        props = starters.around_body_properties(self.kind, sec, drag_offset=offset, end_section=sampled)
+        travel = _closest_param_on_line(sec.point, sec.direction, ray_origin, ray_dir)
+        try:
+            props, self._drag_end_center, self._drag_end_loop = _measure_drag(self._section_mesh, self.kind, sec, travel)
+        except StarterError as error:
+            self._preview_message = str(error)
+            context.area.header_text_set(f"{error} — Esc to cancel")
+            context.area.tag_redraw()
+            return
         self._drag_properties = props
         girth_txt = state.format_length(context, sec.girth)
         len_txt = state.format_length(context, props["length"])
-        extra = f", end {state.format_length(context, props['end_girth'])}" if self.kind == "tube" and sampled else ""
+        extra = ""
+        if self.kind == "tube" and self._drag_end_loop is not None:
+            extra = f", end {state.format_length(context, props['end_girth'])}"
         context.area.header_text_set(f"Start {girth_txt}{extra}, length {len_txt} — release to create (Esc to cancel)")
         context.area.tag_redraw()
 
@@ -1121,18 +1141,10 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
             return {"CANCELLED"}
         target = context.scene.designblender.body
         try:
-            # Collision repair can cap a hole or thicken an open sheet.
-            # Measure only the surface the user can click.
-            surface = body.read(context, target, require_closed=False)
-            self._section_mesh = starters.prepare_cross_section_mesh(surface.positions, surface.triangles)
+            self._section_mesh, self._bvh = _around_body_mesh(context, target)
         except (body.BodyError, StarterError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        self._bvh = BVHTree.FromPolygons(
-            surface.positions.tolist(),
-            surface.triangles.tolist(),
-            all_triangles=True,
-        )
         self._last_hover_co = None
         self._dragging = False
         self._handler = SpaceView3D.draw_handler_add(_draw_around_preview, (self,), "WINDOW", "POST_VIEW")
@@ -1170,7 +1182,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
             self._update_drag(context, event)
             self._cleanup(context)
             if self._drag_properties is None:
-                self.report({"WARNING"}, "No closed loop on this part. Try a shorter drag")
+                self.report({"WARNING"}, self._preview_message)
                 return {"CANCELLED"}
             self.at_cursor = False
             self._apply_defaults(self._drag_properties)

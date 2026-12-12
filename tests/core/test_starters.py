@@ -2,6 +2,7 @@
 import dataclasses
 import math
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -399,6 +400,24 @@ class CrossSectionFinderTest(unittest.TestCase):
             self.assertAlmostEqual(girth / math.tau, .034 - end * .052 / .48, delta=.001)
             np.testing.assert_allclose(center, [0., 0., end], atol=.001)
 
+    def test_drag_to_a_narrow_tip_uses_the_local_radius(self):
+        mesh = starters.prepare_cross_section_mesh(*_make_cylinder(.07, .30, n_seg=48, n_rings=2, r_top=.005))
+        for start, end in ((-.095, .14), (.14, -.095)):
+            section = mesh.find_cross_section([.0375 - start * .065 / .30, 0., start])
+            sampled = mesh.cross_section_at_offset(section, (end - start) * section.direction[2])
+            self.assertIsNotNone(sampled)
+            self.assertAlmostEqual(sampled[0] / math.tau, .0375 - end * .065 / .30, delta=.0002)
+            np.testing.assert_allclose(sampled[1], [0., 0., end], atol=.0002)
+
+    def test_loose_vertex_does_not_change_a_tiny_translated_ring(self):
+        vertices, triangles = _make_cylinder(.00067, .006)
+        vertices[:, 0] += 10.
+        point = [10.00067, 0., 0.]
+        clean = starters.find_cross_section(vertices, triangles, point)
+        loose = starters.find_cross_section(np.vstack([vertices, np.zeros(3)]), triangles, point)
+        self.assertAlmostEqual(loose.girth, clean.girth)
+        np.testing.assert_allclose(loose.center, clean.center)
+
     def test_y_branch_isolates_clicked_limb(self):
         trunk = _make_cylinder(radius=0.09, length=0.60, transform=_rot_matrix((0, 0, 1), 0.0, (0, 0, 0.30)))
         left_arm = _make_cylinder(radius=0.055, length=0.55, transform=_rot_matrix((0, 1, 0), math.radians(38), (0.18, 0, 0.72)))
@@ -448,6 +467,18 @@ class CrossSectionFinderTest(unittest.TestCase):
         self.assertAlmostEqual(sec.girth, expected, delta=0.05 * expected)
         self.assertGreater(abs(float(sec.direction[2])), 0.96)
 
+    def test_union_batches_containment_checks_on_overlapping_shells(self):
+        angle = np.linspace(0, math.tau, 128, endpoint=False)
+        ring = np.column_stack([np.cos(angle), np.sin(angle), np.zeros_like(angle)])
+        loops = [ring + [x, 0., 0.] for x in (-1., 0., 1.)]
+        x, y, z = np.eye(3)
+        with patch.object(polylines, "contains", wraps=polylines.contains) as contains:
+            outline = starters._outer_union_loop(loops, x, y, 0, -2 * x, z)
+        # The work in the hover handler should scale with shells, not edges.
+        self.assertLessEqual(contains.call_count, 3 * len(loops))
+        self.assertAlmostEqual(starters._loop_metrics(outline, x, y)[0], 10 * math.pi / 3, delta=.01)
+        self.assertAlmostEqual(np.ptp(outline[:, 0]), 4.)
+
     def test_short_stub_on_a_wider_closed_part(self):
         # The stub is shorter than its radius and overlaps the other part.
         base = _make_cylinder(.15, .32, n_seg=18, n_rings=4)
@@ -479,6 +510,21 @@ class CrossSectionFinderTest(unittest.TestCase):
         section = mesh.find_cross_section([.04, 0., 0.])
         self.assertIsNotNone(mesh.cross_section_at_offset(section, .06))
         self.assertIsNone(mesh.cross_section_at_offset(section, .22))
+
+    def test_drag_cannot_skip_a_gap_between_aligned_parts(self):
+        for gap in (.015, .0001):
+            lower, faces = _make_cylinder(.04, .20)
+            turn = _rot_matrix((1., 2., 3.), 1.2)[:3, :3]
+            upper = lower + [.01, 0., .2 + gap]
+            # Another limb alongside the gap must not count as a bridge.
+            side, tris = _make_cylinder(.04, .65)
+            mesh = starters.prepare_cross_section_mesh(*_merge_meshes(
+                (lower @ turn.T, faces), (upper @ turn.T, faces), ((side + [.066, .06, 0.]) @ turn.T, tris)))
+            section = mesh.find_cross_section(turn @ [.04, 0., .035])
+            sign = section.direction @ turn[:, 2]
+            self.assertIsNotNone(mesh.cross_section_at_offset(section, .06 * sign))
+            for distance in (.09, .11, .14, .165, .195):
+                self.assertIsNone(mesh.cross_section_at_offset(section, distance * sign))
 
 
 # --- Human guide integration, ID renewal and merging --------------------------

@@ -73,16 +73,12 @@ def around(context, avatar, kind, part):
     """Use the interactive click and drag, including its refusal for other starters."""
     if kind not in starters.AROUND_BODY_KINDS:
         return starters.around_body_properties(kind, None)
-    surface = body.read(context, avatar.object)
-    tree = BVHTree.FromPolygons(surface.positions.tolist(), surface.triangles.tolist(), all_triangles=True)
+    mesh, tree = starter_tools._around_body_mesh(context, avatar.object)
     (point, normal, _, _), (end, _, _, _) = (tree.find_nearest(Vector(p)) for p in avatar.parts[part])
-    scale = starter_tools._body_scale(context)
-    mesh = starters.prepare_cross_section_mesh(surface.positions, surface.triangles)
-    section = starters.find_cross_section(mesh, None, np.array(point), np.array(normal))
-    offset = float(np.array(end - point) @ section.direction)
-    sampled = starters.cross_section_at_offset(mesh, None, section, offset)
-    return starters.around_body_properties(kind, section, drag_offset=offset, end_section=sampled,
-                                           body_scale=scale)
+    section = mesh.find_cross_section(point, normal)
+    travel = float((np.array(end) - section.point) @ section.direction)
+    props, _, _ = starter_tools._measure_drag(mesh, kind, section, travel)
+    return props
 
 
 def starting_placement_problems(context, avatar, root, kind, part=None):

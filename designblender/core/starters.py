@@ -293,6 +293,12 @@ def _weld_mesh(vertices, triangles):
         raise StarterError("Body mesh has no usable geometry")
     if tris.ndim != 2 or tris.shape[1] != 3 or len(tris) < 1:
         raise StarterError("Body mesh has no triangles")
+    # Loose vertices must not set the weld tolerance or minimum ring size.
+    used = np.zeros(len(verts), dtype=bool)
+    used[tris] = True
+    if not used.all():
+        verts = verts[used]
+        tris = (used.cumsum() - 1)[tris]
     if not np.isfinite(verts).all():
         raise StarterError("Body mesh has invalid coordinates")
     lo, hi = verts.min(axis=0), verts.max(axis=0)
@@ -449,7 +455,8 @@ def _chain_slice_loops(verts, tri, above, c):
     for seg_i in range(m):
         a = e1_list[seg_i]
         b = e2_list[seg_i]
-        if a == b:
+        # Coincident shells can contribute the same edge many times.
+        if a == b or g0.get(a) == b or g1.get(a) == b:
             continue
         pt_idx[a] = 2 * seg_i
         pt_idx[b] = 2 * seg_i + 1
@@ -599,13 +606,13 @@ def _loop_point_distance(loop, point):
     return float(np.sqrt(np.min(np.sum((proj - point) ** 2, axis=1))))
 
 
-def _outer_union_loop(loops, e1, e2, hit_idx, origin, normal):
+def _outer_union_loop(loops, e1, e2, hit_idx, origin, normal, limit=math.inf):
     """Merge any closed 2D loops overlapping loops[hit_idx] into their outer boundary."""
-    projs = [np.column_stack([lp @ e1, lp @ e2]) for lp in loops]
     n = len(loops)
     if n == 1:
         return loops[0]
 
+    projs = [np.column_stack([lp @ e1, lp @ e2]) for lp in loops]
     bboxes = [(p.min(axis=0), p.max(axis=0)) for p in projs]
 
     def touches(i, j):
@@ -624,6 +631,9 @@ def _outer_union_loop(loops, e1, e2, hit_idx, origin, normal):
     stack = [hit_idx]
     while stack:
         i = stack.pop()
+        # The outside ring must reach at least this far and come back.
+        if math.isfinite(limit) and 2 * np.linalg.norm(loops[i] - origin, axis=1).max() > limit:
+            return None
         for j in range(n):
             if j not in comp and touches(i, j):
                 comp.add(j)
@@ -634,50 +644,49 @@ def _outer_union_loop(loops, e1, e2, hit_idx, origin, normal):
     comp_list = sorted(comp)
     closed_polys = [np.vstack([projs[i], projs[i][:1]]) for i in comp_list]
 
-    # Split each polygon's edges at intersections with other polygons in the component.
-    outer_segs = []
-    for k, poly in enumerate(closed_polys):
-        a_pts, b_pts = poly[:-1], poly[1:]
-        for seg_idx in range(len(a_pts)):
-            a, b = a_pts[seg_idx], b_pts[seg_idx]
-            da = b - a
-            ts = [0.0, 1.0]
-            for m, other in enumerate(closed_polys):
-                if m == k:
-                    continue
-                c_pts, d_pts = other[:-1], other[1:]
-                db = d_pts - c_pts
-                denom = da[0] * db[:, 1] - da[1] * db[:, 0]
-                valid = np.abs(denom) > 1e-12
-                if not np.any(valid):
-                    continue
-                diff = c_pts[valid] - a
-                den = denom[valid]
-                t = (diff[:, 0] * db[valid, 1] - diff[:, 1] * db[valid, 0]) / den
-                u = (diff[:, 0] * da[1] - diff[:, 1] * da[0]) / den
-                hit = (t > 1e-7) & (t < 1.0 - 1e-7) & (u >= -1e-7) & (u <= 1.0 + 1e-7)
-                if np.any(hit):
-                    ts.extend(t[hit].tolist())
-            ts = sorted(set(round(v, 9) for v in ts))
-            for t0, t1 in zip(ts[:-1], ts[1:]):
-                if t1 - t0 < 1e-7:
-                    continue
-                p0 = a + t0 * da
-                p1 = a + t1 * da
-                mid = 0.5 * (p0 + p1)
-                inside_other = any(
-                    bool(polylines.contains(closed_polys[m], mid[None])[0])
-                    for m in range(len(closed_polys)) if m != k
-                )
-                if not inside_other:
-                    outer_segs.append((p0, p1))
+    # Split all crossing edges together. Classify the resulting midpoints
+    # once per polygon, even on a body made of many intersecting shells.
+    a = np.vstack([poly[:-1] for poly in closed_polys])
+    edges = np.vstack([np.diff(poly, axis=0) for poly in closed_polys])
+    owner = np.repeat(np.arange(len(comp_list)), [len(poly) - 1 for poly in closed_polys])
+    # Small sections fit in one symmetric box test. Batch large ones.
+    if len(a) <= 512:
+        x, y = np.minimum(a, a + edges).T
+        xmax, ymax = np.maximum(a, a + edges).T
+        overlap = (x[:, None] <= xmax) & (y[:, None] <= ymax)
+        i, j = np.nonzero(overlap & overlap.T)
+    else:
+        i, j = polylines.candidates(a, a + edges, a, a + edges)
+    pairs = (i < j) & (owner[i] != owner[j])
+    i, j = i[pairs], j[pairs]
+    den = polylines._cross(edges[i], edges[j])
+    valid = np.abs(den) > 1e-12
+    i, j, den = i[valid], j[valid], den[valid]
+    diff = a[j] - a[i]
+    t = polylines._cross(diff, edges[j]) / den
+    u = polylines._cross(diff, edges[i]) / den
+    hit = (t >= -1e-7) & (t <= 1 + 1e-7) & (u >= -1e-7) & (u <= 1 + 1e-7)
 
-    if len(outer_segs) < 3:
+    # Sort split points along their edges, including both original ends.
+    ids = np.arange(len(a))
+    edge = np.r_[ids, ids, i[hit], j[hit]]
+    at = np.r_[np.zeros(len(a)), np.ones(len(a)), t[hit], u[hit]].clip(0, 1)
+    order = np.lexsort((at, edge))
+    edge, at = edge[order], at[order]
+    points = a[edge] + at[:, None] * edges[edge]
+    keep = (edge[1:] == edge[:-1]) & (np.diff(at) > 1e-7)
+    mid = (points[1:] + points[:-1]) * 0.5
+    for k, poly in enumerate(closed_polys):
+        lo, hi = bboxes[comp_list[k]]
+        test = keep & (owner[edge[:-1]] != k) & ((mid >= lo) & (mid <= hi)).all(axis=1)
+        if test.any():
+            keep[test] = ~polylines.contains(poly, mid[test])
+    if keep.sum() < 3:
         return loops[hit_idx]
 
     # Chain outer 2D segments into closed loop(s) and return the largest / hit one.
-    all_pts = np.array([p for seg in outer_segs for p in seg], dtype=float)
-    span = float(np.ptp(all_pts, axis=0).max())
+    starts, ends = points[:-1][keep], points[1:][keep]
+    span = float(np.ptp(np.vstack([starts, ends]), axis=0).max())
     snap = max(1e-5 * span, 1e-8)
 
     def key_of(pt):
@@ -685,7 +694,7 @@ def _outer_union_loop(loops, e1, e2, hit_idx, origin, normal):
 
     adj = {}
     coords = {}
-    for p0, p1 in outer_segs:
+    for p0, p1 in zip(starts, ends):
         k0, k1 = key_of(p0), key_of(p1)
         if k0 == k1:
             continue
@@ -748,7 +757,7 @@ def _loop_metrics(loop, e1, e2):
     return perim, area, center, max_r
 
 
-def _neighbor_section(mesh, center, axis, offset, ref_girth, ref_max_r, eps):
+def _neighbor_section(mesh, center, axis, offset, ref_girth, ref_max_r, eps, *, tilted=False):
     """Slice parallel to `axis` at signed `offset` from `center` on the same limb."""
     scale = mesh.scale
     min_perim = 1e-3 * scale
@@ -784,7 +793,11 @@ def _neighbor_section(mesh, center, axis, offset, ref_girth, ref_max_r, eps):
         return None
     diff = c_lp - target
     lat = float(np.linalg.norm(diff - float(diff @ axis) * axis))
-    if lat > max(0.95 * abs_off, 0.35 * ref_max_r) or lat > max(max_r, ref_max_r):
+    # A tilted opening can be nearly 60 degrees from square. Its parallel
+    # neighbor slides sideways even when the branch runs straight.
+    drift = math.tan(math.radians(60)) * abs_off if tilted else min(
+        max(max_r, ref_max_r), max(0.95 * abs_off, 0.35 * ref_max_r))
+    if lat > drift:
         return None
     return perim, c_lp, max_r, loop
 
@@ -890,7 +903,7 @@ def _branch_section(mesh, best, evaluate_normal, surface_normal, eps):
     girth, center = best.girth, best.center
     radius = girth / math.tau
     for offset in (radius, -radius):
-        neighbor = _neighbor_section(mesh, center, best.normal, offset, girth, best.max_radius, eps)
+        neighbor = _neighbor_section(mesh, center, best.normal, offset, girth, best.max_radius, eps, tilted=True)
         if neighbor is None or not 0.55 * girth <= neighbor[0] <= 1.15 * girth:
             continue
         axis = _unit(neighbor[1] - center)
@@ -936,18 +949,16 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
             return None
         best_hit = None
         for idx, lp in enumerate(loops):
+            if len(loops) > 1 and ((lp.min(axis=0) > snapped + hit_tol).any()
+                                   or (lp.max(axis=0) < snapped - hit_tol).any()):
+                continue
             dist = _loop_point_distance(lp, snapped)
             if dist <= hit_tol and (best_hit is None or dist < best_hit[0]):
                 best_hit = (dist, idx)
         if best_hit is None:
             return None
-        # A loop must get to its farthest point and back. Skip expensive
-        # unions of overlapping parts if even that is already too long.
-        if len(loops) > 1 and math.isfinite(limit):
-            if 2 * np.linalg.norm(loops[best_hit[1]] - snapped, axis=1).max() > limit:
-                return None
-        loop = _outer_union_loop(loops, e1, e2, best_hit[1], snapped, n)
-        if _loop_point_distance(loop, snapped) > hit_tol * 2.5:
+        loop = _outer_union_loop(loops, e1, e2, best_hit[1], snapped, n, limit)
+        if loop is None or _loop_point_distance(loop, snapped) > hit_tol * 2.5:
             return None
         perim, area, center, max_r = _loop_metrics(loop, e1, e2)
         if perim < min_perim or area < min_area:
@@ -976,6 +987,10 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
     tilt = math.tan(math.radians(40)) * s_norm
     tilted = best_cut((sign * d + tilt for d in directions[::2] for sign in (1, -1)),
                       0.65 * best.girth if best else math.inf)
+    if tilted:
+        # A branch close to the trunk may only separate at a steeper angle.
+        tilt = math.tan(math.radians(55)) * s_norm
+        tilted = best_cut((sign * d + tilt for d in directions[::2] for sign in (1, -1)), tilted.cost) or tilted
     branch = _branch_section(mesh, tilted, evaluate_normal, s_norm, eps) if tilted else None
     if branch is not None:
         best, direction = branch
@@ -1009,19 +1024,43 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
     )
 
 
+def _spans_gap(mesh, start, end, axis, radius):
+    """Even matching rings can be on opposite sides of a narrow gap."""
+    eps = 1e-9 * mesh.scale
+    lo, hi = np.minimum(start, end) - radius, np.maximum(start, end) + radius
+    blocks = np.flatnonzero(((mesh.blk_max >= lo) & (mesh.blk_min <= hi)).all(axis=1))
+    points = mesh.verts[_block_triangles(mesh, blocks)]
+    # A parallel limb can pass through the box without entering the tube.
+    radial = np.cross(points - 0.5 * (start + end), axis)
+    nearby = (np.linalg.norm(radial, axis=2) <= radius + eps).any(axis=1)
+    # Project nearby triangles onto the drag axis. Their intervals must
+    # cover the whole step, including the space between sampled rings.
+    along = points[nearby] @ axis
+    a, b = sorted((start @ axis, end @ axis))
+    left, right = along.min(axis=1), along.max(axis=1)
+    order = np.argsort(left)
+    reach = np.maximum.accumulate(np.r_[a, right[order]])
+    return bool((np.minimum(left[order], b) > reach[:-1] + eps).any() or reach[-1] < b - eps)
+
+
 def cross_section_at_offset(vertices, triangles, section, offset):
     """Return (girth, center, max_radius, loop) on this part, or None past a joint or end."""
     mesh = vertices if isinstance(vertices, CrossSectionMesh) else prepare_cross_section_mesh(vertices, triangles)
     ring = section.girth, section.center, section.max_radius, section.loop
-    # A long taper can change girth a lot overall but little from one ring
-    # to the next. Sample about every diameter, bounding work during a drag.
-    steps = min(16, math.ceil(abs(offset) / (2 * section.radius)))
-    for _ in range(steps):
+    # Recompute the step from each new ring so samples get closer near
+    # the narrow end of a taper. Bound the work on every mouse move.
+    remaining = float(offset)
+    for budget in range(16, 0, -1):
+        if not remaining:
+            break
         girth, center, max_r, _ = ring
-        ring = _neighbor_section(mesh, center, section.direction, offset / steps,
+        steps = min(budget, math.ceil(abs(remaining) / (girth / math.tau)))
+        step = remaining / steps
+        ring = _neighbor_section(mesh, center, section.direction, step,
                                  girth, max_r, 1e-11 * mesh.scale)
-        if ring is None:
+        if ring is None or _spans_gap(mesh, center, ring[1], section.direction, max(max_r, ring[2])):
             return None
+        remaining -= step
     return ring
 
 
@@ -3237,8 +3276,10 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
     if has_drag:
         drag_dir = section.direction if drag_offset >= 0.0 else -section.direction
     else:
-        # Without a drag, Tubes extend along +direction while Skirts/Scarves hang along -direction.
-        drag_dir = section.direction if kind == "tube" else -section.direction
+        # Tubes follow the taper. Skirts and scarf tails hang with gravity.
+        drag_dir = section.direction
+        if kind != "tube" and drag_dir[2] > 0:
+            drag_dir = -drag_dir
 
     if not has_drag:
         end_section = None
@@ -3264,9 +3305,11 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
             if chord_len > shaky:
                 tube_dir = chord / chord_len
                 tube_len = chord_len
-        # Flat panels need to start clear of the far edge of an oblique
-        # opening. Keep the dragged end where the user put it.
-        advance = float(np.max((section.loop - section.center) @ drag_dir))
+        # Keep the measured girth, but only the width across the axis
+        # sets panel clearance. A tilted ring also extends along the axis.
+        opening = section.loop - section.center
+        props["start_max_radius"] = float(np.linalg.norm(np.cross(opening, drag_dir), axis=1).max())
+        advance = float(np.max(opening @ drag_dir))
         advance = min(max(0.0, advance), 0.5 * tube_len)
         start = section.center + advance * tube_dir
         tube_len -= advance
