@@ -100,8 +100,13 @@ def fold_fixture(create, distance):
         sim.close()
 
 
+def load_average():
+    # Windows has no system load average. Keep the JSON field as null there.
+    return os.getloadavg() if hasattr(os, "getloadavg") else None
+
+
 def measure(data, bodies, phase, threads, steps, create):
-    load = os.getloadavg()
+    load = load_average()
     with patch.object(sansar_clothfit._load(), "dbs_create", lambda _: create(threads)):
         sim = sansar_clothfit.start(data, bodies, gravity=0 if phase == "fold" else -9.81)
     values, cpu = [], time.process_time()
@@ -140,7 +145,7 @@ def main(arguments):
         sansar_clothfit.LIBRARY = os.path.abspath(os.environ["THREADS_LIBRARY"])
     create = sansar_clothfit._load().dbs_create
     records, workers = [], []
-    report = dict(machine=platform.platform(), cores=os.cpu_count(), initial_load=os.getloadavg(),
+    report = dict(machine=platform.platform(), cores=os.cpu_count(), initial_load=load_average(),
                   competing_workers=4 if args.competing else 0, body_refinements=args.body_refinements,
                   fold_coupon=args.fold, steps=args.steps, records=records)
     if sys.platform == "darwin":
