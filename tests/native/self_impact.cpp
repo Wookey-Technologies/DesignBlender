@@ -503,7 +503,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==24,"The solver with static fabric swatches needs library version 24");
+    require(dbs_version()==25,"Sewing under folds with static swatch support needs library version 25");
     for(bool still : {false,true})
     {
         dbs_session s(1);

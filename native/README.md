@@ -49,6 +49,25 @@ connected group; held groups must have a stalled center of mass. Fresh contacts,
 local swept limits and the element path check guard these corrections. No timestep,
 gravity, air drag or user speed setting changes.
 
+## Sewing under a fold
+
+Version 25 keeps the original construction limits. A visible gap below 2 mm
+can still hide an unjoined seam. The solver must reach the exact body, close
+the seam to within 1 mm, certify the entire move, and pass the stretch,
+crossing and containment checks before replacing two edges with one.
+
+A straight stitch can run through the free side of a return fold. In that
+case the solver temporarily opens the flap and draws overlapping ends back
+along their seam edges. These are forces and starting guesses for the normal
+cloth solve. Once the join succeeds, the authored folds take over. If a step
+would leave the panels crossed, the solver retries a shorter move from the
+previous surface with both edges and their contacts still present.
+
+If the usual weld stays blocked, a second proposal moves each set of joined
+points together. It shares the required correction with movable cloth at the
+contact, within the original movement bounds. The original checks run on
+the new proposal. An obstructed seam can still refuse to close.
+
 ## Origin of SansarClothFit
 
 Copied from `Code/Common/Libraries/SansarClothFit` in the Sansar client
@@ -56,6 +75,9 @@ repository, branch `codex/blender-clothing`, commit
 `c3eb8222540e635ba8d0b68fdf264d3b262ef64d`. Differences:
 
 - `VbdScene.cpp` includes Eigen as `<Eigen/...>` instead of by relative path.
+- `SeamConstruction.cpp` and `SeamModel.h` add the temporary guides described
+  above. `SeamModel.cpp` clears them when rebuilding the seam model.
+  `VbdScene.cpp` applies the guides, guards the step and retries blocked welds.
 - `CpuExecutor.h` exposes its participant count for native regression checks.
 - `CpuExecutor.cpp` scopes macOS workers to user-initiated priority through
   `thread_priority.h`. C API calls use the same scope. Previous priorities

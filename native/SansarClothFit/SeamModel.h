@@ -5,6 +5,7 @@
 #include <string>
 namespace SansarClothFit {
 struct Topology;
+class Bvh;
 // Both sides run in corresponding authored direction. Reverse B explicitly
 // when importing opposite boundary winding; no nearest-position matching.
 struct SeamChain {
@@ -56,6 +57,17 @@ double stitchEnergy(const Stitch&, const Soa3&, double restGap, double stiffness
 void stitchBlock(const Stitch&, uint32_t, const Soa3&, double restGap, double stiffness, Vec3&, Mat3&);
 class SeamModel {
   public:
+    // Temporary targets for sewing underneath a return fold. Rebuilt
+    // with the topology, so snapshots retain the same construction path.
+    struct FoldGuide {
+        uint32_t anchor=invalidId;
+        Vec3 along,radius,tangent,slide;
+        double travel=0;
+    };
+    std::vector<FoldGuide> folds;
+    void guideFolds(const Topology&,const Soa3&,const Bvh&);
+    void guideGuess(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& guess) const;
+    void guideBlock(uint32_t,const Soa3& seed,const Soa3& previous,Vec3 point,Vec3&,Mat3&) const;
     std::vector<SeamChain> chains;
     std::vector<Stitch> stitches;
     std::vector<SeamHinge> bends;
