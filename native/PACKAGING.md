@@ -1,7 +1,8 @@
 # Packaging
 
-Build each zip on the system where it will be installed. The Windows and
-Linux recipes still need native runs and clean-machine tests. No script
+Build each zip on the system where it will be installed. The Windows x64
+native tests have passed. Windows packaging and clean-machine testing
+remain open, as do the Linux build and clean-machine tests. No script
 uploads a build. Publishing to the Blender extensions site belongs to #35.
 
 | Build host | From the checkout root | Library in `solver/bin` |
@@ -10,8 +11,9 @@ uploads a build. Publishing to the Blender extensions site belongs to #35.
 | Windows x64 | [Windows instructions](WINDOWS.md) | `designblender_solver.dll` |
 | Linux x64 | [Linux instructions](#linux-x64) | `designblender_solver.so` |
 
-Use Blender 5.3.1, CMake 3.24+ and the host's C++17 compiler. Set `BLENDER`
-to the executable if needed. The builder runs the Release native tests,
+Use Blender 5.3.1 (5.3.0 for the first Windows run), CMake 3.24+ and the
+host's C++17 compiler. Set `BLENDER` to the executable if needed.
+The builder runs the Release native tests,
 copies the Python files, fabric pictures, notices and one solver, and writes
 one platform into the staged manifest. The source manifest stays unchanged.
 Blender builds and validates the archive. The file list must match the stage
