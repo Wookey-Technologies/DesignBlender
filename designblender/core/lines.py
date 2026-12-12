@@ -354,6 +354,9 @@ def line_to_piece(garment, line_id):
     local_curves = [editing.edge_curve(piece, edge) for edge in line.edges]
     name = editing._unused_name({p.name for p in garment.pieces}, f"{piece.name} Cutout")
     new_piece = editing._add_piece(garment, name, local_curves)
+    new_piece.print_x, new_piece.print_y = editing._vec(
+        np.subtract((piece.print_x, piece.print_y), new_piece.layout.position))
+    new_piece.print_angle = piece.print_angle
     new_piece.layout.position = editing._vec(editing.to_table(piece, new_piece.layout.position))
     new_piece.layout.rotation = piece.layout.rotation
     new_piece.grain, new_piece.fabric = piece.grain, piece.fabric

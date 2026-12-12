@@ -2,6 +2,7 @@
 """Keep the starting band frames when continuing a finished drape."""
 
 import hashlib
+import re
 
 import numpy as np
 
@@ -12,7 +13,12 @@ _PROPERTY = "designblender_held_frames"
 
 
 def key(garment, mesh, body):
-    digest = hashlib.sha256(document.dumps(garment).encode())
+    # Keep the exact version 19 text, including compact steam grids. Version 20
+    # only added print settings, which have no effect on a held band.
+    text = document.dumps(garment)
+    text = re.sub(r'^ +"print_(?:x|y|angle)": [^,]+,\n', '', text, flags=re.MULTILINE)
+    text = text.replace('"schema_version": 20', '"schema_version": 19')
+    digest = hashlib.sha256(text.encode())
     digest.update(np.asarray(mesh.rest, dtype="<f8").tobytes())
     digest.update(np.asarray(mesh.vertex_piece, dtype="<u4").tobytes())
     digest.update(mesh_sha256(body.positions, body.triangles).encode())

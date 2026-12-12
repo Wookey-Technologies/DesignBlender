@@ -56,7 +56,8 @@ presets, color, textures and roughness; expand **Fabric behavior** for physical
 coefficients. **Details** holds **Graphics / Logos** and **Topstitching**.
 **Pattern Files** is in the editor header.
 Use **Paper Patterns** for paper PDFs and cutting layouts and **Fabric > Fabric Print**
-for repeating fabric images.
+for repeating fabric images. In **Pattern > Selected Item**, select a piece to
+**Place Print** or select a seam to [match stripes and plaids](reference.md#place-a-print-and-match-a-seam).
 
 Return another area to **3D Viewport**. Press **N** and choose **DesignBlender**
 for **Starters**, **Simulation**, **Placement**, **Pins**, **Fit Map**, **Checks**,

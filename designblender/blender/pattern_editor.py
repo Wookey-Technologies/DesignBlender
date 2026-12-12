@@ -39,7 +39,7 @@ TOOL_GROUPS = (
     ("Draw", ("draw_piece", "rectangle_piece", "ellipse_piece", "draw_line", "rectangle_line", "ellipse_line")),
     ("Sew", ("sew", "sew_part", "edit_seam")),
     ("Shape", ("dart", "spread", "offset", "round_corner", "extend_line", "trim_line")),
-    ("Details", ("graphics", "stitch", "trim", "buttons", "add_button", "add_buttonhole", "hardware", "attachment", "notch")),
+    ("Details", ("graphics", "place_print", "stitch", "trim", "buttons", "add_button", "add_buttonhole", "hardware", "attachment", "notch")),
 )
 TOOL_KEYS = (("ONE", "edit_piece"), ("TWO", "edit_shape"), ("THREE", "draw_piece"),
              ("FOUR", "sew"), ("FIVE", "dart"), ("SIX", "graphics"))
@@ -261,9 +261,9 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
         look = (looks or {}).get(piece.fabric or garment.default_fabric)
         if look and piece.state != "off":
             drawing.fills.pop()
-            image, width = look
+            image, mapping = look
             tint = next(f.color for f in garment.fabrics if f.id == (piece.fabric or garment.default_fabric))
-            drawing.textures.append((piece, cloth.reshape(-1, 2), image, width, tint))
+            drawing.textures.append((piece, cloth.reshape(-1, 2), image, mapping, tint))
         for graphic in piece.graphics:
             image = (images or {}).get(graphic.id)
             if graphic.visible and image and all(image.size):
@@ -532,6 +532,8 @@ def _build_zipper(drawing, garment, seam, width, color):
     closed = seam.zipper.closed if seam.enabled else 0
     for spans in (seam.a, seam.b):
         length = sewing.side_length(garment, spans)
+        if not length:
+            continue
         count = min(4096, max(2, int(np.ceil(length / .004))))
         fractions = np.unique(np.r_[np.linspace(0, 1, count+1), closed])
         samples = zippers.side_points(garment, spans, fractions)
@@ -603,7 +605,7 @@ def add_seam(drawing, a, b, owners, width, color, format_length=None, handles=Fa
 
 # --- Drawing ------------------------------------------------------------------
 
-_cache = None  # (key, batches, labels)
+_cache = None  # (key, batches, labels, moving print)
 _texture_batches = {}
 _texture_shader = None
 _graphic_shader = None
@@ -612,7 +614,7 @@ _artwork_buffer = None
 _display_shader = None
 
 
-def _textured_batch(piece, corners, image, width):
+def _textured_batch(piece, corners, image, mapping):
     global _texture_shader
     if _texture_shader is None:
         interface = gpu.types.GPUStageInterfaceInfo("fabric_uv")
@@ -635,16 +637,21 @@ def _textured_batch(piece, corners, image, width):
                 vec3 displayRGB = mix(12.92 * linearRGB,
                     1.055 * pow(linearRGB, vec3(1.0 / 2.4)) - 0.055,
                     step(vec3(0.0031308), linearRGB));
-                fragColor = vec4((linearOutput ? linearRGB : displayRGB) * color.a, color.a);
+                fragColor = vec4(linearOutput ? linearRGB * color.a : displayRGB, color.a);
             }
         """)
         _texture_shader = gpu.shader.create_from_info(info)
-    key = (image.session_uid, tuple(image.size), width, piece.grain,
+    frame = fabrics.print_frame(piece)
+    key = (image.session_uid, tuple(image.size), mapping, frame,
            piece.layout.position, piece.layout.rotation, corners.tobytes())
     saved = _texture_batches.get(piece.id)
     if saved is None or saved[0] != key:
-        uv = fabrics.pattern_uv(editing.to_local(piece, corners), piece.grain)
-        uv /= (width, width * image.size[1] / image.size[0])
+        uv = fabrics.print_uv(editing.to_local(piece, corners), frame)
+        if np.isscalar(mapping):  # a repeat width without a Blender material
+            matrix = np.diag([1 / mapping, image.size[0] / (mapping * image.size[1]), 1])[:2]
+        else:
+            matrix = np.asarray(mapping).reshape(2, 3)
+        uv = uv @ matrix[:, :2].T + matrix[:, 2]
         positions = np.column_stack((corners * UNITS, np.zeros(len(corners)))).astype(np.float32)
         batch = batch_for_shader(_texture_shader, "TRIS", {"pos": positions, "texCoord": uv.astype(np.float32)})
         _texture_batches[piece.id] = key, batch
@@ -696,7 +703,7 @@ def _graphic_batch(piece, corners, graphic, image):
     return _graphic_shader, _graphic_batches[graphic.id][1]
 
 
-def _batches(drawing):
+def _batches(drawing, print_preview=False, moving=None):
     line = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
     fill = gpu.shader.from_builtin("UNIFORM_COLOR")
     point = gpu.shader.from_builtin("POINT_UNIFORM_COLOR")
@@ -710,9 +717,13 @@ def _batches(drawing):
     result = []
     for fills, textures, artwork in drawing.layers or [(drawing.fills, drawing.textures, drawing.graphics)]:
         result += [(fill, batch(fill, "TRIS", p), color, None, None, None) for p, color in fills]
-        for piece, corners, image, width, tint in textures:
-            shader, textured = _textured_batch(piece, corners, image, width)
-            result.append((shader, textured, (*tint, _CLOTH_ALPHA), None, None, image))
+        for piece, corners, image, mapping, tint in textures:
+            shader, textured = _textured_batch(piece, corners, image, mapping)
+            alpha = .85 if print_preview else _CLOTH_ALPHA
+            entry = [shader, textured, (*tint, alpha), None, None, image]
+            result.append(entry)
+            if moving is not None and piece.id == state.preview_print:
+                moving[piece.id] = entry, corners, mapping
         for piece, corners, graphic, image in artwork:
             shader, textured = _graphic_batch(piece, corners, graphic, image)
             result.append((shader, textured, (1, 1, 1, 1), None, None, image))
@@ -752,24 +763,35 @@ def _draw_garment(context, over_picture=False):
         mat = fabric_look.material(root, fabric.id)
         tex = fabric_look.node(mat, fabric_look.TEXTURE)
         if tex and tex.image and all(tex.image.size) and fabric_look.node(mat, fabric_look.MAPPING):
-            looks[fabric.id] = tex.image, fabric_look.width(mat)
-    look_key = tuple((fid, image.session_uid, tuple(image.size), width) for fid, (image, width) in looks.items())
+            try:
+                looks[fabric.id] = tex.image, tuple(fabric_look.mapping(mat)[:2].ravel())
+            except ValueError:
+                continue
+    look_key = tuple((fid, image.session_uid, tuple(image.size), mapping) for fid, (image, mapping) in looks.items())
     images = {g.id: graphic_look.image_for_graphic(root, g) for p in garment.pieces for g in p.graphics}
     image_key = tuple((gid, im.session_uid if im else None, tuple(im.size) if im else ()) for gid, im in images.items())
     tool = active_tool(context)
     graphic_handles = tool is not None and tool.idname == "designblender.graphics_tool"
-    key = (root.session_uid, state.revision(), frozenset(state.selection), state.hover,
+    print_preview = bool(looks and tool and tool.idname in {"designblender.place_print_tool", "designblender.edit_seam_tool"})
+    # During a print drag the outlines, marks, seams and other textures stay put.
+    moving = state.preview_print
+    revision = (root[store.PROPERTY], moving) if moving else state.revision()
+    key = (root.session_uid, revision, frozenset(state.selection), state.hover,
            context.scene.designblender.unit, context.scene.designblender_sizes.nested, look_key, image_key,
-           mirror_sewing.on(), graphic_handles)
+           mirror_sewing.on(), graphic_handles, print_preview)
     if _cache is None or _cache[0] != key:
         drawing = build(garment, state.selection, state.hover, partial(state.format_length, context), looks, images,
                         mirror_sewing.highlighted(garment), graphic_handles=graphic_handles)
         nested = []
         if context.scene.designblender_sizes.nested:
             nested = _nested_batches(root, garment.current_size)
-        _cache = key, nested + _batches(drawing), drawing.labels
+        slots = {}
+        _cache = key, nested + _batches(drawing, print_preview, slots), drawing.labels, slots
+    elif moving in _cache[3]:
+        entry, corners, mapping = _cache[3][moving]
+        entry[0], entry[1] = _textured_batch(garment.piece(moving), corners, entry[5], mapping)
 
-    _draw_batches(context, _cache[1], over_picture)
+    _draw_batches(context, _cache[1], over_picture or print_preview)
 
 
 _nested_cache = None

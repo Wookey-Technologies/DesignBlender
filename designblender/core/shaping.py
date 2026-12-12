@@ -893,7 +893,13 @@ def _join_one(garment, seam, keep_line):
     for edge in piece_edges(b):
         if edge.start_handle is not None:
             edge.start_handle, edge.end_handle = editing._vec(rot @ edge.start_handle), editing._vec(rot @ edge.end_handle)
+    placed = any(p.print_x or p.print_y or p.print_angle for p in (a, b))
     graphics.reframe(b, -rot.T @ offset, -angle)
+    if placed:
+        turn = a.grain + a.print_angle - (b.grain + b.print_angle + angle)
+        if (math.hypot(a.print_x - b.print_x, a.print_y - b.print_y) > 1e-9
+                or abs(math.remainder(turn, math.tau)) > 1e-8):
+            messages.append(f"Print placements differ after joining. Kept {a.name}'s print placement")
     from . import steam
     steam.join(a, b)
     rest_a, rest_b = _join_remaining(a, run_a), _join_remaining(b, run_b)

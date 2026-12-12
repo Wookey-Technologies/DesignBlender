@@ -27,7 +27,6 @@ def keep(root, factor):
         for pin in piece.pins:
             pin.target = targets[pin.id]
     mesh = meshing.build(garment, cdt, shape.pieces)
-    store.save(root, garment)
     if (shape.pieces == mesh.pieces and np.array_equal(shape.triangles, mesh.triangles)
             and np.array_equal(shape.vertex_piece, mesh.vertex_piece)):
         shape_object.remember_size(obj, mesh)
@@ -35,4 +34,6 @@ def keep(root, factor):
         # A pattern edit ended the run. Keep its drape available for transfer.
         shape.rest *= factor
         shape_object.remember_size(obj, shape)
+    # The print refresh needs the fitted rest positions on this same save.
+    store.save(root, garment)
     return obj, garment, mesh

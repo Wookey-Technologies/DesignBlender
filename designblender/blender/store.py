@@ -93,6 +93,9 @@ def save(root, garment, undo_message=None):
         if same_cloth and running is not None:
             for member in [*getattr(running, 'members', [running]), *getattr(running, 'obstacles', [])]:
                 if member.root == root.name and member.saved == root[PROPERTY]:
+                    for display in (getattr(member, 'sewing', None), getattr(member, 'fit_display', None)):
+                        if display is not None and display.document == member.saved:
+                            display.document = text
                     member.saved = text
                     if hasattr(member, 'garment'):
                         colorways.copy_looks(member.garment, garment)

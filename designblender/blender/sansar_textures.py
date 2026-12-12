@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read garment appearance without changing its Blender images or materials."""
 
-from mathutils import Euler
 import numpy as np
 
 from ..core import stitches
@@ -52,20 +51,6 @@ def read_image(image, artwork=False):
     return texture_bake.Image(pixels, artwork)
 
 
-def _mapping(mat):
-    node = fabric_look.node(mat, fabric_look.MAPPING)
-    if node is None:
-        return np.diag([10, 10, 1])
-    scale = np.array(node.inputs['Scale'].default_value)
-    rotation = Euler(node.inputs['Rotation'].default_value).to_matrix()
-    matrix = np.eye(3)
-    matrix[:2, :2] = (np.array(rotation) @ np.diag(scale))[:2, :2]
-    matrix[:2, 2] = node.inputs['Location'].default_value[:2]
-    if not np.isfinite(matrix).all():
-        raise ValueError("fabric size is invalid")
-    return matrix
-
-
 def read(root, garment, piece_ids):
     """Return looks, warnings and whether any decoration needs baking."""
     fabrics = {f.id: f for f in garment.fabrics}
@@ -100,7 +85,7 @@ def read(root, garment, piece_ids):
         if tex and tex.image:
             look.image = image_pixels(tex.image, False, fabric.name)
             try:
-                look.mapping = _mapping(mat)
+                look.mapping = fabric_look.mapping(mat)
             except ValueError:
                 look.image = None
                 warnings.append(f'{fabric.name}: the fabric size is invalid; exported as the plain fabric color.')

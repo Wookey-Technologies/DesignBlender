@@ -57,6 +57,7 @@ def mirror_copy(garment, piece_ids, gap=0.05):
         target.layout.position = (float(2 * right + gap - x), y)
         target.layout.rotation = -source.layout.rotation
         target.grain = -source.grain
+        target.print_x, target.print_angle = -source.print_x, -source.print_angle
         parts = [*source.points, *(e.id for e in piece_edges(source)),
                  *(l.id for l in source.lines), *(n.id for n in source.notches),
                  *(x.id for x in source.buttons + source.buttonholes + source.hardware)]

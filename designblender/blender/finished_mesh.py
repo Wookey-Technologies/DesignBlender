@@ -40,9 +40,14 @@ def find(root):
 def refresh_looks(root, garment):
     """Follow the chosen look's links while keeping hand replacements."""
     obj = find(root)
-    if obj is None or not obj.get(_COLORWAY):
+    if obj is None:
         return
-    chosen = obj[_COLORWAY]
+    if obj.mode == 'EDIT':
+        fabric_look._waiting.add(root.session_uid)
+    else:
+        from . import finish_edits
+        finish_edits.refresh_prints(obj, garment)
+    chosen = obj.get(_COLORWAY)
     if not any(c.id == chosen for c in garment.colorways):
         return
     previous = obj.get(_MATERIALS, {})
@@ -242,6 +247,7 @@ def create(root, garment, colorway=None):
                    for c in current.colorways for f in current.fabrics):
                 fabric_look.refresh(root, current)
             if looks:
+                finish_edits.refresh_prints(obj, garment)
                 with finish_edits.automatic(obj):
                     return _update_look(root, garment), obj.get(_OPEN_SEAMS, 0)
             edits = finish_edits.read(obj) if obj else None
@@ -458,6 +464,7 @@ def _create(root, garment, *, refresh_parts=True, edits=None):
     data.attributes.new(graphic_look.READY, 'FLOAT', 'FACE').data.foreach_set(
         'value', np.ones(len(result.faces), np.float32))
     data[_PIECES] = piece_ids
+    finish_edits.remember_prints(data, garment)
     painted = np.zeros(len(local), bool)
     if obj.data != data:
         groups = {}

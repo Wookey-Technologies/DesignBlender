@@ -120,6 +120,9 @@ def _property(scope, field, kind, *, scale=1.0, **options):
     """One callback pair for garment, selected pieces or the chosen fabric."""
     enum = options.get("items")
 
+    def factor():
+        return 1 / state.length_unit(bpy.context)[1] if scale is None else scale
+
     def targets(g):
         if scope == "garment":
             return [g]
@@ -134,7 +137,7 @@ def _property(scope, field, kind, *, scale=1.0, **options):
             value = g.particle_distance if value is None else value
         if enum:
             return value or "DEFAULT"
-        return value * scale if kind == FloatProperty else value
+        return value * factor() if kind == FloatProperty else value
 
     def items():
         return enum(None, bpy.context) if callable(enum) else enum
@@ -161,7 +164,7 @@ def _property(scope, field, kind, *, scale=1.0, **options):
         if enum and value == "DEFAULT":
             stored = None
         elif kind == FloatProperty:
-            stored = float(value) / scale
+            stored = float(value) / factor()
         ids = tuple(obj.id for obj in objects) if scope != "garment" else ()
 
         def mutate(doc):
@@ -287,6 +290,13 @@ _properties.update(
     piece_fabric=_property("piece", "fabric", EnumProperty, name="Fabric", items=_piece_fabric_items),
     piece_grain=_property("piece", "grain", FloatProperty, name="Grain", subtype="ANGLE",
                           unit="ROTATION", step=100, precision=5),
+    piece_print_x=_property("piece", "print_x", FloatProperty, name="Print X", scale=None,
+                            description="Move the print along the piece's X axis", step=10, precision=3),
+    piece_print_y=_property("piece", "print_y", FloatProperty, name="Print Y", scale=None,
+                            description="Move the print along the piece's Y axis", step=10, precision=3),
+    piece_print_angle=_property("piece", "print_angle", FloatProperty, name="Print Angle", subtype="ANGLE",
+                                description="Turn the print from the grain without turning the cloth",
+                                unit="ROTATION", step=100, precision=5),
     piece_state=_property("piece", "state", EnumProperty, name="State", items=_STATE_ITEMS),
     fabric_color=_property("fabric", "color", FloatVectorProperty, name="Color", subtype="COLOR",
                            size=3, min=0, max=1, default=(0.8, 0.8, 0.8)),
@@ -684,6 +694,15 @@ class DESIGNBLENDER_PT_piece(Panel):
         layout.label(text=f"Using default ({default_text})" if inherited else f"Default: {default_text}")
 
         layout.row(align=True).prop(settings, "piece_state", expand=True)
+        if len(pieces) == 1:
+            col = layout.column(align=True)
+            col.prop(settings, "piece_print_x", text=state.length_label(context, "Print X"))
+            col.prop(settings, "piece_print_y", text=state.length_label(context, "Print Y"))
+            col.prop(settings, "piece_print_angle")
+            row = layout.row(align=True)
+            if pattern_editor.is_pattern_editor(context):
+                row.operator("designblender.choose_pattern_tool", text="Place Print", icon="UV").tool = "place_print"
+            row.operator("designblender.reset_print", text="Reset", icon="LOOP_BACK")
 
 
 class DESIGNBLENDER_PT_fabric(Panel):
