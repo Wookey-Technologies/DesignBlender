@@ -358,7 +358,7 @@ def _create(root, garment, *, refresh_parts=True, edits=None, recording=None):
     mesh, positions, _ = shape_object.starting_shape(root, garment)
     if not mesh.pieces:
         raise placement.PlacementError("Place at least one piece in 3D first")
-    shape, chains = _source(root, mesh, positions, sewing.sewn_runs(garment, mesh))
+    shape, chains = _source(root, garment, mesh, positions, recording=recording)
     if recording:
         shape.positions = recording.positions(recording.start)
     original = shape
@@ -606,12 +606,13 @@ def _create(root, garment, *, refresh_parts=True, edits=None, recording=None):
     return obj, result.open_seams
 
 
-def _source(root, mesh, positions, chains=None):
+def _source(root, garment, mesh, positions, *, recording=None):
     """Keep hand-edited topology when the pattern still matches; remap its seams."""
-    # With no override this helper remaps full pairings, including open zipper teeth.
-    chains = mesh.chains if chains is None else chains
     obj = shape_object.find(root)
     current = shape_object.read(obj) if obj else None
+    if obj:
+        mesh = shape_object.saved_layout(garment, mesh, obj.data.get(shape_object._TOPOLOGY))
+    chains = sewing.sewn_runs(garment, mesh)
     if current is not None:
         same = (current.pieces == mesh.pieces
                 and np.array_equal(current.vertex_piece, mesh.vertex_piece)
@@ -627,6 +628,8 @@ def _source(root, mesh, positions, chains=None):
             chains = [meshing.SeamChain(c.seam, mapping[c.a], mapping[c.b], c.fractions, c.gap) for c in chains]
             current.pattern = mesh.pattern
             return current, chains
+    if recording:
+        raise placement.PlacementError("The cloth no longer matches the recording. Record the animation again.")
     return drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, positions, mesh.pattern), chains
 
 

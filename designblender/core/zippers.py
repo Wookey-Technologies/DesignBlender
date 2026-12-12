@@ -8,7 +8,7 @@ from . import cloth_scale, curves, drape, editing, sewing, shaping
 MAX_TEETH = 4096  # per seam, regardless of particle distance
 
 
-def side_points(garment, spans, fractions, *, strict=False):
+def side_points(garment, spans, fractions, *, strict=False, ends=None):
     """Piece, flat position, walked tangent and inward sign at each fraction."""
     owners = garment.edge_owners()
     lengths = np.array([sewing.span_length(owners, span) for span in spans])
@@ -18,13 +18,19 @@ def side_points(garment, spans, fractions, *, strict=False):
     spans = [span for span, length in zip(spans, lengths) if length > 0]
     lengths = lengths[lengths > 0]
     stops = np.r_[0, np.cumsum(lengths)]
+    if ends is not None:
+        # Use the same span boundaries as the pairing. A slider stopping
+        # exactly at a break rests on the last sewn piece.
+        stops = np.r_[0., ends]
+        lengths = np.diff(stops)
     along = np.asarray(fractions) * stops[-1]
     # At a corner Match at Seam takes the outgoing tangent. Adding the
     # lengths of split spans can put the midpoint just short of that corner.
-    lookup = along
+    lookup = along - 1e-12 if ends is not None else along
     if strict and len(spans) > 1 and cloth_scale.pattern_unit(garment.pieces) < 1:
         lookup = along + 4 * np.spacing(along)
-    which = np.clip(np.searchsorted(stops, lookup, side='right') - 1, 0, len(spans)-1)
+    which = np.searchsorted(stops, lookup, side='left' if ends is not None else 'right')
+    which = np.clip(which - 1, 0, len(spans)-1)
     result, inward = [], {}
     for distance, index in zip(along, which):
         span = spans[index]
@@ -45,9 +51,9 @@ def _unit(vectors):
     return vectors / np.maximum(np.linalg.norm(vectors, axis=-1, keepdims=True), 1e-30)
 
 
-def _sample(garment, spans, fractions, surface):
+def _sample(garment, spans, fractions, surface, ends=None):
     pieces, own, rest, cloth = surface
-    points = side_points(garment, spans, fractions)
+    points = side_points(garment, spans, fractions, ends=ends)
     n = len(points)
     centers, tangents, normals, inward = (np.zeros((n, 3)) for _ in range(4))
     valid = np.zeros(n, bool)
@@ -77,7 +83,7 @@ def _sample(garment, spans, fractions, surface):
     return centers, tangents, normals, inward, valid
 
 
-def hardware(garment, surface, stops=None):
+def hardware(garment, surface, stops=None, seam_ends=None):
     """Return vertices, faces and seam material indices for teeth and slider pulls.
 
     Open rows sit just above their own cloth edge, extending inward. Closed
@@ -113,7 +119,9 @@ def hardware(garment, surface, stops=None):
         fractions = (np.arange(count) + .5) / count
         closed = (stops.get(seam.id, 0) if stops is not None else zipper.closed) if seam.enabled else 0
         fractions = np.r_[fractions, closed]
-        a, b = (_sample(garment, side, fractions, surface) for side in (seam.a, seam.b))
+        ends = (seam_ends or {}).get(seam.id, (None, None))
+        a, b = (_sample(garment, side, fractions, surface, span_ends)
+                for side, span_ends in zip((seam.a, seam.b), ends))
         together = (a[0]+b[0])/2
         joined = (fractions <= closed) & (closed > 0) & a[4] & b[4]
         front = _unit(a[2]+b[2])

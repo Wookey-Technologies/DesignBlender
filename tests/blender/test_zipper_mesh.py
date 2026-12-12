@@ -12,7 +12,7 @@ import designblender
 from designblender import solver
 from designblender.blender import finished_mesh, pattern_editor, sansar_export, shape_object, simulate, state, store, zipper_mesh
 from designblender.blender.delaunay import cdt
-from designblender.core import checks, document as doc, drape, finish, meshing, sewing, zippers
+from designblender.core import checks, document as doc, drape, editing, finish, meshing, sewing, zippers
 from designblender.export import sansar, sansar_glb
 from samples import add_rectangle
 
@@ -24,6 +24,21 @@ def panels(length=.2, spacing=.01, closed=.5, width=.04):
     a.placement, b.placement = doc.Placement(), doc.Placement(location=(width, 0, 0))
     seam = sewing.add_seam(g, [doc.Span(a.outline[1].id)], [doc.Span(b.outline[3].id, 1, 0)])
     sewing.set_zipper(g, [seam.id], closed=closed, color=(.8, .35, .04))
+    return g
+
+
+def band_zip(back_length=.18260):
+    """Just the cloth on either side of a skirt opening, laid flat."""
+    g = doc.new_garment('Side zip')
+    g.particle_distance = .028
+    front = add_rectangle(g, 'Front', .08, .18278)
+    back = add_rectangle(g, 'Back', .08, back_length)
+    bands = [add_rectangle(g, name, .08, .05) for name in ('Front band', 'Back band')]
+    for panel, band in zip((front, back), bands):
+        sewing.add_seam(g, [doc.Span(panel.outline[2].id)], [doc.Span(band.outline[0].id, 1, 0)])
+    seam = sewing.add_seam(g, [doc.Span(p.outline[1].id) for p in (front, bands[0])],
+                           [doc.Span(p.outline[3].id, 1, 0) for p in (back, bands[1])])
+    sewing.set_zipper(g, [seam.id])
     return g
 
 
@@ -145,13 +160,63 @@ class ZipperMeshTest(unittest.TestCase):
             finally:
                 sim.close()
         # A split on one side introduces more spans without altering closure.
-        from designblender.core import editing
         editing.split_edge(g, a.outline[1].id, .3)
         sewing.flip_zipper(g, [g.seams[0].id])
         g.seams[0].zipper.closed = .2
         mesh = meshing.build(g, cdt)
         runs = sewing.sewn_runs(g, mesh)
         self.assertTrue(all((c.fractions <= .2 + 1e-10).all() for c in runs))
+
+    def test_zipper_crosses_both_waist_seams_at_one_stop(self):
+        g = band_zip()
+        seam, front = g.seams[-1], g.pieces[0]
+        editing.split_edge(g, front.outline[1].id, .35)
+        for flipped in (False, True):
+            if flipped:
+                sewing.flip_zipper(g, [seam.id])
+            mesh = meshing.build(g, cdt)
+            runs = [c for c in mesh.chains if c.seam == seam.id]
+            pairs = [(mesh.vertex_piece[c.a[0]], mesh.vertex_piece[c.b[0]]) for c in runs]
+            self.assertEqual(pairs, [(2, 3), (0, 1)] if flipped else [(0, 1), (2, 3)])
+            self.assertAlmostEqual(runs[0].fractions[-1], runs[1].fractions[0])
+            for chain in runs:
+                for side in (chain.a, chain.b):
+                    self.assertGreater(np.linalg.norm(np.diff(mesh.rest[side], axis=0), axis=1).min(), .01)
+            seam.zipper.closed = runs[0].fractions[-1]
+            self.assertEqual([c.seam for c in sewing.sewn_runs(g, mesh)].count(seam.id), 1)
+            seam.zipper.closed = 1.
+            self.assertEqual([c.seam for c in sewing.sewn_runs(g, mesh)].count(seam.id), 2)
+
+    def test_offset_bands_still_change_piece_at_different_places(self):
+        mesh = meshing.build(band_zip(back_length=.16), cdt)
+        runs = mesh.chains[2:]
+        self.assertEqual([(mesh.vertex_piece[c.a[0]], mesh.vertex_piece[c.b[0]]) for c in runs],
+                         [(0, 1), (0, 3), (2, 3)])
+
+    def test_one_zip_sews_through_the_band_with_or_without_lining(self):
+        for lined in (False, True):
+            g = band_zip()
+            for i, piece in enumerate(g.pieces):
+                piece.placement = doc.Placement(location=(.095 * (i % 2), .195 * (i // 2), 0.))
+            root, _ = self.root(g)
+            if lined:
+                state.selection.update(p.id for p in g.pieces)
+                area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+                with bpy.context.temp_override(area=area):
+                    self.assertEqual(bpy.ops.designblender.add_layer_inside(), {'FINISHED'})
+                g = store.load(root)
+                self.assertEqual(len(g.pieces), 8)
+                self.assertEqual(sum(s.zipper is not None for s in g.seams), 1)
+            mesh, start, _ = shape_object.starting_shape(root, g)
+            data, _ = solver.cloth_input(g, mesh, start)
+            sim = solver.backend().start(data, [], gravity=0)
+            try:
+                for _ in range(200):
+                    sim.step(1/120)
+                self.assertTrue(sim.sewn())
+                self.assertEqual(checks.check_open_seams(sim.positions(), mesh.chains).count, 0)
+            finally:
+                sim.close()
 
     def test_shared_four_way_corner_at_every_stop(self):
         g = doc.new_garment('Corner')

@@ -1225,12 +1225,15 @@ older documents load with one Base colorway, and with no trims when saved before
 
 Select a seam, then click **Selected Item > Add Zipper**. **Closed** runs from 0 (open)
 to 1 (closed), starting at the seam's start. **Flip** starts from the other end.
+When both sides change pieces at nearly the same place, the mesh pairs the
+two joins together. See [Sew a skirt zipper through the waistband](skirt-zipper.md).
 Set **Width (mm)** and **Color**, or replace the zipper's material.
 To replace it, select the separate zipper object in the Outliner and use
 Blender's Material Properties.
 
 Simulate again after changing Closed. Only the zipped part is sewn. The closure
 ends at the nearest cloth point, so smaller particle spacing gives finer control.
+At a join between pieces, the slider stays on the last sewn pair of points.
 Teeth and pull follow the drape and finished mesh and hide during simulation.
 **Remove Zipper** returns it to a plain seam. Remove it before Join Pieces.
 Sansar export omits the teeth and pull.
@@ -1420,8 +1423,9 @@ outline. **Mirror Sewing** also joins the matching free edge on mirrored cloth.
 
 For a third layer, select a free edge on the layer nearest the new one.
 With matching outlines you can also select that edge on the original.
-The new seam always goes to the neighboring layer. If there is no room, move
-the cloth away from the body or open tight folds and try again before draping.
+The new seam always goes to the neighboring layer. If you see **Layer not
+added**, read the reason beside the buttons. If there is no room, move the
+named piece away from the body or open tight folds and try again before draping.
 Give each layer a different number before adding another.
 You can move vertices by hand. Add the layer before changing the mesh's faces
 or vertex count. Select folded layers together when using **Reset**.

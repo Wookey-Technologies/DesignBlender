@@ -35,13 +35,14 @@ def geometry(garment, surface, cache):
            repr([(p.id, p.points, p.outline, p.lines, p.state, p.particle_distance) for p in garment.pieces]),
            repr([(s.id, s.a, s.b, s.enabled) for s in garment.seams]))
     saved = cache.get('pairing')
-    stops = None
+    stops = seam_ends = None
     try:
         mesh = saved[1] if saved and saved[0] == key else meshing.build(garment, cdt, surface[0])
         cache['pairing'] = key, mesh
+        seam_ends = mesh.seam_ends
         stops = {s.id: float(s.zipper.closed == 1) for s in garment.seams if s.zipper is not None}
         for chain in sewing.sewn_runs(garment, mesh):
             stops[chain.seam] = max(stops.get(chain.seam, 0), float(chain.fractions[-1]))
     except meshing.MeshError:
         pass  # Keep hardware on the old drape while the pattern is being repaired.
-    return zippers.hardware(garment, surface, stops)
+    return zippers.hardware(garment, surface, stops, seam_ends)

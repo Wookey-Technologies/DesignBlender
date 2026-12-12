@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Changes of piece along one continuous seam."""
+import math
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import bmesh
+import bpy
+import numpy as np
+
+import designblender
+import dressing
+from designblender.blender import (animation_cache, check_tools, finish_animation, finished_mesh,
+                                   seam_view, shape_object, state, store, zipper_mesh)
+from designblender.blender.delaunay import cdt
+from designblender.core import document, editing, lines, meshing, placement, sewing
+
+
+def strips(left, right, *, spacing=.028, join=True):
+    """Lengths in mm, with both walks starting at the bottom."""
+    g = document.new_garment('Side opening')
+    g.particle_distance = spacing
+    sides = []
+    for k, lengths in enumerate((left, right)):
+        spans, previous, height = [], None, 0.
+        for i, length in enumerate(lengths):
+            size = length / 1000
+            piece = editing.add_rectangle(g, f'Strip {k}-{i}', (0, 0), (.07, size))
+            piece.placement = document.Placement(location=(.035 if k else -.035, height + size / 2, 0))
+            if join and previous:
+                sewing.add_seam(g, [document.Span(previous.outline[2].id)],
+                                [document.Span(piece.outline[0].id, 1, 0)])
+            spans.append(document.Span(piece.outline[3].id, 1, 0) if k
+                         else document.Span(piece.outline[1].id))
+            previous, height = piece, height + size
+        sides.append(spans)
+    seam = sewing.add_seam(g, *sides)
+    sewing.set_zipper(g, [seam.id])
+    return g
+
+
+class BandZipperTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+        state.selection.clear()
+        self.context = bpy.context
+
+    def install(self, g, *, previous=False):
+        root = store.create(self.context, g)
+        self.context.scene.designblender.garment = root
+        root.designblender_finish.density = 0
+        if not previous:
+            return root, shape_object.sync(root, g)
+        mesh = meshing.build(g, cdt, match_breaks=False)
+        self.assertEqual(sum(c.seam == g.seams[-1].id for c in mesh.chains), 3)
+        self.assertNotEqual(len(mesh.rest), len(meshing.build(g, cdt).rest))
+        positions = np.empty((len(mesh.rest), 3))
+        for i, piece in enumerate(g.pieces):
+            own = mesh.vertex_piece == i
+            positions[own] = shape_object.placed_positions(root, g, piece, mesh.rest[own])
+        return root, shape_object.show(root, mesh, positions)
+
+    def reopen(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = str(Path(folder.name, 'cloth.blend'))
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        root = state.root(self.context)
+        return root, shape_object.find(root)
+
+    def test_apply_size_at_exact_cutoff_keeps_saved_cloth_and_next_start(self):
+        root, obj = self.install(strips([180, 50], [181, 49], spacing=.02))
+        before = shape_object.read(obj)
+        root.scale = (1.25,) * 3
+        self.assertEqual(bpy.ops.designblender.apply_size(), {'FINISHED'})
+        root, obj = self.reopen()
+        after = shape_object.read(obj)
+        np.testing.assert_allclose(after.rest, before.rest * 1.25, atol=2e-8)
+        np.testing.assert_array_equal(after.topology['triangles'], after.triangles)
+        g = store.load(root)
+        check_tools._check_shape(root, g)
+        mesh, positions, _ = shape_object.starting_shape(root, g)
+        self.assertEqual(len(mesh.chains), 4)
+        np.testing.assert_allclose(positions, before.positions * 1.25, atol=2e-7)
+
+    def test_size_refuses_a_change_in_vertex_order_before_writing(self):
+        g = strips([180, 50], [181, 49])
+        root, obj = self.install(g)
+        root.scale = (1.25,) * 3
+        data, text = obj.data, root[store.PROPERTY]
+        original = meshing.build(g, cdt)
+        editing.scale_garment(g, 1.25)
+        changed = meshing.build(g, cdt)
+        changed.rest[[0, 1]] = changed.rest[[1, 0]]
+        with patch.object(meshing, 'build', side_effect=[original, changed]):
+            with self.assertRaises(placement.PlacementError):
+                shape_object.apply_size(root)
+        self.assertIs(obj.data, data)
+        self.assertEqual(root[store.PROPERTY], text)
+        np.testing.assert_array_equal(root.scale, (1.25,) * 3)
+
+    def test_follow_old_recording_on_triangles_and_quads(self):
+        g = strips([182.78, 50], [182.60, 50])
+        root, obj = self.install(g, previous=True)
+        points = shape_object.local_positions(obj)
+        cache = animation_cache.writer(len(points))
+        try:
+            cache.append(points)
+            cache.append(points + (0, 0, .01))
+        finally:
+            cache.close()
+        animation_cache.attach(root, obj, cache, 1, [])
+        root, obj = self.reopen()
+        for topology in ('TRIANGLES', 'QUADS'):
+            with self.subTest(topology=topology):
+                settings = root.designblender_finish
+                settings.topology, settings.quad_size = topology, .028
+                settings.thickness, settings.density = False, 0
+                result, opened = finish_animation.follow(root)
+                self.assertEqual(opened, 0)
+                saved = animation_cache.record(result)
+                for frame in (1, 2):
+                    pose = animation_cache.sample(result, Path(saved['path']), 1, frame)
+                    np.testing.assert_allclose(pose[:, 2], (frame - 1) * .01, atol=1e-7)
+                    np.testing.assert_allclose(np.ptp(pose, axis=0)[:2], (.14, .23278), atol=.0002)
+
+    def test_old_hand_cut_pocket_stays_open(self):
+        g = strips([182.78, 50], [182.60, 50])
+        pocket = editing.add_rectangle(g, 'Pocket', (0, 0), (.2, .2))
+        pocket.placement = document.Placement(location=(.4, .15, 0))
+        root, obj = self.install(g, previous=True)
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            vertex = min(bm.verts, key=lambda v: (v.co.x - .4)**2 + (v.co.y - .15)**2)
+            center = np.array(vertex.co)
+            bmesh.ops.delete(bm, geom=[vertex], context='VERTS')
+            bm.to_mesh(obj.data)
+        finally:
+            bm.free()
+        root, obj = self.reopen()
+        result, opened = finished_mesh.create(root, store.load(root))
+        self.assertEqual(opened, 0)
+        pocket_points = lambda o: [v.co[:] for v in o.data.vertices if v.co.x > .2]
+        points = pocket_points(result)
+        self.assertEqual(len(points), len(pocket_points(obj)))
+        self.assertGreater(np.linalg.norm(points - center, axis=1).min(), .01)
+
+    def test_reinforced_seam_shares_one_cut_through_the_backing(self):
+        g = strips([100, 50], [101, 49])
+        seam = g.seams[-1]
+        sewing.set_zipper(g, [seam.id], enabled=False)
+        support = editing.add_rectangle(g, 'Backing', (0, 0), (.08, .17))
+        lines.add_line(g, support.id, [(.04, .01), (.04, .16)])
+        line = support.lines[0].edges[0].id
+        sewing.add_seam(g, seam.a, [document.Span(line)])
+        sewing.add_seam(g, seam.b, [document.Span(line)])
+        document.validate(g)
+        for reverse in (False, True):
+            if reverse:
+                for side in (g.seams[-1].a, g.seams[-1].b):
+                    side[:] = [document.Span(s.edge, s.end, s.start) for s in reversed(side)]
+            mesh = meshing.build(g, cdt)
+            runs = [c for c in mesh.chains if c.seam == seam.id]
+            self.assertEqual([len(c.a) for c in runs], [5, 3])
+            self.assertEqual(len(mesh.edge_vertices[line]), 7)
+            self.assertFalse(sewing.crowded_pieces(g, mesh))
+
+    def test_flip_preserves_both_joins_beside_a_short_section(self):
+        g = strips([100, 20, 100], [100.8, 20.19, 99.01])
+        seam = g.seams[-1]
+        pairs = [(0, 3), (1, 4), (2, 5)]
+        for expected in (pairs, pairs[::-1]):
+            mesh = meshing.build(g, cdt)
+            self.assertEqual([(mesh.vertex_piece[c.a[0]], mesh.vertex_piece[c.b[0]])
+                              for c in mesh.chains if c.seam == seam.id], expected)
+            sewing.flip_zipper(g, [seam.id])
+
+    def test_slider_stays_on_last_sewn_pair_before_a_gap(self):
+        g = strips([180, 50], [181, 49], join=False)
+        for i in (1, 3):
+            p = g.pieces[i]
+            p.placement.location = (p.placement.location[0], .245, 0)
+        g.seams[-1].zipper.closed = .79
+        root, obj = self.install(g)
+        mesh, positions, _ = shape_object.starting_shape(root, g)
+        run, = sewing.sewn_runs(g, mesh)
+        stop = positions[[run.a[-1], run.b[-1]]].mean(axis=0)
+        slider = shape_object.local_positions(zipper_mesh.find(root))[-40:-32].mean(axis=0)
+        np.testing.assert_allclose(slider[:2], stop[:2], atol=1e-7)
+
+    def test_one_simulate_closes_lined_skirt_around_a_body(self):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, location=(0, 0, .82))
+        target = self.context.object
+        target.scale = (.064, .044, .17)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        self.context.scene.designblender.body = target
+        g = document.new_garment('Lined skirt')
+        g.particle_distance = .028
+        r = math.sqrt(.5)
+        for i, (name, height) in enumerate(zip(('Front', 'Back', 'Front band', 'Back band'),
+                                                (.14, .1405, .042, .042))):
+            p = editing.add_rectangle(g, name, (0, 0), (.18, height))
+            p.placement = document.Placement(location=(0., .06 if i % 2 else -.06, .8 if i < 2 else .897),
+                                             rotation=(0., 0., r, r) if i % 2 else (r, r, 0., 0.))
+        front, back, a, b = g.pieces
+        for p, i, q, j in ((a, 0, front, 2), (b, 0, back, 2), (back, 1, front, 3), (b, 1, a, 3)):
+            sewing.add_seam(g, [document.Span(p.outline[i].id)], [document.Span(q.outline[j].id, 1, 0)])
+        seam = sewing.add_seam(g, [document.Span(p.outline[1].id) for p in (front, a)],
+                               [document.Span(p.outline[3].id, 1, 0) for p in (back, b)])
+        sewing.set_zipper(g, [seam.id])
+        root, _ = self.install(g)
+        state.selection.update(p.id for p in g.pieces)
+        area = next(a for a in self.context.screen.areas if a.type == 'VIEW_3D')
+        with self.context.temp_override(area=area):
+            self.assertEqual(bpy.ops.designblender.add_layer_inside(), {'FINISHED'})
+        g = store.load(root)
+        self.assertEqual(len(g.pieces), 8)
+        for match, count in ((False, 3), (True, 2)):
+            mesh = meshing.build(g, cdt, match_breaks=match)
+            self.assertEqual(sum(c.seam == seam.id for c in mesh.chains), count)
+        result = dressing.simulate(self.context, close=300, hang=0)
+        self.assertFalse(result.refused, result)
+        display = seam_view.current(self.context)
+        self.assertEqual(display.measure.summary(display.gaps), 'All seams are closed')
+        dressing.inspect(self.context, root, result, ring=((0, 0, .82), (0, 0, 1)))
+        self.assertFalse(result.problems, result)
+        self.assertFalse(result.worn, result)
