@@ -1152,14 +1152,27 @@ For a shirt placket, start with 14 mm, strength 0.4 and 11 folds per 10 cm.
 For denim, try 22 mm, strength 0.6 and 7 folds per 10 cm. Add topstitching
 separately for visible thread. Select a whole seam to match the folds across
 both pieces, including eased or reversed sewing. Seam settings take priority
-over edge settings along the sewn part. Turn off **Puckering** on that seam
-to go back to the edge settings.
+over edge settings along the sewn part. Turning off the seam restores the
+edge settings until you turn it back on. Turn off **Puckering** on the seam
+to remove its settings. Folds stop at vents and holes. **Join Pieces** keeps
+changes along the hem. With **Keep join line**, the seam takes priority,
+then the edge of the piece you keep, then the other edge.
 
 Puckering starts off and is shared across sizes and colorways. It combines
 with the fabric normal map on simulated cloth and the finished mesh. It
 leaves the simulation, mesh and outline unchanged. **Make Game Asset** and
-Sansar export bake the folds into the normal map. Use a larger **Texture Size**
-if fine puckers disappear at export.
+Sansar export bake the folds into the normal map.
+
+Blender and **Make Game Asset** need a **Fabric Surface** material. Fabric
+images and artwork get the first slots in the 40-image limit. The remaining
+slots hold maps shared by several pieces. The panel warns if they do not fit.
+If Blender offers **Seam Puckering** in Texture Paint, paint the fabric image
+instead. Editing a generated map keeps the painted image in the file, but the
+next refresh uses a fresh map for the folds.
+
+If the panel says the folds are too fine, increase **Width** or reduce
+**Density**. If the folds show in Blender but disappear at export, try a
+larger **Texture Size**.
 
 ## Piping and binding
 

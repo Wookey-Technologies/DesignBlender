@@ -6,21 +6,15 @@ import zlib
 
 import numpy as np
 
-from . import curves, editing, mirror_sewing, sewing
+from . import curves, editing, lines, mirror_sewing, polylines, sewing
 from .document import Pucker, Span, _check_pucker, piece_edges
 
 
 def targets(garment, ids, mirror=False):
     """Expand internal lines to their edges, optionally following Mirror Sewing."""
-    wanted = set(ids)
-    for piece in garment.pieces:
-        for line in piece.lines:
-            if line.id in wanted:
-                wanted.update(e.id for e in line.edges)
+    wanted = lines.expand_selection(garment, ids)
     if mirror:
-        images = mirror_sewing._edge_images(garment)
-        wanted.update(other for key, (other, _) in images.items() if key in wanted)
-        wanted.update(mirror_sewing.with_images(garment, wanted))
+        wanted = set(mirror_sewing.with_images(garment, wanted, include_edges=True))
     return [s for s in garment.seams if s.id in wanted] + [
         e for p in garment.pieces for e in piece_edges(p) if e.id in wanted]
 
@@ -57,6 +51,23 @@ class _Band:
     end: float
     length: float
     count: int
+    boundaries: tuple
+
+    @property
+    def pitch(self):
+        return self.length / self.count
+
+    @property
+    def width(self):
+        return min(self.settings.width, self.length * 4)
+
+
+def _boundaries(piece):
+    """Walk each cut with cloth on the left, including the rims of holes."""
+    for i, edges in enumerate([piece.outline, *(line.edges for line in piece.lines if line.hole)]):
+        loop = lines._path(piece, edges)
+        positive = polylines._cross(loop[:-1], loop[1:]).sum() > 0
+        yield loop if positive == (i == 0) else loop[::-1]
 
 
 def _free_runs(path, covered):
@@ -82,26 +93,31 @@ def _free_runs(path, covered):
 
 def bands(garment):
     """Collect affected pieces. Both seam sides share fold numbers and jitter."""
-    if not any(s.pucker for s in garment.seams) and not any(e.pucker for p in garment.pieces for e in piece_edges(p)):
+    if not any(s.enabled and s.pucker for s in garment.seams) and not any(
+            e.pucker for p in garment.pieces for e in piece_edges(p)):
         return {}
     owners = garment.edge_owners()
-    result, covered = {}, {}
+    result, covered, boundaries = {}, {}, {}
 
     def walk(seed, settings, *sides):
         if not settings.strength:
             return
         stops = [np.cumsum([0., *(sewing.span_length(owners, s) for s in side)]) for side in sides]
         length = sum(stop[-1] for stop in stops) / len(sides)
-        count = max(1, round(min(length * settings.density, 100000)))
+        count = max(1, round(round(min(length * settings.density, 100000), 9)))
         for side, stop in zip(sides, stops):
             for span, start, end in zip(side, stop, stop[1:]):
                 piece, edge = owners[span.edge]
                 if end > start and piece.state != 'off':
+                    if piece.id not in boundaries:
+                        boundaries[piece.id] = tuple(_boundaries(piece))
                     band = _Band(seed, settings, editing.edge_curve(piece, edge), span,
-                                 start, end, stop[-1], count)
+                                 start, end, stop[-1], count, boundaries[piece.id])
                     result.setdefault(piece.id, []).append(band)
 
     for seam in garment.seams:
+        if not seam.enabled:
+            continue
         spans = seam.a + seam.b
         settings = seam.pucker
         if not settings:
@@ -121,7 +137,7 @@ def bands(garment):
 
 def _folds(band):
     """Sample the cubic by length, including partial and reversed spans."""
-    pitch = band.length / band.count
+    pitch = band.pitch
     rng = np.random.Generator(np.random.PCG64(zlib.crc32(band.seed.encode())))
     first, stop = int(band.start / pitch), min(int(band.end / pitch) + 1, band.count)
     rng.bit_generator.advance(first * 6)
@@ -137,7 +153,25 @@ def _folds(band):
     return zip(centers, tangent, noise[take])
 
 
-def _stamp(height, weight, center, tangent, pitch, width, strength, noise):
+def _clip(support, center, extent, x, y, cuts):
+    """Block rays that re-enter cloth across a vent or a hole."""
+    start, end = cuts
+    near = ((np.minimum(start, end) <= center + extent) &
+            (np.maximum(start, end) >= center - extent)).all(axis=1)
+    a, b = start[near] - center, end[near] - center
+    # Only a cut facing away from the fold can lead back onto cloth.
+    # Leave the fold continuous at its own edge for filtered sampling.
+    length = np.linalg.norm(b - a, axis=1)
+    area = polylines._cross(b, a)
+    for i in np.flatnonzero(area > .05 * length):
+        ax, ay = a[i]
+        bx, by = b[i]
+        left, right = x * ay - y * ax, bx * y - by * x
+        # Stop just before the far lip so its height gradient stays flat.
+        support[(left >= 0) & (right >= 0) & (left + right >= area[i] - 2 * length[i])] = 0
+
+
+def _stamp(height, weight, center, tangent, pitch, width, strength, noise, cuts):
     """A pinched ridge with two shallower valleys. It can bend and fan out."""
     _, size, reach, power, lean, bend = noise
     radius = pitch * (.55 + .18 * size)
@@ -158,6 +192,7 @@ def _stamp(height, weight, center, tangent, pitch, width, strength, noise):
     along -= .68 * lean * side + 1.1 * bend * across
     along /= .84 + .55 * across
     support = np.maximum(0, 1 - along**2) * np.maximum(0, 1 - across)
+    _clip(support, center, extent, x, y, cuts)
     pinch = np.exp(-110 * across)
     amplitude = strength * min(radius, depth * .45)
     ridge = (.16 + .115 * power + .06 * side * bend) * support**3 * (1 - 4 * along**2)
@@ -166,37 +201,74 @@ def _stamp(height, weight, center, tangent, pitch, width, strength, noise):
     weight[area] += support**2
 
 
+def _bounds(band):
+    t = curves.fraction_to_t(band.curve, [band.span.start, band.span.end])
+    low, high = curves.bounds(curves.subcurve(band.curve, *t))
+    margin = band.width + 2 * band.pitch
+    return low - margin, high + margin
+
+
+@dataclass
+class Crop:
+    paths: list
+    low: np.ndarray
+    size: np.ndarray
+    step: float
+
+    @property
+    def limited(self):
+        return any(min(b.pitch, b.width) < 2 * self.step for b in self.paths)
+
+
+def _crop(paths):
+    bounds = [_bounds(b) for b in paths]
+    low, high = np.min(bounds, axis=0)[0], np.max(bounds, axis=0)[1]
+    extent = high - low
+    step = min(min(b.pitch / 24, b.width / 30) for b in paths)
+    step = max(step, max(extent) / 8192, np.sqrt(extent.prod()) / 2048)
+    size = np.ceil(extent / step).astype(int) + 4
+    return Crop(paths, low - 2 * step, size, step)
+
+
+def crops(paths):
+    """Separate distant bands if the empty space would cost us folds."""
+    if not paths:
+        return []
+    whole = _crop(paths)
+    if not whole.limited or len(paths) == 1:
+        return [whole]
+    # Keep overlapping folds in one height field. Split only at empty strips.
+    bounds = np.array([_bounds(b) for b in paths])
+    for axis in (0, 1):
+        order = bounds[:, 0, axis].argsort()
+        starts, ends = bounds[order, :, axis].T
+        gaps = starts[1:] - np.maximum.accumulate(ends)[:-1]
+        if gaps.max() > 0:
+            groups = np.split(order, np.flatnonzero(gaps > 0) + 1)
+            return [crop for group in groups for crop in crops([paths[i] for i in group])]
+    return [whole]
+
+
 def relief(paths):
     """Return lower corner, extent in meters and a local tangent normal image.
 
     Make a cropped image, independent of mesh spacing or UV packing. Build
     height first so a corner, crossing or closed path has no normal cut.
     """
-    bounds = []
-    step = np.inf
-    for band in paths:
-        pitch = band.length / band.count
-        width = min(band.settings.width, band.length * 4)
-        step = min(step, pitch / 24, width / 30)
-        t = curves.fraction_to_t(band.curve, [band.span.start, band.span.end])
-        low, high = curves.bounds(curves.subcurve(band.curve, *t))
-        bounds.append((low - width - 2 * pitch, high + width + 2 * pitch))
-    low, high = np.min(bounds, axis=0)[0], np.max(bounds, axis=0)[1]
-    # Use the same pixel budget for a long thin band and a square panel.
-    extent = high - low
-    step = max(step, max(extent) / 8192, np.sqrt(extent.prod()) / 2048)
-    size = np.ceil((high - low) / step).astype(int) + 4
-    low -= 2 * step
+    crop = paths if isinstance(paths, Crop) else _crop(paths)
+    low, size, step = crop.low, crop.size, crop.step
+    loops = [(loop - low) / step - .5 for loop in crop.paths[0].boundaries]
+    cuts = np.concatenate([p[:-1] for p in loops]), np.concatenate([p[1:] for p in loops])
     height = np.zeros(size[::-1], np.float32)
     weight = np.zeros_like(height)
-    for band in paths:
-        pitch = float(band.length / band.count / step)
-        width = min(band.settings.width, band.length * 4) / step
+    for band in crop.paths:
+        pitch = float(band.pitch / step)
+        width = band.width / step
         if min(pitch, width) < 2:
             continue
         for center, tangent, noise in _folds(band):
             _stamp(height, weight, (center - low) / step - .5, tangent, pitch, float(width),
-                   band.settings.strength, noise)
+                   band.settings.strength, noise, cuts)
     height /= np.maximum(1, weight)
     dy, dx = np.gradient(height)
     normal = np.stack((-dx, -dy, np.ones_like(height)), axis=-1)

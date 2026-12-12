@@ -20,6 +20,16 @@ _FLATTEN_TOL = 5e-6  # m
 _FOLD_DIRECTIONS = ("mountain", "valley")
 
 
+def expand_selection(garment, ids):
+    """Include the edges of selected internal lines."""
+    wanted = set(ids)
+    for piece in garment.pieces:
+        for line in piece.lines:
+            if line.id in wanted:
+                wanted.update(e.id for e in line.edges)
+    return wanted
+
+
 def _find(garment, item_id, collection):
     for piece in garment.pieces:
         for item in [piece] if collection == "pieces" else getattr(piece, collection):

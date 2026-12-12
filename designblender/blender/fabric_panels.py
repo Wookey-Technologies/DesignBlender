@@ -279,8 +279,8 @@ def _changed(context, images=False):
     from . import finished_mesh, trim_mesh
     root = state.root(context)
     garment = state.garment(context)
-    if images and any(p.graphics for p in garment.pieces):
-        fabric_look.refresh(root, garment)  # the number of free artwork slots may have changed
+    if images:
+        fabric_look.refresh(root, garment)  # free slots for artwork and folds may have changed
     else:
         finished_mesh.refresh_looks(root, garment)
         fabric_solid.refresh(root)

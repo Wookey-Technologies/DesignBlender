@@ -29,7 +29,7 @@ _READERS = {
     'held_points': 'attachment_points',
     'hardware': 'find problems is_image frames',
     'layers': 'contact_layers turned_pieces oriented_triangles',
-    'lines': 'check_line check_curved_line',
+    'lines': 'check_line check_curved_line expand_selection',
     'meshing': 'build',
     'mirror_sewing': 'image side_image with_images mirrors_itself',
     'mirroring': 'find_pair',

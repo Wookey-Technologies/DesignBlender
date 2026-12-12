@@ -6,8 +6,8 @@ from bpy.props import BoolProperty, FloatProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
 from ..core import puckering
-from ..core.document import Pucker
-from . import fabric_panels, mirror_sewing, pattern_editor, state, store
+from ..core.document import Pucker, Seam
+from . import fabric_look, fabric_panels, mirror_sewing, pattern_editor, pucker_look, state, store
 from .field_edit import normalized
 
 _drag = None
@@ -125,7 +125,8 @@ class DESIGNBLENDER_PT_puckering(Panel):
 
     def draw(self, context):
         layout = self.layout
-        items = puckering.targets(state.garment(context), state.selection)
+        garment = state.garment(context)
+        items = puckering.targets(garment, state.selection)
         if not items:
             layout.label(text='Select edges, lines or seams')
             return
@@ -138,7 +139,22 @@ class DESIGNBLENDER_PT_puckering(Panel):
             layout.prop(settings, 'strength', slider=True)
             layout.prop(settings, 'density')
             layout.prop(settings, 'variation', slider=True)
-            layout.label(text='View in Material Preview')
+            owners = garment.edge_owners()
+            edges = {item.id for item in items if not isinstance(item, Seam)}
+            edges.update(s.edge for item in items if isinstance(item, Seam) for s in item.a + item.b)
+            fabrics = {owners[e][0].fabric or garment.default_fabric for e in edges}
+            materials = [fabric_look.material(state.root(context), fid) for fid in fabrics]
+            if any(mat and not pucker_look.supported(mat) for mat in materials):
+                layout.label(text="Can't show puckering in 3D", icon='INFO')
+                layout.label(text='Use a Fabric Surface material')
+            elif any(mat and mat.get(pucker_look.WARNING) for mat in materials):
+                for message in sorted({mat[pucker_look.WARNING] for mat in materials if mat and mat.get(pucker_look.WARNING)}):
+                    for part in message.split('. '):
+                        layout.label(text=part, icon='INFO')
+            elif any(isinstance(item, Seam) and not item.enabled for item in items):
+                layout.label(text='Turn on the seam to see its folds', icon='INFO')
+            else:
+                layout.label(text='View in Material Preview')
 
 
 _CLASSES = (PuckerSettings, DESIGNBLENDER_OT_pucker_drag, DESIGNBLENDER_PT_puckering)

@@ -4,10 +4,12 @@ import json
 import math
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 import numpy as np
 
-from designblender.core import colorways, curves, document as d, drape, editing, lines, mirroring, puckering, sewing, shaping, sizes
+from designblender.core import (colorways, curves, document as d, drape, editing, lines, mirror_sewing,
+                                mirroring, puckering, sewing, shaping, sizes)
 from designblender.export import texture_bake
 
 
@@ -148,6 +150,104 @@ class PuckeringTest(unittest.TestCase):
         shaping.join(self.g, cut.id, keep_line=True)
         self.assertAlmostEqual(self.g.piece(self.a.id).lines[-1].edges[0].pucker.strength, .28)
         d.validate(self.g)
+
+    def test_mixed_mirror_selection_keeps_the_seam_independent(self):
+        line = lines.add_line(self.g, self.a.id, [(.02, .02), (.05, .1), (.02, .20)])
+        mirror_sewing.mirror_copy(self.g, [self.a.id, self.b.id])
+        ids = [line, self.a.outline[0].id, self.seam.id]
+        with patch.object(mirror_sewing, '_edge_images', wraps=mirror_sewing._edge_images) as images:
+            chosen = puckering.targets(self.g, ids, mirror=True)
+            images.assert_called_once()
+        expected = {s.id for s in self.g.seams}
+        for p in self.g.pieces:
+            if p.lines:
+                expected.add(p.outline[0].id)
+                expected.update(e.id for e in p.lines[0].edges)
+        self.assertEqual({item.id for item in chosen}, expected)
+
+    def test_disabled_seam_does_not_match_or_cover_edges(self):
+        self.seam.enabled = False
+        self.a.outline[1].pucker = d.Pucker(width=.005)
+        for strength in (0., .8):
+            self.seam.pucker = d.Pucker(width=.02, strength=strength)
+            bands = puckering.bands(self.g)
+            self.assertEqual(list(bands), [self.a.id])
+            self.assertEqual(bands[self.a.id][0].settings.width, .005)
+        self.b.outline[3].pucker = self.a.outline[1].pucker
+        self.assertEqual({b.seed for bands in puckering.bands(self.g).values() for b in bands},
+                         {self.a.outline[1].id, self.b.outline[3].id})
+
+    def panels(self, height=.30):
+        g = d.new_garment('Panels')
+        a = editing.add_rectangle(g, 'A', (0, 0), (.2, height))
+        b = editing.add_rectangle(g, 'B', (.2, 0), (.4, height))
+        s = sewing.add_seam(g, [d.Span(a.outline[1].id)], [d.Span(b.outline[3].id, 1., 0.)])
+        return g, a, b, s
+
+    def test_split_at_half_fold_count(self):
+        for sewn in (True, False):
+            g, a, b, seam = self.panels(.9)
+            eid = a.outline[1].id
+            puckering.set_puckering(g, [seam.id if sewn else eid])
+            def centers(doc):
+                return [x for band in puckering.bands(doc)[a.id] for x, _, _ in puckering._folds(band)]
+            before = centers(g)
+            self.assertEqual(len(before), 76)
+            editing.split_edge(g, eid, .08)
+            np.testing.assert_allclose(centers(d.loads(d.dumps(g))), before, atol=1e-12)
+
+    def test_join_keeps_hem_settings_on_each_side(self):
+        for first in (None, d.Pucker(width=.007)):
+            g, a, b, seam = self.panels()
+            a.outline[0].pucker = first
+            b.outline[0].pucker = d.Pucker(width=.011)
+            shaping.join(g, seam.id)
+            joined = d.loads(d.dumps(g)).pieces[0]
+            hem = [e for e in joined.outline if joined.points[e.start][1] == joined.points[e.end][1] == -.15]
+            self.assertEqual([e.pucker for e in hem], [first, d.Pucker(width=.011)])
+
+    def test_join_keeps_partial_puckering_from_reversed_side(self):
+        for i, length in enumerate((.075, .225)):
+            g, a, b, seam = self.panels()
+            editing.split_edge(g, b.outline[3].id, .25)
+            puckering.set_puckering(g, [b.outline[3 + i].id])
+            shaping.join(g, seam.id, keep_line=True)
+            joined = d.loads(d.dumps(g))
+            band, = puckering.bands(joined)[a.id]
+            self.assertAlmostEqual(band.length, length)
+            self.assertEqual(band.span.edge, joined.pieces[0].lines[-1].edges[1 - i].id)
+
+    def test_a_fold_cannot_jump_a_slit_or_hole(self):
+        for hole in (False, True):
+            g = d.new_garment('Vent')
+            if hole:
+                p = editing.add_rectangle(g, 'Panel', (-.1, -.15), (.1, .15))
+                line = lines.add_rectangle(g, p.id, (-.002, -.05), (.002, .14))
+                lines.set_hole(g, [line], True)
+                edge = p.lines[0].edges[1]
+            else:
+                p = editing.add_polygon(g, 'Panel', [(-.1, -.15), (.1, -.15), (.1, .15), (.002, .15),
+                                        (.002, -.05), (-.002, -.05), (-.002, .15), (-.1, .15)])
+                edge = p.outline[3]
+            puckering.set_puckering(g, [edge.id], strength=.8)
+            relief = texture_bake._relief(puckering.bands(g)[p.id])
+            def sample(x):
+                points = np.array([(x, y) for y in np.linspace(0, .12, 400)])
+                return texture_bake._normals(texture_bake.Look((0, 0, 0)), p, None, relief, points, .0003)
+            self.assertGreater(np.ptp(sample(.003)[:, :2]), 30)
+            np.testing.assert_array_equal(sample(-.003)[:, :2], 128)
+
+    def test_distant_edges_keep_fine_folds_at_export(self):
+        for size, width, density in ((1.1, .001, 200), (2.8, .018, 400)):
+            g = d.new_garment('Long edges')
+            p = editing.add_rectangle(g, 'Panel', (0, 0), (size, size))
+            puckering.set_puckering(g, [e.id for e in p.outline[::2]], width=width, density=density)
+            relief = texture_bake._relief(puckering.bands(g)[p.id])
+            step = size / (.98 * 4096)
+            for side in (-1, 1):
+                points = np.array([(x, side * (size - step) / 2) for x in np.arange(-.2, .2, step)])
+                values = texture_bake._normals(texture_bake.Look((0, 0, 0)), p, None, relief, points, step)
+                self.assertGreater(np.ptp(values[:, :2]), 5)
 
     def test_atlas_combines_grain_rotated_map_and_relief_without_painting_color(self):
         p = self.a

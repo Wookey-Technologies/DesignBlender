@@ -269,9 +269,11 @@ def _byte(values):
 
 
 def _relief(paths):
-    if paths:
-        low, extent, normal = puckering.relief(paths)
-        return low, extent, Image(np.dstack((normal, np.ones(normal.shape[:2], np.float32))))
+    images = []
+    for crop in puckering.crops(paths):
+        low, extent, normal = puckering.relief(crop)
+        images.append((low, extent, Image(np.dstack((normal, np.ones(normal.shape[:2], np.float32))))))
+    return images
 
 
 def _normals(look, piece, repeat, relief, points, step):
@@ -286,15 +288,16 @@ def _normals(look, piece, repeat, relief, points, step):
     else:
         direction = np.zeros((len(points), 3), np.float32)
         direction[:, 2] = 1
-    if relief:
-        low, extent, image = relief
+    for low, extent, image in relief or ():
         uv = (points - low) / extent
         inside = ((uv >= 0) & (uv <= 1)).all(axis=1)
+        if not inside.any():
+            continue
         folds = image.sample(uv[inside], np.diag(step / extent), False)[:, :3]
         folds /= np.maximum(np.linalg.norm(folds, axis=1, keepdims=True), 1e-8)
         folds[:, 2] -= 1
         direction[inside] += folds
-        direction /= np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1e-8)
+        direction[inside] /= np.maximum(np.linalg.norm(direction[inside], axis=1, keepdims=True), 1e-8)
     return _byte(direction * .5 + .5)
 
 

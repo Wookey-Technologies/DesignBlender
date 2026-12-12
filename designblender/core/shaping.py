@@ -780,7 +780,7 @@ def _join_corner(garment, piece, pid, redirects, pinned):
     if before is after or len(piece.outline) <= 2 or before.id in pinned or after.id in pinned:
         return
     from .seam_allowance import amount
-    if amount(piece, before) != amount(piece, after):
+    if amount(piece, before) != amount(piece, after) or before.pucker != after.pucker:
         return
     a, b = edge_curve(piece, before), edge_curve(piece, after)
     length_a, length_b = curves.length(a), curves.length(b)
@@ -935,9 +935,13 @@ def _join_one(garment, seam, keep_line, pinned):
     needed = _points(e for line in b.lines for e in line.edges)
     needed.update(key for pin in b.pins if pin.area for key in pin.area.frame)
     for i, edge in enumerate(run_b[:-1]):
-        if edge.end not in needed:
-            continue
         f = stops_b[i + 1]
+        if edge.end not in needed:
+            # Only the uncovered parts of the retained side inherit the other side's folds.
+            if not keep_line or seam.pucker or edge.pucker == run_b[i + 1].pucker:
+                continue
+            if run_a[np.searchsorted(stops_a, f) - 1].pucker:
+                continue
         if not keep_line:
             for j, point in enumerate([run_a[0].start] + [e.end for e in run_a]):
                 if abs(stops_a[j] - f) <= 1e-9:

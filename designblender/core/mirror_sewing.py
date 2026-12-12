@@ -427,11 +427,13 @@ def add_attachment(garment, edge_ids, region):
     return attachments.add_attachment(garment, [*edge_ids, *(s.edge for s in same + opposite)], region)
 
 
-def with_images(garment, ids):
-    """The IDs of seams, topstitching and attachments together with those of their mirror images."""
+def with_images(garment, ids, *, include_edges=False):
+    """Add mirror images of seams, topstitching, attachments and optionally edges."""
     ids = list(ids)
     result = dict.fromkeys(ids)
     images = _edge_images(garment)
+    if include_edges:
+        result.update((images[key][0], None) for key in ids if key in images)
     for seam in garment.seams:
         if seam.id in ids:
             found = _partner(garment, seam, images)

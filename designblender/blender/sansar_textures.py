@@ -14,7 +14,7 @@ SIZE_ITEMS = [(str(size), str(size), f"{size} × {size} pixels") for size in tex
 def matters(root, garment, colorway="CURRENT"):
     if root is None or garment is None:
         return False
-    if any(item.pucker and item.pucker.strength for item in garment.seams):
+    if any(item.enabled and item.pucker and item.pucker.strength for item in garment.seams):
         return True
     current = garment.current_colorway
     selected = current if colorway == 'CURRENT' else colorway
@@ -83,6 +83,8 @@ def read(root, garment, piece_ids):
         piece = garment.piece(pid)
         fabric = fabrics[piece.fabric or garment.default_fabric]
         look = texture_bake.Look(fabric.color, puckers=paths.get(pid, []))
+        if any(crop.limited for crop in puckering.crops(look.puckers)):
+            warnings.append(f'{piece.name}: some puckering was too fine. Increase Width or reduce Density.')
         look.thread = stitches.segments(garment, pid)
         looks.append(look)
         mat = colorway_look.material(root, fabric.id, garment.current_colorway)
