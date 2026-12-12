@@ -246,11 +246,14 @@ def continue_side(garment, spans, edge_id, from_fraction):
     return edge_span(edge_id, from_fraction)
 
 
+def span_length(owners, span):
+    return curves.length(edge_curve(*owners[span.edge])) * abs(span.end - span.start)
+
+
 def side_length(garment, spans):
     """Length of cloth along one side of a seam, in meters."""
     owners = garment.edge_owners()
-    return sum(
-        curves.length(edge_curve(*owners[span.edge])) * abs(span.end - span.start) for span in spans)
+    return sum(span_length(owners, span) for span in spans)
 
 
 def _overlap(first, second):

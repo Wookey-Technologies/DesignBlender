@@ -111,10 +111,10 @@ class GraphicsTest(unittest.TestCase):
         self.obj.select_set(True)
         bpy.ops.object.mode_set(mode='EDIT')
         store.save(self.root, self.g)
-        self.assertIn(self.root.name, fabric_look._waiting)
+        self.assertIn(self.root.session_uid, fabric_look._waiting)
         bpy.ops.object.mode_set(mode='OBJECT')
         fabric_look._after_edit_mode()
-        self.assertNotIn(self.root.name, fabric_look._waiting)
+        self.assertNotIn(self.root.session_uid, fabric_look._waiting)
 
     def test_duplicate_root_and_fabric_have_separate_groups(self):
         original = self.group().node_tree

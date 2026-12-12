@@ -678,6 +678,8 @@ def _flip_one(piece, vertical, center):
         item.rotation = math.remainder(0.0 - item.rotation, math.pi)
     steam.transform(piece, np.diag([-1.0, 1.0]), offset=(2 * center, 0.0))
     piece.grain = math.remainder(0.0 - piece.grain, math.tau)
+    piece.print_x = 2 * center - piece.print_x
+    piece.print_angle = -piece.print_angle
 
     # Turning a mirrored piece over the other way is the same as a half turn.
     x, y = piece.layout.position

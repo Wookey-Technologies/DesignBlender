@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 
-from ..core import editing, graphics
+from ..core import drafting, editing, graphics
 from . import edit_tools, fabric_look, fabric_panels, graphic_look, pattern_editor, state, store, workspace_tools
 
 
@@ -182,6 +182,13 @@ class DESIGNBLENDER_OT_graphic_command(edit_tools.Command, Operator):
         return result
 
 
+def drag_angle(angle, start, pointer, center, snap):
+    """Turn a print or graphic around a point in the piece's local axes."""
+    a, b = start - center, pointer - center
+    angle += math.atan2(b[1], b[0]) - math.atan2(a[1], a[0])
+    return round(angle / drafting.ANGLE_STEP) * drafting.ANGLE_STEP if snap else angle
+
+
 class GraphicDrag:
     """Move, resize or turn artwork on a preview copy."""
     touched = ()
@@ -201,9 +208,7 @@ class GraphicDrag:
         if self.mode == 'MOVE':
             graphic.position = editing._vec(np.array(original.position) + pointer - start)
         elif self.mode == 'ROTATE':
-            a, b = start - original.position, pointer - original.position
-            angle = original.rotation + math.atan2(b[1], b[0]) - math.atan2(a[1], a[0])
-            graphic.rotation = round(angle / (math.pi / 12)) * (math.pi / 12) if tool.ctrl else angle
+            graphic.rotation = drag_angle(original.rotation, start, pointer, original.position, tool.ctrl)
         else:
             turn = editing._rotation(original.rotation)
             if self.corner is None:
@@ -230,10 +235,9 @@ class GraphicDrag:
 
     def finish_changes(self, garment, tool):
         if self.mode == 'MOVE':
-            for piece in reversed(garment.pieces):
-                if graphics.on_cloth(piece, editing.to_local(piece, tool.pointer)):
-                    graphics.transfer(garment, self.graphic_id, piece.id)
-                    break
+            piece = graphics.top_piece(garment, tool.pointer)
+            if piece:
+                graphics.transfer(garment, self.graphic_id, piece.id)
 
     def draw(self, context, tool):
         return None
@@ -272,10 +276,9 @@ class DESIGNBLENDER_OT_graphic_edit(edit_tools._EditTool, Operator):
             chosen = graphics.pick(garment, self.pointer)
         state.selection.clear()
         if chosen is None:
-            for piece in reversed(garment.pieces):
-                if graphics.on_cloth(piece, editing.to_local(piece, self.pointer)):
-                    state.selection.add(piece.id)
-                    break
+            piece = graphics.top_piece(garment, self.pointer)
+            if piece:
+                state.selection.add(piece.id)
             return self.cancelled(context)
         state.selection.add(chosen[1].id)
         self.action = GraphicDrag(store.load(state.root(context)), chosen[1].id, self.pointer, mode, corner)

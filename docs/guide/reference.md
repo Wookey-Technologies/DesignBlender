@@ -215,7 +215,7 @@ the pattern shows it. **Grain** turns that direction without turning the piece.
 | Move, rotate, scale | Select pieces or shape points, then use **G**, **R** or **S**. Move the pointer, or type a value, and confirm with a click or **Enter**. | **X/Y** constrain movement or scaling on the pattern table. **Shift** snaps movement directions and rotation to 15° steps, or scaling to steps. **Ctrl** disables movement snapping. With **X/Y**, a typed signed distance moves along that axis regardless of pointer direction. Without an axis constraint, typed movement follows the pointer. **Esc** cancels. |
 | Duplicate | Select pieces, press **Shift D**, then place the copies. | These copies are independent. **Esc** cancels the whole duplication. |
 | **Delete** | Select pieces, points, lines, notches, seams, held bands, stitching, graphics or buttons, then delete. | **X** or **Delete**. A piece must retain at least three corners. Deleting an edge also removes details that depend on it. |
-| **Selected Item: Piece** | With whole pieces selected, edit **Name**, **Fabric**, **Grain**, spacing and state. | Name needs one selected piece. **Active** simulates; **Frozen** stays fixed; **Off** leaves the piece out of simulation and meshing. |
+| **Selected Item: Piece** | With whole pieces selected, edit **Name**, **Fabric**, **Grain**, spacing and state. | Select one piece to rename it or [place its print](#place-a-print-and-match-a-seam). **Active** simulates; **Frozen** stays fixed; **Off** leaves the piece out of simulation and meshing. |
 | **Selected Item: Point / Edge** | With one point selected, edit **X** and **Y** (from the piece's center) in the garment's Unit. With one edge selected, edit **Length** (keeps the start point and direction, moves the end point, and scales curve handles). | Uses the same rules as dragging for symmetry, linked pieces, seams, holes, buttons, pins and placed cloth. |
 
 Undo is Blender's usual **Ctrl Z** (**Command Z** on macOS). An undo restores
@@ -898,6 +898,40 @@ physical settings. A custom Blender material can replace the generated material,
 but some appearance controls then become unavailable. Check export warnings for
 unsupported material effects. Pack or keep source images available with the file.
 
+### Place a print and match a seam
+
+1. Choose a **Fabric Print** and set **Texture Width (mm)** for one repeat.
+   For a plaid shirt, use the same fabric on both fronts.
+2. Select one whole piece. In **Pattern > Selected Item**, click **Place Print**.
+   Drag the print to move it. **Shift-drag** around the center of the piece to
+   turn it. Hold **Ctrl** while turning for 15° steps. Release to keep the change
+   in one undo step, or press **Esc** to cancel.
+3. For precise placement, set **Print X** and **Print Y** in the garment's unit.
+   These move the repeat origin along the piece's own axes. **Print Angle** turns
+   the image counterclockwise about that origin, measured from the grain.
+   **Reset** zeros all three fields. Changing the print leaves the grain, stretch,
+   drape and logos alone.
+4. Use **Select Seam**, click the seam, then choose **Match at Seam** in
+   **Selected Item**. Choose the side to move. Check the names of the moving
+   and fixed pieces before confirming. Only the named print moves, even on a
+   linked pair.
+5. **Middle** lines up the repeats halfway along each sewing line. Choose
+   **Start** (the end nearer the small tick) or **End** to prioritize a hem or
+   neckline. The print turns to follow the sewing direction at that point.
+   Equal straight edges match along their length. Curves and ease can shift
+   stripes farther away because the image keeps its repeat size. Check the
+   result in **Material Preview**.
+
+Matching is a one-time adjustment. Repeat it after changing the seam or size
+if needed. A copy or a cut keeps its print. **Join Pieces** keeps the first
+side's placement and warns if a placed print would change on the other side.
+A mirrored copy reflects the origin
+and angle and keeps lettering readable. All sizes and colorways share the
+placement, so check each look when using different repeats. Paper patterns and
+cutting layouts omit the repeating image and its placement. Allow extra cloth for matching.
+
+### Graphics and logos
+
 A graphic is a placed image, such as a logo, rather than a repeating fabric
 print. Rename a selected graphic in **Pattern > Selected Item**.
 Select a piece and use **Details > Graphics / Logos > Add Graphic** to open an
@@ -1352,7 +1386,7 @@ Each look has its own fabric colors and editable Blender materials, including
 textures, texture widths, roughness and Shader Editor changes. Graphics keep
 their image and **Show in this Colorway** setting per look. Buttons, buttonholes,
 zippers, stitches and piping or binding keep their colors per look. Names,
-physical fabric settings, fabric assignments, graphic placement and geometry
+physical fabric settings, fabric assignments, print and graphic placement, and geometry
 are shared. Switching keeps the exact drape and lets a running simulation continue.
 Sizes and colorways can be chosen independently.
 

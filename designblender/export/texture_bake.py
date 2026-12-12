@@ -164,8 +164,9 @@ def colors(look, piece, points, step):
     """Evaluate centers in the piece's local meters; step is meters per atlas pixel."""
     rgb = np.broadcast_to(np.asarray(look.color, np.float32), (len(points), 3)).copy()
     if look.image is not None:
-        basis = fabrics.pattern_uv(np.eye(2), piece.grain) @ look.mapping[:2, :2].T
-        uv = fabrics.pattern_uv(points, piece.grain) @ look.mapping[:2, :2].T + look.mapping[:2, 2]
+        frame = fabrics.print_frame(piece)
+        basis = fabrics.pattern_uv(np.eye(2), frame[2]) @ look.mapping[:2, :2].T
+        uv = fabrics.print_uv(points, frame) @ look.mapping[:2, :2].T + look.mapping[:2, 2]
         rgb *= look.image.sample(uv, basis * step, True)[:, :3]
     for graphic, image in look.graphics:
         uv = graphics.uv(graphic, points)

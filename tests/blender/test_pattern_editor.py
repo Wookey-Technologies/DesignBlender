@@ -6,8 +6,8 @@ import numpy as np
 
 import designblender
 from designblender.blender import pattern_editor, state, store
-from designblender.core import editing, fabrics, picking
-from designblender.core.document import Edge, InternalLine
+from designblender.core import document, editing, fabrics, picking, sewing
+from designblender.core.document import Edge, InternalLine, Span
 from samples import two_panels
 
 
@@ -76,6 +76,19 @@ class PatternEditorTest(unittest.TestCase):
         root = state.root(bpy.context)
         bpy.context.scene.collection.objects.unlink(root)
         self.assertIsNone(state.garment(bpy.context))
+
+    def test_collapsed_zipper_span_leaves_the_pattern_open_for_repair(self):
+        g = two_panels()
+        piece, seam = g.pieces[0], g.seams[0]
+        sewing.set_zipper(g, [seam.id])
+        seam.a.append(Span(piece.outline[2].id))
+        editing.transform_points(g, [piece.outline[1].end], offset=(0., -.6))
+        self.assertEqual(sewing.side_length(g, seam.a[:1]), 0)
+        drawing = pattern_editor.build(document.loads(document.dumps(g)), set(), None)
+        labels = [text for _, text in drawing.labels]
+        self.assertIn(piece.name, labels)
+        self.assertEqual(labels.count('Zipper'), 2)
+        self.assertTrue(all(np.isfinite(points).all() for points, _, _ in drawing.lines))
 
     def test_build_fills_pieces_but_not_holes(self):
         garment = two_panels()

@@ -99,16 +99,20 @@ def on_cloth(piece, local):
                    for line in piece.lines if line.hole)
 
 
+def top_piece(garment, pointer):
+    """The top piece under a table point, looking through holes."""
+    return next((piece for piece in reversed(garment.pieces)
+                 if on_cloth(piece, editing.to_local(piece, pointer))), None)
+
+
 def pick(garment, pointer):
     """The top graphic at a table point on cloth, or None."""
-    for piece in reversed(garment.pieces):
+    piece = top_piece(garment, pointer)
+    if piece is not None:
         local = editing.to_local(piece, pointer)
-        if not on_cloth(piece, local):
-            continue
         for graphic in reversed(piece.graphics):
             if np.all((uv(graphic, local) >= 0) & (uv(graphic, local) <= 1)):
                 return piece, graphic
-        return None
     return None
 
 
@@ -118,6 +122,7 @@ def reframe(piece, origin, angle):
     buttons.reframe(piece, origin, angle)
     from . import steam
     steam.transform(piece, _rotation(-angle), offset=-np.asarray(origin) @ _rotation(angle))
+    piece.print_x, piece.print_y = _vec((np.array([piece.print_x, piece.print_y]) - origin) @ _rotation(angle))
     for graphic in piece.graphics:
         graphic.position = _vec((np.array(graphic.position) - origin) @ _rotation(angle))
         graphic.rotation = math.remainder(graphic.rotation - angle, math.tau)
