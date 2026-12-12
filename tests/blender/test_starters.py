@@ -384,6 +384,53 @@ class StarterBlenderTest(unittest.TestCase):
         for edges in ((4, 5), (0,)):  # neckline, hem
             self.assertLess(length(sewn, edges), 1.3 * length(mesh.rest, edges))
 
+    def test_trouser_stitches_clear_the_legs_after_turn_save_and_reset(self):
+        from mathutils.bvhtree import BVHTree
+
+        form = make_remeshed_body(degrees=90)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+        tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='trousers'), {'FINISHED'})
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        mesh, start, _ = shape_object.starting_shape(root, garment)
+        self.assertEqual(len(mesh.chains), 6)
+        for chain in mesh.chains:
+            for a, b in zip(start[chain.a], start[chain.b]):
+                delta = Vector(b - a)
+                self.assertIsNone(tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0], chain.seam)
+        path = starter_tools.save_starter_file(root, 'Fitted trousers')
+        self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(path)), {'FINISHED'})
+        loaded = state.root(bpy.context)
+        for reset in (False, True):
+            if reset:
+                self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+            _, points, _ = shape_object.starting_shape(loaded, store.load(loaded))
+            np.testing.assert_allclose(points, start, atol=2e-7)
+
+    def test_trousers_sew_and_hold_the_waist_on_straight_sides(self):
+        form = make_remeshed_body()
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='trousers'), {'FINISHED'})
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        mesh, start, _ = shape_object.starting_shape(root, garment)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+        cloth, _ = solver.cloth_input(garment, mesh, start)
+        sim = solver.backend().start(cloth, [skin])
+        try:
+            for _ in range(240):
+                sim.step(1 / 120)
+            self.assertTrue(sim.sewn())
+            sewn = sim.positions()
+        finally:
+            sim.close()
+        torso = next(g for g in garment.guides if g.name == "Torso")
+        for p in garment.pieces:
+            waist = mesh.edge_vertices[p.outline[3].id]
+            hem = mesh.edge_vertices[p.outline[0].id]
+            self.assertGreater(sewn[waist, 2].min(), torso.location[2] + .27 * torso.length)
+            self.assertLess(sewn[hem, 2].max(), .16)
+
     def test_explicit_facing_survives_rotating_the_body_for_measurement(self):
         for feet, setting, expected in ((-1, 'POS_Y', 1), (0, 'NEG_Y', -1)):
             with self.subTest(feet=feet, setting=setting):

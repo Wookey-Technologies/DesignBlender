@@ -89,7 +89,8 @@ def save_starter_file(root, name, overwrite=False):
 
     garment = store.load(root)
     frames = shape_object.manual_frames(root)
-    keep_guides = bool(frames or fold_tools.folded(root) or any(starters.tshirt_bodices(garment)))
+    keep_guides = bool(frames or fold_tools.folded(root) or any(starters.tshirt_bodices(garment))
+                       or any(starters.trouser_panels(garment)))
     clean = starters.prepare_for_save(garment, root_matrix=np.array(root.matrix_world, dtype=float),
                                       preserve_guides=keep_guides, manual_frames=frames)
     payload = {"starter_name": display_name}
@@ -441,8 +442,8 @@ def _arrange_starter(garment, root_matrix=None):
     return mesh, starter_jacket.starting_positions(garment, mesh, positions, mesh.pieces)
 
 
-def _tshirt_shoulders(context, garment, mesh, positions, piece_ids):
-    """Use the wrapped placement if there is no room to turn the shoulders in."""
+def _wrap_starter(context, garment, mesh, positions, piece_ids):
+    """Keep the guide placement if bending the cloth would cause crossings."""
     selected = set(piece_ids).intersection(mesh.pieces)
     for torso, a, b in starters.tshirt_bodices(garment):
         if a.id not in selected or b.id not in selected:
@@ -458,6 +459,16 @@ def _tshirt_shoulders(context, garment, mesh, positions, piece_ids):
         candidate[rows] = bent
         moving = rows[mesh.triangles].any(axis=1)
         if not starters.placement_blocked(mesh, candidate, moving, skin, .25 * garment.particle_distance):
+            positions = candidate
+    for torso, pieces, length in starters.trouser_panels(garment):
+        if not all(p.id in selected for p in pieces):
+            continue
+        skin = _clearance_surface(context)
+        if skin is None:
+            continue
+        candidate = starters.trouser_positions(torso, pieces, length, mesh, positions, skin)
+        moving = np.isin(mesh.triangle_piece, [mesh.pieces.index(p.id) for p in pieces])
+        if candidate is not None and not starters.placement_blocked(mesh, candidate, moving, skin, .001 * torso.length):
             positions = candidate
     return positions
 
@@ -644,6 +655,7 @@ class _MeasurementProps:
     sleeve_difference: FloatProperty(options={"HIDDEN", "SKIP_SAVE"})
     cuff_girth: FloatProperty(name="Cuff Girth", subtype="DISTANCE", default=0.34, min=0.0001, max=25.0)
     outseam: FloatProperty(name="Outseam", subtype="DISTANCE", default=1.00, min=0.0001, max=50.0)
+    thigh_girth: FloatProperty(options={"HIDDEN", "SKIP_SAVE"})
     inseam: FloatProperty(name="Inseam", subtype="DISTANCE", default=0.76, min=0.0001, max=50.0)
     hem_girth: FloatProperty(name="Hem Girth", subtype="DISTANCE", default=0.38, min=0.0001, max=50.0)
     band_width: FloatProperty(name="Band Width", subtype="DISTANCE", default=0.06, min=0.0001, max=5.0)
@@ -748,6 +760,7 @@ class _MeasurementProps:
                 "hip_girth": self.hip_girth,
                 "outseam": self.outseam,
                 "inseam": self.inseam,
+                "thigh_girth": self.thigh_girth or None,
                 "hem_girth": self.hem_girth,
                 "ease": self.ease,
             }
@@ -885,8 +898,8 @@ class _MeasurementProps:
                     if target is not None:
                         skin = body.read(context, target)
                 _check_starting_pieces(garment, mesh, positions, skin)
-                if self.kind == "tshirt":
-                    bent = _tshirt_shoulders(context, garment, mesh, positions, mesh.pieces)
+                if self.kind in ("trousers", "tshirt"):
+                    bent = _wrap_starter(context, garment, mesh, positions, mesh.pieces)
                     if bent is not positions:
                         arranged = mesh, bent
                 if self.pockets and skin is not None:
@@ -1405,9 +1418,10 @@ class DESIGNBLENDER_OT_load_saved_starter(Operator):
             folds = load_starter_folds(self.filepath)
             unclear = _clear_garment_against_body(context, garment, root_matrix=root_mat, folds=folds)
             arranged = None
-            if garment.guides and (folds or any(starters.tshirt_bodices(garment))):
+            if garment.guides and (folds or any(starters.tshirt_bodices(garment))
+                                   or any(starters.trouser_panels(garment))):
                 mesh, positions = _arrange_starter(garment, root_mat)
-                arranged = mesh, _tshirt_shoulders(context, garment, mesh, positions, mesh.pieces)
+                arranged = mesh, _wrap_starter(context, garment, mesh, positions, mesh.pieces)
             warnings = []
             _, missing = _install_garment(
                 context, garment, root_matrix=root_mat,

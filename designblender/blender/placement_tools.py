@@ -865,7 +865,7 @@ class DESIGNBLENDER_OT_reset_placement(Operator):
             mesh, positions, left_out = shape_object.starting_shape(root, garment, reset_ids)
             positions = starter_jacket.starting_positions(garment, mesh, positions, reset_ids)
             from . import starter_tools
-            positions = starter_tools._tshirt_shoulders(context, garment, mesh, positions, reset_ids)
+            positions = starter_tools._wrap_starter(context, garment, mesh, positions, reset_ids)
             for group in starter_jacket.shoulder_groups(garment, mesh, reset_ids):
                 skin = starter_tools._clearance_surface(context)
                 if skin is not None:
