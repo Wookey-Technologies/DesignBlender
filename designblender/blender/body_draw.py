@@ -11,7 +11,7 @@ from bpy.types import Operator, Panel, WorkSpaceTool
 from ..core import body_lines, body_pattern, document, editing, meshing, surface_pattern
 from . import body_line_view as view, body_lines as store, shape_object, simulate, state
 from . import store as garments
-from .surface_pattern import fitted_mesh
+from .surface_pattern import fitted_mesh, pattern_summary
 
 _draw = None
 
@@ -221,7 +221,7 @@ class DESIGNBLENDER_OT_body_mirror_plane(_LinesTool, Operator):
 class DESIGNBLENDER_OT_body_make_pattern(_LinesTool, Operator):
     bl_idname = 'designblender.body_make_pattern'
     bl_label = 'Make Pattern'
-    bl_description = 'Cut a private copy at the lines and make sewn pieces, placed on the body'
+    bl_description = 'Cut a private copy of the body and sew lines with chosen cloth on both sides'
     bl_options = {'REGISTER', 'UNDO'}
 
     ease: FloatProperty(name='Ease (mm)', default=15, min=0, soft_max=100,
@@ -251,6 +251,7 @@ class DESIGNBLENDER_OT_body_make_pattern(_LinesTool, Operator):
             if root is None:
                 garment.particle_distance = max(.006, self.surface.size / 250)
             frame = None if root is None else np.asarray(root.matrix_world.inverted())
+            previous_seams = len(garment.seams)
             shape = body_pattern.add_to_garment(garment, result, self.obj[store.BODY].name, frame)
             garment = document.loads(document.dumps(garment))
             mesh, positions = fitted_mesh(root, garment, shape, self.surface.vertices, self.surface.triangles, margin)
@@ -274,7 +275,8 @@ class DESIGNBLENDER_OT_body_make_pattern(_LinesTool, Operator):
             state.selection.clear()
             state.selection.update(shape.pieces)
             state.redraw(context)
-            self.report({'INFO'}, f'Made {len(shape.pieces)} sewn pieces; stretch {result.worst_stretch * 100:.2f}%')
+            summary = pattern_summary(len(shape.pieces), len(garment.seams) - previous_seams)
+            self.report({'INFO'}, f'{summary}. Stretch {result.worst_stretch * 100:.2f}%')
             return {'FINISHED'}
         except (ValueError, document.DocumentError, editing.EditError, meshing.MeshError) as error:
             self.report({'ERROR'}, str(error))

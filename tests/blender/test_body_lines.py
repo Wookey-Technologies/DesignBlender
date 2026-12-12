@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exact private cuts and sewn cloth on bodies drawn entirely in code."""
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 import unittest
@@ -16,8 +18,8 @@ import designblender
 from designblender import solver
 from designblender.blender import body, body_lines, shape_object, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import body_lines as lines, body_pattern, checks, document, sewing
-from designblender.core.body_surface import Surface, cut
+from designblender.core import body_lines as lines, body_pattern, checks, document, measure, sewing, surface_pattern
+from designblender.core.body_surface import Surface, cut, label_faces
 from body_shapes import Pen, four_legged, human, human_top, human_wrap, low_poly, saddle, winged, winged_bands
 
 BUILD = Path(__file__).resolve().parents[2] / 'build' / 'bodydraw'
@@ -118,6 +120,32 @@ class BodyLinesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'side line'):
             body_pattern.make(pen.surface, pen.drawing, None, cdt, .015, .1)
         self.assertFalse(store.roots(bpy.context.scene))
+
+    def test_one_drawn_side_sews_a_single_piece_on_a_turned_tube(self):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=.2, depth=.6)
+        obj = bpy.context.object
+        pen = Pen(obj, mirror=False)
+        first = pen.ring((0, 0, -.15), (0, 0, 1), .2)
+        last = pen.ring((0, 0, .15), (0, 0, 1), .2)
+        pen.line(pen.join(first, (.2, 0, -.15)), pen.join(last, (.2, 0, .15)))
+        pen.choose((0, -.2, 0))
+        pen.save()
+        obj.location, obj.rotation_euler = (1, 2, 3), (.7, .4, -.5)
+        bpy.context.view_layer.update()
+        with redirect_stdout(io.StringIO()) as report:
+            self.assertEqual(bpy.ops.designblender.body_make_pattern(), {'FINISHED'})
+        self.assertIn('Made 1 piece with 1 seam.', report.getvalue())
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        self.assertEqual(len(garment.pieces), 1)
+        self.assertEqual(len(garment.seams), 1)
+        mesh, positions, _ = shape_object.starting_shape(root, garment)
+        chain, = mesh.chains
+        np.testing.assert_allclose(positions[chain.a], positions[chain.b], atol=1e-6)
+        local = np.array([obj.matrix_world.inverted() @ Vector(p) for p in positions[chain.a]])
+        self.assertGreater(local[:, 0].min(), .2)
+        self.assertLess(np.abs(local[:, 1]).max(), .001)
+        self.assertGreater(np.ptp(local[:, 2]), .29)
 
     def test_evaluated_transform_modifier_pose_cache_and_separate_storage(self):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8)
@@ -254,6 +282,7 @@ class BodyLinesTest(unittest.TestCase):
             'source_before_sha256': before, 'source_after_sha256': digest(obj),
             'steps': 12, 'gravity': 0, 'ease_mm': options.get('ease', 15),
         }, indent=2) + '\n')
+        return collision, mesh, positions, end
 
     def test_human_draw_make_simulate_render(self):
         self.prove(human(), human_wrap, 'human')
@@ -261,8 +290,48 @@ class BodyLinesTest(unittest.TestCase):
     def test_four_legged_draw_make_simulate_render(self):
         self.prove(four_legged(), saddle, 'four-legged')
 
+    def test_winged_front_and_top_alone_have_only_free_edges(self):
+        winged_bands(winged(), complete=False)
+        with redirect_stdout(io.StringIO()) as report:
+            self.assertEqual(bpy.ops.designblender.body_make_pattern(), {'FINISHED'})
+        self.assertIn('Made 2 pieces with 0 seams.', report.getvalue())
+        garment = store.load(state.root(bpy.context))
+        self.assertEqual(len(garment.pieces), 2)
+        self.assertFalse(garment.seams)
+
+    def test_turned_winged_bands_sew_the_drawn_sides(self):
+        obj = winged()
+        drawn = winged_bands(obj)
+        obj.location, obj.rotation_euler, obj.scale = (1, -2, 3), (.92, -.44, .35), (1.1, 1.1, 1.1)
+        bpy.context.view_layer.update()
+        found = body_lines.found(bpy.context, drawn)
+        mesh = found.regions.cut
+        cloth = mesh.triangles[np.isin(found.regions.labels, list(found.chosen))]
+        sides = {edge for edge, owners in surface_pattern._edges(cloth).items()
+                 if edge in mesh.edges and len(owners) == 2}
+        self.assertTrue(sides)
+        pattern = body_pattern.make(found.surface, found.drawing, found.plane, cdt, .0163, .1)
+        sewn = {tuple(sorted(pattern.charts[i].source[[a, b]])) for (i, a, b), _ in pattern.seams}
+        self.assertEqual(sewn, sides)
+
     def test_winged_draw_make_simulate_render(self):
-        self.prove(winged(), winged_bands, 'winged')
+        collision, mesh, start, end = self.prove(winged(), winged_bands, 'winged')
+        # Join only actual stitches. Each band must have two hems and no open side.
+        sewn = checks._vertex_groups(len(start), mesh.chains)[mesh.triangles]
+        parts = label_faces(sewn)
+        self.assertEqual(len(np.unique(parts)), 2)
+        for part in np.unique(parts):
+            band = surface_pattern._open(sewn, np.flatnonzero(parts == part), set())
+            self.assertEqual(len(band.boundary), 2)
+        for positions in (start, end):
+            for chain in mesh.chains:
+                np.testing.assert_allclose(positions[chain.a], positions[chain.b], atol=1e-5)
+            for seed, normal in (((0, -.22, .77), (0, 0, 1)), ((0, .7, .25), (0, 1, 0))):
+                girth = measure.garment_girth(collision.positions, collision.triangles, positions,
+                                              mesh.triangles, seed, normal, seed, join_tolerance=.0001)
+                self.assertTrue(girth.complete)
+                self.assertEqual(len(girth.sections), 1)
+                self.assertAlmostEqual(girth.ease / (2 * np.pi), .015, delta=.005)
 
     def test_winged_bands_choose_both_sides_of_the_drawn_seams(self):
         obj = winged()

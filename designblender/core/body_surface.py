@@ -433,7 +433,6 @@ def cut(surface, traces, cdt):
     small = min(.0001, surface.size * 5e-5)
     extra, normals = [], []
     on_edge, inside, segments = {}, {}, {}
-    line_edges = []
 
     def add(face, weights):
         corners = triangles[face]
@@ -548,24 +547,24 @@ def cut(surface, traces, cdt):
             raise SurfaceError("Could not cut the body along these lines. Move the points near the tightest crossing")
         output.append(numbers[faces])
         parents.extend([face] * len(faces))
+        # A discarded sliver can leave an unused point on a line. Only the
+        # edges of surviving triangles can separate cloth regions.
+        edges = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
         for i, j in wanted:
             d = flat[j] - flat[i]
             length = float(np.linalg.norm(d))
             along = (out - flat[i]) @ d / length
             away = np.abs((out[:, 0] - flat[i, 0]) * d[1] - (out[:, 1] - flat[i, 1]) * d[0]) / length
             # The triangulation returns single precision.
-            chain = np.flatnonzero((away < 1e-6) & (along > -1e-6) & (along < length + 1e-6))
-            chain = numbers[chain[np.argsort(along[chain])]]
-            marked.update(tuple(sorted((int(u), int(v)))) for u, v in zip(chain, chain[1:]) if u != v)
+            on_line = (away < 1e-6) & (along > -1e-6) & (along < length + 1e-6)
+            pairs = edges[on_line[edges].all(axis=1)]
+            marked.update(tuple(sorted(pair)) for pair in numbers[pairs].tolist())
     keep = np.ones(len(triangles), bool)
     keep[list(touched)] = False
     result = np.concatenate([triangles[keep], *output]) if output else triangles.copy()
-    real = set(map(tuple, _pairs(result)[0][np.isin(
-        _pairs(result)[0] @ (len(vertices) + len(extra) + 1, 1),
-        [a * (len(vertices) + len(extra) + 1) + b for a, b in marked])].tolist())) if marked else set()
     return Cut(np.r_[vertices, np.array(extra).reshape(-1, 3)], result,
                np.r_[surface.normals, np.array(normals).reshape(-1, 3)],
-               np.r_[np.flatnonzero(keep), np.array(parents, int)], real)
+               np.r_[np.flatnonzero(keep), np.array(parents, int)], marked)
 
 
 def _area(p):

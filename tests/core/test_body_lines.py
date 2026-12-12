@@ -6,7 +6,7 @@ import numpy as np
 
 from designblender.core import body_lines as lines, body_mesh, body_pattern, body_seams, flatten, document, editing, sewing, sizes, surface_pattern
 from surface_samples import tube
-from designblender.core.body_surface import Surface, SurfaceError, face_outward, label_faces, weld
+from designblender.core.body_surface import Surface, SurfaceError, Trace, cut, face_outward, label_faces, weld
 
 
 def sheet():
@@ -68,6 +68,21 @@ class BodyLinesTest(unittest.TestCase):
         with self.assertRaisesRegex(SurfaceError, 'separate part'):
             surface.line([(0, vertices[0]), (2, vertices[4])])
         self.assertEqual(len(set(label_faces(triangles))), 2)
+
+    def test_unused_intersection_on_a_drawn_edge_does_not_break_the_seam(self):
+        surface = sheet()
+        diagonal = Trace(surface.vertices[[0, 2]], np.array([0]))
+
+        def triangulate(points, edges):
+            # A discarded sliver left a point on the line but no faces use it.
+            middle = points[[0, 2]].mean(axis=0)
+            return np.vstack([points, middle]), np.array([[0, 1, 2]]), [[0], [1], [2], []]
+
+        mesh = cut(surface, [diagonal], triangulate)
+        self.assertEqual(mesh.edges, {(0, 2)})
+        self.assertEqual(len(set(label_faces(mesh.triangles, mesh.edges))), 2)
+        pattern = surface_pattern.build(mesh.vertices, mesh.triangles, mesh.edges, ease=0)
+        self.assertEqual(len(pattern.seams), 1)
 
     def test_private_mesh_improves_skinny_diagonal_but_keeps_cuts_and_vertices(self):
         vertices = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, .1, 0]])

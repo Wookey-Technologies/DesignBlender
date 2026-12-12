@@ -14,6 +14,12 @@ from . import body, shape_object, simulate, state, store
 from .delaunay import cdt
 
 
+def pattern_summary(pieces, seams):
+    piece_count = "1 piece" if pieces == 1 else f"{pieces} pieces"
+    seam_count = "1 seam" if seams == 1 else f"{seams} seams"
+    return f"Made {piece_count} with {seam_count}"
+
+
 def read_selection(context):
     """Selected topology and posed world coordinates, with full surface normals."""
     obj = context.active_object
@@ -174,7 +180,7 @@ def prepare(context, root, garment, name, surface, ease, max_stretch, detail, sm
 class DESIGNBLENDER_OT_pattern_from_faces(Operator):
     bl_idname = "designblender.pattern_from_faces"
     bl_label = "Pattern from Faces"
-    bl_description = ("Make sewn flat pieces from selected mesh faces, with room around the posed surface. "
+    bl_description = ("Make flat pieces from selected mesh faces, with room around the posed surface. "
                       "Mark mesh seams to choose the cuts; the source stays unchanged")
     bl_options = {"REGISTER", "UNDO"}
 
@@ -187,7 +193,7 @@ class DESIGNBLENDER_OT_pattern_from_faces(Operator):
     smooth_edges: BoolProperty(name="Smooth Edges", default=True,
                                 description="Smooth selection steps within one face width; keep corners and marked seams")
     new_garment: BoolProperty(name="Start New Garment", default=True,
-                              description="Create a garment; turn off to add sewn pieces to the current garment")
+                              description="Turn off to add pieces to the current garment")
 
     @classmethod
     def poll(cls, context):
@@ -217,6 +223,7 @@ class DESIGNBLENDER_OT_pattern_from_faces(Operator):
                     raise surface_pattern.SurfaceError("Apply the current garment's scale before adding surface pieces")
             surface = read_selection(context)
             garment = document.new_garment(source.name + " garment") if root is None else store.load(root)
+            previous_seams = len(garment.seams)
             garment, result, shape, mesh, positions = prepare(
                 context, root, garment, source.name, surface, self.ease / 1000,
                 self.max_stretch / 100, self.outline_detail / 1000, self.smooth_edges)
@@ -257,7 +264,8 @@ class DESIGNBLENDER_OT_pattern_from_faces(Operator):
             state.selection.clear()
             state.selection.update(shape.pieces)
             state.redraw(context)
-            self.report({"INFO"}, f"Made {len(shape.pieces)} sewn pieces; flattening stretch {result.worst_stretch * 100:.2f}% worst, {result.mean_stretch * 100:.2f}% mean")
+            summary = pattern_summary(len(shape.pieces), len(garment.seams) - previous_seams)
+            self.report({"INFO"}, f"{summary}. Flattening stretch {result.worst_stretch * 100:.2f}% worst, {result.mean_stretch * 100:.2f}% mean")
             return {"FINISHED"}
         except (surface_pattern.SurfaceError, document.DocumentError, meshing.MeshError,
                 placement.PlacementError, solver.SolverError, body.BodyError) as error:

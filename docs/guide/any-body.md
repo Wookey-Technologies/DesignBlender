@@ -201,10 +201,15 @@ Blender's **G** and **R** to move or turn it. Return to Draw Body Lines to draw.
 The plane follows the body object. Mirrored lines are projected onto its skin;
 a body need not be exactly symmetric. Turn it off to draw one-sided lines; existing mirrored lines stay in place.
 
-**Make Pattern** cuts a private surface at the lines and adds sewn, editable
-pieces already wrapped around the body. **F9** offers **Ease (mm)** and
-**Max Stretch (%)**, just like Pattern from Faces. Start with **15 mm** and
-**10%**. Curved regions may need extra sewn pieces to stay within that stretch.
+**Make Pattern** cuts a private surface at the lines and places editable
+pieces on the body. A line with chosen cloth on both sides becomes a seam.
+With cloth on just one side it stays a free edge. For a band, orbit the body
+and check that the green selection goes all the way around. If the side
+lines divide the band into a front and a back, choose both regions.
+
+**F9** offers **Ease (mm)** and **Max Stretch (%)**, just like Pattern from
+Faces. Start with **15 mm** and **10%**. Curved regions may need extra
+sewn pieces to stay within that stretch.
 A tube needs a side line connecting its openings. If the tool asks for one,
 draw it and choose the cloth again. A flat patch can have a hole. Ease cannot fit every narrow fold: lower Ease
 or choose smaller regions if the tool asks.
