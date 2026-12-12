@@ -1,7 +1,7 @@
 # Moving bodies
 
 Animation is an additive Runner mode; ordinary draping follows its original
-code path. Animation adds no garment document fields. The combined native ABI is 21,
+code path. Animation adds no garment document fields. The combined native ABI is 22,
 with wind and tacks retained from main and garment schema 19. The
 600-step comparison against the local `main` library remains bitwise equal.
 
@@ -55,10 +55,13 @@ connected garment. A common rigid fit also handles conflicting component
 endpoints. Timed body poses always advance; a refused solve retains the carried
 cloth, rather than the old world pose. Prescribed intersecting shells can
 still enclose cloth. Bounded outward relief remains capped at half a query
-radius per substep, with four smoothing passes and swept, element and endpoint
-checks on the relief. Patches of at most three points or 2% of a connected
-garment aim for clearance outside every shell. Broad pinches keep local relief.
-Relief is a position correction; inertia compensation does not cancel it.
+radius per substep. Four passes spread the correction to nearby cloth, subject
+to body clearance and the swept, element and endpoint checks. Count trapped
+points across each group connected by cloth edges, seams or coupled pins,
+including points separated by clear cloth. If the total is at most three
+points or 2% of the group, whichever is larger, aim for clearance outside
+every shell. Larger totals use local relief. Inertia compensation leaves
+this position correction in place.
 
 Both diffusion attempts keep contact rows exact; extra smoothing extends the
 motion through the rest of the garment.
@@ -399,8 +402,8 @@ Completed frames now receive a volume check before recording. Only a frame with
 inside points asks the backend for bounded relief: one application
 of the existing half-query-radius correction.
 Each application keeps the existing smoothing, swept cloth, element and endpoint
-checks. No body pose, frame time, damping or query radius changes. Cloth that
-was already outside receives no correction. Remaining inside points produce a
+checks. No body pose, frame time, damping or query radius changes. Frames with
+no inside points skip this pass. Remaining inside points produce a
 plain per-garment warning with affected frame and point counts and advice to
 use a smaller particle distance.
 
@@ -451,3 +454,29 @@ check passed at 3.59 ms. The main reference libraries were built locally so the
 three optional static bitwise checks ran too. Native checks pass with and
 without profile counters. Other platforms, production character animations,
 long ranges and the complete moving-body stress grid were not rerun.
+
+## Keeping neighboring points clear (#214)
+
+On the 40 mm runner at 24 fps, one point lay 0.166 mm inside the leg at the
+end of frame 32. The completed-frame correction added in #196 freed that
+point. Smoothing also moved a neighbor that had only 0.0024 mm of clearance.
+It ended up 0.161 mm inside and stayed inside through frame 33.
+
+For an outside point, relief now limits the smoothed displacement to half
+the distance to the nearest body triangle. Even a partial step in any
+direction keeps at least half the gap. World-locked points stay fixed.
+When the pose holds still and the group's total is within the threshold above,
+each trapped point keeps its own clear target through smoothing if the target
+is within the movement limit.
+
+A clear target can lie beyond a thin body part. Check each trapped point's
+path against solid faces, allowing outward crossings. If the path enters
+another surface, stop midway between the last exit and the first entry.
+When there is no earlier exit, take half the distance to the entry. With
+Floor enabled, downward relief can use at most 85% of the height above the
+floor, including at clear neighbors. Apply these limits before checking
+cloth motion so a fold or an element check can only shorten the path.
+
+All 37 sampled poses of that run now keep the cloth points outside, with a
+minimum gap of 0.0365 mm after float32 conversion. This checks points only.
+The leg still shows through the interiors of coarse triangles at the hem.
