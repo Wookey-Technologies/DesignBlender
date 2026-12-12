@@ -7,7 +7,7 @@ import gpu
 import numpy as np
 from gpu_extras.batch import batch_for_shader
 
-from ..core import cloth_scale, sewing
+from ..core import cloth_scale, finish, sewing
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps, StallHistory
 from . import hidden_pieces, pattern_editor, shape_object, state, store
 
@@ -24,8 +24,21 @@ class Display:
         self.mesh_uid = obj.data.session_uid
         self.document, self.mesh = root[store.PROPERTY], mesh
         layers = np.array([garment.piece(pid).layer for pid in mesh.pieces])[mesh.vertex_piece]
-        self.limit = MAX_SEAM_GAP * cloth_scale.mesh_unit(mesh)
-        self.measure = SeamGaps(sewing.sewn_runs(garment, mesh), mesh.triangles, layers)
+        self.unit = cloth_scale.mesh_unit(mesh)
+        self.limit = MAX_SEAM_GAP * self.unit
+        runs = [c for c in sewing.sewn_runs(garment, mesh) if len(c.a)]
+        self.measure = SeamGaps(runs, mesh.triangles, layers)
+        # Finish checks direct pairs. Sewing also measures the outside layers
+        # of shared joins and sideways slip along internal lines.
+        self.surface = any(c.gap for c in runs)
+        self.wide = 0
+        if runs:
+            indices = {sid: i for i, sid in enumerate(self.measure.seams)}
+            counts = [len(c.a) for c in runs]
+            self._owner = np.repeat([indices[c.seam] for c in runs], counts)
+            self._gap = np.repeat([c.gap for c in runs], counts)
+            self._a = np.concatenate([c.a for c in runs])
+            self._b = np.concatenate([c.b for c in runs])
         owners = garment.edge_owners()
         seams = {s.id: s for s in garment.seams}
         self.names = []
@@ -46,6 +59,9 @@ class Display:
 
     def update(self, obj, positions, step, revision, busy):
         self.gaps = self.measure.measure(positions, self.limit, sewing=True)
+        if self.measure.seams:
+            close = finish.within_weld_gap(positions, self._a, self._b, self._gap, self.unit)
+            self.wide = len(np.unique(self._owner[~close]))
         self.history.update(step, self.gaps, revision, busy)
         opened = self.gaps.distances > self.limit
         if not np.array_equal(opened, self._opened):
@@ -278,14 +294,15 @@ def _panel(layout, context, display):
     box = layout.column(align=True)
     gaps = display.gaps
     count = int(gaps.open.sum())
-    if count:
-        wide = int(np.count_nonzero(gaps.maxima > display.limit))
+    if count or display.wide:
+        wide = display.wide
         waiting = count - wide
-        if waiting:
+        if waiting and not display.surface:
             labels(box, context, f'{waiting} seam{"s" if waiting != 1 else ""} waiting to join')
         else:
             labels(box, context, f'Sewing: {count} of {len(display.measure.seams)} seams open')
-        labels(box, context, f'{wide} too wide to weld' if wide else 'Gaps within finish limit')
+        warning = f'{wide} over finish limit' if display.surface else f'{wide} too wide to weld'
+        labels(box, context, warning if wide else 'Gaps within finish limit')
         labels(box, context, f'Widest gap: {cloth_scale.mm(gaps.widest)} mm')
     else:
         labels(box, context, display.measure.summary(gaps))

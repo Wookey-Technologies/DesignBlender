@@ -59,11 +59,30 @@ def frame_range(scene):
 
 def _range_field(name, index):
     def set_frame(scene, value):
+        from . import fabric_panels
+        from .field_edit import FieldEdit
         # The first edit keeps the other end as shown, without editing the timeline.
         frames = list(frame_range(scene))
-        frames[index] = value
+        if frames[index] == value:
+            return
         settings = scene.designblender_simulation
+        key = (scene.session_uid, 'animation_range', index, scene.frame_start, scene.frame_end)
+        edit = fabric_panels._field_edit
+        if edit:
+            edit = edit.continuing(key, tuple(frames))
+        unset = [field for field in ('start_frame', 'end_frame') if not settings.is_property_set(field)]
+        field_edit = edit or FieldEdit(key, frames[index], unset, None)
+        frames[index] = value
         settings.start_frame, settings.end_frame = frames
+        if value == field_edit.original:
+            # Esc sends the old value. Restore scene following and legacy defaults too.
+            for field in field_edit.snapshot:
+                settings.property_unset(field)
+            fabric_panels._forget_field_edit()
+        else:
+            fabric_panels._field_edit = field_edit.advanced(tuple(frames))
+            if not edit and bpy.context.region and bpy.context.region.type == 'UI':
+                bpy.ops.designblender._watch_fabric_field('INVOKE_DEFAULT')
 
     return IntProperty(name=name, get=lambda scene: frame_range(scene)[index], set=set_frame)
 
@@ -237,6 +256,10 @@ class Job:
         return None
 
     def _submit_pose(self, context):
+        # Resume from the preceding physics state after displaying the start
+        # pose. Jumping straight to the next frame can freeze an unbaked body.
+        if self.scene.frame_current_final != self.completed:
+            self.scene.frame_set(self.completed)
         self.scene.frame_set(self.pending)
         bodies = [self.reader.read(context, self.target)] if self.reader else []
         matrices = []

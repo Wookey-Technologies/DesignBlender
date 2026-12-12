@@ -408,6 +408,29 @@ class AnimationFeaturesTest(unittest.TestCase):
         self.assertEqual(scene.frame_current, 9)
         self.assertEqual(animation_cache.record(self.obj)['end'], 9)
 
+    def test_cancel_first_range_edit_keeps_following_the_timeline_after_reload(self):
+        scene = bpy.context.scene
+        scene.frame_start, scene.frame_end = 7, 25
+        for field in ('designblender_animation_start', 'designblender_animation_end'):
+            original = getattr(scene, field)
+            setattr(scene, field, original + 10)
+            setattr(scene, field, original)
+            for name in ('start_frame', 'end_frame'):
+                self.assertFalse(scene.designblender_simulation.is_property_set(name))
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory, 'cancel.blend'))
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            scene = bpy.context.scene
+            scene.frame_start, scene.frame_end = 3, 50
+            self.assertEqual(animation.frame_range(scene), (3, 50))
+            scene.designblender_simulation.gravity = False
+            job = animation.Job(bpy.context)
+            try:
+                self.assertEqual((job.start, job.end), (3, 50))
+            finally:
+                job.close('Stopped', keep=False)
+
     def test_editing_either_end_keeps_the_displayed_range_across_save(self):
         scene = bpy.context.scene
         scene.frame_start, scene.frame_end = 7, 25

@@ -205,14 +205,13 @@ def keep(run, root, obj, factor, settled):
     if unchanged and run.pins_changed:
         colorways.copy_looks(run.garment, store.load(root))
         store.save(root, run.garment)
-        if run.simulated_body is not None and run.data.holds:
-            run.hold_key = hold_record.key(run.garment, run.drag.mesh, run.simulated_body)
-    if not unchanged:
-        run.hold_key = None
+    garment, mesh = run.garment, run.mesh_data
     if factor != 1:
         obj, garment, mesh = fit.keep(root, factor)
-        if unchanged and run.simulated_body is not None and run.data.holds:
-            run.hold_key = hold_record.key(garment, mesh, run.simulated_body)
+    # The saved pattern can include new artwork even without a pin or Fit edit.
+    run.hold_key = None
+    if unchanged and run.simulated_body is not None and run.data.holds:
+        run.hold_key = hold_record.key(garment, mesh, run.simulated_body)
     drape_record.write(obj.data, run.simulated_body, positions, settled)
     hold_record.write(obj.data, run.hold_key, run.data, positions)
     return unchanged

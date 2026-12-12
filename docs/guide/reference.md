@@ -564,9 +564,11 @@ or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
 current shape. Undo restores the shape before that run.
 
 The panel separates seams **waiting to join** from gaps **too wide to weld**.
-**Gaps within finish limit** means every measured seam passes the gap check
-for **Create Finished Mesh**. You can still let sewing finish before adding gravity.
-The distances below shrink for [very small garments](#very-small-garments).
+**Gaps within finish limit** means each directly sewn pair is within **5 mm**
+of its target distance for **Create Finished Mesh**. Internal seams keep their
+intended gap. The sewing overlay also checks the distance across several
+layers and sideways slip at internal seams. Let sewing finish before adding gravity.
+Both the finish and sewing distances shrink for [very small garments](#very-small-garments).
 **All seams are closed** means ordinary edges have joined. A gap even smaller
 than **2 mm** can still be waiting for a safe join. Sewing onto an internal
 line leaves room for cloth contact, with a target gap equal to the thickest
@@ -718,6 +720,7 @@ work the same way. First use **Simulate** to sew and drape the garment.
 
 In **Simulation > Animation**, **Start Frame** and **End Frame** follow the
 scene range until you edit either one. Both values then stay with the file.
+Cancel the first edit with **Esc** to keep following the scene.
 Click **Simulate Animation**. The current drape starts at Start Frame. Gravity and
 Floor use the settings at the start of the run. Progress shows the frame being
 worked on and how many frames are kept. The view stays at the start pose while
@@ -1256,9 +1259,11 @@ panel. Click inside cloth. **Select Buttons** selects with click, Shift-click
 or a box. Drag or **G** moves; **R** turns a buttonhole; **Shift D** duplicates;
 **Delete Selected** or **Delete** removes. **Esc** cancels a placement or move.
 
-Linked halves share buttons and buttonholes even with **Mirror Sewing** off.
-For one row, select the front piece and turn off **Pattern > Mirror > Mirror
-Shape** before placing the first button. This also unlinks future shape edits.
+**Mirror Sewing** does not control buttons or buttonholes. For one row,
+select the piece and open **Pattern > Mirror** before placing the first part.
+On a linked pair, turn off **Mirror Shape**. On a single symmetric piece,
+turn off **Edit Symmetrically** for an off-center row. A click on the center
+line already places just one part. Both switches also affect future shape edits.
 
 The panel edits **X (mm)**, **Y (mm)**, **Diameter (mm)** for buttons,
 **Length (mm)** and **Rotation (°)** for buttonholes, and **Color**. Select at
@@ -1308,8 +1313,10 @@ Clicking the visible inside of the garment places hardware on that side.
 **Duplicate** places the copy about one part width away, finding room on the
 cloth if an edge, hole or another part blocks that position.
 
-Set **Weight (g)** to the weight of one part in grams. Zero adds none. Copies,
-rows and mirror images keep that weight. Simulation spreads the load under
+Set **Weight (g)** to the weight of one part in grams. At zero you can turn,
+resize, flip or replace the part while sewing and keep cloth playback.
+Moving the fastening still changes the cloth. Copies, rows and mirror images
+keep the weight. Simulation spreads the load under
 the part's projected mesh footprint, keeping its center at the fastening;
 a small or missing mesh loads at least the triangle holding the fastening.
 Weight changes inertia and gravity without stiffening the fabric. Very heavy

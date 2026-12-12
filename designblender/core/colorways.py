@@ -68,21 +68,25 @@ def at_colorway(garment, colorway_id):
 
 
 def copy_looks(target, source):
-    """Take the whole new look, including artwork added or removed in each size."""
+    """Refresh matching live cloth from the saved pattern, keeping live pins.
+
+    Stop may write the live copy back. Keep the saved geometry even in
+    inactive sizes, including artwork added or removed since the run began.
+    """
+    from . import sizes
     view = copy.deepcopy(source)
     sync(view)
-    # Only pins can differ between the live cloth and the saved pattern.
-    # Keep their positions in every size, including newly added pins.
     view.next_id = max(target.next_id, view.next_id)
     for piece in target.pieces:
         view.piece(piece.id).pins = piece.pins
     if target.size_base is not None:
-        live = [target.size_base, *(s.changes for s in target.sizes)]
-        saved = [view.size_base, *(s.changes for s in view.sizes)]
-        for old, new in zip(live, saved):
+        live = {s.name: s.changes for s in target.sizes}
+        records = [(target.size_base, view.size_base)]
+        records.extend((live[s.name], s.changes) for s in view.sizes)
+        for old, new in records:
             new.positions = {k: v for k, v in new.positions.items() if not k.startswith('pin-')}
             new.positions.update((k, v) for k, v in old.positions.items() if k.startswith('pin-'))
-    vars(target).update(vars(view))
+    sizes._commit(target, view)
 
 
 def _name(garment, name, ignore=None):
@@ -192,6 +196,8 @@ def physical_key(garment, *, finished=False):
         item.pucker = None
     for _, item in color_items(work):
         item.color = (0, 0, 0)
+    for stitch in work.stitches:
+        stitch.name = ''
     for piece in work.pieces:
         piece.graphics.clear()
         piece.print_x = piece.print_y = piece.print_angle = 0.
@@ -211,6 +217,8 @@ def physical_key(garment, *, finished=False):
             for item in piece.hardware:
                 item.lift = 0.
                 if not item.weight:
+                    item.side = 'front'
+                    item.mesh = ''
                     item.rotation = 0.
                     item.scale = (1., 1., 1.)
     base = garment.size_base

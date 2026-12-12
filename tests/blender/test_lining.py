@@ -244,6 +244,25 @@ class LiningTest(unittest.TestCase):
         shape = self.shape()
         self.assertLess(shape.positions[shape.vertex_piece == 1, 0].max(), -.001)
 
+    def test_clear_refusal_when_the_same_body_moves_or_cloth_is_edited(self):
+        bpy.ops.mesh.primitive_cube_add(size=.4, location=(0, 0, -.201))
+        cube = bpy.context.scene.designblender.body = bpy.context.object
+        self.install()
+        cloth = shape_object.sync(self.root, self.g)
+        self.assertEqual(self.add(False), {'CANCELLED'})
+        self.assertIn('No room', layer_tools.last_failure(bpy.context))
+        cube.location.z -= .15
+        bpy.context.view_layer.update()
+        self.assertIsNone(layer_tools.last_failure(bpy.context))
+        cube.location.z += .15
+        bpy.context.view_layer.update()
+        self.assertEqual(self.add(False), {'CANCELLED'})
+        self.assertIn('No room', layer_tools.last_failure(bpy.context))
+        shape_object.move(cloth, self.shape().positions + (0, 0, .15))
+        bpy.context.view_layer.update()
+        self.assertIsNone(layer_tools.last_failure(bpy.context))
+        self.assertEqual(self.add(False), {'FINISHED'})
+
     def test_unplaced_piece_and_crossing_another_panel_do_not_publish_a_copy(self):
         self.p.placement = None
         self.install()

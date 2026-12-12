@@ -22,6 +22,47 @@ def garment():
 
 
 class ColorwaysTest(unittest.TestCase):
+    def test_live_copy_keeps_saved_inactive_outline_and_live_pins_in_each_size(self):
+        saved = two_panels()
+        piece = saved.pieces[0]
+        sizes.from_percent(saved, {'Large': 110})
+        live = copy.deepcopy(saved)
+        pin = pins.add(live, piece.id, (.2, .3))
+        sizes.switch(live, 'Large')
+        pins.set(live, [pin.id], position=(.23, .34))
+        sizes.switch(live, 'Base')
+        point = piece.outline[1].start
+        sizes.set_changes(saved, [point], .018, 0, name='Large')
+        graphics.add_graphic(saved, piece.id)
+        self.assertNotEqual(sizes.at_size(live, 'Large').piece(piece.id).points[point],
+                            sizes.at_size(saved, 'Large').piece(piece.id).points[point])
+        cw.copy_looks(live, saved)
+        d.validate(live)
+        for name, position in [('Base', (.2, .3)), ('Large', (.23, .34))]:
+            actual = sizes.at_size(live, name).piece(piece.id)
+            expected = sizes.at_size(saved, name).piece(piece.id)
+            self.assertEqual(actual.points, expected.points)
+            self.assertEqual(actual.graphics, expected.graphics)
+            self.assertEqual(actual.pins[0].position, position)
+            self.assertFalse(expected.pins)
+
+    def test_only_weightless_mounts_ignore_a_flip_or_replacement_mesh(self):
+        g = two_panels()
+        stud = hardware.add(g, g.pieces[0].id, g.new_id('mesh'), (.1, .1))
+        for field, value in [('side', 'back'), ('mesh', g.new_id('mesh'))]:
+            with self.subTest(field=field):
+                other = copy.deepcopy(g)
+                hardware.set_part(other, stud.id, **{field: value})
+                self.assertEqual(cw.physical_key(g), cw.physical_key(other))
+                self.assertNotEqual(cw.physical_key(g, finished=True), cw.physical_key(other, finished=True))
+                weighted = copy.deepcopy(g)
+                hardware.set_part(weighted, stud.id, weight=10.)
+                hardware.set_part(other, stud.id, weight=10.)
+                self.assertNotEqual(cw.physical_key(weighted), cw.physical_key(other))
+        before = cw.physical_key(g)
+        hardware.set_part(g, stud.id, position=(.1, .2))
+        self.assertNotEqual(before, cw.physical_key(g))
+
     def test_artwork_in_named_sizes_keeps_the_same_cloth_and_live_pins(self):
         g = garment()
         sizes.from_percent(g, {'Large': 110})

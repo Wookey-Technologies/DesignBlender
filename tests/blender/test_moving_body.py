@@ -267,6 +267,35 @@ class AnimationBodyTest(unittest.TestCase):
         job.close('Timed out')
         self.fail('Animation timed out')
 
+    def test_first_recording_follows_an_unbaked_falling_body(self):
+        from designblender.core import document, editing, pins
+        scene = bpy.context.scene
+        scene.frame_start, scene.frame_end = 1, 8
+        scene.designblender_simulation.gravity = False
+        g = document.new_garment('Pinned swatch')
+        g.particle_distance = .025
+        piece = editing.add_rectangle(g, 'Panel', (-.075, -.075), (.075, .075))
+        piece.placement = document.Placement(location=(0, 0, 1.604))
+        pins.add(g, piece.id, (0, 0), radius=.035, hold='body')
+        root = scene.designblender.garment = store.create(bpy.context, g)
+        obj = shape_object.sync(root, g)
+        pinned = np.linalg.norm(shape_object.read(obj).rest, axis=1) < .035
+        bpy.ops.mesh.primitive_cube_add(size=.2, location=(0, 0, 1.5))
+        bpy.ops.rigidbody.object_add()
+        cube = scene.designblender.body = bpy.context.object
+        cube.rigid_body.type = 'ACTIVE'
+        scene.frame_set(1)
+        self.assertIn('Animation complete', self.finish(animation.Job(bpy.context)))
+        # Play only after the first recording. Playing first fills Blender's cache.
+        heights = []
+        for frame in range(1, 9):
+            scene.frame_set(frame)
+            z = animation_cache.positions(obj, frame)[pinned, 2].mean()
+            heights.append(z)
+            self.assertAlmostEqual(z, cube.matrix_world.translation.z + .104, delta=.002)
+        self.assertTrue((np.diff(heights) < 0).all())
+        self.assertGreater(heights[0] - heights[-1], .4)
+
     def test_stop_keeps_complete_frames_and_clear_restores_the_drape(self):
         job = self.job(end=30)
         before = shape_object.read(job.obj).positions
