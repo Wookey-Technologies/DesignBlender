@@ -561,7 +561,9 @@ seams before letting the garment hang. **Floor** stops cloth at world height 0;
 its change takes effect at the next start. **Stop When Settled** ends the run
 when seams have closed and the cloth rests. Turn it off if you want time to fit
 or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
-current shape. Undo restores the shape before that run.
+current shape. Click **Simulate** again to continue, even after saving and
+reopening the file. A stitch may open a little to let a fold move clear as
+the seam closes. Undo restores the shape before that run.
 
 The panel separates seams **waiting to join** from gaps **too wide to weld**.
 **Gaps within finish limit** means each directly sewn pair is within **5 mm**
@@ -1513,6 +1515,8 @@ If Simulate refuses a starting crossing, it names the pieces or the piece and
 body. With several garments it also names the garment. Click **Show Crossing**
 below the message, or the selection icon in Checks, to select and frame the
 marked cloth. Move it apart in 3D or place the pieces again, then simulate.
+If the message starts with **When the seam closes**, the marked cloth gets
+in the way as the edges meet. **Check Garment** shows where this would happen.
 If the solver's crossing cannot be located on the submitted cloth, the message
 says so. Run Check Garment and inspect the placement.
 

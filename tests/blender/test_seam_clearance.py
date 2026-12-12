@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Starts with small overlaps beside seams, and starters on several bodies."""
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import time
 import unittest
@@ -10,10 +12,10 @@ import numpy as np
 
 import designblender
 from designblender import solver
-from designblender.blender import animation, body, check_tools, drape_run, outfit, shape_object, shape_tools, simulate, start_clearance, state, store
-from designblender.blender import finish_checks
+from designblender.blender import (animation, body, check_tools, drape_record, drape_run, finish_checks, outfit,
+                                   shape_object, shape_tools, simulate, start_clearance, state, store)
 from designblender.blender.delaunay import cdt
-from designblender.core import checks, document, editing, lines, meshing, seam_clearance, sewing, shaping
+from designblender.core import checks, document, editing, layers, lines, meshing, seam_clearance, sewing, shaping
 from test_placement_tools import make_standing_body
 from test_start_checks import submitted_run
 from test_outfit import Run
@@ -83,6 +85,7 @@ def assert_weld(self, data):
         end = sim.positions()
         for a, b in data.seams:
             np.testing.assert_array_equal(end[a], end[b])
+        return end
     finally:
         sim.close()
 
@@ -152,6 +155,93 @@ class SeamClearanceBlenderTest(unittest.TestCase):
         run = SimpleNamespace()
         drape_run.prepare(run, root, [], settings)
         return run.data
+
+    def fold_at_join(self, width=.04):
+        g = document.new_garment('Fold')
+        g.particle_distance = .08
+        a = editing.add_rectangle(g, 'Front', (-width, -.03), (0, .03))
+        b = editing.add_rectangle(g, 'Side', (.001, -.03), (width + .001, .03))
+        editing.add_polygon(g, 'Flap', [(-.75 * width, -.012), (-.125 * width, 0), (-.75 * width, .012)])
+        sewing.add_seam(g, [sewing.edge_span(a.outline[1].id, 0)], [sewing.edge_span(b.outline[3].id, 1)])
+        root, mesh, p = self.placed(g)
+        bpy.context.scene.designblender.garment = root
+        p[mesh.vertex_piece == 1, 2] = .001
+        p[mesh.vertex_piece == 2, 2] = .00025
+        self.read_start(root, mesh, p)
+        return root
+
+    def test_stop_beside_a_fold_sews_directly_and_after_reload(self):
+        root = self.fold_at_join()
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'stopped.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+            for reopen in (False, True):
+                if reopen:
+                    bpy.ops.wm.open_mainfile(filepath=path)
+                    root = state.root(bpy.context)
+                run = SimpleNamespace()
+                drape_run.prepare(run, root, [], bpy.context.scene.designblender_simulation)
+                data = run.data
+                self.assertFalse(checks.check_cloth_crossings(data.positions, data.triangles).count)
+                joined = seam_clearance.shared_corners(data.positions, data.seams[0])
+                self.assertTrue(checks.check_cloth_crossings(joined, data.triangles).count)
+                start_clearance.prepare([(root.name, data, False)], [])
+                end = assert_weld(self, data)
+                np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, run.positions)
+                shape_object.move(shape_object.find(root), end)
+                self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+                self.assertFalse([f.message for f in check_tools._findings if f.count])
+
+    def test_blocked_join_is_named_and_marked_again_by_check_garment(self):
+        root = self.fold_at_join(width=.006)
+        g = store.load(root)
+        mesh, p, _ = shape_object.starting_shape(root, g)
+        run = submitted_run(root, g, mesh, p)
+        start_clearance.prepare(run.entries, [])
+        with self.assertRaisesRegex(solver.SolverError, 'crossing') as caught:
+            self.step(run.combined, [])
+        message = check_tools.simulation_refusal(bpy.context, run, str(caught.exception))
+        self.assertIn('When the seam closes, Front crosses Flap', message)
+        self.assertIsNotNone(check_tools._marks)
+        refused = check_tools._findings[0].triangles
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        finding = next(f for f in check_tools._findings if f.kind == 'cloth_crossing')
+        self.assertTrue(finding.count)
+        np.testing.assert_array_equal(refused, np.unique(finding.detail['face_pairs'][0]))
+        self.assertIn(finding.message, message)
+        self.assertIsNotNone(check_tools._marks)
+
+    def test_stopped_lining_is_not_spread_again_while_a_side_seam_is_open(self):
+        g = document.new_garment('Lined')
+        g.particle_distance = .05
+        a = editing.add_rectangle(g, 'Front', (-.1, -.1), (.1, .1))
+        b = editing.add_rectangle(g, 'Side', (.12, -.1), (.32, .1))
+        sewing.add_seam(g, [document.Span(a.outline[1].id)], [document.Span(b.outline[3].id, 1, 0)])
+        layers.add_layer(g, [a.id], outside=False)
+        root, mesh, p = self.placed(g)
+        bpy.context.scene.designblender.garment = root
+        p[mesh.vertex_piece == 2, 2] = -.003
+        first = self.read_start(root, mesh, p)
+        self.assertEqual(set(first.layers), {-1, 0})
+        bpy.ops.mesh.primitive_cube_add(size=.25, location=(0, 0, -1))
+        surface = body.read(bpy.context, bpy.context.object)
+        drape_record.write(shape_object.find(root).data, surface, p, False)
+        run = SimpleNamespace()
+        drape_run.prepare(run, root, [surface], bpy.context.scene.designblender_simulation)
+        self.assertFalse(run.data.layers)
+        np.testing.assert_array_equal(run.data.positions, first.positions)
+        self.step(run.data, [surface])
+        drape_record.write(shape_object.find(root).data, None, p, False)
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'lining.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            root = state.root(bpy.context)
+            drape_run.prepare(run, root, [], bpy.context.scene.designblender_simulation)
+            self.assertFalse(run.data.layers)
+            drape_record.clear(shape_object.find(root).data)
+            drape_run.prepare(run, root, [], bpy.context.scene.designblender_simulation)
+            self.assertEqual(run.data.layers, first.layers)
 
     def test_corner_rounding_does_not_hide_the_open_end_of_a_seam(self):
         # Blender rounds the third tip to opposite sides of 2 mm. The

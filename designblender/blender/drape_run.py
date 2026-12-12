@@ -63,6 +63,15 @@ def _cloth(run, root, size):
     matrix[:3, :3] /= size
     run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, matrix,
         hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places)
+    if run.data.layers:
+        # A lining has already been placed against its shell on the first
+        # run. Spreading it again can push a folded hem through the shell.
+        obj = shape_object.find(root)
+        if obj is not None and drape_record.was_draped(obj.data):
+            pieces = [run.garment.piece(p) for p in run.mesh_data.pieces]
+            levels = layers.contact_layers(run.garment, pieces)
+            run.data.layers = ([levels[i] for i in run.mesh_data.triangle_piece]
+                               if len(set(levels)) > 1 else [])
     return warnings
 
 

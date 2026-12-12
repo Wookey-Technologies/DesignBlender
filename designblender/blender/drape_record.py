@@ -8,6 +8,7 @@ from ..core import checks, measure
 from ..export import body_record
 
 _PROPERTY = "designblender_drape_body"
+_WITHOUT_BODY = "designblender_draped_without_body"
 
 
 def clearance(body, positions):
@@ -38,6 +39,8 @@ def write(mesh, body, positions, settled):
     """Hash the prepared collision surface used by the solver, including caps."""
     if body is None:
         clear(mesh)
+        # The lining is still in place, even without a body to record.
+        mesh[_WITHOUT_BODY] = True
         return
     digest = body_record.mesh_sha256(body.positions, body.triangles)
     reference = body_record.REFERENCE_BODIES.get(digest)
@@ -55,9 +58,15 @@ def read(mesh):
     return record.to_dict() if record is not None else None
 
 
+def was_draped(mesh):
+    """A kept simulation, including a stop before the last seam joined."""
+    return _PROPERTY in mesh or _WITHOUT_BODY in mesh
+
+
 def clear(mesh):
-    if _PROPERTY in mesh:
-        del mesh[_PROPERTY]
+    for key in (_PROPERTY, _WITHOUT_BODY):
+        if key in mesh:
+            del mesh[key]
 
 
 def restore(mesh, record):

@@ -18,7 +18,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector, geometry
 
 from .. import solver
-from ..core import checks, drape, measure, meshing, placement
+from ..core import checks, cloth_scale, drape, measure, meshing, placement, seam_clearance, sewing
 from . import body, finish_checks, finished_mesh, outfit, shape_object, simulate, state, store
 from .delaunay import cdt
 from .pattern_tool import MouseTool
@@ -151,6 +151,11 @@ def jump_button(layout, context):
                             icon='VIEWZOOM').kind = finding.kind
 
 
+def _crossing_text(first, second, joining=False):
+    description = f'{first} crosses {"itself" if first == second else second}'
+    return f'When the seam closes, {description}' if joining else description
+
+
 def simulation_refusal(context, run, error):
     """Locate a refused start from the exact submitted surfaces, without face numbers."""
     global _findings, _findings_stamp, _marks
@@ -166,7 +171,14 @@ def simulation_refusal(context, run, error):
     inside = next((f for body_mesh in run.bodies
                    if (f := checks.check_body_penetration(body_mesh.positions, body_mesh.triangles,
                                                          data.positions)).count), None) if not found.count else None
+    blocked = None
     if not found.count and inside is None:
+        _, blocked = seam_clearance.sewing_start(
+            data.positions, data.rest, data.triangles, data.seams, [s.gap for s in data.seam_info],
+            data.locked, data.working_unit(), [(b.positions, b.triangles) for b in run.bodies])
+    if blocked is not None:
+        found = blocked
+    elif not found.count and inside is None:
         _findings = _findings_stamp = _marks = None
         names = ' and '.join(name for name, _, _ in run.entries)
         return (f'{names}: the solver refused the starting surfaces. The crossing could not be located on the submitted cloth. '
@@ -199,16 +211,17 @@ def simulation_refusal(context, run, error):
         return f'{root.name}: {piece.name}' if multiple else piece.name
 
     first = label(a)
-    if found is cloth:
-        second = label(b)
-        description = f'{first} crosses itself' if first == second else f'{first} crosses {second}'
+    if found.kind == 'cloth_crossing':
+        description = _crossing_text(first, label(b), blocked is not None)
         advice = 'Move the marked cloth apart in 3D, or place the pieces again'
     else:
-        description = f'{first} {"is inside" if inside is not None else "crosses"} the body {context.scene.designblender.body.name}'
+        target = f'the body {context.scene.designblender.body.name}'
+        description = (f'{first} is inside {target}' if inside is not None
+                       else _crossing_text(first, target, blocked is not None))
         advice = 'Place the marked piece outside the body'
     root, mesh, offset, vertex_offset, item = owner(a)
     faces = (np.flatnonzero((data.triangles == inside.vertices[0]).any(axis=1)) if inside is not None
-             else np.unique([a, b]) if found is cloth else np.array([a]))
+             else np.unique([a, b]) if found.kind == 'cloth_crossing' else np.array([a]))
     all_faces = faces
     faces = faces[(faces >= offset) & (faces < offset + len(item.triangles))] - offset
     local = checks.Finding(found.kind, found.label, description, len(faces),
@@ -488,6 +501,28 @@ def _animation_body(context, target, start):
     return reader.read(context, target)
 
 
+def _check_join(garment, mesh, positions, surface, findings):
+    """Show a blocked join on the visible cloth, just as a refused start does."""
+    if any(f.count and f.kind in {'cloth_crossing', 'body_crossing', 'body_penetration'} for f in findings):
+        return
+    chains = sewing.sewn_runs(garment, mesh)
+    locked = np.array([garment.piece(p).state == 'frozen' for p in mesh.pieces])[mesh.vertex_piece]
+    _, blocked = seam_clearance.sewing_start(
+        positions, mesh.rest, mesh.triangles, [(c.a, c.b) for c in chains], [c.gap for c in chains],
+        locked, cloth_scale.mesh_unit(mesh), [(surface.positions, surface.triangles)] if surface else [])
+    if blocked is None:
+        return
+
+    def piece(face):
+        return garment.piece(mesh.pieces[mesh.vertex_piece[mesh.triangles[face, 0]]]).name
+
+    a, b = blocked.detail['face_pairs'][0]
+    other = piece(b) if blocked.kind == 'cloth_crossing' else 'the body'
+    blocked.message = _crossing_text(piece(a), other, joining=True)
+    findings[:] = [f for f in findings if f.kind != blocked.kind]
+    findings.append(blocked)
+
+
 class DESIGNBLENDER_OT_check_garment(Operator):
     """Run all geometry and sewing checks on the current garment"""
 
@@ -520,7 +555,8 @@ class DESIGNBLENDER_OT_check_garment(Operator):
             from . import animation_cache
             obj = shape_object.find(root)
             frame = context.scene.frame_current_final if member is None else None
-            if frame is not None and animation_cache.enabled(obj):
+            cached = frame is not None and animation_cache.enabled(obj)
+            if cached:
                 # Check the same pose and shells as the recording. A static body
                 # repair can enlarge overlapping parts such as walking legs.
                 positions = animation_cache.positions(obj, frame, clamp=True)
@@ -529,6 +565,8 @@ class DESIGNBLENDER_OT_check_garment(Operator):
                 b_mesh = body.read(context, target) if target is not None else None
             findings = checks.run_all(garment, mesh, positions,
                                       b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
+            if member is None and not cached:
+                _check_join(garment, mesh, positions, b_mesh, findings)
             if len(outfit.choices(context.scene, root)) > 1:
                 findings.append(outfit.crossings(context.scene, root, mesh, positions, frame=frame))
         except (solver.SolverError, meshing.MeshError, ValueError, OSError) as error:
