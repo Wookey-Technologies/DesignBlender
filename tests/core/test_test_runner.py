@@ -58,6 +58,15 @@ class DiscoveryTest(unittest.TestCase):
                 self.assertIs(library.dbs_create, create)
 
 
+def fake_blender(script):
+    if sys.platform == "win32":
+        launcher = script.with_suffix(".bat")
+        launcher.write_text(f'@echo off\n"{sys.executable}" "{script}" %*\nexit /b %errorlevel%\n')
+        return launcher
+    script.chmod(0o755)
+    return script
+
+
 class RunnerTest(unittest.TestCase):
     def test_python_probe_must_finish_successfully_before_running_tests(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -65,8 +74,9 @@ class RunnerTest(unittest.TestCase):
             blender.write_text("#!" + sys.executable + "\n"
                                "import sys\nprint('PYTHON_PREFIX=' + sys.prefix)\n"
                                "print('Python probe crashed')\nsys.exit(7)\n")
-            blender.chmod(0o755)
-            process = subprocess.run([str(run_tests.ROOT / "scripts/test.sh"), "tests/core/test_document.py"],
+            blender = fake_blender(blender)
+            runner = "test.bat" if sys.platform == "win32" else "test.sh"
+            process = subprocess.run([str(run_tests.ROOT / "scripts" / runner), "tests/core/test_document.py"],
                                      env=os.environ | {"BLENDER": str(blender)}, capture_output=True, text=True)
             self.assertNotEqual(process.returncode, 0, process.stdout)
             self.assertIn("Python probe crashed", process.stdout + process.stderr)
@@ -171,7 +181,7 @@ class RunnerTest(unittest.TestCase):
                                " print(files[0] + ' full failure detail')\n"
                                " report = dict(successful=False, ran=1, skipped=0, tests={files[0] + '.test': .01})\n"
                                "path.write_text(json.dumps(report))\n")
-            blender.chmod(0o755)
+            blender = fake_blender(blender)
             with mock.patch.object(run_tests, "ROOT", root), mock.patch.object(run_tests, "TIMINGS", times), \
                  mock.patch.dict(os.environ, {"BLENDER": str(blender), "DESIGNBLENDER_TEST_JOBS": "2",
                                               "MANIFEST_EXIT": "1", "DESIGNBLENDER_TEST_TIMINGS": ""}):

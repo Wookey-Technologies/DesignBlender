@@ -11,7 +11,6 @@
 #include "../fast_cloth.h" // DesignBlender: guard travel beyond the cloth query ball.
 #include "../cloth_translation.h"
 #include <map>
-#define EIGEN_MPL2_ONLY
 #include <Eigen/SparseCholesky>
 #include <Eigen/SVD>
 #include <Eigen/LU>
@@ -1078,7 +1077,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited) {
         double stiffness=recoveryGuideSpring(guide.stiffness,guide.forceCap,length(d)).stiffness;
         for(unsigned a=0;a<3;++a){Row row;row.count=4;row.k=stiffness;
             for(unsigned k=0;k<4;++k){row.ids[k]=guide.ids[k];row.jac[k][a]=guide.weights[k];}add(row);}}
-    if(!cacheStaticStructure||!staticCache||!staticCache.unique())staticCache=std::make_shared<StaticCache>();
+    if(!cacheStaticStructure||!staticCache||staticCache.use_count()!=1)staticCache=std::make_shared<StaticCache>();
     auto& cache=*staticCache;
     if(cache.entries!=entries||cache.participation.offsets.size()!=positions.size()+1){
         cache.entries=entries;cache.participation=makeCsr(checkedIndex(positions.size()),std::move(entries));}
