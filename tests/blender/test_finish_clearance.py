@@ -125,6 +125,74 @@ class FinishClearanceTest(unittest.TestCase):
                   for hit, normal, _, _ in [bvh.find_nearest(point)]]
         self.assertGreaterEqual(min(signed), -1e-7)
 
+    def test_frame_clears_an_edge_even_while_another_patch_stays_inside(self):
+        target = cylinder(closed=True)
+        collision = body.read(bpy.context, target)
+        points = np.array([[.1802, -.014, .2], [.1802, .014, .2], [.1802, .014, .25],
+                           [.1802, -.004, .6], [.1802, .004, .6], [.1802, .004, .65]])
+        faces = np.arange(6).reshape(2, 3)
+        allowed = np.arange(6) < 3
+        bp, bt = collision.positions, collision.triangles
+        bvh = tree(bp, bt)
+
+        def evaluate(frame):
+            return frame - (.0005, 0, 0), faces
+
+        before, _ = evaluate(points)
+        self.assertGreater(np.linalg.norm(before[:3, :2], axis=1).min(), .18)
+        self.assertTrue(tree(before, faces[:1]).overlap(bvh))
+        result = finish_clearance.clear_frame(points, faces, bp, bt, evaluate, .001, .001, allowed)
+        self.assertFalse(tree(evaluate(result)[0], faces[:1]).overlap(bvh))
+        np.testing.assert_array_equal(result[3:], points[3:])
+        np.testing.assert_array_equal(allowed, np.arange(6) < 3)
+        self.assertLess(np.linalg.norm(result - points, axis=1).max(), .0005)
+
+    def test_check_finds_crossing_edges_and_a_wholly_enclosed_finish(self):
+        from designblender.blender import finish_checks
+        sample = ring()
+        obj = create(sample)
+        sample[0].designblender_finish.thickness = False
+        collision = body.read(bpy.context, cylinder())
+        found, = finish_checks.findings(bpy.context, sample[0], collision)
+        self.assertIn('crosses', found.message)
+        obj.scale.x = obj.scale.y = .8
+        found, = finish_checks.findings(bpy.context, sample[0], collision)
+        self.assertIn('is inside', found.message)
+        self.assertEqual(found.count, len(surface(obj)[1]))
+
+    def test_crossing_outer_ring_does_not_hide_a_buried_lining(self):
+        from designblender.blender import finish_checks
+        sample = ring(layers=2, layer_gap=-.035)
+        root = sample[0]
+        obj = create(sample)
+        root.designblender_finish.thickness = False
+        collision = body.read(bpy.context, cylinder())
+        outer, lining = finish_checks.findings(bpy.context, root, collision)
+        self.assertIn('crosses', outer.message)
+        self.assertIn('is inside', lining.message)
+        self.assertEqual(lining.count, len(surface(obj)[1]) // 2)
+        self.assertLess(np.linalg.norm(lining.detail['marks'][:, :, :2], axis=2).max(), .16)
+        self.assertEqual(finish_checks.export_warnings(bpy.context, root), [outer.message, lining.message])
+
+    def test_density_leaves_an_untracked_or_hand_cut_mesh_in_place(self):
+        from designblender.blender import finish_edits
+        cylinder()
+        for cut in (True, False):
+            sample = ring()
+            obj = create(sample)
+            if cut:
+                bm = bmesh.new()
+                bm.from_mesh(obj.data)
+                bm.faces.ensure_lookup_table()
+                bmesh.ops.delete(bm, geom=[bm.faces[0]], context='FACES_ONLY')
+                bm.to_mesh(obj.data)
+                bm.free()
+            else:
+                obj.data.attributes.remove(obj.data.attributes[finish_edits._BASE])
+            before = finish_clearance.shape(obj.data)
+            sample[0].designblender_finish.density = 2
+            np.testing.assert_array_equal(finish_clearance.shape(obj.data), before)
+
     def test_cylinder_and_cone_all_densities_and_panel_changes(self):
         for taper in (0, -.08):
             with self.subTest(taper=taper):
