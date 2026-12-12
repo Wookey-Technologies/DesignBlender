@@ -11,7 +11,7 @@ import numpy as np
 from mathutils import Euler, Matrix
 
 import designblender
-from designblender.blender import body, check_tools, outfit, sansar_export, shape_object, state, store
+from designblender.blender import body, check_tools, finished_mesh, outfit, sansar_export, shape_object, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, drape, editing, measure, meshing
 from designblender.core.document import Placement, Seam, Span
@@ -176,6 +176,175 @@ class CheckToolsTest(unittest.TestCase):
         # Undo restores Object Mode cleanly.
         self.assertEqual(bpy.ops.ed.undo(), {"FINISHED"})
         self.assertEqual(bpy.context.mode, "OBJECT")
+
+    def test_finished_crossing_marks_only_the_evaluated_surface_and_warns_at_export(self):
+        from designblender.blender import finish_clearance
+        root, cloth, _ = _make_draped_tube()
+        target = _make_cylinder_object('Dress form', radius=.206, segs=96)
+        bpy.context.scene.designblender.body = target
+        root.designblender_finish.density = 0
+        obj, _ = finished_mesh.create(root, store.load(root))
+        obj.name = 'Hand shaped coat'
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertFalse(any(f.count for f in check_tools._findings))
+        # Small enough that the automatic clearance budget could erase this edit.
+        for v in obj.data.vertices:
+            if v.co.y < -.17:
+                v.co.y += .006
+        obj.data.update()
+        bpy.context.view_layer.update()
+        self.assertFalse(check_tools.current(bpy.context, root))
+        hand = finish_clearance.shape(obj.data)
+        drape = shape_object.read(cloth).positions
+        finished_mesh.create(root, store.load(root))
+        root.designblender_finish.thickness = False
+        root.designblender_finish.thickness = True
+        np.testing.assert_allclose(finish_clearance.shape(obj.data), hand, atol=1e-7)
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        finding, = [f for f in check_tools._findings if f.count]
+        self.assertEqual(finding.kind, 'finished_crossing')
+        for word in (obj.name, target.name, 'Front', 'crosses', 'near'):
+            self.assertIn(word, finding.message)
+        self.assertEqual(len(check_tools._marks[0]), finding.count)
+        self.assertEqual(len(finding.vertices), 0)
+        self.assertTrue(check_tools.current(bpy.context, root))
+
+        # Export checks again, even with the finish hidden and old results gone.
+        finished_mesh.show(root, False)
+        check_tools.clear_state()
+        with tempfile.TemporaryDirectory() as folder:
+            for version in ('V1', 'V2'):
+                path = os.path.join(folder, version + '.glb')
+                warnings = sansar_export.export(bpy.context, root, path, format=version)
+                self.assertTrue(any(finding.message in warning for warning in warnings), warnings)
+                self.assertTrue(obj.hide_viewport)
+        np.testing.assert_array_equal(shape_object.read(cloth).positions, drape)
+        np.testing.assert_allclose(finish_clearance.shape(obj.data), hand, atol=1e-7)
+
+    def test_check_edited_finish_with_and_without_modifiers(self):
+        root, _, _ = _make_draped_tube()
+        bpy.context.scene.designblender.body = _make_cylinder_object()
+        obj, _ = finished_mesh.create(root, store.load(root))
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        for density, thickness in ((0, False), (1, True)):
+            with self.subTest(density=density, thickness=thickness):
+                root.designblender_finish.density = density
+                root.designblender_finish.thickness = thickness
+                obj.location.x = .045
+                self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+                original, = [f for f in check_tools._findings if f.count]
+                bpy.ops.object.mode_set(mode='EDIT')
+                try:
+                    self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+                    edited, = [f for f in check_tools._findings if f.count]
+                    self.assertEqual(edited.kind, 'finished_crossing')
+                    self.assertEqual(edited.count, original.count)
+                    self.assertRegex(edited.message, ' on (Front|Back) ')
+                    self.assertEqual(obj.mode, 'EDIT')
+                    self.assertTrue(check_tools.current(bpy.context, root))
+                finally:
+                    bpy.ops.object.mode_set(mode='OBJECT')
+
+    def test_hidden_finish_reads_the_paused_shape_key_for_checks_and_export(self):
+        context = bpy.context
+        root, _, _ = _make_draped_tube()
+        context.scene.designblender.body = _make_cylinder_object()
+        obj, _ = finished_mesh.create(root, store.load(root))
+        obj.shape_key_add(name='Basis')
+        key = obj.shape_key_add(name='Dent')
+        for v in key.data:
+            if v.co.y < -.14:
+                v.co.y += .05
+        for frame, value in ((1, 0.), (2, 1.)):
+            key.value = value
+            key.keyframe_insert(data_path='value', frame=frame)
+        context.scene.frame_set(1)
+        finished_mesh.show(root, False)
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertIsNone(check_tools._marks)
+        context.scene.frame_set(2, subframe=.25)
+        self.assertFalse(check_tools.current(context, root))
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        finding, = [f for f in check_tools._findings if f.count]
+        self.assertIn(obj.name + ' crosses', finding.message)
+        self.assertTrue(obj.hide_viewport)
+        # Start again from a clean key so export must catch up on its own.
+        context.scene.frame_set(1)
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertIsNone(check_tools._marks)
+        context.scene.frame_set(2, subframe=.25)
+        with tempfile.TemporaryDirectory() as folder:
+            warnings = sansar_export.export(context, root, os.path.join(folder, 'dent.glb'))
+        self.assertTrue(any(finding.message in w for w in warnings), warnings)
+        self.assertTrue(obj.hide_viewport)
+        self.assertEqual(context.scene.frame_current_final, 2.25)
+
+    def test_frame_change_outdates_both_clear_and_crossing_results(self):
+        context = bpy.context
+        root, _, _ = _make_draped_tube()
+        target = _make_cylinder_object()
+        context.scene.designblender.body = target
+        obj, _ = finished_mesh.create(root, store.load(root))
+        for moving in (obj, target):
+            for frame, x in ((1, 0.), (2, .045)):
+                moving.location.x = x
+                moving.keyframe_insert(data_path='location', frame=frame)
+            context.scene.frame_set(1)
+            self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+            self.assertIsNone(check_tools._marks)
+            self.assertTrue(check_tools.current(context, root))
+            context.scene.frame_set(2)
+            self.assertFalse(check_tools.current(context, root))
+            self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+            self.assertTrue(any(f.kind == 'finished_crossing' and f.count for f in check_tools._findings))
+            self.assertTrue(check_tools.current(context, root))
+            context.scene.frame_set(1)
+            self.assertFalse(check_tools.current(context, root))
+            self.assertFalse(bpy.ops.designblender.select_check_finding.poll())
+            moving.animation_data_clear()
+
+    def test_hidden_finish_settings_outdate_checks_without_a_saved_body(self):
+        root, _, _ = _make_draped_tube()
+        settings = root.designblender_finish
+        settings.density = 0
+        obj, _ = finished_mesh.create(root, store.load(root))
+        bpy.context.scene.designblender.body = _make_cylinder_object(radius=.206, segs=96)
+        finished_mesh._modifier(obj, 'SOLIDIFY').thickness = .012
+        settings.thickness = False
+        settings.show = 'SIMULATED'
+        for enabled in (True, False):
+            self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+            self.assertTrue(check_tools.current(bpy.context, root))
+            self.assertEqual(check_tools._marks is None, enabled)
+            settings.thickness = enabled
+            self.assertFalse(check_tools.current(bpy.context, root))
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertIsNone(check_tools._marks)
+        settings.density = 1
+        self.assertFalse(check_tools.current(bpy.context, root))
+        self.assertTrue(obj.hide_viewport)
+
+    def test_finished_checks_follow_the_live_shell_and_body(self):
+        root, _, _ = _make_draped_tube()
+        target = _make_cylinder_object('Mannequin', radius=.2)
+        bpy.context.scene.designblender.body = target
+        obj, _ = finished_mesh.create(root, store.load(root))
+        shell = finished_mesh._modifier(obj, 'SOLIDIFY')
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertFalse(any(f.count for f in check_tools._findings))
+        shell.thickness = .04
+        bpy.context.view_layer.update()
+        self.assertFalse(check_tools.current(bpy.context, root))
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertTrue(any(obj.name in f.message and f.count for f in check_tools._findings))
+        target.data.transform(Matrix.Scale(.7, 4))
+        target.data.update()
+        bpy.context.view_layer.update()
+        self.assertFalse(check_tools.current(bpy.context, root))
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertFalse(any(f.count for f in check_tools._findings))
+        self.assertIsNone(check_tools._marks)
 
     def test_missing_body_is_not_a_pass_and_changes_outdate_results(self):
         context = bpy.context

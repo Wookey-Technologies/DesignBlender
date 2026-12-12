@@ -292,6 +292,65 @@ class GameAssetTest(unittest.TestCase):
         self.assertFalse(objects[0].hide_render)
         self.check_clean()
 
+    def test_export_warns_about_the_hidden_finish_and_crossing_level_by_name(self):
+        from blender.test_check_tools import _make_cylinder_object
+        root, _, _ = _make_draped_tube(radius=.21)
+        finished, _ = finished_mesh.create(root, store.load(root))
+        level, = make(root, (5000,))
+        self.assertTrue(finished.hide_viewport)
+        target = _make_cylinder_object('New body')
+        bpy.context.scene.designblender.body = target
+        target.location.x = .06
+        messages = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder, 'asset.glb'))
+            game_asset.export(bpy.context, root, path, 'GLTF', False,
+                              report=lambda level, text: messages.append(text))
+        for obj in (finished, level):
+            self.assertTrue(any(obj.name in text and target.name in text and 'near' in text
+                                for text in messages), messages)
+        self.assertTrue(finished.hide_viewport)
+        self.assertFalse(level.hide_viewport)
+
+    def test_gltf_checks_the_level_without_an_unapplied_correction(self):
+        from blender.test_check_tools import _make_cylinder_object
+        from blender.test_finish_clearance import surface
+        from designblender.blender import body
+        from designblender.core import checks
+        root, _, _ = _make_draped_tube()
+        finished_mesh.create(root, store.load(root))
+        level, = make(root, (5000,))
+        target = _make_cylinder_object()
+        bpy.context.scene.designblender.body = target
+        collision = body.read(bpy.context, target)
+        level.keyframe_insert(data_path='location', frame=1)
+        level.location.x += .05
+        level.keyframe_insert(data_path='location', frame=2)
+        bpy.context.scene.frame_set(2, subframe=.25)
+        modifier = level.modifiers.new('Fit to body', 'DISPLACE')
+        modifier.direction = 'X'
+        modifier.mid_level = 0
+        modifier.strength = -.05
+
+        def crossings(obj):
+            return checks.check_surface_crossings(*surface(obj), collision.positions, collision.triangles).count
+
+        self.assertEqual(crossings(level), 0)
+        messages = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder, 'level.glb'))
+            game_asset.export(bpy.context, root, path, 'GLTF', False,
+                              report=lambda level, text: messages.append(text))
+            self.assertEqual(bpy.context.scene.frame_current_final, 2.25)
+            before = set(bpy.context.scene.objects)
+            bpy.ops.import_scene.gltf(filepath=path)
+            imported, = [o for o in bpy.context.scene.objects if o not in before and o.type == 'MESH']
+            self.assertGreater(crossings(imported), 0)
+        self.assertTrue(any(level.name + ' crosses ' + target.name in w for w in messages), messages)
+        self.assertTrue(any(modifier.name in w and level.name in w for w in messages), messages)
+        self.assertTrue(modifier.show_viewport)
+        self.assertEqual(crossings(level), 0)
+
     def test_export_checks_all_actual_destinations_before_writing(self):
         root, _, _ = self.fixture()
         objects = make(root, (260, 120))

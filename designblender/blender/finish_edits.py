@@ -117,6 +117,31 @@ def tolerance(positions):
     return np.maximum(4 * np.spacing(np.abs(positions).astype(np.float32)).astype(float), 1e-12)
 
 
+def _sculpt(now, start):
+    moved = now - start
+    moved[np.abs(moved) <= tolerance(np.maximum(np.abs(now), np.abs(start)))] = 0
+    return moved
+
+
+def tracked_layout(mesh):
+    """Only a known layout lets us set sculpting aside during clearance."""
+    return _BASE in mesh.attributes and mesh.get(_STAMPS, {}).get('faces') == _faces_stamp(mesh)
+
+
+@contextmanager
+def before_sculpt(mesh):
+    """Apply Density and Thickness clearance to the automatic shape only."""
+    current = finish_clearance.shape(mesh)
+    moved = _sculpt(current - _offsets(mesh), base(mesh))
+    if moved.any():
+        finish_clearance.move(mesh, current - moved)
+    try:
+        yield
+    finally:
+        if moved.any():
+            finish_clearance.move(mesh, finish_clearance.shape(mesh) + moved)
+
+
 def _members(mesh):
     """Every vertex group membership: vertices, group numbers and weights."""
     rows = [(vertex.index, member.group, member.weight) for vertex in mesh.vertices for member in vertex.groups]
@@ -320,10 +345,7 @@ def read(obj):
     stamps, start = mesh.get(_STAMPS), base(mesh)
     unknown = stamps is None
     now = finish_clearance.shape(mesh) - _offsets(mesh)
-    moved = np.zeros((count, 3))
-    if start is not None:
-        moved = now - start
-        moved[np.abs(moved) <= tolerance(np.maximum(np.abs(now), np.abs(start)))] = 0
+    moved = _sculpt(now, start) if start is not None else np.zeros((count, 3))
     cut = not unknown and stamps['faces'] != _faces_stamp(mesh)
     members = _members(mesh)
     thick, names = _thickness_group(obj), _bone_names(obj)
@@ -817,6 +839,8 @@ def carry(obj, garment, edits):
     mesh = obj.data
     if edits.unknown:
         edits.notes.append('Any sculpting or edge marks: an older version made this mesh and did not track them')
+    # Leave sculpting on top of the automatic correction, even where
+    # Check Garment will need to flag a crossing.
     if result is not None or keys:
         position = _numbers(mesh.vertices, 'co', 3, np.float32).astype(float)
         if result is not None:
@@ -826,12 +850,6 @@ def carry(obj, garment, edits):
             value = position + (result[:, i + 1] if result is not None else 0)
             key.data.foreach_set('co', value.ravel().astype(np.float32))
         mesh.update()
-    if edits.moved.any():
-        from . import finish_armature
-        if obj.get(finish_armature._RIG):
-            finish_armature.clearance(obj)
-        else:
-            finish_clearance.correct(obj)
     # Materials and modifiers stay on the existing object. Refitted mesh work
     # and replaced layers need the original geometry as a recovery copy.
     edits.copy = bool(edits.notes or edits.moved.any() or keys or not places.same

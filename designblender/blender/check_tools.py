@@ -19,7 +19,7 @@ from mathutils import Vector, geometry
 
 from .. import solver
 from ..core import checks, drape, measure, meshing, placement
-from . import body, outfit, shape_object, simulate, state, store
+from . import body, finish_checks, finished_mesh, outfit, shape_object, simulate, state, store
 from .delaunay import cdt
 from .pattern_tool import MouseTool
 
@@ -35,6 +35,7 @@ _current_stamp = None  # refreshed outside drawing
 _refreshing = False
 _failure = None       # garment and message for the stopped run's recovery controls
 _marks = None         # world triangles and points for the current findings
+_mark_batches = {}    # built on the first draw of these marks
 _draw_handlers = []
 _keymaps = []
 
@@ -43,12 +44,14 @@ def clear_state(*_):
     """Drop in-memory measurements and check results."""
     global _measurement, _findings, _findings_stamp, _current_stamp, _marks, _failure
     _measurement = _findings = _findings_stamp = _current_stamp = _marks = _failure = None
+    _mark_batches.clear()
 
 
 def invalidate():
     """RNA choices can change without a dependency graph update."""
     global _current_stamp
     _current_stamp = None
+    _mark_batches.clear()
 
 
 def current(context, root):
@@ -56,6 +59,7 @@ def current(context, root):
     return (root is not None and _findings_stamp is not None
             and _findings_stamp[0] == root.session_uid
             and _findings_stamp[1] == root[store.PROPERTY]
+            and _findings_stamp[2] == context.scene.frame_current_final
             and _findings_stamp == _current_stamp)
 
 
@@ -80,9 +84,19 @@ def _remember_stamp(context):
 @persistent
 def _changed(scene, depsgraph):
     global _current_stamp, _refreshing
-    if _findings_stamp is None or _refreshing:
+    if _findings_stamp is None or _current_stamp is None or _refreshing:
         return
     root = next((r for r in store.roots(scene) if r.session_uid == _findings_stamp[0]), None)
+    # Modifiers, sculpting, shape keys and a new pose can all change the
+    # evaluated triangles. Invalidate without evaluating them on every redraw.
+    target = scene.designblender.body
+    if root and target:
+        watched = {item.session_uid for obj in [target, *finish_checks.objects(root)]
+                   for item in (obj, obj.data) if item}
+        if any(update.id.original.session_uid in watched and
+               (update.is_updated_geometry or update.is_updated_transform) for update in depsgraph.updates):
+            invalidate()
+            return
     _refreshing = True
     try:
         _current_stamp = _stamp(bpy.context, root) if root is not None else None
@@ -92,12 +106,16 @@ def _changed(scene, depsgraph):
 
 def _mark_findings(mesh, positions):
     global _marks
+    _mark_batches.clear()
     faces = [f.triangles for f in _findings if f.count and len(f.triangles)]
-    points = [f.vertices for f in _findings if f.count and not len(f.triangles)]
-    if not faces and not points:
+    points = [f.vertices for f in _findings if f.count and len(f.vertices) and not len(f.triangles)]
+    marks = [f.detail['marks'] for f in _findings if 'marks' in f.detail]
+    if faces:
+        marks.append(positions[mesh.triangles[np.unique(np.concatenate(faces))]])
+    if not marks and not points:
         _marks = None
         return
-    _marks = (positions[mesh.triangles[np.unique(np.concatenate(faces))]] if faces else np.empty((0, 3, 3)),
+    _marks = (np.concatenate(marks) if marks else np.empty((0, 3, 3)),
               positions[np.unique(np.concatenate(points))] if points else np.empty((0, 3)))
 
 
@@ -116,6 +134,7 @@ def simulation_refusal(context, run, error):
     global _findings, _findings_stamp, _marks
     if not any(word in error.lower() for word in ('cross', 'coplanar', 'overlap', 'inside body', 'surface checkpoint', 'seed clearance')):
         return error
+    _mark_batches.clear()
     data = run.combined
     moving = ~np.all(data.locked[data.triangles], axis=1)
     cloth = checks.check_cloth_crossings(data.positions, data.triangles, moving=moving)
@@ -211,9 +230,10 @@ def _shape_stamp(obj):
 def _stamp(context, root):
     """Changes when the pattern, the cloth's shape or the choice and place of the body does."""
     obj, target = shape_object.find(root), context.scene.designblender.body
-    return (root.session_uid, root[store.PROPERTY],
+    return (root.session_uid, root[store.PROPERTY], context.scene.frame_current_final,
             _shape_stamp(obj),
-            (target.session_uid, tuple(map(tuple, target.matrix_world))) if target is not None else None,
+            (target.session_uid, target.name, tuple(map(tuple, target.matrix_world))) if target is not None else None,
+            tuple((o.session_uid, o.name) for o in finish_checks.objects(root)) if target else (),
             tuple((other.session_uid, other[store.PROPERTY], mode,
                    _shape_stamp(shape_object.find(other)))
                   for other, mode in outfit.choices(context.scene, root) if other != root and mode != 'IGNORE'))
@@ -469,6 +489,8 @@ class DESIGNBLENDER_OT_check_garment(Operator):
                                    b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
         if len(outfit.choices(context.scene, root)) > 1:
             _findings.append(outfit.crossings(context.scene, root, mesh, positions))
+        if member is None and b_mesh:
+            _findings.extend(finish_checks.findings(context, root, b_mesh))
         _mark_findings(mesh, positions)
         _remember_stamp(context)
         context.scene.designblender_checks.show_previous = False
@@ -500,6 +522,12 @@ class DESIGNBLENDER_OT_select_check_finding(Operator):
             return {"CANCELLED"}
         if context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
+        if not obj.visible_get():
+            finished_mesh.simulated(root)
+            context.view_layer.update()
+            if not obj.visible_get():
+                self.report({'WARNING'}, 'Show the simulated cloth and its collection in the Outliner first')
+                return {'CANCELLED'}
         for other in context.view_layer.objects:
             other.select_set(other == obj)
         context.view_layer.objects.active = obj
@@ -557,7 +585,8 @@ class DESIGNBLENDER_PT_checks(Panel):
                                  text="", icon="RESTRICT_SELECT_OFF").kind = finding.kind
                 if sep:
                     item.label(text=tail.rstrip(")"), icon="BLANK1")
-                if finding.count and finding.kind in {'cloth_crossing', 'body_crossing', 'garment_crossing'}:
+                if finding.count and finding.kind in {'cloth_crossing', 'body_crossing', 'garment_crossing',
+                                                      'finished_crossing'}:
                     from .seam_view import labels
                     labels(item, context, finding.message)
 
@@ -592,22 +621,28 @@ def _draw_3d():
             gpu.state.blend_set('ALPHA')
             if len(triangles):
                 fill = gpu.shader.from_builtin('UNIFORM_COLOR')
+                line = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+                if 'TRIS' not in _mark_batches:
+                    vertices = triangles.astype(np.float32)
+                    edges = vertices[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 3)
+                    _mark_batches['TRIS'] = batch_for_shader(fill, 'TRIS', {'pos': vertices.reshape(-1, 3)})
+                    _mark_batches['LINES'] = batch_for_shader(line, 'LINES', {'pos': edges})
                 fill.bind()
                 fill.uniform_float('color', (1., .15, .03, .3))
-                batch_for_shader(fill, 'TRIS', {'pos': triangles.reshape(-1, 3).astype(np.float32)}).draw(fill)
-                line = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+                _mark_batches['TRIS'].draw(fill)
                 line.bind()
                 line.uniform_float('viewportSize', viewport)
                 line.uniform_float('color', (1., .25, .04, 1.))
                 line.uniform_float('lineWidth', 2 * scale)
-                edges = triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 3).astype(np.float32)
-                batch_for_shader(line, 'LINES', {'pos': edges}).draw(line)
+                _mark_batches['LINES'].draw(line)
             if len(points):
                 shader = gpu.shader.from_builtin('POINT_UNIFORM_COLOR')
+                if 'POINTS' not in _mark_batches:
+                    _mark_batches['POINTS'] = batch_for_shader(shader, 'POINTS', {'pos': points.astype(np.float32)})
                 shader.bind()
                 shader.uniform_float('color', (1., .25, .04, 1.))
                 gpu.state.point_size_set(7 * scale)
-                batch_for_shader(shader, 'POINTS', {'pos': points.astype(np.float32)}).draw(shader)
+                _mark_batches['POINTS'].draw(shader)
         if _measurement is not None:
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set("ALPHA")
