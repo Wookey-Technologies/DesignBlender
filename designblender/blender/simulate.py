@@ -21,6 +21,7 @@ _runner = None  # the running simulation
 _operator = None
 _timer = None  # wakes its operator
 _message = ""  # how the last one ended
+_message_owner = None  # scene and garment session IDs of that run
 _before_saving = []  # what the running garments get back once the file is written
 _keymaps = []
 _draw_handler = None
@@ -28,6 +29,14 @@ _draw_handler = None
 
 def running():
     return _runner is not None
+
+
+def summary(context):
+    """The last run's explanation, only for the garment it describes."""
+    root = state.root(context)
+    if root is not None and _message_owner == (context.scene.session_uid, root.session_uid):
+        return _message
+    return ""
 
 
 def participates(root):
@@ -95,7 +104,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
         return True
 
     def invoke(self, context, event):
-        global _operator, _timer, _message
+        global _operator, _timer, _message, _message_owner
         if running():
             _runner.stop(wait=False)  # the modal operator sees this and finishes
             return {"CANCELLED"}
@@ -105,6 +114,7 @@ class DESIGNBLENDER_OT_simulate(Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         _message = ""
+        _message_owner = context.scene.session_uid, state.root(context).session_uid
         _operator = self
         _timer = context.window_manager.event_timer_add(1 / 30, window=context.window)
         context.window_manager.modal_handler_add(self)
@@ -395,8 +405,9 @@ class DESIGNBLENDER_PT_simulate(Panel):
                 layout.label(text="Their patterns resize when you stop.")
         else:
             row.operator(DESIGNBLENDER_OT_simulate.bl_idname, icon="PLAY")
-            if _message:
-                for line in _message.split(". "):
+            message = summary(context)
+            if message:
+                for line in message.split(". "):
                     seam_view.labels(layout, context, line)
                 from . import check_tools
                 check_tools.recovery_panel(layout, context)
@@ -417,7 +428,8 @@ class DESIGNBLENDER_PT_simulate(Panel):
 
 @persistent
 def _before_replacing_data(*_):
-    global _message
+    global _message, _message_owner
+    _message_owner = None
     if running():
         _stop()
         _message = "Stopped"

@@ -83,6 +83,8 @@ def save(root, garment, undo_message=None):
             animation_cache.accept(root, root[PROPERTY], text)
             accepted.append(animation.accept(root, root[PROPERTY], text))
         else:
+            from . import seam_view
+            seam_view.invalidate_run(root)
             animation_cache.invalidate(root)
         fabric_look.make_local(root)
         # The running solver watches document text. Accept look-only saves at

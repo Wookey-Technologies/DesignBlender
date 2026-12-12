@@ -124,6 +124,18 @@ class CreateTest(EditingTest):
         pair, partner = editing.linked_partner(g, copies[0])
         self.assertIs(partner, copies[1])
 
+    def test_duplicate_names_are_unused_and_loaded_names_stay_authored(self):
+        g = doc.new_garment("Names")
+        a = editing.add_rectangle(g, "Front", (0, 0), (.1, .1))
+        b = editing.add_rectangle(g, "Front", (.2, 0), (.3, .1))
+        editing.add_rectangle(g, "Front Copy", (.4, 0), (.5, .1))
+        editing.add_rectangle(g, "Front Copy 3", (.6, 0), (.7, .1))
+        copies = editing.duplicate_pieces(g, [a.id, b.id], (0, .2))
+        self.assertEqual([p.name for p in copies], ["Front Copy 2", "Front Copy 4"])
+        again = editing.duplicate_pieces(g, [a.id], (0, .4))[0]
+        self.assertEqual(again.name, "Front Copy 5")
+        self.assertEqual([p.name for p in doc.loads(doc.dumps(g)).pieces[:2]], ["Front", "Front"])
+
 
 class TransformTest(EditingTest):
     def test_move_and_rotate_change_only_the_layout(self):

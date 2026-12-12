@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 import time
 import unittest
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -400,7 +401,10 @@ class FabricPanelsTest(unittest.TestCase):
 
         # Garment panel draw never changes the document.
         fake = _FakeLayout()
-        pattern_editor.DESIGNBLENDER_PT_garment.draw(type("_P", (), {"layout": fake})(), bpy.context)
+        # Background Blender has no active editor for its tool header.
+        with patch.object(pattern_editor.ToolSelectPanelHelper, "draw_active_tool_header") as header:
+            pattern_editor.DESIGNBLENDER_PT_garment.draw(type("_P", (), {"layout": fake})(), bpy.context)
+        header.assert_called_once_with(bpy.context, fake, show_tool_icon_always=True)
         self.assertEqual(root[store.PROPERTY], text)
 
     def test_exact_drafting_point_and_edge_fields(self):

@@ -134,9 +134,10 @@ positions in the garment, before moving its parent object.
 | C | 0.4, 0.14, 0.90 | 90°, 0°, 180° |
 | D | 0.26, 0, 0.90 | 90°, 0°, 270° |
 
-In the Outliner, select the garment's parent object, **Garment**, rather than
-its cloth child. In the 3D View, use ordinary Blender transforms: scale it
-uniformly to **0.75**, rotate it **37°** around Z, and move it **0.15 m** in X
+In **Placement**, click **Select Whole Garment**. The **Target** row shows
+the selected garment root, **Garment**. In Local View, this also brings the
+root into that view so it can be transformed. In the 3D View, use ordinary Blender
+transforms: scale it uniformly to **0.75**, rotate it **37°** around Z, and move it **0.15 m** in X
 and **−0.1 m** in Y. These match the example body's transform. Simulate will
 keep the scaled size in the pattern.
 

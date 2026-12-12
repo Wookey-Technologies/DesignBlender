@@ -13,6 +13,39 @@ from designblender.blender import shape_object, starter_tools, state, store
 from designblender.core import document
 
 
+class DESIGNBLENDER_PT_body_picker_test(bpy.types.Panel):
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Body Test"
+    bl_label = "Choose Body First"
+
+    def draw(self, context):
+        self.layout.prop(context.scene.designblender, "body")
+
+
+def test_uistart_choose_body_before_garment(ui):
+    _clear_extra_objects()
+    avatar = _make_tapered_limb()
+    bpy.utils.register_class(DESIGNBLENDER_PT_body_picker_test)
+    try:
+        yield from _setup_3d_view(ui)
+        sidebar = next(r for r in ui.area.regions if r.type == "UI")
+        sidebar.active_panel_category = "Body Test"
+        yield
+        yield
+        ui.at = sidebar.x + 115, sidebar.y + sidebar.height - 42
+        ui.send("MOUSEMOVE", "NOTHING")
+        yield
+        yield from ui.key("LEFTMOUSE")
+        yield from ui.type("Limb")
+        ui.screenshot("uistart_body_picker")
+        yield from ui.key("RET")
+        assert bpy.context.scene.designblender.body == avatar
+        assert state.root(bpy.context) is None
+    finally:
+        bpy.utils.unregister_class(DESIGNBLENDER_PT_body_picker_test)
+
+
 def _setup_3d_view(ui, target=(0.0, 0.0, 0.45), distance=1.6):
     ui.area.ui_type = "VIEW_3D"
     ui.area.spaces.active.show_region_toolbar = False

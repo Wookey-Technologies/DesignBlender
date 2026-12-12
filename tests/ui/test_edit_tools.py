@@ -11,6 +11,22 @@ LEFT = ((-0.2, -0.1), (-0.05, 0.1))
 RIGHT = ((0.05, -0.1), (0.2, 0.1))
 
 
+def test_uistart_duplicate_piece_names(ui):
+    piece = ui.create(LEFT).pieces[0]
+    state.selection.add(piece.id)
+    ui.move((0, 0))
+    yield
+    yield from ui.key("D", shift=True)
+    ui.move((.3, 0))
+    yield
+    yield from ui.key("RET")
+    ui.screenshot("uistart_duplicate_names")
+    assert [p.name for p in ui.garment().pieces] == ["Piece 1", "Piece 1 Copy"]
+    yield from ui.key("Z", oskey=True)
+    yield
+    assert [p.name for p in ui.garment().pieces] == ["Piece 1"]
+
+
 def places(ui, ids):
     garment = ui.garment()
     return [editing.to_table(p, p.points[i]) for i in ids for p in garment.pieces if i in p.points]
