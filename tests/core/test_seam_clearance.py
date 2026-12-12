@@ -67,6 +67,25 @@ class SeamClearanceTest(unittest.TestCase):
         self.assertTrue(np.all((moved > 0) & (moved < 1e-5)))
         np.testing.assert_array_equal(result[[0, 1, 2, 9, 10, 11]], p[[0, 1, 2, 9, 10, 11]])
 
+    def test_later_opening_clears_only_the_rounded_crossings(self):
+        # A tilted strip meets a flap stored at Blender mesh precision.
+        # Opening the far end first fails. Opening the near end leaves
+        # the solver's crossings invisible on the rounded mesh.
+        edges = [(.046, 1.628), (.064, 1.62), (.064, 1.62), (.049, 1.632)]
+        p = np.array([(x, y * .02, z) for x, z in edges for y in range(5)])
+        p[:10, 2] += np.tile([3, 2, 1, 0, -1], 2) * 6e-9
+        p[10:15, 0] += np.array([5, 5, 28, -4, -30]) * 1e-9
+        p[10:] = p[10:].astype(np.float32)
+        rest = np.array([(x, y) for x in range(4) for y in range(5)]) * .02
+        faces = np.vstack([np.array([[1, 0, 6], [0, 5, 6]]) + i for i in (0, 1, 2, 3, 10, 11, 12, 13)])
+        seams = [(np.arange(5, 10), np.arange(10, 15))]
+        self.assertTrue(crossings(p, faces))
+        self.assertTrue(crossings(p.astype(np.float32), faces))
+        result = seam_clearance.separate(p, rest, faces, seams)
+        self.assertFalse(crossings(result, faces))
+        self.assertFalse(crossings(result.astype(np.float32), faces))
+        self.assertLess(np.linalg.norm(result - p, axis=1).max(), 1e-5)
+
     def test_deep_unsewn_and_held_crossings_stay(self):
         for overlap, sewn, held in ((.25, True, False), (.0004, False, False), (.0004, True, True)):
             p, rest, triangles, seams = sewn_overlap(overlap)

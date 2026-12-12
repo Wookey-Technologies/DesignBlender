@@ -9,7 +9,7 @@ import numpy as np
 
 from designblender import solver
 from designblender.blender.delaunay import cdt
-from designblender.core import meshing
+from designblender.core import checks, document, editing, meshing, sewing
 from designblender.core.document import Edge, Fold, InternalLine, Seam, Span, new_garment
 from designblender.solver import outfit, sansar_clothfit
 from samples import add_rectangle
@@ -119,6 +119,40 @@ def covered_seam():
                   [40, 40, 68], [([1, 3], [4, 6]), ([5, 7], [8, 10])], -2.9)
 
 
+def folded_band(angle, split=False):
+    """A raised edge has to pass a return flap on its way to the stand. Sizes in mm."""
+    length, flap, spacing, height = (80, 50, 20, 30) if split else (30, 45, 30, 20)
+    garment = new_garment("Folded band")
+    garment.particle_distance = spacing / 1000
+    for i, (name, width) in enumerate([("Edge", 20), ("Stand", 20), ("Flap", flap)]):
+        editing.add_rectangle(garment, name, (i * .1, 0), (i * .1 + width / 1000, length / 1000))
+    edge, stand, cover = garment.pieces
+
+    def join(a, b, start=0., end=1.):
+        return sewing.add_seam(garment, [Span(a.outline[1].id, start, end)],
+                               [Span(b.outline[3].id, 1 - start, 1 - end)])
+
+    if not split:
+        join(edge, stand)
+    sewing.set_fold(garment, [join(stand, cover).id], angle=2.9)
+    if split:
+        for start, end in [(0, .25), (.25, .75), (.75, 1)]:
+            join(edge, stand, start, end)
+    garment = document.loads(document.dumps(garment))
+    mesh = meshing.build(garment, cdt)
+    points = np.zeros((len(mesh.rest), 3))
+    for i in range(3):
+        own = mesh.vertex_piece == i
+        xy = mesh.rest[own] * 1000
+        x, y = (xy - xy.min(0)).T
+        points[own, 0] = (x - 40, x, 20 - x)[i]
+        points[own, 1] = y
+        points[own, 2] = 20 + (height, 0, .6 + 5.4 * x / x.max())[i]
+    c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+    placed = (points / 1000) @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+    return solver.cloth_input(garment, mesh, placed.astype(np.float32).astype(float))[0]
+
+
 def settle(data, gravity=0.0, steps=7200):
     sim = solver.backend().start(data, gravity=gravity)
     try:
@@ -195,6 +229,42 @@ class FoldSimulationTest(unittest.TestCase):
         worker = mock.patch.object(library, "dbs_create", side_effect=lambda _: create(1))
         worker.start()
         cls.addClassCleanup(worker.stop)
+
+    def sew_band(self, data, bodies=(), floor=None):
+        self.assertEqual(checks.check_cloth_crossings(data.positions, data.triangles).count, 0)
+        sim = solver.backend().start(data, bodies, -9.81, floor)
+        try:
+            self.assertFalse(sim.sewn())
+            for _ in range(600):
+                sim.step(STEP)
+                if sim.sewn():
+                    break
+            self.assertTrue(sim.sewn())
+            end = sim.positions()
+            self.assertEqual(checks.check_cloth_crossings(end, data.triangles).count, 0)
+            for body in bodies:
+                self.assertEqual(checks.check_surface_crossings(end, data.triangles,
+                                                               body.positions, body.triangles).count, 0)
+            if floor is not None:
+                self.assertGreaterEqual(end[:, 2].min(), floor)
+        finally:
+            sim.close()
+
+    def test_folded_band_sews_as_it_lands_on_a_box(self):
+        points = np.array([(x, y, z) for z in (-.1, 0) for y in (-.125, .125) for x in (-.125, .125)], np.float32)
+        faces = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [4, 1, 5],
+                          [1, 3, 5], [5, 3, 7], [2, 6, 3], [6, 7, 3], [0, 4, 2], [2, 4, 6]])
+        box = solver.Body(points.astype(float), faces)
+        for angle in (30, 180):
+            with self.subTest(angle=angle):
+                self.sew_band(folded_band(angle), [box])
+
+    def test_folded_band_sews_across_two_splits_in_a_straight_edge(self):
+        data = folded_band(90, split=True)
+        for first, middle, last in zip(*data.seams[1:]):
+            self.assertEqual(len(middle), 3)
+            self.assertEqual((first[-1], last[0]), (middle[0], middle[-1]))
+        self.sew_band(data, floor=0.)
 
     def test_right_angle_and_direction(self):
         for kind in ("line", "seam"):

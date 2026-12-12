@@ -162,6 +162,18 @@ static void startUnderFold(dbs_session& s, bool clear, unsigned seed = 0)
     require(s.scene.seams.folds.empty()==clear,"Only a fold covering a stitch needs a guide");
 }
 
+static void splitAndJunction()
+{
+    dbs_session s(1);
+    startUnderFold(s,false);
+    // Continue the seam in reverse order. Points 1 and 4 still meet
+    // each other. Point 5 now meets both 0 and the flap at 8.
+    s.scene.seams.chains.push_back({"return",{5,4},{0,1}});
+    s.scene.cook();
+    require(s.scene.seams.guidedJunctions==std::vector<uint32_t>{5},
+            "Only a change of stitch partner should make a junction");
+}
+
 static void doubledCorner()
 {
     // Both ends of the first edge also belong to other stitches.
@@ -169,6 +181,7 @@ static void doubledCorner()
     cf::SeamModel seams;
     seams.chains.push_back({"edge",{0,1,2},{3,4,5}});
     seams.guidedChains = {1};
+    seams.guidedJunctions = {0,2};
     seams.folds.resize(6);
     seams.participation = cf::makeCsr(6,{{0,0},{0,3},{1,1},{2,2},{2,4},{3,0},{4,1},{5,2}});
     cf::Soa3 seed, x;
@@ -186,6 +199,13 @@ static void doubledCorner()
     require(guess.y[0] < x.y[0] && guess.y[1] > x.y[1],"Corner stayed folded over its next stitch");
     for (unsigned v : {2,3,5})
         require(guess.get(v)==x.get(v),"Straightening a corner pulled a pinned or free end");
+
+    pins[2] = 0;
+    guess = x;
+    seams.guideGuess(seed,x,pins,guess);
+    require(guess.y[0] < x.y[0] && guess.y[2] < x.y[2],"Both corners should help straighten the edge");
+    near(guess.y[0]+guess.y[1]+guess.y[2],x.y[0]+x.y[1]+x.y[2]);
+    near(guess.x[0]+guess.x[1]+guess.x[2],x.x[0]+x.x[1]+x.x[2]);
 }
 
 static void closeUnderFold()
@@ -411,6 +431,7 @@ int main(int argc, char** argv)
         foldedSeam(false);
         foldedSeam(true);
         foldedSeam(false,true);
+        splitAndJunction();
         doubledCorner();
         closeUnderFold();
         sewUnderFold(true);
