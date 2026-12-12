@@ -9,6 +9,7 @@ import json
 import math
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
 
 import bpy
 import gpu
@@ -20,10 +21,10 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
-from ..core import body_guides, colorways, document, meshing, placement, starters
+from ..core import body_guides, colorways, document, folding, meshing, placement, starters
 from ..core.editing import EditError
 from ..core.starters import AROUND_BODY_KINDS, HUMAN_GUIDE_KINDS, STARTER_IDS, STARTER_KINDS, StarterError
-from . import body, graphic_look, saved_files, starter_looks, shape_object, state, store
+from . import body, fold_tools, graphic_look, saved_files, starter_looks, shape_object, state, store
 from .delaunay import cdt
 
 _SAVED_PREFIX = "saved:"
@@ -87,7 +88,8 @@ def save_starter_file(root, name, overwrite=False):
         raise FileExistsError(f"A starter named '{display_name}' already exists")
 
     garment = store.load(root)
-    clean = starters.prepare_for_save(garment, root_matrix=np.array(root.matrix_world, dtype=float))
+    clean = starters.prepare_for_save(garment, root_matrix=np.array(root.matrix_world, dtype=float),
+                                      preserve_guides=bool(fold_tools.folded(root)))
     payload = {"starter_name": display_name}
     payload.update(json.loads(document.dumps(clean)))
 
@@ -105,6 +107,9 @@ def save_starter_file(root, name, overwrite=False):
             }
     if images_meta:
         payload["images"] = images_meta
+    folds = {item: side for item, side in fold_tools.fold_sides(root).items() if folding.find(clean, item) is not None}
+    if folds:
+        payload["folds"] = folds
 
     try:
         library = starter_looks.save(root, path)
@@ -159,6 +164,14 @@ def load_starter_file(path):
         images_meta[starter_looks.META] = str(path.parent / library)
     display_name = data.get("starter_name") if isinstance(data.get("starter_name"), str) else path.stem
     return garment, images_meta, display_name
+
+
+def load_starter_folds(path):
+    """The fold lines that a saved starter was folded along."""
+    folds = json.loads(Path(path).read_bytes().decode("utf-8-sig")).get("folds", [])
+    if isinstance(folds, dict):
+        return {item: side for item, side in folds.items() if isinstance(item, str) and isinstance(side, bool)}
+    return dict.fromkeys((item for item in folds if isinstance(item, str)), False) if isinstance(folds, list) else {}
 
 
 def _restore_graphic_images(root, garment, piece_ids, images_meta, mapping=None):
@@ -276,11 +289,32 @@ def _clear_garment_against_body(context, garment, root_matrix=None):
     return unclear
 
 
+def _turned_body(surface):
+    """The body turned to stand across X, and the matrix that turns it back.
+
+    The guides need the arms along X. Returns None if they already are, or if
+    the body is not clearly wider one way.
+    """
+    flat = surface.positions[np.unique(surface.triangles), :2]
+    spread, axes = np.linalg.eigh(np.cov(flat.T))
+    angle = math.atan2(axes[1, 1], axes[0, 1])
+    angle = (angle + math.pi / 2) % math.pi - math.pi / 2  # the wide axis has no front or back
+    if abs(angle - math.copysign(math.pi / 2, angle)) < math.radians(2):
+        angle = math.copysign(math.pi / 2, angle)
+    if spread[1] < 1.3 * spread[0] or abs(angle) < math.radians(10):
+        return None
+    c, s = math.cos(angle), math.sin(angle)
+    back = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    return SimpleNamespace(positions=surface.positions @ back, triangles=surface.triangles), back
+
+
 def _try_human_guides(context):
     """Return `(guides, facing_y, body_surface, rigid_transform)`.
 
     When a Body is chosen, always fits the Body afresh (never reusing guides
-    from another garment). Reuses the current garment's guides only when no
+    from another garment). A body that does not stand across X is measured
+    turned: the guides and surface are then for the turned body, and the rigid
+    transform turns them back. Reuses the current garment's guides only when no
     Body is chosen, accounting for the current garment Empty's move, rotation
     and uniform scale.
     """
@@ -297,6 +331,10 @@ def _try_human_guides(context):
             surface = body.read(context, target, require_closed=True)
         except body.BodyError:
             return None, facing_y, None, None
+        turned = _turned_body(surface)
+        rigid = None
+        if turned is not None:
+            surface, rigid = turned[0], (np.zeros(3), turned[1])
         if facing_setting == "AUTO":
             try:
                 facing_y = body.facing(surface.positions, surface.triangles)
@@ -305,7 +343,7 @@ def _try_human_guides(context):
         try:
             fitted = body_guides.fit(surface.positions, surface.triangles)
         except body_guides.GuideError:
-            return None, facing_y, surface, None
+            return None, facing_y, surface, rigid
         guides = [
             document.Guide(
                 f"guide-{idx}", name,
@@ -314,7 +352,7 @@ def _try_human_guides(context):
             )
             for idx, (name, loc, rot, length, r0, r1) in enumerate(fitted, 1)
         ]
-        return guides, facing_y, surface, None
+        return guides, facing_y, surface, rigid
 
     # No body chosen: reuse the current garment's human guides with its Empty transform.
     cur_root = state.root(context)
@@ -361,10 +399,12 @@ def _frame_matrix(center, direction, radial=None):
     return mat
 
 
-def _install_garment(context, garment, root_matrix=None, add_to_current=False, images_meta=None):
+def _install_garment(context, garment, root_matrix=None, add_to_current=False, images_meta=None, folds=(), warnings=None):
     """Create a new active garment or merge into the current one, and sync its 3D shape."""
     cur_root = state.root(context)
     missing_images = []
+    warnings = [] if warnings is None else warnings
+    folds = folds if isinstance(folds, dict) else dict.fromkeys(folds, False)
 
     if add_to_current and cur_root is not None:
         # Bake any uniform Empty scale first so world-sized incoming pieces merge accurately.
@@ -398,6 +438,7 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
                 missing_images = _restore_graphic_images(cur_root, target, new_ids, images_meta, mapping)
         store.save(cur_root, target)
         shape_object.sync(cur_root, target, reset=new_ids)
+        warnings.extend(fold_tools.install(context, cur_root, {mapping.get(item, item): side for item, side in folds.items()}))
         state.selection.clear()
         state.selection.update(new_ids)
         state.redraw(context)
@@ -422,6 +463,7 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
         fresh = loaded
     context.scene.designblender.garment = root
     shape_object.sync(root, fresh)
+    warnings.extend(fold_tools.install(context, root, {mapping.get(item, item): side for item, side in folds.items()}))
     if context.mode == "OBJECT":
         for obj in context.selected_objects:
             obj.select_set(False)
@@ -1126,15 +1168,18 @@ class DESIGNBLENDER_OT_load_saved_starter(Operator):
             garment, images_meta, display_name = load_starter_file(self.filepath)
             garment.name = display_name
             root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
+            starters.move_guides(garment, np.array(root_mat)[:3, 3], np.array(root_mat)[:3, :3])
             unclear = _clear_garment_against_body(context, garment, root_matrix=root_mat)
+            warnings = []
             _, missing = _install_garment(
                 context, garment, root_matrix=root_mat,
                 add_to_current=self.add_to_current, images_meta=images_meta,
+                folds=load_starter_folds(self.filepath),
+                warnings=warnings,
             )
         except (StarterError, EditError, document.DocumentError, placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        warnings = []
         if missing:
             warnings.append(f"missing image(s): {', '.join(missing)}")
         if unclear:

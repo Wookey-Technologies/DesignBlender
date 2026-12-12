@@ -145,9 +145,16 @@ class Job:
         self.runner = Runner(backend, data, bodies,
                              -9.81 if settings.gravity else 0, 0 if settings.floor else None,
                              animation=True, winds=wind.read(context))
-        self.runner.submit_frame(self.start, bodies, np.eye(4), 0,
-                                 None if len(self.participants) == 1 else data.frame_after,
-                                 data.cached_after if data.cached_regions else None, winds=wind.read(context))
+        try:
+            self.runner.submit_frame(self.start, bodies, np.eye(4), 0,
+                                     None if len(self.participants) == 1 else data.frame_after,
+                                     data.cached_after if data.cached_regions else None, winds=wind.read(context))
+        except solver.SolverError:
+            # The worker can refuse the start before the first pose is queued.
+            # Let tick report its reason and close the recording as usual.
+            if self.runner.state != 'failed':
+                self.close('Stopped')
+                raise
 
     def changed(self, context):
         try:

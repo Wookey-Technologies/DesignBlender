@@ -348,8 +348,19 @@ def _sync_and_save(context, root, garment, reset=()):
     """Rebuild affected pieces in 3D, then save the document."""
     shape_object.sync(root, garment, reset)
     store.save(root, garment)
+    _keep_folds(context, root, garment, reset)
     state.garment(context)
     state.redraw(context)
+
+
+def _keep_folds(context, root, garment, pieces, report=None):
+    """Pieces put back on their placement fold again where they were folded."""
+    from . import fold_tools
+    for warning in fold_tools.refold(context, root, garment, pieces):
+        if report is not None:
+            report({'WARNING'}, warning)
+        else:
+            bpy.ops.designblender._placement_report('EXEC_DEFAULT', message=warning, warning=True)
 
 
 def _field_stamp(root):
@@ -733,10 +744,11 @@ class DESIGNBLENDER_OT_placement_report(Operator):
     bl_options = {"INTERNAL"}
 
     message: StringProperty()
+    warning: BoolProperty(default=False)
 
     def execute(self, context):
-        self.report({"ERROR"}, self.message)
-        return {"CANCELLED"}
+        self.report({"WARNING"} if self.warning else {"ERROR"}, self.message)
+        return {"FINISHED"} if self.warning else {"CANCELLED"}
 
 
 class DESIGNBLENDER_OT_fit_guides(Operator):
@@ -895,6 +907,7 @@ class DESIGNBLENDER_OT_reset_placement(Operator):
             return {"CANCELLED"}
         try:
             shape_object.sync(root, garment, reset_ids)
+            _keep_folds(context, root, garment, reset_ids, self.report)
             state.redraw(context)
         except (placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
@@ -1103,6 +1116,7 @@ class DESIGNBLENDER_OT_place_piece_drag(MouseTool, Operator):
                     store.save(self.root, self.last_garment)
                     shape_object.move(self.obj, self.last_positions)
                     drape_record.clear(self.obj.data)
+                    _keep_folds(context, self.root, self.last_garment, (self.piece_id, self.last_partner))
                     state.garment(context)
                     state.redraw(context)
             except (placement.PlacementError, meshing.MeshError, ReferenceError) as error:

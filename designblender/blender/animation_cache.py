@@ -151,6 +151,11 @@ def accept(root, before, after):
         obj[PROPERTY] = json.dumps(saved)
 
 
+def _cache_path(modifier):
+    # Blender can leave ".." after a blend folder that no longer exists.
+    return Path(bpy.path.abspath(modifier.filepath)).resolve()
+
+
 def positions(obj, frame):
     saved = record(obj)
     modifier = obj.modifiers.get(MODIFIER)
@@ -158,7 +163,7 @@ def positions(obj, frame):
         raise ValueError('Simulate the animation again before choosing a drape frame.')
     if not saved['start'] <= frame <= saved['end']:
         raise ValueError('Choose a completed frame of the garment animation.')
-    local = point_cache.sample(bpy.path.abspath(modifier.filepath), frame - saved['start'])
+    local = point_cache.sample(_cache_path(modifier), frame - saved['start'])
     matrix = np.asarray(shape_object.world_matrix(obj))
     return local @ matrix[:3, :3].T + matrix[:3, 3]
 
@@ -189,7 +194,7 @@ def saved(*_):
         entry = record(obj)
         source = Path(entry['path'])
         if not source.exists():
-            source = Path(bpy.path.abspath(modifier.filepath))
+            source = _cache_path(modifier)
         destination = folder() / source.name
         destination.parent.mkdir(parents=True, exist_ok=True)
         if source.resolve() != destination.resolve() and source.exists():

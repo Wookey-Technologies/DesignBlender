@@ -24,6 +24,7 @@ _READERS = {
     'steam': 'grid base_points vertex_values triangle_values',
     'fabrics': 'find_fabric',
     'finish': 'build',
+    'folding': 'hinges clearance find signed with_images refold',
     'graphics': 'find on_cloth pick overlaps',
     'held_points': 'attachment_points',
     'hardware': 'find problems is_image frames',
@@ -72,7 +73,7 @@ _SETTINGS = {
     'fabrics': 'add_fabric add_saved_fabric duplicate_fabric apply_preset delete_fabric set_default_fabric set_fabric set_garment_particle_distance set_piece',
     'graphics': 'reorder_graphic',
     'seam_allowance': 'set_pieces set_edges',
-    'starters': 'place_on_human_guides clear_pieces_from_body transform_garment_placement',
+    'starters': 'place_on_human_guides clear_pieces_from_body transform_garment_placement move_guides',
 }
 EXEMPT = {}
 for modules, reason in (

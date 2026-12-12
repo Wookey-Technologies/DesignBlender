@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from designblender.core import body_guides, checks, curves, document, editing, polylines, sewing, starters
+from designblender.core import body_guides, checks, curves, document, editing, placement, polylines, sewing, starters
 from designblender.core.document import Guide, Graphic, Placement, Span
 from designblender.core.starters import StarterError
 
@@ -487,6 +487,24 @@ class StarterHelpersTest(unittest.TestCase):
         self.assertEqual(len(new_ids), len(saved.pieces))
         self.assertTrue(old_piece_ids.isdisjoint(new_ids))
         self.assertEqual(len(target.seams), old_seams + len(saved.seams))
+
+    def test_guided_placement_rotation_follows_rigid_frame_changes(self):
+        g = starters.draft_sleeveless_top()
+        starters.place_on_human_guides(g, 'sleeveless_top', self._sample_guides(), facing_y=1)
+        p = g.pieces[0]
+        p.placement.rotation = (.9, .2, .3, .1)
+        rest = np.array([[0, 0], [.02, .03], [.05, .04]])
+        before = placement.positions(g, p, rest)
+        r = placement.rotation_matrix((.8, .1, .2, .3))
+        t = np.array([.3, -.2, .4])
+        frame = np.eye(4)
+        frame[:3, :3], frame[:3, 3] = r, t
+        saved = starters.prepare_for_save(g, frame, preserve_guides=True)
+        np.testing.assert_allclose(placement.positions(saved, saved.pieces[0], rest), (before - t) @ r, atol=1e-12)
+        starters.move_guides(saved, t, r)
+        np.testing.assert_allclose(placement.positions(saved, saved.pieces[0], rest), before, atol=1e-12)
+        starters.transform_garment_placement(g, t, r)
+        np.testing.assert_allclose(placement.positions(g, g.pieces[0], rest), before @ r.T + t, atol=1e-12)
 
     def test_around_body_properties_shared_for_all_kinds(self):
         v, t = _make_cylinder(radius=0.14, r_top=0.09, length=0.60, n_seg=40, n_rings=16)

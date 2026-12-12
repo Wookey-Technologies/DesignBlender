@@ -5,14 +5,14 @@ Each module listed in MODULES provides register() and unregister().
 """
 
 from . import (
-    animation, animation_cache, attachment_tools, body_draw, body_lines, button_tools, check_tools, colorway_tools, draw_cloth, draw_tools, edit_tools, elastic_tools, fabric_library_tools, fabric_look, fabric_panels, finished_mesh, fit_map, graphic_tools,
+    animation, animation_cache, attachment_tools, body_draw, body_lines, button_tools, check_tools, colorway_tools, draw_cloth, draw_tools, edit_tools, elastic_tools, fabric_library_tools, fabric_look, fabric_panels, finished_mesh, fit_map, fold_tools, graphic_tools,
     hardware_mesh, hardware_tools, hidden_pieces, cloth_view, line_tools, mirror_sewing, mirror_tools, outfit, pattern_editor, pattern_files, picture_tools, pictures, pin_tools, placement_tools, print_tools, sansar_export, select_panels, select_tools, sew_tools, shape_tools, draft_tools,
     seam_allowance_tools, seam_options, simulate, steam, size_tools, starter_tools, state, stitch_mesh, stitch_tools, trim_mesh, trim_tools, surface_parts, surface_pattern, tack_tools, wind, zipper_mesh, zipper_tools,
 )
 
 MODULES = (
     state, surface_pattern, body_lines, body_draw, fit_map, fabric_look, pictures, pattern_editor, mirror_sewing, edit_tools, draw_tools, picture_tools, line_tools, shape_tools, draft_tools, sew_tools,
-    fabric_library_tools, fabric_panels, colorway_tools, placement_tools, starter_tools, mirror_tools, outfit, wind, simulate, check_tools, sansar_export, attachment_tools, finished_mesh,
+    fabric_library_tools, fabric_panels, colorway_tools, placement_tools, fold_tools, starter_tools, mirror_tools, outfit, wind, simulate, check_tools, sansar_export, attachment_tools, finished_mesh,
     pattern_files, print_tools, graphic_tools, hardware_mesh, hardware_tools, stitch_tools, trim_tools, surface_parts, zipper_tools, button_tools, seam_allowance_tools, pin_tools, tack_tools, elastic_tools, size_tools, steam, seam_options,
     animation_cache, animation, hidden_pieces, cloth_view, select_tools, select_panels, draw_cloth,
 )

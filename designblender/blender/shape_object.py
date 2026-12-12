@@ -373,8 +373,14 @@ def _coincident_seams(mesh, positions):
     for group in ids[counts > 1]:
         own = np.flatnonzero(groups == group)
         points = positions[own]
-        if np.linalg.norm(points.max(axis=0) - points.min(axis=0)) <= 2e-7:
-            result[own] = points.mean(axis=0)
+        # A third sewn layer may still be open. Keep the touching pair exact
+        # without pulling that other layer into it.
+        a, b = np.nonzero(np.triu(np.linalg.norm(points[:, None] - points[None], axis=2) <= 2e-7, 1))
+        clusters = _vertex_groups(len(own), [(a, b)])
+        for cluster in np.unique(clusters):
+            same = clusters == cluster
+            if np.count_nonzero(same) > 1:
+                result[own[same]] = points[same].mean(axis=0)
     return result
 
 

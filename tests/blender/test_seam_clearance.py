@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import bpy
 import numpy as np
@@ -134,6 +134,23 @@ class SeamClearanceBlenderTest(unittest.TestCase):
             self.assertGreater(checks.check_cloth_crossings(member.data.positions, member.data.triangles).count, 0)
         finally:
             job.close('Stopped')
+
+    def test_animation_reports_a_solver_refusal_before_the_first_frame(self):
+        overlapping_outfit('IGNORE')
+        settings = bpy.context.scene.designblender_simulation
+        settings.start_frame, settings.end_frame = 1, 2
+        runner = Mock(state='failed', error='The cloth crosses the body.')
+        runner.submit_frame.side_effect = solver.SolverError('The animation has stopped. Simulate it again.')
+        runner.take_frame.return_value = None
+        with patch.object(animation, 'Runner', return_value=runner):
+            job = animation.Job(bpy.context)
+        try:
+            names = ' and '.join(member.root.name for member in job.participants)
+            self.assertEqual(job.tick(bpy.context), f'Stopped: {names}: The cloth crosses the body.')
+            self.assertEqual(job.completed, 0)
+        finally:
+            job.close('Stopped')
+        runner.stop.assert_called_once()
 
     def test_small_overlap_opens_without_changing_the_pattern_or_the_shape(self):
         root = overlapping_bands()
