@@ -454,7 +454,7 @@ class StarterBlenderTest(unittest.TestCase):
         root, _, top, before = self._trouser_start()
         with contextlib.redirect_stdout(io.StringIO()) as messages:
             self.assertEqual(ops.add_starter(kind='trousers', add_to_current=True), {'FINISHED'})
-        self.assertIn('Gravity off', messages.getvalue())
+        self.assertIn('Simulate with Gravity and Stop When Settled on.', messages.getvalue())
         _, garment, mesh, start = self._trouser_start()
         old = np.isin(mesh.vertex_piece, [mesh.pieces.index(pid) for pid in top.pieces])
         np.testing.assert_allclose(start[old], before, atol=2e-7)

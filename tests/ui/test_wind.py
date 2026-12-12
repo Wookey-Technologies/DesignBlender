@@ -26,10 +26,15 @@ def test_wind_can_be_added_aimed_and_stopped_while_simulating(ui):
     yield
     yield
     np.testing.assert_allclose(simulate._operator.winds[0][0], (0, 0, 12), atol=1e-5)
+    # Wind added during sewing starts on the joined cloth.
+    runner = simulate._runner
+    yield from until(lambda: not runner.sewing and not simulate._operator.sewing.gaps.open.any(),
+                     'the joined cloth to be shown')
+    since = runner.shown_steps
     before = shape().positions[:, 2].mean()
-    since = simulate._runner.steps
-    yield from until(lambda: simulate._runner.steps > since + 60, 'wind')
+    yield from until(lambda: runner.shown_steps > since + 60, 'wind')
     yield
+    assert not simulate._operator.sewing.gaps.open.any()
     assert shape().positions[:, 2].mean() > before + .03, 'the wind did not lift it'
     ui.screenshot('wind')
     settings.wind = False
