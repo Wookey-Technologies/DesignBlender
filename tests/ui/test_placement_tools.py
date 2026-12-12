@@ -247,6 +247,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     playback(root, shape_object.find(root))
     finish, _ = finish_animation.follow(root)
     yield
+    ui.screenshot('place_before')
     ui.at = start_px
     ui.send("MOUSEMOVE", "NOTHING")
     yield
@@ -257,6 +258,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     yield
     # Live preview updated the 3D mesh before cancelling.
     assert np.abs(_shape().positions - orig_positions).max() > 0.01
+    ui.screenshot('place_preview')
     shape_object.find(state.root(bpy.context)).name = "Renamed during placement"
     yield from ui.key("ESC")
     g_esc = ui.garment()
@@ -265,6 +267,7 @@ def test_place_piece_drag_turn_escape_and_undo(ui):
     assert np.allclose(_shape().positions, orig_positions, atol=1e-5)
     assert drape_record.read(shape_object.find(state.root(bpy.context)).data) == record
     assert finish_animation.showing(root) and animation_cache.enabled(finish)
+    ui.screenshot('place_escaped')
 
     # 4. Shift-drag turns (tilts) the piece; one undo step restores it.
     yield from _drag_pixels(ui, start_px, (start_px[0] + 50, start_px[1]), shift=True)
@@ -368,6 +371,8 @@ def _panel_slider_transaction(ui, guided):
     shape_object.move(obj, _shape().positions + (0, 0, 0.5))
     original = _shape().positions.copy()
     text = root[store.PROPERTY]
+    mesh = obj.data
+    count = len(bpy.data.meshes)
     with ui.context():
         bpy.ops.ed.undo_push(message="Deformed cloth")
     yield
@@ -388,11 +393,14 @@ def _panel_slider_transaction(ui, guided):
     yield
     assert state.root(bpy.context)[store.PROPERTY] == text
     np.testing.assert_array_equal(_shape().positions, original)
+    assert obj.data == mesh and len(bpy.data.meshes) == count
+    ui.screenshot('placement_after_escape' if guided else 'free_after_escape')
 
     yield from _drag_pixels(ui, (x_start, y), (x_start + 70, y))
     committed = state.root(bpy.context)[store.PROPERTY]
     positions = _shape().positions.copy()
     assert committed != text
+    assert len(bpy.data.meshes) == count
     with ui.context():
         bpy.ops.ed.undo()
     yield
@@ -405,6 +413,7 @@ def _panel_slider_transaction(ui, guided):
     assert state.root(bpy.context)[store.PROPERTY] == committed
     assert placement_tools._field_edit is None
     np.testing.assert_array_equal(_shape().positions, positions)
+    assert len(bpy.data.meshes) == count
 
 
 def test_choose_piece_does_not_insert_an_empty_undo_step(ui):

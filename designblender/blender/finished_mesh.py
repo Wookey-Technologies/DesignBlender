@@ -77,18 +77,21 @@ def turned(text, pieces):
 
 
 def refresh_graphics(root, piece_ids):
+    from . import finish_edits
     obj = find(root)
     if obj is None or _PIECES not in obj.data:
         return
     previous = list(obj.data[_PIECES])
     if previous == piece_ids:
         return
+    # A piece removed from 3D can come back. Always map from the original
+    # face IDs, since the last display index may already be -1.
+    owners = finish_edits._pieces(obj.data)
+    if owners is None:
+        return
     attribute = obj.data.attributes[shape_object._PIECE]
-    values = np.empty(len(attribute.data), np.int32)
-    attribute.data.foreach_get('value', values)
-    mapping = np.array([piece_ids.index(pid) if pid in piece_ids else -1 for pid in previous], np.int32)
-    valid = (values >= 0) & (values < len(mapping))
-    values[valid] = mapping[values[valid]]
+    indices = {pid: i for i, pid in enumerate(piece_ids)}
+    values = np.fromiter((indices.get(pid, -1) for pid in owners), np.int32)
     attribute.data.foreach_set('value', values)
     obj.data[_PIECES] = piece_ids
 

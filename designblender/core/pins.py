@@ -53,13 +53,43 @@ def outline(flat, chosen):
 def frame(piece, pattern=None):
     """Sample straight edges too, so a later bend can move the patch."""
     result = {}
-    for edge in piece.outline:
-        curve = cloth_lines._made_curve(piece, edge, pattern)
-        result[edge.start] = _vec(curve[0])
-        # A split changes the endpoints. Ignore samples of the old edge
-        # instead of mapping its full length onto just the first half.
+    def sample(a, b, curve):
+        result[a] = _vec(curve[0])
+        result[b] = _vec(curve[-1])
         for i, point in enumerate(curves.sample(curve, 16)[1:-1]):
-            result[f'{edge.start}:{edge.end}:{i}'] = _vec(point)
+            result[f'{a}:{b}:{i}'] = _vec(point)
+    for edge in piece.outline:
+        sample(edge.start, edge.end, cloth_lines._made_curve(piece, edge, pattern))
+    # A join can leave a former boundary inside the piece. Follow the
+    # retained line in the original direction, or carry the old samples
+    # with the two corners if the line was discarded.
+    for pin in piece.pins:
+        if not pin.area:
+            continue
+        saved = pin.area.frame
+        for key in saved.keys() - result.keys():
+            if not key.endswith(':0'):
+                continue
+            a, _, b = key[:-2].partition(':')
+            if a not in piece.points or b not in piece.points or a not in saved or b not in saved:
+                continue
+            edge = next((e for e in piece_edges(piece) if {e.start, e.end} == {a, b}), None)
+            if edge:
+                curve = cloth_lines._made_curve(piece, edge, pattern)
+                sample(a, b, curve if edge.start == a else curve[::-1])
+            else:
+                # Scale and turn the old curve with the chord between its ends.
+                start, end = (complex(*saved[p]) for p in (a, b))
+                if start == end:
+                    continue
+                move = complex(*piece.points[a]) - start
+                change = (complex(*piece.points[b]) - end - move) / (end - start)
+                for i in range(15):
+                    name = f'{a}:{b}:{i}'
+                    if name in saved:
+                        old = complex(*saved[name])
+                        point = old + move + change * (old - start)
+                        result[name] = point.real, point.imag
     return result
 
 

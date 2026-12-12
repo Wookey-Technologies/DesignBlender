@@ -926,6 +926,8 @@ legs free. Deleting an edge or line removes its pin.
 **Join Pieces** keeps a corner where a pinned edge ends. If the seam itself
 is pinned, turn on **Keep join line**. If the pinned edge would cover only
 part of a new edge, match the splits on both sides before joining.
+For a box or lasso pin, Join Pieces keeps the corners at the ends of the
+join so the area follows its original panel in each size.
 
 Area outlines follow the flat pattern through Fit, grading and bends. Changing
 the mesh spacing samples the area again. Cutting through a pinned area gives

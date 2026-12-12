@@ -79,9 +79,12 @@ def stop(root, reason=''):
         animation_cache.clear(obj)
     for part in _parts(root):
         animation_cache.clear(part)
+        baked = part.get(_MESH)
         for key in (_PART, _MESH, _BASIS, surface_parts._PIECE):
             if key in part:
                 del part[key]
+        if baked and baked.users == 0:
+            bpy.data.meshes.remove(baked)
     if reason:
         root[_WARNING] = reason
     if root.get(finished_mesh._SHOW) and (not obj or obj.mode == 'OBJECT'):

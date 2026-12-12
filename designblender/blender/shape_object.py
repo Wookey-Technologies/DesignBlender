@@ -313,14 +313,14 @@ def _replace_mesh(obj, data):
 
 
 def local_positions(obj):
-    """Keep exact coordinates for Esc, without a round trip through world space."""
+    """Read the exact coordinates without a round trip through world space."""
     local = np.empty(3 * len(obj.data.vertices), np.float32)
     obj.data.vertices.foreach_get("co", local)
     return local.reshape(-1, 3)
 
 
-def move(obj, positions, *, local=False):
-    """Set every vertex in world space, or restore saved local positions."""
+def move(obj, positions):
+    """Set every vertex in world space."""
     from . import animation_cache, finished_mesh, simulate, placement_tools
     animation_cache.invalidate(obj.parent)
     try:
@@ -332,9 +332,8 @@ def move(obj, positions, *, local=False):
         placement_tools._report_error(str(error))
         return
     finished_mesh.simulated(obj.parent)
-    if not local:
-        world = np.array(world_matrix(obj).inverted())
-        positions = positions @ world[:3, :3].T + world[:3, 3]
+    world = np.array(world_matrix(obj).inverted())
+    positions = positions @ world[:3, :3].T + world[:3, 3]
     obj.data.vertices.foreach_set("co", positions.ravel().astype(np.float32, copy=False))
     obj.data.update()
     from . import surface_parts
@@ -377,7 +376,10 @@ def sync(root, garment, reset=(), *, starting=None):
                 and np.array_equal(shape.vertex_piece, mesh.vertex_piece)
                 and np.array_equal(shape.rest, mesh.rest.astype(np.float32))):
             if reset.intersection(shape.pieces):
-                _replace_mesh(obj, obj.data.copy())
+                from . import field_edit
+                edit = field_edit.pending.get(root)
+                if not edit or obj not in edit.meshes:
+                    _replace_mesh(obj, obj.data.copy())
                 drape_record.clear(obj.data)
             move(obj, positions)
             stamp = topology_stamp(mesh)

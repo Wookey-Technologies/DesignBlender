@@ -203,6 +203,31 @@ class PlacementToolsTest(unittest.TestCase):
                 np.testing.assert_array_equal(shape_object.read(obj).positions, original.astype(np.float32))
                 self.assertEqual(drape_record.read(obj.data), record)
 
+    def test_cancel_linked_placement_restores_the_painted_mesh(self):
+        root, left, right = make_paired_garment()
+        state.selection.add(left)
+        bpy.ops.designblender.place_free()
+        state.selection.clear()
+        state.selection.add(right)
+        bpy.ops.designblender.remove_placement()
+        state.selection.clear()
+        state.selection.add(left)
+        cloth = shape_object.find(root)
+        mesh = cloth.data
+        group = cloth.vertex_groups.new(name='Paint')
+        group.add([0], .75, 'REPLACE')
+        mesh.attributes.new('Brush', 'FLOAT', 'POINT').data[0].value = .5
+        count = len(bpy.data.meshes)
+        settings = bpy.context.scene.designblender_placement
+        original = tuple(settings.location)
+        settings.location = (-.3, 0., .4)
+        self.assertIn(right, shape_object.piece_ids(root))
+        settings.location = original
+        self.assertEqual(cloth.data, mesh)
+        self.assertEqual(cloth.vertex_groups['Paint'].weight(0), .75)
+        self.assertEqual(mesh.attributes['Brush'].data[0].value, .5)
+        self.assertEqual(len(bpy.data.meshes), count)
+
     def test_unchanged_numeric_value_preserves_cloth(self):
         root, _, _ = self.placed_scene()
         obj = shape_object.find(root)

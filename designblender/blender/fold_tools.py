@@ -18,7 +18,8 @@ from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_
 from gpu_extras.batch import batch_for_shader
 
 from ..core import document, editing, folding, meshing, placement
-from . import animation_cache, body, drape_record, finished_mesh, game_asset, mirror_sewing, shape_object, state, store
+from . import body, drape_record, mirror_sewing, shape_object, state, store
+from .field_edit import Edit
 from .line_tools import _FOLD_DIRECTIONS
 from .pattern_tool import MouseTool
 
@@ -99,42 +100,10 @@ def _check_preview(obj, mesh):
         raise folding.FoldError('The cloth topology was edited. Reset its placement before folding in 3D')
 
 
-class _Preview:
-    """The cloth and display state to put back when a preview ends."""
-
+class _Preview(Edit):
     def __init__(self, obj):
-        self.obj = obj
         self.before = shape_object.read(obj).positions
-        self.local = shape_object.local_positions(obj)
-        self.animation = obj.get(animation_cache.PROPERTY)
-        modifier = animation_cache.modifier_for(obj)
-        self.playback = (modifier.show_viewport, modifier.show_render) if modifier is not None else None
-        self.finished = bool(obj.parent.get(finished_mesh._SHOW))
-        self.level = game_asset.shown(obj.parent)
-        self.moved = False
-
-    def move(self, positions):
-        self.moved = True
-        animation_cache._staging.add(self.obj.parent)
-        shape_object.move(self.obj, positions)
-
-    def restore(self):
-        if not self.moved:
-            return
-        try:
-            shape_object.move(self.obj, self.local, local=True)
-            if self.animation is not None:
-                self.obj[animation_cache.PROPERTY] = self.animation
-                modifier = animation_cache.modifier_for(self.obj)
-                if modifier is not None and self.playback is not None:
-                    modifier.show_viewport, modifier.show_render = self.playback
-        finally:
-            animation_cache._staging.discard(self.obj.parent)
-        if self.level:
-            game_asset.show(self.obj.parent, self.level)
-        else:
-            finished_mesh.show(self.obj.parent, self.finished)
-        self.moved = False
+        super().__init__(obj.parent)
 
 
 def fold(context, items, angle, other_side=False):
@@ -525,15 +494,13 @@ class DESIGNBLENDER_OT_fold_drag(MouseTool, Operator):
         try:
             self.items = _with_images(root, garment, items)
             self.obj = obj
-            self.preview = _Preview(obj)
-            self.before = self.preview.before
             self.other_side = False
             self.turn, self.mesh = _turn(context, root, garment, self.items)
             _check_preview(obj, self.mesh)
             if item is None:
                 # The pointer holds cloth. Turn the side it is on.
                 corners = np.array(obj.data.polygons[face].vertices)
-                near = _project(context, self.before[corners]) - np.array(coord)
+                near = _project(context, self.turn.start[corners]) - np.array(coord)
                 self.grabbed = int(corners[np.linalg.norm(near, axis=1).argmin()])
                 if not any(self.grabbed in h.vertices for h in self.turn.hinges):
                     self.other_side = True
@@ -541,6 +508,7 @@ class DESIGNBLENDER_OT_fold_drag(MouseTool, Operator):
         except _ERRORS as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        self.preview = _Preview(obj)
         self.garment = garment
         self._pressed_at = (event.mouse_x, event.mouse_y)
         self.dragged = False
@@ -680,6 +648,7 @@ class DESIGNBLENDER_OT_fold_drag(MouseTool, Operator):
         if event.value == "PRESS" and event.type == "F":
             wanted = self._typed_angle() if self.typed else self.turn.angle
             self._restore(context)
+            self.preview = _Preview(self.obj)
             try:
                 turn, self.mesh = _turn(context, self.root, self.garment, self.items, not self.other_side)
             except _ERRORS as error:

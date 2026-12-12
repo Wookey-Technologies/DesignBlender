@@ -5,7 +5,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import document, polylines
-from . import finished_mesh, hidden_pieces, shape_object, simulate, store
+from . import field_edit, finished_mesh, hidden_pieces, shape_object, simulate, store
 
 _PIECE = 'designblender_hardware_piece'
 _dirty = set()
@@ -129,10 +129,12 @@ def _surface(source, depsgraph, both=False, cache=None, world=None, hit_face=Non
             result.mid_surface = cache['mid_surface']
             result.face_piece = cache['face_piece']
             return result
+        from . import finish_edits
         rest_attr = mesh.attributes.get(shape_object._REST)
-        own_attr = mesh.attributes.get(shape_object._PIECE)
-        if rest_attr is None or own_attr is None:
+        own_attr, pieces = finish_edits.piece_map(mesh, source.data)
+        if rest_attr is None or own_attr is None or not pieces:
             return None
+        pieces = list(pieces)
         mesh.calc_loop_triangles()
         count = len(mesh.loop_triangles)
         vertices, loops = np.empty(count * 3, np.int32), np.empty(count * 3, np.int32)
@@ -147,19 +149,20 @@ def _surface(source, depsgraph, both=False, cache=None, world=None, hit_face=Non
         own_attr.data.foreach_get('value', own)
         owner = own[faces] if own_attr.domain == 'FACE' else own[vertices.reshape(-1, 3)[:, 0]]
         area = polylines._cross(flat[:, 1]-flat[:, 0], flat[:, 2]-flat[:, 0])
-        pieces = list(source.data.get(shape_object._MARK, source.data.get(finished_mesh._PIECES, ())))
+        valid = (owner >= 0) & (owner < len(pieces))
         if finished_mesh._PIECES in source.data:
             turned = finished_mesh.turned(source.get(finished_mesh._DOCUMENT), tuple(pieces))
-            area[turned[owner]] *= -1
+            area[valid] *= np.where(turned[owner[valid]], -1, 1)
         if hidden:
             # Details treat a hidden piece like one that is not placed.
             pieces = [None if piece in hidden else piece for piece in pieces]
-            area[np.array([piece is None for piece in pieces])[owner]] = 0
+            valid &= ~np.isin(owner, [i for i, piece in enumerate(pieces) if piece is None])
+        area[~valid] = 0
         front = area > 1e-20
         if hit_face is not None:
             # Pick on the actual side hit. A rim maps to its own piece's nearest edge.
             hit = faces == hit_face
-            if not hit.any():
+            if not (hit & valid).any():
                 return None
             target = hit & (np.abs(area) > 1e-20)
             front = target if target.any() else front & (owner == owner[hit][0])
@@ -231,6 +234,10 @@ def refresh(root, garment=None, live=False, depsgraph=None):
     global _refreshing
     if _refreshing:
         return
+    edit = field_edit.pending.get(root)
+    if edit and edit.last is not None and edit.last != root[store.PROPERTY]:
+        edit.commit()  # A different command saved the garment.
+        edit = None
     live_cache = _cache.setdefault((root.name, 'live-surface'), {}) if live else None
     if garment is None:
         saved = live_cache.get('document') if live_cache is not None else None
@@ -263,7 +270,10 @@ def refresh(root, garment=None, live=False, depsgraph=None):
             if not root.get(kind._HAS):
                 root[kind._HAS] = True
         elif root.get(kind._HAS) or find(root, kind.MARK):
-            remove(root, kind)
+            objects = kind.instances(root) if hasattr(kind, 'instances') else [find(root, kind.MARK)]
+            deferred = [field_edit.defer_remove(root, obj) for obj in objects if obj]
+            if not any(deferred):
+                remove(root, kind)
     if not present:
         return
     _active.add(root.name)
@@ -309,6 +319,8 @@ def refresh(root, garment=None, live=False, depsgraph=None):
                 obj.hide_select = not getattr(kind, 'SELECTABLE', False)
                 for collection in root.users_collection:
                     collection.objects.link(obj)
+            elif edit and not live and finish_animation._MESH not in obj:
+                edit.protect(obj)
             elif obj.data.users > 1:
                 obj.data = obj.data.copy()
             data = obj.data
@@ -396,10 +408,11 @@ def _tick():
             refresh(root)
         else:
             source = _source(root)
+            edit = field_edit.pending.get(root)
             for kind in kinds():
                 objects = kind.instances(root) if hasattr(kind, 'instances') else [find(root, kind.MARK)]
                 for obj in objects:
-                    if obj:
+                    if obj and not (edit and obj in edit.hidden):
                         _visibility(obj, source if source and source.mode != 'EDIT' else None)
     return .05
 
