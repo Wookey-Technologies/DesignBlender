@@ -1183,7 +1183,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited,bool
                 // Keep a conservative union when contacts disappear. Ordering
                 // changes only for new graph edges or a changed free-DoF set.
                 if(cache.active==active)for(int col=0;col<cache.matrix.outerSize();++col)
-                    for(Eigen::SparseMatrix<double>::InnerIterator it(cache.matrix,col);it;++it)triplets.emplace_back(it.row(),it.col(),0.);
+                    for(Eigen::SparseMatrix<double>::InnerIterator it(cache.matrix,col);it;++it)triplets.emplace_back(int(it.row()),int(it.col()),0.);
                 for(auto key:pattern)triplets.emplace_back(int(uint32_t(key)),int(key>>32),0.);
                 cache.matrix.resize(int(active.size()*3),int(active.size()*3));
                 cache.matrix.setFromTriplets(triplets.begin(),triplets.end());cache.matrix.makeCompressed();
@@ -1647,7 +1647,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
     if(constructionPending_&&!trajectory.exact())
         return fail(FitStatus::SeedFailed,"open-panel construction requires certified exact-body clearance");
     unsigned dynamicColliders=0;bool dynamicSolid=true;
-    for(const auto& mesh:topology.meshes)if(!mesh.active){++dynamicColliders;dynamicSolid&=mesh.solid;}
+    for(const auto& mesh:topology.meshes)if(!mesh.active){++dynamicColliders;dynamicSolid&=mesh.solid!=0;}
     const bool cheapDynamic=!dynamicSafetyChecks&&leanContactEpochs&&boundMode==BoundMode::Planar&&
         !quasiStatic&&trajectory.exact()&&!trajectory.analytic()&&fitSewnSeams&&!constructionPending_&&
         dynamicColliders>0&&(dynamicSolid||staticNonSolidColliders);
@@ -1706,7 +1706,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         const bool sewingRecovery=((!fitSewnSeams&&!seams.stitches.empty())||recoveryGuides)&&!trajectory.exact();
         const bool lean=leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic&&!sewingRecovery&&!trajectory.analytic();
         unsigned colliders=0;bool solidBody=true;
-        for(const auto& mesh:topology.meshes)if(!mesh.active){++colliders;solidBody&=mesh.solid;}
+        for(const auto& mesh:topology.meshes)if(!mesh.active){++colliders;solidBody&=mesh.solid!=0;}
         const bool recovery=lean&&sweptRecoverySteps&&!trajectory.exact()&&colliders==1&&solidBody;
         double bodyStepScale=1;
         if(recovery){

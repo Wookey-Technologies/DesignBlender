@@ -316,7 +316,8 @@ class AnimationBodyTest(unittest.TestCase):
             blend = str(Path(folder)/'moving.blend')
             bpy.ops.wm.save_as_mainfile(filepath=blend)
             modifier = job.obj.modifiers[animation_cache.MODIFIER]
-            self.assertTrue(modifier.filepath.startswith('//moving_cache/'), modifier.filepath)
+            self.assertTrue(modifier.filepath.startswith('//'), modifier.filepath)
+            self.assertEqual(Path(modifier.filepath[2:]).parent, Path('moving_cache'))
             self.assertTrue(Path(bpy.path.abspath(modifier.filepath)).is_file())
             bpy.ops.wm.open_mainfile(filepath=blend)
             obj = shape_object.find(state.root(bpy.context))
