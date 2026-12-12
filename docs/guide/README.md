@@ -34,10 +34,23 @@ project README. Choose the zip for your operating system and processor.
 Each zip contains one cloth solver. Enable DesignBlender before starting
 a tutorial.
 
-In any area's editor-type menu, choose **Pattern Editor**. Its left toolbar has
-drawing, editing and sewing tools. Press **T** if it is hidden. Hover over an
-icon to read its tool name. The right sidebar opens with **N**; choose **Pattern**
-for **Garment**, **Piece**, **Fabric** and the other pattern panels. Some panels
+For a ready two-view layout, open **3D View > N > DesignBlender > Starters**
+and click **Open Garment Workspace**. The **Garment** workspace opens with the
+Pattern Editor on the left and 3D View on the right, toolbars and garment
+sidebars visible, and existing contents framed. Your current workspace stays
+as it was, including its camera view and clipping settings. The new 3D view
+uses navigation outside the camera and adjusts clipping to the garment's size.
+Use the workspace tabs to return. Opening again returns to the Garment workspace
+and keeps your layout and tool choices there. You can remove it with Blender's
+workspace tab menu.
+
+To set up your own layout, in any area's editor-type menu, choose **Pattern
+Editor**. Its left toolbar has drawing, editing and sewing tools. Press **T**
+if it is hidden. Hover over an
+icon to read its tool name. A new editor starts with **Select Piece**; a click
+selects one piece, and Shift-click adds or removes it. The active tool's name
+appears in **Garment** and in the **Tool** settings tab. The right sidebar opens
+with **N**; choose **Pattern** for **Garment**, **Piece**, **Fabric** and the other pattern panels. Some panels
 appear only after selecting the right kind of item. **Pattern Files** is in the
 editor header.
 

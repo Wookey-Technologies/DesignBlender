@@ -128,8 +128,9 @@ def redraw(context):
 
 
 def checks_changed(self, context):
-    from . import check_tools
+    from . import check_tools, seam_view
     check_tools.invalidate()
+    seam_view.invalidate_run(self.id_data if isinstance(self.id_data, Object) else None)
 
 
 class SceneSettings(PropertyGroup):
@@ -144,7 +145,7 @@ class SceneSettings(PropertyGroup):
         name="Body",
         description="The avatar or form the garment is draped on",
         type=Object,
-        poll=lambda self, obj: obj.type == "MESH" and obj.parent != self.garment,
+        poll=lambda self, obj: obj.type == "MESH" and (self.garment is None or obj.parent != self.garment),
         update=checks_changed,
     )
     unit: EnumProperty(

@@ -19,6 +19,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty
 from bpy.types import NodeTree, Operator, Panel, SpaceNodeEditor
 from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
+from bl_ui.space_toolsystem_common import ToolSelectPanelHelper
 from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
@@ -29,6 +30,8 @@ from ..core.document import piece_edges
 from . import fabric_look, graphic_look, pictures, state, store, stitch_draw
 
 TREE_TYPE = "DesignBlenderPattern"
+_tool_subscription = object()
+_editor_subscriptions = {}
 
 # Canvas units per meter. Blender limits the zoom to about 0.05 to 2.3 pixels
 # per canvas unit, so this shows from a hem stitch to a whole garment.
@@ -955,6 +958,7 @@ class DESIGNBLENDER_PT_garment(Panel):
 
     def draw(self, context):
         layout = self.layout
+        ToolSelectPanelHelper.draw_active_tool_header(context, layout, show_tool_icon_always=True)
         layout.prop(context.scene.designblender, "garment", text="")
         row = layout.row(align=True)
         row.operator(DESIGNBLENDER_OT_new_garment.bl_idname, icon="ADD")
@@ -989,6 +993,67 @@ def _forget_textures(*_):
 _TEXTURE_HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 
 
+def _initialize_editor(window_id, area_id):
+    """Replace Blender's node selector when entering a pattern view."""
+    for window in bpy.context.window_manager.windows:
+        if window.as_pointer() != window_id:
+            continue
+        for area in window.screen.areas:
+            if area.as_pointer() != area_id or area.ui_type != TREE_TYPE:
+                continue
+            region = next((r for r in area.regions if r.type == "WINDOW"), None)
+            if region is None:
+                continue
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                tool = window.workspace.tools.from_space_node()
+                if tool is None or not tool.idname.startswith("designblender."):
+                    bpy.ops.wm.tool_set_by_id(name="designblender.edit_piece_tool")
+
+
+def _initialize_editors():
+    """Watch each area so unrelated editor changes leave its shared tool alone."""
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            key = (window.as_pointer(), area.as_pointer())
+            space = area.spaces.active
+            previous = _editor_subscriptions.get(key)
+            if previous is not None:
+                if previous[0] == space.as_pointer():
+                    continue
+                bpy.msgbus.clear_by_owner(previous[1])
+            owner = object()
+            _editor_subscriptions[key] = (space.as_pointer(), owner)
+            # Watch the area itself, including a switch away and back in one tick.
+            bpy.msgbus.subscribe_rna(key=area.path_resolve("ui_type", False), owner=owner,
+                                    args=key, notify=_initialize_editor)
+            if area.type == "NODE_EDITOR":
+                bpy.msgbus.subscribe_rna(key=space.path_resolve("tree_type", False), owner=owner,
+                                        args=key, notify=_initialize_editor)
+            _initialize_editor(*key)
+    windows = {w.as_pointer() for w in bpy.context.window_manager.windows}
+    areas = {a.as_pointer() for screen in bpy.data.screens for a in screen.areas}
+    for key in list(_editor_subscriptions):
+        if key[0] not in windows or key[1] not in areas:
+            bpy.msgbus.clear_by_owner(_editor_subscriptions.pop(key)[1])
+
+
+def _forget_editors():
+    for _, owner in _editor_subscriptions.values():
+        bpy.msgbus.clear_by_owner(owner)
+    _editor_subscriptions.clear()
+
+
+@persistent
+def _watch_editors(*_):
+    _forget_editors()
+    bpy.msgbus.subscribe_rna(key=(bpy.types.SpaceNodeEditor, "tree_type"), owner=_tool_subscription,
+                            args=(), notify=_initialize_editors)
+    bpy.msgbus.subscribe_rna(key=(bpy.types.Area, "ui_type"), owner=_tool_subscription,
+                            args=(), notify=_initialize_editors)
+    if not bpy.app.timers.is_registered(_initialize_editors):
+        bpy.app.timers.register(_initialize_editors)
+
+
 def register():
     for handlers in _TEXTURE_HANDLERS:
         handlers.append(_forget_textures)
@@ -996,6 +1061,8 @@ def register():
         bpy.utils.register_class(cls)
     # Blender looks for tools by tree type, so ours stay out of other node editors.
     NODE_PT_tools_active._tools.setdefault(TREE_TYPE, [])
+    _watch_editors()
+    bpy.app.handlers.load_post.append(_watch_editors)
     _handlers.append(SpaceNodeEditor.draw_handler_add(_draw, (), "WINDOW", "POST_VIEW"))
     _handlers.append(SpaceNodeEditor.draw_handler_add(_draw_labels, (), "WINDOW", "POST_PIXEL"))
 
@@ -1003,6 +1070,11 @@ def register():
 def unregister():
     global _cache, _nested_cache, _texture_shader, _graphic_shader, _artwork_buffer, _display_shader
     _artwork_buffer = None
+    bpy.msgbus.clear_by_owner(_tool_subscription)
+    _forget_editors()
+    bpy.app.handlers.load_post.remove(_watch_editors)
+    if bpy.app.timers.is_registered(_initialize_editors):
+        bpy.app.timers.unregister(_initialize_editors)
     _display_shader = None
     for handlers in _TEXTURE_HANDLERS:
         handlers.remove(_forget_textures)

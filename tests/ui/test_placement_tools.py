@@ -13,6 +13,84 @@ from designblender.core.document import Pair
 from blender.test_placement_tools import make_standing_body
 
 
+def test_uistart_review_select_whole_garment_in_local_view(ui):
+    _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    root = state.root(bpy.context)
+    cloth = shape_object.find(root)
+    for obj in bpy.context.selected_objects:
+        obj.select_set(False)
+    cloth.select_set(True)
+    bpy.context.view_layer.objects.active = cloth
+    with ui.context():
+        bpy.ops.view3d.localview(frame_selected=False)
+    yield
+    try:
+        assert not root.visible_get(viewport=ui.area.spaces.active)
+        with ui.context():
+            assert bpy.ops.designblender.select_whole_garment() == {'FINISHED'}
+        assert root.visible_get(viewport=ui.area.spaces.active)
+        with ui.context():
+            assert bpy.context.selected_objects == [root]
+            assert bpy.context.view_layer.objects.active == root
+        ui.at = ui.region.x + ui.region.width // 3, ui.region.y + ui.region.height // 2
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        yield from ui.key('G')
+        yield from ui.key('X')
+        yield from ui.type('0.2')
+        yield from ui.key('RET')
+        assert abs(root.location.x - .2) < 1e-6
+        ui.screenshot('uistart_review_local_view_transform')
+        yield from ui.key('Z', oskey=True)
+        yield
+        assert abs(state.root(bpy.context).location.x) < 1e-6
+    finally:
+        with ui.context():
+            if ui.area.spaces.active.local_view:
+                bpy.ops.view3d.localview(frame_selected=False)
+        yield
+
+
+def test_uistart_select_whole_garment_and_transform(ui):
+    _make_scene(ui)
+    yield from _setup_3d_view(ui)
+    root = state.root(bpy.context)
+    cloth = shape_object.find(root)
+    for obj in bpy.context.selected_objects:
+        obj.select_set(False)
+    cloth.select_set(True)
+    bpy.context.view_layer.objects.active = cloth
+    ui.screenshot("uistart_whole_garment_target")
+    with ui.context():
+        assert bpy.ops.designblender.select_whole_garment() == {"FINISHED"}
+    assert bpy.context.view_layer.objects.active == root
+    assert bpy.context.selected_objects == [root]
+    ui.at = ui.region.x + ui.region.width // 3, ui.region.y + ui.region.height // 2
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    before = np.array(cloth.matrix_basis)
+    yield from ui.key("G")
+    yield from ui.key("X")
+    yield from ui.type("0.2")
+    yield from ui.key("RET")
+    assert abs(root.location.x - .2) < 1e-6
+    assert np.allclose(cloth.matrix_basis, before)
+    yield from ui.key("R")
+    yield from ui.key("Z")
+    yield from ui.type("37")
+    yield from ui.key("RET")
+    yield from ui.key("S")
+    yield from ui.type("0.75")
+    yield from ui.key("RET")
+    assert np.allclose(root.scale, (.75, .75, .75))
+    assert abs(root.rotation_euler.z - math.radians(37)) < 1e-6
+    ui.screenshot("uistart_whole_garment_transformed")
+    yield from ui.key("Z", oskey=True)
+    yield
+    assert np.allclose(state.root(bpy.context).scale, (1, 1, 1))
+
+
 def _setup_3d_view(ui, target=(0.0, 0.0, 1.15), distance=2.2):
     ui.area.ui_type = "VIEW_3D"
     ui.area.spaces.active.show_region_toolbar = True
@@ -226,6 +304,10 @@ def test_panel_slider_drag_is_one_undo_step(ui):
     yield
     for _ in range(35):
         ui.send("WHEELUPMOUSE", "PRESS")
+        yield
+    # The whole-garment controls are above the piece's placement fields.
+    for _ in range(6):
+        ui.send("WHEELDOWNMOUSE", "PRESS")
         yield
     orig_place = ui.garment().piece(front_id).placement
     orig_positions = _shape().positions.copy()

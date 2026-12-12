@@ -11,6 +11,72 @@ from designblender.core import meshing
 from samples import two_panels
 
 
+class DESIGNBLENDER_PT_summary_test(bpy.types.Panel):
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Run Test"
+    bl_label = "Simulation"
+    draw = simulate.DESIGNBLENDER_PT_simulate.draw
+
+
+def test_uistart_run_summary_follows_its_garment(ui):
+    set_up(distance=.06)
+    root = state.root(bpy.context)
+    settings = bpy.context.scene.designblender_simulation
+    settings.gravity = False
+    settings.stop_when_settled = False
+    ui.area.ui_type = "VIEW_3D"
+    ui.area.spaces.active.show_region_ui = True
+    bpy.utils.register_class(DESIGNBLENDER_PT_summary_test)
+    try:
+        yield
+        sidebar = next(r for r in ui.area.regions if r.type == "UI")
+        sidebar.active_panel_category = "Run Test"
+        start(ui)
+        runner = simulate._runner
+        bpy.context.window_manager.designblender_fit = 101
+        while simulate.running() and (runner.steps < 3 or runner.shown_scale < 1.01 - 1e-8):
+            yield
+        assert simulate.running(), simulate._message
+        with ui.context():
+            bpy.ops.designblender.stop_simulation()
+        while simulate.running():
+            yield
+        message = simulate._message
+        assert "Pattern fitted to 101%" in message, message
+        assert simulate.summary(bpy.context) == message
+        ui.screenshot("uistart_summary_current")
+        root.name = "Previous garment"
+        assert simulate.summary(bpy.context) == message
+
+        with ui.context():
+            bpy.ops.designblender.new_garment()
+        ui.screenshot("uistart_summary_new_garment")
+        assert simulate.summary(bpy.context) == ""
+        bpy.context.scene.designblender.garment = root
+        assert simulate.summary(bpy.context) == message
+        name = root.name
+        uid = root.session_uid
+        for child in list(root.children_recursive):
+            bpy.data.objects.remove(child, do_unlink=True)
+        bpy.data.objects.remove(root, do_unlink=True)
+        from designblender.core import document
+        replacement = store.create(bpy.context, document.new_garment(name))
+        bpy.context.scene.designblender.garment = replacement
+        assert replacement.session_uid != uid
+        assert simulate.summary(bpy.context) == ""
+        ui.screenshot("uistart_summary_recreated")
+    finally:
+        if simulate.running():
+            with ui.context():
+                bpy.ops.designblender.stop_simulation()
+            while simulate.running():
+                yield
+        settings.gravity = True
+        settings.stop_when_settled = True
+        bpy.utils.unregister_class(DESIGNBLENDER_PT_summary_test)
+
+
 def set_up(distance=0.02):
     """Two panels around an egg-shaped body it can rest on, with 6 cm open sides."""
     g = two_panels()

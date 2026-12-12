@@ -1335,6 +1335,36 @@ def _placing_label(selected):
     return f"Placing: {names[0]}, {names[1]} (+{len(names) - 2} more)"
 
 
+class DESIGNBLENDER_OT_select_whole_garment(Operator):
+    """Select the garment root for Blender's move, rotate and uniform scale"""
+
+    bl_idname = "designblender.select_whole_garment"
+    bl_label = "Select Whole Garment"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        root = state.root(context)
+        return (context.area is not None and context.area.type == "VIEW_3D"
+                and context.mode == "OBJECT" and root is not None
+                and root.name in context.view_layer.objects)
+
+    def execute(self, context):
+        root = state.root(context)
+        if context.space_data.local_view:
+            root.local_view_set(context.space_data, True)
+        root.hide_set(False)
+        if not root.visible_get(viewport=context.space_data) or root.hide_select:
+            self.report({"WARNING"}, "Make the garment root visible and selectable first")
+            return {"CANCELLED"}
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        root.select_set(True)
+        context.view_layer.objects.active = root
+        state.redraw(context)
+        return {"FINISHED"}
+
+
 class DESIGNBLENDER_PT_placement(Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -1349,7 +1379,16 @@ class DESIGNBLENDER_PT_placement(Panel):
             layout.label(text="Create or choose a garment first")
             return
 
-        draw_size(layout, state.root(context))
+        root = state.root(context)
+        layout.operator(DESIGNBLENDER_OT_select_whole_garment.bl_idname, icon="OBJECT_ORIGIN")
+        active = context.view_layer.objects.active
+        layout.label(text=f"Target: {active.name if active else 'None'}")
+        col = layout.column(align=True)
+        col.label(text="G move · R rotate")
+        col.label(text="Uniform S size")
+        draw_size(layout, root)
+        layout.separator()
+        layout.label(text="Piece Placement")
         layout.operator(DESIGNBLENDER_OT_fit_guides.bl_idname, icon="OUTLINER_OB_ARMATURE")
         layout.prop(settings, "facing")
         layout.prop(settings, "show_guides")
@@ -1414,6 +1453,7 @@ class DESIGNBLENDER_PT_placement(Panel):
 
 _CLASSES = (
     PlacementSettings,
+    DESIGNBLENDER_OT_select_whole_garment,
     DESIGNBLENDER_OT_apply_size,
     DESIGNBLENDER_OT_placement_report,
     DESIGNBLENDER_OT_fit_guides,
