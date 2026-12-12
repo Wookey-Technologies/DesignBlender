@@ -51,7 +51,7 @@ def _key(obj, local, faces, world, collision):
         weights = np.array([(v.index, g.weight) for v in obj.data.vertices
                             for g in v.groups if g.group == group.index])
         digest.update(weights.tobytes())
-    return obj.data.session_uid, collision.session_uid, digest.digest()
+    return obj.data.session_uid, collision.session_uid if collision else None, digest.digest()
 
 
 def _positions(mesh):
@@ -224,18 +224,30 @@ def enabled(context, objects):
             context.view_layer.update()
 
 
+def evaluated(obj, world, *, layers=False):
+    """Read modifier triangles in world space, with piece IDs for layer checks."""
+    from . import finish_layers
+    data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    surface = _positions(data) @ world[:3, :3].T + world[:3, 3], _triangles(data)
+    return (*surface, finish_layers.pieces(data, obj.data)[0]) if layers else surface
+
+
 def correct(obj):
     """Recheck actual modifier triangles. Keep edits by subtracting only our last move."""
-    if not obj.data.get(_BODY) or obj.mode != 'OBJECT':
+    if obj.mode != 'OBJECT':
         return
     with enabled(bpy.context, [obj]), _own_shape(obj):
         _correct(obj)
 
 
 def _correct(obj):
-    from . import finished_mesh
+    from . import finish_layers, finished_mesh
     mesh = obj.data
-    collision = mesh[_BODY]
+    collision = mesh.get(_BODY)
+    faces = _triangles(mesh)
+    layout = finish_layers.sheets(obj, faces)
+    if not collision and layout is None:
+        return
     world = np.array(shape_object.world_matrix(obj))
     if abs(np.linalg.det(world[:3, :3])) < 1e-20:
         return
@@ -246,7 +258,6 @@ def _correct(obj):
         previous.data.foreach_get('vector', delta)
         local -= delta.reshape(-1, 3)
     source = local @ world[:3, :3].T + world[:3, 3]
-    faces = _triangles(mesh)
     key = _key(obj, local, faces, world, collision)
     if key in _cache:
         delta = _cache[key]
@@ -257,8 +268,6 @@ def _correct(obj):
         mesh.update()
         _cache.move_to_end(key)
         return
-    bp = _positions(collision) @ world[:3, :3].T + world[:3, 3]
-    bt = _triangles(collision)
     solid = next((m for m in obj.modifiers if m.type == 'SOLIDIFY'), None)
     size = float(np.linalg.norm(world[:3, :3], axis=0).max())
     thickness = abs(solid.thickness) * size if solid else 0
@@ -279,13 +288,28 @@ def _correct(obj):
             move(mesh, wanted)
             coords = wanted
 
-    def evaluate(position):
-        write(position)
-        data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-        return _positions(data) @ world[:3, :3].T + world[:3, 3], _triangles(data)
+    # The first layer check usually needs exactly the triangles just
+    # measured against the body. Reuse that pass without another update.
+    last, surface = None, None
 
-    write(clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible,
-                      unit=mesh.get(finished_mesh._UNIT, 1.)))
+    def evaluate(position, layers=False):
+        nonlocal last, surface
+        if position is not last:
+            write(position)
+            surface = evaluated(obj, world, layers=layout is not None)
+            last = position
+        return surface if layers else surface[:2]
+
+    position = source
+    tree = None
+    if collision:
+        bp = _positions(collision) @ world[:3, :3].T + world[:3, 3]
+        bt = _triangles(collision)
+        prepared = prepare_surface(bp, bt)
+        tree = prepared[0]
+        position = clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible,
+                               unit=mesh.get(finished_mesh._UNIT, 1.), prepared=prepared, layout=layout)
+    write(finish_layers.clear(position, faces, lambda p: evaluate(p, True), fabric_thickness, layout, tree))
     if previous is None:
         previous = mesh.attributes.new(_DELTA, 'FLOAT_VECTOR', 'POINT')
     delta = (coords.astype(np.float32) - local).astype(np.float32)
@@ -297,13 +321,14 @@ def _correct(obj):
             _cache.popitem(last=False)
 
 
-def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible=None, *, unit=1., contact=None):
+def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible=None, *,
+                unit=1., contact=None, prepared=None, layout=None):
     """Return corrected control points for one pose, all in world space.
 
     evaluate(points) supplies the finished positions and triangles, including
     the shell. Only points that cleared the body before welding may move.
     """
-    tree, surface = prepare_surface(bp, bt)
+    tree, surface = prepared or prepare_surface(bp, bt)
     base = BVHTree.FromPolygons(source.tolist(), faces.tolist(), all_triangles=True)
     limits, edges = finish.clearance_limits(source, faces, fabric_thickness)
     distance, normal = _signed(tree, source, surface)
@@ -316,10 +341,16 @@ def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligib
             eligible[np.unique(faces[np.unique(np.array(baseline_hits)[:, 0])])] = False
     limits[~eligible] = 0
     # Do not let a correction pass through another fold, pocket or cloth layer.
+    lining = np.zeros(len(source), bool)
+    if layout:
+        lining[faces[layout.turned[layout.sheet]]] = True
     for i in np.flatnonzero(eligible):
         start = Vector(source[i]) + Vector(normal[i]) * (1e-7 * unit)
-        hit, _, _, length = base.ray_cast(start, Vector(normal[i]), float(limits[i] * 2))
+        hit, _, index, length = base.ray_cast(start, Vector(normal[i]), float(limits[i] * 2))
         if hit is not None:
+            # A lining can carry its shell out with it in the layer pass.
+            if lining[i] and not layout.turned[layout.sheet[index]]:
+                continue
             limits[i] = min(limits[i], max(0, min(length * .45, (length - shell) * .8)))
     required = np.zeros(len(source))
     amount = required.copy()

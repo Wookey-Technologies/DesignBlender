@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check placed cloth and finished triangles against the body in its current pose."""
+"""Check placed cloth and finished triangles against the body and other layers."""
 
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
 from ..core import checks, cloth_scale
-from . import body, finish_clearance, finished_mesh, shape_object, store, surface_parts
+from . import body, finish_clearance, finish_layers, finished_mesh, shape_object, store, surface_parts
 
 
 def objects(root):
@@ -118,10 +118,30 @@ def _piece(obj, data, face, names):
     return ''
 
 
+def _layers(obj, data, working, triangles, points, names):
+    # In Edit Mode only the evaluated copy has the current faces and IDs.
+    owner, ids = finish_layers.pieces(data, obj.data)
+    if owner is None:
+        return
+    if finish_layers.GAME_SHEETS in obj.data:
+        sheet = np.asarray(obj.data[finish_layers.GAME_SHEETS])[owner]
+    else:
+        layout = finish_layers.sheets(obj, triangles, (owner, ids))
+        if layout is None:
+            return
+        sheet = layout.sheet
+    for _, _, a, b in finish_layers.crossings(working, triangles, sheet, check=True):
+        faces = np.unique(np.r_[a, b])
+        labels = [names.get(ids[i], ids[i]) for i in np.unique(owner[faces])]
+        message = f"{obj.name} has crossing layers on {', '.join(labels)}."
+        yield checks.Finding('finished_layers', 'Finished layers', message, len(faces), np.empty(0, int),
+                             detail={'marks': points[triangles[faces]], 'object': obj.name})
+
+
 def findings(context, root, collision, levels=()):
     """Keep world triangles for drawing. Evaluated indices cannot select drape points."""
     items = [*objects(root), *levels]
-    if not items or collision is None:
+    if not items:
         return []
     target = context.scene.designblender.body
     garment = store.load(root)
@@ -130,15 +150,19 @@ def findings(context, root, collision, levels=()):
     if unit is None:
         unit = cloth_scale.pattern_unit(garment.pieces)
     # Test intersections in working meters, but draw and report the actual pose.
-    tree, surface = _surface(collision, unit)
+    if collision:
+        tree, surface = _surface(collision, unit)
     names = {p.id: p.name for p in garment.pieces}
     result = []
     with finish_clearance.enabled(context, items):
         graph = context.evaluated_depsgraph_get()
         for obj in items:
+            layers = obj.get(finished_mesh.MARK) or finish_layers.GAME_SHEETS in obj.data
+            if not collision and not layers:
+                continue
             evaluated = obj.evaluated_get(graph)
             if not evaluated.is_evaluated:
-                message = f'Enable {obj.name} in this view layer to check it against {target.name}.'
+                message = f'Enable {obj.name} in this view layer to check it.'
                 result.append(checks.Finding('finished_crossing', 'Finished triangles', message,
                                               0, np.empty(0, int), skipped=True))
                 continue
@@ -151,6 +175,10 @@ def findings(context, root, collision, levels=()):
                 points = finish_clearance._positions(data) @ world[:3, :3].T + world[:3, 3]
                 triangles = finish_clearance._triangles(data)
                 working = points / unit if unit != 1 else points
+                if layers:
+                    result.extend(_layers(obj, data, working, triangles, points, names))
+                if not collision:
+                    continue
                 for faces, problem in _affected(working, triangles, tree, surface):
                     marks = points[triangles[faces]]
                     piece = _piece(obj, data, int(faces[0]), names)
@@ -167,10 +195,10 @@ def findings(context, root, collision, levels=()):
 def export_warnings(context, root, levels=()):
     """Recheck now, even if the user never ran Check Garment."""
     target = context.scene.designblender.body
-    if not target or (not levels and not finished_mesh.find(root)):
+    if not levels and not finished_mesh.find(root):
         return []
     try:
-        collision = body.read(context, target)
+        collision = body.read(context, target) if target else None
     except body.BodyError as error:
         return [f'Could not check the finished mesh against {target.name}. {error}']
     return [f.message for f in findings(context, root, collision, levels)]

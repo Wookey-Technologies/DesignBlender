@@ -537,11 +537,10 @@ on the internal line. The pocket can hinge at the stitching. This join ignores
 the seam's **Selected Item > Fold Angle** setting and names the pieces in a
 message. Put the fold on the supporting **Line** instead.
 
-For a pocket, start with **Finished Mesh > Density 0** and **Thickness** off.
-The patch and its supporting panel stay separate at the stitches. Smoothing
-or thickness can make their surfaces cross. Inspect both layers yourself.
-**Check Garment** measures closure from the stitch gap and checks the finished
-mesh against the body. It does not check for crossings between finished layers.
+For a pocket, try **Finished Mesh > Density 1** or **2** with **Thickness** on.
+The patch and its supporting panel stay separate at the stitches. Check the
+opening from above. **Check Garment** measures closure from the simulated
+stitch gap and checks for crossings between finished layers.
 Topstitching, buttons and transferred armature weights follow their own piece.
 Sansar **Version 1** cannot represent
 these permanent joins and refuses them by piece name before writing a file.
@@ -1501,9 +1500,16 @@ cloth before checking again. With no cloth yet, checks use the placed pieces.
 They include other garments set to **Simulate Too** or **Keep Still**. Surface contact
 alone is allowed. Crossings are marked in orange in the 3D view.
 
-With a body chosen, Check Garment also checks the finished mesh in the current
-pose, including smoothing, thickness and hand edits. Choose **Show > Finished**
-to see it and check its surface details, including piping and binding.
+Check Garment also checks the finished mesh in the current pose, including
+smoothing, thickness and hand edits. **Finished layers** names pieces that
+cross and marks both sides in orange, even without a body. It checks between
+separate sheets of cloth, including a lining joined to its shell. Panels
+welded side by side on the same layer count as one sheet.
+
+Choose **Show > Finished** before running **Check Garment** to see the marks.
+If you switch views, run the check again. With a body selected, Check
+Garment also checks the mesh and its visible details against that body,
+including piping and binding.
 **Finished triangles** names the object and body, gives a nearby point in
 world coordinates and marks the affected triangles in orange. Use the marks
 to inspect the finished surface. The selection icons switch to the simulated
@@ -1764,7 +1770,11 @@ the body, **Check Garment** shows where to adjust it.
 After hand changes to the mesh layout, or on an older mesh without edit
 tracking, changing Density or Thickness leaves the control points in place.
 Simulate again after moving or reposing the body, then update the finished mesh.
-With no usable body, finishing keeps the cloth as it is.
+
+Finishing also checks the smoothed cloth and its rims against neighboring
+layers, even without a body. It lifts the cloth locally where the layers
+cross. At a turned lining edge the thickness tapers to the shared seam.
+Run **Check Garment** to find crossings that remain in tight folds.
 
 ## Game asset
 
@@ -1786,8 +1796,9 @@ scale. Grain stays upright unless quarter turns give appreciably more detail.
 Fronts, backs and thickness have their own space. The **Pattern** layer keeps
 the fabric mapping. The gap between pieces scales with texture size: 8 pixels
 at 1024, 16 at 2048 and 32 at 4096. The panel reports pixels per centimeter
-and the actual triangle count of each level. Borders, sewn joins, body fit and
-solid details can require more triangles than a very small budget allows.
+and the actual triangle count of each level. Borders, sewn joins, body fit,
+layer clearance and solid details can require more triangles than a very
+small budget allows.
 Budgets that need the same geometry produce one level, with a warning.
 
 Turn on **Thickness** on the finished mesh to bake a different back. A
@@ -1807,7 +1818,8 @@ when present. By default each level gets its own file. Turning off **One File
 per Level** puts all levels in one file; they overlap until the engine's LOD
 system is configured. Export checks every destination before writing any level.
 It warns if the finished mesh or an exported level crosses the chosen body
-in the current pose. Inspect the named object before using the files.
+or has crossing cloth layers in the current pose. Rebuild older game assets
+to include layer checks. Inspect the named object before using the files.
 For glTF, apply any extra modifiers you want to keep on a level before
 exporting. The check and the file include skinning and leave out other
 unapplied modifiers.
@@ -1841,7 +1853,8 @@ undo history, including on failure.
 
 The sidebar and file chooser both state **Source: simulated cloth**.
 Finished Mesh smoothing/thickness are not included in the export.
-Both versions warn if the separate finished mesh crosses the chosen body.
+Both versions warn if the separate finished mesh crosses the chosen body
+or its layers cross each other.
 You can still export the drape and adjust the finish later.
 Simulate on the intended body first. Version 1 refuses seam gaps over
 2 mm (less for [very small garments](#very-small-garments)), using the same limit as sewing feedback and Check Garment. It welds the

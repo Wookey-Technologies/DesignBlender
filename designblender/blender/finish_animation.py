@@ -11,7 +11,7 @@ from bpy.app.handlers import persistent
 from mathutils import Matrix
 
 from ..core import finish, hand_edits, hardware, quads
-from . import (animation, animation_cache, body, finish_armature, finish_clearance, finish_edits,
+from . import (animation, animation_cache, body, finish_armature, finish_clearance, finish_edits, finish_layers,
                finished_mesh, game_asset, hardware_mesh, seam_view, shape_object, simulate, state,
                store, surface_parts)
 
@@ -164,38 +164,52 @@ def _probe(obj):
 class _Pose:
     """Only the contact distances cross frame boundaries. Never smooth the drape itself."""
 
-    def __init__(self, probe, world, points, triangles, edits, collision, eligible):
+    def __init__(self, probe, world, points, triangles, edits, collision, eligible, layout):
         self.world, self.collision = world, collision
         self.points, self.edits = points, edits
         self.amount = 0.
+        self.layout, self.triangles = layout, triangles
+        self.tree = None
+        size = np.linalg.norm(world[:3, :3], axis=0).max()
+        self.thickness = probe[finished_mesh._THICKNESS] * size
         if collision is None:
             return
         inverse = np.linalg.inv(world)
 
         def evaluate(values):
             finish_clearance.move(probe.data, _transform(values, inverse))
-            mesh = probe.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-            return _transform(finish_clearance._positions(mesh), world), finish_clearance._triangles(mesh)
+            return finish_clearance.evaluated(probe, world)
 
         solid = finished_mesh._modifier(probe, 'SOLIDIFY')
-        size = np.linalg.norm(world[:3, :3], axis=0).max()
+        prepared = finish_clearance.prepare_surface(collision.positions, collision.triangles)
+        self.tree = prepared[0]
         shell = abs(solid.thickness) * size * (1 + abs(solid.offset)) if solid and solid.show_viewport else 0.
         finish_clearance.clear_frame(_transform(points, world), triangles,
                                      collision.positions, collision.triangles, evaluate,
-                                     probe[finished_mesh._THICKNESS] * size, shell, eligible,
+                                     self.thickness, shell, eligible, prepared=prepared, layout=layout,
                                      unit=probe.data[finished_mesh._UNIT], contact=self._contact)
 
     def _contact(self, normal, limits, amount):
         self.normal, self.limits, self.amount = normal, limits, amount
 
-    def local(self, before, after):
-        result = self.points + self.edits
+    def local(self, probe, before, after):
+        result = self.points.copy()
         if self.collision is not None:
             # Ease a contact in and out without reducing clearance or crossing another fold.
             travel = np.maximum(self.amount, .25 * (before + 2 * self.amount + after))
             move = self.normal * np.minimum(travel, self.limits)[:, None]
             result += move @ np.linalg.inv(self.world[:3, :3]).T
-        return result
+        if self.layout:
+            inverse = np.linalg.inv(self.world)
+
+            def evaluate(values):
+                finish_clearance.move(probe.data, _transform(values, inverse))
+                return finish_clearance.evaluated(probe, self.world, layers=True)
+
+            position = finish_layers.clear(_transform(result, self.world), self.triangles, evaluate,
+                                           self.thickness, self.layout, self.tree)
+            result = _transform(position, inverse)
+        return result + self.edits
 
 
 class Recording:
@@ -254,6 +268,7 @@ class Recording:
         auto = base + finish_edits._offsets(obj.data)
         edges = finish_edits._edges(obj.data)
         triangles = finish_clearance._triangles(obj.data)
+        layout = finish_layers.sheets(obj, triangles)
         context = bpy.context
         for frame in range(self.start, self.end + 1):
             context.window_manager.progress_update(frame - self.start)
@@ -269,17 +284,17 @@ class Recording:
             collision = self.reader.read(context, self.body) if self.reader else None
             eligible = finish_clearance.eligible(collision, shape, self.mapping, len(base),
                                                  source if self.target else None) if collision else None
-            yield _Pose(probe, world, points, triangles, moved, collision, eligible)
+            yield _Pose(probe, world, points, triangles, moved, collision, eligible, layout)
 
     def _write(self, obj, probe, garment, pose, before, after):
-        local = pose.local(before, after)
+        # Contact easing looks one frame ahead. Evaluate keyed modifiers at this pose.
+        frame = self.start + self.writers[obj].count
+        if (self.parts or pose.layout) and bpy.context.scene.frame_current != frame:
+            bpy.context.scene.frame_set(frame)
+        local = pose.local(probe, before, after)
         self.writers[obj].append(local)
         if not self.parts:
             return
-        # Contact easing looks one frame ahead. Evaluate keyed modifiers at this pose.
-        frame = self.start + self.writers[obj].count - 1
-        if bpy.context.scene.frame_current != frame:
-            bpy.context.scene.frame_set(frame)
         finish_clearance.move(probe.data, local)
         graph = bpy.context.evaluated_depsgraph_get()
         surface = surface_parts._surface(probe, graph, both=True, cache=self.surface, world=pose.world)

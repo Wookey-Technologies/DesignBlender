@@ -114,9 +114,9 @@ def _changed(scene, depsgraph):
     # Modifiers, sculpting, shape keys and a new pose can all change the
     # evaluated triangles. Invalidate without evaluating them on every redraw.
     target = scene.designblender.body
-    if root and target:
+    if root:
         watched = {item.session_uid for obj in [target, *finish_checks.objects(root)]
-                   for item in (obj, obj.data) if item}
+                   if obj for item in (obj, obj.data) if item}
         if any(update.id.original.session_uid in watched and
                (update.is_updated_geometry or update.is_updated_transform) for update in depsgraph.updates):
             invalidate()
@@ -275,7 +275,7 @@ def _stamp(context, root):
     return (root.session_uid, root[store.PROPERTY], context.scene.frame_current_final,
             _shape_stamp(obj),
             (target.session_uid, target.name, tuple(map(tuple, target.matrix_world))) if target is not None else None,
-            tuple((o.session_uid, o.name) for o in finish_checks.objects(root)) if target else (),
+            tuple((o.session_uid, o.name) for o in finish_checks.objects(root)),
             tuple((other.session_uid, other[store.PROPERTY], mode,
                    _shape_stamp(shape_object.find(other)))
                   for other, mode in outfit.choices(context.scene, root) if other != root and mode != 'IGNORE'))
@@ -591,7 +591,7 @@ class DESIGNBLENDER_OT_check_garment(Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         _findings = findings
-        if member is None and b_mesh:
+        if member is None:
             _findings.extend(finish_checks.findings(context, root, b_mesh))
         _mark_findings(mesh, positions)
         _remember_stamp(context)
@@ -688,7 +688,7 @@ class DESIGNBLENDER_PT_checks(Panel):
                 if sep:
                     item.label(text=tail.rstrip(")"), icon="BLANK1")
                 if finding.count and finding.kind in {'cloth_crossing', 'body_crossing', 'garment_crossing',
-                                                      'finished_crossing'}:
+                                                      'finished_crossing', 'finished_layers'}:
                     from .seam_view import labels
                     labels(item, context, finding.message)
 
