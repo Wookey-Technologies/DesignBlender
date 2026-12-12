@@ -123,7 +123,7 @@ class OddAvatarTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 root, said = dressing.start(bpy.context, avatar, kind)
                 if kind == "hooded_jacket":
-                    self.assertEqual(said, ["Sew with Gravity off and Stop When Settled on; then enable Gravity and Simulate again."])
+                    self.assertEqual(said, ["Sew with Gravity off and Stop When Settled on. Once settled, enable Gravity and Simulate again."])
                 else:
                     self.assertEqual(said, [])
                 garment = store.load(root)

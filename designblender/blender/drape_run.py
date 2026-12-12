@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """One garment's display and saved drape within a simulation."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import bpy
@@ -31,11 +32,12 @@ def obstacle(root):
               for c in (shape.topology or {}).get('chains', [])]
     solver.check_sewing(garment, shape, chains)
     # Locked surface stitches cannot close at a different garment's thickness.
-    sewn = [(c.a, c.b) for c in chains if not c.gap]
+    chains = [c for c in chains if not c.gap]
+    sewn = [(c.a, c.b) for c in chains]
     data = solver.ClothInput(shape.positions, rest, shape.triangles, shape.rest[shape.triangles],
         np.ones(len(rest), bool),
         sewn, fabrics, np.asarray(assigned)[owners],
-        layers=[pieces[i].layer for i in owners])
+        layers=[pieces[i].layer for i in owners], seam_info=solver.seam_information(garment, chains))
     return SimpleNamespace(root=root.name, root_uid=root.session_uid, shape=obj.name,
         mesh=obj.data.session_uid, count=len(rest), saved=root[store.PROPERTY], data=data,
         root_matrix=shape_object.world_matrix(root), shape_matrix=shape_object.world_matrix(obj))
@@ -106,6 +108,14 @@ def begin(run, bodies):
         start_clearance.prepare(run.entries, bodies)
         if len(run.entries) > 1:
             run.combined.positions = np.concatenate([data.positions for _, data, _ in run.entries])
+            # Each garment may have a seam-1. Keep the unique solver key but
+            # show the ID the pattern maker can find on that garment.
+            run.seam_owners = {}
+            for i, info in enumerate(run.combined.seam_info):
+                index, _, authored = info.id.partition('/')
+                shown = replace(info, display_id=authored)
+                run.combined.seam_info[i] = shown
+                run.seam_owners[shown.stop_prefix] = run.entries[int(index)][0]
     root = bpy.data.objects[run.root]
     obj = shape_object.show(root, run.mesh_data, run.positions)
     run.shape, run.mesh, run.count = obj.name, obj.data.session_uid, len(run.positions)
@@ -199,6 +209,15 @@ def after_save(run, state):
 
 
 def finish(run, context, factor, settled):
+    if hasattr(run, 'seam_owners') and run.runner.error:
+        # Check Current Cloth and the recovery controls follow the failed seam.
+        from . import simulate
+        for prefix, name in run.seam_owners.items():
+            if run.runner.error.startswith(prefix):
+                owner = bpy.data.objects[name]
+                context.scene.designblender.garment = owner
+                simulate._message_owner = context.scene.session_uid, owner.session_uid
+                break
     root = bpy.data.objects.get(run.root)
     obj = bpy.data.objects.get(run.shape)
     if (root is None or not store.is_root(root)

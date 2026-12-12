@@ -37,6 +37,21 @@ class Body:
     triangles: np.ndarray  # (m, 3)
 
 
+@dataclass(frozen=True)
+class SeamInfo:
+    """Pattern identity and intended separation of one solver seam run."""
+
+    id: str
+    name: str
+    lengths: tuple[float, float]
+    gap: float = 0.0
+    display_id: str = ''
+
+    @property
+    def stop_prefix(self):
+        return f'{self.name} ({self.display_id or self.id}): sewing stopped closing at '
+
+
 @dataclass
 class ClothInput:
     """Cloth and creases, independent of a particular solver.
@@ -68,6 +83,7 @@ class ClothInput:
     garments: list = field(default_factory=list)  # point slices for independent garments sharing a solve
     surface_names: list = field(default_factory=list)  # pieces in permanent sewn-on joins, for refusals
     tacks: list = field(default_factory=list)  # TackHold threads
+    seam_info: list[SeamInfo] = field(default_factory=list)  # aligned with seams; optional for raw cloth
 
     @property
     def thickness(self):
@@ -233,7 +249,23 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
         [pieces[i].pressure if pieces[i].state == 'active' else 0 for i in mesh.triangle_piece]
         if any(p.pressure and p.state == 'active' for p in pieces) else [], masses,
         surface_names=[pieces[i].name for i in sorted({int(mesh.vertex_piece[v]) for c in chains if c.gap
-                                                      for v in np.r_[c.a, c.b]})], tacks=tacked), warnings
+                                                      for v in np.r_[c.a, c.b]})], tacks=tacked,
+        seam_info=seam_information(garment, chains)), warnings
+
+
+def seam_information(garment, chains):
+    """Keep authored names and lengths for the seam runs in a cloth input."""
+    from ..core.sewing import side_length
+
+    seams = {s.id: s for s in garment.seams}
+    owners = garment.edge_owners()
+    result = []
+    for chain in chains:
+        seam = seams[chain.seam]
+        names = dict.fromkeys(owners[s.edge][0].name for s in seam.a + seam.b)
+        result.append(SeamInfo(seam.id, ' and '.join(names),
+            (side_length(garment, seam.a), side_length(garment, seam.b)), chain.gap))
+    return result
 
 
 def check_sewing(garment, mesh, chains=None):

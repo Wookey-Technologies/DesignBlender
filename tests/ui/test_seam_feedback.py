@@ -4,10 +4,10 @@ import gpu
 import numpy as np
 from mathutils import Euler, Matrix
 
-from designblender.blender import seam_view, shape_object, simulate, state, store
+from designblender.blender import outfit, seam_view, shape_object, simulate, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import meshing
-from samples import two_panels
+from designblender.core import document, meshing, sewing
+from samples import add_rectangle, two_panels
 from test_placement_tools import _setup_3d_view
 from test_simulate import set_up, start, until
 
@@ -15,6 +15,24 @@ from test_simulate import set_up, start, until
 def shown(ui):
     with ui.context():
         return seam_view.current(bpy.context)
+
+
+def _closing_seam(root):
+    # Keep a second seam closing off camera while the frozen pair shows its
+    # warning. A long travel gives the UI time to handle pins, Fit and Stop.
+    garment = document.new_garment('Closing')
+    garment.particle_distance = .04
+    a = add_rectangle(garment, 'Left', .30, .30)
+    b = add_rectangle(garment, 'Right', .30, .30)
+    sewing.add_seam(garment, [document.Span(a.outline[1].id)], [document.Span(b.outline[3].id, 1., 0.)])
+    other = store.create(bpy.context, garment)
+    mesh = meshing.build(garment, cdt)
+    points = np.column_stack((mesh.rest, np.full(len(mesh.rest), -5.)))
+    points[mesh.vertex_piece == 1, 0] += 180
+    shape_object.show(other, mesh, points)
+    outfit.choose(root, other, 'SIMULATE')
+    bpy.context.view_layer.update()
+    return other.name
 
 
 def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
@@ -36,12 +54,19 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
     settings = bpy.context.scene.designblender_simulation
     settings.gravity, settings.floor, settings.stop_when_settled = False, False, False
     yield from _setup_3d_view(ui, target=(.25, 0, .9), distance=1.6)
+    ui.area.spaces.active.overlay.show_overlays = True
     ui.region.data.view_rotation = Euler((1.2, 0, .6)).to_quaternion()
+    other = _closing_seam(root)
     with ui.context():
         bpy.ops.ed.undo_push(message='Before seam feedback')
     start(ui)
-    yield from until(lambda: shown(ui) and shown(ui).history.stalled.any(), 'stalled sewing feedback')
+    yield from until(lambda: not simulate.running() or shown(ui) and shown(ui).history.stalled.any(),
+                     'stalled sewing feedback')
+    assert simulate.running(), simulate._message
     display = shown(ui)
+    moving = seam_view._others[other]
+    gap = moving.gaps.maxima[0]
+    assert simulate.running() and gap > 0
     assert display.gaps.open.sum() == 2
     assert 'Front and Back' in ' '.join(display.stall_text())
     assert len(display.lines)
@@ -70,6 +95,7 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
     yield from ui.key('ESC')
     # Each live intervention clears the warning and starts a new observation.
     runner = simulate._runner
+    assert runner and moving.gaps.maxima[0] < gap
     runner.set_pins([])
     yield
     yield
@@ -80,10 +106,12 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
     assert not shown(ui).history.stalled.any()
     ui.screenshot('seam-feedback-fit')
     yield from until(lambda: runner.shown_scale == 1.04, 'requested Fit')
-    yield from until(lambda: shown(ui).history.stalled.any(), 'sewing after Fit')
+    yield from until(lambda: not simulate.running() or shown(ui).history.stalled.any(), 'sewing after Fit')
+    assert simulate.running() and shown(ui).history.stalled.any(), simulate._message
     with ui.context():
-        bpy.ops.designblender.stop_simulation()
+        assert bpy.ops.designblender.stop_simulation() == {'FINISHED'}
     yield from until(lambda: not simulate.running(), 'stopping sewing feedback')
+    assert simulate._message.startswith('Stopped'), simulate._message
     assert shown(ui) is display and display.stopped
     saved = display.lines.copy()
     yield
@@ -99,6 +127,19 @@ def test_seam_feedback_stall_running_stop_transform_edit_undo(ui):
         bpy.ops.ed.undo()
     yield
     assert seam_view._display is None
+    # Without another seam making progress, this same pair stops on its own.
+    root = state.root(bpy.context)
+    outfit.choose(root, bpy.data.objects[other], 'IGNORE')
+    start(ui)
+    yield from until(lambda: not simulate.running(), 'automatic stop on frozen seams')
+    message = simulate.summary(bpy.context)
+    assert 'sewing stopped closing' in message and 'Front and Back' in message, message
+    assert any(f'({seam.id})' in message for seam in garment.seams), message
+    assert 'Simulate again. Stopped after ' in message, message
+    assert shown(ui).stopped and shown(ui).gaps.open.sum() == 2
+    ui.screenshot('seam-feedback-automatic-stop')
+    # Dismiss Blender's report before it takes the next cloth selection.
+    yield from ui.key('ESC')
     # A stopped result also clears after an object transform.
     root = state.root(bpy.context)
     obj = shape_object.find(root)

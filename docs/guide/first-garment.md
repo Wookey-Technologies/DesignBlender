@@ -163,8 +163,9 @@ Use this armless form for the first pass. Flat panels placed beside hanging
 arms can catch there while sewing; they need more careful placement on a
 complete body.
 If **Stopped closing at …** names Front and Back, inspect the remaining colored
-gaps. Move the pieces or pull the cloth by hand if something is in the way;
-waiting indefinitely or shrinking Fit may not help.
+gaps. Move the pieces or pull the cloth by hand if something is in the way.
+If every remaining seam stalls, simulation ends even with **Stop When Settled**
+off. Check the named seam and its paired ends before restarting.
 
 The example stops manually. You do not need to wait for the stricter automatic
 settling test. If your sketch trapped a fold, stop, use Placement > Reset on

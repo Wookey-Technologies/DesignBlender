@@ -6,9 +6,9 @@ import bpy
 import numpy as np
 
 import designblender
-from designblender.blender import check_tools, outfit, shape_object, simulate, store
+from designblender.blender import check_tools, outfit, seam_view, shape_object, simulate, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import meshing
+from designblender.core import document, meshing
 from samples import two_panels
 from test_outfit import Run, wait
 from test_seam_view import Layout
@@ -129,3 +129,46 @@ class RunFeedbackTest(unittest.TestCase):
         bpy.data.objects.remove(shape_object.find(other), do_unlink=True)
         bpy.context.view_layer.update()
         self.assertFalse(simulate.summary(bpy.context))
+
+    def test_deleting_stalled_seams_clears_recovery_and_summary(self):
+        root = self.panels('Pair', sewn=True)
+        self.simulate(root)
+        self.assertIn('sewing stopped closing', simulate.summary(bpy.context))
+        self.assertIn('Undo to restore', self.recovery())
+        state.selection.update(s.id for s in store.load(root).seams)
+        area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+        with bpy.context.temp_override(area=area, region=next(r for r in area.regions if r.type == 'WINDOW')):
+            self.assertEqual(bpy.ops.designblender.delete('EXEC_DEFAULT'), {'FINISHED'})
+        self.assertFalse(store.load(root).seams)
+        self.assertFalse(simulate.summary(bpy.context))
+        self.assertFalse(self.recovery())
+
+    def test_simulate_too_checks_the_stalled_member_and_limits_the_gap_display(self):
+        root = self.panels('Pair')
+        other = self.panels('Other', x=3., sewn=True)
+        outfit.choose(root, other, 'SIMULATE')
+        messages = self.simulate(root)
+        self.assertEqual(state.root(bpy.context), other)
+        summary = simulate.summary(bpy.context)
+        for message in (messages[-1], summary):
+            self.assertIn('Other: Front and Back', message)
+            self.assertTrue(any(f'({s.id})' in message for s in store.load(other).seams), message)
+            self.assertIn('46.00 mm', message)
+        self.assertTrue(check_tools.current(bpy.context, other))
+        self.assertFalse(check_tools.current(bpy.context, root))
+        self.assertEqual(next(f.count for f in check_tools._findings if f.kind == 'open_seam'), 2)
+        self.assertIn('Undo to restore', self.recovery())
+        self.scene.designblender.garment = root
+        self.assertFalse(self.recovery())
+        layout = Layout()
+        seam_view.panel(layout, bpy.context)
+        self.assertIn('Other', layout.text)
+        self.scene.designblender.garment = store.create(bpy.context, document.new_garment('Unrelated'))
+        layout = Layout()
+        seam_view.panel(layout, bpy.context)
+        self.assertFalse(layout.text)
+        self.assertFalse(simulate.summary(bpy.context))
+        self.assertFalse(self.recovery())
+        self.scene.designblender.garment = other
+        self.assertEqual(simulate.summary(bpy.context), summary)
+        self.assertIn('Undo to restore', self.recovery())

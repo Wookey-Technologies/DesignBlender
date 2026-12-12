@@ -16,10 +16,12 @@ from designblender.blender import (
     animation, animation_cache, cloth_drag, hardware_mesh, drape_record, drape_run, fit_map, outfit, pin_tools,
     seam_view, shape_object, simulate, state, store, surface_parts,
 )
-from designblender.core import colorways, document, checks, elastic, measure, pins, sizes
+from designblender.core import colorways, document, checks, elastic, measure, meshing, pins, sewing, sizes
+from designblender.blender.delaunay import cdt
 from designblender.solver import outfit as cloth_scene
 from held_bands import four_legged_body, rotation
 from outfit_samples import garments
+from samples import add_rectangle
 from test_layers import clean
 
 
@@ -151,6 +153,36 @@ class OutfitTest(unittest.TestCase):
         self.assertEqual(drape_record.read(obj.data), record)
         np.testing.assert_array_equal(shape_object.read(obj).positions, points)
         self.assertIsNotNone(drape_record.read(shape_object.find(jacket).data))
+
+    def test_keep_still_failure_names_the_authored_seam_and_lengths(self):
+        garment = document.new_garment('Undercoat')
+        garment.particle_distance = .03
+        front = add_rectangle(garment, 'Front', .06, .06)
+        back = add_rectangle(garment, 'Back', .06, .09)
+        seam = sewing.add_seam(garment, [document.Span(front.outline[1].id)],
+                              [document.Span(back.outline[3].id, 1., 0.)])
+        mesh = meshing.build(garment, cdt)
+        positions = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        positions[mesh.vertex_piece == 1, 0] += .12
+        root = store.create(bpy.context, garment)
+        shape_object.show(root, mesh, positions)
+        still = drape_run.obstacle(root).data
+        rest = np.array([[1., 0.], [1.1, 0.], [1., .1]])
+        triangles = np.array([[0, 1, 2]])
+        outer = solver.ClothInput(np.column_stack((rest, np.ones(3))), rest, triangles,
+            rest[triangles], np.zeros(3, bool), [], garment.fabrics, np.zeros(1, int))
+        data, regions = cloth_scene.combine([('Undercoat', still, True), ('Outercoat', outer, False)])
+        self.assertEqual(len(data.seam_info), len(data.seams))
+        self.assertEqual(data.seam_info[0].id, f'0/{seam.id}')
+        self.assertEqual(data.seam_info[0].name, 'Undercoat: Front and Back')
+        np.testing.assert_allclose(data.seam_info[0].lengths, (.06, .09))
+        simulation = solver.backend().start(data, gravity=0)
+        self.addCleanup(simulation.close)
+        with self.assertRaisesRegex(solver.SolverError,
+                rf'Undercoat: Front and Back \(0/{seam.id}\).*different lengths \(6.0 cm and 9.0 cm\)'):
+            for _ in range(720):
+                simulation.step(1/120)
+        np.testing.assert_array_equal(simulation.positions()[regions[0]], still.positions)
 
     def test_simulate_too_sizes_fabrics_live_displays_hand_pins_and_saved_drapes(self):
         roots, collider = garments()
