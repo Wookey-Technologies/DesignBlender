@@ -117,7 +117,8 @@ def show(root, finished):
                 obj.hide_set(False)
 
     if changed:
-        from . import surface_parts
+        from . import finish_animation, surface_parts
+        finish_animation.switch(root, finished)
         surface_parts.moved(root)
 
 
@@ -178,8 +179,9 @@ def _set_density(self, value):
 
 
 def _clearance(obj):
-    from . import check_tools, finish_armature, finish_clearance, finish_edits, surface_parts
+    from . import check_tools, finish_animation, finish_armature, finish_clearance, finish_edits, surface_parts
     check_tools.invalidate()
+    finish_animation.stop(obj.parent, 'Finish settings changed. Use Follow Animation again.')
     attached = obj.get(finish_armature._RIG)
     if (obj.mode == 'OBJECT' and (attached or obj.data.get(finish_clearance._BODY))
             and finish_edits.tracked_layout(obj.data)):
@@ -230,7 +232,7 @@ class FinishSettings(PropertyGroup):
                               ("FINISHED", "Finished", "Show the finished mesh", 1)))
 
 
-def create(root, garment, colorway=None):
+def create(root, garment, colorway=None, *, recording=None):
     """Make or update the finished mesh, keeping hand changes. A failure changes nothing."""
     from . import finish_edits, finish_rebuild
     obj = find(root)
@@ -240,7 +242,7 @@ def create(root, garment, colorway=None):
         chosen = colorway or root.designblender_finish.colorway
         if chosen != 'CURRENT':
             garment = colorways.at_colorway(garment, chosen)
-        looks = _look_only(root, garment)
+        looks = recording is None and _look_only(root, garment)
         with finish_rebuild.restoring(root, looks=looks) as saved:
             current = store.load(root)
             if any(colorway_look.material(root, f.id, c.id) is None
@@ -250,8 +252,10 @@ def create(root, garment, colorway=None):
                 finish_edits.refresh_prints(obj, garment)
                 with finish_edits.automatic(obj):
                     return _update_look(root, garment), obj.get(_OPEN_SEAMS, 0)
+            if recording:
+                recording.prepare(obj)
             edits = finish_edits.read(obj) if obj else None
-            obj, opened = _create(root, garment, edits=edits)
+            obj, opened = _create(root, garment, edits=edits, recording=recording)
             if saved:
                 for group in saved.vertex_groups:
                     if group.name in obj.vertex_groups:
@@ -261,6 +265,8 @@ def create(root, garment, colorway=None):
                     obj.vertex_groups.active_index = obj.vertex_groups[active.name].index
                 if obj.data.shape_keys:
                     obj.active_shape_key_index = min(saved.active_shape_key_index, len(obj.data.shape_keys.key_blocks) - 1)
+            if recording:
+                recording.publish(obj, saved)
             finish_edits.publish(root, obj, saved, edits)
             return obj, opened
     except Exception as error:
@@ -303,24 +309,27 @@ def _update_look(root, garment):
     return obj
 
 
-def _create(root, garment, *, refresh_parts=True, edits=None):
+def _create(root, garment, *, refresh_parts=True, edits=None, recording=None):
     """Replace only the finished object's geometry. Return it and the open seam count."""
     from . import animation_cache, finish_edits, finish_rebuild
     if finish_rebuild.needed(root, bpy.context.scene.designblender.body):
         raise placement.PlacementError('Use Rebuild for Chosen Body to replace this finish and keep a copy of its hand edits.')
     saved = animation_cache.record(shape_object.find(root))
-    if saved is not None and not saved['stale']:
+    if recording is None and saved is not None and not saved['stale']:
         raise placement.PlacementError('This changes the shape. Use Frame as Drape, then update the finished mesh. Colorway changes can keep the recording.')
     mesh, positions, _ = shape_object.starting_shape(root, garment)
     if not mesh.pieces:
         raise placement.PlacementError("Place at least one piece in 3D first")
     shape, chains = _source(root, mesh, positions, sewing.sewn_runs(garment, mesh))
+    if recording:
+        shape.positions = recording.positions(recording.start)
     original = shape
     settings = root.designblender_finish
+    target = None
     if settings.topology == 'QUADS':
         from .delaunay import cdt
         target = quads.mesh(garment, cdt, settings.quad_size, pieces=shape.pieces)
-        shape = quads.carry(shape, target, chains)
+        shape = quads.carry(shape, target, chains, cache=recording.quads if recording else None)
         result = quads.build(garment, shape, target)
     else:
         result = finish.build(garment, shape, chains)
@@ -332,7 +341,7 @@ def _create(root, garment, *, refresh_parts=True, edits=None):
     rest = np.concatenate(result.rest)
     triangles = np.array([[face[0], face[i], face[i+1]] for face in faces for i in range(1, len(face)-1)])
     from . import finish_armature, finish_clearance
-    collision = finish_clearance.read(shape_object.find(root))
+    collision = recording.initial if recording else finish_clearance.read(shape_object.find(root))
     obj = find(root)
     attached = obj.get(finish_armature._RIG) if obj else None
     if attached:
@@ -530,6 +539,8 @@ def _create(root, garment, *, refresh_parts=True, edits=None):
     obj[_TOPOLOGY], obj[_QUAD_SIZE] = settings.topology, settings.quad_size
     obj[_MATERIALS] = {fid: colorway_look.material(root, fid, garment.current_colorway)
                        for fid in result.fabrics if colorway_look.material(root, fid, garment.current_colorway)}
+    if recording:
+        recording.bind(obj, original, chains, target, result.vertex_map, triangles)
     show(root, True)
     data.update()
     armatures = [(m, m.show_viewport, m.show_render) for m in obj.modifiers if attached and m.type == 'ARMATURE']
@@ -550,6 +561,8 @@ def _create(root, garment, *, refresh_parts=True, edits=None):
     from . import surface_parts
     if refresh_parts:
         surface_parts.refresh(root, garment)
+    if recording:
+        recording.bake(obj, garment)
     obj[_OPEN_SEAMS] = result.open_seams
     return obj, result.open_seams
 
@@ -635,7 +648,7 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
             self.layout.label(text="Choose a garment first")
             return
         settings, obj = root.designblender_finish, find(root)
-        from . import finish_rebuild
+        from . import finish_animation, finish_rebuild
         rebuild = finish_rebuild.needed(root, context.scene.designblender.body)
         from . import seam_view
         seam_view.labels_prop(self.layout, context, settings, "colorway")
@@ -645,9 +658,9 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
             self.layout.prop(settings, "quad_size")
         if not rebuild:
             row = self.layout.row()
-            row.enabled = obj is not None and not simulate.running()
+            row.enabled = obj is not None and not simulate.running() and not finish_animation.active(root)
             row.operator(DESIGNBLENDER_OT_attach_finished_mesh.bl_idname)
-        if obj and obj.get('designblender_finish_rig'):
+        if obj and obj.get('designblender_finish_rig') and not finish_animation.active(root):
             self.layout.label(text="Follows the previous body" if rebuild else "Follows the avatar", icon='ARMATURE_DATA')
         if obj and settings.topology == 'QUADS':
             self.layout.label(text=f"{obj.get('designblender_quad_share', 0):.0%} quads")
@@ -660,6 +673,7 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
         else:
             self.layout.operator(DESIGNBLENDER_OT_create_finished_mesh.bl_idname,
                                  text="Update Finished Mesh" if obj else "Create Finished Mesh")
+            finish_animation.panel(self.layout, context, root)
         row = self.layout.row()
         row.enabled = obj is not None and not simulate.running()
         row.prop(settings, "show", expand=not seam_view.narrow(context))
@@ -725,9 +739,10 @@ class DESIGNBLENDER_OT_attach_finished_mesh(Operator):
 
     @classmethod
     def poll(cls, context):
+        from . import finish_animation
         root = state.root(context)
         obj = find(root) if root else None
-        return obj is not None and obj.mode == 'OBJECT' and not simulate.running()
+        return obj is not None and obj.mode == 'OBJECT' and not simulate.running() and not finish_animation.active(root)
 
     def execute(self, context):
         from . import finish_armature, surface_parts

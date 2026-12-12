@@ -427,3 +427,42 @@ def test_finished_mesh_rebuild_for_chosen_body_click_confirmation_undo_and_pose(
     first_rig = bpy.data.objects[first_rig_name]
     first_rig.pose.bones[0].location.y = .2
     np.testing.assert_array_equal(evaluated(replacement), after)
+
+
+def test_finished_mesh_follow_animation_one_undo(ui):
+    from unittest.mock import patch
+    from animation_samples import garment, playback
+    from designblender.blender import animation_cache, finish_animation
+    from status_helpers import panel_content
+
+    root, cloth = garment()
+    name = root.name
+    bpy.context.scene.designblender.body = None
+    playback(root, cloth)
+    bpy.context.scene.frame_set(2)
+    yield from _view(ui)
+    ui.region.data.view_location = Vector((.42, 0, 1))
+    ui.region.data.view_distance = .8
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before Follow Animation')
+    yield from _click(ui, *(yield from find_property(ui, sidebar, 'follow_animation()')))
+    assert finish_animation.showing(root)
+    with patch.object(animation_cache, 'verify', side_effect=AssertionError('cache opened in draw')), \
+         patch.object(shape_object, 'read', side_effect=AssertionError('cloth read in draw')):
+        content = panel_content(finished_mesh.DESIGNBLENDER_PT_finished_mesh, ui)
+    assert any('Finished motion' in text for text, _, _ in content.labels)
+    ui.screenshot('follow-animation')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    root = bpy.data.objects[name]
+    assert finished_mesh.find(root) is None
+    assert animation_cache.enabled(shape_object.find(root))
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    root = bpy.data.objects[name]
+    assert finish_animation.showing(root)
+    assert animation_cache.enabled(finished_mesh.find(root))
+    assert not finished_mesh.find(root).hide_viewport

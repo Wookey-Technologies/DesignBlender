@@ -530,7 +530,7 @@ def _buttonhole(hole):
     return border[None], stitches, cut[None]
 
 
-def hardware(garment, surface):
+def hardware(garment, surface, *, fastened=None):
     """Vertices in world meters, faces and material indices of every button and buttonhole."""
     vertices, faces, materials = [], [], []
     slots = {sid: i for i, (sid, _, _) in enumerate(material_items(garment))}
@@ -571,7 +571,11 @@ def hardware(garment, surface):
                 continue
             if button.fastened and button.hole in turned:
                 target = turned[button.hole]
-                if np.linalg.norm(frame[0]-target[0]) <= .03:
+                # A button must not jump between layers as the gap varies during playback.
+                near = np.linalg.norm(frame[0]-target[0]) <= .03
+                if fastened is not None:
+                    near = fastened.setdefault(button.id, near)
+                if near:
                     frame = target
             put(frame[0] + frame[3]*.0005 + button.diameter * shape @ frame[1:], polygons,
                 [slots[keys[button.id]+part] for part in parts])

@@ -185,8 +185,9 @@ def _thickness_group(obj):
 
 
 def _user_modifiers(obj):
-    from . import finished_mesh, finish_armature
+    from . import animation_cache, finished_mesh, finish_armature
     automatic = [finished_mesh._modifier(obj, kind) for kind in ('SUBSURF', 'SOLIDIFY')]
+    automatic.append(animation_cache.modifier_for(obj))
     automatic += [next((m for m in obj.modifiers if m.type == 'ARMATURE'
                         and m.object == obj.get(finish_armature._RIG)), None)]
     return [modifier for modifier in obj.modifiers if modifier not in automatic]
