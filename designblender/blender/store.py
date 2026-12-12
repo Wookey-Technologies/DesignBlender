@@ -67,11 +67,13 @@ def _report_changes(previous, garment):
             bpy.ops.designblender._fabric_report('EXEC_DEFAULT', message='Unfastened buttons: ' + ', '.join(released))
 
 
-def save(root, garment, undo_message=None):
+def save(root, garment, undo_message=None, *, prepared=None):
     """Replace the document. An invalid one raises and changes nothing.
 
     `undo_message` adds a named undo step. Leave it out in operators that use
     the UNDO option, because Blender adds their step when they finish.
+    A prepared mesh and positions replace the cloth in the same object,
+    even if a join absorbed its only panel.
     """
     from . import fabric_look, field_edit, shape_object, surface_parts
 
@@ -96,7 +98,7 @@ def save(root, garment, undo_message=None):
             seam_view.invalidate_run(root)
             animation_cache.invalidate(root)
             removed = {p.id for p in before.pieces} - {p.id for p in garment.pieces}
-            if removed and not edit and not simulate.participates(root):
+            if removed and prepared is None and not edit and not simulate.participates(root):
                 shape_object.remove_deleted(root, removed)
         fabric_look.make_local(root)
         # The running solver watches document text. Accept look-only saves at
@@ -113,8 +115,11 @@ def save(root, garment, undo_message=None):
                         colorways.copy_looks(member.garment, garment)
                     accepted.append(member)
         root[PROPERTY] = text
-    fabric_look.refresh(root, garment)
-    surface_parts.refresh(root, garment)
+    if prepared is not None:
+        shape_object.show(root, *prepared)
+    else:
+        fabric_look.refresh(root, garment)
+        surface_parts.refresh(root, garment)
     for job in accepted:
         if job is not None:
             job.mesh = shape_object.find(root).data.session_uid
