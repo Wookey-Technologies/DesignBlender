@@ -79,6 +79,13 @@ def _simulate_short(body_obj, root, close_steps=140, hang_steps=40, particle_dis
 
 
 class StarterBlenderTest(unittest.TestCase):
+    def test_legacy_trousers_selection_keeps_its_enum_number(self):
+        settings = bpy.context.scene.designblender_starters
+        settings['starter'] = 7  # Blender's stored value before the jacket was added.
+        self.assertEqual(settings.starter, 'trousers')
+        settings.starter = 'hooded_jacket'
+        self.assertEqual(settings['starter'], 8)
+
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()

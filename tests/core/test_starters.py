@@ -142,9 +142,15 @@ def _check_garment_geometry(testcase, garment):
         outline_curves = [editing.edge_curve(piece, e) for e in piece.outline]
         testcase.assertFalse(starters._outline_self_intersects(outline_curves), f"{piece.name} outline self-intersects")
         testcase.assertIsNotNone(piece.placement, f"{piece.name} has no placement")
-    # Every enabled seam has matching flat lengths within 5%.
+    # Every enabled seam has matching flat lengths within 5%, except the jacket's
+    # three bands, which are cut narrower on purpose to draw the cloth in.
     finding = checks.check_seam_lengths(garment)
-    testcase.assertEqual(finding.count, 0, f"{garment.name}: {finding.message}")
+    owners = garment.edge_owners()
+    banded = {seam.id: [owners[side[0].edge][0].name.endswith(("Cuff", "Band")) for side in (seam.a, seam.b)]
+              for seam in garment.seams if garment.name == "Hooded Jacket"}
+    bands = [seam for seam, sides in banded.items() if sides[0] != sides[1]]
+    testcase.assertEqual(len(bands), 3 if garment.name == "Hooded Jacket" else 0)
+    testcase.assertEqual(sorted(m[0] for m in finding.detail["seams"]), sorted(bands), f"{garment.name}: {finding.message}")
     # JSON round-trip preserves exact validity.
     text = document.dumps(garment)
     loaded = document.loads(text)
