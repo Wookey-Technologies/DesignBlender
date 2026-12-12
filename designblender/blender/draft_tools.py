@@ -12,7 +12,7 @@ from bpy.types import Menu, Operator, WorkSpaceTool
 
 from ..core import draft_edits, drape, editing, meshing, picking, placement, shaping, sizes
 from ..core.document import piece_edges
-from . import draw_tools, fabric_panels, pattern_editor, placement_tools, shape_object, shape_tools, state, store
+from . import draw_tools, fabric_panels, pattern_editor, placement_tools, shape_object, shape_tools, state, store, tack_body
 from .edit_tools import Command, PatternWorkSpaceTool
 from .delaunay import cdt
 from .pattern_tool import PatternTool
@@ -194,8 +194,8 @@ def _keep_triangles(source, mesh, edge_images):
                    edge_vertices={edge: mapping[vertices] for edge, vertices in mesh.edge_vertices.items()})
 
 
-def _flip_shape(root, before, garment, plan, origin, normal):
-    """Carry a drape and pin targets with the cloth, including unplaced pieces."""
+def _flip_shape(context, root, before, garment, plan, origin, normal):
+    """Carry a drape, pins and body tacks with the cloth, including unplaced pieces."""
     obj = shape_object.find(root)
     if obj is not None and obj.mode != 'OBJECT':
         raise placement.PlacementError("Leave Edit Mode before flipping pieces")
@@ -207,6 +207,7 @@ def _flip_shape(root, before, garment, plan, origin, normal):
         source.positions = source.positions.astype(float)
     world = np.array(root.matrix_world)
     linear, offset = world[:3, :3], world[:3, 3]
+    body_surface, body_places = tack_body.flip_places(context, before, plan.pieces)
     edge_images = {}
     for pid in plan.pieces:
         old, new = before.piece(pid), garment.piece(pid)
@@ -215,18 +216,26 @@ def _flip_shape(root, before, garment, plan, origin, normal):
         own = None if source is None or pid not in source.pieces else source.vertex_piece == source.pieces.index(pid)
         if old.symmetry is not None and pid not in plan.together:
             edge_images.update((e.id, old.symmetry[e.id]) for e in piece_edges(old))
+
+            def shift(first, last):
+                points = np.array([first, last])
+                if own is not None:
+                    triangles = source.triangles[own[source.triangles[:, 0]]]
+                    positions = drape._carry(source, triangles, points)
+                elif old.placement is not None:
+                    positions = shape_object.placed_positions(root, before, old, points)
+                else:
+                    return np.zeros(3)
+                return positions[1] - positions[0]
+
             for pin in new.pins:
                 if pin.target is not None:
                     old_pin = next(p for p in old.pins if p.id == pin.id)
-                    points = np.array([old_pin.position, pin.position])
-                    if own is not None:
-                        triangles = source.triangles[own[source.triangles[:, 0]]]
-                        positions = drape._carry(source, triangles, points)
-                    elif old.placement is not None:
-                        positions = shape_object.placed_positions(root, before, old, points)
-                    else:
-                        continue
-                    pin.target = tuple(np.asarray(pin.target) + np.linalg.solve(linear, positions[1] - positions[0]))
+                    pin.target = tuple(np.asarray(pin.target) + np.linalg.solve(linear, shift(old_pin.position, pin.position)))
+            for point in new.tack_points:
+                if point.id in body_places:
+                    old_point = next(p for p in old.tack_points if p.id == point.id)
+                    body_places[point.id] += shift(old_point.position, point.position)
             continue
         if pid in plan.together:
             at, across = origin, normal
@@ -246,6 +255,10 @@ def _flip_shape(root, before, garment, plan, origin, normal):
             if pin.target is not None:
                 target = linear @ pin.target + offset
                 pin.target = tuple(np.linalg.solve(linear, mirror @ (target - at) + at - offset))
+        for point in new.tack_points:
+            if point.id in body_places:
+                body_places[point.id] = mirror @ (body_places[point.id] - at) + at
+    tack_body.keep_flipped(root, garment, body_surface, body_places)
     ready = {p.id for p in garment.pieces if p.placement is not None}
     if source is not None:
         ready.update(source.pieces)
@@ -289,7 +302,7 @@ class DESIGNBLENDER_OT_flip(Command, Operator):
             for piece in garment.pieces:
                 if piece.id in plan.together:
                     _mirror_placement(garment, piece, root, origin, normal)
-            prepared = _flip_shape(root, before, garment, plan, origin, normal)
+            prepared = _flip_shape(context, root, before, garment, plan, origin, normal)
         except (editing.EditError, meshing.MeshError, placement.PlacementError) as error:
             self.report({"WARNING"}, str(error))
             return {"CANCELLED"}

@@ -5,11 +5,12 @@ import hashlib
 
 import numpy as np
 
-from ..core import measure, tacks
+from ..core import measure, placement, tacks
 from ..core.document import BodyPoint
 from . import shape_object, store
 
 NEAR = .05  # of the body's largest dimension: the farthest a tack moves to a new body
+FLIP_ROUNDING = 1e-6  # of the body's largest dimension: only surface rounding during Flip
 
 
 def surface(context, obj):
@@ -42,6 +43,44 @@ def make(root, fingerprint, triangle, weights, point):
                      tuple(float(v) for v in inverse[:3, :3] @ point + inverse[:3, 3]))
 
 
+def flip_places(context, garment, piece_ids):
+    """Read the current body ends of tacks on cloth that is about to flip."""
+    held = [tack for tack in garment.tacks if tack.body is not None
+            and tacks.ends(garment, tack)[0][0].id in piece_ids]
+    if not held:
+        return None, {}
+    obj = context.scene.designblender.body
+    if obj is None:
+        raise placement.PlacementError('Choose the body before flipping cloth tacked to it')
+    found = surface(context, obj)
+    fingerprint, points, triangles = found
+    if not len(triangles) or any(tack.body.mesh != fingerprint for tack in held):
+        raise placement.PlacementError('Place the tacks on the selected body before flipping this cloth')
+    return found, {tack.a: tacks.place(tack.body, points) for tack in held}
+
+
+def keep_flipped(root, garment, found, places):
+    """Bind reflected body ends to their new triangles so they follow later poses."""
+    if not places:
+        return
+    fingerprint, points, triangles = found
+    corners = points[triangles]
+    tolerance = FLIP_ROUNDING * np.ptp(corners.reshape(-1, 3), axis=0).max()
+    for tack in garment.tacks:
+        if tack.a not in places:
+            continue
+        target = places[tack.a]
+        current = tacks.place(tack.body, points)
+        if np.linalg.norm(target - current) <= tolerance:
+            # At touching body parts, a new search could switch to the other part.
+            tack.body = make(root, fingerprint, tack.body.vertices, tack.body.weights, current)
+            continue
+        face, foot, weights = measure.nearest_triangle(target, corners)
+        if np.linalg.norm(foot - target) > tolerance:
+            raise placement.PlacementError('A flipped tack would miss the body. Remove it, flip the cloth, then place it again')
+        tack.body = make(root, fingerprint, triangles[face], weights, foot)
+
+
 def resolve(context, root, garment, obj):
     """({tack ID: place in the scene}, {tack ID: new BodyPoint}, warnings).
 
@@ -69,19 +108,14 @@ def resolve(context, root, garment, obj):
             continue
         name = tacks.ends(garment, tack)[0][0].name
         before = matrix[:3, :3] @ tack.body.position + matrix[:3, 3]
-        corners = points[triangles]
-        feet, _ = measure.tri_closest_features(before, *corners.transpose(1, 0, 2))
-        distance = np.linalg.norm(feet - before, axis=1)
-        face = int(np.argmin(distance))
-        if distance[face] > NEAR * size:
+        face, foot, weights = measure.nearest_triangle(before, points[triangles])
+        if np.linalg.norm(foot - before) > NEAR * size:
             moved[tack.id] = None
             warnings.append(f'{name}: a tack to the body was removed, because {obj.name} is too far from its place. '
                             'Place it again on this body.')
             continue
-        tri = corners[face]
-        uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
-        places[tack.id] = feet[face]
-        moved[tack.id] = make(root, fingerprint, triangles[face], np.r_[1 - uv.sum(), uv], feet[face])
+        places[tack.id] = foot
+        moved[tack.id] = make(root, fingerprint, triangles[face], weights, foot)
         warnings.append(f'{name}: a tack to the body moved to the nearest place on {obj.name}. Check that it is right.')
     return places, moved, warnings
 

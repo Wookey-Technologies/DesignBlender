@@ -76,6 +76,15 @@ def tri_closest_features(point, a, b, c):
     return q, feat
 
 
+def nearest_triangle(point, corners):
+    """Nearest face index, surface point and barycentric weights on triangle corners."""
+    feet, _ = tri_closest_features(point, *corners.transpose(1, 0, 2))
+    face = int(np.argmin(np.linalg.norm(feet - point, axis=1)))
+    tri = corners[face]
+    uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
+    return face, feet[face], np.r_[1 - uv.sum(), uv]
+
+
 def _plane_basis(normal):
     n = np.asarray(normal, dtype=float)
     norm = float(np.linalg.norm(n))

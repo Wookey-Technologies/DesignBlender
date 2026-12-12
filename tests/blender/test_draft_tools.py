@@ -9,10 +9,10 @@ from mathutils import Euler
 
 import designblender
 from designblender import solver
-from designblender.blender import draft_tools, pattern_editor, shape_object, state, store
+from designblender.blender import draft_tools, pattern_editor, shape_object, state, store, tack_body
 from designblender.blender.delaunay import cdt
 from designblender.core import (checks, curves, document as d, draft_edits, editing, lines, meshing,
-                                mirroring, polylines, sizes, starters, symmetry)
+                                mirroring, polylines, sizes, starters, symmetry, tacks)
 
 
 class DraftToolsTest(unittest.TestCase):
@@ -173,6 +173,203 @@ class DraftToolsTest(unittest.TestCase):
         np.testing.assert_allclose(after.positions[:, :2], after.rest, atol=2e-7)
         np.testing.assert_allclose(after.positions[:, 2], -.1 * after.rest[:, 0], atol=2e-7)
         d.validate(store.load(root))
+
+    def test_sewn_flip_rebinds_body_tacks_and_follows_later_poses(self):
+        g = self.panels()
+        a, b, other = g.pieces
+        g.seams.append(d.Seam(g.new_id('seam'), [d.Span(a.outline[0].id)], [d.Span(b.outline[0].id)]))
+        root = self.save(g)
+        root.location, root.rotation_euler, root.scale = (1, -2, .5), (.2, -.3, .4), (1.2, 1.2, 1.2)
+        bpy.ops.mesh.primitive_cube_add(size=1)
+        body = bpy.context.object
+        for vertex in body.data.vertices:
+            vertex.co.x += 2
+        body.shape_key_add(name='Basis')
+        posed = body.shape_key_add(name='Posed')
+        for vertex in posed.data:
+            vertex.co.x += .4
+        posed.value = 1
+        body.location, body.rotation_euler, body.scale = (1, -2, .5), (.1, .2, .3), (1.2, .8, 1.1)
+        bpy.context.scene.designblender.body = body
+        bpy.context.view_layer.update()
+        fingerprint, points, triangles = tack_body.surface(bpy.context, body)
+        world = np.array(body.matrix_world)
+        origin = world[:3, :3] @ (2.4, 0, 0) + world[:3, 3]
+        normal = np.linalg.inv(world).T[:3, 0]
+        normal /= np.linalg.norm(normal)
+        face = triangles[np.argmax((points[triangles].mean(axis=1) - origin) @ normal)]
+        target = points[face].mean(axis=0)
+        anchor = tack_body.make(root, fingerprint, face, (1/3, 1/3, 1/3), target)
+        held = [tacks.add(g, p.id, (.05, .02), body=anchor, length=.01, side='back').id
+                for p in (a, b, other)]
+        store.save(root, g)
+        obj = shape_object.sync(root, g)
+        before_shape = shape_object.read(obj).positions.copy()
+        state.selection.update((a.id, b.id))
+        for vertical in (False, True):
+            self.assertEqual(self.op('flip', vertical=vertical), {'FINISHED'})
+            saved = store.load(root)
+            expected = target - 2 * np.dot(target - origin, normal) * normal
+            places, _, warnings = tack_body.resolve(bpy.context, root, saved, body)
+            self.assertEqual(warnings, [])
+            for tid in held[:2]:
+                np.testing.assert_allclose(places[tid], expected, atol=2e-7)
+                tack = tacks.find(saved, tid)
+                np.testing.assert_allclose(np.array(root.matrix_world) @ np.r_[tack.body.position, 1], np.r_[expected, 1], atol=2e-7)
+                self.assertEqual((tack.length, tack.side), (.01, 'back'))
+            self.assertEqual(tacks.find(saved, held[2]), tacks.find(g, held[2]))
+            # New barycentric coordinates, rather than only a moved fallback position.
+            body.location.y += .03
+            bpy.context.view_layer.update()
+            moved, _, _ = tack_body.resolve(bpy.context, root, saved, body)
+            np.testing.assert_allclose(moved[held[0]], expected + (0, .03, 0), atol=2e-7)
+            body.location.y -= .03
+            bpy.context.view_layer.update()
+            self.assertEqual(self.op('flip', vertical=vertical), {'FINISHED'})
+            restored = store.load(root)
+            places, _, _ = tack_body.resolve(bpy.context, root, restored, body)
+            np.testing.assert_allclose(places[held[0]], target, atol=2e-7)
+            np.testing.assert_allclose(shape_object.read(shape_object.find(root)).positions, before_shape, atol=2e-6)
+
+    def test_single_and_symmetric_flip_carry_body_tacks_with_or_without_placement(self):
+        bpy.ops.mesh.primitive_cube_add(size=1)
+        body = bpy.context.object
+        bpy.context.scene.designblender.body = body
+        bpy.context.view_layer.update()
+        for symmetric, placed in ((False, True), (False, False), (True, True), (True, False)):
+            with self.subTest(symmetric=symmetric, placed=placed):
+                g = self.panels()
+                g.pieces = g.pieces[:1]
+                p = g.pieces[0]
+                if symmetric:
+                    symmetry.make_symmetric(g, p.id)
+                root = self.save(g)
+                fingerprint, points, triangles = tack_body.surface(bpy.context, body)
+                face = triangles[np.argmax(points[triangles].mean(axis=1)[:, 2])]
+                target = points[face].mean(axis=0)
+                anchor = tack_body.make(root, fingerprint, face, (1/3, 1/3, 1/3), target)
+                tack = tacks.add(g, p.id, (target[0], .02), body=anchor)
+                store.save(root, g)
+                obj = shape_object.sync(root, g)
+                center = shape_object.read(obj).positions.mean(axis=0)[0] if not placed and not symmetric else 0
+                if not placed:
+                    p.placement = None
+                    store.save(root, g)
+                state.selection.clear()
+                state.selection.add(p.id)
+                self.assertEqual(self.op('flip'), {'FINISHED'})
+                places, _, warnings = tack_body.resolve(bpy.context, root, store.load(root), body)
+                self.assertEqual(warnings, [])
+                expected = target.copy()
+                expected[0] = 2 * center - expected[0]
+                np.testing.assert_allclose(places[tack.id], expected, atol=2e-7)
+
+    def test_body_tack_flip_refuses_missing_mismatched_or_unreachable_body_without_changes(self):
+        g = self.panels()
+        p = g.pieces[0]
+        tacks.add(g, p.id, (.05, .02), body=d.BodyPoint('missing', (0, 1, 2), (1, 0, 0), (.1, 0, 0)))
+        root = self.save(g)
+        obj = shape_object.sync(root, g)
+        state.selection.add(p.id)
+
+        def refused():
+            before, positions = root[store.PROPERTY], shape_object.read(obj).positions.copy()
+            self.assertEqual(self.op('flip'), {'CANCELLED'})
+            self.assertEqual(root[store.PROPERTY], before)
+            np.testing.assert_array_equal(shape_object.read(obj).positions, positions)
+
+        refused()
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(3, 0, .5))
+        body = bpy.context.object
+        bpy.context.scene.designblender.body = body
+        bpy.context.view_layer.update()
+        refused()  # A different mesh must not silently replace the body end.
+        fingerprint, points, triangles = tack_body.surface(bpy.context, body)
+        face = triangles[0]
+        g.tacks[0].body = tack_body.make(root, fingerprint, face, (1/3, 1/3, 1/3), points[face].mean(axis=0))
+        store.save(root, g)
+        refused()  # Reflecting this lone panel puts its target far from the body.
+
+    def test_sewn_flip_refuses_a_small_surface_miss_without_changing_cloth_or_tacks(self):
+        # The right wall slopes; its reflection misses the flat left wall by 4 cm.
+        vertices = [(x if x < 0 else x + .8 * y, y, z)
+                    for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)]
+        faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1),
+                 (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+        mesh = bpy.data.meshes.new('Slanted body')
+        mesh.from_pydata(vertices, [], faces)
+        body = bpy.data.objects.new('Slanted body', mesh)
+        bpy.context.collection.objects.link(body)
+        bpy.context.scene.designblender.body = body
+        g = self.panels()
+        a, b = g.pieces[:2]
+        g.seams.append(d.Seam(g.new_id('seam'), [d.Span(a.outline[0].id)], [d.Span(b.outline[0].id)]))
+        root = self.save(g)
+        obj = shape_object.sync(root, g)
+        state.selection.update((a.id, b.id))
+        for scale in (.001, 1, 100):
+            body.scale = (scale,) * 3
+            bpy.context.view_layer.update()
+            fingerprint, points, triangles = tack_body.surface(bpy.context, body)
+            # Right wall, at y = .45 and z = 0.
+            face = next(tri for tri in triangles if set(tri) == {4, 6, 7})
+            weights = tuple({4: .05, 6: .45, 7: .5}[int(v)] for v in face)
+            anchor = tack_body.make(root, fingerprint, face, weights, np.array(weights) @ points[face])
+            g.tacks.clear()
+            a.tack_points.clear()
+            tacks.add(g, a.id, (.05, .02), body=anchor)
+            store.save(root, g)
+            before, positions = root[store.PROPERTY], shape_object.read(obj).positions.copy()
+            for vertical in (False, True):
+                with self.subTest(scale=scale, vertical=vertical):
+                    self.assertEqual(self.op('flip', vertical=vertical), {'CANCELLED'})
+                    self.assertEqual(root[store.PROPERTY], before)
+                    np.testing.assert_array_equal(shape_object.read(obj).positions, positions)
+
+    def test_stationary_flipped_body_tack_keeps_its_touching_component_in_a_later_pose(self):
+        vertices = [(x, y, z) for x in (-1., 0.) for y in (-.5, .5) for z in (-.5, .5)]
+        faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1),
+                 (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+        vertices += [(x, y, z) for x in (0., 1.) for y in (-.5, .5) for z in (-.5, .5)]
+        faces += [tuple(v + 8 for v in face) for face in faces.copy()]
+        mesh = bpy.data.meshes.new('Touching body parts')
+        mesh.from_pydata(vertices, [], faces)
+        body = bpy.data.objects.new('Touching body parts', mesh)
+        bpy.context.collection.objects.link(body)
+        bpy.context.scene.designblender.body = body
+        bpy.context.view_layer.update()
+        g = d.new_garment('Stationary tack')
+        p = editing.add_rectangle(g, 'Front', (-.2, -.2), (.2, .2))
+        symmetry.make_symmetric(g, p.id)
+        p = g.piece(p.id)
+        p.placement = d.Placement()
+        root = self.save(g)
+        fingerprint, points, triangles = tack_body.surface(bpy.context, body)
+        face = next(tri for tri in triangles if set(tri) == {8, 9, 11})
+        weights = tuple({8: .3, 9: .1, 11: .6}[int(v)] for v in face)
+        target = np.array(weights) @ points[face]
+        anchor = tack_body.make(root, fingerprint, face, weights, target)
+        tid = tacks.add(g, p.id, (0., .02), body=anchor).id
+        store.save(root, g)
+        shape_object.sync(root, g)
+        state.selection.add(p.id)
+        for vertical in (False, True):
+            self.assertEqual(self.op('flip', vertical=vertical), {'FINISHED'})
+            saved = store.load(root)
+            kept = tacks.find(saved, tid).body
+            self.assertEqual(kept.vertices, anchor.vertices)
+            np.testing.assert_allclose(kept.weights, anchor.weights, atol=1e-15)
+            places, _, warnings = tack_body.resolve(bpy.context, root, saved, body)
+            self.assertEqual(warnings, [])
+            np.testing.assert_allclose(places[tid], target, atol=1e-15)
+        body.shape_key_add(name='Basis')
+        key = body.shape_key_add(name='Separate second part')
+        for vertex in key.data[8:]:
+            vertex.co.x += .2
+        key.value = 1
+        bpy.context.view_layer.update()
+        places, _, _ = tack_body.resolve(bpy.context, root, store.load(root), body)
+        np.testing.assert_allclose(places[tid], target + (.2, 0, 0), atol=1e-8)
 
     def test_linked_pair_flips_once_and_keeps_placements(self):
         g = self.panels()

@@ -69,9 +69,5 @@ def on_body(target, bodies):
     """The nearest triangle's vertices, counted through every body, and weights."""
     from .moving import surface
     vertices, triangles = surface(bodies)
-    corners = vertices[triangles]
-    feet, _ = measure.tri_closest_features(target, *corners.transpose(1, 0, 2))
-    face = int(np.argmin(np.linalg.norm(feet - target, axis=1)))
-    tri = corners[face]
-    uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
-    return triangles[face], np.r_[1 - uv.sum(), uv]
+    face, _, weights = measure.nearest_triangle(target, vertices[triangles])
+    return triangles[face], weights
