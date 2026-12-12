@@ -107,9 +107,10 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     shareFixed=shareFixed&&cache->fixedQueryDuplicateCount!=0;
     if(cache&&cache->fixedQueriesShared!=shareFixed)reuse=false;
     const bool pruneFixed=cache&&cache->pruneFixedBroadphase&&preparedGamma>0&&!animatedColliderPairs&&!activeOnly;
-    // Prepared bounds can spend nearly half the query radius in one move.
-    // Keep a full extra radius for the combined motion of both sides.
-    const double margin=t.outfit||pruneFixed?q*.5:q*.125;
+    // A closing stitch can spend nearly half the radius in one move.
+    // Once joined, keep the smaller list for single garments.
+    const bool wide=t.outfit||(pruneFixed&&!t.stitched.empty());
+    const double margin=wide?q*.5:q*.125;
     const double broadRadius=q+2*margin;
     if(cache&&cache->fixedBroadphasePruned!=pruneFixed)reuse=false;
     if(pruneFixed&&reuse)for(uint32_t v=0;v<x.size();++v)if(!t.movingVertex(v))

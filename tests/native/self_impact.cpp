@@ -269,6 +269,34 @@ static void fusedRestSearch()
         const auto& p=reference.datPlanes[i];const auto& q=fused.datPlanes[i];
         require(p.normal.x==q.normal.x&&p.normal.y==q.normal.y&&p.normal.z==q.normal.z&&p.supports==q.supports,
                 "Sharing the search changed a rest-near contact plane");}
+
+    // Two panels approach while a stitch closes. Their other corners still
+    // need geometric bounds, even though there is no repulsion at rest.
+    t.stitched={{0,3},{3,0}};
+    for(uint32_t v=3;v<6;++v)x.z[v]=.035;
+    cf::ContactExecutor reverse=[](uint32_t begin,uint32_t end,const auto& work){
+        while(end>begin)work(--end);
+    };
+    auto gather=[&] {
+        return cf::detectContacts(t,x,faces,edges,.02,.0005,false,reverse,false,&cache,nullptr,.85);
+    };
+    require(gather().candidates.empty(),"The panels already touch");
+    const auto anchor=cache.anchor;
+    for(uint32_t v=0;v<6;++v)x.z[v]+=v<3?.009:-.009;
+    auto retained=gather();
+    require(cache.anchor.z==anchor.z,"Rebuilt a sewing search inside its margin");
+    const auto ordinary=retained.candidates.size();
+    cf::appendRestNearSelfBounds(t,x,faces,edges,retained,reverse,&cache);
+    auto fresh=cf::detectContacts(t,x,faces,edges,.02,.0005,false,reverse);
+    cf::appendRestNearSelfBounds(t,x,faces,edges,fresh,reverse);
+    require(fresh.candidates.size()>ordinary&&retained.candidates.size()==fresh.candidates.size(),
+            "The retained search missed approaching rest neighbors");
+    for(size_t i=0;i<fresh.candidates.size();++i){
+        const auto& a=fresh.candidates[i];const auto& b=retained.candidates[i];
+        require(a.type==b.type&&a.a==b.a&&a.b==b.b&&a.distance==b.distance&&a.gap==b.gap&&
+                fresh.datPlanes[i].supports==retained.datPlanes[i].supports,
+                "Reusing sewing pairs changed the bounds or their order");
+    }
 }
 
 static void animationRestSearch()
@@ -503,7 +531,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==28,"Sewing under folds needs library version 28");
+    require(dbs_version()==29,"Expected solver library version 29");
     for(bool still : {false,true})
     {
         dbs_session s(1);
