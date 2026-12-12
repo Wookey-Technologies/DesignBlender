@@ -75,20 +75,24 @@ def _forget_file_state(*_):
 
 def _edit_field(context, key, current, value, read, mutate, reversible=True):
     """Save edits without rounding untouched fields; Esc restores the exact JSON."""
+    from . import animation_cache
     global _field_edit
     root = state.root(context)
     stamp = (root.session_uid, root[store.PROPERTY])
     key = (context.window.as_pointer(), root.session_uid, *key)
     _field_edit = _field_edit.continuing(key, stamp) if _field_edit and reversible else None
     if _field_edit and _field_edit.restores(value):
-        store.save(root, document.loads(_field_edit.snapshot))
+        text, playback = _field_edit.snapshot
+        store.save(root, document.loads(text))
+        animation_cache.restore_playback(root, playback)
         _forget_field_edit()
     else:
         current_doc = store.load(root)
         if all(normalized(v) == normalized(value) for v in read(current_doc)):
             return
-        garment = document.loads(_field_edit.snapshot) if _field_edit else current_doc
-        original = _field_edit or FieldEdit(key, normalized(current), root[store.PROPERTY], stamp)
+        garment = document.loads(_field_edit.snapshot[0]) if _field_edit else current_doc
+        original = _field_edit or FieldEdit(key, normalized(current),
+            (root[store.PROPERTY], animation_cache.playback(root)), stamp)
         try:
             mutate(garment)
             store.save(root, garment)

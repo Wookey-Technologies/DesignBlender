@@ -345,6 +345,7 @@ def _add_dart_one(garment, piece, index, position, width, depth, check):
     after_edge = Edge(garment.new_id("edge"), p_m1, old_end, seam_allowance=edge.seam_allowance)
     editing._set_handles(after_edge, after_curve)
     piece.outline[index : index + 1] = [edge, leg1, leg2, after_edge]
+    editing._split_pins(garment, piece, edge, after_edge)
 
     def rewrite(span):
         if span.edge != edge.id:
@@ -435,6 +436,10 @@ def cut(garment, line_id, sew=True, gap=False):
             from . import sewing
             sewing.check_cut(g, [e.id for _, target in lines._targets(g, [line_id], "lines") for e in target.edges], sew)
         operation = _cut_closed_one if line.closed else _cut_open_one
+        from . import pins
+        pins.reframe(piece)
+        if link:
+            pins.reframe(link[1])
         chord = None if line.closed else np.subtract(piece.points[line.edges[-1].end], piece.points[line.edges[0].start])
         new_piece, cut_map, moved_ids = operation(g, piece, line, sew, check)
         if link:

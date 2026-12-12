@@ -31,24 +31,27 @@ class View:
         if source is None or source.mode != "OBJECT":
             return None
         text, hidden = root[store.PROPERTY], hidden_pieces.hidden(root)
-        if self.text != text:
+        changed = self.text != text
+        if changed:
             self.garment, self.text = document.loads(text), text
-            self.key = None
-        if self.fresh and self.key is not None and self.key[:3] == (source.session_uid, source.data.session_uid, hidden):
-            return self
         cloth = shape_object.find(root)
         stamp = cloth.data.get(shape_object._TOPOLOGY) if cloth is not None else None
+        version = source.session_uid, source.data.session_uid, hidden, stamp
+        if self.fresh and not changed and self.key[:4] == version:
+            return self
         if self.key is not None and self.key[3] != stamp:
             self.cache = {}  # fitting changes flat positions and nothing else
-        surface = surface_parts._surface(source, context.evaluated_depsgraph_get(), cache=self.cache)
+        surface = surface_parts._surface(source, context.evaluated_depsgraph_get(), both=source != cloth, cache=self.cache)
         if surface is None or not len(surface[1]):
             return None
         pieces, owners, flat, self.corners = surface
-        key = source.session_uid, source.data.session_uid, hidden, stamp, id(flat)
-        if key != self.key:
+        self.vertices, self.back = surface.vertices, surface.back
+        key = (*version, id(flat))
+        if changed or key != self.key:
             self.pieces, self.owners, self.flat, self.face_piece = pieces, owners, flat, surface.face_piece
             made = cloth.data.get(shape_object._PATTERN) if cloth is not None else None
-            self.lines = cloth_lines.ClothLines(self.garment, pieces, owners, flat, json.loads(made) if made else None)
+            self.pattern = json.loads(made) if made else {}
+            self.lines = cloth_lines.ClothLines(self.garment, pieces, owners, flat, self.pattern)
             self.key = key
         self.root, self.source = root.session_uid, source.session_uid
         self.watched = {root.session_uid, source.session_uid, source.data.session_uid}

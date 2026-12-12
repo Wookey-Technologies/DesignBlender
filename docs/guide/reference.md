@@ -360,8 +360,8 @@ or a manual **Stiffness (N/m³)**. **Enabled** turns the hold on or off;
 
 Region names are intended for human garments. Free placement and ordinary body
 collision work without them. Place the band near the surface it should hold.
-With no Body chosen, marked bands do not hold anything. To hold a small spot
-instead of a band, use a [pin](#pins).
+With no Body chosen, marked bands do not hold anything. [Pins](#pins) can
+hold spots, edges, lines or areas with or without a body.
 
 The Region choices are **Neck**, **Shoulders**, **Chest**, **Waist**, **Hips**,
 **Wrists**, **Ankles** and **Other**. They label the hold; they do not reposition
@@ -860,28 +860,48 @@ the saved Steam, and Sansar export includes its changed cloth rest size.
 
 ## Pins
 
-A pin holds a small spot of cloth, as a dressmaker's pin does on a dress form.
-Use pins to hang a cape, keep a scarf from sliding, or hold a garment up while
-you shrink it with Fit. Pins work on any body, and without one. Their controls are
-in **3D View > DesignBlender > Pins**.
+To fit a skirt, place it around the body with **G/R/S**. In the Pattern
+Editor, choose **Edit Shape** and Shift-click the front and back waist edges.
+Open **Pins** in the editor header, choose **On Body** and click
+**Pin Selected Edges**.
+Start **Simulate**, then reduce **Fit**. The entire waist stays supported.
+For a cape, select its neck edge the same way.
+
+Choose **In Place** to keep the cloth where it starts (**S**, red) or
+**On Body** to follow the nearest body surface (**B**, blue). Each point
+of a pinned edge, line or area finds its own place on the body at the start
+and follows it during animation. Place the cloth close to the intended
+surface first. Without a Body, both choices hold in place.
+
+Use **3D View > DesignBlender > Pins** for the following controls. The
+**New Pins** setting also applies to the Pattern Editor.
 
 | To do this | Steps |
 | --- | --- |
-| Add a pin while simulating | Drag the cloth to where you want it, then press **P** before releasing the mouse. |
-| Add a pin when stopped | Point at the cloth and press **P**. Or click **Add Pin** in the panel, then click the cloth. |
-| Move a pin | Drag its round mark. During simulation the cloth follows. **Esc** puts it back. When stopped, the cloth moves at the next **Simulate**. |
-| Remove a pin | **Alt-click** its mark. |
-| Choose how it holds | Click its mark, then choose **Stay in place** or **Stay on the body** in the panel. |
+| Pin an area | With simulation stopped, choose **Box** or **Lasso** and drag around visible cloth points. You can select either side of a Finished Mesh. **X-Ray** includes points behind other surfaces. **Esc** cancels. Each affected piece gets one pin. |
+| Pin a spot | Point at the cloth and press **P**, or choose **Spot** and click. Set **Radius (mm)** for the selected spot. During simulation, drag the cloth and press **P** before releasing. |
+| Move a spot | Drag its round mark. During simulation the cloth follows. **Esc** puts it back. When stopped, the cloth moves at the next **Simulate**. |
+| Change a pin | Choose it from the pin menu, or click its mark with the normal selection tool. The selected mark is yellow. Switch between **In Place** and **On Body**, or click **Enabled** to turn it off. The menu also lists disabled pins so you can turn them back on. |
+| Remove pins | **Alt-click** a mark or use the trash icon. **Clear All** removes every pin on this garment, including disabled ones. |
 
-A mark with an **S** stays at its place in space. A mark with a **B** stays on the
-nearest body surface, found at each start. Without a Body, it stays in space.
-The selected pin is yellow.
+For a whole internal line, click the line with **Select Piece** in the
+Pattern Editor and use **Pins > Pin Selected Lines** in the header. You can
+also use **Select on Cloth** and the **Selection** tab in 3D. Pinning the
+same edge or line again updates its hold and enables it. Splitting a pinned
+edge pins both halves. A dart keeps both sections pinned and leaves the dart
+legs free. Deleting an edge or line removes its pin.
+
+Area outlines follow the flat pattern through Fit, grading and bends. Changing
+the mesh spacing samples the area again. Cutting through a pinned area gives
+each piece its own pin for the part it keeps. Cutting out an unpinned hole
+leaves that piece free. To change an area's outline, remove the pin and draw
+it again.
 
 Pins are saved with the garment. Pins added or moved while simulating are saved
 when you stop or save the Blender file, and one Undo removes them with that
 drape. Frozen cloth ignores pins. A pin cannot pull cloth through the body.
-Sansar export keeps the draped shape but leaves out the pins, so check that the
-garment stays up without them.
+Sansar v1 keeps the draped shape but leaves out pins. Version 2 includes
+enabled pins on active cloth.
 
 ## Fabric and graphics
 

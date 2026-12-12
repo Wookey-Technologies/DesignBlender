@@ -179,6 +179,29 @@ def invalidate(root):
             finish_animation.stop(root, 'Animation is out of date. Simulate again.')
 
 
+def playback(root):
+    """Keep the playback settings that a temporary edit may disable."""
+    obj = shape_object.find(root)
+    if enabled(obj):
+        modifier = obj.modifiers[MODIFIER]
+        return obj.session_uid, obj[PROPERTY], modifier.show_viewport, modifier.show_render
+
+
+def restore_playback(root, snapshot):
+    if snapshot is None:
+        return
+    uid, text, viewport, render = snapshot
+    obj = shape_object.find(root)
+    if obj is None or obj.session_uid != uid or MODIFIER not in obj.modifiers:
+        return
+    saved = json.loads(text)
+    if (record(obj) == dict(saved, stale=True) and stamp(obj) == saved['shape']
+            and store.same_cloth(root[store.PROPERTY], saved['document'])):
+        obj[PROPERTY] = text
+        modifier = obj.modifiers[MODIFIER]
+        modifier.show_viewport, modifier.show_render = viewport, render
+
+
 def accept(root, before, after):
     """Keep a recording valid after a save that changed only colors."""
     obj = shape_object.find(root)

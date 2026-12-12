@@ -246,14 +246,18 @@ class _Simulation:
                 self._add_tack(tack, bodies)
             self._call("start_animation" if animation else "start", float(gravity),
                        -np.inf if floor is None else floor, radius)
-            if data.pins:
-                self.set_pins(data.pins)
+            self._pin_bindings = {}
             if animation:
                 from .moving import Motion
                 self._motion = Motion(data, bodies, self._clearance)
                 self._matrix = np.eye(4)
                 self._radius = hold_radius
-            elif data.seams:
+                for pin, binding in zip(data.pins, self._motion.pins):
+                    if pin.body and bodies and pin.distributed:
+                        self._pin_bindings[pin.id] = pin.target + pin.offsets, binding
+            if data.pins:
+                self.set_pins(data.pins)
+            if not animation and data.seams:
                 from .sewing import Progress
                 self._sewing = Progress(data)
         except SolverError as error:
@@ -425,18 +429,33 @@ class _Simulation:
             self._reset_sewing(held=False)
 
     def set_pins(self, pins):
+        from .moving import Binding
         from .point_holds import body_target
 
         vertices, coefficients, targets = [], [], []
+        bindings = {}
         for pin in pins:
-            target = body_target(pin.target, self._bodies, self._clearance) if pin.body else pin.target
             vertices.extend(pin.patch.vertices)
             coefficients.extend(pin.patch.stiffness)
-            targets.extend(target + pin.offsets)
+            if pin.body and self._bodies and pin.distributed:
+                # Editing a spot leaves the other holds in place. Outfit
+                # updates can copy a hold while shifting its vertex indices.
+                points = pin.target + pin.offsets
+                previous = self._pin_bindings.get(pin.id)
+                if previous is not None and np.array_equal(previous[0], points):
+                    binding = previous[1]
+                else:
+                    binding = Binding(points, self._bodies, self._clearance)
+                bindings[pin.id] = points, binding
+                targets.extend(binding.positions(self._bodies))
+            else:
+                target = body_target(pin.target, self._bodies, self._clearance) if pin.body else pin.target
+                targets.extend(target + pin.offsets)
         ids = _array(vertices, np.uint32, len(vertices))
         stiffness = _array(coefficients, np.float64, len(vertices))
         xyz = _array(np.asarray(targets).reshape(-1, 3), np.float64, len(vertices), 3)
         self._call("set_pins", ids.ctypes.data, stiffness.ctypes.data, xyz.ctypes.data, len(ids))
+        self._pin_bindings = bindings
         self._reset_sewing()
 
     def close(self):

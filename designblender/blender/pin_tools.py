@@ -5,17 +5,20 @@ import copy
 
 import bpy
 import numpy as np
-from bpy.props import EnumProperty
-from bpy.types import Operator, Panel, WorkSpaceTool
+from bpy.props import EnumProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.types import Menu, Operator, Panel, PropertyGroup, WorkSpaceTool
 from mathutils import Vector, geometry
 
-from ..core import pins
+from ..core import document, pins
 from ..solver.point_holds import pin_holds
-from . import cloth_drag, pin_view, shape_object, simulate, state, store
+from . import animation_cache, cloth_drag, fabric_panels, line_tools, pattern_editor, pin_view, shape_object, simulate, state, store
 
 selected = None
 _keymaps = []
 _draw = None
+_choices = None
+_HOLDS = (('space', 'In Place', 'Keep the cloth where it starts'),
+          ('body', 'On Body', 'Follow the nearest body surface'))
 
 
 def selected_member():
@@ -46,14 +49,46 @@ def display(context):
     return store.load(state.root(context)), None, None
 
 
+def _current(context):
+    member = selected_member() or live(context)
+    garment = member.garment if member else state.garment(context)
+    chosen = selected[1] if member and selected and selected[0] == member.root else selection(context)
+    pin = next((p for piece in garment.pieces for p in piece.pins if p.id == chosen), None) if garment else None
+    return member, garment, pin
+
+
+def _radius(self):
+    pin = _current(bpy.context)[2]
+    return pin.radius * 1000 if pin else 10
+
+
+def _set_radius(self, value):
+    context = bpy.context
+    member, garment, pin = _current(context)
+    if not pin or pin.position is None:
+        return
+    if member:
+        pins.set(garment, [pin.id], radius=value / 1000)
+        save(context, garment, pin.id, member=member)
+    else:
+        fabric_panels._edit_field(context, ('pin', pin.id, 'radius'), pin.radius * 1000, value,
+            lambda g: [p.radius * 1000 for piece in g.pieces for p in piece.pins if p.id == pin.id],
+            lambda g: pins.set(g, [pin.id], radius=value / 1000))
+
+
+class PinSettings(PropertyGroup):
+    hold: EnumProperty(name='New Pins', items=_HOLDS, default='space')
+    radius: FloatProperty(name='Radius (mm)', min=.001, soft_min=1, soft_max=100, precision=2,
+                          get=_radius, set=_set_radius)
+
+
 def save(context, garment, changed=None, undo=None, member=None):
     operator = member or live(context)
     root = bpy.data.objects[operator.root] if operator else state.root(context)
     if operator:
-        holds, _ = pin_holds(garment, operator.drag.mesh, operator.drag.positions,
-                             shape_object.world_matrix(root))
-        previous = {p.id: p for p in operator.data.pins}
-        operator.data.pins = [previous[p.id] if p.id in previous and p.id != changed else p for p in holds]
+        previous = {p.id: p for p in operator.data.pins if p.id != changed}
+        operator.data.pins, _ = pin_holds(garment, operator.drag.mesh, operator.drag.positions,
+                                          shape_object.world_matrix(root), previous=previous)
         operator.garment = garment
         operator.pins_changed = True
         main = simulate._operator
@@ -72,7 +107,8 @@ def add_drag(context, drag):
     garment = copy.deepcopy(member.garment)
     root = bpy.data.objects[member.root]
     target = shape_object.world_matrix(root).inverted() @ Vector(drag.target)
-    pin = pins.add(garment, drag.piece, tuple(drag.pattern), radius=.02, target=tuple(target))
+    pin = pins.add(garment, drag.piece, tuple(drag.pattern), radius=.02, target=tuple(target),
+                   hold=context.scene.designblender_pin.hold)
     global selected
     selected = root.name, pin.id
     save(context, garment, pin.id, member=member)
@@ -94,7 +130,11 @@ class DESIGNBLENDER_OT_add_pin(Operator):
             return {'CANCELLED', 'PASS_THROUGH'}
         piece, position = found
         garment = store.load(root)
-        pin = pins.add(garment, piece, position)
+        try:
+            pin = pins.add(garment, piece, position, hold=context.scene.designblender_pin.hold)
+        except ValueError as error:
+            self.report({'INFO'}, str(error))
+            return {'CANCELLED'}
         select(context, pin.id)
         save(context, garment, pin.id, 'Add pin')
         return {'FINISHED'}
@@ -112,6 +152,10 @@ class DESIGNBLENDER_OT_move_pin(Operator):
                 and not (simulate._operator and any(m.drag.held for m in simulate._operator.members)))
 
     def invoke(self, context, event):
+        tool = context.workspace.tools.from_space_view3d_mode('OBJECT', create=False)
+        if not simulate.running() and tool and tool.idname in {BoxPinTool.bl_idname, LassoPinTool.bl_idname,
+                'designblender.select_tool', 'designblender.draw_cloth_tool', 'designblender.steam_tool'} and not event.alt:
+            return {'CANCELLED', 'PASS_THROUGH'}
         view = cloth_drag.view_at(context, event.mouse_x, event.mouse_y)
         if view is None:
             return {'CANCELLED', 'PASS_THROUGH'}
@@ -136,11 +180,15 @@ class DESIGNBLENDER_OT_move_pin(Operator):
             pins.delete(garment, [pin.id])
             save(context, garment, undo=None if self.member else 'Remove pin', member=self.member)
             return {'FINISHED'}
+        if pin.position is None:
+            state.redraw(context)
+            return {'FINISHED'}
         self.before = copy.deepcopy(garment)
         self.garment = garment
         self.root = root.name
         self.active = state.root(context).name
         self.saved = root[store.PROPERTY]
+        self.playback = animation_cache.playback(root) if not self.member else None
         self.runner = simulate._runner
         self.point = Vector(point)
         self.normal = self.view.view_rotation @ Vector((0, 0, 1))
@@ -158,10 +206,11 @@ class DESIGNBLENDER_OT_move_pin(Operator):
             return {'CANCELLED'}
         if event.type == 'ESC' and event.value == 'PRESS':
             save(context, self.before, self.pin_id, member=self.member)
+            animation_cache.restore_playback(root, self.playback)
             return {'CANCELLED'}
         if ((event.type == 'LEFTMOUSE' and event.value == 'RELEASE')
                 or event.type == 'WINDOW_DEACTIVATE' or event.type == 'MIDDLEMOUSE'):
-            if self.member is None:
+            if self.member is None and self.garment != self.before:
                 bpy.ops.ed.undo_push(message='Move pin')
             return {'FINISHED', 'PASS_THROUGH'} if event.type != 'LEFTMOUSE' else {'FINISHED'}
         if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
@@ -180,16 +229,13 @@ class DESIGNBLENDER_OT_pin_hold(Operator):
     """Choose where this pin stays when the simulation starts"""
     bl_idname = 'designblender.pin_hold'
     bl_label = 'Pin Hold'
-    hold: EnumProperty(items=(('space', 'Stay in place', ''), ('body', 'Stay on the body', '')))
+    hold: EnumProperty(items=_HOLDS)
 
     @classmethod
     def poll(cls, context):
         if state.root(context) is None:
             return False
-        member = selected_member()
-        chosen = selected[1] if member else selection(context)
-        garment = member.garment if member else display(context)[0]
-        return any(pin.id == chosen for piece in garment.pieces for pin in piece.pins)
+        return _current(context)[2] is not None
 
     def execute(self, context):
         member = selected_member()
@@ -198,6 +244,225 @@ class DESIGNBLENDER_OT_pin_hold(Operator):
         pins.set(garment, [pin_id], hold=self.hold)
         save(context, garment, pin_id, None if member else 'Change pin', member=member)
         return {'FINISHED'}
+
+
+class DESIGNBLENDER_OT_pin_paths(Operator):
+    """Pin every point along each selected edge or internal line"""
+    bl_idname = 'designblender.pin_paths'
+    bl_label = 'Pin Selected Paths'
+    kind: EnumProperty(items=(('edge', 'Edges', ''), ('line', 'Lines', '')))
+
+    @classmethod
+    def poll(cls, context):
+        return state.root(context) is not None and not simulate.running()
+
+    def execute(self, context):
+        garment = store.load(state.root(context))
+        paths = _paths(garment, self.kind)
+        if not paths:
+            self.report({'INFO'}, 'Select edges or internal lines first')
+            return {'CANCELLED'}
+        ids = pins.add_paths(garment, paths, context.scene.designblender_pin.hold)
+        select(context, ids[-1])
+        save(context, garment, undo='Pin selected edges' if self.kind == 'edge' else 'Pin selected lines')
+        return {'FINISHED'}
+
+
+def _paths(garment, kind):
+    if kind == 'edge':
+        return [e.id for p in garment.pieces for e in document.piece_edges(p) if e.id in state.selection]
+    return [line.id for line in line_tools._selected_lines(garment)]
+
+
+def _path_choices(garment):
+    """The panel poll and draw share the same read-only selection."""
+    global _choices
+    key = state.revision(), frozenset(state.selection)
+    if _choices is None or _choices[0] != key:
+        available = {kind: bool(garment and state.selection and _paths(garment, kind)) for kind in ('edge', 'line')}
+        _choices = key, available
+    return _choices[1]
+
+
+def has_paths(garment):
+    return any(_path_choices(garment).values())
+
+
+class DESIGNBLENDER_OT_pin_area(Operator):
+    """Drag around cloth points to pin them. X-Ray includes cloth behind them"""
+    bl_idname = 'designblender.pin_area'
+    bl_label = 'Pin Area'
+    mode: EnumProperty(items=(('BOX', 'Box', ''), ('LASSO', 'Lasso', '')))
+
+    @classmethod
+    def poll(cls, context):
+        return (state.root(context) is not None and context.mode == 'OBJECT'
+                and context.region_data is not None and not simulate.running())
+
+    def invoke(self, context, event):
+        root = state.root(context)
+        self.uid, self.saved = root.session_uid, root[store.PROPERTY]
+        self.region = context.region
+        self.points = [(event.mouse_region_x, event.mouse_region_y)]
+        self.handler = bpy.types.SpaceView3D.draw_handler_add(self.draw_preview, (), 'WINDOW', 'POST_PIXEL')
+        context.window_manager.modal_handler_add(self)
+        return {'RUNNING_MODAL'}
+
+    def polygon(self):
+        if self.mode == 'BOX':
+            (x, y), (u, v) = self.points[0], self.points[-1]
+            return [(x, y), (u, y), (u, v), (x, v), (x, y)]
+        return self.points + self.points[:1]
+
+    def draw_preview(self):
+        if bpy.context.region == self.region and len(self.points) > 1:
+            polygon = self.polygon()
+            pin_view.stroke(polygon, (.05, .05, .05, 1), 4)
+            pin_view.stroke(polygon, (1, .8, .16, 1), 2)
+
+    def cancel(self, context):
+        bpy.types.SpaceView3D.draw_handler_remove(self.handler, 'WINDOW')
+        state.redraw(context)
+
+    def modal(self, context, event):
+        root = state.root(context)
+        if (root is None or root.session_uid != self.uid or root[store.PROPERTY] != self.saved
+                or context.region != self.region or simulate.running()
+                or event.type in {'ESC', 'RIGHTMOUSE', 'WINDOW_DEACTIVATE', 'MIDDLEMOUSE'}):
+            self.cancel(context)
+            return {'CANCELLED'}
+        if event.type == 'MOUSEMOVE':
+            point = event.mouse_region_x, event.mouse_region_y
+            if self.mode == 'BOX':
+                self.points[1:] = [point]
+            elif np.linalg.norm(np.subtract(point, self.points[-1])) >= 2:
+                self.points.append(point)
+            context.area.tag_redraw()
+        if event.type != 'LEFTMOUSE' or event.value != 'RELEASE':
+            return {'RUNNING_MODAL'}
+        self.cancel(context)
+        self.points.append((event.mouse_region_x, event.mouse_region_y))
+        garment = store.load(root)
+        try:
+            areas = pin_view.areas(context, root, self.polygon())
+            if not areas:
+                self.report({'INFO'}, 'Drag around points on active cloth')
+                return {'CANCELLED'}
+            for piece, area in areas.items():
+                pin = pins.add_area(garment, piece, area, context.scene.designblender_pin.hold)
+        except ValueError as error:
+            self.report({'INFO'}, str(error))
+            return {'CANCELLED'}
+        select(context, pin.id)
+        save(context, garment, undo='Box pin' if self.mode == 'BOX' else 'Lasso pin')
+        return {'FINISHED'}
+
+
+class DESIGNBLENDER_OT_select_pin(Operator):
+    """Select a pin, including one that is turned off"""
+    bl_idname = 'designblender.select_pin'
+    bl_label = 'Select Pin'
+    pin_id: StringProperty()
+
+    def execute(self, context):
+        global selected
+        member = _current(context)[0]
+        selected = member.root if member else state.root(context).name, self.pin_id
+        state.redraw(context)
+        return {'FINISHED'}
+
+
+class DESIGNBLENDER_OT_edit_pin(Operator):
+    """Turn a pin on or off, remove it, or clear all pins on this garment"""
+    bl_idname = 'designblender.edit_pin'
+    bl_label = 'Edit Pins'
+    action: EnumProperty(items=(('TOGGLE', 'Toggle Pin', ''), ('REMOVE', 'Remove Pin', ''),
+                                ('CLEAR', 'Clear All Pins', '')))
+
+    @classmethod
+    def poll(cls, context):
+        return state.root(context) is not None
+
+    def execute(self, context):
+        member, shown, pin = _current(context)
+        garment = copy.deepcopy(shown) if member else store.load(state.root(context))
+        if self.action == 'CLEAR':
+            pins.delete(garment, [p.id for piece in garment.pieces for p in piece.pins])
+        elif pin is None:
+            return {'CANCELLED'}
+        elif self.action == 'REMOVE':
+            pins.delete(garment, [pin.id])
+        else:
+            pins.set(garment, [pin.id], enabled=not pin.enabled)
+        save(context, garment, undo='Clear all pins' if self.action == 'CLEAR' else 'Edit pin', member=member)
+        return {'FINISHED'}
+
+
+def _name(piece, pin):
+    if pin.path:
+        kind = 'Line' if any(line.id == pin.path for line in piece.lines) else 'Edge'
+    else:
+        kind = 'Area' if pin.area else 'Spot'
+    return f"{piece.name} · {kind} {pin.id.split('-')[-1]}"
+
+
+class DESIGNBLENDER_MT_pins(Menu):
+    bl_label = 'Select Pin'
+
+    def draw(self, context):
+        _, garment, _ = _current(context)
+        for piece in garment.pieces:
+            for pin in piece.pins:
+                self.layout.operator('designblender.select_pin', text=_name(piece, pin),
+                    icon='CHECKBOX_HLT' if pin.enabled else 'CHECKBOX_DEHLT').pin_id = pin.id
+
+
+class BoxPinTool(WorkSpaceTool):
+    bl_idname = 'designblender.box_pin_tool'
+    bl_label = 'Box Pin'
+    bl_description = 'Drag a box to pin visible cloth points. Use X-Ray to pin through folds'
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+    bl_icon = 'ops.generic.select_box'
+    bl_cursor = 'CROSSHAIR'
+    bl_keymap = (('designblender.pin_area', {'type': 'LEFTMOUSE', 'value': 'PRESS'},
+                  {'properties': [('mode', 'BOX')]}),)
+
+
+class LassoPinTool(WorkSpaceTool):
+    bl_idname = 'designblender.lasso_pin_tool'
+    bl_label = 'Lasso Pin'
+    bl_description = 'Draw around visible cloth points to pin them. Use X-Ray to pin through folds'
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+    bl_icon = 'ops.generic.select_lasso'
+    bl_cursor = 'CROSSHAIR'
+    bl_keymap = (('designblender.pin_area', {'type': 'LEFTMOUSE', 'value': 'PRESS'},
+                  {'properties': [('mode', 'LASSO')]}),)
+
+
+class DESIGNBLENDER_PT_pattern_pins(Panel):
+    bl_space_type = 'NODE_EDITOR'
+    bl_region_type = 'HEADER'
+    bl_label = 'Pins'
+    bl_ui_units_x = 13
+
+    def draw(self, context):
+        garment = state.garment(context)
+        layout = self.layout
+        choices = _path_choices(garment)
+        if not any(choices.values()):
+            layout.label(text='Select edges or internal lines')
+        layout.prop(context.scene.designblender_pin, 'hold', expand=True)
+        for kind, label in (('edge', 'Pin Selected Edges'), ('line', 'Pin Selected Lines')):
+            row = layout.row()
+            row.enabled = choices[kind]
+            row.operator('designblender.pin_paths', text=label, icon='PINNED').kind = kind
+
+
+def _header(self, context):
+    if pattern_editor.is_pattern_editor(context) and state.garment(context):
+        self.layout.popover('DESIGNBLENDER_PT_pattern_pins', icon='PINNED')
 
 
 class AddPinTool(WorkSpaceTool):
@@ -224,33 +489,58 @@ class DESIGNBLENDER_PT_pins(Panel):
 
     def draw(self, context):
         layout = self.layout
+        settings = context.scene.designblender_pin
+        layout.label(text='New Pins')
+        layout.prop(settings, 'hold', expand=True)
         if simulate.running():
             layout.label(text='Drag cloth and press P to pin it')
         else:
-            layout.operator('wm.tool_set_by_id', text='Add Pin').name = AddPinTool.bl_idname
-            layout.label(text='Or point at cloth and press P')
-        layout.label(text='Drag a pin to move it')
-        layout.label(text='Alt-click a pin to remove it')
-        layout.label(text='S: Stay in place   B: Stay on the body')
-        member = selected_member()
-        garment = member.garment if member else display(context)[0]
-        chosen = selected[1] if member else selection(context)
+            tool = context.workspace.tools.from_space_view3d_mode('OBJECT', create=False)
+            row = layout.row(align=True)
+            for cls, label in ((AddPinTool, 'Spot'), (BoxPinTool, 'Box'), (LassoPinTool, 'Lasso')):
+                row.operator('wm.tool_set_by_id', text=label,
+                             depress=bool(tool and tool.idname == cls.bl_idname)).name = cls.bl_idname
+            if tool and tool.idname in {BoxPinTool.bl_idname, LassoPinTool.bl_idname}:
+                layout.label(text='Drag to pin • X-Ray pins through')
+            else:
+                layout.label(text='Or point at cloth and press P')
+        member, garment, pin = _current(context)
         if member and member.root != state.root(context).name:
             layout.label(text=member.root)
-        pin = next((p for piece in garment.pieces for p in piece.pins if p.id == chosen), None)
+        count = sum(len(piece.pins) for piece in garment.pieces)
+        if not count:
+            return
+        layout.separator()
+        label = next((_name(piece, pin) for piece in garment.pieces if pin in piece.pins), 'Select Pin')
+        layout.menu('DESIGNBLENDER_MT_pins', text=label)
         if pin:
-            for hold, label in (('space', 'Stay in place'), ('body', 'Stay on the body')):
-                layout.operator('designblender.pin_hold', text=label, depress=pin.hold == hold).hold = hold
+            row = layout.row(align=True)
+            row.operator('designblender.edit_pin', text='Enabled', depress=pin.enabled,
+                         icon='CHECKBOX_HLT' if pin.enabled else 'CHECKBOX_DEHLT').action = 'TOGGLE'
+            row.operator('designblender.edit_pin', text='', icon='TRASH').action = 'REMOVE'
+            row = layout.row(align=True)
+            for hold, name, _ in _HOLDS:
+                row.operator('designblender.pin_hold', text=name, depress=pin.hold == hold).hold = hold
+            if pin.position is not None:
+                layout.prop(settings, 'radius')
+                layout.label(text='Drag the mark to move it')
+        layout.operator('designblender.edit_pin', text=f'Clear All ({count})').action = 'CLEAR'
 
 
-_CLASSES = (DESIGNBLENDER_OT_add_pin, DESIGNBLENDER_OT_move_pin, DESIGNBLENDER_OT_pin_hold, DESIGNBLENDER_PT_pins)
+_CLASSES = (PinSettings, DESIGNBLENDER_OT_add_pin, DESIGNBLENDER_OT_move_pin, DESIGNBLENDER_OT_pin_hold,
+            DESIGNBLENDER_OT_pin_paths, DESIGNBLENDER_OT_pin_area, DESIGNBLENDER_OT_select_pin,
+            DESIGNBLENDER_OT_edit_pin, DESIGNBLENDER_MT_pins, DESIGNBLENDER_PT_pattern_pins, DESIGNBLENDER_PT_pins)
 
 
 def register():
     global _draw
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    bpy.types.Scene.designblender_pin = PointerProperty(type=PinSettings)
+    bpy.types.NODE_HT_header.append(_header)
     bpy.utils.register_tool(AddPinTool, separator=True)
+    bpy.utils.register_tool(BoxPinTool, after={AddPinTool.bl_idname})
+    bpy.utils.register_tool(LassoPinTool, after={BoxPinTool.bl_idname})
     _draw = bpy.types.SpaceView3D.draw_handler_add(pin_view.draw, (), 'WINDOW', 'POST_PIXEL')
     config = bpy.context.window_manager.keyconfigs.addon
     if config:
@@ -264,11 +554,16 @@ def register():
 
 def unregister():
     global selected
+    bpy.types.NODE_HT_header.remove(_header)
     for keymap, item in _keymaps:
         keymap.keymap_items.remove(item)
     _keymaps.clear()
     bpy.types.SpaceView3D.draw_handler_remove(_draw, 'WINDOW')
+    pin_view._boundaries.clear()
+    bpy.utils.unregister_tool(LassoPinTool)
+    bpy.utils.unregister_tool(BoxPinTool)
     bpy.utils.unregister_tool(AddPinTool)
+    del bpy.types.Scene.designblender_pin
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
     selected = None

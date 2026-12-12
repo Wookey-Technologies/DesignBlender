@@ -8,7 +8,7 @@ import math
 import numpy as np
 
 from .. import solver
-from ..core import buttons, curves, editing, layers, measure, sewing, tacks
+from ..core import buttons, curves, editing, layers, measure, pins, sewing, tacks
 from ..core.seam_gaps import MAX_SEAM_GAP
 from ..solver import tacks as tack_hold
 from . import sansar, sansar_glb as glb, sansar_v2_bands, sansar_v2_check
@@ -232,8 +232,17 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             continue
         faces = mesh.triangles[mesh.triangle_piece == mesh.pieces.index(piece.id)]
         flat = mesh.rest[faces]
-        grips = [(pin.id, pin.position, pin.radius, 'pin' if pin.hold == 'space' else 'body')
-                 for pin in piece.pins if pin.enabled]
+        grips = []
+        for pin in piece.pins:
+            if not pin.enabled:
+                continue
+            kind = 'pin' if pin.hold == 'space' else 'body'
+            if pin.position is not None:
+                grips.append((pin.id, pin.position, pin.radius, kind))
+            else:
+                ids = np.unique(binding[pins.vertices(piece, pin, mesh)])
+                if len(ids):
+                    attachments.append(dict(name=pin.id, kind=kind, particles=listing(ids)))
         grips += [(tack.id, point.position, tack_hold.RADIUS, 'body') for tack in garment.tacks if tack.b is None
                   for point in piece.tack_points if point.id == tack.a]
         for name, position, radius, kind in grips:
