@@ -2,7 +2,7 @@
 """Drape and stretch every built-in fabric the way textile labs do.
 
 Run with Blender --background --factory-startup --python tests/measure_fabric_drape.py
-Add `-- lab`, `-- drape` or `-- stretch` for one part. docs/fabrics.md lists the results.
+Add `-- lab`, `-- drape`, `-- order` or `-- stretch` for one part. See docs/fabrics.md.
 """
 from dataclasses import replace
 import math
@@ -19,7 +19,9 @@ from designblender.blender import fabric_swatch
 from designblender.blender.delaunay import cdt
 from designblender.core import document, editing, fabrics, meshing
 
-RADIUS, PLATE = .15, .09  # Cusick test: 30 cm of cloth on an 18 cm plate
+RADIUS, PLATE = fabric_swatch.RADIUS, fabric_swatch.PLATE
+ORDER = ("Crepe de Chine", "Jersey Knit", "Cotton Poplin", "Denim", "Canvas", "Leather")
+STARTS = ("flat", "waves", "waves 2", "hanging", "hanging with waves")
 
 # Weight (g/m2), average bend (uN m), shear (N/m), measured drape coefficient (%)
 # and folds of fabrics in the Leeds thesis named in docs/fabrics.md. Bend, shear
@@ -49,8 +51,10 @@ def coefficient(points, triangles):
         u = ((bx - x) * (cy - y) - (by - y) * (cx - x)) / area
         v = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) / area
         shadow[low[1]:high[1], low[0]:high[0]] |= (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
-    plate = math.pi * PLATE ** 2
-    return (shadow.sum() * (size / cells) ** 2 - plate) / (math.pi * RADIUS ** 2 - plate)
+    step = size / cells
+    squared = ((np.arange(cells) + .5 - cells / 2) * step) ** 2
+    outside = squared[:, None] + squared[None, :] > PLATE ** 2
+    return np.count_nonzero(shadow & outside) * step ** 2 / (math.pi * (RADIUS ** 2 - PLATE ** 2))
 
 
 def folds(rest, points):
@@ -65,8 +69,27 @@ def folds(rest, points):
     return 0 if np.ptp(out) < .002 else int(np.sum(above & ~np.roll(above, 1)))
 
 
-def drape(fabric):
-    rest, points, triangles = fabric_swatch.drape(fabric, RADIUS, PLATE, seconds=2)
+def starting_shape(fabric, start, spacing):
+    if start not in STARTS:
+        raise ValueError(f"Unknown starting shape: {start}")
+    data = fabric_swatch.swatch(fabric, spacing=spacing, seed=2 if start == "waves 2" else 1)
+    if start in ("flat", "hanging"):
+        data.positions[:, 2] = 0
+    if start in ("hanging", "hanging with waves"):
+        # Tilt the free radius down, keeping its length (a 3-4-5 triangle).
+        radius = np.linalg.norm(data.rest, axis=1)
+        overhang = np.where(data.locked, 0, radius - PLATE)
+        data.positions[:, :2] *= (1 - .4 * overhang / (PLATE + overhang))[:, None]
+        data.positions[:, 2] -= .8 * overhang
+    return data
+
+
+def drape(fabric, start="waves", spacing=fabric_swatch.SPACING):
+    if start == "waves":
+        rest, points, triangles = fabric_swatch.drape(fabric, spacing=spacing)
+    else:
+        data = starting_shape(fabric, start, spacing)
+        rest, points, triangles = data.rest, fabric_swatch.settle(data), data.triangles
     return 100 * coefficient(points, triangles), folds(rest, points)
 
 
@@ -106,7 +129,14 @@ def presets():
 
 
 def main():
-    part = sys.argv[-1] if sys.argv[-1] in ("lab", "drape", "stretch") else None
+    part = sys.argv[-1] if sys.argv[-1] in ("lab", "drape", "order", "stretch") else None
+    if part in (None, "order"):
+        print("| Start | " + " | ".join(ORDER) + " |")
+        for start in STARTS:
+            values = [drape(fabrics.add_fabric(document.new_garment("Drape"), name), start)[0] for name in ORDER]
+            print(f"| {start} | " + " | ".join(f"{dc:.2f}" for dc in values) + " |", flush=True)
+            if not np.all(np.diff(values) > 0):
+                raise AssertionError(f"Unexpected drape order from {start}")
     if part in (None, "lab"):
         print("| Lab fabric | Bending length (cm) | Lab drape (%) | Drape (%) | Lab folds | Folds |")
         for name, (weight, bend, shear, wanted, waves) in LAB.items():
@@ -118,7 +148,7 @@ def main():
         print("| Fabric | Bending length (cm) | Drape (%) | Folds |")
         for fabric in presets():
             found, count = drape(fabric)
-            print(f"| {fabric.name} | {bending_length(fabric):.1f} | {found:.0f} | {count} |", flush=True)
+            print(f"| {fabric.name} | {bending_length(fabric):.1f} | {found:.1f} | {count} |", flush=True)
     if part in (None, "stretch"):
         print("| Fabric | Warp stretch (%) | Weft stretch (%) | Expected |")
         for fabric in presets():

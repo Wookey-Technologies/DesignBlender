@@ -503,7 +503,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==22,"Moving body contact needs library version 22");
+    require(dbs_version()==24,"The solver with static fabric swatches needs library version 24");
     for(bool still : {false,true})
     {
         dbs_session s(1);

@@ -15,6 +15,7 @@ the add-on still works and the solver reports that it is unavailable.
 See [small-detail measurements](SMALL_DETAILS.md) for the measured effects of
 clipped corners, darts and other short edges on falling and settled drape.
 See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.
+See [fabric drape](DRAPE.md) for cantilever measurements and the static swatch solve.
 See [self-impact measurements](SELF_IMPACT.md) for fast falls, layering and grabs.
 See [held-band measurements](HELD_BANDS.md) for body support, spacing and restart behavior.
 See [live Fit](FIT.md) for rest-size updates, stretch limits and reference measurements.
