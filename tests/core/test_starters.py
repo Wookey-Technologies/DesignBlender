@@ -513,7 +513,7 @@ class StarterHelpersTest(unittest.TestCase):
         end_sec = starters.cross_section_at_offset(prep, None, sec, 0.24)
         self.assertIsNotNone(end_sec)
 
-        for kind in ("tube", "skirt", "scarf", "poncho"):
+        for kind in ("tube", "skirt", "scarf"):
             props = starters.around_body_properties(
                 kind, sec, drag_offset=0.24, end_section=end_sec, body_scale=1.0,
                 panels=3 if kind == "tube" else None,
@@ -527,6 +527,10 @@ class StarterHelpersTest(unittest.TestCase):
                 self.assertLess(props["end_girth"], props["start_girth"])
                 # Chord direction aligns with the cone Z axis.
                 self.assertGreater(abs(props["frame_direction"][2]), 0.99)
+
+        for kind in starters.HUMAN_GUIDE_KINDS:
+            with self.assertRaisesRegex(starters.StarterError, "Manual at Cursor.*G/R/S"):
+                starters.around_body_properties(kind, sec)
 
     def test_tiny_drag_measures_a_tube_instead_of_using_the_click_length(self):
         vertices, triangles = _make_cylinder(radius=.0014, length=.006, n_seg=24, n_rings=8)

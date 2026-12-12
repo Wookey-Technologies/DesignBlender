@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import bmesh
 import bpy
@@ -89,6 +90,39 @@ class StarterBlenderTest(unittest.TestCase):
         starter_tools._custom_starters_dir = Path(self._tmp.name)
         self.addCleanup(setattr, starter_tools, "_custom_starters_dir", None)
 
+    def test_automatic_tshirt_aligns_to_turned_body_and_can_start_sewing(self):
+        form = make_standing_body('Turned', facing_y=-1)
+        form.data.remesh_voxel_size = .018
+        bpy.context.view_layer.objects.active = form
+        form.select_set(True)
+        bpy.ops.object.voxel_remesh()
+        form.rotation_euler.z = math.radians(25)
+        bpy.context.view_layer.update()
+        bpy.context.scene.designblender.body = form
+        bpy.context.scene.designblender_placement.facing = 'AUTO'
+
+        # With unaligned measurements the sleeves pierce the front and back.
+        before = set(bpy.data.objects)
+        with patch.object(starter_tools, '_turned_body', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'pieces cross.*Manual at Cursor'):
+                bpy.ops.designblender.add_starter(kind='tshirt')
+        self.assertEqual(set(bpy.data.objects), before)
+        self.assertIsNone(state.root(bpy.context))
+
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        mesh, positions, _ = shape_object.starting_shape(root, garment)
+        self.assertEqual(checks.check_cloth_crossings(positions, mesh.triangles).count, 0)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+        cloth, _ = solver.cloth_input(garment, mesh, positions, np.array(root.matrix_world))
+        simulation = solver.backend().start(cloth, [skin], 0., None)
+        try:
+            simulation.step(1 / 120)
+            self.assertTrue(np.isfinite(simulation.positions()).all())
+        finally:
+            simulation.close()
+
     def test_explicit_facing_survives_rotating_the_body_for_measurement(self):
         for feet, setting, expected in ((-1, 'POS_Y', 1), (0, 'NEG_Y', -1)):
             with self.subTest(feet=feet, setting=setting):
@@ -121,12 +155,15 @@ class StarterBlenderTest(unittest.TestCase):
         self.assertTrue(all(p.placement is not None and p.placement.guide is not None for p in g.pieces))
         self.assertIsNotNone(shape_object.find(root))
 
-        # Non-human rotated body: T-shirt falls back to free placement around cursor as one group.
+        # A non-human body needs an explicit manual start at the cursor.
         limb = _make_cylinder_obj("Alien", r0=0.20, r1=0.14, length=0.85, rot=(0.4, 0.3, 0.9))
         bpy.context.scene.designblender.body = limb
         bpy.context.scene.designblender.garment = None
         bpy.context.scene.cursor.location = Vector((1.2, -0.5, 0.8))
-        self.assertEqual(bpy.ops.designblender.add_starter(kind="tshirt"), {"FINISHED"})
+        with self.assertRaisesRegex(RuntimeError, "Manual at Cursor.*G/R/S"):
+            bpy.ops.designblender.add_starter(kind="tshirt")
+        self.assertIsNone(state.root(bpy.context))
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="tshirt", manual_placement=True), {"FINISHED"})
         root2 = state.root(bpy.context)
         self.assertIsNotNone(root2)
         g2 = store.load(root2)
@@ -504,11 +541,14 @@ class StarterBlenderTest(unittest.TestCase):
         # Must fit Human B at x ~ 2.0, NOT reuse Human A's guides at x ~ 0.0!
         self.assertAlmostEqual(float(pos_b[:, 0].mean()), 2.0, delta=0.15)
 
-        # Switching Body to a non-human limb must NOT reuse Human B's guides (falls back to cursor + INFO).
+        # Switching Body to a non-human limb cannot reuse Human B's guides.
         limb = _make_cylinder_obj("Alien", r0=0.15, r1=0.10, length=0.70, rot=(0.5, 0.3, 0.8), loc=(0.0, 0.0, 0.5))
         bpy.context.scene.designblender.body = limb
         bpy.context.scene.cursor.location = Vector((-1.5, 0.5, 0.3))
-        self.assertEqual(bpy.ops.designblender.add_starter(kind="sleeveless_top"), {"FINISHED"})
+        with self.assertRaisesRegex(RuntimeError, "Manual at Cursor"):
+            bpy.ops.designblender.add_starter(kind="sleeveless_top")
+        self.assertEqual(state.root(bpy.context), root_b)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="sleeveless_top", manual_placement=True), {"FINISHED"})
         root_alien = state.root(bpy.context)
         self.assertEqual(store.load(root_alien).guides, [])
         self.assertTrue(np.allclose(root_alien.location, (-1.5, 0.5, 0.3), atol=1e-4))

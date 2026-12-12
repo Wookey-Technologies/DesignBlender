@@ -308,15 +308,19 @@ def _turned_body(surface):
     return SimpleNamespace(positions=surface.positions @ back, triangles=surface.triangles), back
 
 
+def _fit_starter_guides(surface):
+    fitted = body_guides.fit(surface.positions, surface.triangles)
+    body_guides.check_starter_fit(surface.positions, surface.triangles, fitted)
+    return fitted
+
+
 def _try_human_guides(context):
     """Return `(guides, facing_y, body_surface, rigid_transform)`.
 
     When a Body is chosen, always fits the Body afresh (never reusing guides
-    from another garment). A body that does not stand across X is measured
-    turned: the guides and surface are then for the turned body, and the rigid
-    transform turns them back. Reuses the current garment's guides only when no
-    Body is chosen, accounting for the current garment Empty's move, rotation
-    and uniform scale.
+    from another garment). Align the body for measurement and turn the
+    garment back afterwards. Without a Body, reuse the current garment's
+    guides with its Empty's move, rotation and uniform scale.
     """
     target = context.scene.designblender.body
     facing_setting = context.scene.designblender_placement.facing if hasattr(context.scene, "designblender_placement") else "AUTO"
@@ -333,17 +337,20 @@ def _try_human_guides(context):
             return None, facing_y, None, None
         turned = _turned_body(surface)
         rigid = None
-        if turned is not None:
-            surface, rigid = turned[0], (np.zeros(3), turned[1])
+        try:
+            if turned is not None:
+                # Alignment must not make an unsupported automatic start eligible.
+                if facing_setting == "AUTO":
+                    _fit_starter_guides(surface)
+                surface, rigid = turned[0], (np.zeros(3), turned[1])
+            fitted = _fit_starter_guides(surface)
+        except body_guides.GuideError:
+            return None, facing_y, surface, rigid
         if facing_setting == "AUTO":
             try:
                 facing_y = body.facing(surface.positions, surface.triangles)
             except body.BodyError:
                 facing_y = 1
-        try:
-            fitted = body_guides.fit(surface.positions, surface.triangles)
-        except body_guides.GuideError:
-            return None, facing_y, surface, rigid
         guides = [
             document.Guide(
                 f"guide-{idx}", name,
@@ -708,14 +715,23 @@ class _MeasurementProps:
                         starters.transform_garment_placement(garment, rigid[0], rigid[1])
                     placed_at_cursor = False
                 else:
-                    root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
-                    placed_at_cursor = True
+                    raise StarterError("Human guides cannot place this starter on this body with matching openings. "
+                                       + starters.MANUAL_PLACEMENT)
             elif self.use_frame:
                 root_mat = _frame_matrix(self.frame_center, self.frame_direction, self.frame_radial)
             else:
                 root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
                 placed_at_cursor = True
-            unclear = _clear_garment_against_body(context, garment, root_matrix=root_mat)
+            manual = getattr(self, "manual_placement", False)
+            unclear = [] if manual else _clear_garment_against_body(context, garment, root_matrix=root_mat)
+            if self.use_guides and context.scene.designblender.body is not None:
+                problems = starters.placement_problems(
+                    garment, self.kind, *starters.placement_section(self.kind, garment.guides))
+                if unclear or problems:
+                    why = "; ".join(problems) if problems else "Some pieces cannot clear the body"
+                    raise StarterError(why + ". " + starters.MANUAL_PLACEMENT)
+            if self.use_guides and starters._pieces_cross(garment, meshing.build(garment, cdt), np.eye(4)):
+                raise StarterError("The starting pieces cross. Adjust the measurements. " + starters.MANUAL_PLACEMENT)
             _install_garment(context, garment, root_matrix=root_mat, add_to_current=self.add_to_current)
         except (StarterError, EditError, document.DocumentError, placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
@@ -737,8 +753,8 @@ def _placement_report(kind, has_body, at_cursor, unclear):
     if has_body and at_cursor:
         if kind in HUMAN_GUIDE_KINDS:
             cursor_note = (
-                "Human guides did not fit this body; added at the 3D cursor. "
-                "Move, rotate and scale the garment around the body."
+                "Manual start at the 3D cursor. Place pieces around the body with G/R/S "
+                "and check the openings; use pins before simulating."
             )
         else:
             cursor_note = (
@@ -764,11 +780,19 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
     bl_label = "Add Starter Garment"
     bl_options = {"REGISTER", "UNDO"}
 
+    manual_placement: BoolProperty(
+        name="Manual at Cursor",
+        description="Draft at the 3D cursor for hand placement with G/R/S and pins",
+        default=False,
+        options={"HIDDEN", "SKIP_SAVE"},
+    )
+
     def _init_from_scene(self, context, respect_set=False):
-        force_free = respect_set and (
+        force_free = self.manual_placement or respect_set and (
             (self.properties.is_property_set("use_guides") and not self.use_guides)
             or (self.properties.is_property_set("use_frame") and self.use_frame)
         )
+        self.manual_placement = force_free
         self.use_guides = False
         self.use_frame = False
         self.at_cursor = False
@@ -791,6 +815,8 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
                 self.frame_radial = (0.0, 1.0, 0.0)
             self.use_frame = True
             self.at_cursor = True
+            if context.scene.designblender.body is not None and self.kind in HUMAN_GUIDE_KINDS and not force_free:
+                self.use_guides = True
 
         for key, val in defaults.items():
             prop = "poncho_style" if key == "style" else key
@@ -945,14 +971,9 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
             return
         self._last_hover_co = pt
         if self.kind not in AROUND_BODY_KINDS:
-            # Show a small marker ring around the clicked point for non-cross-section starters.
-            n = np.array(norm, dtype=float)
-            e1, e2 = body_guides._plane_basis(n)
-            r = 0.025 * _body_scale(context)
-            angs = np.linspace(0.0, math.tau, 24, endpoint=False)
-            self._preview_loop = pt[None, :] + r * (np.cos(angs)[:, None] * e1[None, :] + np.sin(angs)[:, None] * e2[None, :])
-            self._preview_section = starters.CrossSection(pt, pt, np.array([0.0, 0.0, 1.0]), 0.0, r, r, self._preview_loop, e1)
-            self._preview_message = f"Click on body to place {dict((k, l) for k, l, _ in STARTER_KINDS)[self.kind]} — Esc to cancel"
+            self._preview_loop = None
+            self._preview_section = None
+            self._preview_message = "This starter needs fitted guides or Manual at Cursor — Esc to cancel"
             context.area.header_text_set(self._preview_message)
             context.area.tag_redraw()
             return
@@ -1026,6 +1047,10 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
                 self.kind = choice
             else:
                 self.kind = "tube"
+        if self.kind not in AROUND_BODY_KINDS:
+            self.report({"ERROR"}, "Around Body cannot infer this starter's openings from one skin point. "
+                        + starters.MANUAL_PLACEMENT)
+            return {"CANCELLED"}
         target = context.scene.designblender.body
         try:
             self._collision = body.read(context, target, require_closed=True)
@@ -1086,6 +1111,10 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, context):
+        if self.kind not in AROUND_BODY_KINDS:
+            self.report({"ERROR"}, "Around Body cannot infer this starter's openings from one skin point. "
+                        + starters.MANUAL_PLACEMENT)
+            return {"CANCELLED"}
         return self._run_draft_and_install(context)
 
     def draw(self, context):
@@ -1282,6 +1311,11 @@ class DESIGNBLENDER_PT_starters(Panel):
             add.kind = choice
         around = row.operator(DESIGNBLENDER_OT_starter_around_body.bl_idname, text="Around Body", icon="MESH_CIRCLE")
         around.kind = choice if choice in STARTER_IDS else "tube"
+
+        if not is_saved:
+            manual = layout.operator(DESIGNBLENDER_OT_add_starter.bl_idname, text="Manual at Cursor")
+            manual.kind = choice
+            manual.manual_placement = True
 
         row = layout.row(align=True)
         row.operator(DESIGNBLENDER_OT_save_starter.bl_idname, text="Save as Starter", icon="FILE_TICK")
