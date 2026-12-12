@@ -389,6 +389,16 @@ class CrossSectionFinderTest(unittest.TestCase):
         self.assertGreater(abs(float(sec.direction @ tang)), 0.95)
         self.assertLess(float(np.linalg.norm(sec.center - 0.35 * rad)), 0.01)
 
+    def test_drag_follows_a_long_taper_in_both_directions(self):
+        mesh = starters.prepare_cross_section_mesh(*_make_cylinder(.06, .48, r_top=.008))
+        for start, end in ((-.19, .21), (.21, -.19)):
+            section = mesh.find_cross_section([.034 - start * .052 / .48, 0., start])
+            sampled = mesh.cross_section_at_offset(section, (end - start) * section.direction[2])
+            self.assertIsNotNone(sampled)
+            girth, center, _, _ = sampled
+            self.assertAlmostEqual(girth / math.tau, .034 - end * .052 / .48, delta=.001)
+            np.testing.assert_allclose(center, [0., 0., end], atol=.001)
+
     def test_y_branch_isolates_clicked_limb(self):
         trunk = _make_cylinder(radius=0.09, length=0.60, transform=_rot_matrix((0, 0, 1), 0.0, (0, 0, 0.30)))
         left_arm = _make_cylinder(radius=0.055, length=0.55, transform=_rot_matrix((0, 1, 0), math.radians(38), (0.18, 0, 0.72)))
@@ -437,6 +447,38 @@ class CrossSectionFinderTest(unittest.TestCase):
         expected = (8.0 * math.pi / 3.0) * 0.10
         self.assertAlmostEqual(sec.girth, expected, delta=0.05 * expected)
         self.assertGreater(abs(float(sec.direction[2])), 0.96)
+
+    def test_short_stub_on_a_wider_closed_part(self):
+        # The stub is shorter than its radius and overlaps the other part.
+        base = _make_cylinder(.15, .32, n_seg=18, n_rings=4)
+        stub, faces = _make_cylinder(.04, .025, n_seg=24, n_rings=4)
+        center = np.array([0., 0., .166])
+        vertices, triangles = _merge_meshes(base, (stub + center, faces))
+        for angle in (0., 1.23, 2.7):
+            with self.subTest(angle=angle):
+                turn = _rot_matrix((.4, .5, .9), angle)[:3, :3]
+                mesh = starters.prepare_cross_section_mesh(vertices @ turn.T, triangles)
+                section = mesh.find_cross_section(turn @ (center + [.04, 0., 0.]))
+                self.assertAlmostEqual(section.radius, .04, delta=.001)
+                np.testing.assert_allclose(section.center @ turn, center, atol=.001)
+                self.assertGreater(abs(section.direction @ turn[:, 2]), .999)
+                # Dragging into the base must not measure the wider part.
+                self.assertIsNone(mesh.cross_section_at_offset(section, -.06 * (section.direction @ turn[:, 2])))
+
+    def test_open_wall_cannot_borrow_a_loop_from_a_nearby_closed_part(self):
+        wall = _make_half_cylinder(radius=.1, n_seg=21)
+        inside = _make_cylinder(radius=.0995)
+        vertices, triangles = _merge_meshes(wall, inside)
+        with self.assertRaisesRegex(StarterError, "No closed loop"):
+            starters.find_cross_section(vertices, triangles, [0., .1, 0.])
+
+    def test_drag_past_a_tip_does_not_jump_to_a_parallel_part(self):
+        near = _make_cylinder(.04, .18)
+        far, faces = _make_cylinder(.04, .6)
+        mesh = starters.prepare_cross_section_mesh(*_merge_meshes(near, (far + [.12, 0., 0.], faces)))
+        section = mesh.find_cross_section([.04, 0., 0.])
+        self.assertIsNotNone(mesh.cross_section_at_offset(section, .06))
+        self.assertIsNone(mesh.cross_section_at_offset(section, .22))
 
 
 # --- Human guide integration, ID renewal and merging --------------------------

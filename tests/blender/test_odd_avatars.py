@@ -24,6 +24,58 @@ class OddAvatarTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
         body._cache.clear()
 
+    def _check_branch(self, name, part, base, axis, radius):
+        avatar = odd_avatars.build(name)
+        axis = np.array(axis) / np.linalg.norm(axis)
+        surface = body.read(bpy.context, avatar.object, require_closed=False)
+        tree = BVHTree.FromPolygons(surface.positions.tolist(), surface.triangles.tolist(), all_triangles=True)
+        point, normal, _, _ = tree.find_nearest(Vector(avatar.parts[part][0]))
+        point, normal = np.array(point), np.array(normal)
+        section = starters.find_cross_section(surface.positions, surface.triangles, point, normal)
+        self.assertLess(starters._loop_point_distance(section.loop, point), 1e-6)
+        self.assertAlmostEqual(section.radius, radius, delta=.006)
+        self.assertLess(np.linalg.norm(np.cross(section.center - base, axis)), .01)
+        self.assertGreater(section.direction @ axis, .98)
+
+        turn = np.array(Matrix.Rotation(1.9, 3, Vector((2, -1, 3))))
+        turned = starters.find_cross_section(surface.positions @ turn.T, surface.triangles,
+                                             turn @ point, turn @ normal)
+        np.testing.assert_allclose(turned.center @ turn, section.center, atol=.001)
+        np.testing.assert_allclose(turned.direction @ turn, section.direction, atol=.02)
+        self.assertAlmostEqual(turned.girth, section.girth, delta=.002)
+
+        # Check the actual panels against the modeled branch, independently
+        # of the ring the operator chose and of Check Garment.
+        root, messages = dressing.start(bpy.context, avatar, 'tube', part)
+        self.assertFalse(messages)
+        _, mesh, positions = dressing.drape(root)
+        self.assertTrue(dressing.surrounds(positions, mesh.triangles, base, axis))
+        self.assertGreater(np.array(root.matrix_world)[:3, 2] @ axis, .98)
+        self.assertLess(np.linalg.norm(np.cross(positions - base, axis), axis=1).max(), 1.8 * radius)
+        cloth = BVHTree.FromPolygons(positions.tolist(), mesh.triangles.tolist(), all_triangles=True)
+        self.assertFalse(tree.overlap(cloth))
+
+    def test_tube_on_the_short_arm_and_turned_arm(self):
+        self._check_branch('uneven', 'left arm', (.15, 0., 1.32), (.574, 0., -.819), .04)
+
+    def test_tube_on_the_tail_and_turned_tail(self):
+        self._check_branch('four legs', 'tail', (-.47, 0., .67), (-.23, 0., -.10), .05)
+
+    def test_ordinary_sections_keep_their_measurements(self):
+        avatar = odd_avatars.build('person')
+        surface = body.read(bpy.context, avatar.object)
+        mesh = starters.prepare_cross_section_mesh(surface.positions, surface.triangles)
+        for part, center, axis, girth in (
+                ('left arm', (.262, 0., 1.160), (.574, 0., -.819), .244),
+                ('left leg', (.09, 0., .496), (0., 0., 1.), .387),
+                ('neck', (0., 0., 1.412), (0., 0., 1.), .365),
+                ('chest', (0., 0., 1.172), (0., 0., 1.), .842)):
+            with self.subTest(part=part):
+                section = mesh.find_cross_section(avatar.parts[part][0])
+                np.testing.assert_allclose(section.center, center, atol=.005)
+                self.assertGreater(abs(section.direction @ axis), .99)
+                self.assertAlmostEqual(section.girth, girth, delta=.006)
+
     def test_tiny_avatar_keeps_small_starter_measurements(self):
         avatar = odd_avatars.build('3 cm tall')
         root, _ = dressing.start(bpy.context, avatar, 'tube', 'left arm')

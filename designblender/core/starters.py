@@ -52,16 +52,21 @@ MANUAL_PLACEMENT = (
 
 @dataclass
 class CrossSection:
-    """Shortest closed cross-section of a surface containing a clicked point."""
+    """Closed loop through a clicked point and the local direction to follow."""
 
     point: np.ndarray      # (3,) snapped point on the surface
     center: np.ndarray     # (3,) arc-length centroid of the loop
-    direction: np.ndarray  # (3,) unit normal of the cutting plane
+    direction: np.ndarray  # (3,) unit axis, which can be oblique to the loop at a joint
     girth: float           # loop perimeter in meters
     radius: float          # equivalent circular radius, girth / (2 * pi)
     max_radius: float      # furthest loop distance from center
     loop: np.ndarray       # (k, 3) ordered loop points
-    radial: np.ndarray     # (3,) unit vector in the plane from center toward point
+    radial: np.ndarray     # (3,) from the axis toward the click
+
+    @property
+    def drag_threshold(self):
+        """A shorter drag is a click with an unsteady hand."""
+        return max(0.15 * self.radius, min(0.01, 0.3 * self.radius))
 
 
 # --- Validation and geometry helpers ------------------------------------------
@@ -374,7 +379,7 @@ def _block_triangles(mesh, block_indices):
 
 
 def _nearest_surface_point(mesh, point):
-    """Closest point on `mesh` triangles to `point`, returning (snapped, normal, distance)."""
+    """Closest point, face normal, distance and an edge of the hit triangle."""
     from . import measure
 
     delta = np.maximum(0.0, np.maximum(mesh.blk_min - point, point - mesh.blk_max))
@@ -406,8 +411,9 @@ def _nearest_surface_point(mesh, point):
     a, b, c = verts[best_tri[0]], verts[best_tri[1]], verts[best_tri[2]]
     n = np.cross(b - a, c - a)
     nl = float(np.linalg.norm(n))
-    normal = n / nl if nl > 1e-18 else np.array([0.0, 0.0, 1.0])
-    return best_q, normal, float(math.sqrt(best_d2))
+    if nl <= 1e-18:
+        raise StarterError("The clicked face has no area")
+    return best_q, n / nl, float(math.sqrt(best_d2)), b - a
 
 
 def _chain_slice_loops(verts, tri, above, c):
@@ -778,43 +784,47 @@ def _neighbor_section(mesh, center, axis, offset, ref_girth, ref_max_r, eps):
         return None
     diff = c_lp - target
     lat = float(np.linalg.norm(diff - float(diff @ axis) * axis))
-    if lat > max(0.95 * abs_off, 0.35 * ref_max_r):
+    if lat > max(0.95 * abs_off, 0.35 * ref_max_r) or lat > max(max_r, ref_max_r):
         return None
-    return c_lp, perim, max_r
+    return perim, c_lp, max_r, loop
+
+
+@dataclass
+class _SectionCut:
+    girth: float
+    normal: np.ndarray
+    loop: np.ndarray
+    center: np.ndarray
+    max_radius: float
+    cost: float
 
 
 def _refine_limb_axis(mesh, initial, evaluate_normal, eps):
-    """Align the cross-section plane square to the limb's local centerline.
-
-    Starting from the shortest-loop candidate (which isolates the limb even on
-    branches, but leans toward the narrow end of a cone), iteratively estimates
-    the limb's axis from the centers of parallel neighbor sections on both
-    sides and re-slices through the clicked point square to that axis.
-    """
+    """Square the cut to the local centerline, staying on the clicked part."""
     cur = initial
-    perim0, n0 = initial[0], initial[1]
-    scale = mesh.scale
-
+    sign = 1
+    previous = None
     for _ in range(7):
-        perim, axis, _, center, max_r = cur
-        r_eq = perim / math.tau
-        s_base = min(max(0.45 * r_eq, 0.015 * scale), 0.18 * scale)
+        axis, center = cur.normal, cur.center
+        s_base = 0.45 * cur.girth / math.tau
 
         # Prefer a symmetric pair (+s, -s) so curvature on bent tubes cancels out.
         c_pos = c_neg = None
         s_pos = s_neg = None
         for frac in (1.0, 0.5, 0.25):
             s = frac * s_base
-            rp = _neighbor_section(mesh, center, axis, s, perim, max_r, eps)
-            rm = _neighbor_section(mesh, center, axis, -s, perim, max_r, eps)
+            rp = _neighbor_section(mesh, center, axis, s, cur.girth, cur.max_radius, eps)
+            rm = _neighbor_section(mesh, center, axis, -s, cur.girth, cur.max_radius, eps)
             if rp is not None and rm is not None:
-                c_pos, s_pos = rp[0], s
-                c_neg, s_neg = rm[0], s
+                # A click without a drag follows the taper.
+                sign = -1 if rm[0] < rp[0] else 1
+                c_pos, s_pos = rp[1], s
+                c_neg, s_neg = rm[1], s
                 break
             if rp is not None and c_pos is None:
-                c_pos, s_pos = rp[0], s
+                c_pos, s_pos = rp[1], s
             if rm is not None and c_neg is None:
-                c_neg, s_neg = rm[0], s
+                c_neg, s_neg = rm[1], s
 
         if c_pos is not None and c_neg is not None:
             if abs(s_pos - s_neg) < 1e-12:
@@ -827,8 +837,10 @@ def _refine_limb_axis(mesh, initial, evaluate_normal, eps):
                     + (s_pos / (s_neg * denom)) * (center - c_neg)
                 )
         elif c_pos is not None:
+            sign = 1
             tangent = c_pos - center
         elif c_neg is not None:
+            sign = -1
             tangent = center - c_neg
         else:
             break
@@ -838,28 +850,64 @@ def _refine_limb_axis(mesh, initial, evaluate_normal, eps):
         new_axis = _unit(tangent)
         if float(new_axis @ axis) < 0.0:
             new_axis = -new_axis
-        if abs(float(new_axis @ n0)) < 0.55:
+        if abs(float(new_axis @ initial.normal)) < 0.55:
             break
 
+        # Close to a joint, alternating slices can pull toward opposite
+        # sides of the joint. Halve the turn if it reverses direction.
+        if previous is not None and (new_axis - axis) @ (axis - previous) < 0:
+            new_axis = _unit(axis + new_axis)
+        previous = axis
         ang_diff = math.acos(min(1.0, abs(float(new_axis @ axis))))
-        trial = evaluate_normal(new_axis, max_dot=0.86)
-        if trial is None or trial[0] > 1.45 * perim0:
+        trial = evaluate_normal(new_axis)
+        if trial is None or trial.girth > 1.2 * min(cur.girth, initial.girth):
             break
         cur = trial
         if ang_diff < math.radians(0.2):
             break
 
-    return cur
+    return cur, sign * cur.normal
+
+
+def _branch_section(mesh, best, evaluate_normal, surface_normal, eps):
+    """A cut square to a branch can also run through the wider part it joins.
+
+    Look for a shorter oblique loop through the same point. A slice that just
+    skims a rounded end has no similar loop one radius further out.
+    """
+    for degrees in (10, 5, 2, 1):
+        step = math.tan(math.radians(degrees))
+        normal = best.normal
+        across = _unit(np.cross(normal, surface_normal))
+        along = np.cross(normal, across)
+        for turn in (across, along):
+            normal = best.normal
+            for sign in (1, -1):
+                trial = evaluate_normal(normal + sign * step * turn)
+                if trial is not None and trial.cost < best.cost:
+                    best = trial
+
+    girth, center = best.girth, best.center
+    radius = girth / math.tau
+    for offset in (radius, -radius):
+        neighbor = _neighbor_section(mesh, center, best.normal, offset, girth, best.max_radius, eps)
+        if neighbor is None or not 0.55 * girth <= neighbor[0] <= 1.15 * girth:
+            continue
+        axis = _unit(neighbor[1] - center)
+        square = evaluate_normal(axis)
+        if square is not None and square.girth < 1.15 * girth:
+            return _refine_limb_axis(mesh, square, evaluate_normal, eps)
+        # The opening must tilt to stay clear of the joint. Follow the
+        # centers along the branch, not the normal of the tilted opening.
+        return best, axis
+    return None
 
 
 def find_cross_section(vertices, triangles, point, surface_normal=None):
-    """Find the closed cross-section loop containing `point`, square to the limb axis.
+    """Find a closed loop through the click and the local axis of that part.
 
-    Accepts either raw `(vertices, triangles)` or a pre-built `CrossSectionMesh`
-    (with `triangles=None`). Uses the shortest loop through `point` to isolate
-    the limb, then settles on the plane through `point` square to the local
-    axis from neighboring section centers. Raises StarterError when no closed
-    loop exists there (for example on an open sheet).
+    Accepts raw vertices and triangles or a prepared CrossSectionMesh.
+    Raises StarterError when no closed loop exists at the point.
     """
     mesh = vertices if isinstance(vertices, CrossSectionMesh) else prepare_cross_section_mesh(vertices, triangles)
     scale = mesh.scale
@@ -867,20 +915,19 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
     if pt.shape != (3,) or not np.isfinite(pt).all():
         raise StarterError("Clicked point must be a 3D coordinate")
 
-    snapped, tri_normal, snap_dist = _nearest_surface_point(mesh, pt)
+    snapped, tri_normal, snap_dist, edge = _nearest_surface_point(mesh, pt)
     if snap_dist > 0.05 * scale:
         raise StarterError("Point is not on the body surface")
     s_norm = _unit(surface_normal) if surface_normal is not None and np.linalg.norm(surface_normal) > 1e-9 else tri_normal
 
     eps = 1e-11 * scale
-    hit_tol = 2e-3 * scale
+    hit_tol = 1e-6 * scale
     min_perim = 1e-3 * scale
     min_area = 1e-7 * scale * scale
-    max_dot_s = 0.45  # keep initial search away from grazing/end-cap bites (~27 deg max tilt)
 
-    def evaluate_normal(normal, max_dot=max_dot_s):
+    def evaluate_normal(normal, limit=math.inf):
         n = normal / float(np.linalg.norm(normal))
-        if abs(float(n @ s_norm)) > max_dot:
+        if abs(float(n @ s_norm)) > 0.86:  # avoid grazing the skin
             return None
         e1, e2 = body_guides._plane_basis(n)
         offset = float(snapped @ n)
@@ -894,83 +941,57 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
                 best_hit = (dist, idx)
         if best_hit is None:
             return None
+        # A loop must get to its farthest point and back. Skip expensive
+        # unions of overlapping parts if even that is already too long.
+        if len(loops) > 1 and math.isfinite(limit):
+            if 2 * np.linalg.norm(loops[best_hit[1]] - snapped, axis=1).max() > limit:
+                return None
         loop = _outer_union_loop(loops, e1, e2, best_hit[1], snapped, n)
         if _loop_point_distance(loop, snapped) > hit_tol * 2.5:
             return None
         perim, area, center, max_r = _loop_metrics(loop, e1, e2)
         if perim < min_perim or area < min_area:
             return None
-        return perim, n, loop, center, max_r
+        # On a short stub, a thin slice across both end caps can be
+        # shorter than the loop around the sides. Penalize thin slices.
+        compactness = 4 * math.pi * area / perim**2
+        return _SectionCut(perim, n, loop, center, max_r, perim / compactness)
 
-    # Stage 1: coarse search perpendicular to the surface normal so end caps are not clipped.
-    t1, t2 = body_guides._plane_basis(s_norm)
-    candidates = [
-        math.cos(math.pi * i / 16.0) * t1 + math.sin(math.pi * i / 16.0) * t2
-        for i in range(16)
-    ]
+    def best_cut(normals, limit=math.inf):
+        best = None
+        for normal in normals:
+            trial = evaluate_normal(normal, limit)
+            if trial is not None and trial.cost < limit:
+                best, limit = trial, trial.cost
+        return best
 
-    scored = []
-    for cand in candidates:
-        res = evaluate_normal(cand)
-        if res is not None:
-            scored.append(res)
-    if not scored:
-        # Fallback to tilted planes only when no tangent-plane closed loop exists.
-        for tilt_deg in (20.0, 38.0):
-            rad = math.radians(tilt_deg)
-            ct, st = math.cos(rad), math.sin(rad)
-            for i in range(8):
-                ang = math.tau * i / 8
-                res = evaluate_normal(ct * (math.cos(ang) * t1 + math.sin(ang) * t2) + st * s_norm, max_dot=0.72)
-                if res is not None:
-                    scored.append(res)
-            if scored:
-                break
-    if not scored:
+    # Turn the search with the clicked face.
+    tangent = edge - (edge @ s_norm) * s_norm
+    t1 = _unit(tangent) if np.linalg.norm(tangent) > eps else body_guides._plane_basis(s_norm)[0]
+    t2 = np.cross(s_norm, t1)
+    directions = [math.cos(a) * t1 + math.sin(a) * t2 for a in np.arange(16) * math.pi / 16]
+    best = best_cut(directions)
+
+    # Only favor an oblique opening if it isolates a much smaller part.
+    tilt = math.tan(math.radians(40)) * s_norm
+    tilted = best_cut((sign * d + tilt for d in directions[::2] for sign in (1, -1)),
+                      0.65 * best.girth if best else math.inf)
+    branch = _branch_section(mesh, tilted, evaluate_normal, s_norm, eps) if tilted else None
+    if branch is not None:
+        best, direction = branch
+    elif best is not None:
+        for degrees in (5, 2):
+            step = math.tan(math.radians(degrees))
+            across = np.cross(s_norm, best.normal)
+            for sign in (1, -1):
+                trial = evaluate_normal(best.normal + sign * step * across)
+                if trial is not None and trial.cost < best.cost:
+                    best = trial
+        best, direction = _refine_limb_axis(mesh, best, evaluate_normal, eps)
+    else:
         raise StarterError("No closed loop around this point")
 
-    scored.sort(key=lambda item: item[0])
-    # Stage 2: quick 1D angular refinement in the tangent plane to isolate the limb.
-    seeds = [scored[0]]
-    for item in scored[1:]:
-        if item[0] <= 1.25 * scored[0][0] and abs(float(item[1] @ seeds[0][1])) < 0.85:
-            seeds.append(item)
-            break
-
-    best = scored[0]
-    for seed in seeds:
-        cur = seed
-        for step_deg in (5.0, 2.0):
-            step = math.radians(step_deg)
-            for _ in range(3):
-                improved = False
-                # Rotate around s_norm first (stays clear of caps), then allow small tilt only if needed.
-                tang_perp = np.cross(s_norm, cur[1])
-                tp_len = float(np.linalg.norm(tang_perp))
-                dirs = (tang_perp / tp_len, -tang_perp / tp_len) if tp_len > 1e-6 else ()
-                for dvec in dirs:
-                    trial = cur[1] + step * dvec
-                    res = evaluate_normal(trial)
-                    if res is not None and res[0] < cur[0] - 1e-4 * cur[0]:
-                        cur = res
-                        improved = True
-                        break
-                if not improved:
-                    break
-        if cur[0] < best[0]:
-            best = cur
-
-    # Stage 3: align square to the limb's local axis from neighboring section centers.
-    best = _refine_limb_axis(mesh, best, evaluate_normal, eps)
-
-    perim, direction, loop, center, max_r = best
-    # Canonical hemisphere orientation: prefer pointing toward +Z, then +X, then +Y.
-    if (direction[2] < -1e-6
-            or (abs(direction[2]) <= 1e-6 and direction[0] < -1e-6)
-            or (abs(direction[2]) <= 1e-6 and abs(direction[0]) <= 1e-6 and direction[1] < 0.0)):
-        direction = -direction
-
-    radial_vec = snapped - center
+    radial_vec = snapped - best.center
     radial_vec = radial_vec - float(radial_vec @ direction) * direction
     if float(np.linalg.norm(radial_vec)) <= 1e-9:
         radial_vec = body_guides._plane_basis(direction)[0]
@@ -978,46 +999,30 @@ def find_cross_section(vertices, triangles, point, surface_normal=None):
 
     return CrossSection(
         point=snapped,
-        center=center,
+        center=best.center,
         direction=direction,
-        girth=float(perim),
-        radius=float(perim / math.tau),
-        max_radius=float(max_r),
-        loop=loop,
+        girth=best.girth,
+        radius=best.girth / math.tau,
+        max_radius=best.max_radius,
+        loop=best.loop,
         radial=radial,
     )
 
 
 def cross_section_at_offset(vertices, triangles, section, offset):
-    """Slice parallel to `section` at signed distance `offset` along its direction.
-
-    Accepts either raw `(vertices, triangles)` or a `CrossSectionMesh`.
-    Returns (girth, center, max_radius, loop) for the loop nearest the shifted
-    axis, or None if no closed loop exists there.
-    """
+    """Return (girth, center, max_radius, loop) on this part, or None past a joint or end."""
     mesh = vertices if isinstance(vertices, CrossSectionMesh) else prepare_cross_section_mesh(vertices, triangles)
-    scale = mesh.scale
-    n = _unit(section.direction)
-    e1, e2 = body_guides._plane_basis(n)
-    target = section.center + float(offset) * n
-    loops = _slice_closed_loops_prepared(mesh, n, float(target @ n), 1e-11 * scale)
-    if not loops:
-        return None
-    best = None
-    for idx, lp in enumerate(loops):
-        perim, area, center, max_r = _loop_metrics(lp, e1, e2)
-        if perim < 1e-3 * scale or area < 1e-7 * scale * scale:
-            continue
-        dist = float(np.linalg.norm(center - target))
-        if best is None or dist < best[0]:
-            best = (dist, idx)
-    if best is None or best[0] > max(3.5 * section.max_radius, 0.25 * scale):
-        return None
-    loop = _outer_union_loop(loops, e1, e2, best[1], target, n)
-    perim, area, center, max_r = _loop_metrics(loop, e1, e2)
-    if perim < 1e-3 * scale or area < 1e-7 * scale * scale:
-        return None
-    return float(perim), center, float(max_r), loop
+    ring = section.girth, section.center, section.max_radius, section.loop
+    # A long taper can change girth a lot overall but little from one ring
+    # to the next. Sample about every diameter, bounding work during a drag.
+    steps = min(16, math.ceil(abs(offset) / (2 * section.radius)))
+    for _ in range(steps):
+        girth, center, max_r, _ = ring
+        ring = _neighbor_section(mesh, center, section.direction, offset / steps,
+                                 girth, max_r, 1e-11 * mesh.scale)
+        if ring is None:
+            return None
+    return ring
 
 
 # --- Starter 1: Tube ----------------------------------------------------------
@@ -3226,8 +3231,7 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
     drag_offset = float(drag_offset)
     drag_dist = abs(drag_offset)
     default_len = 0.75 * section.girth
-    # A shorter drag is a click with an unsteady hand.
-    shaky = max(0.15 * section.radius, min(0.01, 0.3 * section.radius))
+    shaky = section.drag_threshold
     has_drag = drag_dist > shaky
     length = drag_dist if has_drag else default_len
     if has_drag:
@@ -3236,6 +3240,8 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
         # Without a drag, Tubes extend along +direction while Skirts/Scarves hang along -direction.
         drag_dir = section.direction if kind == "tube" else -section.direction
 
+    if not has_drag:
+        end_section = None
     end_girth = end_section[0] if end_section is not None else None
     end_max_r = end_section[2] if end_section is not None else None
 
@@ -3258,6 +3264,12 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
             if chord_len > shaky:
                 tube_dir = chord / chord_len
                 tube_len = chord_len
+        # Flat panels need to start clear of the far edge of an oblique
+        # opening. Keep the dragged end where the user put it.
+        advance = float(np.max((section.loop - section.center) @ drag_dir))
+        advance = min(max(0.0, advance), 0.5 * tube_len)
+        start = section.center + advance * tube_dir
+        tube_len -= advance
         if panels is not None:
             props["panels"] = int(panels)
         props.update({
@@ -3265,7 +3277,7 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
             "end_girth": g1,
             "length": tube_len,
             "ease": float(max(0.10 * min(g0, g1), min(0.005, 0.15 * min(g0, g1)))),
-            "frame_center": tuple(float(v) for v in section.center),
+            "frame_center": tuple(float(v) for v in start),
             "frame_direction": tuple(float(v) for v in tube_dir),
             "frame_radial": tuple(float(v) for v in section.radial),
         })

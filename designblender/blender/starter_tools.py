@@ -989,7 +989,6 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
     bl_label = "Around Body"
     bl_options = {"REGISTER", "UNDO"}
 
-    _collision = None
     _section_mesh = None
     _bvh = None
     _handler = None
@@ -998,11 +997,9 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
     _preview_message = ""
     _dragging = False
     _locked_section = None
-    _drag_offset = 0.0
     _drag_end_center = None
     _drag_end_loop = None
-    _drag_end_girth = None
-    _drag_end_max_r = None
+    _drag_properties = None
     _last_hover_co = None
 
     @classmethod
@@ -1043,6 +1040,7 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
     def _update_hover(self, context, event):
         _, _, loc, norm = self._raycast_body(context, event)
         if loc is None:
+            self._last_hover_co = None
             self._preview_loop = None
             self._preview_section = None
             self._preview_message = "Move pointer over the body — Esc to cancel"
@@ -1081,44 +1079,31 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
         ray_origin, ray_dir, _, _ = self._raycast_body(context, event)
         if ray_origin is None:
             return
-        offset = _closest_param_on_line(sec.center, sec.direction, np.array(ray_origin), np.array(ray_dir))
-        self._drag_offset = float(offset)
-        self._drag_end_center = sec.center + self._drag_offset * sec.direction
-        self._drag_end_girth = None
-        self._drag_end_max_r = None
+        # Start the drag at the click. At a joint the ring can be tilted,
+        # so the click and its center can be some distance apart along the axis.
+        offset = _closest_param_on_line(sec.point, sec.direction, np.array(ray_origin), np.array(ray_dir))
+        self._drag_end_center = sec.center + offset * sec.direction
         self._drag_end_loop = None
-
-        if abs(self._drag_offset) > max(0.05 * sec.radius, min(0.005, 0.1 * sec.radius)):
-            sampled = starters.cross_section_at_offset(
-                self._section_mesh, None, sec, self._drag_offset,
-            )
+        sampled = None
+        if abs(offset) > sec.drag_threshold:
+            sampled = self._section_mesh.cross_section_at_offset(sec, offset)
             if sampled is not None:
-                self._drag_end_girth, end_c, self._drag_end_max_r, self._drag_end_loop = sampled
-                self._drag_end_center = end_c
+                _, self._drag_end_center, _, self._drag_end_loop = sampled
+            elif self.kind == "tube":
+                self._drag_properties = None
+                context.area.header_text_set("No closed loop on this part — drag closer or Esc to cancel")
+                context.area.tag_redraw()
+                return
             else:
-                self._drag_end_loop = sec.loop + self._drag_offset * sec.direction[None, :]
+                self._drag_end_loop = sec.loop + offset * sec.direction
 
+        props = starters.around_body_properties(self.kind, sec, drag_offset=offset, end_section=sampled)
+        self._drag_properties = props
         girth_txt = state.format_length(context, sec.girth)
-        len_txt = state.format_length(context, abs(self._drag_offset))
-        extra = f", end {state.format_length(context, self._drag_end_girth)}" if (self.kind == "tube" and self._drag_end_girth) else ""
+        len_txt = state.format_length(context, props["length"])
+        extra = f", end {state.format_length(context, props['end_girth'])}" if self.kind == "tube" and sampled else ""
         context.area.header_text_set(f"Start {girth_txt}{extra}, length {len_txt} — release to create (Esc to cancel)")
         context.area.tag_redraw()
-
-    def _commit_around(self, context):
-        sec = self._locked_section
-        end_sec = (
-            (self._drag_end_girth, self._drag_end_center, self._drag_end_max_r, self._drag_end_loop)
-            if self._drag_end_girth is not None else None
-        )
-        props = starters.around_body_properties(
-            self.kind,
-            sec,
-            drag_offset=self._drag_offset,
-            end_section=end_sec,
-            body_scale=_body_scale(context),
-        )
-        self.at_cursor = False
-        self._apply_defaults(props)
 
     def invoke(self, context, event):
         if context.area is None or context.area.type != "VIEW_3D":
@@ -1136,16 +1121,16 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
             return {"CANCELLED"}
         target = context.scene.designblender.body
         try:
-            self._collision = body.read(context, target, require_closed=True)
-            self._section_mesh = starters.prepare_cross_section_mesh(
-                self._collision.positions, self._collision.triangles,
-            )
+            # Collision repair can cap a hole or thicken an open sheet.
+            # Measure only the surface the user can click.
+            surface = body.read(context, target, require_closed=False)
+            self._section_mesh = starters.prepare_cross_section_mesh(surface.positions, surface.triangles)
         except (body.BodyError, StarterError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         self._bvh = BVHTree.FromPolygons(
-            self._collision.positions.tolist(),
-            self._collision.triangles.tolist(),
+            surface.positions.tolist(),
+            surface.triangles.tolist(),
             all_triangles=True,
         )
         self._last_hover_co = None
@@ -1176,19 +1161,19 @@ class DESIGNBLENDER_OT_starter_around_body(_MeasurementProps, Operator):
                     self.report({"WARNING"}, self._preview_message or "No closed loop at this point")
                     return {"RUNNING_MODAL"}
                 self._locked_section = self._preview_section
-                self._drag_offset = 0.0
+                self._drag_properties = None
                 self._drag_end_center = self._locked_section.center.copy()
-                if self.kind not in AROUND_BODY_KINDS:
-                    self._commit_around(context)
-                    self._cleanup(context)
-                    return self.execute(context)
                 self._dragging = True
                 return {"RUNNING_MODAL"}
 
         if event.type == "LEFTMOUSE" and event.value == "RELEASE" and self._dragging:
             self._update_drag(context, event)
-            self._commit_around(context)
             self._cleanup(context)
+            if self._drag_properties is None:
+                self.report({"WARNING"}, "No closed loop on this part. Try a shorter drag")
+                return {"CANCELLED"}
+            self.at_cursor = False
+            self._apply_defaults(self._drag_properties)
             return self.execute(context)
 
         return {"RUNNING_MODAL"}
