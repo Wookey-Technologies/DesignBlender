@@ -11,7 +11,8 @@ shorter than the openings they join, so they draw the sleeve ends and hem in.
 1. Choose your body's mesh in **DesignBlender > Starters > Body**. Start with
    a standing body with its arms away from its sides. Set Scene **Unit Scale**
    to **1.0**. The body can face any direction about the vertical axis.
-2. Choose **Hooded Jacket**, then **Add**. Human guides measure and place the
+2. Choose **Hooded Jacket**. Turn on **Patch Pockets** for two lower front
+   pockets, then click **Add**. Human guides measure and place the
    jacket on the chosen body. If the guides or openings do not fit, Add
    leaves your work unchanged. Choose **Manual at Cursor** to arrange the
    pieces yourself with **G/R/S** and pins. See [Dress any body](any-body.md).
@@ -19,10 +20,16 @@ shorter than the openings they join, so they draw the sleeve ends and hem in.
    **Length** includes the hem band; **Sleeve Length** includes the cuff.
    **Ease** is extra room around the chest and hem. The cuffs have their own
    girth. Adding ease to the body does not enlarge the rib bands.
-4. Open the **Pattern Editor** and frame the pattern. There are eleven pieces:
-   two fronts, a back, two sleeves, two cuffs, a hem band and three hood panels.
+4. Open the **Pattern Editor** and frame the pattern. The eleven base pieces
+   are two fronts, a back, two sleeves, two cuffs, a hem band and three hood panels.
    The left and right pieces are linked mirrors. The fronts have a zipper
    already sewn from the bottom of the band to the neckline.
+
+**Patch Pockets** adds two linked pieces. Each pocket has a topstitched open
+top. Its sides and bottom sew to an internal line on the front.
+The pockets shrink to clear the zipper, side seams and hem band. On the printed
+pattern, transfer that line to both fronts and cut a mirrored pair of pockets.
+To add a pocket by hand, see [Pockets, loops and linings](reference.md#pockets-loops-and-linings).
 
 ![The jacket pattern has curved sleeve caps and hood sides, a center hood strip, and three narrow rib bands.](images/jacket-pattern.jpg)
 
@@ -43,7 +50,11 @@ If you change their Placement controls, Reset follows those settings instead.
 
 ![The separate panels start clear of the body, with cuffs at the wrists and the crown strip above the head.](images/jacket-start.jpg)
 
-In **Simulation**, turn **Gravity** off, leave **Floor** off, and enable
+For a jacket with **Patch Pockets**, leave **Gravity** and **Stop When Settled**
+on and **Floor** off. Press **Simulate** once. When it settles, check that
+both pockets lie flat outside the fronts and that the tops stay open.
+
+For the base jacket, turn **Gravity** off, leave **Floor** off, and enable
 **Stop When Settled**. Click **Simulate** and let this first run stop by itself.
 The panels sew together while staying near their starting height. This can
 take several minutes on a detailed body. Wait for **Settled** even if the
@@ -54,7 +65,7 @@ If the run stops and names a blocked seam, keep **Gravity** off. Inspect
 the paired ends, placement and clearance at that seam. Correct the problem
 before trying again. See [Troubleshooting](troubleshooting.md).
 
-Once the panel says **Settled**, turn **Gravity** on and click **Simulate**
+Once the base jacket says **Settled**, turn **Gravity** on and click **Simulate**
 again. Let the sewn jacket hang and settle.
 
 Run **Checks > Check Garment** with **Show > Simulated**. Require no body
@@ -82,8 +93,10 @@ simulation; it does not cut a second opening.
 Return to **3D Viewport**. In **DesignBlender > Finished Mesh**, set
 **Density** to **2** and click
 **Create Finished Mesh**. This smooths the sewn drape. Check the neckline,
-underarms, cuffs and hood again; smoothing cannot repair an open seam or a bad
-fit. Turn off **Placement > Human placement guides (optional) > Show Guides** for a clear final view.
+underarms, cuffs and hood again. Smoothing cannot repair an open seam or a bad
+fit. Where a pocket sits flush against a front, the extra thickness can make
+the inner faces overlap. Turn off **Thickness** if you need separate surfaces.
+Turn off **Placement > Human placement guides (optional) > Show Guides** for a clear final view.
 Save the .blend file to keep both the editable pattern and drape.
 
 ![The finished jacket retains its front zipper, contrasting rib bands and rounded hood.](images/jacket-finished.jpg)

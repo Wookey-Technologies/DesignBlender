@@ -567,12 +567,17 @@ def _starter_enum_items(self, context):
     return items
 
 
+_POCKET_LABELS = {"hooded_jacket": "Patch Pockets", "shirt": "Chest Pocket"}
+_POCKET_DESCRIPTION = "Sew two lower pockets on the jacket or one left chest pocket on the shirt"
+
+
 class StarterSettings(PropertyGroup):
     starter: EnumProperty(
         name="Starter",
         description="Built-in or saved starter garment",
         items=_starter_enum_items,
     )
+    pockets: BoolProperty(name="Patch Pockets", description=_POCKET_DESCRIPTION, default=False)
 
 
 # --- Shared measurement properties mixin --------------------------------------
@@ -596,6 +601,7 @@ class _MeasurementProps:
         default=False,
     )
     panels: IntProperty(name="Panels", default=4, min=2, max=6)
+    pockets: BoolProperty(name="Patch Pockets", description=_POCKET_DESCRIPTION, default=False, options={"SKIP_SAVE"})
     poncho_style: EnumProperty(
         name="Style",
         items=(("round", "Round", "Circular or elliptical poncho"),
@@ -725,9 +731,9 @@ class _MeasurementProps:
                 "ease": self.ease,
             }
         if k == "shirt":
-            return {name: getattr(self, name) for name in (*_SHIRT_FIELDS, "sleeve_difference")}
+            return {name: getattr(self, name) for name in (*_SHIRT_FIELDS, "sleeve_difference", "pockets")}
         if k == "hooded_jacket":
-            return {name: getattr(self, name) for name in _JACKET_FIELDS}
+            return {name: getattr(self, name) for name in (*_JACKET_FIELDS, "pockets")}
         raise StarterError(f"Unknown starter kind {k!r}")
 
     def _draw_length(self, layout, field):
@@ -738,6 +744,8 @@ class _MeasurementProps:
 
     def _draw_measurements(self, layout):
         k = self.kind
+        if k in _POCKET_LABELS:
+            layout.prop(self, "pockets", text=_POCKET_LABELS[k])
         if k == "tube":
             layout.prop(self, "panels")
             self._draw_length(layout, "start_girth")
@@ -870,6 +878,7 @@ class _MeasurementProps:
             has_body=context.scene.designblender.body is not None,
             at_cursor=placed_at_cursor,
             unclear=unclear,
+            pockets=self.pockets,
         )
         target = context.scene.designblender.body
         if manual and target is not None:
@@ -887,7 +896,7 @@ class _MeasurementProps:
         return {"FINISHED"}
 
 
-def _placement_report(kind, has_body, at_cursor, unclear):
+def _placement_report(kind, has_body, at_cursor, unclear, pockets=False):
     """Return `(report_level, message)` for starter placement feedback."""
     cursor_note = ""
     if has_body and at_cursor:
@@ -907,6 +916,8 @@ def _placement_report(kind, has_body, at_cursor, unclear):
     if cursor_note:
         return "INFO", cursor_note
     if kind == "hooded_jacket" and not at_cursor:
+        if pockets:
+            return "INFO", "Simulate with Gravity and Stop When Settled on."
         return "INFO", "Sew with Gravity off and Stop When Settled on. Once settled, enable Gravity and Simulate again."
     return "", ""
 
@@ -1474,6 +1485,8 @@ class DESIGNBLENDER_PT_starters(Panel):
             body_row.prop(main, "body")
 
         layout.prop(settings, "starter", text="")
+        if choice in _POCKET_LABELS:
+            layout.prop(settings, "pockets", text=_POCKET_LABELS[choice])
         row = layout.row(align=True)
         if is_saved:
             add = row.operator(DESIGNBLENDER_OT_load_saved_starter.bl_idname, text="Add", icon="ADD")
@@ -1481,12 +1494,14 @@ class DESIGNBLENDER_PT_starters(Panel):
         else:
             add = row.operator(DESIGNBLENDER_OT_add_starter.bl_idname, text="Add", icon="ADD")
             add.kind = choice
+            add.pockets = choice in _POCKET_LABELS and settings.pockets
         around = row.operator(DESIGNBLENDER_OT_starter_around_body.bl_idname, text="Around Body", icon="MESH_CIRCLE")
         around.kind = choice if choice in STARTER_IDS else "tube"
 
         if not is_saved:
             manual = layout.operator(DESIGNBLENDER_OT_add_starter.bl_idname, text="Manual at Cursor")
             manual.kind = choice
+            manual.pockets = add.pockets
             manual.manual_placement = True
         if check_tools.guide_miss(context) is not None:
             seam_view.labels(layout.box(), context, "Orange marks show where the body extends past the guides. "

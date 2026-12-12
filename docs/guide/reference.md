@@ -22,7 +22,9 @@ opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
 **Hooded Jacket** (zipped front, three-panel hood, sleeves and rib bands),
 **T-shirt**, **Trousers** and [**Shirt**](shirt.md) (button front, turned collar and cuffs).
 
-For the [Hooded Jacket](hooded-jacket.md), sew with **Gravity** off and
+For the [Hooded Jacket](hooded-jacket.md) with **Patch Pockets**, leave
+**Gravity** and **Stop When Settled** on and press **Simulate** once.
+For the plain jacket, sew with **Gravity** off and
 **Stop When Settled** on. Once the panel says **Settled**, enable Gravity
 and simulate again to hang the sewn jacket. If it names a blocked seam,
 correct the placement or pairing first.
@@ -30,6 +32,7 @@ correct the placement or pairing first.
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
 | **Body** | Choose a body mesh in **Starters** before adding a garment. | With a garment active, use **Simulation > Body** and expand **Add another garment** in Starters. |
+| **Patch Pockets** or **Chest Pocket** | Add a mirrored pair on the **Hooded Jacket** or one left chest pocket on the **Shirt**. | Choose before **Add** or in **Adjust Last Operation** (F9). The printed fronts include the [sewing lines](#pockets-loops-and-linings). |
 | **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape**, **Shirt** and **Hooded Jacket**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
 | **Manual at Cursor** | Draft the chosen built-in starter at the 3D cursor for hand placement. | Warns about new pieces inside the body without moving them. Use **Place Piece** for one panel or **Select Whole Garment** before **G/R/S** in the 3D View. Adjust openings and pins. **Simulate** checks again after sewing offsets. **Shirt** keeps curved guides that follow the garment on Reset. |
 | **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the part to set the length. | Hover to see the closed ring through the click. It can tilt near a joint. **Tube**, **Scarf** and **Skirt** use the ring's girth plus ease and follow the local direction. A **Tube** measures the dragged end on the same part. If a required ring is missing, no cloth is added. Tops, jackets, trousers, capes and ponchos need fitted guides or **Manual at Cursor**. **Esc** or right-click cancels. |

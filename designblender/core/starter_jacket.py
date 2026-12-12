@@ -94,7 +94,7 @@ def _hood_side(neck, height, depth):
 def draft_jacket(
     chest_girth=0.94, hem_girth=0.96, length=0.64, shoulder_width=0.42, neck_width=0.18,
     armhole_depth=0.24, sleeve_length=0.56, cuff_girth=0.20, band_width=0.06,
-    hood_height=0.35, hood_depth=0.24, ease=0.16,
+    hood_height=0.35, hood_depth=0.24, ease=0.16, pockets=False,
 ):
     """Draft a zipped jacket with a three-panel hood, sleeves, cuffs and a hem band.
 
@@ -131,8 +131,20 @@ def draft_jacket(
         return piece
 
     # Edges: 0 hem, 1 side, 2 armhole, 3 shoulder, 4 neck, 5 center front.
-    left = add("Left Front", [*front_half, np.array([front_half[4][-1], (0.0, 0.0)])], notches=[(2, 0.4)])
-    right = mirroring.mirror_copy(garment, [left.id])[0]
+    front = [*front_half, np.array([front_half[4][-1], (0.0, 0.0)])]
+    left, shift = _build_piece(garment, "Left Front", front, notches=[(2, 0.4)])
+    mirror = [left.id]
+    if pockets:
+        # The side stays between its hem and underarm widths.
+        span = min(half_hem, half_chest)
+        room = min(front_half[1][-1, 1], front_half[4][-1, 1])
+        width = min(0.16 * s, 0.58 * span, 0.64 * room)
+        if width < 0.08 * s:
+            raise StarterError("The front is too narrow or short for pockets. Increase Hem Girth or Length")
+        center = np.array([0.43 * span, 0.18 * room + 1.1 * width]) - shift
+        pocket = starters._patch_pocket(garment, left, center, width)
+        mirror.append(pocket.id)
+    right = mirroring.mirror_copy(garment, mirror)[0]
     # Edges: 0 hem, 1 side, 2 armhole, 3 shoulder, 4 and 5 neck, 6 shoulder, 7 armhole, 8 side.
     hem = np.array([[-half_hem, 0.0], [half_hem, 0.0]])
     back = add("Back", [hem, *back_half[1:], *(curves.reverse(c * _MIRROR) for c in back_half[:0:-1])],
@@ -233,6 +245,7 @@ def _arrange(garment, strip, left_hood, right_hood):
         [by_name[n] for n in ("Right Front", "Back", "Left Front")],
         [by_name[n] for n in ("Right Sleeve", "Left Sleeve")],
         [by_name[n] for n in ("Right Cuff", "Hem Band", "Left Cuff")],
+        [p for p in garment.pieces if p.name.endswith(" Pocket")],
     ])
 
 
@@ -412,6 +425,7 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
         piece[name].placement = Placement(
             guide=jacket, around=front + sign * (0.5 * size[0] + gap) / radius, height=0.5 * size[1])
     piece["Back"].placement = Placement(guide=jacket, around=front + math.pi, height=0.5 * body_height)
+    starters._place_pockets(garment, piece)
 
     band = piece["Hem Band"]
     length, tall = _size(band)

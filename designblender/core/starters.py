@@ -37,7 +37,7 @@ AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
 HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket", "shirt")
 
 _SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
-_NOT_LENGTHS = ("panels", "style", "flare", "sweep")
+_NOT_LENGTHS = ("panels", "style", "flare", "sweep", "pockets")
 _HUMAN_HEIGHT = 1.70  # reference height in meters for proportional defaults
 
 
@@ -160,8 +160,8 @@ def _outline_self_intersects(outline_curves):
     return polylines.self_intersects(poly, closed=True, groups=np.concatenate(groups))
 
 
-def _build_piece(garment, name, outline_curves, notches=(), symmetric=False, center_x=False):
-    """Add one piece from local-frame curves, keeping origin centered for placement."""
+def _build_piece(garment, name, outline_curves, notches=(), symmetric=False, center_x=False, keep_origin=False):
+    """Add one piece from local-frame curves, normally centered for placement."""
     if _outline_self_intersects(outline_curves):
         raise StarterError(f"{name}: measurements make the outline cross itself")
     boxes = [curves.bounds(c) for c in outline_curves]
@@ -171,7 +171,7 @@ def _build_piece(garment, name, outline_curves, notches=(), symmetric=False, cen
         raise StarterError(f"{name}: piece is too narrow")
     cx = 0.0 if (symmetric or center_x) else 0.5 * (low[0] + high[0])
     cy = 0.5 * (low[1] + high[1])
-    shift = np.array([cx, cy], dtype=float)
+    shift = np.zeros(2) if keep_origin else np.array([cx, cy], dtype=float)
     shifted = [c - shift for c in outline_curves]
     ids = [garment.new_id("point") for _ in shifted]
     points = {pid: _vec(c[0]) for pid, c in zip(ids, shifted)}
@@ -187,6 +187,47 @@ def _build_piece(garment, name, outline_curves, notches=(), symmetric=False, cen
     if symmetric:
         symmetry.make_symmetric(garment, piece.id)
     return piece, shift
+
+
+def _patch_pocket(garment, front, top_center, width):
+    """Sew a patch with clipped lower corners, leaving the hemmed mouth free."""
+    from . import lines, stitches
+
+    width = float(width)
+    x, top = top_center
+    a, b = x - width / 2, x + width / 2
+    bottom, clip = top - 1.1 * width, 0.14 * width
+    corners = np.array([(a, top), (a, bottom + clip), (a + clip, bottom),
+                        (b - clip, bottom), (b, bottom + clip), (b, top)])
+    try:
+        lines.add_line(garment, front.id, editing.to_table(front, corners))
+    except EditError as error:
+        raise StarterError("There is no room for a pocket on the front. Increase the width or length") from error
+    # Keep the front's origin so the two pieces bend together on a guide
+    # and still line up when Save as Starter flattens their placements.
+    outline = np.stack((corners, np.roll(corners, -1, axis=0)), axis=1)
+    pocket, _ = _build_piece(garment, "Left Pocket", outline, keep_origin=True)
+    pocket.layer = front.layer + 1
+    sewn = [e.id for e in pocket.outline[:-1]]
+    sewing.add_seam(garment, [Span(edge) for edge in sewn], [Span(e.id) for e in front.lines[-1].edges])
+    thread = dict(color=(0.64, 0.72, 0.80), thickness=0.003 * width, length=0.02 * width, gap=0.007 * width)
+    stitches.add_stitch(garment, sewn, "Pocket Edge", offset=0.02 * width, **thread)
+    stitches.add_stitch(garment, [pocket.outline[-1].id], "Pocket Hem", offset=0.07 * width, **thread)
+    return pocket
+
+
+def _place_pockets(garment, pieces):
+    """Wrap each patch just outside its front panel."""
+    for side in ("Left", "Right"):
+        pocket = pieces.get(f"{side} Pocket")
+        if pocket is None:
+            continue
+        front = pieces[f"{side} Front"].placement
+        guide = next(g for g in garment.guides if g.id == front.guide)
+        normal = placement.guide_frame(guide, front.around, front.height)[3]
+        gap = max(0.003 * cloth_scale.pattern_unit(garment.pieces), 0.15 * garment.particle_distance)
+        pocket.placement = copy.copy(front)
+        pocket.placement.location = tuple(map(float, front.location + gap * normal))
 
 
 def _edge_lengths(piece):

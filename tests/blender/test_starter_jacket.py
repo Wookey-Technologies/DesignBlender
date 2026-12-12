@@ -12,7 +12,7 @@ from designblender.blender import body, fold_tools, shape_object, starter_tools,
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from designblender.core import checks, placement, starter_jacket
+from designblender.core import checks, colorways, placement, starter_jacket, surface_seams
 from test_fold_tools import make_fold
 from test_placement_tools import make_standing_body
 
@@ -76,6 +76,41 @@ class JacketStarterTest(unittest.TestCase):
                 bpy.context.view_layer.update()
                 self.assertEqual(bpy.ops.designblender.add_starter(kind='hooded_jacket'), {'FINISHED'})
                 self._clear(human, state.root(bpy.context))
+
+    def test_patch_pockets_start_outside_and_save_with_their_thread_colors(self):
+        human = self._body(scale=1.5, degrees=90)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='hooded_jacket', pockets=True), {'FINISHED'})
+        root = state.root(bpy.context)
+        garment, mesh, positions, _ = self._clear(human, root)
+
+        def check_pockets(g, m, x):
+            pockets = set()
+            for chain, patch, panel, normal in surface_seams.supports(g, m, x, m.chains):
+                pocket = g.piece(m.pieces[m.vertex_piece[patch[0]]])
+                pockets.add(pocket.name)
+                delta = x[patch] - x[panel]
+                self.assertGreater(np.sum(delta * normal, axis=1).min(), 0)
+                self.assertLess(np.linalg.norm(delta, axis=1).max(), .007)
+            self.assertEqual(pockets, {'Left Pocket', 'Right Pocket'})
+
+        check_pockets(garment, mesh, positions)
+        second = colorways.add(garment, 'Gold')
+        colorways.switch(garment, second.id)
+        for stitch in garment.stitches:
+            stitch.color = (.8, .5, .1)
+        store.save(root, garment)
+        with tempfile.TemporaryDirectory() as folder, patch.object(starter_tools, '_custom_starters_dir', folder):
+            path = starter_tools.save_starter_file(root, 'Pocket jacket')
+            bpy.context.scene.designblender.body = None
+            self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(path)), {'FINISHED'})
+        root = state.root(bpy.context)
+        saved = store.load(root)
+        mesh, positions, _ = shape_object.starting_shape(root, saved)
+        check_pockets(saved, mesh, positions)
+        self.assertEqual(len(saved.stitches), 4)
+        self.assertEqual({s.color for s in saved.stitches}, {(.8, .5, .1)})
+        colorways.switch(saved, saved.colorways[0].id)
+        self.assertNotIn((.8, .5, .1), {s.color for s in saved.stitches})
 
     def test_saved_jacket_load_rolls_sleeves_and_cuffs_before_replaying_folds(self):
         root, item = make_fold()
