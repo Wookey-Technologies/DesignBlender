@@ -30,10 +30,11 @@ STARTER_KINDS = (
     ("tshirt", "T-shirt", "Top with matched two-piece sleeves"),
     ("trousers", "Trousers", "Four-panel trousers with curved rise and matched leg seams"),
     ("hooded_jacket", "Hooded Jacket", "Zipped jacket with a three-panel hood, sleeves, cuffs and a hem band"),
+    ("shirt", "Shirt", "Experimental button-front shirt with a folded collar, yoke, long sleeves and cuffs"),
 )
 STARTER_IDS = tuple(item[0] for item in STARTER_KINDS)
 AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
-HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket")
+HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket", "shirt")
 
 _SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
 _NOT_LENGTHS = ("panels", "style", "flare", "sweep")
@@ -2330,6 +2331,12 @@ def default_measurements(kind, scale=1.0):
             "chest_girth": 0.92 * s, "hem_girth": 0.98 * s, "length": 0.58 * s,
             "shoulder_width": 0.36 * s, "neck_width": 0.17 * s, "armhole_depth": 0.22 * s, "ease": 0.06 * s,
         }
+    if kind == "shirt":
+        return {
+            "chest_girth": 0.92 * s, "hem_girth": 0.98 * s, "length": 0.72 * s, "shoulder_width": 0.42 * s,
+            "neck_girth": 0.40 * s, "armhole_depth": 0.22 * s, "sleeve_length": 0.60 * s,
+            "cuff_girth": 0.23 * s, "ease": 0.12 * s,
+        }
     if kind == "tshirt":
         return {
             "chest_girth": 0.96 * s, "hem_girth": 0.98 * s, "length": 0.64 * s,
@@ -2346,7 +2353,7 @@ def default_measurements(kind, scale=1.0):
 
 def draft(kind, **measurements):
     """Draft one starter garment by kind."""
-    from . import starter_jacket
+    from . import starter_jacket, starter_shirt
     builders = {
         "tube": draft_tube,
         "scarf": draft_scarf,
@@ -2357,6 +2364,7 @@ def draft(kind, **measurements):
         "tshirt": draft_tshirt,
         "trousers": draft_trousers,
         "hooded_jacket": starter_jacket.draft_jacket,
+        "shirt": starter_shirt.draft_shirt,
     }
     if kind not in builders:
         raise StarterError(f"Unknown starter kind {kind!r}")
@@ -2374,6 +2382,20 @@ def draft(kind, **measurements):
     factor = 1.0 / largest
     garment = builders[kind](**{**measurements, **{k: v * factor for k, v in sizes.items()}})
     editing.scale_garment(garment, 1.0 / factor)
+    # Here the stand-in body and notions shrink with the draft. Resizing
+    # a pattern on an existing body normally leaves those sizes alone.
+    scale_manual_guides(garment, 1.0 / factor, {g.id: np.eye(4) for g in garment.guides})
+    for piece in garment.pieces:
+        for button in piece.buttons:
+            button.diameter /= factor
+        for hole in piece.buttonholes:
+            hole.length /= factor
+    for stitch in garment.stitches:
+        stitch.length /= factor
+        stitch.gap /= factor
+        stitch.thickness /= factor
+    for tack in garment.tacks:
+        tack.length /= factor
     for fabric in garment.fabrics:
         fabric.thickness /= factor
     document.validate(garment)
@@ -2419,6 +2441,10 @@ def _max_torso_girth(verts, tris, z_lo, z_hi, cx, half_x, samples=7):
 
 def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=None):
     """Derive starter measurements in meters from fitted human body guides."""
+    if kind == "shirt":
+        from . import starter_shirt
+        plain = measurements_from_guides("tshirt", guides, body_vertices, body_triangles)
+        return starter_shirt.measurements(guides, plain, body_vertices, body_triangles)
     if kind == "hooded_jacket":
         from . import starter_jacket
         return starter_jacket.measurements(guides, body_vertices, body_triangles)
@@ -2575,6 +2601,10 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
     Copies `guides` into `garment.guides` (reusing matching IDs) and sets each
     piece's placement so front/back/left/right align with `facing_y` (+1 or -1).
     """
+    if kind == "shirt":
+        from . import starter_shirt
+        starter_shirt.place(garment, guides, facing_y, body_vertices, body_triangles)
+        return
     if kind == "hooded_jacket":
         from . import starter_jacket
         starter_jacket.place(garment, guides, facing_y, body_vertices, body_triangles)
@@ -2934,6 +2964,19 @@ def _body_nearest_point(bsurf, point):
     return dist, best_q, bsurf.fn_u[best_t], best_t, False
 
 
+def _near_faces(points, low, high, margin):
+    """Yield each point and the faces whose padded bounds contain it."""
+    chunk = max(1, 60000 // max(1, len(low)))
+    for start in range(0, len(points), chunk):
+        p = points[start:start + chunk]
+        inside = np.ones((len(p), len(low)), dtype=bool)
+        for axis in range(3):
+            inside &= low[:, axis] <= p[:, axis, None] + margin
+            inside &= high[:, axis] >= p[:, axis, None] - margin
+        for i in np.flatnonzero(inside.any(axis=1)):
+            yield start + i, inside[i]
+
+
 def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_normals=False):
     """Return `(collides, normals_list)` testing real piece triangles against `bsurf`."""
     from . import checks, measure
@@ -3022,11 +3065,8 @@ def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_
         if len(cand_v):
             m2 = margin * margin
             v_norms = []
-            for vi in cand_v.tolist():
-                pv = p_verts[vi]
-                t_mask = ((nb_min <= pv + margin) & (nb_max >= pv - margin)).all(axis=1)
-                if not np.any(t_mask):
-                    continue
+            for index, t_mask in _near_faces(p_verts[cand_v], nb_min, nb_max, margin):
+                pv = p_verts[cand_v[index]]
                 t_idx = near_b[t_mask]
                 q, feat = measure.tri_closest_features(pv, bsurf.ta[t_idx], bsurf.tb[t_idx], bsurf.tc[t_idx])
                 d2 = np.sum((q - pv) ** 2, axis=1)
@@ -3057,10 +3097,8 @@ def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_
             m2 = margin * margin
             pa, pb, pc = p_tri_pts[:, 0], p_tri_pts[:, 1], p_tri_pts[:, 2]
             bv_norms = []
-            for idx_k, bp in enumerate(b_pts):
-                t_mask = ((pt_min <= bp + margin) & (pt_max >= bp - margin)).all(axis=1)
-                if not np.any(t_mask):
-                    continue
+            for idx_k, t_mask in _near_faces(b_pts, pt_min, pt_max, margin):
+                bp = b_pts[idx_k]
                 q, _ = measure.tri_closest_features(bp, pa[t_mask], pb[t_mask], pc[t_mask])
                 if float(np.min(np.sum((q - bp) ** 2, axis=1))) < m2:
                     if not collect_normals:
@@ -3352,6 +3390,22 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
     return props
 
 
+def scale_manual_guides(garment, factor, frames):
+    """Resize each stand-in guide about its garment origin, leaving body guides alone."""
+    for guide in garment.guides:
+        if guide.id in frames:
+            center = frames[guide.id][:3, 3]
+            guide.location = tuple(center + (guide.location - center) * factor)
+            guide.length *= factor
+            guide.start_radius *= factor
+            guide.end_radius *= factor
+    for piece in garment.pieces:
+        place = piece.placement
+        if place and place.guide in frames:
+            place.height *= factor
+            place.location = tuple(v * factor for v in place.location)
+
+
 def scale_guides(guides, factor):
     """Return copies of `guides` uniformly scaled about the origin by `factor`."""
     s = _check_positive(factor, "Scale", minimum=1e-4)
@@ -3403,7 +3457,7 @@ def move_guides(garment, translation, rotation_matrix):
 # --- Saved starter ID renewal and garment merging -----------------------------
 
 
-def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False):
+def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False, manual_frames=None):
     """Return a clean copy ready to save as a starter.
 
     Preserves fabrics, graphics image keys, seams, pairs, symmetry, stitches,
@@ -3418,17 +3472,23 @@ def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False):
 
     if preserve_guides:
         # A folded curved band needs its whole placement, not just its tangent.
-        scale = float(np.linalg.norm(world[:3, 0]))
-        rotation = inv_world[:3, :3] * scale
+        frames = manual_frames or {}
+        transforms = {}
         for guide in copy_g.guides:
-            guide.location = tuple(inv_world[:3, :3] @ np.asarray(guide.location) + inv_world[:3, 3])
+            frame = frames.get(guide.id, world)
+            inverse = np.linalg.inv(frame)
+            scale = float(np.linalg.norm(frame[:3, 0]))
+            rotation = inverse[:3, :3] * scale
+            transforms[guide.id] = inverse, scale, rotation
+            guide.location = tuple(inverse[:3, :3] @ np.asarray(guide.location) + inverse[:3, 3])
             guide.rotation = body_guides.matrix_to_quat(rotation @ placement.rotation_matrix(guide.rotation))
             guide.length /= scale
             guide.start_radius /= scale
             guide.end_radius /= scale
         for piece in copy_g.pieces:
             if piece.placement is not None and piece.placement.guide is not None:
-                piece.placement.location = tuple(inv_world[:3, :3] @ np.asarray(piece.placement.location))
+                inverse, scale, rotation = transforms[piece.placement.guide]
+                piece.placement.location = tuple(inverse[:3, :3] @ np.asarray(piece.placement.location))
                 piece.placement.rotation = body_guides.matrix_to_quat(
                     rotation @ placement.rotation_matrix(piece.placement.rotation) @ rotation.T)
                 piece.placement.height /= scale
@@ -3594,7 +3654,10 @@ def _merge_garment(target, source, replace_default_fabric=False):
     for piece in src.pieces:
         piece.id = renew(piece.id)
         new_piece_ids.append(piece.id)
-        piece.points = {renew(pid): pos for pid, pos in piece.points.items()}
+        # JSON key order can put point-100 before point-99. Renew in
+        # creation order so a saved starter keeps its mesh on reload.
+        order = sorted(piece.points, key=lambda key: (len(key), key))
+        piece.points = {renew(pid): piece.points[pid] for pid in order}
         for edge in piece_edges(piece):
             edge.id = renew(edge.id)
             edge.start = id_map[edge.start]

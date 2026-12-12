@@ -20,7 +20,7 @@ Built-in starters: **Tube** (2 to 6 panels, straight or tapered, for a neck,
 leg, arm, tail or trunk), **Scarf**, **Poncho** (round or square with a neck
 opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
 **Hooded Jacket** (zipped front, three-panel hood, sleeves and rib bands),
-**T-shirt** and **Trousers**.
+**T-shirt**, **Trousers** and [**Shirt**](shirt.md) (button front, turned collar and cuffs).
 
 For the [Hooded Jacket](hooded-jacket.md), sew with **Gravity** off and
 **Stop When Settled** on. Once the panel says **Settled**, enable Gravity
@@ -30,8 +30,8 @@ correct the placement or pairing first.
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
 | **Body** | Choose a body mesh in **Starters** before adding a garment. | With a garment active, use **Simulation > Body** and expand **Add another garment** in Starters. |
-| **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape** and **Hooded Jacket**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
-| **Manual at Cursor** | Draft the chosen built-in starter at the 3D cursor for hand placement. | Uses free placements without automatic body clearance. Move, rotate and scale with **G/R/S**, adjust the openings and use pins before simulating. |
+| **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape**, **Shirt** and **Hooded Jacket**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
+| **Manual at Cursor** | Draft the chosen built-in starter at the 3D cursor for hand placement. | Skips automatic body clearance. **Shirt** keeps curved guides that follow the garment on Reset. Move, rotate and scale with **G/R/S**, adjust the openings and use pins before simulating. |
 | **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the part to set the length. | Hover to see the closed ring through the click. It can tilt near a joint. **Tube**, **Scarf** and **Skirt** use the ring's girth plus ease and follow the local direction. A **Tube** measures the dragged end on the same part. If a required ring is missing, no cloth is added. Tops, jackets, trousers, capes and ponchos need fitted guides or **Manual at Cursor**. **Esc** or right-click cancels. |
 | **Save as Starter** | Saves the active garment's pattern, seams, fabrics, graphic image references, starting placements and 3D fold choices (without the draped shape) under a name in the extension data folder. | Folded starters keep their curved guide placements. Supports any Unicode name without file collisions and writes atomically. Saved starters appear in the same starter menu and dropdown. Loading validates the file, assigns fresh IDs, and can either start a new garment or **Add to Current Garment**. Replacing an existing name or deleting a saved starter asks for confirmation. |
 

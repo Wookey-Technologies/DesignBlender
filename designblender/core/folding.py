@@ -634,6 +634,12 @@ def refold(garment, mesh, positions, items, body=None, *, other_side=False):
         folded, crossing = turn.positions, turn.blocker
         if crossing is None:
             folded, crossing = turn._try(angle)
+            # A jump straight to the final angle can put a whole flap inside
+            # the body without crossing a single surface triangle there.
+            if crossing is None and body is not None:
+                moving = np.concatenate([hinge.vertices for hinge in turn.hinges])
+                if checks.check_body_penetration(*body, folded[moving]).count:
+                    crossing = 'the body'
         if crossing is not None and turn.blocker is None:
             crossing = turn.to(angle)
             folded = turn.positions
