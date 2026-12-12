@@ -14,7 +14,7 @@ from designblender.blender import (
     check_tools, drape_record, fabric_look, finished_mesh, sansar_export, shape_object, state, store,
 )
 from designblender.blender.delaunay import cdt
-from designblender.core import document, fabrics, finish, meshing
+from designblender.core import colorways, document, fabrics, finish, meshing
 from designblender.core.document import Placement, Seam, Span
 from samples import add_rectangle
 from blender.test_check_tools import _make_draped_tube
@@ -357,11 +357,13 @@ class FinishedMeshTest(unittest.TestCase):
         shape_object.move(cloth, positions)
         obj, opened = finished_mesh.create(root, g)
         self.assertEqual(opened, 1)
+        self.assertEqual(obj[finished_mesh._OPEN_SEAMS], 1)
         self.assertEqual(len(obj.data.vertices), len(cloth.data.vertices))
         g.seams[0].enabled = False
         store.save(root, g)
         _, opened = finished_mesh.create(root, g)
         self.assertEqual(opened, 0)
+        self.assertEqual(obj[finished_mesh._OPEN_SEAMS], 0)
         new = fabrics.add_fabric(g, "Linen")
         g.pieces[1].fabric = new.id
         custom = bpy.data.materials.new("Extra hand material")
@@ -388,6 +390,27 @@ class FinishedMeshTest(unittest.TestCase):
             sansar_export.export(bpy.context, root, after)
             self.assertEqual(Path(before).read_bytes(), Path(after).read_bytes())
         self.assertIs(shape_object.find(root), cloth)
+
+    def test_partial_qualification_survives_look_update_and_file_reload(self):
+        g, root, cloth = flat_panels()
+        positions = shape_object.read(cloth).positions
+        positions[shape_object.read(cloth).vertex_piece == 1, 2] += .006
+        shape_object.move(cloth, positions)
+        look = colorways.add(g, 'Another look')
+        store.save(root, g)
+        obj, opened = finished_mesh.create(root, g)
+        self.assertEqual(opened, 1)
+        data = obj.data
+        obj, opened = finished_mesh.create(root, g, colorway=look.id)
+        self.assertIs(obj.data, data)
+        self.assertEqual(opened, 1)
+        self.assertEqual(obj[finished_mesh._OPEN_SEAMS], 1)
+        name = root.name
+        with tempfile.TemporaryDirectory(dir='.') as folder:
+            path = str(Path(folder, 'partial.blend').resolve())
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            self.assertEqual(finished_mesh.find(bpy.data.objects[name])[finished_mesh._OPEN_SEAMS], 1)
 
     def test_create_time_about_ten_thousand_vertices(self):
         g, root, cloth = flat_panels(spacing=0.0038)

@@ -6,11 +6,46 @@ import bpy
 import numpy as np
 from mathutils import Euler, Vector
 
-from designblender.blender import drape_record, fabric_look, finished_mesh, shape_object, simulate, state, store
+from designblender.blender import check_tools, drape_record, fabric_look, finished_mesh, shape_object, simulate, state, store
 from designblender.core import fabrics
 from blender.test_check_tools import _make_draped_tube
 from test_fabric_look import _image
 from test_simulate import until
+
+
+def test_finished_mesh_partial_warning_persists_until_closed_update(ui):
+    from unittest.mock import patch
+    from blender.test_finished_mesh import flat_panels
+    from status_helpers import panel_content
+
+    check_tools.clear_state()
+    g, root, cloth = flat_panels()
+    p = shape_object.read(cloth).positions
+    p[shape_object.read(cloth).vertex_piece == 1, 2] += .006
+    shape_object.move(cloth, p)
+    with ui.context():
+        assert bpy.ops.designblender.create_finished_mesh('EXEC_DEFAULT', True) == {'FINISHED'}
+    yield from _view(ui)
+    ui.region.data.view_location = Vector((.1, 0, 0))
+    for _ in range(8):
+        ui.send('WHEELDOWNMOUSE', 'PRESS')
+        yield
+    with patch.object(finished_mesh.finish, 'build', side_effect=AssertionError('finish built in draw')), \
+         patch.object(shape_object, 'read', side_effect=AssertionError('geometry read in draw')):
+        content = panel_content(finished_mesh.DESIGNBLENDER_PT_finished_mesh, ui)
+    assert any(text == 'Partial finish' for text, _, _ in content.labels)
+    assert any(text == '1 open seam left unwelded' for text, _, _ in content.labels)
+    assert any(op == 'designblender.check_garment' for op, _, _ in content.operators)
+    ui.screenshot('13-after-partial-finish')
+    # Rebuild from the closed cloth; the stored qualification must clear.
+    p[shape_object.read(cloth).vertex_piece == 1, 2] -= .006
+    shape_object.move(cloth, p)
+    with ui.context():
+        assert bpy.ops.designblender.create_finished_mesh('EXEC_DEFAULT', True) == {'FINISHED'}
+    yield
+    content = panel_content(finished_mesh.DESIGNBLENDER_PT_finished_mesh, ui)
+    assert not any(text == 'Partial finish' for text, _, _ in content.labels)
+    ui.screenshot('13-after-closed-finish')
 
 
 def _view(ui):

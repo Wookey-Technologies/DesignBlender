@@ -1129,8 +1129,10 @@ means the body check is skipped. A skipped check has not passed.
 
 **Body crossings** appears when cloth triangles pass through the body, including
 between cloth points. **Cloth crossings** includes crossings beside sewn corners.
-Checks use the starting shape after a pattern edit, and
-include other garments set to **Simulate Too** or **Keep Still**. Surface contact
+Checks read the current cloth without moving its points to prepare a new run.
+After a pattern edit that cannot be matched to the existing cloth, update the
+cloth before checking again. With no cloth yet, checks use the placed pieces.
+They include other garments set to **Simulate Too** or **Keep Still**. Surface contact
 alone is allowed. Crossings are marked in orange in the 3D view.
 
 A dart, pleat or cut can leave sewn neighbours overlapping by a fraction of a
@@ -1150,8 +1152,11 @@ If the solver's crossing cannot be located on the submitted cloth, the message
 says so. Run Check Garment and inspect the placement.
 
 Click the selection icon beside a finding to select its cloth vertices in Edit
-Mode and frame them in a 3D view. Return to Object Mode before simulation. **Changed since the last check**
-means run it again. Use the separate **Fit Map** panel for stretch, grain
+Mode and frame them in a 3D view. Return to Object Mode before simulation.
+**Checks out of date** means run **Check Garment** again. Old results stay hidden
+under **Previous Check**, where they are dimmed and cannot select cloth. The
+same reminder appears beside Create/Update Finished Mesh.
+Use the separate **Fit Map** panel for stretch, grain
 extension and distance colors on the drape. Its **Range** sets the legend's
 end color and does not set Fit's stopping limit. The former **Show Stretch**
 controls have been replaced by Fit Map.
@@ -1267,7 +1272,8 @@ After stopping simulation, open **Finished Mesh** in the 3D sidebar. Set
 from 0 to 3 and controls smoothing detail. Thickness uses the fabrics' thickness
 and gives open borders a rim. Closed sewn borders are welded, meaning their
 duplicate points are joined into one surface. Open seams are left unwelded;
-read the count in the result message.
+the count stays beside Update/Show as a **Partial finish** warning. Use its
+**Check Garment** button, close the seams in the simulated cloth, then update.
 
 **Colorway** defaults to the current look. A finished mesh keeps the chosen
 colorway when you switch the editing look. Edits to that colorway's material
@@ -1430,15 +1436,16 @@ Garment (.glb)** in the 3D sidebar. Choose **Garment Faces** for the direction
 the garment's front actually faces in Blender. **Format** defaults to
 **Version 1 (current Sansar)**, which uses a Sansar **Fabric** preset.
 **-Y** rotates the export to Sansar's +Y forward; **+Y** keeps its facing.
-Fabric offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
-These are Sansar presets, separate from the fabric used to drape in Blender.
+**Sansar Fabric** offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
+This export preset does not change the simulation fabric assignment in Blender.
 Choose **Current Colorway**, a named look, or **All Colorways**. All Colorways
 writes numbered files with safe names beside the chosen path. Completed files
 remain if a later file fails. Export keeps the editing colorway, selection and
 undo history, including on failure.
 
-Export uses the simulated garment rather than the smoothed, thickened finished
-mesh. Simulate on the intended body first. Version 1 refuses seam gaps over
+The sidebar and file chooser both state **Source: simulated cloth**.
+Finished Mesh smoothing/thickness are not included in the export.
+Simulate on the intended body first. Version 1 refuses seam gaps over
 2 mm, using the same limit as sewing feedback and Check Garment. It welds the
 closed seam edges. Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle

@@ -62,6 +62,7 @@ or the shape before a simulation run.
 | Gap lines disappeared after editing | Sewing feedback belongs to the shape that was simulated. Simulate again after editing or transforming it. Gaps at or below 2 mm and the open part of a zipper have no lines. |
 | The cloth is coarse or angular | Reduce Particle Distance (mm) and simulate again. Finished Mesh's Density smooths the visible surface but does not add simulation detail. |
 | Simulation will not settle | Read Check Garment. Look for open seams, stretched cloth and trapped folds. You may click Stop when the shape looks right; this keeps it, but does not mean it passed checks. |
+| **Failed: … simulation could not continue** | The run has ended. Its saved result is checked automatically; use **Check Current Cloth** to check again and **Show Crossing** when a crossing is located. **Undo** restores the shape before the run. Or select affected pieces, use **Placement > Reset**, and place them outside the body before simulating again. Check pins and close seams with Gravity off before fitting. Technical solver details remain in Blender's log; their face numbers are not editable cloth locations. |
 | **Stopped because the body changed** | Finish the body move or pose first, check placement, then start another run. Keep the body still during draping. |
 | **Stopped because the garment changed** | A pattern or garment change ended the run. Finish the edit, inspect the starting shape and restart. |
 | Garment scale is uneven, negative or has a scaled parent | Use equal positive Scale values on the garment parent object. Remove scaled parents or shear. Use Apply Size to Pattern for garment resizing. |
@@ -92,7 +93,8 @@ or the shape before a simulation run.
 
 | Message or problem | What to do |
 | --- | --- |
-| **Changed since the last check** | Run Check Garment again. Old results do not describe the current garment. |
+| **Checks out of date** | Run Check Garment again. Old results do not describe the current garment; they are dimmed under **Previous Check**. |
+| Finished Mesh says **Partial finish** | The displayed count of open seams was left unwelded when the finish was built. Use **Check Garment**, close those seams in the simulated cloth, then **Update Finished Mesh**. |
 | A check says **not checked** | Supply the missing input, such as Body, and check again. It is not a pass. |
 | **Inside body**, **Body crossings** or **Cloth crossings** finds vertices | Use its selection icon to inspect the orange mark. Body crossings can occur between cloth points. Return to Object Mode, fix the placement or pattern and simulate again. |
 | Simulate names crossing pieces or a crossing with the body | Click **Show Crossing** to select and frame the mark. Move the cloth apart in 3D or place the pieces again, then simulate. This also applies after editing a draped pattern. |

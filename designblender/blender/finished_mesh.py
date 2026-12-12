@@ -29,6 +29,7 @@ _PIECES = "designblender_finish_pieces"
 _TOPOLOGY = 'designblender_finish_topology'
 _QUAD_SIZE = 'designblender_finish_quad_size'
 _BODY = 'designblender_finish_body'
+_OPEN_SEAMS = 'designblender_finish_open_seams'
 _stamps = {}  # current cloth fingerprints, None while it changes; never calculated in a panel draw
 
 
@@ -227,7 +228,7 @@ def create(root, garment, colorway=None):
                 fabric_look.refresh(root, current)
             if looks:
                 with finish_edits.automatic(obj):
-                    return _update_look(root, garment), 0
+                    return _update_look(root, garment), obj.get(_OPEN_SEAMS, 0)
             edits = finish_edits.read(obj) if obj else None
             obj, opened = _create(root, garment, edits=edits)
             if saved:
@@ -527,6 +528,7 @@ def _create(root, garment, *, refresh_parts=True, edits=None):
     from . import surface_parts
     if refresh_parts:
         surface_parts.refresh(root, garment)
+    obj[_OPEN_SEAMS] = result.open_seams
     return obj, result.open_seams
 
 
@@ -627,6 +629,8 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
             self.layout.label(text=f"{obj.get('designblender_quad_share', 0):.0%} quads")
         self.layout.prop(settings, "thickness")
         self.layout.prop(settings, "density")
+        from . import check_tools
+        check_tools.outdated_notice(self.layout, context)
         if rebuild:
             self.layout.operator(finish_rebuild.DESIGNBLENDER_OT_rebuild_for_body.bl_idname)
         else:
@@ -635,6 +639,14 @@ class DESIGNBLENDER_PT_finished_mesh(Panel):
         row = self.layout.row()
         row.enabled = obj is not None and not simulate.running()
         row.prop(settings, "show", expand=True)
+        if obj and obj.get(_OPEN_SEAMS, 0):
+            box = self.layout.box()
+            warning = box.column(align=True)
+            warning.alert = True
+            warning.label(text="Partial finish", icon="ERROR")
+            opened = obj[_OPEN_SEAMS]
+            warning.label(text=f"{opened} open seam{'s' if opened != 1 else ''} left unwelded")
+            box.operator('designblender.check_garment', icon='VIEWZOOM')
         from . import finish_edits
         copy = finish_edits.copy(root)
         if copy:
