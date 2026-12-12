@@ -5,7 +5,7 @@ import bpy
 from bpy.types import Panel
 
 from . import (
-    attachment_tools, elastic_tools, fabric_panels, line_tools, mirror_tools, seam_allowance_tools,
+    attachment_tools, elastic_tools, fabric_panels, line_tools, mirror_tools, pin_tools, seam_allowance_tools,
     select_tools, sew_tools, state, stitch_tools, trim_tools,
 )
 
@@ -41,6 +41,7 @@ _PANELS = (
     (seam_allowance_tools.DESIGNBLENDER_PT_seam_allowance,
      lambda g: _pieces(g) or seam_allowance_tools.selected_edges(g)),
     (mirror_tools.DESIGNBLENDER_PT_mirror, lambda g: _pieces(g) or mirror_tools._selected_edge(g)),
+    (pin_tools.DESIGNBLENDER_PT_pattern_pins, pin_tools.has_paths),
 )
 
 

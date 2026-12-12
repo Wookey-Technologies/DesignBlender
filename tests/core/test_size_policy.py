@@ -38,7 +38,7 @@ _READERS = {
     'pattern_sizes': 'svg dxf',
     'pattern_svg': 'dumps',
     'picking': 'path_polyline piece_bounds garment_bounds pick pick_box pick_attachment',
-    'pins': 'problems pins',
+    'pins': 'problems pins path_edges frame vertices',
     'placement': 'positions',
     'print_pattern': 'halve_symmetric_piece collect_piece_markings prepare_printable_pieces plan_print export_pattern_pdf',
     'quads': 'mesh build pair carry',
@@ -60,6 +60,7 @@ _READERS = {
 }
 _HELPERS = {
     'buttons': 'mirror reconcile reframe transform symmetrize split',
+    'pins': 'reframe',
     'graphics': 'reframe transform split',
     'steam': 'transform mirror symmetrize rebase clip join',
     'hardware': 'reflect mirror symmetrize',

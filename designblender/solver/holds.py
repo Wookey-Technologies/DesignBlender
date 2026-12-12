@@ -52,16 +52,21 @@ def _across(garment, mesh, positions, attachment, vertices):
     return result
 
 
-def body_holds(garment, mesh, positions):
-    points = attachment_points(garment, mesh)
-    if not points:
-        return []
+def vertex_areas(mesh):
     corners = mesh.rest[mesh.triangles]
     u, v = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
     thirds = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / 6
     area = np.zeros(len(mesh.rest))
     for k in range(3):
         np.add.at(area, mesh.triangles[:, k], thirds)
+    return area
+
+
+def body_holds(garment, mesh, positions):
+    points = attachment_points(garment, mesh)
+    if not points:
+        return []
+    area = vertex_areas(mesh)
     return [BodyHold(points[a.id], area[points[a.id]] * (DEFAULT_STIFFNESS if a.stiffness is None else a.stiffness),
                      np.array(positions[points[a.id]], copy=True),
                      _across(garment, mesh, positions, a, points[a.id]))

@@ -13,16 +13,33 @@ _PROPERTY = "designblender_held_frames"
 
 
 def key(garment, mesh, body):
-    # Keep the exact version 19 text, including compact steam grids. Version 20
-    # only added print settings, which have no effect on a held band.
-    text = document.dumps(garment)
+    return _key(document.dumps(garment), mesh, body)
+
+
+def _key(text, mesh, body):
+    # Hash the version 19 text, including compact steam grids. Later versions
+    # added print settings, which have no effect on a held band, and two pin
+    # fields that are empty in older files.
     text = re.sub(r'^ +"print_(?:x|y|angle)": [^,]+,\n', '', text, flags=re.MULTILINE)
-    text = text.replace('"schema_version": 20', '"schema_version": 19')
+    text = re.sub(r'^ +"(?:area|path)": null,\n', '', text, flags=re.MULTILINE)
+    text = re.sub(r'"schema_version": 2[01]\b', '"schema_version": 19', text)
     digest = hashlib.sha256(text.encode())
     digest.update(np.asarray(mesh.rest, dtype="<f8").tobytes())
     digest.update(np.asarray(mesh.vertex_piece, dtype="<u4").tobytes())
     digest.update(mesh_sha256(body.positions, body.triangles).encode())
     return digest.hexdigest()
+
+
+def resume(obj, saved, garment, mesh, body, data):
+    """An older Blender file hashed the document before its schema upgrade."""
+    current = document.dumps(garment)
+    signature = _key(current, mesh, body)
+    record = obj.data.get(_PROPERTY) if obj is not None else None
+    if record is not None and record["key"] != signature and saved != current and document.loads(saved) == garment:
+        read(obj, _key(saved, mesh, body), data)
+    else:
+        read(obj, signature, data)
+    return signature
 
 
 def read(obj, signature, data):

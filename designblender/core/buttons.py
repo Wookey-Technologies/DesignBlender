@@ -30,7 +30,7 @@ def items(piece):
 
 def anchors(piece):
     """Parts whose positions follow pattern edits, including independent pins and tacks."""
-    return [*items(piece), *piece.pins, *piece.hardware, *piece.tack_points]
+    return [*items(piece), *(p for p in piece.pins if p.position is not None), *piece.hardware, *piece.tack_points]
 
 
 def find(garment, item_id):
@@ -185,11 +185,15 @@ def set_parts(garment, item_ids, **values):
 
 def reconcile(garment):
     """Drop parts outside cloth and release references to missing or off pieces."""
+    from . import pins
     removed = set()
     for piece in garment.pieces:
-        for name in ('buttons', 'buttonholes', 'pins', 'hardware', 'tack_points'):
-            collection = getattr(piece, name)
-            removed.update(item.id for item in collection if not on_cloth(piece, item.position))
+        removed.update(item.id for item in anchors(piece) if not on_cloth(piece, item.position))
+        removed.update(p.id for p in piece.pins if p.path is not None and not pins.path_edges(piece, p.path))
+        if any(p.area for p in piece.pins):
+            landmarks = pins.frame(piece)
+            if any(p.area and not p.area.frame.keys() <= landmarks.keys() for p in piece.pins):
+                pins.reframe(piece)
     images = image_ids(garment)
     removed |= {images[i] for i in list(removed) if i in images}
     for piece in garment.pieces:
@@ -320,6 +324,13 @@ def fastened_pairs(garment):
 
 
 def reframe(piece, origin, angle):
+    from .document import PinArea
+    for pin in piece.pins:
+        if pin.area:
+            rotation = _rotation(angle)
+            loops = [list(map(_vec, (np.array(path) - origin) @ rotation)) for path in pin.area.loops]
+            frame = {key: _vec((np.array(pt) - origin) @ rotation) for key, pt in pin.area.frame.items()}
+            pin.area = PinArea(loops, frame)
     for item in anchors(piece):
         item.position = _vec((np.array(item.position) - origin) @ _rotation(angle))
         if isinstance(item, (Buttonhole, Hardware)):
@@ -342,9 +353,24 @@ def transform(piece, matrix, pivot=(0, 0), offset=(0, 0), *, side=None):
             item.rotation = math.atan2(axis[1], axis[0])
 
 
-def split(source, target):
+def split(garment, source, target):
     """An anchor goes to one cut half; a point on the cut is removed."""
-    for name in ('buttons', 'buttonholes', 'pins', 'hardware', 'tack_points'):
+    from . import pins
+    original, source.pins, target.pins = source.pins, [], []
+    for pin in original:
+        if pin.area:
+            left, right = pins._clip(source, pin.area), pins._clip(target, pin.area)
+            if left:
+                source.pins.append(replace(pin, area=left))
+            if right:
+                pin_id = garment.new_id('pin') if left else pin.id
+                target.pins.append(replace(pin, id=pin_id, area=right))
+        else:
+            for piece in (source, target):
+                if (pins.path_edges(piece, pin.path) if pin.path else on_cloth(piece, pin.position)):
+                    piece.pins.append(pin)
+                    break
+    for name in ('buttons', 'buttonholes', 'hardware', 'tack_points'):
         originals = getattr(source, name)
         setattr(target, name, [x for x in originals if on_cloth(target, x.position)
                                and not on_cloth(source, x.position)])

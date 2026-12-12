@@ -7,9 +7,179 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import buttons
-from .document import DocumentError, Pin, validate
-from .editing import EditError
+from . import buttons, cloth_lines, curves, lines, polylines, sizes
+from .document import DocumentError, Pin, PinArea, piece_edges, validate
+from .editing import EditError, _vec
+
+
+def path_edges(piece, path):
+    """An edge stays on its own. A line includes all its current segments."""
+    for line in piece.lines:
+        if line.id == path:
+            return line.edges
+    return [e for e in piece_edges(piece) if e.id == path]
+
+
+def outline(flat, chosen):
+    """Trace the selected part of a triangle mesh in the pattern.
+
+    Cross halfway between selected and unselected corners. Along a cloth
+    boundary follow the edge itself, including a selected corner on its own.
+    Only the resulting loops are saved, regardless of the number of points.
+    """
+    flat, chosen = np.asarray(flat), np.asarray(chosen, bool)
+    following = {}
+    middle = (flat + np.roll(flat, -1, axis=1)) / 2
+    after = np.roll(chosen, -1, axis=1)
+    for a, b in zip(middle[chosen & ~after], middle[~chosen & after]):
+        following[_vec(a)] = _vec(b)
+    for i, j in zip(*cloth_lines._border(flat)):
+        if chosen[i, j] or after[i, j]:
+            a = flat[i, j] if chosen[i, j] else middle[i, j]
+            b = flat[i, (j+1) % 3] if after[i, j] else middle[i, j]
+            following[_vec(a)] = _vec(b)
+    loops = []
+    while following:
+        start = next(iter(following))
+        loop = [start]
+        while loop[-1] in following:
+            loop.append(following.pop(loop[-1]))
+        if loop[-1] != start:
+            raise EditError('The cloth has an open boundary. Rebuild it before pinning')
+        loops.append(loop)
+    return loops
+
+
+def frame(piece, pattern=None):
+    """Sample straight edges too, so a later bend can move the patch."""
+    result = {}
+    for edge in piece.outline:
+        curve = cloth_lines._made_curve(piece, edge, pattern)
+        result[edge.start] = _vec(curve[0])
+        # A split changes the endpoints. Ignore samples of the old edge
+        # instead of mapping its full length onto just the first half.
+        for i, point in enumerate(curves.sample(curve, 16)[1:-1]):
+            result[f'{edge.start}:{edge.end}:{i}'] = _vec(point)
+    return result
+
+
+def contours(points, area):
+    """Carry an area with the pattern, including grading and Fit."""
+    keys = [i for i in area.frame if i in points]
+    before = [area.frame[i] for i in keys]
+    after = [points[i] for i in keys]
+    if np.array_equal(before, after):
+        return [np.asarray(loop) for loop in area.loops]
+    return [sizes._field(before, after, loop) for loop in area.loops]
+
+
+def reframe(piece):
+    """Record the current area before a cut changes the piece's landmarks."""
+    if not any(pin.area for pin in piece.pins):
+        return
+    current = frame(piece)
+    for pin in piece.pins:
+        if pin.area:
+            loops = contours(current, pin.area)
+            pin.area = PinArea([list(map(_vec, path)) for path in loops], current.copy())
+
+
+def _clip(piece, area):
+    """Intersect a pin's rings with the new outline and its holes."""
+    cloth = [lines._path(piece, piece.outline)]
+    cloth.extend(lines._path(piece, line.edges) for line in piece.lines if line.hole)
+    rings = [np.asarray(loop) for loop in area.loops]
+    paths = rings + cloth
+    a = np.concatenate([p[:-1] for p in paths])
+    b = np.concatenate([p[1:] for p in paths])
+    split = sum(len(p)-1 for p in rings)
+    i, j = polylines.candidates(a[:split], b[:split], a[split:], b[split:])
+    j += split
+    # Split both boundaries at the same point, including a cut ending
+    # halfway along an edge of the pin.
+    steps = b - a
+    cross = polylines._cross
+    denom = cross(steps[i], steps[j])
+    cuts = [[(0., _vec(start)), (1., _vec(end))] for start, end in zip(a, b)]
+    for r, s, d in zip(i, j, denom):
+        if abs(d) < 1e-20:
+            # A pinned edge can have more samples than the same straight
+            # edge on the pattern. Match their subdivisions before tracing.
+            for first, other in ((r, s), (s, r)):
+                length2 = steps[first] @ steps[first]
+                if length2 > 0:
+                    for point in (a[other], b[other]):
+                        t = (point - a[first]) @ steps[first] / length2
+                        if 0 < t < 1 and np.linalg.norm(a[first] + t*steps[first] - point) < 1e-12:
+                            cuts[first].append((t, _vec(point)))
+            continue
+        delta = a[s] - a[r]
+        u, v = cross(delta, steps[s])/d, cross(delta, steps[r])/d
+        if -1e-10 <= u <= 1+1e-10 and -1e-10 <= v <= 1+1e-10:
+            point = _vec(a[r] + u * steps[r])
+            cuts[r].append((u, point))
+            cuts[s].append((v, point))
+    parts = []
+    for row in cuts:
+        points = [point for _, point in sorted(row)]
+        parts.extend(zip(points, points[1:]))
+    segments = np.round(np.asarray(parts), 12)
+    step = segments[:, 1] - segments[:, 0]
+    length = np.linalg.norm(step, axis=1)
+    keep = length > 1e-12
+    segments = segments[keep]
+    # Keep a side only where the intersection lies on one side of it.
+    # This also handles coincident borders and either winding of a hole.
+    normal = step[keep, ::-1] * (-1, 1) / length[keep, None]
+    probes = segments.mean(axis=1)[:, None] + normal[:, None] * np.array([1e-10, -1e-10])[:, None]
+    def inside(loops):
+        return np.logical_xor.reduce([polylines.contains(loop, probes) for loop in loops])
+    left, right = (inside(rings) & inside(cloth)).T
+    edges = {}
+    for (start, end), forward in zip(segments[left != right], left[left != right]):
+        x, y = (_vec(start), _vec(end)) if forward else (_vec(end), _vec(start))
+        edges.setdefault(x, {})[y] = None
+    loops = []
+    while edges:
+        loop = [next(iter(edges))]
+        while loop[-1] in edges:
+            key = loop[-1]
+            loop.append(edges[key].popitem()[0])
+            if not edges[key]:
+                del edges[key]
+            if loop[-1] == loop[0]:
+                break
+        if loop[-1] != loop[0]:
+            raise EditError('The cut could not separate a pinned area. Move the cut or remove the pin first')
+        loops.append(loop)
+    return PinArea(loops, frame(piece)) if loops else None
+
+
+def vertices(piece, pin, mesh):
+    """The vertices held by a whole edge, internal line or area."""
+    if pin.path is not None:
+        paths = [mesh.edge_vertices[e.id] for e in path_edges(piece, pin.path) if e.id in mesh.edge_vertices]
+        return np.unique(np.concatenate(paths)) if paths else np.empty(0, int)
+    ids = np.flatnonzero(mesh.vertex_piece == mesh.pieces.index(piece.id))
+    points = mesh.rest[ids]
+    inside, border = np.zeros(len(ids), bool), np.zeros(len(ids), bool)
+    loops = contours(frame(piece), pin.area)
+    for loop in loops:
+        # Include vertices on the cloth boundary despite float32 mesh storage.
+        eps = max(1e-9, np.abs(loop).max() * 2e-7)
+        near = np.flatnonzero(((points >= loop.min(0)-eps) & (points <= loop.max(0)+eps)).all(axis=1))
+        inside[near] ^= polylines.contains(loop, points[near])
+        a, b = loop[:-1], loop[1:]
+        rows, edges = polylines.candidates(points[near], points[near], a, b, eps)
+        touching = polylines.point_segment_distance(points[near[rows]], a[edges], b[edges]) <= eps
+        border[near[rows[touching]]] = True
+    held = ids[inside | border]
+    if not len(held) and len(ids) and len(loops) == 1:
+        # A coarse mesh may have no sample in a small patch.
+        center = np.mean(loops[0][:-1], axis=0)
+        if polylines.contains(loops[0], center) and buttons.on_cloth(piece, center):
+            held = ids[[np.argmin(np.linalg.norm(points - center, axis=1))]]
+    return held
 
 
 def _point(value, dimensions, label):
@@ -32,14 +202,41 @@ def problems(piece, pin):
         yield 'Hold must be space or body'
     if type(pin.enabled) is not bool:
         yield 'Enabled must be on or off'
-    try:
-        position = _point(pin.position, 2, 'Position')
-    except EditError as error:
-        yield str(error)
+    if sum(v is not None for v in (pin.position, pin.path, pin.area)) != 1:
+        yield 'Choose one spot, edge, line or area'
+    elif pin.path is not None:
+        if not isinstance(pin.path, str) or not path_edges(piece, pin.path):
+            yield 'The pinned edge or line must belong to this piece'
+    elif pin.area is not None:
+        area = pin.area
+        if (not isinstance(area, PinArea) or not isinstance(area.loops, list) or not area.loops
+                or not isinstance(area.frame, dict) or not area.frame.keys() & piece.points.keys()):
+            yield 'A pinned area needs a boundary and pattern landmarks'
+        else:
+            try:
+                for point in area.frame.values():
+                    _point(point, 2, 'Landmark')
+                for loop in area.loops:
+                    if not isinstance(loop, list) or len(loop) < 4 or loop[0] != loop[-1]:
+                        yield 'A pinned area must have closed boundaries'
+                        continue
+                    for point in loop:
+                        _point(point, 2, 'Area point')
+                    if abs(polylines._cross(np.asarray(loop[:-1]), np.asarray(loop[1:])).sum()) <= 1e-20:
+                        yield 'A pinned area must enclose some cloth'
+            except EditError as error:
+                yield str(error)
     else:
-        if not buttons.on_cloth(piece, position):
-            yield 'Place pins inside the piece and outside its holes'
+        try:
+            position = _point(pin.position, 2, 'Position')
+        except EditError as error:
+            yield str(error)
+        else:
+            if not buttons.on_cloth(piece, position):
+                yield 'Place pins inside the piece and outside its holes'
     if pin.target is not None:
+        if pin.position is None:
+            yield 'Only single pins can be moved'
         try:
             _point(pin.target, 3, 'Target')
         except EditError as error:
@@ -58,7 +255,8 @@ def _checked(piece, pin, changes):
     if changes.keys() - {'position', 'radius', 'hold', 'target', 'enabled'}:
         raise EditError('Unknown pin field')
     value = replace(pin, **changes)
-    value.position = _point(value.position, 2, 'Position')
+    if value.position is not None:
+        value.position = _point(value.position, 2, 'Position')
     if value.target is not None:
         value.target = _point(value.target, 3, 'Target')
     errors = list(problems(piece, value))
@@ -82,6 +280,36 @@ def add(garment, piece_id, position, **values):
     work.next_id += 1
     work.piece(piece_id).pins.append(pin)
     _validate(work)
+    pin.id = garment.new_id('pin')
+    piece.pins.append(pin)
+    return pin
+
+
+def add_paths(garment, paths, hold='space'):
+    """Pin each selected edge or line once. Reusing one turns it back on."""
+    wanted = frozenset(paths)
+    found = [(p, item.id) for p in garment.pieces for item in (*piece_edges(p), *p.lines)
+             if item.id in wanted]
+    if not found or len(found) != len(wanted) or hold not in ('space', 'body'):
+        raise EditError('Choose edges or lines and where to hold them')
+    result = []
+    for piece, path in found:
+        pin = next((p for p in piece.pins if p.path == path), None)
+        if pin is None:
+            pin = Pin(garment.new_id('pin'), None, path=path)
+            piece.pins.append(pin)
+        pin.hold, pin.enabled = hold, True
+        result.append(pin.id)
+    return result
+
+
+def add_area(garment, piece_id, area, hold='space'):
+    """The supplied frame belongs to the displayed size, shared by all sizes."""
+    piece = garment.piece(piece_id)
+    pin = _checked(piece, Pin('', None, area=copy.deepcopy(area), hold=hold), {})
+    if area.frame.keys() <= piece.points.keys() and all(
+            np.array_equal(area.frame.get(e.start), piece.points[e.start]) for e in piece.outline):
+        pin.area.frame = frame(piece)
     pin.id = garment.new_id('pin')
     piece.pins.append(pin)
     return pin
@@ -114,4 +342,4 @@ def pins(garment):
 
 
 from .sizes import bind as _bind_sizes
-_bind_sizes(globals(), geometry=('set',), shared=('add', 'delete'))
+_bind_sizes(globals(), geometry=('set',), shared=('add', 'add_paths', 'add_area', 'delete'))
