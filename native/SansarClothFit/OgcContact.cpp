@@ -72,10 +72,15 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     out.bodySkinCoverage = !animatedColliderPairs&&!activeOnly;
     uint32_t frozenMeshes = 0;
     uint32_t activeEdgeEnd = 0;
+    bool lockedCloth=false;
     Aabb activeBox;
     for (const auto& mesh : t.meshes)
         if(mesh.active){activeEdgeEnd=std::max(activeEdgeEnd,mesh.edgeEnd);
-            for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)if(t.movingVertex(v))activeBox.add(x.get(v));}else ++frozenMeshes;
+            for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+                if(t.movingVertex(v))activeBox.add(x.get(v));
+                else lockedCloth=true;
+            }
+        }else ++frozenMeshes;
     bool sameProfile=cache&&cache->clearance==clearance&&
         cache->source==&t&&cache->meshes.size()==t.meshes.size()&&cache->scaledRestGap==t.scaledSewnRestGap&&
         cache->stitches==t.stitched&&cache->materialReference.x==t.contactRest.x&&
@@ -116,7 +121,9 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     if(pruneFixed&&reuse)for(uint32_t v=0;v<x.size();++v)if(!t.movingVertex(v))
         if(x.x[v]!=cache->anchor.x[v]||x.y[v]!=cache->anchor.y[v]||x.z[v]!=cache->anchor.z[v]){reuse=false;break;}
     double fixedRadius=q;
-    if(pruneFixed){double activeThickness=0,fixedThickness=0,scale=0,skin=0;
+    // The separate rest pass needs the full radius even on locked cloth.
+    // Those pairs also mark which vertices may travel beyond the query ball.
+    if(pruneFixed&&(restNear||!lockedCloth)){double activeThickness=0,fixedThickness=0,scale=0,skin=0;
         for(const auto& mesh:t.meshes)if(mesh.active)skin=std::max(skin,mesh.bodySkinOffset);
         for(const auto& mesh:t.meshes)(mesh.active?activeThickness:fixedThickness)=std::max(mesh.active?activeThickness:fixedThickness,mesh.halfThickness+(mesh.active?mesh.bodySkinOffset:0));
         for(uint32_t v=0;v<x.size();++v)scale=std::max({scale,std::abs(x.x[v]),std::abs(x.y[v]),std::abs(x.z[v])});

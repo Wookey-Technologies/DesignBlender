@@ -297,6 +297,18 @@ static void fusedRestSearch()
                 fresh.datPlanes[i].supports==retained.datPlanes[i].supports,
                 "Reusing sewing pairs changed the bounds or their order");
     }
+
+    // A locked panel can still be a rest neighbor of a moving panel.
+    // Check both directions, including a locked query against a moving face.
+    t.stitched.clear();
+    for(uint32_t v=0;v<3;++v)t.vertexLocked[v]=1;
+    faces.build(t,x,false);edges.build(t,x,true);
+    auto held=gather();
+    cf::appendRestNearSelfBounds(t,x,faces,edges,held,reverse,&cache);
+    auto direct=cf::detectContacts(t,x,faces,edges,.02,.0005,false,reverse);
+    cf::appendRestNearSelfBounds(t,x,faces,edges,direct,reverse);
+    require(!direct.candidates.empty()&&held.candidates.size()==direct.candidates.size(),
+            "Fixed-body pruning dropped a locked cloth neighbor");
 }
 
 static void animationRestSearch()
