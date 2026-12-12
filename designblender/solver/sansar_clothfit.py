@@ -12,7 +12,7 @@ from . import SolverError, components
 from ..core import cloth_scale
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 29  # must equal dbs_version() in native/capi.cpp
+_VERSION = 30  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -53,6 +53,8 @@ def _load():
             ("set_wind", ct.c_int, [session, array, count]),
             ("start", ct.c_int, [session, real, real, real]),
             ("settle_swatch", ct.c_int, [session]),
+            ("hang", ct.c_int, [session, count]),
+            ("end_hang", ct.c_int, [session, ct.c_int]),
             ("start_animation", ct.c_int, [session, real, real, real]),
             ("animation_pose", ct.c_int, [session, array, count, array]),
             ("animation_holds", ct.c_int, [session, array, count]),
@@ -91,6 +93,39 @@ def unavailable():
 
 def start(data, bodies=(), gravity=-9.81, floor=None):
     return _Simulation(data, bodies, gravity, floor)
+
+
+def prepare_join(data, bodies, draped):
+    """Only this backend compacts close boundary seams before the first step."""
+    from ..core import checks, seam_clearance
+
+    unit = data.working_unit()
+    gaps = [s.gap for s in data.seam_info]
+    points, blocked = seam_clearance.sewing_start(
+        data.positions, data.rest, data.triangles, data.seams, gaps, data.locked, unit,
+        ((b.positions, b.triangles) for b in bodies), limit=.010 * unit, draped=draped)
+    if (any(gaps) or len(data.layers)) and (blocked is not None or points is not data.positions):
+        # An unfinished surface stitch can defer every join. Layer placement
+        # can also clear the fold. Check both before moving or marking cloth.
+        try:
+            probe = _Simulation(data, (), 0., None, threads=1)
+        except SolverError as error:
+            # Layer placement itself can refuse the projected crossing.
+            if 'seed crossing' in str(error):
+                return points, blocked
+            return data.positions, None
+        try:
+            start = probe.positions()
+            if any(not gap and not np.array_equal(start[a], start[b])
+                   for (a, b), gap in zip(data.seams, gaps)):
+                return data.positions, None
+            # With layers, a successful start has already validated the cloth.
+            if len(data.layers) and not any(checks.check_surface_crossings(
+                    start, data.triangles, b.positions, b.triangles).count for b in bodies):
+                return data.positions, None
+        finally:
+            probe.close()
+    return points, blocked
 
 
 def settle_swatch(data):
@@ -355,6 +390,13 @@ class _Simulation:
         self._call("step", seconds)
         if self._sewing is not None:
             self._sewing.update(seconds, self.positions, self.sewn)
+
+    def hang(self, iterations):
+        self._call("hang", iterations)
+        return self.positions()
+
+    def end_hang(self, keep):
+        self._call("end_hang", keep)
 
     def _reset_sewing(self, held=None):
         if self._sewing is not None:

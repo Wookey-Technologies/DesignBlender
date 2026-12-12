@@ -8,7 +8,9 @@ changing support area. Force is exactly coefficient × displacement.
 The default is **30,000,000 N/m³** (6,750 N/m for a 15 mm square). With few
 local passes per step, a soft band sags more than garment weight divided by
 spring stiffness. The default is a firm hold chosen to compensate for that
-limited convergence, **not a material value**. There is no coupled load solve.
+limited convergence, **not a material value**. Once sewing and motion stop,
+[the final coupled solve](DRAPE.md#settling-a-garment) keeps the band springs
+at their reached targets.
 
 Each point keeps the cloth direction transverse to its nearest span. Targets
 follow the nearest body section in the starting plane perpendicular to that

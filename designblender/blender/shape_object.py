@@ -15,7 +15,7 @@ import numpy as np
 from mathutils import Matrix
 from mathutils.bvhtree import BVHTree
 
-from ..core import cloth_scale, document, drape, editing, meshing, placement, seam_clearance
+from ..core import cloth_scale, document, drape, editing, meshing, placement, seam_clearance, starter_jacket
 from . import drape_record
 from .delaunay import cdt
 
@@ -551,14 +551,30 @@ def starting_shape(root, garment, reset=(), *, size=1.):
     left_out = [p for p in garment.pieces if p.state != "off" and p.id not in ready]
     mesh = meshing.build(garment, cdt, ready)
     positions, missing = np.full((len(mesh.rest), 3), np.nan), list(mesh.pieces)
+    bends = {}
+
+    def place(pid, rest):
+        points = _placed_positions(world, garment, garment.piece(pid), rest, frames)
+        if pid in bends:
+            guide, fraction = bends[pid]
+            points -= fraction * starter_jacket.shoulder_bend(guide, points)
+        return points
+
     if shape is not None and known:
         # An untouched placement should grow with the new pattern.
+        jackets = starter_jacket.jacket_guides(garment) if shape.pattern and shape.pattern != mesh.pattern else {}
         for piece in garment.pieces:
             if piece.id in known and piece.placement is not None:
                 own = shape.vertex_piece == shape.pieces.index(piece.id)
-                placed = _placed_positions(world, garment, piece, shape.rest[own], frames)
+                placed = place(piece.id, shape.rest[own])
                 if np.allclose(shape.positions[own], placed, rtol=0, atol=2e-7):
                     known.remove(piece.id)
+                elif piece.placement.guide in jackets:
+                    guide = jackets[piece.placement.guide]
+                    fraction = starter_jacket.starting_bend(guide, placed, shape.positions[own])
+                    if fraction is not None:
+                        bends[piece.id] = guide, fraction
+                        known.remove(piece.id)
         kept = drape.Shape(
             [p if p in known else None for p in shape.pieces],
             shape.vertex_piece, shape.rest, shape.triangles, shape.positions, shape.pattern, shape.topology)
@@ -570,7 +586,7 @@ def starting_shape(root, garment, reset=(), *, size=1.):
                     positions[new] = shape.positions[old]
     for piece in missing:
         own = mesh.vertex_piece == mesh.pieces.index(piece)
-        positions[own] = _placed_positions(world, garment, garment.piece(piece), mesh.rest[own], frames)
+        positions[own] = place(piece, mesh.rest[own])
     if shape is not None and shape.pattern and shape.pattern != mesh.pattern and not reset:
         from ..core import checks
         kept_mesh = drape.reuse(shape, mesh)
@@ -587,7 +603,7 @@ def starting_shape(root, garment, reset=(), *, size=1.):
                 for i, piece in enumerate(kept_mesh.pieces):
                     if piece not in known:
                         own = kept_mesh.vertex_piece == i
-                        kept_positions[own] = _placed_positions(world, garment, garment.piece(piece), kept_mesh.rest[own], frames)
+                        kept_positions[own] = place(piece, kept_mesh.rest[own])
                 clear = not checks.check_cloth_crossings(kept_positions, kept_mesh.triangles, kept_mesh.chains).count
                 if clear and body_mesh is not None:
                     clear = not checks.check_surface_crossings(kept_positions, kept_mesh.triangles,

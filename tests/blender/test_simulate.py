@@ -80,6 +80,159 @@ def wait(condition):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_auto_stop_publishes_batches_and_pulling_resumes_stepping(self):
+        simulation = FakeSimulation()
+        pending, resume = threading.Event(), threading.Event()
+        calls, kept = [], []
+
+        def hang(count):
+            calls.append(count)
+            if len(calls) == 1:
+                return simulation.positions() + .01
+            pending.set()
+            resume.wait()
+            return simulation.positions() + .02
+
+        simulation.hang = hang
+        simulation.end_hang = kept.append
+        data = SimpleNamespace(**vars(DATA), working_unit=lambda: 1.)
+        runner = Runner(simulation, data, stop_when_settled=True)
+        try:
+            wait(pending.is_set)
+            self.assertTrue(runner.hanging)
+            np.testing.assert_array_equal(runner.take_positions(), simulation.positions() + .01)
+            first = runner.steps
+            runner.grab([0], [[0, 0, 1]])
+            self.assertFalse(runner.hanging)
+            resume.set()
+            wait(lambda: runner.steps > first)
+            self.assertEqual(len(simulation.grabs), 1)
+            self.assertEqual(kept, [True])
+            runner.release()
+            wait(lambda: runner.state == 'settled')
+            self.assertEqual(kept, [True, True])
+            runner.set_pins(['pin'])
+            wait(lambda: simulation.pins == [['pin']])
+            runner.set_fit(1.01)
+            wait(lambda: runner.rest_scale == 1.01)
+        finally:
+            resume.set()
+            runner.stop()
+
+    def test_auto_stop_scales_the_last_motion_check_and_waits_for_edits(self):
+        for unit in (.001, 1., 1000.):
+            simulation = FakeSimulation()
+            calls = []
+            def hang(count):
+                calls.append(count)
+                distance = .0006 if len(calls) == 1 else .0007
+                return simulation.positions() + [0, 0, distance * unit]
+            simulation.hang = hang
+            simulation.end_hang = lambda keep: calls.append(keep)
+            data = SimpleNamespace(**vars(DATA), working_unit=lambda: unit)
+            runner = Runner(simulation, data, stop_when_settled=True)
+            try:
+                wait(lambda: runner.state == 'settled')
+                self.assertEqual(calls, [4, 4, True])
+                self.assertEqual(runner.steps, 121)
+                np.testing.assert_allclose(runner.take_positions(), simulation.positions() + [0, 0, .0007 * unit])
+                runner.set_stop_when_settled(False)
+                wait(lambda: runner.steps > 121)
+            finally:
+                runner.stop()
+
+    def test_a_refused_batch_restores_the_whole_drape_and_wind_skips_the_pass(self):
+        simulation = FakeSimulation()
+        results = []
+        def hang(count):
+            if results:
+                raise solver.SolverError('a seam opened')
+            results.append(count)
+            return simulation.positions() + .01
+        simulation.hang = hang
+        simulation.end_hang = results.append
+        simulation.set_wind = lambda wind: None
+        data = SimpleNamespace(**vars(DATA), working_unit=lambda: 1.)
+        runner = Runner(simulation, data, winds=[((0., 1., 0.), 0, 1)], stop_when_settled=True)
+        try:
+            wait(lambda: runner.state == 'settled')
+            self.assertFalse(results)
+            runner.set_wind([])
+            wait(lambda: runner.state == 'settled')
+            self.assertFalse(runner.error)
+            self.assertEqual(results, [4, False])
+            np.testing.assert_array_equal(runner.take_positions(), simulation.positions())
+        finally:
+            runner.stop()
+
+    def test_keep_still_points_do_not_reduce_the_moving_cloths_iteration_limit(self):
+        for fixed in (0, 2000):
+            with self.subTest(fixed=fixed):
+                data = SimpleNamespace(locked=np.arange(fixed + 3) >= 3, triangles=DATA.triangles,
+                                       rest=np.pad(DATA.rest, ((0, fixed), (0, 0))), working_unit=lambda: 1.)
+                simulation = FakeSimulation()
+                simulation.positions = lambda: np.zeros((fixed + 3, 3))
+                batches = []
+
+                def hang(count):
+                    batches.append(count)
+                    positions = simulation.positions()
+                    positions[:3, 2] += sum(batches) * .001
+                    return positions
+
+                simulation.hang = hang
+                simulation.end_hang = lambda keep: None
+                runner = Runner(simulation, data, stop_when_settled=True)
+                try:
+                    wait(lambda: runner.state == 'settled')
+                    self.assertEqual(sum(batches), 36)
+                    np.testing.assert_allclose(runner.take_positions()[:3, 2], .036)
+                finally:
+                    runner.stop()
+
+    def test_clamped_strip_keeps_settling_in_contact_with_the_floor(self):
+        x, y = np.meshgrid(np.arange(13), np.arange(7))
+        rest = np.column_stack((x.ravel(), y.ravel())) * .01
+        a = (x + 13 * y)[:-1, :-1].ravel()
+        triangles = np.vstack([np.column_stack((a, a+1, a+14)), np.column_stack((a, a+14, a+13))])
+        positions = np.column_stack((rest, np.full(len(rest), .05)))
+        fabric = new_garment('Strip').fabrics[0]
+        fabric.bend_warp = fabric.bend_weft = .00018
+        data = solver.ClothInput(positions, rest, triangles, rest[triangles], x.ravel() < 2,
+                                 [], [fabric], np.zeros(len(triangles), int))
+        sim = solver.backend().start(data, gravity=-9.81, floor=0.)
+        self.addCleanup(sim.close)
+        for _ in range(841):
+            sim.step(1/120)
+        before = sim.positions()
+        self.assertLess(before[:, 2].min(), .001)
+        for _ in range(4):
+            after = sim.hang(4)
+            self.assertGreater(after[:, 2].min(), 0)
+        sim.end_hang(True)
+        self.assertGreater(np.linalg.norm(after - before, axis=1).max(), .001)
+        np.testing.assert_array_equal(sim.positions(), after)
+
+    def test_hang_respects_pressure_locks_and_welds_and_can_roll_back(self):
+        from test_layers import cushion
+        data, expected = cushion()
+        simulation = solver.backend().start(data, gravity=0.)
+        self.addCleanup(simulation.close)
+        simulation.step(1 / 120)
+        self.assertTrue(simulation.sewn())
+        start = simulation.positions()
+        positions = simulation.hang(4)
+        np.testing.assert_array_equal(positions[data.locked], start[data.locked])
+        self.assertGreater(positions[4, 2] - positions[9, 2], expected)
+        self.assertTrue(simulation.sewn())
+        simulation.end_hang(False)
+        np.testing.assert_array_equal(simulation.positions(), start)
+        positions = simulation.hang(4)
+        simulation.end_hang(True)
+        np.testing.assert_array_equal(simulation.positions(), positions)
+        simulation.step(1 / 120)
+        self.assertTrue(simulation.sewn())
+
     def test_steam_requires_all_triangles_and_locked_cloth_can_still_settle(self):
         fake = FakeSimulation()
         calls = []

@@ -227,6 +227,51 @@ def test_escape_stops_and_gravity_changes_live(ui):
     bpy.context.scene.designblender_simulation.gravity = True
 
 
+def test_simulate_stop_during_hang_keeps_the_last_checked_batch(ui):
+    import threading
+    from unittest.mock import patch
+    from designblender.solver import sansar_clothfit
+
+    mesh = set_up(distance=.04)
+    ui.area.ui_type = 'VIEW_3D'
+    ui.area.spaces.active.show_region_ui = True
+    ready, resume = threading.Event(), threading.Event()
+    latest = []
+    solve = sansar_clothfit._Simulation.hang
+
+    def batch(simulation, count):
+        positions = solve(simulation, count)
+        latest.append(positions)
+        ready.set()
+        resume.wait()
+        return positions
+
+    bpy.utils.register_class(DESIGNBLENDER_PT_summary_test)
+    try:
+        yield
+        sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+        sidebar.active_panel_category = 'Run Test'
+        with ui.context():
+            bpy.ops.view3d.view_axis(type='FRONT')
+            bpy.ops.view3d.view_selected()
+        with patch.object(sansar_clothfit._Simulation, 'hang', batch):
+            start(ui)
+            yield from until(lambda: ready.is_set() or not simulate.running(), 'fabric hanging')
+            assert ready.is_set() and simulate._runner.hanging, simulate._message
+            yield
+            ui.screenshot('hanging')
+            with ui.context():
+                bpy.ops.designblender.stop_simulation()
+            resume.set()
+            yield from until(lambda: not simulate.running(), 'stop after a batch')
+        assert simulate._message.startswith('Stopped'), simulate._message
+        assert gap(mesh) < 1e-5 and not record()['settled']
+        np.testing.assert_allclose(shape().positions, latest[-1], atol=1e-6)
+    finally:
+        resume.set()
+        bpy.utils.unregister_class(DESIGNBLENDER_PT_summary_test)
+
+
 def test_editing_the_garment_stops_it(ui):
     set_up()
     start(ui)

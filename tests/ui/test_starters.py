@@ -416,6 +416,53 @@ def test_starters_manual_cursor_and_refusal_undo(ui):
     assert bpy.context.scene.designblender.body.name == "Limb"
 
 
+def test_starters_fitted_trousers_and_undo(ui):
+    from blender.test_placement_tools import make_remeshed_body
+
+    _clear_extra_objects()
+    yield from _setup_3d_view(ui, target=(0., 0., .65), distance=2.2)
+    bpy.context.scene.designblender_starters.starter = 'trousers'
+    with ui.context():
+        make_remeshed_body(location=(0., 0., 0.))
+        bpy.ops.ed.undo_push(message='Before trousers')
+        assert bpy.ops.designblender.add_starter('INVOKE_DEFAULT', True, kind='trousers') == {'FINISHED'}
+    yield
+    g = ui.garment()
+    assert len(g.pieces) == 4 and len(g.seams) == 6
+    assert len(g.attachments) == 1 and g.attachments[0].region == 'waist'
+    operator = bpy.context.window_manager.operators[-1]
+    assert operator.thigh_girth > operator.hem_girth
+    for field in ('waist_girth', 'hip_girth', 'outseam', 'inseam', 'hem_girth', 'ease'):
+        value = float(getattr(operator, field + '_display'))
+        assert math.isclose(value * state.length_unit(bpy.context)[1], getattr(operator, field), rel_tol=1e-6)
+    ui.at = (95, 450)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('F9')
+    yield
+    # Change Hem Girth without losing the fitted thigh measurement.
+    thigh = operator.thigh_girth
+    ui.at = (330, 313)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
+    yield from ui.key('A', ctrl=True)
+    yield from ui.type('42cm')
+    yield from ui.key('RET')
+    yield
+    operator = bpy.context.window_manager.operators[-1]
+    assert math.isclose(operator.hem_girth, .42, abs_tol=1e-6)
+    assert math.isclose(operator.thigh_girth, thigh)
+    assert len(ui.garment().attachments) == 1
+    ui.screenshot('starters_trousers')
+    yield from ui.key('ESC')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context) is None
+    assert bpy.context.scene.designblender.body.name == 'Mannequin'
+
+
 def test_starters_hooded_jacket_and_undo(ui):
     _clear_extra_objects()
     yield from _setup_3d_view(ui, target=(0.0, 0.0, 0.0), distance=2.4)
@@ -437,6 +484,31 @@ def test_starters_hooded_jacket_and_undo(ui):
         bpy.ops.ed.undo()
     yield
     assert state.root(bpy.context) is None
+    ui.area.spaces.active.show_region_ui = False
+
+
+def test_starters_patch_pockets_and_undo(ui):
+    _clear_extra_objects()
+    settings = bpy.context.scene.designblender_starters
+    settings.starter = 'hooded_jacket'
+    yield from _setup_3d_view(ui, target=(0, 0, 0), distance=2.4)
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    assert not settings.pockets
+    ui.screenshot('starters_pockets_before')
+    for down in (118, 143):  # Patch Pockets, then Add
+        ui.at = sidebar.x + 57, sidebar.y + sidebar.height - down
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        yield from ui.key('LEFTMOUSE')
+    yield
+    g = ui.garment()
+    assert {p.name for p in g.pieces if p.name.endswith(' Pocket')} == {'Left Pocket', 'Right Pocket'}
+    ui.screenshot('starters_patch_pockets')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context) is None
+    bpy.context.scene.designblender_starters.pockets = False
     ui.area.spaces.active.show_region_ui = False
 
 

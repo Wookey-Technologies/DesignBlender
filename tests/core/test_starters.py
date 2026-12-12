@@ -292,6 +292,27 @@ class StarterDraftingTest(unittest.TestCase):
             self.assertEqual(len(g.pieces), 4)
             self.assertEqual(len(g.seams), 6)
             self.assertEqual(len(g.pairs), 2)
+            front, _, back, _ = g.pieces
+            f = starters._edge_lengths(front)
+            b = starters._edge_lengths(back)
+            self.assertAlmostEqual(f[0] + b[0], hem)
+            self.assertAlmostEqual(f[1], b[5], delta=2e-6)
+            self.assertGreater(b[4], f[2])  # longer seat curve
+            # Match at the hip too. Even a small offset here leaves a sliver
+            # of cloth when meshing the two halves of the side seam.
+            self.assertAlmostEqual(f[4], b[2])
+            self.assertAlmostEqual(f[5], b[1])
+
+    def test_trousers_share_the_waist_and_leave_room_for_a_full_thigh(self):
+        def widths(thigh):
+            g = starters.draft_trousers(waist_girth=.8, thigh_girth=thigh, ease=.05)
+            front, _, back, _ = g.pieces
+            lengths = [starters._edge_lengths(p) for p in g.pieces]
+            self.assertAlmostEqual(sum(edges[3] for edges in lengths), .82)
+            self.assertAlmostEqual(lengths[0][1], lengths[2][5], delta=2e-6)
+            return sum(np.ptp([point[0] for point in p.points.values()]) for p in (front, back))
+
+        self.assertGreater(widths(.62), widths(.52))
 
     def test_refusals_for_impossible_values(self):
         cases = [
@@ -553,6 +574,104 @@ class StarterHelpersTest(unittest.TestCase):
                 g = starters.draft(kind, **kw)
                 starters.place_on_human_guides(g, kind, guides, facing_y=facing)
                 _check_garment_geometry(self, g)
+
+    def test_trousers_need_both_legs_and_measure_the_calf_instead_of_the_guide(self):
+        guides = self._sample_guides()
+        with self.assertRaisesRegex(StarterError, "two leg guides"):
+            starters.measurements_from_guides("trousers", guides[:-1])
+        for leg in guides[-2:]:
+            leg.end_radius = .12
+        legs = [_make_cylinder(radius=.066, length=.76, transform=_rot_matrix((0, 0, 1), 0., (x, 0., .44)))
+                for x in (-.09, .09)]
+        waist = _make_cylinder(radius=.15, length=.58, transform=_rot_matrix((0, 0, 1), 0., (0., 0., 1.13)))
+        values = starters.measurements_from_guides("trousers", guides, *_merge_meshes(*legs, waist))
+        self.assertGreater(values["hem_girth"], math.tau * .066)
+        self.assertLess(values["hem_girth"], .46)
+        self.assertAlmostEqual(values["hip_girth"], values["waist_girth"], places=5)
+
+    def test_trouser_tape_follows_the_larger_calf_across_the_torso_center(self):
+        guides = self._sample_guides()
+        for leg in guides[-2:]:
+            leg.rotation = body_guides._limb_rotation(np.array([-.04, 0., -1.]))
+        legs = [_make_cylinder(radius=r, length=.76, transform=_rot_matrix((0, 0, 1), 0., (x, 0., .44)))
+                for x, r in ((-.115, .055), (.065, .08), (.4, .12))]
+        fit = starters.measurements_from_guides("trousers", guides, *_merge_meshes(*legs))
+        self.assertAlmostEqual(fit["hem_girth"], math.tau * .08 + .025, delta=.002)
+        self.assertAlmostEqual(fit["thigh_girth"], math.tau * .08, delta=.001)
+
+    def test_trouser_tape_does_not_count_joined_thighs_as_one_leg(self):
+        guides = self._sample_guides()
+        joined = _make_cylinder(radius=.17, length=.76, transform=_rot_matrix((0, 0, 1), 0., (0., 0., .44)))
+        fit = starters.measurements_from_guides("trousers", guides, *joined)
+        self.assertLess(fit["thigh_girth"], .7)
+        self.assertLess(fit["hem_girth"], .4)
+
+    def test_wide_tshirt_hem_stays_open_and_sleeves_clear_the_sides(self):
+        guides = self._sample_guides()
+        for arm, sign in zip(guides[2:4], (1, -1)):
+            arm.rotation = body_guides._limb_rotation(np.array([sign * .4, 0., -math.sqrt(.84)]))
+        for facing in (1, -1):
+            with self.subTest(facing=facing):
+                garment = starters.draft_tshirt(chest_girth=1.1, hem_girth=1.24)
+                starters.place_on_human_guides(garment, "tshirt", guides, facing)
+                points = {p.name: placement.positions(garment, p, list(p.points.values()))
+                          for p in garment.pieces}
+                self.assertTrue((facing * points["Front"][:, 1] > 0).all())
+                self.assertTrue((facing * points["Back"][:, 1] < 0).all())
+                for side, sign in (("Left", facing), ("Right", -facing)):
+                    for panel in ("Front", "Back"):
+                        sleeve = points[f"{side} Sleeve {panel}"]
+                        self.assertGreater((sign * sleeve[:, 0]).min(), (sign * points[panel][:, 0]).max())
+
+    def test_flare_below_a_short_sleeve_does_not_pull_its_cap_down(self):
+        guides = self._sample_guides()
+        guides[0].start_radius = guides[0].end_radius = .20
+        for arm, sign in zip(guides[2:4], (1, -1)):
+            arm.location = (.15 * sign, .05, 1.35)
+            arm.start_radius, arm.end_radius, arm.length = .11, .075, .44
+            arm.rotation = body_guides._limb_rotation(np.array([.67 * sign, -.19, -.72]))
+
+        def sleeve_heights(hem):
+            g = starters.draft_tshirt(chest_girth=.76, hem_girth=hem, shoulder_width=.36,
+                                      sleeve_length=.20, cuff_girth=.49)
+            starters.place_on_human_guides(g, "tshirt", guides)
+            self.assertEqual(g.pieces[0].placement.wrap, 1.)
+            return [p.placement.height for p in g.pieces[2:]]
+
+        np.testing.assert_allclose(sleeve_heights(1.10), sleeve_heights(.78))
+
+    def test_raised_arms_leave_tshirt_caps_at_shoulders(self):
+        guides = self._sample_guides()
+        for arm, sign in zip(guides[2:4], (1, -1)):
+            arm.rotation = body_guides._limb_rotation(np.array([float(sign), 0., 0.]))
+        garment = starters.draft_tshirt()
+        starters.place_on_human_guides(garment, "tshirt", guides)
+        for piece in garment.pieces[:2]:
+            self.assertEqual(piece.placement.wrap, .58)
+        for piece in garment.pieces[2:]:
+            arm = next(g for g in garment.guides if g.id == piece.placement.guide)
+            crown = max(y for x, y in piece.points.values())
+            self.assertAlmostEqual(piece.placement.height - crown, .01 * arm.length)
+
+    def test_tshirt_measurements_and_placements_follow_reused_guides(self):
+        guides = self._sample_guides()
+        turn = _rot_matrix((.3, .2, 1.), 1.4)[:3, :3]
+        shift = np.array([.25, -.5, 1.])
+        for facing in (-1, 1):
+            with self.subTest(facing=facing):
+                dims = starters.measurements_from_guides("tshirt", guides)
+                expected = starters.draft_tshirt(**dims)
+                starters.place_on_human_guides(expected, "tshirt", guides, facing)
+                starters.transform_garment_placement(expected, shift, turn)
+                turned = starters.measurements_from_guides("tshirt", expected.guides)
+                for key in dims:
+                    self.assertAlmostEqual(dims[key], turned[key], msg=key)
+                actual = starters.draft_tshirt(**turned)
+                starters.place_on_human_guides(actual, "tshirt", expected.guides, facing)
+                for a, b in zip(expected.pieces, actual.pieces):
+                    rest = list(a.points.values())
+                    np.testing.assert_allclose(placement.positions(actual, b, rest),
+                                               placement.positions(expected, a, rest), atol=1e-8)
 
     def test_prepare_for_save_renew_and_merge(self):
         guides = self._sample_guides()

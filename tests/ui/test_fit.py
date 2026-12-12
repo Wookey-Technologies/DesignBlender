@@ -42,9 +42,10 @@ def test_fit_panel_bounds_stay_fixed_through_feedback_and_narrow_width(ui):
                 yield from sidebar_width(ui, sidebar, width)
                 assert 160 <= sidebar.width < 240, sidebar.width
             reference = {}
-            for phase in ('stopped', 'preparing', 'running', 'fitting', 'tight', 'stopped_message'):
+            for phase in ('stopped', 'preparing', 'running', 'fitting', 'tight', 'hanging', 'stopped_message'):
                 shown = None if phase.startswith('stopped') else runner
                 runner.state = 'starting' if phase == 'preparing' else 'running'
+                runner.hanging = phase == 'hanging'
                 runner.fit_target = .95 if phase in ('fitting', 'tight') else 1.
                 runner.tight = phase == 'tight'
                 operator.frozen = phase == 'tight'
@@ -70,6 +71,8 @@ def test_fit_panel_bounds_stay_fixed_through_feedback_and_narrow_width(ui):
                         yield item.get('draw_string', '')
                         yield from strings(item.get('items', []))
                 assert any('Fit' in value and '%' in value for value in strings(items)), items
+                if runner.hanging:
+                    assert 'Letting the fabric hang' in ' '.join(filter(None, strings(items))), items
                 ui.screenshot(f'fit_panel_{width}_{phase}')
             print('Stable Fit/Stop/Gravity/Floor bounds:', width, reference)
     finally:

@@ -45,7 +45,8 @@ class DrapeRecordTest(unittest.TestCase):
         operator = SimpleNamespace(report=Mock())
         operator._changed = lambda context: simulate.DESIGNBLENDER_OT_simulate._changed(operator, context)
         operator._finish = lambda *args, **kwargs: simulate.DESIGNBLENDER_OT_simulate._finish(operator, *args, **kwargs)
-        runner = Mock(state="running", steps=3, shown_scale=1.0, shown_steam=None, tight=False, fit_target=1.0)
+        runner = Mock(state="running", steps=3, shown_scale=1.0, shown_steam=None, tight=False, fit_target=1.0,
+                      hanging=False, stopping=False, hang_warning="")
         runner.take_positions.return_value = self.positions
         with patch.object(simulate, "Runner", return_value=runner), patch.object(simulate.solver, "backend"):
             simulate.DESIGNBLENDER_OT_simulate._start(operator, bpy.context)
@@ -188,6 +189,16 @@ class DrapeRecordTest(unittest.TestCase):
         self.assertIsNone(record)
         self.assertEqual(len(warnings), 1)
         self.assertIn("no recorded body", warnings[0])
+
+    def test_startup_failure_keeps_the_previous_body_until_a_pose_is_shown(self):
+        previous = self.record()
+        self.target.location.z -= .25
+        operator, runner = self.start()
+        runner.state, runner.steps, runner.shown_steps = "failed", 0, 0
+        runner.error = "Could not start"
+        runner.take_positions.return_value = None
+        self.assertEqual(self.tick(operator), {"FINISHED"})
+        self.assertEqual(drape_record.read(self.obj.data), previous)
 
     def test_write_without_body_also_clears_a_record(self):
         self.record()

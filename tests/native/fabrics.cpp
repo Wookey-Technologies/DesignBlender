@@ -295,7 +295,7 @@ static void seamMomentum()
 // Small-deflection cantilever under its own weight. Two fixed rows clamp
 // the first hinge. The other rows form a strip of equilateral triangles.
 static double cantilever(double density, unsigned cells, unsigned degrees,
-                         unsigned sweeps = 0, unsigned hz = 120)
+                         unsigned sweeps = 0, unsigned hz = 120, bool hang = false)
 {
     const double length = .04, h = length / cells, gravity = .5;
     const double load = density * gravity;
@@ -336,6 +336,11 @@ static double cantilever(double density, unsigned cells, unsigned degrees,
     }
     else
         check(dbs_settle_swatch(&s), s);
+    if (hang)
+    {
+        check(dbs_hang(&s, 4), s);
+        check(dbs_end_hang(&s, true), s);
+    }
     double sag = 0;
     for (unsigned j = 0; j <= width; ++j)
         sag -= s.scene.positions.get((cells+1)*row+j).z * (j == 0 || j == width ? .5 : 1.);
@@ -367,6 +372,12 @@ int main(int argc, char** argv)
         for (double density : {.085, .7})
             for (unsigned grain : {0, 45, 90})
                 require(std::abs(cantilever(density, 8, grain) - 1) < .12, "Unexpected cantilever sag");
+
+        // A strip can already look still at very different tip heights.
+        // The garment pass should recover the same bend at either step size.
+        for (unsigned hz : {60, 120})
+            require(std::abs(cantilever(.085, 8, 0, 4, hz, true) - 1) < .12,
+                    "Settled strip does not bend under its own weight");
 
         dbs_session s(1);
         const double xyz[] = {0,0,1, .1,0,1, 0,.1,1, .1,.1,1};

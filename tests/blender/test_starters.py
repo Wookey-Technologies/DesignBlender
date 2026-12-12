@@ -18,10 +18,10 @@ from mathutils import Euler, Matrix, Vector
 import designblender
 from designblender import solver
 from designblender.blender import (body as collision_body, check_tools, drape_run, finish_checks, graphic_look,
-                                   shape_object, starter_tools, state, store)
-from designblender.core import checks, document, editing, fabrics, starters, trims
+                                   shape_object, start_clearance, starter_tools, state, store)
+from designblender.core import checks, document, editing, fabrics, mirroring, placement, starters, trims
 from designblender.core.document import Graphic
-from test_placement_tools import make_standing_body
+from test_placement_tools import make_remeshed_body, make_standing_body
 
 
 def _make_cylinder_obj(name="Limb", r0=0.09, r1=0.07, length=0.65, rot=(0.0, 0.0, 0.0), loc=(0.0, 0.0, 0.4)):
@@ -96,6 +96,7 @@ class StarterBlenderTest(unittest.TestCase):
         drape_run.resize(run)
         run.entries = [(run.root, run.data, False)]
         run.members = [run]
+        run.combined = run.data  # one garment is its own outfit
         messages = []
         run.report = lambda level, text: messages.append((level, text))
         drape_run._prepare_start(run, [skin])
@@ -252,14 +253,7 @@ class StarterBlenderTest(unittest.TestCase):
         self.addCleanup(setattr, starter_tools, "_custom_starters_dir", None)
 
     def test_automatic_tshirt_aligns_to_turned_body_and_can_start_sewing(self):
-        form = make_standing_body('Turned', facing_y=-1)
-        form.data.remesh_voxel_size = .018
-        bpy.context.view_layer.objects.active = form
-        form.select_set(True)
-        bpy.ops.object.voxel_remesh()
-        form.rotation_euler.z = math.radians(25)
-        bpy.context.view_layer.update()
-        bpy.context.scene.designblender.body = form
+        form = make_remeshed_body(degrees=25, location=(0., 0., 0.))
         bpy.context.scene.designblender_placement.facing = 'AUTO'
 
         # With unaligned measurements the sleeves pierce the front and back.
@@ -283,6 +277,345 @@ class StarterBlenderTest(unittest.TestCase):
             self.assertTrue(np.isfinite(simulation.positions()).all())
         finally:
             simulation.close()
+
+    def test_reusing_turned_guides_keeps_tshirt_outside_the_body(self):
+        scene = bpy.context.scene
+        form = make_remeshed_body(degrees=60)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        original = state.root(bpy.context)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+        for facing in ('AUTO', 'NEG_Y'):
+            with self.subTest(facing=facing):
+                scene.designblender.garment = original
+                scene.designblender.body = None
+                scene.designblender_placement.facing = facing
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+                scene.designblender.body = form
+                root = state.root(bpy.context)
+                mesh, pos, _ = shape_object.starting_shape(root, store.load(root))
+                self.assertFalse(checks.check_body_penetration(skin.positions, skin.triangles, pos).count)
+                self.assertFalse(checks.check_surface_crossings(pos, mesh.triangles, skin.positions, skin.triangles).count)
+                self.assertNotIn('inside the body', self._start_warnings(root, skin))
+
+    def _check_tshirt_stitches(self, form, *, check_skin=True):
+        from mathutils.bvhtree import BVHTree
+
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        mesh, positions, _ = shape_object.starting_shape(root, garment)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+
+        # The panels themselves were clear, but both side seams pulled through
+        # the sleeves and caught a fold at the bottom of each armhole.
+        sleeves = np.array(['Sleeve' in garment.piece(pid).name for pid in mesh.pieces])
+        faces = mesh.triangles[sleeves[mesh.triangle_piece]]
+        trees = [BVHTree.FromPolygons(positions.tolist(), faces.tolist(), all_triangles=True)]
+        if check_skin:
+            trees.append(BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True))
+        bodice = [chain for chain in mesh.chains
+                  if not sleeves[mesh.vertex_piece[[chain.a[0], chain.b[0]]]].any()]
+        self.assertEqual(len(bodice), 4)
+        for chain in bodice:
+            for a, b in zip(positions[chain.a], positions[chain.b]):
+                delta = Vector(b - a)
+                for tree in trees:
+                    self.assertIsNone(tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0], chain.seam)
+        return garment, mesh, positions, skin
+
+    def test_tshirt_upper_sleeve_clears_the_stitches_even_when_the_cuff_does(self):
+        for wrist, options in ((.44, {'sleeve_length': .30}), (.49, {})):
+            with self.subTest(wrist=wrist):
+                form = make_remeshed_body(wrist_x=wrist)
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt', **options), {'FINISHED'})
+                self._check_tshirt_stitches(form)
+
+    def test_tshirt_sleeve_can_travel_the_full_cap_depth(self):
+        for wrist in (.36, .362):
+            with self.subTest(wrist=wrist):
+                form = make_remeshed_body(wrist_x=wrist)
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+                # Two stitches per side pull across skin but no longer catch cloth.
+                g, _, _, _ = self._check_tshirt_stitches(form, check_skin=False)
+                for sleeve in g.pieces[2:]:
+                    arm = next(a for a in g.guides if a.id == sleeve.placement.guide)
+                    cap = sleeve.outline[2]
+                    low, high = sorted(sleeve.points[i][1] for i in (cap.start, cap.end))
+                    self.assertAlmostEqual(sleeve.placement.height - high - .01 * arm.length, high - low)
+
+    def test_saved_tshirt_keeps_its_wrapped_start(self):
+        form = make_remeshed_body()
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        garment, mesh, before, _ = self._check_tshirt_stitches(form)
+        path = starter_tools.save_starter_file(state.root(bpy.context), 'Fitted tee')
+        self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(path)), {'FINISHED'})
+        loaded, after_mesh, after, _ = self._check_tshirt_stitches(form)
+        self.assertEqual(len(loaded.guides), len(garment.guides))
+        np.testing.assert_allclose(after_mesh.rest, mesh.rest, atol=1e-8)
+        np.testing.assert_allclose(after, before, atol=2e-7)
+        self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+        _, _, reset, _ = self._check_tshirt_stitches(form)
+        np.testing.assert_allclose(reset, before, atol=2e-7)
+
+    def test_tshirt_side_seams_clear_the_sleeves_and_sew_on_the_mannequin(self):
+        form = make_remeshed_body()
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        garment, mesh, positions, skin = self._check_tshirt_stitches(form)
+
+        cloth, _ = solver.cloth_input(garment, mesh, positions)
+        simulation = solver.backend().start(cloth, [skin])
+        try:
+            for _ in range(240):
+                simulation.step(1 / 120)
+                if simulation.sewn():
+                    break
+            self.assertTrue(simulation.sewn())
+            # Let the shoulders settle after the weld. A trapped neckline
+            # stayed stretched to more than twice its cut length.
+            for _ in range(120):
+                simulation.step(1 / 120)
+            sewn = simulation.positions()
+        finally:
+            simulation.close()
+
+        def length(points, indices):
+            return sum(np.linalg.norm(np.diff(points[mesh.edge_vertices[p.outline[i].id]], axis=0), axis=1).sum()
+                       for p in garment.pieces[:2] for i in indices)
+
+        for edges in ((4, 5), (0,)):  # neckline, hem
+            self.assertLess(length(sewn, edges), 1.3 * length(mesh.rest, edges))
+
+    def _trouser_start(self):
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        mesh, points, _ = shape_object.starting_shape(root, garment)
+        return root, garment, mesh, points
+
+    def _check_trouser_seams(self, mesh, points, skin):
+        from mathutils.bvhtree import BVHTree
+        tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
+        self.assertEqual(len(mesh.chains), 6)
+        for chain in mesh.chains:
+            for a, b in zip(points[chain.a], points[chain.b]):
+                delta = Vector(b - a)
+                self.assertIsNone(tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0], chain.seam)
+
+    def test_trousers_align_even_on_a_small_turn_before_sewing(self):
+        form = make_remeshed_body(degrees=6)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='trousers'), {'FINISHED'})
+        root, garment, mesh, start = self._trouser_start()
+        torso = next(g for g in garment.guides if g.name == 'Torso')
+        across = placement.rotation_matrix(torso.rotation)[:, 0]
+        np.testing.assert_allclose(across, form.matrix_world.to_3x3().col[0], atol=.001)
+        skin = collision_body.read(bpy.context, form)
+        self._check_trouser_seams(mesh, start, skin)
+        data, _ = solver.cloth_input(garment, mesh, start)
+        self.assertIsNone(start_clearance.prepare([(root.name, data, False)], [skin]))
+        self._check_trouser_seams(mesh, data.positions, skin)
+        sim = solver.backend().start(data, [skin], 0., None)
+        try:
+            for _ in range(240):
+                sim.step(1 / 120)
+                if sim.sewn():
+                    break
+            self.assertTrue(sim.sewn())
+        finally:
+            sim.close()
+
+    def test_trousers_refuse_a_fallback_with_stitches_through_the_legs(self):
+        make_remeshed_body()
+        with patch.object(starters, 'trouser_positions', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'seam.*body.*Manual at Cursor'):
+                bpy.ops.designblender.add_starter(kind='trousers')
+        self.assertIsNone(state.root(bpy.context))
+
+    def test_trousers_follow_the_gap_beside_a_shifted_full_calf(self):
+        form = make_remeshed_body()
+        for vertex in form.data.vertices:
+            point = vertex.co
+            if point.z < .69:
+                if point.x > 0:
+                    scale = 1 + .4 * np.clip((.58 - point.z) / .16, 0, 1) * np.clip((point.z - .1) / .08, 0, 1)
+                    point.x = .09 + scale * (point.x - .09)
+                    point.y *= scale
+                point.x -= .025 * min(1., (.69 - point.z) / .28)
+        form.data.update()
+        bpy.context.view_layer.update()
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='trousers'), {'FINISHED'})
+        _, garment, mesh, start = self._trouser_start()
+        hem = sum(starters._edge_lengths(p)[0] for p in garment.pieces if p.name.endswith('Left'))
+        self.assertGreater(hem, .50)
+        self._check_trouser_seams(mesh, start, collision_body.read(bpy.context, form))
+
+    def test_trousers_start_under_the_existing_sleeveless_top(self):
+        form = make_remeshed_body()
+        skin = collision_body.read(bpy.context, form)
+        ops = bpy.ops.designblender
+        self.assertEqual(ops.add_starter(kind='sleeveless_top'), {'FINISHED'})
+        root, _, top, before = self._trouser_start()
+        with contextlib.redirect_stdout(io.StringIO()) as messages:
+            self.assertEqual(ops.add_starter(kind='trousers', add_to_current=True), {'FINISHED'})
+        self.assertIn('Gravity off', messages.getvalue())
+        _, garment, mesh, start = self._trouser_start()
+        old = np.isin(mesh.vertex_piece, [mesh.pieces.index(pid) for pid in top.pieces])
+        np.testing.assert_allclose(start[old], before, atol=2e-7)
+        self.assertFalse(checks.check_cloth_crossings(start, mesh.triangles).count)
+        data, _ = solver.cloth_input(garment, mesh, start)
+        self.assertIsNone(start_clearance.prepare([(root.name, data, False)], [skin]))
+        self.assertFalse(checks.check_cloth_crossings(data.positions, mesh.triangles).count)
+        sim = solver.backend().start(data, [skin])
+        try:
+            sim.step(1 / 120)
+        finally:
+            sim.close()
+        self.assertEqual(ops.reset_placement(), {'FINISHED'})
+        np.testing.assert_allclose(self._trouser_start()[3], start, atol=2e-7)
+
+    def test_no_room_for_trousers_keeps_the_existing_garment(self):
+        make_remeshed_body()
+        ops = bpy.ops.designblender
+        self.assertEqual(ops.add_starter(kind='sleeveless_top'), {'FINISHED'})
+        root = state.root(bpy.context)
+        root.scale = (1.001,) * 3
+        bpy.context.view_layer.update()
+        scale = tuple(root.scale)
+        root, garment, _, before = self._trouser_start()
+        with patch.object(starter_tools, '_fit_under_cloth', side_effect=lambda torso, mesh, x, moving, skin: x):
+            with self.assertRaisesRegex(RuntimeError, 'existing cloth'):
+                ops.add_starter(kind='trousers', add_to_current=True)
+        self.assertEqual(store.load(root), garment)
+        self.assertEqual(tuple(root.scale), scale)
+        np.testing.assert_array_equal(self._trouser_start()[3], before)
+
+    def test_trousers_keep_the_base_fit_when_saved_in_a_larger_size(self):
+        form = make_remeshed_body()
+        skin = collision_body.read(bpy.context, form)
+        ops = bpy.ops.designblender
+        self.assertEqual(ops.add_starter(kind='trousers'), {'FINISHED'})
+        root, _, _, before = self._trouser_start()
+        self.assertEqual(ops.sizes_percent(names='S,M,L', percents='95,100,105'), {'FINISHED'})
+        self.assertEqual(ops.size(action='SWITCH', name='L'), {'FINISHED'})
+        path = starter_tools.save_starter_file(root, 'Three sizes')
+        self.assertEqual(ops.load_saved_starter(filepath=str(path)), {'FINISHED'})
+        _, garment, mesh, points = self._trouser_start()
+        self.assertEqual(garment.current_size, 'L')
+        self.assertEqual(len(garment.guides), 6)
+        self._check_trouser_seams(mesh, points, skin)
+        self.assertEqual(ops.size(action='SWITCH', name='M'), {'FINISHED'})
+        self.assertEqual(ops.reset_placement(), {'FINISHED'})
+        np.testing.assert_allclose(self._trouser_start()[3], before, atol=2e-7)
+
+    def test_trousers_keep_the_wrap_after_relabeling_or_splitting_edges(self):
+        form = make_remeshed_body()
+        skin = collision_body.read(bpy.context, form)
+        ops = bpy.ops.designblender
+        for change in ('region', 'hem', 'waist', 'inseam'):
+            with self.subTest(change=change):
+                self.assertEqual(ops.add_starter(kind='trousers'), {'FINISHED'})
+                root, garment, _, _ = self._trouser_start()
+                if change == 'region':
+                    state.selection.clear()
+                    state.selection.add(garment.attachments[0].id)
+                    bpy.context.scene.designblender_attachment.region = 'hips'
+                    self.assertEqual(store.load(root).attachments[0].region, 'hips')
+                else:
+                    edge = garment.pieces[0].outline[{'hem': 0, 'waist': 3, 'inseam': 1}[change]]
+                    editing.split_edge(garment, edge.id, .5)
+                    store.save(root, garment)
+                state.selection.update(p.id for p in garment.pieces)
+                self.assertEqual(ops.reset_placement(), {'FINISHED'})
+                _, _, mesh, start = self._trouser_start()
+                self._check_trouser_seams(mesh, start, skin)
+                path = starter_tools.save_starter_file(root, change)
+                self.assertEqual(ops.load_saved_starter(filepath=str(path)), {'FINISHED'})
+                _, loaded, mesh, after = self._trouser_start()
+                self.assertEqual(len(loaded.guides), 6)
+                self._check_trouser_seams(mesh, after, skin)
+
+    def test_trouser_distance_and_around_survive_reset_and_load(self):
+        make_remeshed_body()
+        ops = bpy.ops.designblender
+        self.assertEqual(ops.add_starter(kind='trousers'), {'FINISHED'})
+        root, garment, _, before = self._trouser_start()
+        mirroring.set_link(garment, garment.pairs[0].id, placement=False)
+        store.save(root, garment)
+        controls = bpy.context.scene.designblender_placement
+        for field in ('distance', 'around'):
+            with self.subTest(field=field):
+                state.selection.clear()
+                state.selection.add(garment.pieces[0].id)
+                setattr(controls, field, .18 if field == 'distance' else controls.around - .1)
+                _, _, _, edited = self._trouser_start()
+                self.assertFalse(np.allclose(edited, before))
+                state.selection.update(p.id for p in garment.pieces)
+                self.assertEqual(ops.reset_placement(), {'FINISHED'})
+                np.testing.assert_allclose(self._trouser_start()[3], edited, atol=2e-7)
+                path = starter_tools.save_starter_file(root, field)
+                self.assertEqual(ops.load_saved_starter(filepath=str(path)), {'FINISHED'})
+                root, garment, _, before = self._trouser_start()
+                np.testing.assert_allclose(before, edited, atol=2e-7)
+
+    def test_trousers_keep_their_torso_when_merging_different_fits_in_either_order(self):
+        form = make_remeshed_body()
+        ops = bpy.ops.designblender
+        for first, second in (('tshirt', 'trousers'), ('trousers', 'tshirt')):
+            with self.subTest(first=first):
+                for i, kind in enumerate((first, second)):
+                    form.location.x = 2. if kind == 'tshirt' else 0.
+                    bpy.context.view_layer.update()
+                    self.assertEqual(ops.add_starter(kind=kind, add_to_current=bool(i)), {'FINISHED'})
+                form.location.x = 0.
+                bpy.context.view_layer.update()
+                _, garment, _, before = self._trouser_start()
+                self.assertEqual(sum(g.name.startswith('Torso') for g in garment.guides), 2)
+                state.selection.clear()
+                state.selection.update(p.id for p in garment.pieces if p.name.endswith((' Left', ' Right')))
+                self.assertEqual(len(state.selection), 4)
+                self.assertEqual(ops.reset_placement(), {'FINISHED'})
+                np.testing.assert_allclose(self._trouser_start()[3], before, atol=2e-7)
+
+    def test_trouser_stitches_clear_the_legs_after_turn_save_and_reset(self):
+        form = make_remeshed_body(degrees=90)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='trousers'), {'FINISHED'})
+        root, _, mesh, start = self._trouser_start()
+        self._check_trouser_seams(mesh, start, skin)
+        path = starter_tools.save_starter_file(root, 'Fitted trousers')
+        self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(path)), {'FINISHED'})
+        loaded = state.root(bpy.context)
+        for reset in (False, True):
+            if reset:
+                self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+            _, points, _ = shape_object.starting_shape(loaded, store.load(loaded))
+            np.testing.assert_allclose(points, start, atol=2e-7)
+
+    def test_trousers_sew_and_hold_the_waist_on_straight_sides(self):
+        form = make_remeshed_body()
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='trousers'), {'FINISHED'})
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        mesh, start, _ = shape_object.starting_shape(root, garment)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+        cloth, _ = solver.cloth_input(garment, mesh, start)
+        sim = solver.backend().start(cloth, [skin])
+        try:
+            for _ in range(240):
+                sim.step(1 / 120)
+            self.assertTrue(sim.sewn())
+            sewn = sim.positions()
+        finally:
+            sim.close()
+        torso = next(g for g in garment.guides if g.name == "Torso")
+        hems = []
+        for p in garment.pieces:
+            waist = mesh.edge_vertices[p.outline[3].id]
+            hem = mesh.edge_vertices[p.outline[0].id]
+            self.assertGreater(sewn[waist, 2].min(), torso.location[2] + .27 * torso.length)
+            self.assertLess(sewn[hem, 2].max(), .16)
+            hems.append(np.median(sewn[hem, 2]))
+        for left, right in zip(hems[::2], hems[1::2]):
+            self.assertAlmostEqual(left, right, delta=.01)
+        for finding in checks.run_all(garment, mesh, sewn, skin.positions, skin.triangles):
+            self.assertFalse(finding.count, finding.message)
 
     def test_explicit_facing_survives_rotating_the_body_for_measurement(self):
         for feet, setting, expected in ((-1, 'POS_Y', 1), (0, 'NEG_Y', -1)):

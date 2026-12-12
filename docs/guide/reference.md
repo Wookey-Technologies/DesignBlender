@@ -22,7 +22,30 @@ opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
 **Hooded Jacket** (zipped front, three-panel hood, sleeves and rib bands),
 **T-shirt**, **Trousers** and [**Shirt**](shirt.md) (button front, turned collar and cuffs).
 
-For the [Hooded Jacket](hooded-jacket.md), sew with **Gravity** off and
+For a fitted **T-shirt**, choose **Body**, add the shirt and press **Simulate**
+with **Gravity** on. The sleeves may start a little way down the arms so the
+sides can sew together. For a narrow neck opening, Add turns the cloth over
+the shoulders if there is room. To repeat this placement, select the whole
+shirt and use **Reset** with the same body selected.
+
+For fitted **Trousers**, choose **Body**, add the trousers and press **Simulate**
+with **Gravity** on. The four panels wrap around the legs and meet at the waist.
+The hem fits over the calf and ends at the ankle. **Hem Girth** measures one
+leg. **Ease** adds room at the hips and thighs and a smaller amount at the
+waist. A [Waist attachment](#attaching-to-the-body) keeps the trousers up even
+on a straight-sided mannequin. To restore the starting fit, select all four
+panels and use **Reset** with the same body selected. Panels you moved with
+the guided controls return to your edited placement.
+
+When adding trousers under a top with **Add to Current Garment**, sew with
+**Gravity** off. Turn it on once the seams close. If the simulation has
+stopped, press **Simulate** again. This gives the top time to close before
+its weight pulls on the trousers. If the waist cannot fit under the top,
+move the top out a little and try again.
+
+For the [Hooded Jacket](hooded-jacket.md) with **Patch Pockets**, leave
+**Gravity** and **Stop When Settled** on and press **Simulate** once.
+For the plain jacket, sew with **Gravity** off and
 **Stop When Settled** on. Once the panel says **Settled**, enable Gravity
 and simulate again to hang the sewn jacket. If it names a blocked seam,
 correct the placement or pairing first.
@@ -30,10 +53,11 @@ correct the placement or pairing first.
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
 | **Body** | Choose a body mesh in **Starters** before adding a garment. | With a garment active, use **Simulation > Body** and expand **Add another garment** in Starters. |
+| **Patch Pockets** or **Chest Pocket** | Add a mirrored pair on the **Hooded Jacket** or one left chest pocket on the **Shirt**. | Choose before **Add** or in **Adjust Last Operation** (F9). The printed fronts include the [sewing lines](#pockets-loops-and-linings). |
 | **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape**, **Shirt** and **Hooded Jacket**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
 | **Manual at Cursor** | Draft the chosen built-in starter at the 3D cursor for hand placement. | Warns about new pieces inside the body without moving them. Use **Place Piece** for one panel or **Select Whole Garment** before **G/R/S** in the 3D View. Adjust openings and pins. **Simulate** checks again after sewing offsets. **Shirt** keeps curved guides that follow the garment on Reset. |
 | **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the part to set the length. | Hover to see the closed ring through the click. It can tilt near a joint. **Tube**, **Scarf** and **Skirt** use the ring's girth plus ease and follow the local direction. A **Tube** measures the dragged end on the same part. If a required ring is missing, no cloth is added. Tops, jackets, trousers, capes and ponchos need fitted guides or **Manual at Cursor**. **Esc** or right-click cancels. |
-| **Save as Starter** | Saves the active garment's pattern, seams, fabrics, graphic image references, starting placements and 3D fold choices (without the draped shape) under a name in the extension data folder. | Folded starters keep their curved guide placements. Supports any Unicode name without file collisions and writes atomically. Saved starters appear in the same starter menu and dropdown. Loading validates the file, assigns fresh IDs, and can either start a new garment or **Add to Current Garment**. Replacing an existing name or deleting a saved starter asks for confirmation. |
+| **Save as Starter** | Saves the active garment's pattern, seams, fabrics, graphic image references, starting placements and 3D fold choices (without the draped shape) under a name in the extension data folder. | Folded starters, fitted T-shirts and fitted trousers keep their curved guide placements. Load them with the same **Body** and the cursor at the original garment origin to repeat the fit. Loading does not measure a new body. Supports any Unicode name without file collisions and writes atomically. Saved starters appear in the same starter menu and dropdown. Loading validates the file, assigns fresh IDs, and can either start a new garment or **Add to Current Garment**. Replacing an existing name or deleting a saved starter asks for confirmation. |
 
 ## Drawing
 
@@ -534,9 +558,12 @@ on the internal line. The pocket can hinge at the stitching. This join ignores
 the seam's **Selected Item > Fold Angle** setting and names the pieces in a
 message. Put the fold on the supporting **Line** instead.
 
-Check Garment measures closure from the stitch gap. Finished meshes and quads
-keep the two surfaces separate; topstitching, buttons and transferred armature
-weights continue to follow their own piece. Sansar **Version 1** cannot represent
+For a pocket, try **Finished Mesh > Density 1** or **2** with **Thickness** on.
+The patch and its supporting panel stay separate at the stitches. Check the
+opening from above. **Check Garment** measures closure from the simulated
+stitch gap and checks for crossings between finished layers.
+Topstitching, buttons and transferred armature weights follow their own piece.
+Sansar **Version 1** cannot represent
 these permanent joins and refuses them by piece name before writing a file.
 **Version 2 (draft)** keeps them as stitches.
 
@@ -558,10 +585,28 @@ Click **Simulate** to sew and drape. The same **Simulate/Stop** action is at the
 start of the 3D View header, including when the sidebar is scrolled. This is separate from Blender's timeline
 Play button. **Gravity** can be changed while running: turn it off to close
 seams before letting the garment hang. **Floor** stops cloth at world height 0;
-its change takes effect at the next start. **Stop When Settled** ends the run
-when seams have closed and the cloth rests. Turn it off if you want time to fit
-or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
-current shape. Undo restores the shape before that run.
+its change takes effect at the next start.
+
+With **Stop When Settled** on, once the seams close and the cloth rests, the
+panel says **Letting the fabric hang**. Watch the folds and hem as the fabric
+takes its final shape. Stiff cloth can flare out a little more. Pulling the
+cloth or changing Fit, pins, fabric, Steam or Gravity resumes simulation.
+Release a fabric slider to try the new fabric at the current Fit. Changing
+fabric keeps Fit relative to the pattern at the start of this run.
+Wind blowing on the cloth skips this last pass. Turn **Stop When Settled**
+off to keep working after the cloth rests.
+
+If the last pass would open a seam, let cloth pass through a surface or
+exceed the solver's memory limit, Simulate keeps the first resting shape.
+If the panel says **Mesh too dense for the final pass**, increase Particle
+Distance and simulate again to try the last pass with fewer points.
+
+Click **Stop** or press **Esc** to keep the latest shape, even while the
+fabric hangs. Click **Simulate** again to continue, even after saving and
+reopening the file. A fold may shift or one stitch may open a little to
+give the seam room to close. A stopped lining stays with its shell. If you
+stop before the first step, the next run still starts from the same placement.
+Undo restores the shape before that run.
 
 The panel separates seams **waiting to join** from gaps **too wide to weld**.
 **Gaps within finish limit** means each directly sewn pair is within **5 mm**
@@ -1478,7 +1523,9 @@ Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
 **Seam lengths** and **Inside-out seams** check different problems. The checks
 show gaps in millimeters. They flag gaps above the sewing limit (normally
 2 mm, less for [very small garments](#very-small-garments)) and flat length
-differences over 5%. No body chosen means the body check is skipped. A skipped check has not passed.
+differences over 5%. Check Garment allows the Hooded Jacket's rib gathers
+when the sewn edges still match the starter's cuff and hem proportions.
+No body chosen means the body check is skipped. A skipped check has not passed.
 
 **Body crossings** appears when cloth triangles pass through the body, including
 between cloth points. **Cloth crossings** includes crossings beside sewn corners.
@@ -1488,9 +1535,16 @@ cloth before checking again. With no cloth yet, checks use the placed pieces.
 They include other garments set to **Simulate Too** or **Keep Still**. Surface contact
 alone is allowed. Crossings are marked in orange in the 3D view.
 
-With a body chosen, Check Garment also checks the finished mesh in the current
-pose, including smoothing, thickness and hand edits. Choose **Show > Finished**
-to see it and check its surface details, including piping and binding.
+Check Garment also checks the finished mesh in the current pose, including
+smoothing, thickness and hand edits. **Finished layers** names pieces that
+cross and marks both sides in orange, even without a body. It checks between
+separate sheets of cloth, including a lining joined to its shell. Panels
+welded side by side on the same layer count as one sheet.
+
+Choose **Show > Finished** before running **Check Garment** to see the marks.
+If you switch views, run the check again. With a body selected, Check
+Garment also checks the mesh and its visible details against that body,
+including piping and binding.
 **Finished triangles** names the object and body, gives a nearby point in
 world coordinates and marks the affected triangles in orange. Use the marks
 to inspect the finished surface. The selection icons switch to the simulated
@@ -1513,6 +1567,10 @@ If Simulate refuses a starting crossing, it names the pieces or the piece and
 body. With several garments it also names the garment. Click **Show Crossing**
 below the message, or the selection icon in Checks, to select and frame the
 marked cloth. Move it apart in 3D or place the pieces again, then simulate.
+If the message starts with **When the seam closes**, the marked cloth gets
+in the way as the edges meet. **Check Garment** shows where this would happen.
+If the mark spans two garments, check their **Under** and **Over** order.
+Both pieces are marked. **Show Crossing** selects the active garment's side.
 If the solver's crossing cannot be located on the submitted cloth, the message
 says so. Run Check Garment and inspect the placement.
 
@@ -1747,7 +1805,11 @@ the body, **Check Garment** shows where to adjust it.
 After hand changes to the mesh layout, or on an older mesh without edit
 tracking, changing Density or Thickness leaves the control points in place.
 Simulate again after moving or reposing the body, then update the finished mesh.
-With no usable body, finishing keeps the cloth as it is.
+
+Finishing also checks the smoothed cloth and its rims against neighboring
+layers, even without a body. It lifts the cloth locally where the layers
+cross. At a turned lining edge the thickness tapers to the shared seam.
+Run **Check Garment** to find crossings that remain in tight folds.
 
 ## Game asset
 
@@ -1769,8 +1831,9 @@ scale. Grain stays upright unless quarter turns give appreciably more detail.
 Fronts, backs and thickness have their own space. The **Pattern** layer keeps
 the fabric mapping. The gap between pieces scales with texture size: 8 pixels
 at 1024, 16 at 2048 and 32 at 4096. The panel reports pixels per centimeter
-and the actual triangle count of each level. Borders, sewn joins, body fit and
-solid details can require more triangles than a very small budget allows.
+and the actual triangle count of each level. Borders, sewn joins, body fit,
+layer clearance and solid details can require more triangles than a very
+small budget allows.
 Budgets that need the same geometry produce one level, with a warning.
 
 Turn on **Thickness** on the finished mesh to bake a different back. A
@@ -1790,7 +1853,8 @@ when present. By default each level gets its own file. Turning off **One File
 per Level** puts all levels in one file; they overlap until the engine's LOD
 system is configured. Export checks every destination before writing any level.
 It warns if the finished mesh or an exported level crosses the chosen body
-in the current pose. Inspect the named object before using the files.
+or has crossing cloth layers in the current pose. Rebuild older game assets
+to include layer checks. Inspect the named object before using the files.
 For glTF, apply any extra modifiers you want to keep on a level before
 exporting. The check and the file include skinning and leave out other
 unapplied modifiers.
@@ -1824,7 +1888,8 @@ undo history, including on failure.
 
 The sidebar and file chooser both state **Source: simulated cloth**.
 Finished Mesh smoothing/thickness are not included in the export.
-Both versions warn if the separate finished mesh crosses the chosen body.
+Both versions warn if the separate finished mesh crosses the chosen body
+or its layers cross each other.
 You can still export the drape and adjust the finish later.
 Simulate on the intended body first. Version 1 refuses seam gaps over
 2 mm (less for [very small garments](#very-small-garments)), using the same limit as sewing feedback and Check Garment. It welds the

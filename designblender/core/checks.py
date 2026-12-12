@@ -457,23 +457,28 @@ def check_open_seams(positions, chains, max_gap=MAX_SEAM_GAP, *, triangles=(), l
     return Finding("open_seam", "Open seams", msg, len(seams), v_out, detail={"max_gap": widest, "seams": seams})
 
 
-def check_seam_lengths(garment, chains=(), max_ratio=MAX_LENGTH_RATIO):
-    """Find enabled seams whose flat side lengths differ by more than `max_ratio` (`|a-b|/min(a,b)`)."""
-    mismatches = []
+def check_seam_lengths(garment, chains=(), max_ratio=MAX_LENGTH_RATIO, *, allow_gathers=False):
+    """Compare flat lengths. Check Garment separates known rib gathers from errors."""
+    from . import starter_jacket
+    mismatches, gathers = [], []
     for seam in garment.seams:
         if seam.enabled:
             la, lb = sewing.side_length(garment, seam.a), sewing.side_length(garment, seam.b)
             if (rel := abs(la - lb) / max(min(la, lb), 1e-12)) > max_ratio:
-                mismatches.append((seam.id, la, lb, rel))
+                if allow_gathers and starter_jacket.is_band_gather(garment, seam, la, lb):
+                    gathers.append(seam.id)
+                else:
+                    mismatches.append((seam.id, la, lb, rel))
     bad_ids = {m[0] for m in mismatches}
     verts = [np.concatenate([c.a, c.b]) for c in chains if c.seam in bad_ids]
     v_out = np.unique(np.concatenate(verts)) if verts else np.empty(0, int)
     if not mismatches:
-        msg = "All seam lengths match within 5%"
+        msg = "All seam lengths match within 5%" if not gathers else "Seam lengths match apart from rib gathers"
     else:
         worst = max(mismatches, key=lambda x: x[3])
         msg = f"{len(mismatches)} seam length mismatch{'es' if len(mismatches) != 1 else ''} ({worst[1] * 100:.1f} cm vs {worst[2] * 100:.1f} cm)"
-    return Finding("seam_length", "Seam lengths", msg, len(mismatches), v_out, detail={"seams": mismatches})
+    return Finding("seam_length", "Seam lengths", msg, len(mismatches), v_out,
+                   detail={"seams": mismatches, "gathers": gathers})
 
 
 def check_flipped_seams(positions, triangles, chains):
@@ -543,6 +548,6 @@ def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
         pen,
         check_cloth_crossings(positions, mesh.triangles, chains, moving=moving),
         check_open_seams(positions, chains, limit, triangles=mesh.triangles, layers=layers),
-        check_seam_lengths(garment, chains),
+        check_seam_lengths(garment, chains, allow_gathers=True),
         check_flipped_seams(positions, surface, chains),
     ] + ([crossing] if crossing is not None and crossing.count else [])
