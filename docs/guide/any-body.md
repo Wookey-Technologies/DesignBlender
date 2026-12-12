@@ -12,9 +12,20 @@ A successful Add still needs a fit check from the front and back.
 
 For a tube, scarf or skirt, **Around Body** measures the section you click and
 uses your drag for its length. It follows that part's direction, including a
-horizontal neck or tail. A short skirt on a wide section starts with less
-flare so the flat pieces can be cut; use **F9** to adjust it. Give a smooth
-limb tube support with a pin or **Attach to Body** if it slides off.
+horizontal neck or tail. Without a drag, a skirt or scarf hangs toward the
+lower end of that axis. Drag to choose the other direction.
+
+Near a joint the ring can tilt to go around just the part you click. The flat
+tube panels start toward the far edge of that ring and run to the end of your
+drag. The start shifts by at most half the distance between the ring centers.
+On a short drag, the panels may still touch the joint. Check the length in the
+3D View header and try starting farther from the joint if a panel won't clear.
+If a hole breaks the ring, move the pointer to an unbroken section of skin.
+If there is no ring at the other end of a tube, shorten the drag.
+
+A short skirt on a wide section starts with less flare so the flat pieces
+can be cut. Use **F9** to adjust it. Give a smooth limb tube support with a
+pin or **Attach to Body** if it slides off.
 
 One skin point cannot establish the torso, neck and limb openings of a top,
 jacket, trousers, cape or poncho. Those starters need fitted guides or **Manual at Cursor**. A bent torso, extra
