@@ -5,12 +5,14 @@ Every vertex remembers its piece and pattern position. Use `read` for them;
 the attribute names are private to this module.
 """
 
+from contextlib import contextmanager
 import hashlib
 import json
 import math
 
 import bpy
 import numpy as np
+from mathutils import Matrix
 from mathutils.bvhtree import BVHTree
 
 from ..core import cloth_scale, document, drape, editing, meshing, placement, seam_clearance
@@ -23,6 +25,7 @@ _REST = "designblender_rest"
 _TOPOLOGY = "designblender_meshed_pattern"
 _PATTERN = "designblender_shape_pattern"
 _CONNECTIVITY = "designblender_shape_edges"
+_MANUAL = "designblender_manual_guides"
 
 
 def world_matrix(obj):
@@ -42,14 +45,55 @@ def check_transform(obj):
             "on the garment, its 3D mesh and its parents first")
 
 
+def bind_manual_guides(root, guides):
+    """Remember the garment frame in which these stand-in guides were placed."""
+    frames = dict(root.get(_MANUAL, {}))
+    frame = np.array(root.matrix_world).ravel().tolist()
+    frames.update(dict.fromkeys(guides, frame))
+    root[_MANUAL] = frames
+
+
+@contextmanager
+def refitting_guides(root, guides):
+    """Re-fitted guides are in the body's frame, even on a manual garment."""
+    frames = root.get(_MANUAL)
+    if not frames:
+        yield
+        return
+    removed = {key: list(frames[key]) for key in guides if key in frames}
+    for key in removed:
+        del frames[key]
+    try:
+        yield
+    except Exception:
+        frames.update(removed)
+        raise
+
+
+def manual_frames(root):
+    # Re-fitting can release the Blender property arrays during an edit.
+    return {key: np.array(values).reshape(4, 4) for key, values in root.get(_MANUAL, {}).items()}
+
+
+def manual_transform(root, guide_id):
+    """Map a stand-in guide to its current position for drawing and picking."""
+    frame = root.get(_MANUAL, {}).get(guide_id)
+    if frame is not None:
+        return root.matrix_world @ Matrix(np.asarray(frame).reshape(4, 4)).inverted()
+
+
 def placed_positions(root, garment, piece, rest):
-    """Free placements follow the garment; guides stay with the body."""
-    return _placed_positions(np.array(root.matrix_world), garment, piece, rest)
+    """Free placements and manual guides follow the garment. Body guides stay put."""
+    return _placed_positions(np.array(root.matrix_world), garment, piece, rest,
+                             manual_frames(root) if hasattr(root, 'get') else {})
 
 
-def _placed_positions(world, garment, piece, rest):
+def _placed_positions(world, garment, piece, rest, frames):
     positions = placement.positions(garment, piece, rest)
-    if piece.placement.guide is None:
+    guide = piece.placement.guide
+    if guide in frames:
+        world = world @ np.linalg.inv(frames[guide])
+    if guide is None or guide in frames:
         positions = positions @ world[:3, :3].T + world[:3, 3]
     return positions
 
@@ -82,10 +126,13 @@ def size_factor(root):
     return factor
 
 
-def _size_pattern(garment, shape, factor):
+def _size_pattern(garment, shape, factor, frames):
     """Resize local copies, preserving the mapping from edited vertices."""
+    from ..core import starters
     old_mesh = meshing.build(garment, cdt, shape.pieces) if shape is not None else None
     editing.scale_garment(garment, factor)
+    if frames:
+        starters.scale_manual_guides(garment, factor, frames)
     if shape is None:
         return None, None
     mesh = meshing.build(garment, cdt, shape.pieces)
@@ -118,7 +165,7 @@ def apply_size(root):
         return
     targets = {pin.id: pin.target for piece in garment.pieces for pin in piece.pins if pin.target is not None}
     shape = read(obj) if obj is not None else None
-    old_mesh, mesh = _size_pattern(garment, shape, factor)
+    old_mesh, mesh = _size_pattern(garment, shape, factor, manual_frames(root))
     if obj is not None:
         rest = shape.rest
         data = obj.data.copy()
@@ -462,9 +509,10 @@ def starting_shape(root, garment, reset=(), *, size=1.):
         check_transform(obj)
     shape = read(obj) if obj is not None else None
     world = np.array(root.matrix_world)
+    frames = manual_frames(root)
     if size != 1:
         try:
-            _size_pattern(garment, shape, size)
+            _size_pattern(garment, shape, size, frames)
         except editing.EditError as error:
             raise placement.PlacementError(str(error)) from error
         world[:3, :3] /= size
@@ -478,7 +526,7 @@ def starting_shape(root, garment, reset=(), *, size=1.):
         for piece in garment.pieces:
             if piece.id in known and piece.placement is not None:
                 own = shape.vertex_piece == shape.pieces.index(piece.id)
-                placed = _placed_positions(world, garment, piece, shape.rest[own])
+                placed = _placed_positions(world, garment, piece, shape.rest[own], frames)
                 if np.allclose(shape.positions[own], placed, rtol=0, atol=2e-7):
                     known.remove(piece.id)
         kept = drape.Shape(
@@ -492,7 +540,7 @@ def starting_shape(root, garment, reset=(), *, size=1.):
                     positions[new] = shape.positions[old]
     for piece in missing:
         own = mesh.vertex_piece == mesh.pieces.index(piece)
-        positions[own] = _placed_positions(world, garment, garment.piece(piece), mesh.rest[own])
+        positions[own] = _placed_positions(world, garment, garment.piece(piece), mesh.rest[own], frames)
     if shape is not None and shape.pattern and shape.pattern != mesh.pattern and not reset:
         from ..core import checks
         kept_mesh = drape.reuse(shape, mesh)
@@ -509,7 +557,7 @@ def starting_shape(root, garment, reset=(), *, size=1.):
                 for i, piece in enumerate(kept_mesh.pieces):
                     if piece not in known:
                         own = kept_mesh.vertex_piece == i
-                        kept_positions[own] = _placed_positions(world, garment, garment.piece(piece), kept_mesh.rest[own])
+                        kept_positions[own] = _placed_positions(world, garment, garment.piece(piece), kept_mesh.rest[own], frames)
                 clear = not checks.check_cloth_crossings(kept_positions, kept_mesh.triangles, kept_mesh.chains).count
                 if clear and body_mesh is not None:
                     clear = not checks.check_surface_crossings(kept_positions, kept_mesh.triangles,

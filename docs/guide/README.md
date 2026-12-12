@@ -17,6 +17,7 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 
 - [First garment: a sleeveless top](first-garment.md) — from an empty scene to a finished mesh and export.
 - [Trace a paper pattern](trace-a-picture.md) — bring a photo or scan to real size and draw over it.
+- [Button-front shirt](shirt.md) — fit a collared shirt with a back yoke and cuffs.
 - [Hooded jacket](hooded-jacket.md) — a zipped starter with a shaped hood and rib bands.
 - [Dress any body](any-body.md) — a neck tube on a four-legged form, with free placement.
 - [Make three colorways](colorways.md) — compare looks on one drape and choose them for export.

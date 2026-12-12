@@ -79,6 +79,17 @@ def _simulate_short(body_obj, root, close_steps=140, hang_steps=40, particle_dis
 
 
 class StarterBlenderTest(unittest.TestCase):
+    def test_saved_choices_keep_their_pre_shirt_enum_numbers(self):
+        bpy.ops.designblender.add_starter(kind="scarf")
+        root = state.root(bpy.context)
+        settings = bpy.context.scene.designblender_starters
+        for index, name in enumerate(("Apron", "Bib"), 10):
+            path = starter_tools.save_starter_file(root, name)
+            settings["starter"] = index
+            self.assertEqual(settings.starter, "saved:" + str(path))
+        settings.starter = "shirt"
+        self.assertEqual(settings["starter"], 9)
+
     def test_legacy_trousers_selection_keeps_its_enum_number(self):
         settings = bpy.context.scene.designblender_starters
         settings['starter'] = 7  # Blender's stored value before the jacket was added.
