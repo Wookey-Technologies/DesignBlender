@@ -472,7 +472,7 @@ class FabricPanelsTest(unittest.TestCase):
         self.assertEqual(root[store.PROPERTY], before)
 
 
-@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+@unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
 class PresetSolverTest(unittest.TestCase):
     # Keep the original eight-fabric performance workload and its 60 s budget.
     original = ("Cotton Poplin", "Linen", "Silk Satin", "Chiffon", "Wool Suiting",

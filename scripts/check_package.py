@@ -39,7 +39,9 @@ def check_archive(archive, target):
         names = zipped.namelist()
         if library not in names:
             raise ValueError(f"Missing {target} solver in {archive.name}: {library}")
-        binaries = [name for name in names if name.lower().endswith((".dll", ".so", ".dylib"))]
+        binaries = [name for name in names if not name.endswith("/") and (
+            name.replace("\\", "/").lower().startswith("solver/bin/")
+            or name.lower().endswith((".dll", ".so", ".dylib", ".pyd")))]
         if binaries != [library]:
             raise ValueError(f"Expected just the {target} solver, found {binaries}")
         manifest = tomllib.loads(zipped.read("blender_manifest.toml").decode("utf-8"))
@@ -60,6 +62,34 @@ def profile_environment(folder, target):
     return env
 
 
+def run_blender(command, folder, env, *, watch_steps=False):
+    """Allow a slow drape to keep going while steps advance, even on a busy host."""
+    progress = folder / "steps"
+    previous = None
+    with subprocess.Popen(command, cwd=folder, env=env, encoding="utf-8", errors="replace",
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+        try:
+            while True:
+                try:
+                    output, _ = child.communicate(timeout=180)
+                    break
+                except subprocess.TimeoutExpired:
+                    current = progress.read_text() if watch_steps and progress.exists() else None
+                    if current == previous:
+                        raise
+                    previous = current
+        except BaseException:
+            child.kill()
+            print(child.communicate()[0], end="", flush=True)
+            raise
+    print(output, end="", flush=True)
+    if child.returncode:
+        raise subprocess.CalledProcessError(child.returncode, command, output)
+    if "Traceback (most recent call last)" in output:
+        raise RuntimeError("Blender reported an error while checking the package")
+    return output
+
+
 def verify(blender, archive, target):
     check_archive(archive, target)
     smoke = Path(__file__).resolve().parent.parent / "tests/package/smoke.py"
@@ -72,19 +102,13 @@ def verify(blender, archive, target):
             subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine",
                             f"0081;{int(time.time()):x};DesignBlender test;", str(downloaded)], check=True)
 
-        def run(*args):
-            result = subprocess.run([blender, "-b", *map(str, args)], cwd=folder, env=env,
-                                    encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            print(result.stdout, end="", flush=True)
-            result.check_returncode()
-            if "Traceback (most recent call last)" in result.stdout:
-                raise RuntimeError("Blender reported an error while checking the package")
-            return result.stdout
+        def run(*args, watch_steps=False):
+            return run_blender([blender, "-b", *map(str, args)], folder, env, watch_steps=watch_steps)
 
         run("--factory-startup", "--command", "extension", "repo-add", "--clear-all",
             "--directory", folder / "extensions/package_test", "package_test")
         run("--command", "extension", "install-file", "-r", "package_test", "-e", downloaded)
-        output = run("--python-exit-code", "1", "--python", smoke, "--", folder)
+        output = run("--python-exit-code", "1", "--python", smoke, "--", folder, watch_steps=True)
         if "PACKAGE SMOKE PASSED" not in output or "Blender quit" not in output:
             raise RuntimeError("The installed garment test did not finish and quit cleanly")
     print("Package install, garment export, disable and clean exit passed", flush=True)

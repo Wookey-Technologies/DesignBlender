@@ -15,7 +15,8 @@ run on Windows. People installing a tested zip need only Blender.
    downloads Eigen. If Blender is outside its usual folder, set the
    `BLENDER` environment variable to the full name of `blender.exe`.
 3. Run these commands in order. Stop on a failure. Leave the Blender window
-   alone while the last test sends mouse and keyboard events.
+   alone while the last test sends mouse and keyboard events. Its launcher
+   uses a private temporary folder and profile to protect **Recover Last Session**.
 
 ```bat
 scripts\build_native.bat
@@ -32,7 +33,8 @@ Check any skipped tests. To repeat a file, run
 
 Packaging rebuilds, reruns the native tests, checks the x64 DLL with
 `dumpbin` and tests the zip in a fresh profile. Expect `Starter T-shirt` with
-zero gap, `PACKAGE SMOKE PASSED`, then `Package passed` and
+zero gap, a second `Add T-shirt` run at the default spacing with gravity on,
+`PACKAGE SMOKE PASSED`, then `Package passed` and
 `dist\designblender-0.1.0-windows-x64.zip`. The version comes from the manifest.
 Keep the output for the [Mac comparison](PACKAGING.md#compare-the-drape).
 

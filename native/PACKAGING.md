@@ -22,8 +22,10 @@ user resource and Python path overrides, and adds the quarantine attribute
 on macOS. Blender's extension installer enables the add-on in a local
 repository. The test checks the installed paths, exercises the Simulate
 button's start function on two panels, checks closure and clearance, exports
-and verifies a Sansar GLB, then drapes the starter T-shirt. It disables the
-extension and checks for a clean exit. The profile is removed afterwards.
+and verifies a Sansar GLB, then drapes the starter T-shirt twice. It disables
+the extension and checks for a clean exit. The profile is removed afterwards.
+The checker waits up to three minutes for each install command. During the
+drape it keeps waiting as long as the simulation makes progress.
 
 ## Compare the drape
 
@@ -43,6 +45,11 @@ changed most visibly. Both runs had zero seam gap and passed every garment check
 Investigate a large shape change. Reject open or flipped seams, crossings,
 buried points or a failed check. Rosetta exercises a different CPU target
 with the Mac toolchain. Each target OS still needs its own test.
+
+The second run uses **Add** at the cursor, then selects the same form and
+starts **Simulate** at the default 26 mm spacing with gravity on. Expect
+`Add T-shirt` after at least 900 steps. Both shirts must surround the middle
+of the form and pass all checks, including seams at multi-piece corners.
 
 ## Windows x64
 
@@ -66,18 +73,19 @@ GCC source release's `COPYING3` and `COPYING.RUNTIME` files. For example, with
 the two files in `build/gcc-licenses`, run from the checkout root
 
 ```sh
-export BLENDER="$(command -v blender)"
+export BLENDER="${BLENDER:-$(command -v blender)}"
 export GCC_LICENSE_DIR="$PWD/build/gcc-licenses"
 export DESIGNBLENDER_TEST_JOBS=2
 scripts/build_native.sh -G "Unix Makefiles" -DCMAKE_CXX_COMPILER=g++
 ctest --test-dir build/native -C Release --output-on-failure --no-tests=error
 scripts/test.sh
-scripts/test_ui.sh
+scripts/with_blender_profile.sh scripts/test_ui.sh
 scripts/package.sh
 ```
 
-The UI tests need a desktop. Expect nine passing native tests, zero failed
-jobs, `UI TESTS PASSED`, then `Package passed` and
+The UI tests need a desktop. Use `with_blender_profile.sh` to keep
+Blender's recovery file and profile private to the test. Expect nine passing
+native tests, zero failed jobs, `UI TESTS PASSED`, then `Package passed` and
 `dist/designblender-0.1.0-linux-x64.zip`. Check any skips. The audit uses
 `readelf` and `ldd` to require x86-64, baseline system libraries, no search
 paths and GLIBC symbols at most 2.28. A newer build host can introduce newer
@@ -88,7 +96,7 @@ On a clean glibc 2.28 machine with Blender and no build tools, copy the zip,
 Run the following command and compare the T-shirt results above.
 
 ```sh
-blender -b --factory-startup --python-exit-code 1 --python scripts/check_package.py -- linux-x64 dist/designblender-0.1.0-linux-x64.zip
+"${BLENDER:-blender}" -b --factory-startup --python-exit-code 1 --python scripts/check_package.py -- linux-x64 dist/designblender-0.1.0-linux-x64.zip
 ```
 
 Then install the zip with **Install from Disk** and drape the T-shirt by hand.
@@ -128,6 +136,7 @@ exact source archive and hash for recipients, as required for
 Make builds use compiler dependency files. MSVC writes
 [include lists](https://learn.microsoft.com/en-us/cpp/build/reference/sourcedependencies)
 as JSON. Linux builds also include the [GCC runtime license and exception](https://gcc.gnu.org/onlinedocs/gcc-13.3.0/libstdc%2B%2B/manual/manual/license.html)
-for the statically linked libraries. No RapidJSON, CUDA or OpenMP is bundled.
+for the statically linked libraries. The builder checks both complete texts
+against GCC 13.3.0, ignoring whitespace differences. No RapidJSON, CUDA or OpenMP is bundled.
 Blender and its Python, NumPy and glTF exporter come from the user's Blender
 installation; they are not redistributed in this zip.

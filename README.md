@@ -55,10 +55,11 @@ scripts/test.sh
 ```
 
 The interactive tests open a Blender window and send it simulated mouse and
-key events. Run them separately with
+key events. Use a private profile and temporary folder to protect **Recover
+Last Session**.
 
 ```sh
-scripts/test_ui.sh
+scripts/with_blender_profile.sh scripts/test_ui.sh
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, workflow and clean-room rule.

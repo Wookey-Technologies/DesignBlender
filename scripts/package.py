@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Stage only the installed add-on, build its zip, then test that zip."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,11 @@ from scripts.check_package import LIBRARIES, arguments, verify
 
 PICTURES = Path("blender/fabric_pictures")
 EIGEN_LICENSES = ("COPYING.MPL2", "COPYING.BSD", "COPYING.MINPACK", "COPYING.APACHE", "COPYING.README")
+# GCC 13.3.0 source release, with whitespace runs replaced by a single space.
+GCC_LICENSES = {
+    "COPYING3": "0366f6619935ba5e41cf905e400e53d1a491751f103d3739d9e0aec22e171d92",
+    "COPYING.RUNTIME": "5303f8f10d5f395d1e6ac85700b75b802078b1a2b59bdfa9b80fa5257c904056",
+}
 
 
 def eigen_notices(build, eigen):
@@ -51,15 +57,12 @@ def gcc_licenses(folder):
         raise ValueError("Set GCC_LICENSE_DIR to the folder with GCC's COPYING3 and COPYING.RUNTIME")
     target = folder / "licenses/GCC"
     target.mkdir(parents=True)
-    for name, heading, version in (
-        ("COPYING3", "GNU GENERAL PUBLIC LICENSE", "Version 3"),
-        ("COPYING.RUNTIME", "GCC RUNTIME LIBRARY EXCEPTION", "Version 3.1"),
-    ):
+    for name, expected in GCC_LICENSES.items():
         path = Path(source) / name
-        text = path.read_text(encoding="utf-8")
-        if heading not in text.upper() or version + "," not in text:
-            raise ValueError(f"Expected {heading} {version} in {path}")
-        shutil.copyfile(path, target / name)
+        data = path.read_bytes()
+        if hashlib.sha256(b" ".join(data.split())).hexdigest() != expected:
+            raise ValueError(f"Expected the complete GCC release text in {path}")
+        (target / name).write_bytes(data)
 
 
 def stage(root, folder, eigen=None, platform="macos-arm64"):

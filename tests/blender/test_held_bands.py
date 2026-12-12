@@ -15,7 +15,7 @@ from designblender.solver import sansar_clothfit
 from held_bands import STEP, advance, cuff, four_legged_body, rotation, skirt, turn
 
 
-@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+@unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
 class HeldBandSimulationTest(unittest.TestCase):
     def test_turning_the_skirt_and_body_keeps_the_same_band_support_without_gravity(self):
         results = []
