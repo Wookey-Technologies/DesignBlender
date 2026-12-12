@@ -511,7 +511,7 @@ def close_shoulders(garment, mesh, positions, vertices, triangles):
     up = placement.rotation_matrix(jacket.rotation)[:, 2]
     delta = result[rows["Jacket"]] - jacket.location
     amount = np.clip(4 * (delta @ up / jacket.length - 0.75), 0, 1)
-    result[rows["Jacket"]] -= (0.5 * amount * (delta @ normal))[:, None] * normal
+    bend = (amount * (delta @ normal))[:, None] * normal
 
     # Leave space above the neckline and line up the crown with the sides.
     sides, crown = guides["Hood Sides"], guides["Hood Crown"]
@@ -522,14 +522,22 @@ def close_shoulders(garment, mesh, positions, vertices, triangles):
         shifts[guide.name] = shift
         result[rows[guide.name]] += shift
 
-    # Broad shoulders may need the full width of the starting guide.
-    if (checks.check_cloth_crossings(result, mesh.triangles, mesh.chains).count
-            or checks.check_surface_crossings(result, mesh.triangles, vertices, triangles).count
-            or checks.check_body_penetration(vertices, triangles, result).count):
+    # Leave room for the cloth to move over the shoulders as it sews.
+    # A broad back may need a gentler bend or the entire starting guide.
+    skin = starters.prepare_body_clearance(vertices, triangles)
+    if skin is None:
         return positions
-    for guide in (sides, crown):
-        guide.location = tuple(map(float, guide.location + shifts[guide.name]))
-    return result
+    margin = 0.25 * garment.particle_distance
+    for fraction in (0.5, 0.25):
+        result[rows["Jacket"]] = positions[rows["Jacket"]] - fraction * bend
+        blocked, _ = starters._piece_body_overlap_info(result, mesh.triangles, skin, np.arange(len(skin.tris)), margin)
+        if (blocked or checks.check_cloth_crossings(result, mesh.triangles, mesh.chains).count
+                or checks.check_body_penetration(vertices, triangles, result).count):
+            continue
+        for guide in (sides, crown):
+            guide.location = tuple(map(float, guide.location + shifts[guide.name]))
+        return result
+    return positions
 
 
 def _sleeve_groups(garment):
