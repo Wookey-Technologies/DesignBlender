@@ -9,7 +9,7 @@ from bpy.props import EnumProperty, StringProperty
 from bpy.types import Operator, WorkSpaceTool
 
 from ..core import editing, fabrics, graphics, picking, zippers
-from . import edit_tools, fabric_look, graphic_tools, pattern_editor, state, store
+from . import edit_tools, fabric_look, fabric_maps, graphic_tools, pattern_editor, state, store
 
 
 class DESIGNBLENDER_OT_reset_print(edit_tools.Command, Operator):
@@ -138,10 +138,9 @@ class DESIGNBLENDER_OT_place_print(edit_tools._EditTool, Operator):
         state.selection.clear()
         state.selection.add(piece.id)
         mat = fabric_look.material(root, piece.fabric or garment.default_fabric)
-        tex = fabric_look.node(mat, fabric_look.TEXTURE)
-        if (piece.state == 'off' or not tex or not tex.image or not all(tex.image.size)
+        if (piece.state == 'off' or not fabric_maps.first_image(mat)
                 or not fabric_look.node(mat, fabric_look.MAPPING)):
-            self.report({'WARNING'}, 'Turn on the piece and choose a Fabric Print in the Fabric tab')
+            self.report({'WARNING'}, 'Turn on the piece and choose an image in the Fabric tab')
             return self.cancelled(context)
         self.action = PrintDrag(garment, piece.id, self.pointer, self.shift)
 

@@ -61,7 +61,7 @@ def _principled_material(name, color):
     return mat
 
 
-def _run_gltf_export(path):
+def _run_gltf_export(path, tangents=False):
     gltf_export = bpy.ops.export_scene.gltf
     if "export_image_add_compressed_images" in gltf_export.get_rna_type().properties:
         image_options = dict(
@@ -83,7 +83,7 @@ def _run_gltf_export(path):
             export_yup=True,
             export_texcoords=True,
             export_normals=True,
-            export_tangents=False,
+            export_tangents=tangents,
             export_materials="EXPORT",
             export_image_format="AUTO",
             export_keep_originals=False,
@@ -113,7 +113,7 @@ def _run_gltf_export(path):
         raise ExportError("Blender's glTF exporter did not finish.")
 
 
-def _export_render_glb(context, welded):
+def _export_render_glb(context, welded, tangents=False):
     """Export a temporary welded mesh via Blender's glTF exporter and return (gltf, binary)."""
     view_layer = context.view_layer
     selected = [o for o in view_layer.objects if o.select_get()]
@@ -157,7 +157,10 @@ def _export_render_glb(context, welded):
 
         with tempfile.TemporaryDirectory(prefix="designblender_sansar_") as folder:
             render_path = os.path.join(folder, "render.glb")
-            _run_gltf_export(render_path)
+            if tangents:
+                _run_gltf_export(render_path, tangents=True)
+            else:
+                _run_gltf_export(render_path)
             with open(render_path, "rb") as stream:
                 return sansar_glb.read_glb(stream.read())
     except sansar_glb.GlbError as error:
@@ -274,14 +277,14 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
         pieces = [garment.piece(pid) for pid in mesh.pieces]
         rest = mesh.rest[layers.oriented_triangles(garment, mesh)]
         try:
-            atlas = texture_bake.bake(pieces, rest, mesh.triangle_piece, welded.corner_uvs, looks, int(texture_size))
+            atlas = texture_bake.bake_maps(pieces, rest, mesh.triangle_piece, welded.corner_uvs, looks, int(texture_size))
         except ValueError as error:
             raise ExportError(str(error)) from error
-    gltf, binary = _export_render_glb(context, welded)
+    gltf, binary = _export_render_glb(context, welded, tangents=any(look.normal for look in looks))
     if atlas is not None:
-        roughness = [looks[int(mesh.triangle_piece[np.flatnonzero(welded.triangle_material == i)[0]])].roughness
-                     for i in range(len(welded.materials))]
-        gltf, binary = texture_bake.embed(gltf, binary, atlas, roughness)
+        sections = [looks[int(mesh.triangle_piece[np.flatnonzero(welded.triangle_material == i)[0]])]
+                    for i in range(len(welded.materials))]
+        gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
     finish = sansar_v2.finish_glb if format == "V2" else sansar.finish_glb
     options = {} if format == "V2" else dict(fabric=fabric)
     try:
@@ -335,6 +338,8 @@ def _source_note(layout, context):
     box.label(text="Finished Mesh")
     box.label(text="smoothing/thickness")
     box.label(text="are not included")
+    box.label(text="Front fabric on both sides")
+    box.label(text="Opacity clips at 50%")
 
 
 class SansarExportSettings(PropertyGroup):
@@ -417,7 +422,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
             from .seam_view import labels
             labels(layout, context, "Export preset; simulation fabric is unchanged")
         layout.prop(self, "colorway")
-        if sansar_textures.matters(state.root(context), state.garment(context)):
+        if sansar_textures.matters(state.root(context), state.garment(context), getattr(self, 'colorway', 'CURRENT')):
             layout.prop(self, "texture_size")
 
     def execute(self, context):
@@ -461,7 +466,7 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
             from .seam_view import labels
             labels(layout, context, "Export preset; simulation fabric is unchanged")
         layout.prop(settings, "colorway")
-        if sansar_textures.matters(state.root(context), state.garment(context)):
+        if sansar_textures.matters(state.root(context), state.garment(context), settings.colorway):
             layout.prop(settings, "texture_size")
         layout.operator(DESIGNBLENDER_OT_export_sansar.bl_idname, text="Sansar Garment (.glb)", icon="EXPORT")
 

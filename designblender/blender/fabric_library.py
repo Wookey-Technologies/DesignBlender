@@ -14,7 +14,7 @@ import bpy
 import numpy as np
 
 from ..core import document, fabrics
-from . import fabric_look, fabric_swatch, graphic_look, saved_files
+from . import fabric_look, fabric_maps, fabric_solid, fabric_swatch, graphic_look, saved_files
 
 VALUES = ("density", "stretch_warp", "stretch_weft", "shear", "bend_warp", "bend_weft",
           "friction", "thickness", "color")
@@ -171,6 +171,7 @@ def _portable_material(root, garment, fabric, made, warnings):
     current = fabric_look.material(root, fabric.id)
     copy = current.copy() if current else fabric_look._new(fabric)
     made.append(copy)
+    fabric_solid.discard(copy)
     graphic_look.refresh(root, garment, copy, set(), [])  # artwork belongs to the garment
     if copy.use_nodes:
         _pack(copy.node_tree, {}, made, warnings)
@@ -293,7 +294,6 @@ def _settle_images(material):
     warnings = []
     if not material.use_nodes:
         return warnings
-    texture = fabric_look.node(material, fabric_look.TEXTURE)
     for image in graphic_look._images(material.node_tree):
         image.use_fake_user = False
         image.name = image.get(_NAME, image.name)
@@ -301,8 +301,10 @@ def _settle_images(material):
             _reuse(image)
         elif image.source == "FILE" and not Path(bpy.path.abspath(image.filepath)).is_file():
             warnings.append(f"image '{image.name}' is missing")
-            if texture and texture.image == image and fabric_look.node(material, fabric_look.TINT):
-                fabric_look.set_image(material, None)
+            if fabric_look.node(material, fabric_look.TINT):
+                for slot in fabric_maps.slots(material):
+                    if fabric_maps.image(material, slot) == image:
+                        fabric_maps.set_image(material, slot, None)
     return warnings
 
 

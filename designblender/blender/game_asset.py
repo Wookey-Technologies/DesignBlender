@@ -13,7 +13,7 @@ import numpy as np
 
 from ..core import placement, simplify
 from ..export import texture_bake
-from . import finish_armature, finished_mesh, game_bake, game_job, game_mesh, simulate, state, store, surface_parts
+from . import fabric_maps, finish_armature, finished_mesh, game_bake, game_job, game_mesh, simulate, state, store, surface_parts
 
 _COLLECTION = 'designblender_game_collection'
 _ROOT = 'designblender_game_root'
@@ -87,7 +87,8 @@ def _stamp(root):
     rig = obj.get(finish_armature._RIG)
     quad_size = settings.get('quad_size', obj.get(finished_mesh._QUAD_SIZE, 0))
     return [root[store.PROPERTY], *(str(obj.get(key, '')) for key in (finished_mesh._SOURCE, finished_mesh._COLORWAY)),
-            f'{settings.thickness} {settings.density} {settings.topology} {quad_size}', rig.name if rig else '']
+            f'{settings.thickness} {settings.density} {settings.topology} {quad_size}', rig.name if rig else '',
+            str([fabric_maps.signature(slot.material) for slot in obj.material_slots])]
 
 
 def stale(root):
@@ -160,6 +161,13 @@ def make(root, size, targets, occlusion):
             raise ValueError('Use fewer triangles at each detail level')
         if finished_mesh.stale(root):
             raise placement.PlacementError('Update the finished mesh before making the game asset')
+        for mat in finished_mesh.find(root).data.materials:
+            if mat is None:
+                continue
+            for slot in fabric_maps.slots(mat):
+                if fabric_maps.missing(mat, slot):
+                    label = slot.replace('_', ' ')
+                    raise ValueError(f'{mat.name}: open the missing {label} image or clear it before baking')
         model = game_mesh.read(root, unwrap, studio.own)
         steps = simplify.levels(model.surface, targets)
         while True:
@@ -335,6 +343,7 @@ def _fill_material(material, name, maps, size):
         node = nodes.new('ShaderNodeGroup')
         node.node_tree, node.location = group, (0, -500)
         links.new(texture('Occlusion', maps['occlusion']).outputs['Color'], node.inputs['Occlusion'])
+    nodes.active = base
 
 
 def build(root):
@@ -663,6 +672,10 @@ class DESIGNBLENDER_PT_game_asset(Panel):
             layout.progress(factor=_run.progress, text=_run.text)
             layout.operator(DESIGNBLENDER_OT_stop_game_asset.bl_idname, icon='CANCEL')
             return
+        if not root.designblender_finish.thickness and any(
+                fabric_maps.different_back(mat) for mat in finished_mesh.find(root).data.materials):
+            from . import seam_view
+            seam_view.labels(layout, context, 'Turn on Thickness to bake a different back')
         layout.prop(settings, 'size')
         layout.prop(settings, 'occlusion')
         layout.prop(settings, 'levels')
@@ -684,6 +697,10 @@ class DESIGNBLENDER_PT_game_asset(Panel):
         row = layout.row(align=True)
         row.operator(DESIGNBLENDER_OT_export_game_gltf.bl_idname)
         row.operator(DESIGNBLENDER_OT_export_game_fbx.bl_idname)
+        if any(n.type == 'TEX_IMAGE' and n.label == 'BaseColor' and n.outputs['Alpha'].is_linked
+               for m in objects[0].data.materials if m and m.use_nodes for n in m.node_tree.nodes):
+            from . import seam_view
+            seam_view.labels(layout, context, 'Some FBX viewers ignore opacity')
 
 
 @persistent

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fabric cords and folded strips on the evaluated cloth."""
-from . import fabric_look, graphic_look, surface_parts
+from . import fabric_look, fabric_maps, fabric_solid, graphic_look, surface_parts
 from ..core import fabrics, trims
 
 MARK = 'designblender_trim'
@@ -44,12 +44,22 @@ def geometry(garment, surface, cache):
     return mesh.positions, mesh.faces, [slots[sid+'.'+fid] for sid, fid in keys]
 
 
+def _source_material(root, fid):
+    from . import colorway_look, finished_mesh
+    if root.get(finished_mesh._SHOW):
+        finished = finished_mesh.find(root)
+        if finished and finished.get(finished_mesh._COLORWAY):
+            return colorway_look.material(root, fid, finished[finished_mesh._COLORWAY])
+    return fabric_look.material(root, fid)
+
+
 def new_material(root, sid, name):
     from . import store
     garment = store.load(root)
     fid = sid.partition('.')[2]
-    source = fabric_look.material(root, fid) or fabric_look.ensure(root, fabrics.find_fabric(garment, fid))
+    source = _source_material(root, fid) or fabric_look.ensure(root, fabrics.find_fabric(garment, fid))
     mat = source.copy()
+    fabric_solid.discard(mat)
     graphic_look.refresh(root, garment, mat, set(), [])
     mat.name = name
     mat['designblender_trim_fabric'] = fid
@@ -62,11 +72,40 @@ def update_material(root, sid, mat):
     fid = sid.partition('.')[2]
     if mat.get('designblender_trim_fabric') != fid:
         return
-    source = fabric_look.material(root, fid)
+    source = _source_material(root, fid)
     src, dst = fabric_look.node(source, fabric_look.TEXTURE), fabric_look.node(mat, fabric_look.TEXTURE)
     if src and dst:
         fabric_look.set_image(mat, src.image)
+        surface = fabric_look.node(source, fabric_look.SURFACE)
+        target = fabric_look.node(mat, fabric_look.SURFACE)
+        if not surface or not target:
+            return
+        plain = surface.inputs['Roughness'].default_value
+        if target.inputs['Roughness'].default_value != plain:
+            fabric_look.set_roughness(mat, plain)
+        if fabric_maps.different_back(mat) != fabric_maps.different_back(source):
+            fabric_maps.set_back(mat, fabric_maps.different_back(source))
+        for key in fabric_maps.slots(source)[1:]:
+            image = fabric_maps.image(source, key)
+            if image != fabric_maps.image(mat, key):
+                fabric_maps.set_image(mat, key, image)
+            if image and not key.endswith('texture'):
+                _copy_value(fabric_maps.strength(source, key), fabric_maps.strength(mat, key))
+        if fabric_maps.different_back(source):
+            for socket in (fabric_maps.back_color, fabric_maps.back_roughness):
+                _copy_value(socket(source), socket(mat))
         fabric_look.set_width(mat, fabric_look.width(source))
+
+
+def _copy_value(source, target):
+    if not source or not target:
+        return
+    if source.type == 'RGBA':
+        if tuple(source.default_value) == tuple(target.default_value):
+            return
+    elif source.default_value == target.default_value:
+        return
+    target.default_value = source.default_value
 
 
 def color_material(mat, color):

@@ -175,3 +175,22 @@ class TextureBakeTest(unittest.TestCase):
         np.testing.assert_array_equal(raw[:, 1:].reshape(1024, 1024, 3), atlas[::-1])
         with self.assertRaisesRegex(ValueError, '1024'):
             bake.bake([], [], [], [], [], 512)
+
+    def test_surface_images_share_print_frame_and_turn_normals_to_atlas_axes(self):
+        uv = np.array([[[0., 0.], [1., 0.], [1., 1.]], [[0., 0.], [1., 1.], [0., 1.]]])
+        p = SimpleNamespace(grain=.4, print_angle=math.pi / 2 - .4, print_x=.15, print_y=.2)
+        pattern = np.ones((4, 4, 4), np.float32)
+        pattern[:, :2, :3] = .2
+        image = bake.Image(pattern)
+        look = bake.Look((1, 1, 1), image, mapping=np.diag([2., 1., 1.]), roughness=.6,
+                         normal=self.image((.8, .5, .9, 1)), roughness_image=image, opacity=image,
+                         opacity_strength=.75, roughness_strength=.5)
+        maps = bake.bake_maps([p], uv, np.zeros(2, int), uv, [look], 1024)
+        for y, sample in ((.325, .2), (.575, 1.)):
+            at = int(y * 1024), 500
+            np.testing.assert_allclose(maps['color'][at][:3], bake.to_srgb(sample) * 255, atol=1)
+            self.assertAlmostEqual(maps['color'][at][3], (1 + .75 * (sample - 1)) * 255, delta=1)
+            np.testing.assert_allclose(maps['roughness'][at], (0, (.6 + sample) * 127.5, 0), atol=1)
+            np.testing.assert_allclose(maps['normal'][at], (127.5, 204, 229.5), atol=1)
+        self.assertEqual(bake.png(maps['color'])[25], 6)  # RGBA
+        self.assertEqual(bake.png(maps['normal'])[25], 2)  # RGB

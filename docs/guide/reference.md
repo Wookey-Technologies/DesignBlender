@@ -968,7 +968,7 @@ Color, texture and material change only in the colorway you are editing;
 choose **Use in All Colorways** to copy them. How the cloth behaves is the same
 in every colorway. A saved fabric holds its own copy of each image, so you can
 move or delete the image file. If an image was already missing, the fabric still
-loads and says so. Lace, mesh and sheer fabrics are drawn solid.
+loads and says so. For open lace or mesh, add an **Opacity** image.
 
 Saving includes unsaved texture paint and every UDIM tile. The original image
 and its files stay as they were. Rename and Delete keep the fabric named in
@@ -978,7 +978,7 @@ their dialog, even if another window changes the library selection.
 | --- | --- |
 | **Name**, **Color**, **Roughness** | Name, tint and surface shine. Use Material Preview to inspect the look. |
 | **Fabric Print** | Choose a loaded image, use the folder to open one, or X to clear it. Color multiplies the image; white leaves it unchanged. |
-| **Texture Width (mm)** | Physical width of one repeat of the fabric print. |
+| **Texture Width (mm)** | Physical width of one repeat, shared by all images on both sides. |
 | **Density (kg/m²)** | Weight per area. |
 | **Warp Stretch (N/m)**, **Weft Stretch (N/m)** | Resistance to stretching along and across the grain. Higher values stretch less. Warp means lengthwise threads; weft means crosswise threads. |
 | **Shear (N/m)** | Resistance to the threads skewing diagonally. |
@@ -987,9 +987,49 @@ their dialog, even if another window changes the library selection.
 
 Density, stretch, shear, bending, friction and thickness are in the closed
 **Fabric behavior** section in both the Pattern Editor's **Fabric** tab and
-the 3D View's **Selection > Fabric** panel. Presets and appearance stay above it. Artwork
+the 3D View's **Selection > Fabric** panel. The print and its width stay above it. Artwork
 and thread controls are in the **Details** tab; the selected graphic's fields
 come before its closed **Artwork on …** list.
+
+### Scanned fabrics and linings
+
+Choose a fabric and colorway. Open **Surface Images and Back** under **Fabric**.
+Choose an image already in Blender or use the folder to open a file. The **X**
+clears just that image. You can use any of the three maps without a color print.
+
+| Image | Use |
+| --- | --- |
+| **Normal** | Raise the weave in the light. Use a tangent-space map with green up (OpenGL). Lower **Normal Strength** for a softer effect. |
+| **Roughness** | Black is shiny and white is matte. Lower **Roughness Strength** to blend with the fabric's plain **Roughness** setting. The plain setting appears below full strength. |
+| **Opacity** | Black opens holes and white keeps cloth. Gray is partly transparent. Lower **Opacity Strength** to fill in the holes. |
+
+The three maps use **Non-Color**. Use grayscale images for roughness and
+opacity. Blender reads their red channel. A print's own alpha does not cut holes.
+These controls change the appearance only. The solver still sees continuous cloth.
+
+Turn on **Different Back** for a lining, a brushed inside or a contrasting cuff.
+Choose **Back Color**, **Back Print**, roughness and any maps for the inside.
+Turning it off keeps your choices for later. The inside follows folds, and a
+thick cut edge blends between the faces. A lining with its own pattern and
+movement still needs a separate piece.
+
+Use images of the same repeat. **Fabric Print** sets its proportions. With no
+print, the first available image sets them, starting with the front maps.
+**Print X**, **Print Y**, **Print Angle** and **Place Print** move all the maps
+together. The flat pattern shows the front color and print.
+
+Use **Material Preview** or render to check the weave, shine, transparency and
+inside. For a quick check of lace on the 3D cloth, click **Preview Cutouts in
+Solid** under **Opacity**. It switches this window's 3D views to Solid with
+Texture color, using a front swatch and a separate preview UV layer. This view
+clips holes at half opacity and shows the front on both sides. Click again
+after painting or reloading an image to refresh the swatch.
+
+Use **File > External Data > Pack Resources** to keep images in the Blender
+file. To repair a missing link, use the folder beside the image or **File >
+External Data > Find Missing Files**. **My Fabrics** saves both sides and packs
+the images in the companion material file. Keep it beside the fabric JSON when
+sharing.
 
 Built-in fabrics are starting points, not measured samples;
 [their sources](../fabrics.md) are listed. Simulate again after changing
@@ -1486,7 +1526,7 @@ swatches show its fabric colors. **New** and **Duplicate** copy the current look
 Rename, move or remove looks with the buttons below the list. Keep at least one.
 
 Each look has its own fabric colors and editable Blender materials, including
-textures, texture widths, roughness and Shader Editor changes. Graphics keep
+surface images, texture widths, roughness, back settings and Shader Editor changes. Graphics keep
 their image and **Show in this Colorway** setting per look. Buttons, buttonholes,
 zippers, stitches and piping or binding keep their colors per look. Names,
 physical fabric settings, fabric assignments, print and graphic placement, and geometry
@@ -1644,8 +1684,10 @@ and the actual triangle count of each level. Borders, sewn joins, body fit and
 solid details can require more triangles than a very small budget allows.
 Budgets that need the same geometry produce one level, with a warning.
 
-Bakes include the current finished look: fabric colors, prints, graphics,
-topstitching, normal, roughness, metallic and opacity where used. Buttons,
+Turn on **Thickness** on the finished mesh to bake a different back. A
+single surface uses the front on both sides. Baking includes fabric colors,
+prints, graphics, topstitching, normal, roughness, metallic and opacity where
+used. The normal map combines the turned weave with folds and sewn details. Buttons,
 trims and hardware keep solid geometry; thread and zipper teeth are baked
 onto the cloth. Use the add-on's Principled materials when baking. A background
 copy of the scene handles baking while the main window shows progress.
@@ -1704,11 +1746,13 @@ also needs fabric at least 0.1 mm thick. For a smaller character, keep the
 Finished Mesh or try Version 1 with a Sansar fabric preset if the triangles
 are large enough.
 
-Fabric tint, prints, graphics and topstitching bake to one opaque image.
+Fabric tint, prints, graphics and topstitching bake to one color image.
+Opacity goes into its alpha channel. Sansar clips at 50%, so fine lace can
+lose detail and soft transparency becomes a cutout. Normal and roughness
+images bake separately when used. Both sides show the front fabric and artwork.
 **Texture Size** offers 1024, 2048 or 4096 when images or stitching need it.
-Read the reported pixels per centimeter to judge small detail. Fabric sections
-retain roughness. Missing images or unsupported materials fall back to fabric
-color with a message. Artwork also appears on the inside face in this version.
+Check the reported pixels per centimeter for small details. Missing images
+are skipped with a message. Unsupported materials use the plain fabric color.
 Separate zipper parts, piping, binding, buttons and buttonholes are omitted.
 
 **Version 2 (draft)** keeps each piece's fabric, grain, shrinkage, layer and

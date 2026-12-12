@@ -266,7 +266,7 @@ class FinishSettings(PropertyGroup):
 
 def create(root, garment, colorway=None, *, recording=None):
     """Make or update the finished mesh, keeping hand changes. A failure changes nothing."""
-    from . import finish_edits, finish_rebuild
+    from . import fabric_solid, finish_edits, finish_rebuild
     obj = find(root)
     if obj and obj.mode in {'EDIT', 'SCULPT'}:
         raise placement.PlacementError('Return to Object Mode before updating the finished mesh.')
@@ -283,7 +283,9 @@ def create(root, garment, colorway=None, *, recording=None):
             if looks:
                 finish_edits.refresh_prints(obj, garment)
                 with finish_edits.automatic(obj):
-                    return _update_look(root, garment), obj.get(_OPEN_SEAMS, 0)
+                    _update_look(root, garment)
+                    fabric_solid.refresh(root)
+                    return obj, obj.get(_OPEN_SEAMS, 0)
             if recording:
                 recording.prepare(obj)
             edits = finish_edits.read(obj) if obj else None
@@ -300,6 +302,7 @@ def create(root, garment, colorway=None, *, recording=None):
             if recording:
                 recording.publish(obj, saved)
             finish_edits.publish(root, obj, saved, edits)
+            fabric_solid.refresh(root)
             return obj, opened
     except Exception as error:
         raise placement.PlacementError(str(error)) from error

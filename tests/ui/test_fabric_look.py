@@ -271,3 +271,96 @@ def test_fabric_look_changes_during_simulation_keep_running(ui):
                 bpy.ops.designblender.stop_simulation()
             yield from until(lambda: not simulate.running(), "stopping simulation")
         bpy.context.scene.designblender_simulation.floor = True
+
+
+def test_fabric_maps_panel_and_undo(ui):
+    from panel_helpers import click_property
+    from designblender.blender import fabric_maps
+
+    ui.create(((-.1, -.1), (.1, .1)))
+    sidebar = yield from _open_sidebar(ui, 'Fabric')
+    _, y = yield from find_property(ui, sidebar, 'fabric_texture_width')
+    # The two closed subpanels are Fabric behavior and Surface Images and Back.
+    ui.at = sidebar.x + 28, y - 68
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
+    for _ in range(10):
+        yield
+    yield from click_property(ui, sidebar, 'fabric_different_back', .3)
+    yield
+    assert fabric_maps.different_back(_mat())
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert not fabric_maps.different_back(_mat())
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert fabric_maps.different_back(_mat())
+    with tempfile.TemporaryDirectory(dir='.') as folder:
+        path = Path(folder, 'relief.png').resolve()
+        _image(path)
+        with ui.context():
+            assert bpy.ops.designblender.open_fabric_texture(
+                'EXEC_DEFAULT', True, slot='normal', filepath=str(path)) == {'FINISHED'}
+        yield
+        assert fabric_maps.image(_mat(), 'normal').colorspace_settings.name == 'Non-Color'
+        ui.screenshot('fabric_scans')
+        with ui.context():
+            bpy.ops.ed.undo()
+        yield
+        assert not fabric_maps.image(_mat(), 'normal')
+
+
+def test_fabric_maps_mirrored_front_and_back_material_and_solid(ui):
+    from designblender.blender import finished_mesh
+
+    g = ui.create(((-.17, -.15), (.17, .15)))
+    root = state.root(bpy.context)
+    first = g.pieces[0]
+    other = mirroring.mirror_copy(g, [first.id])[0]
+    for piece, x in ((first, -.2), (other, .2)):
+        piece.placement = Placement(location=(x, 0, 0))
+    g.particle_distance = .03
+    g.fabrics[0].color = (.07, .24, .37)
+    store.save(root, g)
+    shape_object.sync(root, g)
+    settings = bpy.context.scene.designblender_fabric
+    y, x = np.indices((64, 64)) - 32
+    mask = np.ones((64, 64, 4), np.float32)
+    mask[x*x + y*y < 17**2, :3] = 0.
+    image = bpy.data.images.new('Open circles', 64, 64, is_data=True)
+    image.pixels.foreach_set(mask.ravel())
+    image.update()
+    settings.fabric_opacity_image = str(image.session_uid)
+    settings.fabric_texture_width = 60
+    settings.fabric_different_back = True
+    settings.fabric_back_color = (.8, .18, .07)
+    settings.fabric_back_opacity_image = str(image.session_uid)
+    finished, _ = finished_mesh.create(root, g)
+    ui.area.ui_type = 'VIEW_3D'
+    yield
+    space = ui.area.spaces.active
+    space.show_region_toolbar = space.show_region_ui = False
+    space.overlay.show_overlays = False
+    for obj in bpy.context.scene.objects:
+        if obj not in {root, finished}:
+            obj.hide_set(True)
+    ui.region.data.view_perspective = 'ORTHO'
+    ui.region.data.view_location = Vector((0, 0, 0))
+    ui.region.data.view_distance = .82
+    ui.region.data.view_rotation = Quaternion((1, 0, 0, 0))
+    with ui.context():
+        assert bpy.ops.designblender.solid_cutouts('EXEC_DEFAULT', True) == {'FINISHED'}
+    yield
+    assert space.shading.type == 'SOLID' and space.shading.color_type == 'TEXTURE'
+    ui.screenshot('fabric_maps_solid')
+    space.shading.type = 'MATERIAL'
+    for name, rotation in (('front', (1, 0, 0, 0)), ('back', (0, 1, 0, 0))):
+        ui.region.data.view_rotation = Quaternion(rotation)
+        for _ in range(45):
+            yield
+        ui.screenshot('fabric_maps_' + name)
+    space.shading.type, space.shading.color_type = 'SOLID', 'MATERIAL'
+    space.overlay.show_overlays = True
