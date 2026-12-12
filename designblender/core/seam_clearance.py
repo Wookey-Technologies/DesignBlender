@@ -30,6 +30,129 @@ def shared_corners(positions, touching, locked=None):
     return result
 
 
+def _ease_join(pos, joined, tris, edges, pairs, unit, draped):
+    """Keep the sides of a tight fold apart without restarting all the sewing."""
+    # On a fresh placement, leave separate flaps where the user put them.
+    # On a stopped drape they may need to travel with the closing fold.
+    moving = (pos != joined).any(axis=1)
+    if not draped and not moving[tris[pairs]].any(axis=2).all():
+        return
+    group = checks._vertex_groups(len(pos), edges)
+    target = joined.copy()
+    for a, b in tris[pairs]:
+        # Find the direction that best separates the two original triangles:
+        # either face normal or the common perpendicular to a pair of edges.
+        u, v = pos[a], pos[b]
+        e, f = np.roll(u, -1, axis=0) - u, np.roll(v, -1, axis=0) - v
+        axes = np.vstack([np.cross(e[0], e[1]), np.cross(f[0], f[1]), np.cross(e[:, None], f).reshape(-1, 3)])
+        axes /= np.maximum(np.linalg.norm(axes, axis=1, keepdims=True), 1e-20)
+        axes = np.vstack([axes, -axes])
+        distances = (u[:, None] - v).reshape(-1, 3) @ axes.T
+        normal = axes[distances.min(axis=0).argmax()]
+        for i in group[a]:
+            for j in group[b]:
+                if i == j:
+                    continue
+                missing = SETBACK * unit - (target[i] - target[j]) @ normal
+                if missing > 0:
+                    target[i] += normal * (missing / 2)
+                    target[j] -= normal * (missing / 2)
+    # Move partners equally, preserving the original stitch lengths. Keep
+    # this one pass local and leave larger changes to ordinary sewing.
+    shift = target[group] - joined
+    amount = np.linalg.norm(shift, axis=1)[tris]
+    sides = np.linalg.norm(pos[tris] - pos[np.roll(tris, 1, axis=1)], axis=2)
+    if (np.maximum(amount, np.roll(amount, 1, axis=1)) <= .25 * sides).all():
+        return pos + shift
+
+
+def sewing_start(pos, rest, tris, seams, gaps, locked, unit, obstacles, *, limit, draped=False):
+    """Return the clear start, or the crossing that prevents joining the edges.
+
+    Ordinary sewing waits for contact to clear. A new run instead averages
+    close edges up front, which can put a seam through a neighbouring fold.
+    """
+    edges = [pair for i, pair in enumerate(seams) if not len(gaps) or not gaps[i]]
+    if not edges:
+        return pos, None
+    a, b = (np.concatenate(side) for side in zip(*edges))
+    distance = np.linalg.norm(pos[a] - pos[b], axis=1)
+    if not distance.any() or (distance > limit).any():
+        return pos, None
+    joined = shared_corners(pos, (a, b))
+    if locked.any():
+        # The solver restores frozen points after averaging each group.
+        groups = checks._vertex_groups(len(pos), edges)
+        joined[groups[locked]] = pos[locked]
+        joined = joined[groups]
+    surfaces = list(obstacles)
+
+    def crossing(points):
+        moving = (points != pos).any(axis=1)[tris].any(axis=1)
+        cloth = checks.check_cloth_crossings(points, tris, moving=moving)
+        if cloth.count:
+            return cloth
+        for p, t in surfaces:
+            found = checks.check_surface_crossings(points, tris, p, t, moving=moving)
+            if found.count:
+                return found
+
+    blocked = crossing(joined)
+    if blocked is None:
+        return pos, None
+    # Leave crossings already in the starting mesh for the normal refusal.
+    if checks.check_cloth_crossings(pos, tris, moving=~locked[tris].all(axis=1)).count:
+        return pos, None
+    if any(checks.check_surface_crossings(pos, tris, p, t).count for p, t in surfaces):
+        return pos, None
+
+    if blocked.kind == 'cloth_crossing':
+        trial = _ease_join(pos, joined, tris, edges, blocked.detail['face_pairs'], unit, draped)
+        if trial is not None and np.array_equal(trial[locked], pos[locked]):
+            if crossing(trial) is None and crossing(joined + (trial - pos)) is None:
+                return trial, None
+
+    # Leave just one stitch open for normal sewing. Avoid junctions,
+    # stitches to internal lines and points that have already joined.
+    count = np.bincount(np.concatenate(seams, axis=1).ravel(), minlength=len(pos))
+    free = (count == 1) & ~locked
+    use = free[a] & free[b] & (distance > TOUCH * unit)
+    a, b = a[use], b[use]
+    # Prefer a half-edge. On fine draped cloth there may be too little
+    # room. Leave at least a third of the triangle and check every face.
+    for reach in ((.5, 2 / 3) if draped else (.5,)):
+        for move, i, j, u, v in _openings(a, b, pos, rest, tris, limit, reach):
+            trial = pos.copy()
+            trial[i] += u * move
+            trial[j] += v * move
+            if crossing(trial) is None:
+                return trial, None
+    return pos, blocked
+
+
+def _openings(a, b, pos, rest, tris, limit, reach):
+    steps = _inward_steps(np.r_[a, b], pos, rest, tris, reach=reach)
+    choices = []
+    for i, j in zip(a, b):
+        if i not in steps or j not in steps:
+            continue
+        u, v = steps[i], steps[j]
+        left, right = np.linalg.norm(u), np.linalg.norm(v)
+        u, v = u / left, v / right
+        spread = np.linalg.norm(u - v)
+        if spread == 0:
+            continue
+        # Only the component along u - v changes. Count the gap already
+        # present across the fold, especially on narrow panels.
+        delta = pos[i] - pos[j]
+        width = np.dot(delta, (u - v) / spread)
+        across = delta @ delta - width * width
+        move = (np.sqrt((limit * 1.001)**2 - across) - width) / spread
+        if move <= min(left, right):
+            choices.append((move, i, j, u, v))
+    return sorted(choices)
+
+
 def separate(positions, rest, triangles, seams, *, gaps=(), unit=1., locked=None, obstacles=()):
     """Open small overlaps and touching corners of partly open seams.
 
@@ -49,15 +172,7 @@ def separate(positions, rest, triangles, seams, *, gaps=(), unit=1., locked=None
         nonlocal pos, surfaces
         # Measure from the same corner on both sides, even after rounding.
         start = pos if touching is None else shared_corners(pos, touching, locked)
-        # Collect each point's triangles in one pass over the mesh.
-        around = {v: [] for v in points if not locked[v]}
-        if not around:
-            return
-        selected = np.zeros(len(pos), bool)
-        selected[list(around)] = True
-        for face, corner in zip(*np.nonzero(selected[tris])):
-            around[tris[face, corner]].append(np.roll(tris[face], -corner))
-        back = {v: step for v, faces in around.items() if (step := _inward(v, start, rest, faces)) is not None}
+        back = _inward_steps([v for v in points if not locked[v]], start, rest, tris)
         if not back:
             return
         if touching is not None:
@@ -181,7 +296,19 @@ def _seam_points(pairs, tris, sewn):
     return sorted(found)
 
 
-def _inward(vertex, pos, rest, around):
+def _inward_steps(points, pos, rest, tris, reach=REACH):
+    """Collect each point's triangles in one pass over the mesh."""
+    around = {v: [] for v in points}
+    if not around:
+        return {}
+    selected = np.zeros(len(pos), bool)
+    selected[list(around)] = True
+    for face, corner in zip(*np.nonzero(selected[tris])):
+        around[tris[face, corner]].append(np.roll(tris[face], -corner))
+    return {v: step for v, faces in around.items() if (step := _inward(v, pos, rest, faces, reach)) is not None}
+
+
+def _inward(vertex, pos, rest, around, reach):
     """The longest allowed step from the cloth's edge, along one of its triangles."""
     after, before = {f[1] for f in around}, {f[2] for f in around}
     direction = np.zeros(2)
@@ -201,7 +328,7 @@ def _inward(vertex, pos, rest, around):
             if length > 0:
                 shortest = min(np.linalg.norm(pos[f[k]] - pos[vertex]) for f in around for k in (1, 2))
                 # Stay inside this face, including on very thin triangles.
-                return step * min(REACH * shortest / length, .5 / weights.sum())
+                return step * min(reach * shortest / length, max(.5, reach) / weights.sum())
     return None
 
 

@@ -61,8 +61,12 @@ def _cloth(run, root, size):
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
     matrix = np.array(shape_object.world_matrix(root))
     matrix[:3, :3] /= size
+    obj = shape_object.find(root)
+    run.previous_body = drape_record.read(obj.data) if obj else None
+    run.draped = drape_record.placement(obj)
     run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, matrix,
-        hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places)
+        hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places,
+        draped=run.draped)
     return warnings
 
 
@@ -111,7 +115,7 @@ def resize(run):
 
 
 def _prepare_start(run, bodies):
-    start_clearance.prepare(run.entries, bodies)
+    run.blocked_join = start_clearance.prepare(run.entries, bodies, run.combined)
     if not bodies:
         return
     # Check the positions going to the solver, including sewing offsets.
@@ -130,7 +134,6 @@ def begin(run, bodies):
         seam_view.watch_run(run, bpy.context.scene.designblender.body)
         _prepare_start(run, bodies)
         if len(run.entries) > 1:
-            run.combined.positions = np.concatenate([data.positions for _, data, _ in run.entries])
             # Each garment may have a seam-1. Keep the unique solver key but
             # show the ID the pattern maker can find on that garment.
             run.seam_owners = {}
@@ -212,7 +215,13 @@ def keep(run, root, obj, factor, settled):
     run.hold_key = None
     if unchanged and run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.key(garment, mesh, run.simulated_body)
-    drape_record.write(obj.data, run.simulated_body, positions, settled)
+    # A pose supplied directly has no live runner.
+    runner = getattr(run, 'runner', None)
+    if runner is None or runner.shown_steps:
+        drape_record.write(obj.data, run.simulated_body, positions, settled)
+    elif run.draped:
+        # begin replaced the mesh, but no new pose reached the display.
+        drape_record.restore(obj.data, run.previous_body, draped=True)
     hold_record.write(obj.data, run.hold_key, run.data, positions)
     return unchanged
 

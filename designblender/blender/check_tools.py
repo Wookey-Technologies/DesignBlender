@@ -19,7 +19,9 @@ from mathutils import Vector, geometry
 
 from .. import solver
 from ..core import checks, drape, measure, meshing, placement
-from . import body, finish_checks, finished_mesh, outfit, shape_object, simulate, state, store
+from ..solver import outfit as cloth_scene
+from . import (body, drape_record, drape_run, finish_checks, finished_mesh, outfit, shape_object,
+               simulate, start_clearance, state, store)
 from .delaunay import cdt
 from .pattern_tool import MouseTool
 
@@ -129,7 +131,7 @@ def _changed(scene, depsgraph):
 def _mark_findings(mesh, positions):
     global _marks
     _mark_batches.clear()
-    faces = [f.triangles for f in _findings if f.count and len(f.triangles)]
+    faces = [f.triangles for f in _findings if f.count and len(f.triangles) and 'marks' not in f.detail]
     points = [f.vertices for f in _findings if f.count and len(f.vertices) and not len(f.triangles)]
     marks = [f.detail['marks'] for f in _findings if 'marks' in f.detail]
     if faces:
@@ -151,10 +153,17 @@ def jump_button(layout, context):
                             icon='VIEWZOOM').kind = finding.kind
 
 
+def _crossing_text(first, second, joining=False):
+    description = f'{first} crosses {"itself" if first == second else second}'
+    return f'When the seam closes, {description}' if joining else description
+
+
 def simulation_refusal(context, run, error):
     """Locate a refused start from the exact submitted surfaces, without face numbers."""
     global _findings, _findings_stamp, _marks
-    if not any(word in error.lower() for word in ('cross', 'coplanar', 'overlap', 'inside body', 'surface checkpoint', 'seed clearance')):
+    surfaces = ('cross', 'coplanar', 'overlap', 'inside body', 'surface checkpoint', 'seed clearance',
+                'move these garments apart')
+    if not any(word in error.lower() for word in surfaces):
         return error
     _mark_batches.clear()
     data = run.combined
@@ -166,57 +175,68 @@ def simulation_refusal(context, run, error):
     inside = next((f for body_mesh in run.bodies
                    if (f := checks.check_body_penetration(body_mesh.positions, body_mesh.triangles,
                                                          data.positions)).count), None) if not found.count else None
+    blocked = None
     if not found.count and inside is None:
+        if hasattr(run, 'blocked_join'):
+            blocked = run.blocked_join
+        else:
+            _, blocked = start_clearance.join(run.entries, data, run.bodies)
+    if blocked is not None:
+        found = blocked
+    elif not found.count and inside is None:
         _findings = _findings_stamp = _marks = None
         names = ' and '.join(name for name, _, _ in run.entries)
         return (f'{names}: the solver refused the starting surfaces. The crossing could not be located on the submitted cloth. '
                 'Check the placement and run Check Garment.')
-    if inside is not None:
-        vertex = inside.vertices[0]
-        a = int(np.flatnonzero((data.triangles == vertex).any(axis=1))[0])
-        b = 0
-        found = inside
-    else:
-        a, b = found.detail['face_pairs'][0]
-    face_offset = vertex_offset = 0
-    owners = []
-    for name, item, still in run.entries:
-        root = bpy.data.objects[name]
-        member = next((m for m in run.members if m.root == name), None)
-        mesh = shape_object.read(shape_object.find(root)) if still else member.mesh_data
-        owners.append((root, mesh, face_offset, vertex_offset, item))
-        face_offset += len(item.triangles)
-        vertex_offset += len(item.positions)
-
-    def owner(face):
-        return next(row for row in owners if row[2] <= face < row[2] + len(row[4].triangles))
-
-    multiple = len(owners) > 1
-
-    def label(face):
-        root, mesh, offset, _, item = owner(face)
-        piece = store.load(root).piece(mesh.pieces[mesh.vertex_piece[item.triangles[face - offset, 0]]])
-        return f'{root.name}: {piece.name}' if multiple else piece.name
-
-    first = label(a)
-    if found is cloth:
-        second = label(b)
-        description = f'{first} crosses itself' if first == second else f'{first} crosses {second}'
-        advice = 'Move the marked cloth apart in 3D, or place the pieces again'
-    else:
-        description = f'{first} {"is inside" if inside is not None else "crosses"} the body {context.scene.designblender.body.name}'
-        advice = 'Place the marked piece outside the body'
-    root, mesh, offset, vertex_offset, item = owner(a)
-    faces = (np.flatnonzero((data.triangles == inside.vertices[0]).any(axis=1)) if inside is not None
-             else np.unique([a, b]) if found is cloth else np.array([a]))
-    all_faces = faces
-    faces = faces[(faces >= offset) & (faces < offset + len(item.triangles))] - offset
-    local = checks.Finding(found.kind, found.label, description, len(faces),
-        np.unique(item.triangles[faces]), faces, dict(found.detail, root=root.name))
+    meshes = {m.root: m.mesh_data for m in run.members}
+    local = _locate(context, run.entries, meshes, data, inside or found, blocked is not None)
     _findings = [local]
     _remember_stamp(context)
-    _marks = (data.positions[data.triangles[all_faces]], np.empty((0, 3)))
-    return f'{description}. {advice}, then simulate again. Click Show Crossing to inspect the mark'
+    _marks = (local.detail['marks'], np.empty((0, 3)))
+    advice = ('Move the marked cloth apart in 3D, or place the pieces again'
+              if found.kind == 'cloth_crossing' and inside is None else 'Place the marked piece outside the body')
+    return f'{local.message}. {advice}, then simulate again. Click Show Crossing to inspect the mark'
+
+
+def _locate(context, entries, meshes, data, found, joining):
+    """Translate solver faces to names, marks and a selection on one garment."""
+    def owner(face):
+        for name, item, still in entries:
+            if face < len(item.triangles):
+                return name, item, face
+            face -= len(item.triangles)
+
+    def label(face):
+        name, item, local = owner(face)
+        root = bpy.data.objects[name]
+        mesh = meshes.get(name) or shape_object.read(shape_object.find(root))
+        piece = store.load(root).piece(mesh.pieces[mesh.vertex_piece[item.triangles[local, 0]]])
+        return f'{name}: {piece.name}' if len(entries) > 1 else piece.name
+
+    kind, title = found.kind, found.label
+    if kind == 'body_penetration':
+        faces = np.flatnonzero((data.triangles == found.vertices[0]).any(axis=1))
+        a = faces[0]
+        message = f'{label(a)} is inside the body {context.scene.designblender.body.name}'
+    else:
+        a, b = found.detail['face_pairs'][0]
+        if kind == 'cloth_crossing':
+            if owner(a)[0] != owner(b)[0]:
+                kind, title = 'garment_crossing', 'Other garments'
+                if owner(b)[0] == state.root(context).name:
+                    a, b = b, a
+            other = label(b)
+            faces = np.unique([a, b])
+        else:
+            other = f'the body {context.scene.designblender.body.name}'
+            faces = np.array([a])
+        message = _crossing_text(label(a), other, joining)
+    name, item, index = owner(a)
+    local = faces - (a - index)
+    local = local[(local >= 0) & (local < len(item.triangles))]
+    marks = data.positions[data.triangles[faces]]
+    return checks.Finding(kind, title, message, len(local), np.unique(item.triangles[local]), local,
+                          dict(found.detail, root=name, marks=marks))
 
 
 def simulation_failure(context):
@@ -488,6 +508,39 @@ def _animation_body(context, target, start):
     return reader.read(context, target)
 
 
+def _check_join(context, root, garment, mesh, positions, surface, findings):
+    """Check the same joining groups, layers and scale as Simulate."""
+    if any(f.count and f.kind in {'cloth_crossing', 'garment_crossing', 'body_crossing', 'body_penetration'}
+           for f in findings):
+        return
+    choices = outfit.choices(context.scene, root)
+    if not mesh.chains and not any(other != root and mode == 'SIMULATE' for other, mode in choices):
+        return
+    entries, meshes = [], {}
+    for other, mode in choices:
+        if mode == 'IGNORE':
+            continue
+        if mode == 'STILL':
+            data = drape_run.obstacle(other).data
+        else:
+            size = shape_object.size_factor(other)
+            if other == root and size == 1:
+                g, cloth, points = garment, mesh, positions
+            else:
+                g = store.load(other)
+                cloth, points, _ = shape_object.starting_shape(other, g, size=size)
+            meshes[other.name] = cloth
+            data, _ = solver.cloth_input(g, cloth, points, shape_object.world_matrix(other),
+                                         draped=drape_record.placement(shape_object.find(other)))
+        entries.append((other.name, data, mode == 'STILL'))
+    combined, _ = cloth_scene.combine(entries)
+    _, blocked = start_clearance.join(entries, combined, [surface] if surface else [])
+    if blocked is not None:
+        local = _locate(context, entries, meshes, combined, blocked, True)
+        findings[:] = [f for f in findings if f.kind != local.kind]
+        findings.append(local)
+
+
 class DESIGNBLENDER_OT_check_garment(Operator):
     """Run all geometry and sewing checks on the current garment"""
 
@@ -520,7 +573,8 @@ class DESIGNBLENDER_OT_check_garment(Operator):
             from . import animation_cache
             obj = shape_object.find(root)
             frame = context.scene.frame_current_final if member is None else None
-            if frame is not None and animation_cache.enabled(obj):
+            cached = frame is not None and animation_cache.enabled(obj)
+            if cached:
                 # Check the same pose and shells as the recording. A static body
                 # repair can enlarge overlapping parts such as walking legs.
                 positions = animation_cache.positions(obj, frame, clamp=True)
@@ -531,6 +585,8 @@ class DESIGNBLENDER_OT_check_garment(Operator):
                                       b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
             if len(outfit.choices(context.scene, root)) > 1:
                 findings.append(outfit.crossings(context.scene, root, mesh, positions, frame=frame))
+            if member is None and not cached:
+                _check_join(context, root, garment, mesh, positions, b_mesh, findings)
         except (solver.SolverError, meshing.MeshError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

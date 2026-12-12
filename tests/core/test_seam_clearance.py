@@ -21,7 +21,89 @@ def crossings(positions, triangles):
     return checks.check_cloth_crossings(positions, triangles).detail['pairs']
 
 
+def fold_at_seam():
+    """Two panels nearly joined, with a fold just above the first panel."""
+    p = np.array([[-40, -20, 0], [0, -20, 0], [0, 20, 0], [-40, 20, 0],
+                  [1, -20, 1], [41, -20, 1], [41, 20, 1], [1, 20, 1],
+                  [-30, -12, .25], [-5, 0, .25], [-30, 12, .25]]) * .001
+    rest = p[:, :2].copy()
+    rest[4:8, 0] += 1
+    rest[8:, 0] += 2
+    faces = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7], [8, 9, 10]])
+    return p, rest, faces, [(np.array([1, 2]), np.array([4, 7]))]
+
+
+def join(p, rest, faces, seams, *, gaps=(), unit=1., obstacles=()):
+    return seam_clearance.sewing_start(p, rest, faces, seams, gaps, np.zeros(len(p), bool),
+                                       unit, obstacles, limit=.010 * unit)[0]
+
+
 class SeamClearanceTest(unittest.TestCase):
+    def test_a_join_that_would_catch_a_fold_keeps_one_stitch_open(self):
+        p, rest, faces, seams = fold_at_seam()
+        a, b = seams[0]
+        turn, _ = np.linalg.qr(np.array([[1., 2, 3], [-3, 1, 2], [2, -3, 1]]))
+        for unit in (1., 1 / 32):
+            start = (p @ turn * unit + 1).astype(np.float32).astype(float)
+            before = start.copy()
+            self.assertFalse(crossings(start, faces))
+            self.assertTrue(crossings(seam_clearance.shared_corners(start, (a, b)), faces))
+            result = join(start, rest * unit, faces, seams, unit=unit)
+            np.testing.assert_array_equal(start, before)
+            self.assertFalse(crossings(result, faces))
+            self.assertGreater(np.linalg.norm(result[a] - result[b], axis=1).max(), .010 * unit)
+            self.assertEqual(np.count_nonzero((start != result).any(axis=1)), 2)
+            np.testing.assert_array_equal(result[8:], start[8:])
+            self.assertIs(join(result, rest * unit, faces, seams, unit=unit), result)
+
+    def test_clear_joins_and_surface_stitches_keep_their_positions(self):
+        p, rest, faces, seams = fold_at_seam()
+        self.assertIs(join(p, rest, faces, seams, gaps=[.002]), p)
+        p[8:, 2] = .002
+        self.assertIs(join(p, rest, faces, seams), p)
+        p[seams[0][0]] = p[seams[0][1]]
+        self.assertIs(join(p, rest, faces, seams), p)
+
+    def test_two_sewn_folds_can_finish_without_reopening_a_stitch(self):
+        p, rest, faces, seams = fold_at_seam()
+        # A second seam carries the flap. Both sides of the fold move as
+        # the two joins close, like the edge of a cuff beside a sleeve.
+        extra = np.array([[-31, -12, .25], [-31, 12, .25], [-55, 0, .25]]) * .001
+        p = np.vstack([p, extra])
+        rest = np.vstack([rest, extra[:, :2] + 3])
+        faces = np.vstack([faces, [11, 12, 13]])
+        seams.append((np.array([8, 10]), np.array([11, 12])))
+        a, b = np.hstack(seams)
+        self.assertFalse(crossings(p, faces))
+        self.assertTrue(crossings(seam_clearance.shared_corners(p, (a, b)), faces))
+        result = join(p, rest, faces, seams)
+        np.testing.assert_allclose(result[a] - result[b], p[a] - p[b], atol=1e-12)
+        self.assertLess(np.linalg.norm(result - p, axis=1).max(), .001)
+        self.assertFalse(crossings(result, faces))
+        self.assertFalse(crossings(seam_clearance.shared_corners(result, (a, b)), faces))
+
+    def test_a_join_blocked_by_another_surface_leaves_that_surface_alone(self):
+        p, rest, faces, seams = fold_at_seam()
+        other = p[8:].copy()
+        obstacle = (other, np.array([[0, 1, 2]]))
+        result = join(p[:8], rest[:8], faces[:4], seams, obstacles=[obstacle])
+        self.assertFalse(checks.check_surface_crossings(result, faces[:4], *obstacle).count)
+        self.assertFalse(crossings(np.vstack([result, other]), faces))
+        self.assertFalse(np.array_equal(result, p[:8]))
+        np.testing.assert_array_equal(other, p[8:])
+
+    def test_join_uses_the_frozen_edge_and_leaves_real_body_crossings_for_refusal(self):
+        p, rest, faces, seams = fold_at_seam()
+        locked = np.arange(len(p)) < 4
+        # The flap clears the frozen edge but would cross the average.
+        start, blocked = seam_clearance.sewing_start(p, rest, faces, seams, (), locked, 1., (), limit=.010)
+        self.assertIs(start, p)
+        self.assertIsNone(blocked)
+        body = np.array([[-.001, -.03, -.01], [-.001, .03, -.01], [-.001, 0, .01]])
+        surface = body, np.array([[0, 1, 2]])
+        self.assertTrue(checks.check_surface_crossings(p, faces, *surface).count)
+        self.assertIs(join(p, rest, faces, seams, obstacles=[surface]), p)
+
     def test_small_overlap_opens_along_the_cloth_at_any_size_and_angle(self):
         p, rest, triangles, seams = sewn_overlap()
         turn, _ = np.linalg.qr(np.array([[1., 2, 3], [-3, 1, 2], [2, -3, 1]]))

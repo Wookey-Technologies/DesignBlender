@@ -96,6 +96,7 @@ class StarterBlenderTest(unittest.TestCase):
         drape_run.resize(run)
         run.entries = [(run.root, run.data, False)]
         run.members = [run]
+        run.combined = run.data  # one garment is its own outfit
         messages = []
         run.report = lambda level, text: messages.append((level, text))
         drape_run._prepare_start(run, [skin])

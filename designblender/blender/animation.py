@@ -139,8 +139,8 @@ class Job:
                 raise solver.SolverError('Choose a body, turn on the floor, or turn off gravity')
             self.members.append(member)
             entries.append((root.name, member.data, False))
-        start_clearance.prepare(entries, bodies)
         data, ranges = cloth_scene.combine(entries)
+        start_clearance.prepare(entries, bodies, data)
         for member in self.members:
             drape_run.apply_inputs(member, member.root)
         outfit.remember(self.root, choices)
