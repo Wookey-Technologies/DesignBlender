@@ -34,8 +34,8 @@ def _size(garment, name):
 
 
 def _anchors(piece):
-    return [*piece.graphics, *piece.buttons, *piece.buttonholes, *piece.pins, *piece.hardware,
-            *piece.tack_points]
+    from . import buttons
+    return [*piece.graphics, *buttons.anchors(piece)]
 
 
 def _paths(garment):
@@ -476,7 +476,7 @@ def _structure(garment):
     return ([
         (p.id, set(p.points), [(e.id, e.start, e.end) for e in piece_edges(p)],
          [(line.id, line.closed, line.hole) for line in p.lines],
-         [(n.id, n.edge) for n in p.notches], [a.id for a in _anchors(p)], p.symmetry)
+         [(n.id, n.edge) for n in p.notches], [a.id for a in _anchors(p)], [pin.id for pin in p.pins], p.symmetry)
         for p in garment.pieces],
         [(pair.id, pair.a, pair.b, pair.match) for pair in garment.pairs],
         [key for key, _, _ in _paths(garment)])

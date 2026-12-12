@@ -185,7 +185,7 @@ def overlaps(piece, graphic):
 def split(garment, source, target):
     """Keep the complete image on each cut half that overlaps it."""
     from . import buttons
-    buttons.split(source, target)
+    buttons.split(garment, source, target)
     originals = source.graphics
     target.graphics = []
     source.graphics = []

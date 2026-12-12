@@ -72,6 +72,32 @@ class MovingFrameTest(unittest.TestCase):
         np.testing.assert_allclose(targets[:3, 2], -.01, atol=1e-14)
         np.testing.assert_allclose(targets[3:, 2], -.0121, atol=1e-14)
 
+    def test_batched_bindings_match_exhaustive_search_on_moving_faces(self):
+        from designblender.core.measure import nearest_triangle
+        rng = np.random.default_rng(183)
+        vertices = rng.normal(size=(123, 3))[:, None] + .2*rng.normal(size=(123, 3, 3))
+        faces = np.arange(vertices.size//3).reshape(-1, 3)
+        points = rng.normal(size=(47, 3))
+        nearest = [nearest_triangle(point, vertices) for point in points]
+        body = Body(vertices.reshape(-1, 3), faces)
+        binding = Binding(points, [body])
+        np.testing.assert_array_equal(binding.triangles, faces[[i for i, _, _ in nearest]])
+        np.testing.assert_array_equal(binding.weights, [weights for _, _, weights in nearest])
+        np.testing.assert_allclose(binding.positions([body]), points, atol=1e-12)
+        moved = Body(body.positions + rng.normal(size=body.positions.shape)*.05, faces)
+        expected = [weights @ moved.positions[faces[i]] for i, _, weights in nearest]
+        np.testing.assert_allclose(Binding(points, [body], 0).positions([moved]), expected, atol=1e-12)
+
+    def test_binding_uses_the_first_normal_when_distances_round_to_a_tie(self):
+        # Squared distances differ by one ulp, both distances round to 1.
+        gap = 2.0 ** -26
+        points = np.array([(1, 0, gap), (1, 1, gap), (1, 0, 1),
+                           (1, 0, 0), (2, 0, 0), (1, 1, 0)])
+        body = Body(points, np.arange(6).reshape(2, 3))
+        binding = Binding(np.zeros((1, 3)), [body], .01)
+        np.testing.assert_array_equal(binding.triangles[0], body.triangles[0])
+        np.testing.assert_allclose(binding.positions([body])[0], (1.01, 0, gap))
+
     def test_in_plane_shear_counts_all_three_edges(self):
         before = Body(np.array(((0, 0, 0), (1, 0, 0), (0, 2, 0)), float), np.array(((0, 1, 2),)))
         after = Body(before.positions.copy(), before.triangles)

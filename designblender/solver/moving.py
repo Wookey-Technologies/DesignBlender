@@ -54,24 +54,70 @@ def basis(corners):
     return np.stack((u, np.cross(n, u), n), axis=2)
 
 
+def _closest_faces(points, corners):
+    """Exact nearest faces in batches. Bound the search with a point on
+    each block of neighboring faces, then discard boxes farther away.
+    """
+    centers = corners.mean(axis=1)
+    count = len(corners)
+    blocks = 1
+    while count > 32 * blocks:
+        blocks *= 2
+    ids = np.arange(blocks * ((count+blocks-1)//blocks)) % count
+    ids = ids.reshape(1, -1)
+    while len(ids) < blocks:
+        xyz = centers[ids]
+        axis = np.ptp(xyz, axis=1).argmax(axis=1)
+        along = xyz[np.arange(len(ids)), :, axis]
+        order = np.argpartition(along, ids.shape[1]//2, axis=1)
+        ids = np.take_along_axis(ids, order, axis=1).reshape(len(ids)*2, -1)
+    low, high = corners.min(axis=1)[ids].min(axis=1), corners.max(axis=1)[ids].max(axis=1)
+    sample = centers[ids[:, 0]]
+    faces = np.empty(len(points), int)
+    batch = max(1, 65536 // blocks)
+    for start in range(0, len(points), batch):
+        p = points[start:start+batch, None]
+        limit = np.sum((p - sample)**2, axis=2).min(axis=1)
+        gap = np.maximum(0, np.maximum(low - p, p - high))
+        row, block = np.nonzero(np.sum(gap**2, axis=2) <= limit[:, None] * (1+1e-12) + 1e-20)
+        row = np.repeat(row, ids.shape[1])
+        candidates = ids[block].ravel()
+        best = np.full(len(p), np.inf)
+        chosen = np.full(len(p), count)
+        for offset in range(0, len(row), 65536):
+            i, j = row[offset:offset+65536], candidates[offset:offset+65536]
+            query = p[i, 0]
+            feet, _ = measure.tri_closest_features(query, *corners[j].transpose(1, 0, 2))
+            # Match nearest_triangle's rounding and first-face tie break.
+            # A tie on an edge can have two different surface normals.
+            distance = np.linalg.norm(feet - query, axis=1)
+            previous = best.copy()
+            np.minimum.at(best, i, distance)
+            chosen[best < previous] = count
+            nearest = distance == best[i]
+            np.minimum.at(chosen, i[nearest], j[nearest])
+        faces[start:start+len(p)] = chosen
+    return faces
+
+
 class Binding:
     def __init__(self, points, bodies, clearance=None):
         vertices, triangles = surface(bodies)
         corners = vertices[triangles]
-        indices, weights, offsets = [], [], []
-        gaps = None if clearance is None else np.broadcast_to(clearance, (len(points),))
-        for i, point in enumerate(points):
-            feet, _ = measure.tri_closest_features(point, *corners.transpose(1, 0, 2))
-            face = int(np.argmin(np.linalg.norm(feet - point, axis=1)))
-            tri = corners[face]
-            uv = np.linalg.lstsq((tri[1:] - tri[0]).T, feet[face] - tri[0], rcond=None)[0]
-            frame = basis(tri[None])[0]
-            indices.append(triangles[face])
-            weights.append(np.r_[1 - uv.sum(), uv])
-            offsets.append(frame.T @ (point - feet[face]) if clearance is None else (0, 0, gaps[i]))
-        self.triangles = np.asarray(indices, int).reshape(-1, 3)
-        self.weights = np.asarray(weights).reshape(-1, 3)
-        self.offsets = np.asarray(offsets).reshape(-1, 3)
+        points = np.asarray(points, float).reshape(-1, 3)
+        faces = _closest_faces(points, corners)
+        self.triangles = triangles[faces]
+        tri = corners[faces]
+        feet, _ = measure.tri_closest_features(points, *tri.transpose(1, 0, 2))
+        self.weights = np.empty_like(points)
+        for row, face, foot in zip(self.weights, tri, feet):
+            uv = np.linalg.lstsq((face[1:] - face[0]).T, foot - face[0], rcond=None)[0]
+            row[:] = 1 - uv.sum(), *uv
+        if clearance is None:
+            self.offsets = (basis(tri).transpose(0, 2, 1) @ (points-feet)[:, :, None])[:, :, 0]
+        else:
+            self.offsets = np.zeros_like(points)
+            self.offsets[:, 2] = clearance
 
     def positions(self, bodies):
         vertices, _ = surface(bodies)
@@ -99,7 +145,11 @@ class Motion:
         from .point_holds import body_target
         for pin in data.pins:
             points = pin.target + pin.offsets
-            if pin.body and bodies:
+            if pin.body and bodies and pin.distributed:
+                # A waistband can wrap all the way around a body. Bind each
+                # point to its own face, even when the center is inside.
+                self.pins.append(Binding(points, bodies, clearance))
+            elif pin.body and bodies:
                 points = body_target(pin.target, bodies, clearance) + pin.offsets
                 self.pins.append(Binding(points, bodies))
             else:

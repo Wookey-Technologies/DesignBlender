@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Matrix
 
 import designblender
-from designblender.blender import fit, shape_object, store
+from designblender.blender import fit, line_tools, pin_tools, select_panels, shape_object, state, store
 from designblender.core import buttons, document as doc, editing, pins, shaping
 
 
@@ -31,6 +31,29 @@ class PinsBlenderTest(unittest.TestCase):
 
     def root(self):
         return store.roots(bpy.context.scene)[0]
+
+    def test_selection_pin_panel_reuses_line_and_edge_choices(self):
+        from designblender.core import lines
+        g = store.load(self.root())
+        line = lines.add_line(g, g.pieces[0].id, [(0, 0), (.05, .05)])
+        store.save(self.root(), g)
+        state.selection.clear()
+        state.selection.add(line)
+        self.addCleanup(state.selection.clear)
+        panel = next(cls for cls in select_panels._CLASSES if 'pattern_pins' in cls.__name__)
+        layout = mock.Mock()
+        edges, internal = mock.Mock(), mock.Mock()
+        layout.row.side_effect = [edges, internal]
+        with mock.patch.object(pin_tools, '_paths', wraps=pin_tools._paths) as paths, \
+             mock.patch.object(line_tools, '_selected_lines', wraps=line_tools._selected_lines) as selected:
+            self.assertTrue(panel.poll(bpy.context))
+            panel.draw(mock.Mock(layout=layout), bpy.context)
+            self.assertEqual(paths.call_count, 2)
+            selected.assert_called_once()
+        self.assertFalse(edges.enabled)
+        self.assertTrue(internal.enabled)
+        state.selection.clear()
+        self.assertFalse(panel.poll(bpy.context))
 
     def world_targets(self):
         matrix = np.array(shape_object.world_matrix(self.root()))

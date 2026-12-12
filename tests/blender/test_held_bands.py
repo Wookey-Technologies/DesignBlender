@@ -11,7 +11,7 @@ import numpy as np
 
 import designblender
 from designblender import solver
-from designblender.blender import hold_record, shape_object, simulate, store
+from designblender.blender import drape_run, hold_record, shape_object, simulate, store
 from designblender.core import checks
 from designblender.export.body_record import mesh_sha256
 from designblender.solver import sansar_clothfit
@@ -290,6 +290,21 @@ class HeldFrameRecordTest(unittest.TestCase):
         continued, _ = solver.cloth_input(garment, self.mesh, final)
         hold_record.read(self.obj, hold_record.key(garment, self.mesh, self.body), continued)
         np.testing.assert_array_equal(continued.holds[0].reference, self.data.holds[0].reference)
+
+    def test_v19_drape_resumes_with_original_band_frames(self):
+        old = json.loads(self.root[store.PROPERTY])
+        old["schema_version"] = 19
+        saved = json.dumps(old, sort_keys=True, indent=1, ensure_ascii=False)
+        self.root[store.PROPERTY] = saved
+        final = self.data.positions + (0, .008, 0)
+        shape_object.move(self.obj, final)
+        hold_record.write(self.obj.data, hold_record._key(saved, self.mesh, self.body), self.data, final)
+        run = SimpleNamespace()
+        drape_run.prepare(run, self.root, [self.body], bpy.context.scene.designblender_simulation)
+        drape_run.resize(run)
+        np.testing.assert_array_equal(run.data.holds[0].reference, self.data.holds[0].reference)
+        np.testing.assert_array_equal(run.data.holds[0].across, self.data.holds[0].across)
+        self.assertEqual(run.hold_key, hold_record.key(self.g, self.mesh, self.body))
 
     def test_record_survives_a_finished_drape_and_rejects_edits_or_a_different_body(self):
         signature = hold_record.key(self.g, self.mesh, self.body)

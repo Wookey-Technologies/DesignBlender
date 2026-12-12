@@ -96,8 +96,8 @@ def resize(run):
             hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places)
         run.warnings[:run.input_warning_count] = prepared
     if run.simulated_body is not None and run.data.holds:
-        run.hold_key = hold_record.key(run.garment, run.mesh_data, run.simulated_body)
-        hold_record.read(shape_object.find(root), run.hold_key, run.data)
+        run.hold_key = hold_record.resume(shape_object.find(root), root[store.PROPERTY], run.garment,
+                                          run.mesh_data, run.simulated_body, run.data)
     run.saved = root[store.PROPERTY]
     run.root_matrix = shape_object.world_matrix(root)
 

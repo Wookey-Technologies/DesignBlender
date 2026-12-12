@@ -24,7 +24,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
 from ..core import (
-    bands, buttons, curves, document, editing, fabrics, graphics, picking, seam_allowance, sewing, sizes, stitches, trims, zippers,
+    bands, buttons, curves, document, editing, fabrics, graphics, picking, pins, seam_allowance, sewing, sizes, stitches, trims, zippers,
 )
 from ..core.document import piece_edges
 from . import fabric_look, graphic_look, pictures, state, store, stitch_draw
@@ -314,6 +314,25 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
             for path in elastic.drawing(garment, piece):
                 drawing.lines.append((stitches._dashes(editing.to_table(piece, path), .004, .003),
                                       4.0, (.7, .22, .95, 1)))
+        landmarks = pins.frame(piece) if any(p.area and p.enabled for p in piece.pins) else None
+        for pin in piece.pins:
+            if not pin.enabled:
+                continue
+            color = (.3, .85, 1, 1) if pin.hold == 'body' else (1, .4, .3, 1)
+            if pin.path:
+                edges = pins.path_edges(piece, pin.path)
+                paths = [picking.path_polyline(piece, edges)] if edges else []
+            elif pin.area:
+                paths = [editing.to_table(piece, path) for path in pins.contours(landmarks, pin.area)]
+            else:
+                angle = np.linspace(0, math.tau, 25)
+                circle = np.column_stack((np.cos(angle), np.sin(angle)))
+                paths = [editing.to_table(piece, pin.position + circle * pin.radius)]
+            for path in paths:
+                if pin.path:
+                    drawing.lines.append((stitches._dashes(path, .006, .003), 3, color))
+                else:
+                    drawing.lines.append((path, 1.5, color))
         _build_buttons(drawing, piece, selection, hover)
         _build_bands(drawing, garment, piece, cloth, selection | mirrored, hover)
         if piece.symmetry is not None:

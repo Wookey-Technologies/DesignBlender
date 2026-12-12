@@ -257,6 +257,8 @@ def _drop_edges(garment, piece, edge_ids):
     """Remove spans and notches that use edges about to disappear."""
     _rewrite_spans(garment, lambda span: [] if span.edge in edge_ids else [span])
     piece.notches[:] = [n for n in piece.notches if n.edge not in edge_ids]
+    lost = edge_ids | {line.id for line in piece.lines if all(e.id in edge_ids for e in line.edges)}
+    piece.pins[:] = [pin for pin in piece.pins if pin.path not in lost]
 
 
 # --- Creating and deleting pieces ---------------------------------------------
@@ -503,7 +505,7 @@ def scale_garment(garment, factor, center=(0, 0, 0)):
     if lost:
         buttons.delete(garment, lost)
     for piece, scaled in zip(garment.pieces, work.pieces):
-        piece.pins[:] = [pin for pin in piece.pins if pin.id in places]
+        piece.pins[:] = [pin for pin in piece.pins if pin.position is None or pin.id in places]
         piece.hardware[:] = [item for item in piece.hardware if item.id in places]
         piece.tack_points[:] = [point for point in piece.tack_points if point.id in places]
         for item, other in zip(piece.hardware, scaled.hardware):
@@ -795,6 +797,12 @@ def split_edge(garment, edge_id, fraction):
     return result
 
 
+def _split_pins(garment, piece, edge, added):
+    for pin in piece.pins[:]:
+        if pin.path == edge.id:
+            piece.pins.append(dataclasses.replace(pin, id=garment.new_id('pin'), path=added.id))
+
+
 def _split_edge(garment, piece, path, i, fraction):
     edge = path[i]
     curve = edge_curve(piece, edge)
@@ -806,6 +814,7 @@ def _split_edge(garment, piece, path, i, fraction):
     _set_handles(edge, first)
     _set_handles(added, second)
     path.insert(i + 1, added)
+    _split_pins(garment, piece, edge, added)
 
     def halves(span):
         if span.edge != edge.id:

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..core import buttons, measure, pins
-from .holds import DEFAULT_STIFFNESS
+from .holds import DEFAULT_STIFFNESS, vertex_areas
 
 STIFFNESS = 10 * DEFAULT_STIFFNESS  # a small grip must also hold Fit's 20% stretch
 
@@ -29,6 +29,7 @@ class PinHold:
     target: np.ndarray
     offsets: np.ndarray
     body: bool
+    distributed: bool = False
 
 
 @dataclass
@@ -60,19 +61,34 @@ def patch(mesh, piece_id, position, radius):
     return Patch(vertices, area * STIFFNESS, faces[nearest], np.r_[1-uv.sum(), uv])
 
 
-def pin_holds(garment, mesh, positions, matrix=None):
+def pin_holds(garment, mesh, positions, matrix=None, *, previous=None):
     result, warnings = [], []
+    area = None
     matrix = np.eye(4) if matrix is None else np.asarray(matrix)
     for piece_id, pin in pins.pins(garment):
         if piece_id not in mesh.pieces:
             continue
-        held = patch(mesh, piece_id, pin.position, pin.radius) if not list(pins.problems(garment.piece(piece_id), pin)) else None
+        if previous and pin.id in previous:
+            result.append(previous[pin.id])
+            continue
+        piece = garment.piece(piece_id)
+        held = None
+        if not list(pins.problems(piece, pin)):
+            if pin.position is not None:
+                held = patch(mesh, piece_id, pin.position, pin.radius)
+            else:
+                ids = pins.vertices(piece, pin, mesh)
+                if len(ids):
+                    if area is None:
+                        area = vertex_areas(mesh)
+                    held = Patch(ids, area[ids] * STIFFNESS, ids, area[ids] / area[ids].sum())
         if held is None:
             warnings.append(f'{garment.piece(piece_id).name}: a pin outside its cloth was ignored.')
             continue
         center = held.center(positions)
         target = center.copy() if pin.target is None else matrix[:3, :3] @ pin.target + matrix[:3, 3]
-        result.append(PinHold(pin.id, held, target, positions[held.vertices] - center, pin.hold == 'body'))
+        result.append(PinHold(pin.id, held, target, positions[held.vertices] - center,
+                              pin.hold == 'body', pin.position is None))
     return result, warnings
 
 

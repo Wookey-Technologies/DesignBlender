@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -203,8 +203,16 @@ class Buttonhole:
 
 
 @dataclass
+class PinArea:
+    """Closed rings in the flat pattern, with the original outline landmarks."""
+
+    loops: list[list[Vec2]]
+    frame: dict[str, Vec2]
+
+
+@dataclass
 class Pin:
-    """A held patch centered at position in the piece's flat frame.
+    """Hold a spot, a whole edge or line by ID, or an area of the pattern.
 
     Radius and target are in meters. A missing target uses the cloth's position
     when simulation starts. Targets are relative to the garment Empty; body
@@ -212,11 +220,13 @@ class Pin:
     """
 
     id: str
-    position: Vec2
+    position: Optional[Vec2]
     radius: float = 0.01
     hold: Literal["space", "body"] = "space"
     target: Optional[Vec3] = None
     enabled: bool = True
+    path: Optional[str] = None
+    area: Optional[PinArea] = None
 
 
 @dataclass
@@ -1170,6 +1180,14 @@ def loads(text: str) -> Garment:
             if isinstance(piece, dict):
                 for field in ('print_x', 'print_y', 'print_angle'):
                     piece.setdefault(field, 0.0)
+    if version < 21 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict) and isinstance(piece.get('pins'), list):
+                for pin in piece['pins']:
+                    if isinstance(pin, dict):
+                        pin.setdefault('path', None)
+                        pin.setdefault('area', None)
     garment = _parse(Garment, data.get("garment"), "garment")
     if version < 16:
         from . import colorways
