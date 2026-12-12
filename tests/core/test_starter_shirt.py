@@ -10,6 +10,24 @@ from test_starters import _check_garment_geometry
 
 
 class ShirtDraftTest(unittest.TestCase):
+    def test_one_left_chest_pocket_scales_with_the_shirt(self):
+        for scale in (1., .03):
+            g = starters.draft('shirt', **starters.default_measurements('shirt', scale), pockets=True)
+            _check_garment_geometry(self, g)
+            pocket, = [p for p in g.pieces if p.name.endswith(' Pocket')]
+            front = next(p for p in g.pieces if p.name == 'Left Front')
+            self.assertEqual(pocket.placement.guide, front.placement.guide)
+            line, = front.lines
+            seam, = [s for s in g.seams if s.b[0].edge == line.edges[0].id]
+            self.assertEqual([s.edge for s in seam.a], [e.id for e in pocket.outline[:-1]])
+            self.assertGreater(min(x for x, y in pocket.points.values()),
+                               max(b.position[0] + b.length for b in front.buttonholes))
+            underarm = front.points[front.outline[3].start][1]
+            heights = [y for x, y in pocket.points.values()]
+            self.assertGreater((min(heights) + max(heights)) / 2, underarm)
+            self.assertGreater(_edge_lengths(pocket)[-1], .09 * scale)
+            self.assertLess(_edge_lengths(pocket)[-1], .13 * scale)
+
     def test_miniature_placements_and_notions_shrink_with_the_pattern(self):
         scale = .03 / 1.7
         full = starters.draft('shirt')

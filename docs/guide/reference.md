@@ -22,7 +22,9 @@ opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
 **Hooded Jacket** (zipped front, three-panel hood, sleeves and rib bands),
 **T-shirt**, **Trousers** and [**Shirt**](shirt.md) (button front, turned collar and cuffs).
 
-For the [Hooded Jacket](hooded-jacket.md), sew with **Gravity** off and
+For the [Hooded Jacket](hooded-jacket.md) with **Patch Pockets**, leave
+**Gravity** and **Stop When Settled** on and press **Simulate** once.
+For the plain jacket, sew with **Gravity** off and
 **Stop When Settled** on. Once the panel says **Settled**, enable Gravity
 and simulate again to hang the sewn jacket. If it names a blocked seam,
 correct the placement or pairing first.
@@ -30,6 +32,7 @@ correct the placement or pairing first.
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
 | **Body** | Choose a body mesh in **Starters** before adding a garment. | With a garment active, use **Simulation > Body** and expand **Add another garment** in Starters. |
+| **Patch Pockets** or **Chest Pocket** | Add a mirrored pair on the **Hooded Jacket** or one left chest pocket on the **Shirt**. | Choose before **Add** or in **Adjust Last Operation** (F9). The printed fronts include the [sewing lines](#pockets-loops-and-linings). |
 | **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape**, **Shirt** and **Hooded Jacket**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
 | **Manual at Cursor** | Draft the chosen built-in starter at the 3D cursor for hand placement. | Warns about new pieces inside the body without moving them. Use **Place Piece** for one panel or **Select Whole Garment** before **G/R/S** in the 3D View. Adjust openings and pins. **Simulate** checks again after sewing offsets. **Shirt** keeps curved guides that follow the garment on Reset. |
 | **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the part to set the length. | Hover to see the closed ring through the click. It can tilt near a joint. **Tube**, **Scarf** and **Skirt** use the ring's girth plus ease and follow the local direction. A **Tube** measures the dragged end on the same part. If a required ring is missing, no cloth is added. Tops, jackets, trousers, capes and ponchos need fitted guides or **Manual at Cursor**. **Esc** or right-click cancels. |
@@ -534,9 +537,13 @@ on the internal line. The pocket can hinge at the stitching. This join ignores
 the seam's **Selected Item > Fold Angle** setting and names the pieces in a
 message. Put the fold on the supporting **Line** instead.
 
-Check Garment measures closure from the stitch gap. Finished meshes and quads
-keep the two surfaces separate; topstitching, buttons and transferred armature
-weights continue to follow their own piece. Sansar **Version 1** cannot represent
+For a pocket, start with **Finished Mesh > Density 0** and **Thickness** off.
+The patch and its supporting panel stay separate at the stitches. Smoothing
+or thickness can make their surfaces cross. Inspect both layers yourself.
+**Check Garment** measures closure from the stitch gap and checks the finished
+mesh against the body. It does not check for crossings between finished layers.
+Topstitching, buttons and transferred armature weights follow their own piece.
+Sansar **Version 1** cannot represent
 these permanent joins and refuses them by piece name before writing a file.
 **Version 2 (draft)** keeps them as stitches.
 
@@ -1482,7 +1489,9 @@ Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
 **Seam lengths** and **Inside-out seams** check different problems. The checks
 show gaps in millimeters. They flag gaps above the sewing limit (normally
 2 mm, less for [very small garments](#very-small-garments)) and flat length
-differences over 5%. No body chosen means the body check is skipped. A skipped check has not passed.
+differences over 5%. Check Garment allows the Hooded Jacket's rib gathers
+when the sewn edges still match the starter's cuff and hem proportions.
+No body chosen means the body check is skipped. A skipped check has not passed.
 
 **Body crossings** appears when cloth triangles pass through the body, including
 between cloth points. **Cloth crossings** includes crossings beside sewn corners.

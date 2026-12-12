@@ -8,7 +8,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from designblender.core import curves, placement, sewing, starter_jacket, starters
+from designblender.core import (
+    checks, curves, document, editing, mirroring, picking, placement, print_pattern, seam_allowance, sewing, sizes,
+    starter_jacket, starters, stitches,
+)
 from designblender.core.starters import StarterError
 
 
@@ -29,6 +32,91 @@ def _edges(garment, name):
 
 
 class StarterJacketTest(unittest.TestCase):
+    def test_gathers_are_distinct_from_a_changed_cuff_hem_or_pocket(self):
+        g = starter_jacket.draft_jacket(pockets=True, band_width=float(np.float32(.059476763)),
+                                        ease=float(np.float32(.15860471)))
+        seams = _seams(g)
+        cuff = seams[("Left Sleeve",), ("Left Cuff",)]
+        hem = seams[("Hem Band",), ("Left Front", "Back", "Right Front")]
+        pocket = next(s for s in g.seams if s.a[0].edge == _named(g)["Left Pocket"].outline[0].id)
+        raw = checks.check_seam_lengths(g)
+        self.assertEqual(raw.count, 3)
+        checked = checks.check_seam_lengths(g, allow_gathers=True)
+        self.assertEqual(checked.count, 0)
+        self.assertEqual(set(checked.detail["gathers"]), {m[0] for m in raw.detail["seams"]})
+
+        # Keep both bands rectangular but change the amount of gather.
+        for name in ("Left Cuff", "Hem Band"):
+            band = _named(g)[name]
+            band.points = {key: (.85 * x, y) for key, (x, y) in band.points.items()}
+        pocket.a[0].start = .5
+        checked = checks.check_seam_lengths(g, allow_gathers=True)
+        self.assertEqual({m[0] for m in checked.detail["seams"]}, {cuff.id, hem.id, pocket.id})
+
+    def test_rib_strips_with_the_same_ratios_still_warn_without_the_jacket_joins(self):
+        g = starter_jacket.draft_jacket(pockets=True)
+        seams = _seams(g)
+        for side in ("Left Cuff", "Right Cuff"):
+            seams[(side,), (side,)].enabled = False
+        next(s for s in g.seams if s.zipper).enabled = False
+        self.assertEqual(checks.check_seam_lengths(g, allow_gathers=True).count, 3)
+
+    def test_pocket_error_names_the_limiting_measurement(self):
+        for args, field in ((dict(length=1.30, hem_girth=1.2), "Chest Girth"),
+                            (dict(hem_girth=.24), "Hem Girth"), (dict(length=.39), "Armhole Depth")):
+            with self.subTest(field=field), self.assertRaisesRegex(StarterError, field):
+                starter_jacket.draft_jacket(pockets=True, **args)
+        starter_jacket.draft_jacket(pockets=True, length=1.30, hem_girth=1.2, chest_girth=1.)
+
+    def test_patch_pockets_have_free_topstitched_mouths_and_matching_print_marks(self):
+        g = starters.draft("hooded_jacket", pockets=True)
+        sizes.from_percent(g, {"Large": 115})
+        sizes.switch(g, "Large")
+        pieces = _named(g)
+        left, right = pieces["Left Pocket"], pieces["Right Pocket"]
+        pair = mirroring.find_pair(g, left.id)
+        self.assertTrue(pair.shape and pair.placement)
+        self.assertEqual(pair.b, right.id)
+        seam_allowance.set_pieces(g, [left.id], .01)
+        seam_allowance.set_edges(g, [left.outline[-1].id], .025)
+        self.assertEqual(right.seam_allowance, .01)
+        self.assertEqual(right.outline[-1].seam_allowance, .025)
+        document.validate(g)
+        printed = {p.piece_id: p for p in print_pattern.prepare_printable_pieces(g)}
+        self.assertEqual(printed[left.id].cut_count, 2)
+        self.assertTrue(printed[left.id].has_allowance)
+        mark, = printed[pieces["Left Front"].id].internal_lines
+        self.assertFalse(mark.closed)
+        np.testing.assert_allclose(mark.curves, printed[left.id].sew_curves[:-1])
+        sewn = {s.edge for seam in g.seams for s in seam.a + seam.b}
+        for side in ("Left", "Right"):
+            front, pocket = pieces[f"{side} Front"], pieces[f"{side} Pocket"]
+            self.assertGreater(pocket.layer, front.layer)
+            line, = front.lines
+            self.assertEqual(len(line.edges), len(pocket.outline) - 1)
+            seam, = [s for s in g.seams if s.a[0].edge == pocket.outline[0].id]
+            self.assertEqual([s.edge for s in seam.b], [e.id for e in line.edges])
+            self.assertEqual([s.edge for s in seam.a], [e.id for e in pocket.outline[:-1]])
+            self.assertAlmostEqual(sewing.side_length(g, seam.a), sewing.side_length(g, seam.b))
+            mouth = pocket.outline[-1]
+            self.assertNotIn(mouth.id, sewn)
+            top = max(y for x, y in pocket.points.values())
+            np.testing.assert_allclose(editing.edge_curve(pocket, mouth)[:, 1], top)
+            hem, = [s for s in g.stitches if any(span.edge == mouth.id for span in s.spans)]
+            self.assertIn(hem.id, stitches.segments(g, pocket.id).ids)
+
+    def test_pockets_shrink_to_fit_above_the_band_or_refuse(self):
+        for measurements in (dict(hem_girth=.52), dict(length=.43), dict(band_width=.19)):
+            g = starter_jacket.draft_jacket(pockets=True, **measurements)
+            front, pocket = (_named(g)[name] for name in ("Left Front", "Left Pocket"))
+            self.assertLess(np.ptp(list(pocket.points.values()), axis=0)[0], .12)
+            boundary = picking.path_polyline(front, front.outline)
+            for point in editing.to_table(front, list(pocket.points.values())):
+                self.assertTrue(picking.contains(boundary, point))
+        for measurements in (dict(hem_girth=.24), dict(length=.39)):
+            with self.assertRaisesRegex(StarterError, "pockets"):
+                starter_jacket.draft_jacket(pockets=True, **measurements)
+
     def test_torso_tape_uses_the_shared_hull_with_duplicate_samples(self):
         points = np.array([[-0.1, -0.08, 0.2], [0.1, -0.08, 0.2],
                            [0.1, 0.08, 0.2], [-0.1, 0.08, 0.2],
