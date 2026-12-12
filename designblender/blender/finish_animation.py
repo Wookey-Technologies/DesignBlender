@@ -179,7 +179,8 @@ class _Pose:
         shell = abs(solid.thickness) * size * (1 + abs(solid.offset)) if solid and solid.show_viewport else 0.
         finish_clearance.clear_frame(_transform(points, world), triangles,
                                      collision.positions, collision.triangles, evaluate,
-                                     probe[finished_mesh._THICKNESS] * size, shell, eligible, contact=self._contact)
+                                     probe[finished_mesh._THICKNESS] * size, shell, eligible,
+                                     unit=probe.data[finished_mesh._UNIT], contact=self._contact)
 
     def _contact(self, normal, limits, amount):
         self.normal, self.limits, self.amount = normal, limits, amount

@@ -24,6 +24,7 @@ class Shape:
     positions: np.ndarray  # (n, 3) world, meters
     pattern: dict | None = None  # outline and interior landmarks when this cloth was made
     topology: dict | None = None  # generated edge vertices and seam pairs
+    source_unit: float | None = None  # keep the source weld scale when remeshing
 
 
 def pattern(garment):

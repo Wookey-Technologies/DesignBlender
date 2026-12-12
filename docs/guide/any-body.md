@@ -32,10 +32,10 @@ jacket, trousers, cape or poncho. Those starters need fitted guides or **Manual 
 limbs or wing roots can make a human starter unsuitable. Use another starter
 or change the pattern instead of forcing the guides onto that body.
 
-Small starter measurements are kept at their requested size, with thinner
-default fabric for very small garments. The solver still uses physical
-clearance in meters, so drafting a garment for a 3 cm body does not guarantee
-it can be draped there. Inspect the starting placement, run **Check Garment**
+On a 3 cm character, keep the starter's fine particle distance and thin
+fabric. Simulate uses [smaller clearances](reference.md#very-small-garments)
+automatically. The pattern and drape keep their real size. If you change
+fabric, try a preset first. Inspect the starting placement, run **Check Garment**
 after draping, and look around the back and under the arms. Also inspect the
 **Finished Mesh**: smoothing and thickness can cross the skin even when the
 coarse simulation cloth is clear. Use finer cloth where it bends tightly.
@@ -171,7 +171,8 @@ Double-click **Fit**, type **104**, and press Enter. This grows the tube to
 changing the body's scale. For a different body, choose Fit by the cloth's
 actual response. A smaller number shrinks; a larger one grows.
 While fitting, the panel shows the reached size beside the request. Watch
-**Sewing** too: colored lines span remaining sewn gaps over 2 mm. If a seam
+**Sewing** too. Colored lines span gaps above the sewing limit, normally
+2 mm and less for [very small garments](reference.md#very-small-garments). If a seam
 stops closing, inspect the named pieces and try moving them or pulling the
 cloth by hand. The feedback works in any body pose or facing.
 

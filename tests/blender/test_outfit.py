@@ -16,11 +16,12 @@ from designblender.blender import (
     animation, animation_cache, cloth_drag, hardware_mesh, drape_record, drape_run, fit_map, outfit, pin_tools,
     seam_view, shape_object, simulate, state, store, surface_parts,
 )
-from designblender.core import colorways, document, checks, elastic, measure, meshing, pins, sewing, sizes
+from designblender.core import colorways, document, checks, editing, elastic, fabrics, measure, meshing, pins, sewing, sizes
 from designblender.blender.delaunay import cdt
 from designblender.solver import outfit as cloth_scene
 from held_bands import four_legged_body, rotation
 from outfit_samples import garments
+from pockets import coupon
 from samples import add_rectangle
 from test_layers import clean
 
@@ -63,6 +64,75 @@ class OutfitTest(unittest.TestCase):
         for member in run.members:
             drape_run.show(member, positions[member.region], run.runner)
         return run
+
+    def test_rejected_pocket_outfit_keeps_every_patterns_size_transform_and_mesh(self):
+        g, _, _ = coupon()
+        editing.scale_garment(g, 1 / 64)
+        g.fabrics[0].thickness /= 64
+        mesh = meshing.build(g, cdt)
+        xyz = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+        xyz[mesh.vertex_piece == 1] += [.15 / 64, .1 / 64, mesh.chains[0].gap]
+        coat = store.create(bpy.context, g)
+        shape_object.show(coat, mesh, xyz)
+        coat.scale = (2,) * 3
+        other = document.new_garment('Other layer')
+        add_rectangle(other, 'Back', .022, .022)
+        other.particle_distance = .001
+        other.fabrics[0].thickness = g.fabrics[0].thickness
+        layer = store.create(bpy.context, other)
+        mesh = meshing.build(other, cdt)
+        shape_object.show(layer, mesh, np.column_stack((mesh.rest, np.full(len(mesh.rest), -.003))))
+        bpy.context.scene.designblender.garment = coat
+        bpy.context.view_layer.update()
+
+        def snapshot():
+            return [(r[store.PROPERTY], tuple(r.scale), shape_object.find(r).data.session_uid,
+                     shape_object.read(shape_object.find(r)).rest.tobytes()) for r in (coat, layer)]
+
+        before = snapshot()
+        self.assertEqual(dict(outfit.choices(bpy.context.scene, coat))[layer], 'STILL')
+        run = Run()
+        messages = []
+        run.report = lambda level, text: messages.append(text)
+        result = simulate.DESIGNBLENDER_OT_simulate.invoke(run, bpy.context, None)
+        self.assertEqual(result, {'CANCELLED'})
+        self.assertIn('different clearances', messages[-1])
+        self.assertFalse(simulate.running())
+        self.assertEqual(snapshot(), before)
+
+        outfit.choose(coat, layer, 'SIMULATE')
+        layer.scale = (1.1,) * 3
+        bpy.context.view_layer.update()
+        before = snapshot()
+        with self.assertRaisesRegex(solver.SolverError, 'different clearances'):
+            animation.Job(bpy.context)
+        self.assertEqual(snapshot(), before)
+
+    def test_still_panels_use_the_same_compact_layout_as_moving_panels(self):
+        g = document.new_garment('Accessory')
+        for i in range(21):
+            add_rectangle(g, str(i), .0015, .0015)
+        g.particle_distance = .0003
+        fabrics.apply_preset(g, g.default_fabric, 'Cotton Poplin')
+        mesh = meshing.build(g, cdt)
+        xyz = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+        xyz[:, 0] += .0018 * (mesh.vertex_piece % 7)
+        xyz[:, 1] += .0018 * (mesh.vertex_piece // 7)
+        root = store.create(bpy.context, g)
+        shape_object.show(root, mesh, xyz)
+        moving, _ = solver.cloth_input(g, mesh, xyz)
+        still = drape_run.obstacle(root).data
+        np.testing.assert_allclose(still.rest, moving.rest, atol=1e-9)
+        trim = document.new_garment('Trim')
+        add_rectangle(trim, 'Band', .0015, .0005)
+        trim.particle_distance = g.particle_distance
+        fabrics.apply_preset(trim, trim.default_fabric, 'Cotton Poplin')
+        mesh = meshing.build(trim, cdt)
+        band, _ = solver.cloth_input(trim, mesh, np.column_stack((mesh.rest, np.full(len(mesh.rest), .0005))))
+        data, _ = cloth_scene.combine([('Panels', still, True), ('Trim', band, False)])
+        sim = solver.backend().start(data, gravity=0.)
+        self.addCleanup(sim.close)
+        sim.step(1 / 120)
 
     def test_defaults_hidden_near_far_deleted_renamed_and_saved_object_pointers(self):
         roots, _ = garments(3)

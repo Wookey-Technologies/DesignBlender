@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import buttons, cloth_lines, curves, lines, polylines, sizes
+from . import buttons, cloth_lines, cloth_scale, curves, lines, polylines, sizes
 from .document import DocumentError, Pin, PinArea, piece_edges, validate
 from .editing import EditError, _vec
 
@@ -275,6 +275,7 @@ def _validate(garment):
 def add(garment, piece_id, position, **values):
     """Add one pin without repeating it onto symmetric or linked cloth."""
     piece = garment.piece(piece_id)
+    values.setdefault("radius", Pin.radius * cloth_scale.pattern_unit(garment.pieces))
     pin = _checked(piece, Pin(f'pin-{garment.next_id}', position), values)
     work = copy.deepcopy(garment)
     work.next_id += 1

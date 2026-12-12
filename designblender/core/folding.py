@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import checks, document, lines, sewing
+from . import checks, cloth_scale, document, lines, sewing
 from .editing import EditError
 
 FOLDED = math.radians(3)  # tolerance for recognizing authored folds with layer clearance
@@ -410,7 +410,8 @@ class Fold:
 def clearance(garment, mesh):
     """The distance kept between layers folded flat: the cloth and a little air."""
     fabrics = {f.id: f for f in garment.fabrics}
-    return max(fabrics[garment.piece(p).fabric or garment.default_fabric].thickness for p in mesh.pieces) * 1.5 + 0.001
+    thickness = max(fabrics[garment.piece(p).fabric or garment.default_fabric].thickness for p in mesh.pieces)
+    return thickness * 1.5 + .001 * cloth_scale.mesh_unit(mesh)
 
 
 # --- The fold angles in the document ------------------------------------------

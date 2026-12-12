@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+from dataclasses import replace
 import math
 import time
 import unittest
@@ -6,7 +7,8 @@ import unittest
 import numpy as np
 
 from designblender.blender.delaunay import cdt
-from designblender.core import drape, fabrics, meshing, quads, shaping
+from designblender import solver
+from designblender.core import cloth_scale, drape, fabrics, finish, meshing, quads, shaping
 from designblender.core.document import Seam, Span, new_garment
 from pleat_samples import panel
 from samples import add_rectangle, two_panels
@@ -205,6 +207,52 @@ class QuadTest(unittest.TestCase):
                 np.testing.assert_allclose(shape.positions[chain.a], shape.positions[chain.b], atol=1e-12)
                 np.testing.assert_array_equal(result.vertex_map[chain.a], result.vertex_map[chain.b])
 
+    def test_curved_panel_uses_one_scale_at_every_particle_and_quad_size(self):
+        g = new_garment('Curved miniature')
+        a, b = (add_rectangle(g, name, .029, .02) for name in ('A', 'B'))
+        a.outline[3].start_handle, a.outline[3].end_handle = (-.003003, -.006), (-.003003, .006)
+        a.layout.rotation = .8
+        g.seams.append(Seam(g.new_id('seam'), [Span(a.outline[1].id)], [Span(b.outline[3].id, 1, 0)]))
+        unit = cloth_scale.pattern_unit(g.pieces)
+        self.assertGreater(unit, 1 / 32)
+        fabrics.apply_preset(g, g.default_fabric, 'Cotton Poplin')
+        for spacing in (.001, .00101, .00125):
+            g.particle_distance = spacing
+            mesh = meshing.build(g, cdt)
+            source = flat(mesh)
+            source.pattern = mesh.pattern
+            source.positions[mesh.vertex_piece == 1, 0] += .0295
+            self.assertEqual(cloth_scale.mesh_unit(mesh), unit)
+            data, _ = solver.cloth_input(g, mesh, source.positions)
+            self.assertEqual(data.working_unit(), unit)
+            self.assertEqual(replace(data).working_unit(), unit)
+            sim = solver.backend().start(data, gravity=0.)
+            self.addCleanup(sim.close)
+            sim.step(1 / 120)
+            self.assertEqual(finish.build(g, source, mesh.chains).open_seams, 1)
+        for size in (.001, .002, .003):
+            target = quads.mesh(g, cdt, size)
+            shape = quads.carry(source, target, mesh.chains)
+            result = quads.build(g, shape, target)
+            self.assertEqual(cloth_scale.mesh_unit(shape), unit)
+            self.assertEqual(result.open_seams, 1)
+            self.assertEqual(len(result.positions), len(target.rest))
+
+    def test_partial_finish_leaves_overlapping_layers_separate_and_facing_forward(self):
+        g = new_garment('Two layers')
+        a, b = (add_rectangle(g, name, .01, .01) for name in ('A', 'B'))
+        g.seams.append(Seam(g.new_id('seam'), [Span(a.outline[1].id)], [Span(b.outline[3].id, 1, 0)]))
+        mesh = quads.mesh(g, cdt, .001)
+        shape = flat(mesh)
+        shape.positions[mesh.vertex_piece == 1] += (.006, 0, .001)
+        result = quads.build(g, shape, mesh)
+        self.assertEqual(result.open_seams, 1)
+        np.testing.assert_array_equal(result.positions, shape.positions)
+        for face in result.faces:
+            corners = result.positions[face]
+            edges = np.roll(corners, -1, axis=0) - corners
+            self.assertTrue((np.cross(edges, np.roll(edges, -1, axis=0))[:, 2] > 0).all())
+
     def test_a_weld_cannot_reverse_tiny_faces(self):
         g = new_garment('Overlapping tiny panels')
         a, b = (add_rectangle(g, name, .001, .01) for name in ('A', 'B'))
@@ -214,6 +262,17 @@ class QuadTest(unittest.TestCase):
         shape.positions[mesh.vertex_piece == 1, 0] -= .002
         with self.assertRaisesRegex(meshing.MeshError, 'inside out|collapsed'):
             quads.build(g, shape, mesh)
+
+    def test_tiny_panels_with_a_safe_open_gap_stay_separate(self):
+        g = new_garment('Tiny panels')
+        a, b = (add_rectangle(g, name, .001, .01) for name in ('A', 'B'))
+        g.seams.append(Seam(g.new_id('seam'), [Span(a.outline[1].id)], [Span(b.outline[3].id, 1, 0)]))
+        mesh = quads.mesh(g, cdt, .001)
+        shape = flat(mesh)
+        shape.positions[mesh.vertex_piece == 1, 0] += .002
+        result = quads.build(g, shape, mesh)
+        self.assertEqual(result.open_seams, 1)
+        self.assertEqual(len(result.positions), len(shape.positions))
 
     def test_ten_thousand_points_timing(self):
         g = pattern('plain', .01)

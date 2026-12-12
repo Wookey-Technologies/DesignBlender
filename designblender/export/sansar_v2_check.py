@@ -151,7 +151,8 @@ def _rest_check(corners):
     cross2 = (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])**2
     longest2 = np.maximum.reduce((np.sum(u*u, axis=1), np.sum(v*v, axis=1), np.sum((v-u)**2, axis=1)))
     require(((cross2 >= 1e-15) & (cross2 >= 1e-12 * longest2**2)).all(),
-            'A rest triangle is too small or flat. Adjust the pattern or use a larger particle distance.')
+            'A rest triangle is too small or flat. Use at least 0.015812 mm² per triangle. '
+            'Adjust the pattern or use a larger particle distance.')
 
 
 def _mesh(doc, ext, access):

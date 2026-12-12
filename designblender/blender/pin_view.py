@@ -11,7 +11,7 @@ from bpy_extras import view3d_utils
 from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
-from ..core import buttons, cloth_lines, measure, pins, polylines
+from ..core import buttons, cloth_lines, cloth_scale, measure, pins, polylines
 from ..core.document import PinArea
 from . import cloth_drag, cloth_view, hidden_pieces, shape_object, state, surface_parts
 
@@ -84,6 +84,7 @@ def areas(context, root, polygon):
     owners[surface_parts._source(root)] = root, shown
     shading = context.space_data.shading
     through = shading.show_xray_wireframe if shading.type == 'WIREFRAME' else shading.show_xray
+    step = 1e-5 * cloth_scale.pattern_unit(shown.garment.pieces)
 
     def visible(points):
         screen, front = cloth_view._pixels(region, view, points)
@@ -95,9 +96,9 @@ def areas(context, root, polygon):
                 direction.normalize()
                 # Start at the cloth. A ray from the far end of an orthographic
                 # view can miss its own vertex by more than the gap to a fold.
-                start = Vector(points[i]) - direction * 1e-5
+                start = Vector(points[i]) - direction * step
                 depth = (start - origin).dot(direction)
-                if cloth_view._surfaces(context, start, -direction, owners, stop=depth):
+                if cloth_view._surfaces(context, start, -direction, owners, stop=depth, step=step):
                     chosen[i] = False
         return chosen
 

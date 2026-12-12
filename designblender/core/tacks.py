@@ -6,9 +6,14 @@ import math
 
 import numpy as np
 
-from . import buttons
+from . import buttons, cloth_scale
 from .document import BodyPoint, DocumentError, Tack, TackPoint, validate
 from .editing import EditError
+
+
+def minimum_distance(pieces):
+    """Separation of the ends of a tack within one piece, in meters."""
+    return .005 * cloth_scale.pattern_unit(pieces)
 
 
 def _finite(value, size):
@@ -108,8 +113,10 @@ def _add(garment, piece_id, position, other_piece_id, other_position, body, leng
     tack = Tack(garment.new_id('tack'), first, second, copy.deepcopy(body), _length(length),
                 _side(side))
     places = [(piece.id, point.position) for piece, point in ends(garment, tack)]
-    if len(places) == 2 and places[0][0] == places[1][0] and math.dist(places[0][1], places[1][1]) < .005:
-        raise EditError('Choose two points at least 5 mm apart to tack together')
+    if len(places) == 2 and places[0][0] == places[1][0]:
+        minimum = minimum_distance(garment.pieces)
+        if math.dist(places[0][1], places[1][1]) < minimum:
+            raise EditError(f'Choose two points at least {minimum * 1000:g} mm apart to tack together')
     garment.tacks.append(tack)
     return tack
 

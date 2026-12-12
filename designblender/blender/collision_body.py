@@ -122,8 +122,10 @@ def _usable_union(bm):
     points = np.array([[corner.vert.co for corner in triangle]
                        for triangle in bm.calc_loop_triangles()], dtype=float)
     areas = np.linalg.norm(np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]), axis=1)
-    # The solver's minimum triangle double area is in square meters.
-    return bool(np.isfinite(areas).all() and (areas >= 1e-10).all())
+    # The body may be read before a garment exists. Check small copies at
+    # their own scale and leave the exact working area limit to the solver.
+    unit = min(1., size / .5)
+    return bool(np.isfinite(areas).all() and (areas >= 1e-10 * unit**2).all())
 
 
 def _voxel(context, bm, size):

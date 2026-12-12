@@ -125,7 +125,7 @@ class DESIGNBLENDER_OT_add_tack(MouseTool, Operator):
 
     def _second(self, context, event, found):
         """The nearest thing here, but never the first point over again."""
-        reach = .005
+        reach = tacks.minimum_distance(state.garment(context).pieces)
         if np.linalg.norm((event.mouse_x, event.mouse_y) - self.pressed) <= tack_view.REACH:
             _, region, space = cloth_drag.view_at(context, event.mouse_x, event.mouse_y)
             near, far = (view3d_utils.region_2d_to_location_3d(

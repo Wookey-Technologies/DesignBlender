@@ -24,7 +24,8 @@ from gpu_extras.batch import batch_for_shader
 from mathutils.geometry import tessellate_polygon
 
 from ..core import (
-    bands, buttons, curves, document, editing, fabrics, graphics, picking, pins, seam_allowance, sewing, sizes, stitches, trims, zippers,
+    bands, buttons, cloth_scale, curves, document, editing, fabrics, graphics, picking, pins, seam_allowance,
+    sewing, sizes, stitches, trims, zippers,
 )
 from ..core.document import piece_edges
 from . import fabric_look, graphic_look, pictures, state, store, stitch_draw
@@ -250,6 +251,7 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
     """
     drawing = Drawing()
     colors = {fabric.id: _fabric_fill(fabric.color) for fabric in garment.fabrics}
+    pin_unit = None
     partners = set()
     for pair in garment.pairs:
         if (pair.a in selection) != (pair.b in selection):
@@ -330,7 +332,9 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
                 paths = [editing.to_table(piece, pin.position + circle * pin.radius)]
             for path in paths:
                 if pin.path:
-                    drawing.lines.append((stitches._dashes(path, .006, .003), 3, color))
+                    if pin_unit is None:
+                        pin_unit = cloth_scale.pattern_unit(garment.pieces)
+                    drawing.lines.append((stitches._dashes(path, .006 * pin_unit, .003 * pin_unit), 3, color))
                 else:
                     drawing.lines.append((path, 1.5, color))
         _build_buttons(drawing, piece, selection, hover)

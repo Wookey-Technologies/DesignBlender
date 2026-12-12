@@ -3,6 +3,7 @@
 
 import numpy as np
 
+from . import cloth_scale
 from .meshing import MeshError
 
 
@@ -65,6 +66,7 @@ def separate(garment, mesh, positions, chains):
         dependencies.setdefault(piece, set()).add(other)
     if moves:
         positions = positions.copy()
+        tolerance = 1e-5 * cloth_scale.mesh_unit(mesh)
     while moves:
         piece = next((p for p in moves if not dependencies[p].intersection(moves)), next(iter(moves)))
         lift = np.zeros(3)
@@ -72,7 +74,7 @@ def separate(garment, mesh, positions, chains):
             delta = positions[attached]-positions[base]
             height = np.einsum('ij,ij->i', delta, normal)
             tangent = delta-height[:, None]*normal
-            if np.linalg.norm(tangent, axis=1).max() < 1e-5:
+            if np.linalg.norm(tangent, axis=1).max() < tolerance:
                 for direction, clearance in zip(-normal if support_moves else normal, chain.gap-height):
                     lift += direction*max(0, clearance-direction @ lift)
         positions[mesh.vertex_piece == piece] += lift

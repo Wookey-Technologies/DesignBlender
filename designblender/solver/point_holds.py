@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..core import buttons, measure, pins
+from ..core import buttons, cloth_scale, measure, pins
 from .holds import DEFAULT_STIFFNESS, vertex_areas
 
 STIFFNESS = 10 * DEFAULT_STIFFNESS  # a small grip must also hold Fit's 20% stretch
@@ -94,16 +94,17 @@ def pin_holds(garment, mesh, positions, matrix=None, *, previous=None):
 
 def button_holds(garment, mesh):
     result = []
+    unit = cloth_scale.mesh_unit(mesh)
     for a, pa, b, pb, _ in buttons.fastened_pairs(garment):
         if a not in mesh.pieces or b not in mesh.pieces:
             continue
-        left, right = patch(mesh, a, pa, .01), patch(mesh, b, pb, .01)
+        left, right = patch(mesh, a, pa, .01 * unit), patch(mesh, b, pb, .01 * unit)
         if left is not None and right is not None:
             force = min(left.stiffness.sum(), right.stiffness.sum())
             for held in (left, right):
                 held.stiffness *= force / held.stiffness.sum()
             fabrics = {f.id: f for f in garment.fabrics}
-            gap = sum(fabrics[garment.piece(p).fabric or garment.default_fabric].thickness / 2 for p in (a, b)) + .001
+            gap = sum(fabrics[garment.piece(p).fabric or garment.default_fabric].thickness / 2 for p in (a, b)) + .001 * unit
             result.append(ButtonHold(left, right, gap))
     return result
 

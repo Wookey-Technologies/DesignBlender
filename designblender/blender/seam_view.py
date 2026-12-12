@@ -7,7 +7,7 @@ import gpu
 import numpy as np
 from gpu_extras.batch import batch_for_shader
 
-from ..core import sewing
+from ..core import cloth_scale, sewing
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps, StallHistory
 from . import hidden_pieces, pattern_editor, shape_object, state, store
 
@@ -24,6 +24,7 @@ class Display:
         self.mesh_uid = obj.data.session_uid
         self.document, self.mesh = root[store.PROPERTY], mesh
         layers = np.array([garment.piece(pid).layer for pid in mesh.pieces])[mesh.vertex_piece]
+        self.limit = MAX_SEAM_GAP * cloth_scale.mesh_unit(mesh)
         self.measure = SeamGaps(sewing.sewn_runs(garment, mesh), mesh.triangles, layers)
         owners = garment.edge_owners()
         seams = {s.id: s for s in garment.seams}
@@ -44,9 +45,9 @@ class Display:
         self.update(obj, positions, 0, 0, False)
 
     def update(self, obj, positions, step, revision, busy):
-        self.gaps = self.measure.measure(positions, sewing=True)
+        self.gaps = self.measure.measure(positions, self.limit, sewing=True)
         self.history.update(step, self.gaps, revision, busy)
-        opened = self.gaps.distances > MAX_SEAM_GAP
+        opened = self.gaps.distances > self.limit
         if not np.array_equal(opened, self._opened):
             self._opened = opened
             self._pairs = self.measure.pairs[opened]
@@ -88,10 +89,10 @@ class Display:
             return []
         index = max(stalled, key=lambda i: self.gaps.maxima[i])
         lines = [f'{self.names[index]} seam',
-                 f'Stopped closing at {self.gaps.maxima[index] * 1000:.1f} mm.',
+                 f'Stopped closing at {cloth_scale.mm(self.gaps.maxima[index])} mm.',
                  'Something may be in the way. Move the pieces, pull the cloth by hand, '
                  'or leave more space between body parts there.']
-        if self.gaps.maxima[index] <= MAX_SEAM_GAP:
+        if self.gaps.maxima[index] <= self.limit:
             lines[0] += f' ({self.measure.seams[index]})'
             action = ('Move the pieces and simulate again.' if self.stopped else
                       'Pull the cloth clear or stop and move the pieces.')
@@ -272,7 +273,7 @@ def _panel(layout, context, display):
     if gaps.open.any():
         labels(box, context, f'Sewing: {int(gaps.open.sum())} of {len(display.measure.seams)} seams open')
         widest = gaps.maxima[gaps.open].max()
-        labels(box, context, f'Widest gap: {widest * 1000:.1f} mm')
+        labels(box, context, f'Widest gap: {cloth_scale.mm(widest)} mm')
     else:
         labels(box, context, display.measure.summary(gaps))
         box.label(text=' ')

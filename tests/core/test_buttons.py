@@ -357,6 +357,21 @@ class ButtonsTest(unittest.TestCase):
         self.b.state = 'off'
         self.assertEqual(buttons.fastened_pairs(self.g), [])
 
+    def test_miniature_playback_keeps_distant_button_on_its_panel(self):
+        self.fasten()
+        rest = np.array([[[-.2, -.3], [.2, -.3], [.2, .3]], [[-.2, -.3], [.2, .3], [-.2, .3]]])
+        flat = np.concatenate((rest, rest))
+        cloth = np.column_stack((flat.reshape(-1, 2), np.zeros(12))).reshape(-1, 3, 3)
+        pieces, owners = [self.a.id, self.b.id], np.array([0, 0, 1, 1])
+        normal = buttons.hardware(self.g, (pieces, owners, flat, cloth), fastened={})[0]
+        editing.scale_garment(self.g, 1 / 64)
+        self.button.diameter /= 64
+        self.hole.length /= 64
+        saved = {}
+        tiny = buttons.hardware(self.g, (pieces, owners, flat / 64, cloth / 64), fastened=saved)[0]
+        self.assertFalse(saved[self.button.id])
+        np.testing.assert_allclose(tiny * 64, normal, atol=1e-13)
+
     def test_faces_look_outward(self):
         rest = np.array([[[-.2, -.3], [.2, -.3], [.2, .3]], [[-.2, -.3], [.2, .3], [-.2, .3]]])
         flat = np.concatenate((rest, rest))

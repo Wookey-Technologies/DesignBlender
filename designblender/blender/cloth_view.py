@@ -83,7 +83,7 @@ class Target:
     visible: bool
 
 
-def _surfaces(context, origin, direction, owners, stop=np.inf):
+def _surfaces(context, origin, direction, owners, stop=np.inf, *, step=1e-5):
     """What a ray meets, nearest first: (distance, root name, piece ID), or None for both on other objects.
 
     Passes through the garment's own buttons, thread and trims, and through
@@ -98,7 +98,7 @@ def _surfaces(context, origin, direction, owners, stop=np.inf):
         distance = (point - origin).dot(direction)
         if distance > stop:
             break
-        after = point + direction * 1e-5
+        after = point + direction * step
         if after == start:
             break
         start = after

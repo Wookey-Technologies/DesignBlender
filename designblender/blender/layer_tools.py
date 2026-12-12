@@ -8,32 +8,32 @@ import numpy as np
 from bpy.types import Operator
 from mathutils.bvhtree import BVHTree
 
-from ..core import checks, document, drape, editing, folding, layers, meshing, placement, surface_pattern
+from ..core import checks, cloth_scale, document, drape, editing, folding, layers, meshing, placement, surface_pattern
 from . import body, fold_tools, mirror_sewing, shape_object, state, store
 from .delaunay import cdt
 from .edit_tools import Command
 
 
-def _fronts(mesh, positions, chosen):
+def _fronts(mesh, positions, chosen, unit):
     """One smooth offset across seams that are already closed."""
     joined = []
     for chain in mesh.chains:
         a, b = chain.a, chain.b
-        close = chosen[a] & chosen[b] & (np.linalg.norm(positions[a] - positions[b], axis=1) < 2e-7)
+        close = chosen[a] & chosen[b] & (np.linalg.norm(positions[a] - positions[b], axis=1) < 2e-7 * unit)
         joined.append((a[close], b[close]))
     groups = checks._vertex_groups(len(positions), joined)
     return surface_pattern.vertex_normals(positions, groups[mesh.triangles])[groups]
 
 
-def _outside(tree, points, normals):
+def _outside(tree, points, normals, unit):
     """Choose one side per piece so that folds stay together."""
     if tree is None:
         return 1
     score = 0.
     for point, normal in zip(points, normals):
-        foot, face, _, distance = tree.find_nearest(point, .25)
+        foot, face, _, distance = tree.find_nearest(point, .25 * unit)
         if foot is not None:
-            away = (point - foot) / distance if distance > 1e-7 else face
+            away = (point - foot) / distance if distance > 1e-7 * unit else face
             score += normal @ away
     return -1 if score < 0 else 1
 
@@ -78,13 +78,14 @@ def _prepare(context, root, garment, sources, edges, outside):
     tree = (BVHTree.FromPolygons(collider.positions.tolist(), collider.triangles.tolist(), all_triangles=True)
             if collider is not None else None)
     chosen = np.isin(old.vertex_piece, [old.pieces.index(pid) for pid in neighbors])
-    fronts = _fronts(old, positions, chosen)
-    gap = folding.clearance(garment, old) + .001
+    unit = cloth_scale.mesh_unit(old)
+    fronts = _fronts(old, positions, chosen, unit)
+    gap = folding.clearance(garment, old) + .001 * unit
     lifted = positions.copy()
     for pid, copy in zip(neighbors, copies):
         piece = garment.piece(pid)
         own = old.vertex_piece == old.pieces.index(pid)
-        side = _outside(tree, positions[own], fronts[own])
+        side = _outside(tree, positions[own], fronts[own], unit)
         offset = side * (copy.layer - piece.layer) * gap
         lifted[own] += offset * fronts[own]
         copy.placement = _placement(root, garment, piece, offset)
