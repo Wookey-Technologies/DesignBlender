@@ -41,6 +41,7 @@ distance only estimates that height, particularly near short edges.
 
 ### Measurements
 
+See [solver time](SPEED.md) for sewing and settling times and residual forces on garments.
 See [small-detail measurements](SMALL_DETAILS.md) for the measured effects of
 clipped corners, darts and other short edges on falling and settled drape.
 See [fold measurements](FOLDS.md) for fold accuracy, sewing and gravity limits.

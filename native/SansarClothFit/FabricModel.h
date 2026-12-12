@@ -45,6 +45,12 @@ struct MembraneAreaBarrier {
 MembraneAreaBarrier membraneAreaBarrier(const RestTriangle&, const std::array<Vec3,3>&);
 double membraneEnergy(const RestTriangle&, const std::array<Vec3, 3>&);
 double maximumStretch(const RestTriangle&, const std::array<Vec3,3>&);
+// The largest eigenvalue of F^T F is half its trace plus half the
+// discriminant's square root. Leave near-limit cases to the full test.
+inline bool withinStretch(Vec3 u,Vec3 v,double limit) {
+    const double a=dot(u,u),b=dot(u,v),c=dot(v,v),room=2*limit*limit*(1-1e-9)-a-c;
+    return room>=0&&(a-c)*(a-c)+4*b*b<=room*room;
+}
 // Active over-extension energy, with a positive Gauss-Newton block.
 void stretchRecoveryBlock(const RestTriangle&, const std::array<Vec3,3>&, unsigned corner,
                           double limit, Vec3& force, Mat3& hessian);
@@ -64,7 +70,8 @@ struct RecoveryGuideSpring { double energy = 0, stiffness = 0; };
 RecoveryGuideSpring recoveryGuideSpring(double stiffness, double forceCap, double distance);
 double dihedral(const std::array<Vec3,4>&, std::array<Vec3,4>* gradient = nullptr, unsigned gradientCorner = 4);
 void bendingBlock(const std::array<Vec3,4>&, double restAngle, double stiffness,
-                  unsigned corner, Vec3& force, Mat3& hessian, bool exactHessian = false);
+                  unsigned corner, Vec3& force, Mat3& hessian, bool exactHessian = false,
+                  double* energy = nullptr);
 double bendingEnergy(const std::array<Vec3,4>&, double restAngle, double stiffness);
 double bendingWeight(const std::array<Vec3,4>& rest, double rigidity);
 } // namespace SansarClothFit

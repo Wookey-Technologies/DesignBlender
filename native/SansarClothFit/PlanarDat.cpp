@@ -62,11 +62,21 @@ void PreparedDat::prepare(const Topology& t,const Soa3& ref,const ContactBatch& 
     hasCandidate.assign(ref.size(),0);
     offsets.assign(ref.size()+1,0);
     const uint32_t count=executor&&batch.candidates.size()>1024?16:1;
-    partitions.resize(count);
-    for(auto& part:partitions){part.entries.clear();part.frozen.clear();part.uncertified=0;part.counts.assign(ref.size()+1,0);}
+    // Only movable vertices receive planes. Keep global offsets, but avoid
+    // counting the whole body once per partition on a small piece of cloth.
+    uint32_t first=checkedIndex(ref.size()),last=0;
     std::vector<uint8_t> movable(ref.size(),0);
-    for(uint32_t v=0;v<ref.size();++v)movable[v]=t.movingVertex(v);
-    for(auto v:movingColliders)movable.at(v)=1;
+    auto include=[&](uint32_t v){
+        movable.at(v)=1;
+        first=std::min(first,v);
+        last=std::max(last,v+1);
+    };
+    for(const auto& mesh:t.meshes)if(mesh.active)
+        for(auto v=mesh.vertexBegin;v<mesh.vertexEnd;++v)if(t.movingVertex(v))include(v);
+    for(auto v:movingColliders)include(v);
+    first=std::min(first,last);
+    partitions.resize(count);
+    for(auto& part:partitions){part.entries.clear();part.frozen.clear();part.uncertified=0;part.counts.assign(last-first,0);}
     auto active=[&](uint32_t v){return movable[v]!=0;};
     auto add=[&](Partition& part,uint32_t v,Vec3 n,double slack,uint32_t pairIndex=invalidId){if(active(v)){
         // The query-band ball is retained by fraction(). A half-space whose
@@ -74,7 +84,7 @@ void PreparedDat::prepare(const Topology& t,const Soa3& ref,const ContactBatch& 
         // Keep a binary64 margin; this removes no reachable constraint.
         if(pruneBallPlanes&&slack>radius&&slack>radius*length(n)+1e-10)return;
         if(part.entries.size()>=reverseEntryBudget)throw std::runtime_error("prepared DAT plane budget exceeded");
-        part.entries.push_back({v,{n,std::max(0.,slack),pairIndex}});++part.counts[v+1];}};
+        part.entries.push_back({v,{n,std::max(0.,slack),pairIndex}});++part.counts[v-first];}};
     auto preparePartition=[&](uint32_t partition){auto& part=partitions[partition];
     for(size_t p=batch.candidates.size()*partition/count;p<batch.candidates.size()*(partition+1)/count;++p){
         const auto& pair=batch.candidates[p];const auto& prepared=batch.datPlanes[p];
@@ -119,20 +129,20 @@ void PreparedDat::prepare(const Topology& t,const Soa3& ref,const ContactBatch& 
     size_t entries=0;
     for(const auto& part:partitions){entries+=part.entries.size();uncertified+=part.uncertified;
         for(auto v:part.frozen)frozen[v]=1;}
-    auto countVertex=[&](uint32_t v){for(const auto& part:partitions)offsets[v+1]+=part.counts[v+1];};
-    if(count>1)executor(0,checkedIndex(ref.size()),countVertex);
-    else for(uint32_t v=0;v<ref.size();++v)countVertex(v);
+    auto countVertex=[&](uint32_t v){for(const auto& part:partitions)offsets[v+1]+=part.counts[v-first];};
+    if(count>1)executor(first,last,countVertex);
+    else for(uint32_t v=first;v<last;++v)countVertex(v);
     if(entries>reverseEntryBudget)throw std::runtime_error("prepared DAT plane budget exceeded");
     for(uint32_t v=0;v<ref.size();++v)offsets[v+1]+=offsets[v];
     planes.resize(entries);
     // Prefix each task's disjoint range per vertex in canonical pair order.
     // Joined workers scatter without atomics or a shared insertion cursor.
     auto prefixVertex=[&](uint32_t v){auto cursor=offsets[v];
-        for(auto& part:partitions){auto n=part.counts[v+1];part.counts[v+1]=cursor;cursor+=n;}};
-    if(count>1)executor(0,checkedIndex(ref.size()),prefixVertex);
-    else for(uint32_t v=0;v<ref.size();++v)prefixVertex(v);
+        for(auto& part:partitions){auto n=part.counts[v-first];part.counts[v-first]=cursor;cursor+=n;}};
+    if(count>1)executor(first,last,prefixVertex);
+    else for(uint32_t v=first;v<last;++v)prefixVertex(v);
     auto scatter=[&](uint32_t partition){auto& part=partitions[partition];
-        for(const auto& entry:part.entries)planes[part.counts[entry.vertex+1]++]=entry.plane;};
+        for(const auto& entry:part.entries)planes[part.counts[entry.vertex-first]++]=entry.plane;};
     if(count>1)executor(0,count,scatter);else scatter(0);
     for(const auto& pair:batch.candidates) {
         if(pair.type==PairType::VertexFace) {

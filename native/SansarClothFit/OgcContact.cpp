@@ -67,16 +67,23 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
             if(!(preparedGamma*(sign*(p.supports[k]-plane)-std::max(reserve,skin))>proofMargin))return false;}
         return true;
     };
-    const double margin=t.outfit?q*.5:q*.125, broadRadius=t.outfit?2*q:1.25*q;
     out.queryRadius = q;
     out.clearance = clearance;
     out.bodySkinCoverage = !animatedColliderPairs&&!activeOnly;
     uint32_t frozenMeshes = 0;
     uint32_t activeEdgeEnd = 0;
+    bool lockedCloth=false;
     Aabb activeBox;
     for (const auto& mesh : t.meshes)
         if(mesh.active){activeEdgeEnd=std::max(activeEdgeEnd,mesh.edgeEnd);
-            for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)if(t.movingVertex(v))activeBox.add(x.get(v));}else ++frozenMeshes;
+            for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v){
+                if(t.movingVertex(v)){activeBox.add(x.get(v));continue;}
+                lockedCloth=true;
+                // A moving face extends all the way to its locked corners.
+                for(auto k=t.neighbors.offsets[v];k<t.neighbors.offsets[v+1];++k)
+                    if(t.movingVertex(t.neighbors.ids[k])){activeBox.add(x.get(v));break;}
+            }
+        }else ++frozenMeshes;
     bool sameProfile=cache&&cache->clearance==clearance&&
         cache->source==&t&&cache->meshes.size()==t.meshes.size()&&cache->scaledRestGap==t.scaledSewnRestGap&&
         cache->stitches==t.stitched&&cache->materialReference.x==t.contactRest.x&&
@@ -108,11 +115,20 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     shareFixed=shareFixed&&cache->fixedQueryDuplicateCount!=0;
     if(cache&&cache->fixedQueriesShared!=shareFixed)reuse=false;
     const bool pruneFixed=cache&&cache->pruneFixedBroadphase&&preparedGamma>0&&!animatedColliderPairs&&!activeOnly;
+    // A closing stitch can spend nearly half the radius in one move.
+    // Once joined, keep the smaller list for single garments.
+    if(cache&&(!sameProfile||cache->radius!=q))cache->narrowSewing=false;
+    const bool wide=t.outfit||(pruneFixed&&!t.stitched.empty()&&!cache->narrowSewing);
+    const double narrowMargin=q*.125;
+    const double margin=wide?q*.5:narrowMargin;
+    const double broadRadius=q+2*margin;
     if(cache&&cache->fixedBroadphasePruned!=pruneFixed)reuse=false;
     if(pruneFixed&&reuse)for(uint32_t v=0;v<x.size();++v)if(!t.movingVertex(v))
         if(x.x[v]!=cache->anchor.x[v]||x.y[v]!=cache->anchor.y[v]||x.z[v]!=cache->anchor.z[v]){reuse=false;break;}
     double fixedRadius=q;
-    if(pruneFixed){double activeThickness=0,fixedThickness=0,scale=0,skin=0;
+    // The separate rest pass needs the full radius even on locked cloth.
+    // Those pairs also mark which vertices may travel beyond the query ball.
+    if(pruneFixed&&(restNear||!lockedCloth)){double activeThickness=0,fixedThickness=0,scale=0,skin=0;
         for(const auto& mesh:t.meshes)if(mesh.active)skin=std::max(skin,mesh.bodySkinOffset);
         for(const auto& mesh:t.meshes)(mesh.active?activeThickness:fixedThickness)=std::max(mesh.active?activeThickness:fixedThickness,mesh.halfThickness+(mesh.active?mesh.bodySkinOffset:0));
         for(uint32_t v=0;v<x.size();++v)scale=std::max({scale,std::abs(x.x[v]),std::abs(x.y[v]),std::abs(x.z[v])});
@@ -124,12 +140,14 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         // outside this radius while the sole moving side travels at most q/2.
         fixedRadius=std::min(q,std::max(.55*q+reserve+skin+rounding,activeThickness+fixedThickness+clearance+rounding));
     }
-    // Outfits retain 2q with q/2 travel per primitive; single garments keep
-    // 1.25q with q/8 travel. Missing pairs cannot enter q before a refresh.
+    // Missing pairs cannot enter the query band before a refresh.
     if(reuse)for(uint32_t v=0;v<x.size();++v)if((!activeOnly||t.meshes[t.vertexMesh[v]].active)&&
         length(x.get(v)-cache->anchor.get(v))>margin){reuse=false;break;}
     uint32_t partitions=executor?64:1;
     if(reuse&&cache->buckets.size()!=partitions)reuse=false;
+    const bool checkBody=wide&&!t.outfit&&!reuse&&frozenMeshes;
+    const double farDistance=std::max(q,fixedRadius+narrowMargin);
+    std::array<size_t,64> farBodyPairs{};
     speedCount(reuse?SpeedCounter::CacheReuse:SpeedCounter::CacheRefresh);
     std::vector<uint8_t> temporaryChanged;
     auto& changed=cache?cache->changed:temporaryChanged;
@@ -207,6 +225,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         auto* cached=cache?&cache->buckets[partition].faces:nullptr;
         if(cached&&!reuse)cached->offsets[v/partitions]=cached->ends[v/partitions]=checkedIndex(cached->ids.size());
         if(shareFixed&&cache->fixedVertexRepresentative[v]!=v){++sharedQueries;continue;}
+        if(reuse&&cached->offsets[v/partitions]==cached->ends[v/partitions])continue;
         Aabb b;
         b.add(x.get(v));
         Aabb fixedBox=b.expanded(fixedRadius+(cache?margin:0));
@@ -241,10 +260,11 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
                     t.contactBand(vm,fm,clearance));
                     for(auto a:tri)sewn|=t.isStitched(v,a);}
                 const bool restPair=gap==0&&vm==fm&&!t.meshes[vm].solid&&!sewn;
-                if(restPair&&!restNear)return;
+                if(checkBody&&d>farDistance&&(!t.meshes[vm].active||!t.meshes[fm].active))
+                    ++farBodyPairs[partition];
                 if(cached&&!reuse){cachedIndex=checkedIndex(cached->ids.size());cached->ids.push_back(f);cached->gaps.push_back(gap);
                     cached->sewn.push_back(sewn);cached->distances.push_back(d);cached->planes.emplace_back();}
-                if(d>q)return;
+                if(d>q||(restPair&&!restNear))return;
                 auto plane=refresh?makePlane(x.get(v),c.point,{v,tri[0],tri[1],tri[2]}):cached->planes[cachedIndex];
                 if(cached&&refresh)cached->planes[cachedIndex]=plane;
                 if(restPair){
@@ -334,6 +354,7 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
     for (uint32_t e = partition; e < t.edgeA.size(); e+=partitions) {
         auto* cached=cache?&cache->buckets[partition].edges:nullptr;
         if(cached&&!reuse)cached->offsets.push_back(checkedIndex(cached->ids.size()));
+        if(reuse&&cached->offsets[e/partitions]==cached->offsets[e/partitions+1])continue;
         if(activeOnly&&!t.meshes[t.edgeMesh[e]].active)continue;
         // Inactive queries prune to active leaves in this mode. If all such
         // leaves have smaller IDs, j>e can never hold: every pair was already
@@ -366,10 +387,11 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
                     t.contactBand(t.edgeMesh[e],t.edgeMesh[j],clearance));
                     for(auto u:{a,bv})for(auto v:{c,d})sewn|=t.isStitched(u,v);}
                 const bool restPair=gap==0&&t.edgeMesh[e]==t.edgeMesh[j]&&!t.meshes[t.edgeMesh[e]].solid&&!sewn;
-                if(restPair&&!restNear)return;
+                if(checkBody&&dis>farDistance&&(!t.meshes[t.edgeMesh[e]].active||!t.meshes[t.edgeMesh[j]].active))
+                    ++farBodyPairs[partition];
                 if(cached&&!reuse){cachedIndex=checkedIndex(cached->ids.size());cached->ids.push_back(j);cached->gaps.push_back(gap);
                     cached->sewn.push_back(sewn);cached->distances.push_back(dis);cached->planes.emplace_back();}
-                if(dis>q)return;
+                if(dis>q||(restPair&&!restNear))return;
                 auto plane=refresh?makePlane(cp.a,cp.b,{a,bv,c,d}):cached->planes[cachedIndex];
                 if(cached&&refresh)cached->planes[cachedIndex]=plane;
                 if(restPair){
@@ -449,6 +471,17 @@ ContactBatch detectContacts(const Topology& t, const Soa3& x, Bvh& fb, Bvh& eb, 
         fitCheckpoint();
     } else if(executor)executor(0,partitions,work);else work(0);
     if(cache){cache->valid=true;cache->narrowReference=x;}
+    if(checkBody){
+        // Narrowing the margin can quadruple the number of searches. Switch
+        // only if distant body pairs make the list over four times as large.
+        size_t pairs=0;
+        for(const auto& b:cache->buckets)pairs+=b.faces.ids.size()+b.edges.ids.size();
+        const size_t far=std::accumulate(farBodyPairs.begin(),farBodyPairs.end(),size_t(0));
+        if(pairs>4*(pairs-far)){
+            cache->narrowSewing=true;
+            cache->valid=false; // rebuild both the list and its travel limit
+        }
+    }
     SpeedScope mergeProfile(SpeedKernel::ContactMerge);
     std::array<size_t,65> candidateOffsets{},contactOffsets{};
     for(uint32_t p=0;p<partitions;++p){size_t nc=0,nt=0;
@@ -563,23 +596,36 @@ void appendRestNearSelfBounds(const Topology& t,const Soa3& x,const Bvh& faces,c
         ContactBatch::DatPlane plane;plane.normal=unit(a-b);
         for(unsigned k=0;k<4;++k)plane.supports[k]=dot(plane.normal,x.get(ids[k])-a);
         planes[owner].push_back({candidate,plane});};
+    // The ordinary search already found every pair within the query radius.
+    // Search its zero-gap entries in tree order, keeping stitched neighbors out.
+    // Recovery without a pair list still queries the two trees directly.
+    auto query=[&](uint32_t id,const Bvh& tree,Aabb box,bool moving,const auto& visit) {
+        if(!cache||!cache->valid){tree.query(box.expanded(radius),visit,!moving);return;}
+        const auto partitions=cache->buckets.size();
+        const auto& bucket=cache->buckets[id%partitions];
+        const auto& pairs=tree.edges?bucket.edges:bucket.faces;
+        const auto row=id/partitions;
+        const auto end=tree.edges?pairs.offsets[row+1]:pairs.ends[row];
+        for(auto k=pairs.offsets[row];k<end;++k)
+            if(pairs.gaps[k]==0&&!pairs.sewn[k])visit(pairs.ids[k]);
+    };
     auto vertices=[&](uint32_t v){if(!t.meshes[t.vertexMesh[v]].active)return;Aabb box;box.add(x.get(v));
-        faces.query(box.expanded(radius),[&](uint32_t f){if(!t.meshes[t.faceMesh[f]].active||(!t.movingVertex(v)&&!t.movingFace(f)))return;auto a=t.face(f);
+        query(v,faces,box,t.movingVertex(v),[&](uint32_t f){if(!t.meshes[t.faceMesh[f]].active||(!t.movingVertex(v)&&!t.movingFace(f)))return;auto a=t.face(f);
             for(auto u:a)if(u==v||t.isStitched(v,u))return;
             double band=t.meshes[t.vertexMesh[v]].halfThickness+t.meshes[t.faceMesh[f]].halfThickness+.0005;
             if(t.vertexFaceContactGap(v,a,band)!=0)return;
             auto q=closestTriangle(x.get(v),x.get(a[0]),x.get(a[1]),x.get(a[2])).point;double d=length(x.get(v)-q);
             auto m=t.vertexMesh[v];auto owner=vertexBase[m]+v-t.meshes[m].vertexBegin;
             if(d<=radius)add(owner,{PairType::VertexFace,v,f,d,0},{v,a[0],a[1],a[2]},x.get(v),q);
-        },!t.movingVertex(v));};
+        });};
     auto edgePairs=[&](uint32_t e){if(!t.meshes[t.edgeMesh[e]].active)return;auto a=t.edgeA[e],b=t.edgeB[e];Aabb box;box.add(x.get(a));box.add(x.get(b));
-        edges.query(box.expanded(radius),[&](uint32_t f){if(f<=e||!t.meshes[t.edgeMesh[f]].active||(!t.movingEdge(e)&&!t.movingEdge(f)))return;auto c=t.edgeA[f],d=t.edgeB[f];
+        query(e,edges,box,t.movingEdge(e),[&](uint32_t f){if(f<=e||!t.meshes[t.edgeMesh[f]].active||(!t.movingEdge(e)&&!t.movingEdge(f)))return;auto c=t.edgeA[f],d=t.edgeB[f];
             for(auto u:{a,b})for(auto v:{c,d})if(u==v||t.isStitched(u,v))return;
             double band=t.meshes[t.edgeMesh[e]].halfThickness+t.meshes[t.edgeMesh[f]].halfThickness+.0005;
             if(t.edgeContactGap(a,b,c,d,band)!=0)return;auto q=closestEdges(x.get(a),x.get(b),x.get(c),x.get(d));double distance=length(q.a-q.b);
             auto m=t.edgeMesh[e];auto owner=vertexCount+edgeBase[m]+e-t.meshes[m].edgeBegin;
             if(distance<=radius)add(owner,{PairType::EdgeEdge,e,f,distance,0},{a,b,c,d},q.a,q.b);
-        },!t.movingEdge(e));};
+        });};
     for(const auto& mesh:t.meshes)if(mesh.active){
         if(executor){executor(mesh.vertexBegin,mesh.vertexEnd,vertices);executor(mesh.edgeBegin,mesh.edgeEnd,edgePairs);}
         else {for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)vertices(v);for(uint32_t e=mesh.edgeBegin;e<mesh.edgeEnd;++e)edgePairs(e);}}

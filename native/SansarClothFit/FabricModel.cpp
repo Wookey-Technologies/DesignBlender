@@ -86,11 +86,17 @@ double dihedral(const std::array<Vec3,4>& x,std::array<Vec3,4>* gradient,unsigne
     }
     return std::atan2(s,c);
 }
+// Most hinge angles are already on the shortest arc.
+static double angleDifference(double angle,double rest) {
+    constexpr double pi=3.14159265358979323846;const double d=angle-rest;
+    return std::abs(d)<=pi?d:std::remainder(d,2*pi);
+}
 void bendingBlock(const std::array<Vec3,4>& x,double restAngle,double stiffness,unsigned corner,
-                  Vec3& force,Mat3& h,bool exactHessian) {
+                  Vec3& force,Mat3& h,bool exactHessian,double* energy) {
     SpeedScope profile(SpeedKernel::Bending);
     std::array<Vec3,4> gradient{};double angle=dihedral(x,&gradient,corner);
-    double delta=std::remainder(angle-restAngle,2*3.14159265358979323846);
+    double delta=angleDifference(angle,restAngle);
+    if(energy)*energy=.5*stiffness*delta*delta;
     force+=gradient[corner]*(-stiffness*delta);
     h.addOuter(gradient[corner],gradient[corner],stiffness);
     if(exactHessian&&std::abs(delta)>1e-14) {
@@ -100,7 +106,7 @@ void bendingBlock(const std::array<Vec3,4>& x,double restAngle,double stiffness,
     }
 }
 double bendingEnergy(const std::array<Vec3,4>& x,double rest,double k) {
-    double d=std::remainder(dihedral(x)-rest,2*3.14159265358979323846);return .5*k*d*d;
+    double d=angleDifference(dihedral(x),rest);return .5*k*d*d;
 }
 double bendingWeight(const std::array<Vec3,4>& x,double rigidity) {
     double area2=length(cross(x[1]-x[0],x[2]-x[0]))+length(cross(x[3]-x[0],x[1]-x[0]));
@@ -200,6 +206,7 @@ double maximumStretch(const RestTriangle& r,const std::array<Vec3,3>& x) {
 }
 void stretchRecoveryBlock(const RestTriangle& r,const std::array<Vec3,3>& x,unsigned corner,double limit,Vec3& force,Mat3& hessian) {
     Vec3 u{},v{};for(unsigned k=0;k<3;++k){u+=x[k]*r.g0[k];v+=x[k]*r.g1[k];}
+    if(withinStretch(u,v,limit))return;
     double angle=.5*std::atan2(2*dot(u,v),dot(u,u)-dot(v,v));
     double stiffness=10*r.area*std::max(r.c00,r.c11);
     for(unsigned mode=0;mode<2;++mode){double q0=mode?-std::sin(angle):std::cos(angle),q1=mode?std::cos(angle):std::sin(angle);
