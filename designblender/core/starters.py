@@ -42,6 +42,12 @@ class StarterError(EditError):
     """A starter cannot be drafted or measured. The message is plain text for the user."""
 
 
+MANUAL_PLACEMENT = (
+    "Choose Manual at Cursor and place the pieces with G/R/S, then use pins; "
+    "or choose a Tube, Scarf or Skirt with Around Body."
+)
+
+
 @dataclass
 class CrossSection:
     """Shortest closed cross-section of a surface containing a clicked point."""
@@ -2728,6 +2734,42 @@ def place_on_human_guides(garment, kind, guides, facing_y=1):
         return
 
 
+def placement_section(kind, guides):
+    """Intended coverage section in the fitted guides' frame."""
+    by_name = _guide_by_name(guides)
+    torso = by_name["Torso"]
+    target = by_name["Neck"] if kind in ("cape", "poncho") else torso
+    height = 0.0
+    if target is torso:
+        height = (0.34 if kind == "trousers" else 0.55) * torso.length
+    axis = placement.rotation_matrix(target.rotation)[:, 2]
+    center = np.asarray(target.location) + height * axis
+    return center, axis, max(target.start_radius, target.end_radius)
+
+
+def placement_problems(garment, kind, center, direction, radius, root_matrix=None):
+    """Check the starter's panels or opening against an intended body section."""
+    panels = []
+    for piece in garment.pieces:
+        if kind == "trousers":
+            edges = [piece.outline[3]]  # waist
+        elif kind == "cape":
+            # The neck arcs lie between the first and last straight side edges.
+            sides = [i for i, e in enumerate(piece.outline) if curves.is_line(edge_curve(piece, e))]
+            edges = piece.outline[sides[0] + 1:sides[-1]]
+        elif piece.name in ("Front", "Back"):
+            edges = piece.outline
+        else:
+            continue
+        rest = np.vstack([curves.sample(edge_curve(piece, e), 32) for e in edges])
+        points = placement.positions(garment, piece, rest)
+        if root_matrix is not None:
+            world = np.asarray(root_matrix, float)
+            points = points @ world[:3, :3].T + world[:3, 3]
+        panels.append(points)
+    return placement.section_problems(panels, center, direction, radius)
+
+
 # --- Piece-vs-body starting clearance -----------------------------------------
 
 
@@ -3165,6 +3207,8 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
     Shared by the interactive modal tool and tests/scripts so both produce
     identical measurements, ease and placement frames.
     """
+    if kind not in AROUND_BODY_KINDS:
+        raise StarterError("Around Body cannot infer this starter's openings from one skin point. " + MANUAL_PLACEMENT)
     drag_offset = float(drag_offset)
     drag_dist = abs(drag_offset)
     default_len = 0.75 * section.girth
@@ -3232,14 +3276,6 @@ def around_body_properties(kind, section, drag_offset=0.0, end_section=None, bod
             # Scarf tails hang toward local -Z, so align local +Z with -drag_dir.
             "frame_center": tuple(float(v) for v in section.center),
             "frame_direction": tuple(float(v) for v in (-drag_dir)),
-            "frame_radial": tuple(float(v) for v in section.radial),
-        })
-    else:
-        for key, val in default_measurements(kind, body_scale).items():
-            props["poncho_style" if key == "style" else key] = val
-        props.update({
-            "frame_center": tuple(float(v) for v in section.point),
-            "frame_direction": (0.0, 0.0, 1.0),
             "frame_radial": tuple(float(v) for v in section.radial),
         })
     return props

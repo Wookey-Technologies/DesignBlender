@@ -145,3 +145,41 @@ def closest_on_guide(guide, point):
     if guide.start_radius + slope * height < 0.0:
         height = -guide.start_radius / slope
     return around, height
+
+
+def section_problems(panels, center, direction, radius):
+    """Check that panel samples surround the intended body section.
+
+    Supply whole panels for coverage, or just opening edges for a neckline or
+    waistband. The section is chosen by the caller, never guessed from body
+    proportions. Distances are relative to its radius; no world axis is used.
+    """
+    center, axis = np.asarray(center, float), np.asarray(direction, float)
+    if not math.isfinite(radius) or radius <= 0.0 or not np.isfinite(axis).all() or np.linalg.norm(axis) == 0.0:
+        raise PlacementError("A body section needs a positive radius and a direction")
+    axis = axis / np.linalg.norm(axis)
+    radial = []
+    problems = []
+    for points in panels:
+        rel = np.asarray(points, float) - center
+        along = rel @ axis
+        near = np.abs(along) <= 0.5 * radius
+        if not np.any(near):
+            problems.append("Cloth does not reach the chosen body section")
+            continue
+        offset = rel[near].mean(axis=0)
+        offset -= float(offset @ axis) * axis
+        radial.append(offset)
+    if len(radial) >= 2:
+        # A surrounding set cannot all lie in one open half-plane. Two panels
+        # need nearly opposite centers; more panels must enclose the axis.
+        e1 = radial[0] / max(float(np.linalg.norm(radial[0])), radius * 1e-9)
+        e2 = np.cross(axis, e1)
+        angles = np.sort(np.arctan2(np.asarray(radial) @ e2, np.asarray(radial) @ e1))
+        gap = float(np.diff(np.r_[angles, angles[0] + math.tau]).max())
+        limit = 1.25 * math.pi if len(radial) == 2 else math.pi + 1e-6
+        if gap > limit or any(np.linalg.norm(r) < 0.1 * radius for r in radial):
+            problems.append("Cloth panels are on the same side of the chosen body section")
+    elif not problems:
+        problems.append("Not enough cloth panels to surround the chosen body section")
+    return list(dict.fromkeys(problems))
