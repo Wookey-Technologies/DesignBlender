@@ -29,6 +29,7 @@ class Edit:
         self.placement_stamp = None
         self.clear_cloth = False
         self.invalidate_run = False
+        self.details_changed = False
         if prints:
             # Prints also work during simulation, which keeps the same mesh.
             for obj in (self.obj, finished_mesh.find(root)):
@@ -89,6 +90,7 @@ class Edit:
                 finished_mesh.show(root, self.finished)
         self.hidden.clear()
         self.invalidate_run = False
+        self.details_changed = False
         self.commit()
 
     def commit(self):
@@ -109,6 +111,8 @@ class Edit:
             animation_cache._staging.discard(root)
             if not animation_cache.enabled(self.obj) and finish_animation.active(root):
                 finish_animation.stop(root, 'Animation is out of date. Simulate again.')
+            elif self.details_changed:
+                finish_animation.stop(root, 'Details changed. Use Follow Animation again.')
         if self.hidden:
             surface_parts.refresh(root)
         if self.clear_cloth:

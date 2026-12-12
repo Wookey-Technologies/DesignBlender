@@ -7,7 +7,7 @@ import gpu
 import numpy as np
 from gpu_extras.batch import batch_for_shader
 
-from ..core import cloth_scale, sewing
+from ..core import cloth_scale, finish, sewing
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps, StallHistory
 from . import hidden_pieces, pattern_editor, shape_object, state, store
 
@@ -24,8 +24,21 @@ class Display:
         self.mesh_uid = obj.data.session_uid
         self.document, self.mesh = root[store.PROPERTY], mesh
         layers = np.array([garment.piece(pid).layer for pid in mesh.pieces])[mesh.vertex_piece]
-        self.limit = MAX_SEAM_GAP * cloth_scale.mesh_unit(mesh)
-        self.measure = SeamGaps(sewing.sewn_runs(garment, mesh), mesh.triangles, layers)
+        self.unit = cloth_scale.mesh_unit(mesh)
+        self.limit = MAX_SEAM_GAP * self.unit
+        runs = [c for c in sewing.sewn_runs(garment, mesh) if len(c.a)]
+        self.measure = SeamGaps(runs, mesh.triangles, layers)
+        # Finish checks direct pairs. Sewing also measures the outside layers
+        # of shared joins and sideways slip along internal lines.
+        self.surface = any(c.gap for c in runs)
+        self.wide = 0
+        if runs:
+            indices = {sid: i for i, sid in enumerate(self.measure.seams)}
+            counts = [len(c.a) for c in runs]
+            self._owner = np.repeat([indices[c.seam] for c in runs], counts)
+            self._gap = np.repeat([c.gap for c in runs], counts)
+            self._a = np.concatenate([c.a for c in runs])
+            self._b = np.concatenate([c.b for c in runs])
         owners = garment.edge_owners()
         seams = {s.id: s for s in garment.seams}
         self.names = []
@@ -46,6 +59,9 @@ class Display:
 
     def update(self, obj, positions, step, revision, busy):
         self.gaps = self.measure.measure(positions, self.limit, sewing=True)
+        if self.measure.seams:
+            close = finish.within_weld_gap(positions, self._a, self._b, self._gap, self.unit)
+            self.wide = len(np.unique(self._owner[~close]))
         self.history.update(step, self.gaps, revision, busy)
         opened = self.gaps.distances > self.limit
         if not np.array_equal(opened, self._opened):
@@ -198,13 +214,13 @@ def changed(scene, depsgraph):
             display.root = obj.parent.name
 
 
-def wrapped(context, text):
+def wrapped(context, text, *, inset=0):
     """Labels do not wrap themselves; leave room for sidebar padding."""
     scale = context.preferences.system.ui_scale or 1
     region = context.region
     # Popovers draw with the window's context, but are narrower than a sidebar.
     available = region.width / scale if getattr(region, 'type', None) == 'UI' else 220
-    width = max(20, min(available, 300) - 60)
+    width = max(20, min(available, 300) - 60 - inset)
     blf.size(0, 11)
     result, line = [], ''
     for word in text.split():
@@ -230,8 +246,8 @@ def wrapped(context, text):
     return result + ([line] if line else []) or ['']
 
 
-def labels(layout, context, text, rows=0):
-    lines = wrapped(context, text)
+def labels(layout, context, text, rows=0, *, inset=0):
+    lines = wrapped(context, text, inset=inset)
     for line in lines:
         layout.label(text=line)
     for _ in range(max(0, rows - len(lines))):
@@ -277,12 +293,20 @@ def _panel(layout, context, display):
         return
     box = layout.column(align=True)
     gaps = display.gaps
-    if gaps.open.any():
-        labels(box, context, f'Sewing: {int(gaps.open.sum())} of {len(display.measure.seams)} seams open')
-        widest = gaps.maxima[gaps.open].max()
-        labels(box, context, f'Widest gap: {cloth_scale.mm(widest)} mm')
+    count = int(gaps.open.sum())
+    if count or display.wide:
+        wide = display.wide
+        waiting = count - wide
+        if waiting and not display.surface:
+            labels(box, context, f'{waiting} seam{"s" if waiting != 1 else ""} waiting to join')
+        else:
+            labels(box, context, f'Sewing: {count} of {len(display.measure.seams)} seams open')
+        warning = f'{wide} over finish limit' if display.surface else f'{wide} too wide to weld'
+        labels(box, context, warning if wide else 'Gaps within finish limit')
+        labels(box, context, f'Widest gap: {cloth_scale.mm(gaps.widest)} mm')
     else:
         labels(box, context, display.measure.summary(gaps))
+        box.label(text=' ')
         box.label(text=' ')
     for index, text in enumerate(display.stall_text()):
         labels(box, context, text, rows=display.name_rows(context) if index == 0 else 0)

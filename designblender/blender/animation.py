@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
+from bpy.props import IntProperty
 from bpy.types import Operator
 
 from .. import solver
@@ -29,7 +30,7 @@ def stop():
 
 
 def accept(root, before, after):
-    """Let a running job carry on after a save that changed only colors."""
+    """Let a running job carry on after a look change."""
     if _job is not None:
         for member in _job.participants:
             if member.root == root and store.same_cloth(member.document, before):
@@ -48,13 +49,51 @@ def relocated(obj, before):
                 member.saved_cache = obj[animation_cache.PROPERTY]
 
 
+def frame_range(scene):
+    """Older files can have just one end saved, with the other at its default."""
+    settings = scene.designblender_simulation
+    if settings.is_property_set('start_frame') or settings.is_property_set('end_frame'):
+        return settings.start_frame, settings.end_frame
+    return scene.frame_start, scene.frame_end
+
+
+def _range_field(name, index):
+    def set_frame(scene, value):
+        from . import fabric_panels
+        from .field_edit import FieldEdit
+        # The first edit keeps the other end as shown, without editing the timeline.
+        frames = list(frame_range(scene))
+        if frames[index] == value:
+            return
+        settings = scene.designblender_simulation
+        key = (scene.session_uid, 'animation_range', index, scene.frame_start, scene.frame_end)
+        edit = fabric_panels._field_edit
+        if edit:
+            edit = edit.continuing(key, tuple(frames))
+        unset = [field for field in ('start_frame', 'end_frame') if not settings.is_property_set(field)]
+        field_edit = edit or FieldEdit(key, frames[index], unset, None)
+        frames[index] = value
+        settings.start_frame, settings.end_frame = frames
+        if value == field_edit.original:
+            # Esc sends the old value. Restore scene following and legacy defaults too.
+            for field in field_edit.snapshot:
+                settings.property_unset(field)
+            fabric_panels._forget_field_edit()
+        else:
+            fabric_panels._field_edit = field_edit.advanced(tuple(frames))
+            if not edit and bpy.context.region and bpy.context.region.type == 'UI':
+                bpy.ops.designblender._watch_fabric_field('INVOKE_DEFAULT')
+
+    return IntProperty(name=name, get=lambda scene: frame_range(scene)[index], set=set_frame)
+
+
 class Job:
     def __init__(self, context):
         self.timer = None
         backend = solver.backend()
         scene = context.scene
         settings = scene.designblender_simulation
-        self.start, self.end = settings.start_frame, settings.end_frame
+        self.start, self.end = frame_range(scene)
         if self.end < self.start:
             raise solver.SolverError('End Frame must be at or after Start Frame.')
         if abs(scene.unit_settings.scale_length - 1) > 1e-6:
@@ -208,19 +247,31 @@ class Job:
             return 'Animation complete'
         if self.completed == self.pending:
             self.pending += 1
-            self.scene.frame_set(self.pending)
-            bodies = [self.reader.read(context, self.target)] if self.reader else []
-            matrices = []
-            cached = self.combined.positions.copy() if self.combined.cached_regions else None
-            for member in self.participants:
-                if member.still:
-                    cached[member.region] = animation_cache.positions(member.obj, self.pending)
-                matrices.append(np.asarray(shape_object.world_matrix(member.root)) @ member.inverse)
-                member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
-            matrix = np.asarray(shape_object.world_matrix(self.root)) @ self.inverse
-            self.runner.submit_frame(self.pending, bodies, matrix, self.seconds,
-                                     matrices if len(self.participants) > 1 else None, cached, winds=wind.read(context))
+            try:
+                self._submit_pose(context)
+            finally:
+                # The new cache isn't attached until close. Keep the visible
+                # body with the starting drape while the worker runs.
+                self.scene.frame_set(self.start)
         return None
+
+    def _submit_pose(self, context):
+        # Resume from the preceding physics state after displaying the start
+        # pose. Jumping straight to the next frame can freeze an unbaked body.
+        if self.scene.frame_current_final != self.completed:
+            self.scene.frame_set(self.completed)
+        self.scene.frame_set(self.pending)
+        bodies = [self.reader.read(context, self.target)] if self.reader else []
+        matrices = []
+        cached = self.combined.positions.copy() if self.combined.cached_regions else None
+        for member in self.participants:
+            if member.still:
+                cached[member.region] = animation_cache.positions(member.obj, self.pending)
+            matrices.append(np.asarray(shape_object.world_matrix(member.root)) @ member.inverse)
+            member.pending_inverse = np.linalg.inv(np.asarray(shape_object.world_matrix(member.obj)))
+        matrix = np.asarray(shape_object.world_matrix(self.root)) @ self.inverse
+        self.runner.submit_frame(self.pending, bodies, matrix, self.seconds,
+                                 matrices if len(self.participants) > 1 else None, cached, winds=wind.read(context))
 
     def close(self, message, keep=True):
         if self.timer is not None:
@@ -391,15 +442,16 @@ class DESIGNBLENDER_OT_clear_animation(Operator):
 
 
 def panel(layout, context):
-    settings = context.scene.designblender_simulation
     if running():
         layout.operator('designblender.stop_simulation', text='Stop', icon='PAUSE')
         layout.label(text=f'Simulating frame {_job.pending} of {_job.end}')
-        layout.label(text=f'Kept {max(0, _job.completed - _job.start + 1)} frames')
+        count = _job.completed - _job.start + 1
+        layout.label(text=f'Kept {count} frame{"s" if count != 1 else ""}')
+        seam_view.labels(layout, context, f'Showing frame {context.scene.frame_current} until done')
         return
     row = layout.row(align=True)
-    row.prop(settings, 'start_frame')
-    row.prop(settings, 'end_frame')
+    row.prop(context.scene, 'designblender_animation_start')
+    row.prop(context.scene, 'designblender_animation_end')
     layout.operator(DESIGNBLENDER_OT_simulate_animation.bl_idname, icon='RENDER_ANIMATION')
     root = state.root(context)
     saved = animation_cache.record(shape_object.find(root)) if root else None
@@ -433,12 +485,16 @@ _HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handl
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    bpy.types.Scene.designblender_animation_start = _range_field('Start Frame', 0)
+    bpy.types.Scene.designblender_animation_end = _range_field('End Frame', 1)
     for handlers in _HANDLERS:
         handlers.append(before_replacing)
 
 
 def unregister():
     before_replacing()
+    del bpy.types.Scene.designblender_animation_start
+    del bpy.types.Scene.designblender_animation_end
     for handlers in _HANDLERS:
         handlers.remove(before_replacing)
     for cls in reversed(_CLASSES):

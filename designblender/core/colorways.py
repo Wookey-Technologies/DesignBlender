@@ -5,7 +5,7 @@ Materials are Blender IDs, stored by the adapter under these same colorway IDs.
 Switching never writes geometry, physical fabrics, size records or placement.
 """
 import copy
-from dataclasses import asdict
+from dataclasses import replace
 import re
 
 from .document import Colorway, DocumentError, GraphicLook
@@ -68,18 +68,25 @@ def at_colorway(garment, colorway_id):
 
 
 def copy_looks(target, source):
-    """Bring live cloth up to date without replacing its unsaved pin edits."""
+    """Refresh matching live cloth from the saved pattern, keeping live pins.
+
+    Stop may write the live copy back. Keep the saved geometry even in
+    inactive sizes, including artwork added or removed since the run began.
+    """
+    from . import sizes
     view = copy.deepcopy(source)
     sync(view)
-    target.colorways = view.colorways
-    relief = {item.id: item.pucker for item in _pucker_targets(view)}
-    for item in _pucker_targets(target):
-        item.pucker = relief.get(item.id)
-    target.next_id = max(target.next_id, view.next_id)
+    view.next_id = max(target.next_id, view.next_id)
     for piece in target.pieces:
-        other = view.piece(piece.id)
-        piece.print_x, piece.print_y, piece.print_angle = other.print_x, other.print_y, other.print_angle
-    _put(target, find(view, view.current_colorway))
+        view.piece(piece.id).pins = piece.pins
+    if target.size_base is not None:
+        live = {s.name: s.changes for s in target.sizes}
+        records = [(target.size_base, view.size_base)]
+        records.extend((live[s.name], s.changes) for s in view.sizes)
+        for old, new in records:
+            new.positions = {k: v for k, v in new.positions.items() if not k.startswith('pin-')}
+            new.positions.update((k, v) for k, v in old.positions.items() if k.startswith('pin-'))
+    sizes._commit(target, view)
 
 
 def _name(garment, name, ignore=None):
@@ -179,21 +186,43 @@ def _pucker_targets(garment):
         yield from piece_edges(piece)
 
 
-def physical_key(garment):
-    """Compare cloth settings without look records or ID allocation."""
-    work = copy.deepcopy(garment)
+def physical_key(garment, *, finished=False):
+    """Compare the current cloth. Finished meshes also bake 3D details."""
+    # The active geometry is already in the pieces and seams. Adding artwork
+    # can repack every size. Only Steam also reads points from the base size.
+    work = copy.deepcopy(replace(garment, colorways=[], current_colorway='', next_id=0,
+                                 sizes=[], size_base=None))
     for item in _pucker_targets(work):
         item.pucker = None
     for _, item in color_items(work):
         item.color = (0, 0, 0)
-    for graphic in _graphics(work).values():
-        graphic.image, graphic.visible = None, True
+    for stitch in work.stitches:
+        stitch.name = ''
     for piece in work.pieces:
+        piece.graphics.clear()
         piece.print_x = piece.print_y = piece.print_angle = 0.
-    data = asdict(work)
-    for key in ('colorways', 'current_colorway', 'next_id'):
-        data.pop(key)
-    return data
+    if not finished:
+        work.stitches.clear()
+        work.trims.clear()
+        for seam in work.seams:
+            if seam.zipper:
+                seam.zipper.width = 0.
+        # Keep attachment points and fastenings. A weighted mount also uses
+        # its rotation and scale to spread the load across the cloth.
+        for piece in work.pieces:
+            for button in piece.buttons:
+                button.diameter = 0.
+            for hole in piece.buttonholes:
+                hole.length = hole.rotation = 0.
+            for item in piece.hardware:
+                item.lift = 0.
+                if not item.weight:
+                    item.side = 'front'
+                    item.mesh = ''
+                    item.rotation = 0.
+                    item.scale = (1., 1., 1.)
+    base = garment.size_base
+    return work, [s.name for s in garment.sizes], base and base.points.copy()
 
 
 def merge(target, source, replace_default_fabric, merge_one):

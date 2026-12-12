@@ -88,9 +88,21 @@ Save the .blend file to keep both the editable pattern and drape.
 
 ![The finished jacket retains its front zipper, contrasting rib bands and rounded hood.](images/jacket-finished.jpg)
 
-Leave space on the lower fronts for patch pockets. Add them after the base
-jacket fits, when sewn patch pockets are available; a drawn pocket outline or
-visible thread row alone does not attach a pocket to the cloth.
+### Sew a patch pocket
+
+Once the jacket fits, you can [sew a pocket](reference.md#pockets-loops-and-linings)
+on the lower front. For a single pocket, select that front and turn off
+**Pattern > Mirror > Mirror Shape** before drawing. Turn off **Mirror Sewing** too.
+
+1. Draw a rectangular patch and a matching internal U on the front. A 14 cm
+   wide, 16 cm tall patch needs 46 cm of sewing. Leave the top open.
+2. Choose **Sew Edges**. Start near the patch's top left corner. **Shift-click**
+   the left edge, bottom and right edge in order, then press **Enter**.
+3. **Shift-click all three segments** of the internal U in the same order,
+   starting at the matching corner. Check that both lengths are close to
+   46 cm and press **Enter**. A single click takes only one segment.
+4. Select the patch. Set **Layer** one higher than the front, click
+   **Placement > On Sewn Lines**, then **Simulate**. Update the finished mesh.
 
 ## Draft a hood to match a neckline
 

@@ -153,7 +153,7 @@ def _stamp(obj):
 
 @lru_cache(maxsize=32)
 def _physical(text):
-    return colorways.physical_key(document.loads(text))
+    return colorways.physical_key(document.loads(text), finished=True)
 
 
 def stale(root):
@@ -320,7 +320,7 @@ def _look_only(root, garment):
     settings = root.designblender_finish
     topology = obj.get(_TOPOLOGY, 'QUADS' if obj.get('designblender_quad_share') else 'TRIANGLES')
     return (not finish_rebuild.needed(root, bpy.context.scene.designblender.body)
-            and _physical(obj[_DOCUMENT]) == colorways.physical_key(garment)
+            and _physical(obj[_DOCUMENT]) == colorways.physical_key(garment, finished=True)
             and obj.get(_SOURCE) == _stamp(cloth)
             and settings.topology == topology
             and (topology != 'QUADS' or obj.get(_QUAD_SIZE, settings.quad_size) == settings.quad_size)

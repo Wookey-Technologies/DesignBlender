@@ -11,6 +11,12 @@ from . import cloth_scale, fabrics, layers, measure, sewing
 MAX_WELD_GAP = 0.005  # working meters
 
 
+def within_weld_gap(positions, a, b, gap, unit):
+    """Check direct seam pairs against their intended separation."""
+    distances = np.linalg.norm(positions[a] - positions[b], axis=1)
+    return np.abs(distances - gap) <= MAX_WELD_GAP * unit
+
+
 def clearance_limits(positions, faces, thickness):
     """Small world-space travel limits, including on very large or small cloth."""
     edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
@@ -107,7 +113,7 @@ def build(garment, shape, chains):
     n = len(shape.positions)
     edges = _edges(tris)
     enabled = {s.id for s in garment.seams if s.enabled}
-    limit = MAX_WELD_GAP * cloth_scale.mesh_unit(shape)
+    unit = cloth_scale.mesh_unit(shape)
     segments, opened = [], set()
     for chain in chains:
         if chain.seam not in enabled:
@@ -117,9 +123,8 @@ def build(garment, shape, chains):
         close = np.zeros(len(a), bool)
         ids = np.flatnonzero(valid)
         ids = ids[active[own[a[ids]]] & active[own[b[ids]]]]
-        gaps = np.linalg.norm(shape.positions[a[ids]] - shape.positions[b[ids]], axis=1)
-        close[ids] = np.abs(gaps-chain.gap) <= limit
-        if np.any(np.abs(gaps-chain.gap) > limit):
+        close[ids] = within_weld_gap(shape.positions, a[ids], b[ids], chain.gap, unit)
+        if not close[ids].all():
             opened.add(chain.seam)
         if chain.gap:
             continue

@@ -102,8 +102,9 @@ EXEMPT['draft_edits.extend_line'] = 'Checks that every size meets the same edge,
 EXEMPT['layers.add_layer'] = 'Chooses one layout across all sizes, then makes one shared edit.'
 EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to colorways.merge and sizes.merge.'
 EXEMPT.update((f'colorways.{name}', 'Look-only edit: never writes geometry or size records.') for name in
-              'sync switch add duplicate rename reorder remove use_fabric_in_all validate copy_looks'.split())
+              'sync switch add duplicate rename reorder remove use_fabric_in_all validate'.split())
 
+EXEMPT['colorways.copy_looks'] = 'Refreshes every size from the saved document, retaining live pins and their size positions.'
 EXEMPT['colorways.merge'] = 'Combines looks around the structure and size merge boundary in starters.'
 
 
