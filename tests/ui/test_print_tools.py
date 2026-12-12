@@ -27,7 +27,7 @@ def test_print_and_fabric_layout_ui(ui):
     with ui.context():
         bpy.ops.designblender.frame_pattern(everything=True)
     yield
-    next(r for r in ui.area.regions if r.type == "UI").active_panel_category = "Print"
+    next(r for r in ui.area.regions if r.type == "UI").active_panel_category = "Paper Patterns"
     yield
     print_tools.cached_print_plan(bpy.context)
     print_tools.cached_fabric_layouts(bpy.context)
@@ -80,7 +80,7 @@ def test_print_sizes_choice_with_real_clicks(ui):
     state.redraw(bpy.context)
     yield
     sidebar = next(r for r in ui.area.regions if r.type == 'UI')
-    sidebar.active_panel_category = 'Print'
+    sidebar.active_panel_category = 'Paper Patterns'
     for _ in range(8):
         yield
     ui.screenshot('print_sizes_before_click')

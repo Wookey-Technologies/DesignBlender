@@ -270,7 +270,7 @@ def _finding_summary(context, f):
     if f.kind == "body_penetration":
         return f"{f.label}: {f.count} (max {fmt(f.detail['deepest'])})"
     if f.kind == "open_seam":
-        return f"{f.label}: {f.count} (max {fmt(f.detail['max_gap'])})"
+        return f"{f.label}: {f.count} (max {state.format_gap(f.detail['max_gap'])})"
     if f.kind == "seam_length" and f.detail.get("seams"):
         _, la, lb, _ = max(f.detail["seams"], key=lambda x: x[3])
         return f"{f.label}: {f.count} ({fmt(la)} vs {fmt(lb)})"

@@ -16,7 +16,7 @@ or the shape before a simulation run.
 | Clicking a toolbar icon changes nothing | The icon selects a tool. Move onto its canvas and use it there. Watch the status bar for the next step. |
 | Placement moves an unexpected piece | Check the **Placing** heading at the top of Placement. Pattern Editor selection overrides the Piece list; clear it with Alt A under Select Piece, or select the pieces you want. |
 | Undo restored the shape but not my selection | Selection is separate. Select the required items again. |
-| A typed movement goes the wrong way | The pointer sets its direction. Move toward the intended side before typing a positive distance. X or Y constrains the pattern-table axis. |
+| A typed movement goes the wrong way | With **X** or **Y**, type a signed distance: positive follows the positive pattern-table axis and negative follows the negative axis. Without a constraint, move the pointer toward the intended side before typing. |
 
 ## Drawing and shaping messages
 

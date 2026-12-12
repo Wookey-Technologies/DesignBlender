@@ -164,11 +164,6 @@ class DESIGNBLENDER_MT_pattern_files(Menu):
             self.layout.operator(cls.bl_idname)
 
 
-def _pattern_header(self, context):
-    if pattern_editor.is_pattern_editor(context):
-        self.layout.menu(DESIGNBLENDER_MT_pattern_files.__name__)
-
-
 _IMPORTS = (DESIGNBLENDER_OT_import_dxf_pattern, DESIGNBLENDER_OT_import_svg_pattern)
 _EXPORTS = (DESIGNBLENDER_OT_export_dxf_pattern, DESIGNBLENDER_OT_export_svg_pattern)
 _CLASSES = _IMPORTS + _EXPORTS + (DESIGNBLENDER_MT_pattern_files,)
@@ -187,13 +182,11 @@ def _export_menu(self, context):
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
-    bpy.types.NODE_HT_header.append(_pattern_header)
     bpy.types.TOPBAR_MT_file_import.append(_import_menu)
     bpy.types.TOPBAR_MT_file_export.append(_export_menu)
 
 
 def unregister():
-    bpy.types.NODE_HT_header.remove(_pattern_header)
     bpy.types.TOPBAR_MT_file_export.remove(_export_menu)
     bpy.types.TOPBAR_MT_file_import.remove(_import_menu)
     for cls in reversed(_CLASSES):

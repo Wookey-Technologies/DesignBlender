@@ -84,7 +84,27 @@ def test_typed_move_on_one_axis(ui):
     yield from ui.key("X")
     yield from ui.type("7.5")
     yield from ui.key("RET")
-    close(ui.garment().pieces[0].layout.position, start - (0.075, 0.0), 1e-9)
+    close(ui.garment().pieces[0].layout.position, start + (0.075, 0.0), 1e-9)
+    ui.screenshot('24-positive-x-against-pointer')
+    # Negative Y remains negative even with the pointer above the start.
+    ui.move((0.0, 0.0))
+    yield
+    yield from ui.key('G')
+    ui.move((0.03, 0.08))
+    yield
+    yield from ui.key('Y')
+    yield from ui.type('-2')
+    yield from ui.key('RET')
+    close(ui.garment().pieces[0].layout.position, start + (0.075, -0.02), 1e-9)
+    # Without a constraint the pointer still chooses the direction.
+    ui.move((0.0, 0.0))
+    yield
+    yield from ui.key('G')
+    ui.move((-0.03, 0.0))
+    yield
+    yield from ui.type('2')
+    yield from ui.key('RET')
+    close(ui.garment().pieces[0].layout.position, start + (0.055, -0.02), 1e-9)
 
 
 def test_rotate_scale_and_duplicate(ui):
@@ -167,7 +187,7 @@ def test_corners_cannot_meet(ui):
     ui.move((-0.1, 0.0))
     yield
     yield from ui.key("X")
-    yield from ui.type("15")
+    yield from ui.type("-15")
     yield from ui.key("RET")
     close(corners(ui, 0)[1], (-0.05, -0.1), 1e-9)
 

@@ -44,15 +44,17 @@ Use the workspace tabs to return. Opening again returns to the Garment workspace
 and keeps your layout and tool choices there. You can remove it with Blender's
 workspace tab menu.
 
-To set up your own layout, in any area's editor-type menu, choose **Pattern
-Editor**. Its left toolbar has drawing, editing and sewing tools. Press **T**
-if it is hidden. Hover over an
-icon to read its tool name. A new editor starts with **Select Piece**; a click
-selects one piece, and Shift-click adds or removes it. The active tool's name
-appears in **Garment** and in the **Tool** settings tab. The right sidebar opens
-with **N**; choose **Pattern** for **Garment**, **Piece**, **Fabric** and the other pattern panels. Some panels
+To set up your own layout, in any area's editor-type menu, choose **Pattern Editor**. Its left toolbar has
+five flyouts: **Select / Edit**, **Draw**, **Sew**, **Shape** and **Details**.
+Press **T** if it is hidden. Hold a button for its flyout; the header names the
+active tool. Number-row keys **1–6** choose the main tools (see the reference).
+A new editor starts with **Select Piece**. Click to select a piece or
+Shift-click to add or remove it. The right sidebar opens with **N**; choose **Pattern**
+for **Garment**, **Piece**, **Fabric** and the other pattern panels. Some panels
 appear only after selecting the right kind of item. **Pattern Files** is in the
-editor header.
+editor header. Use **Paper Patterns** for paper PDFs and cutting layouts,
+**Pattern > Graphics / Logos** for placed artwork, and **Fabric > Fabric Print**
+for a repeating fabric image.
 
 Return another area to **3D Viewport**. Press **N** and choose **DesignBlender**
 for **Steam**, **Fit Map**, **Colorways**, **Placement**, **Starters**, **Simulation**, **Checks**, **Sansar Export**

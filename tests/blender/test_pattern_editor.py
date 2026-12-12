@@ -22,6 +22,29 @@ class PatternEditorTest(unittest.TestCase):
         self.assertEqual(bpy.ops.designblender.new_garment(), {"FINISHED"})
         self.assertEqual(state.garment(bpy.context).pieces, [])
 
+    def test_signed_length_input_can_be_incomplete(self):
+        for text in ('', '-', '+'):
+            self.assertIsNone(state.parse_length(bpy.context, text))
+        for unit, size in (('MM', .001), ('CM', .01), ('IN', .0254)):
+            bpy.context.scene.designblender.unit = unit
+            self.assertAlmostEqual(state.parse_length(bpy.context, '-2'), -2 * size)
+            self.assertAlmostEqual(state.parse_length(bpy.context, '+2'), 2 * size)
+
+    def test_unregister_restores_native_node_ui(self):
+        from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
+        draws = list(pattern_editor._ui_originals)
+        tools = pattern_editor._original_tools
+        lookup = pattern_editor._original_lookup
+        designblender.unregister()
+        try:
+            self.assertIs(NODE_PT_tools_active.__dict__['tools_from_context'], tools)
+            self.assertIs(NODE_PT_tools_active._tool_get_by_id.__func__, lookup)
+            for cls, original, filtered in draws:
+                self.assertIn(original, cls._dyn_ui_initialize())
+                self.assertNotIn(filtered, cls._dyn_ui_initialize())
+        finally:
+            designblender.register()
+
     def test_state_follows_the_document(self):
         bpy.ops.designblender.new_garment()
         root = state.root(bpy.context)

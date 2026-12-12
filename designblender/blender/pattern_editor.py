@@ -16,8 +16,8 @@ import bpy
 import gpu
 import numpy as np
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty
-from bpy.types import NodeTree, Operator, Panel, SpaceNodeEditor
+from bpy.props import BoolProperty, StringProperty
+from bpy.types import Menu, NodeTree, Operator, Panel, SpaceNodeEditor
 from bl_ui.space_toolsystem_toolbar import NODE_PT_tools_active
 from bl_ui.space_toolsystem_common import ToolSelectPanelHelper
 from gpu_extras.batch import batch_for_shader
@@ -32,6 +32,115 @@ from . import fabric_look, graphic_look, pictures, state, store, stitch_draw
 TREE_TYPE = "DesignBlenderPattern"
 _tool_subscription = object()
 _editor_subscriptions = {}
+
+# The same groups feed the toolbar flyouts and the named Tools menu.
+TOOL_GROUPS = (
+    ("Select / Edit", ("edit_piece", "edit_shape", "edit_curve", "add_point", "pictures")),
+    ("Draw", ("draw_piece", "rectangle_piece", "ellipse_piece", "draw_line", "rectangle_line", "ellipse_line")),
+    ("Sew", ("sew", "sew_part", "edit_seam")),
+    ("Shape", ("dart", "spread", "offset", "round_corner", "extend_line", "trim_line")),
+    ("Details", ("graphics", "stitch", "trim", "buttons", "add_button", "add_buttonhole", "hardware", "attachment", "notch")),
+)
+TOOL_KEYS = (("ONE", "edit_piece"), ("TWO", "edit_shape"), ("THREE", "draw_piece"),
+             ("FOUR", "sew"), ("FIVE", "dart"), ("SIX", "graphics"))
+_ui_originals = []
+_tool_keys = []
+_original_tools = None
+_original_lookup = None
+_lookup_override = None
+
+
+def active_tool(context):
+    return context.workspace.tools.from_space_node(create=False)
+
+
+def activate_tool(context, name):
+    """Choose a garment tool from a canvas, menu or sidebar action."""
+    if is_pattern_editor(context):
+        region = next(r for r in context.area.regions if r.type == "WINDOW")
+        with context.temp_override(region=region):
+            bpy.ops.wm.tool_set_by_id(name=f"designblender.{name}_tool")
+
+
+def _tool_groups():
+    tools = {tool.idname: tool for tool in NODE_PT_tools_active._tools.get(TREE_TYPE, ()) if tool is not None}
+    return [(label, tuple(tools[f"designblender.{name}_tool"] for name in names
+                          if f"designblender.{name}_tool" in tools)) for label, names in TOOL_GROUPS]
+
+
+def _pattern_tools(cls, context, mode=None):
+    mode = mode or (context.space_data.tree_type if context.space_data else None)
+    if mode != TREE_TYPE:
+        yield from _original_tools.__func__(cls, context, mode)
+        return
+    for _, tools in _tool_groups():
+        if tools:
+            yield tools
+
+
+def _pattern_tool_lookup(cls, context, idname):
+    # Blender requests its default node selector when opening a custom tree.
+    if is_pattern_editor(context) and idname in {"builtin.select", "builtin.select_box"}:
+        idname = "designblender.edit_piece_tool"
+    return _original_lookup(cls, context, idname)
+
+
+class DESIGNBLENDER_OT_choose_pattern_tool(Operator):
+    """Choose a garment tool (1: pieces, 2: shape, 3: draw, 4: sew, 5: dart, 6: graphics)"""
+    bl_idname = "designblender.choose_pattern_tool"
+    bl_label = "Choose Pattern Tool"
+    tool: StringProperty()
+
+    @classmethod
+    def poll(cls, context):
+        return is_pattern_editor(context)
+
+    def execute(self, context):
+        activate_tool(context, self.tool)
+        return {'FINISHED'}
+
+
+class DESIGNBLENDER_MT_pattern_tools(Menu):
+    bl_label = "Tools"
+
+    def draw(self, context):
+        for label, tools in _tool_groups():
+            self.layout.label(text=label)
+            for tool in tools:
+                op = self.layout.operator("designblender.choose_pattern_tool", text=tool.label)
+                op.tool = tool.idname.removeprefix("designblender.").removesuffix("_tool")
+            self.layout.separator()
+
+
+def _pattern_header(self, context):
+    layout = self.layout
+    layout.template_header()
+    layout.prop(context.scene.designblender, "garment", text="")
+    layout.operator("designblender.new_garment", text="New Garment", icon="ADD")
+    layout.menu("DESIGNBLENDER_MT_starters", text="Starter")
+    layout.operator("designblender.frame_pattern", text="Frame", icon="VIEWZOOM")
+    tool = active_tool(context)
+    label = "Tools"
+    if tool:
+        definition = next((t for _, tools in _tool_groups() for t in tools if t.idname == tool.idname), None)
+        if definition:
+            label = definition.label
+    layout.menu("DESIGNBLENDER_MT_pattern_tools", text=label)
+    layout.menu("DESIGNBLENDER_MT_pattern_files")
+
+
+def _pattern_add(self, context):
+    self.layout.menu("DESIGNBLENDER_MT_pattern_tools", text="Garment Tools")
+    self.layout.menu("DESIGNBLENDER_MT_starters", text="Starter")
+
+
+def _filter_draw(cls, draw):
+    functions = cls._dyn_ui_initialize()
+    original = functions[0]
+    def filtered(self, context):
+        return (draw if is_pattern_editor(context) else original)(self, context)
+    functions[0] = filtered
+    _ui_originals.append((cls, original, filtered))
 
 # Canvas units per meter. Blender limits the zoom to about 0.05 to 2.3 pixels
 # per canvas unit, so this shows from a hem stitch to a whole garment.
@@ -132,7 +241,7 @@ def _fabric_fill(color):
     return (*rgb, _CLOTH_ALPHA)
 
 
-def build(garment, selection, hover, format_length=None, looks=None, images=None, mirrored=frozenset()):
+def build(garment, selection, hover, format_length=None, looks=None, images=None, mirrored=frozenset(), graphic_handles=True):
     """Work out everything to draw for a garment. Does not use the GPU.
 
     With `format_length`, selected edges and those at selected points are
@@ -165,7 +274,7 @@ def build(garment, selection, hover, format_length=None, looks=None, images=None
                 segments = bands.clip_segments(np.stack((loop[:-1], loop[1:]), axis=1), cloth)
                 if len(segments):
                     drawing.lines.append((segments, 1.5, _OUTLINE))
-            if graphic.id in selection:
+            if graphic.id in selection and graphic_handles:
                 drawing.lines.append((loop, 1.5, _SELECTED))
                 drawing.points.append((corners, 9.0, _SELECTED))
                 top = (corners[2] + corners[3]) / 2
@@ -647,12 +756,14 @@ def _draw_garment(context, over_picture=False):
     look_key = tuple((fid, image.session_uid, tuple(image.size), width) for fid, (image, width) in looks.items())
     images = {g.id: graphic_look.image_for_graphic(root, g) for p in garment.pieces for g in p.graphics}
     image_key = tuple((gid, im.session_uid if im else None, tuple(im.size) if im else ()) for gid, im in images.items())
+    tool = active_tool(context)
+    graphic_handles = tool is not None and tool.idname == "designblender.graphics_tool"
     key = (root.session_uid, state.revision(), frozenset(state.selection), state.hover,
            context.scene.designblender.unit, context.scene.designblender_sizes.nested, look_key, image_key,
-           mirror_sewing.on())
+           mirror_sewing.on(), graphic_handles)
     if _cache is None or _cache[0] != key:
         drawing = build(garment, state.selection, state.hover, partial(state.format_length, context), looks, images,
-                        mirror_sewing.highlighted(garment))
+                        mirror_sewing.highlighted(garment), graphic_handles=graphic_handles)
         nested = []
         if context.scene.designblender_sizes.nested:
             nested = _nested_batches(root, garment.current_size)
@@ -975,6 +1086,8 @@ class DESIGNBLENDER_PT_garment(Panel):
 
 _CLASSES = (
     PatternTree,
+    DESIGNBLENDER_OT_choose_pattern_tool,
+    DESIGNBLENDER_MT_pattern_tools,
     DESIGNBLENDER_OT_new_garment,
     DESIGNBLENDER_OT_frame_pattern,
     DESIGNBLENDER_PT_garment,
@@ -1055,12 +1168,27 @@ def _watch_editors(*_):
 
 
 def register():
+    global _original_tools, _original_lookup, _lookup_override
     for handlers in _TEXTURE_HANDLERS:
         handlers.append(_forget_textures)
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     # Blender looks for tools by tree type, so ours stay out of other node editors.
     NODE_PT_tools_active._tools.setdefault(TREE_TYPE, [])
+    _original_tools = NODE_PT_tools_active.__dict__["tools_from_context"]
+    NODE_PT_tools_active.tools_from_context = classmethod(_pattern_tools)
+    _lookup_override = NODE_PT_tools_active.__dict__.get("_tool_get_by_id")
+    _original_lookup = NODE_PT_tools_active._tool_get_by_id.__func__
+    NODE_PT_tools_active._tool_get_by_id = classmethod(_pattern_tool_lookup)
+    _filter_draw(bpy.types.NODE_HT_header, _pattern_header)
+    _filter_draw(bpy.types.NODE_MT_add, _pattern_add)
+    config = bpy.context.window_manager.keyconfigs.addon
+    if config:
+        keymap = config.keymaps.new(name="Node Editor", space_type="NODE_EDITOR")
+        for key, tool in TOOL_KEYS:
+            item = keymap.keymap_items.new("designblender.choose_pattern_tool", key, "PRESS")
+            item.properties.tool = tool
+            _tool_keys.append((keymap, item))
     _watch_editors()
     bpy.app.handlers.load_post.append(_watch_editors)
     _handlers.append(SpaceNodeEditor.draw_handler_add(_draw, (), "WINDOW", "POST_VIEW"))
@@ -1076,6 +1204,19 @@ def unregister():
     if bpy.app.timers.is_registered(_initialize_editors):
         bpy.app.timers.unregister(_initialize_editors)
     _display_shader = None
+    while _tool_keys:
+        keymap, item = _tool_keys.pop()
+        keymap.keymap_items.remove(item)
+    while _ui_originals:
+        cls, original, filtered = _ui_originals.pop()
+        functions = cls._dyn_ui_initialize()
+        if filtered in functions:
+            functions[functions.index(filtered)] = original
+    NODE_PT_tools_active.tools_from_context = _original_tools
+    if _lookup_override is None:
+        del NODE_PT_tools_active._tool_get_by_id
+    else:
+        NODE_PT_tools_active._tool_get_by_id = _lookup_override
     for handlers in _TEXTURE_HANDLERS:
         handlers.remove(_forget_textures)
     _forget_textures()

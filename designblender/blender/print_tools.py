@@ -931,7 +931,7 @@ def _note(layout, text, width, icon):
 class DESIGNBLENDER_PT_print(Panel):
     bl_space_type = "NODE_EDITOR"
     bl_region_type = "UI"
-    bl_category = "Print"
+    bl_category = "Paper Patterns"
     bl_label = "Print & Fabric Layout"
 
     @classmethod
