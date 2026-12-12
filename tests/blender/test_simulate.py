@@ -286,7 +286,7 @@ class RunnerTest(unittest.TestCase):
             proceed.set()
             runner.stop()
 
-    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
     def test_real_solver_can_be_dragged_after_settling_then_let_go(self):
         g = new_garment("Sheet")
         g.particle_distance = 0.01
@@ -337,7 +337,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(runner.state, "running")
         runner.stop()
 
-    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built")
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
     def test_gravity_can_be_turned_on_after_settling(self):
         g = new_garment("Sheet")
         add_rectangle(g, "Sheet", 0.1, 0.1)

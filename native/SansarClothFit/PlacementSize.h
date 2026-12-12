@@ -64,7 +64,7 @@ inline std::string placementSizeHint(const Topology& t,const Soa3& placed,const 
                 largestDeficit=deficit;openingLength=materialLength;sectionLength=circumference;}
         }
     }
-    if(!largestDeficit)return {};
+    if(largestDeficit==0)return {};
     std::ostringstream out;out<<std::fixed<<std::setprecision(1)
         <<"At this placement, a garment opening has "<<openingLength*100<<" cm rest circumference versus "
         <<sectionLength*100<<" cm around the exact body section (~"<<largestDeficit*100

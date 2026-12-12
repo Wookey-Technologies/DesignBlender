@@ -206,7 +206,7 @@ class LinePanelAndDrawingTest(unittest.TestCase):
         self.assertTrue(updated.hole)
         self.assertAlmostEqual(updated.fold.angle, 0.0)
 
-    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
     def test_fold_set_in_the_panel_bends_the_cloth(self):
         garment = doc.new_garment("Panel fold")
         piece = editing.add_rectangle(garment, "Strip", (0, 0), (0.08, 0.06))

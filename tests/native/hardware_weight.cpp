@@ -188,7 +188,7 @@ int main()
         {
             const auto a = strip(spacing,.005), b = strip(spacing,.01);
             require(b/a>1.8 && b/a<2.1,"Deflection did not scale with hardware weight");
-            if (referenceA)
+            if (referenceA != 0)
             {
                 near(a,referenceA,referenceA*.03);
                 near(b,referenceB,referenceB*.03);

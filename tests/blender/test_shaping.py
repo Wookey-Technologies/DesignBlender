@@ -163,7 +163,7 @@ class ShapingMeshingTest(unittest.TestCase):
         shaping.offset_line(g, hole, .02)
         self.check_mesh(g)
 
-    @unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
     def test_new_dart_sews_and_simulates_into_nonflat_cloth(self):
         g = doc.new_garment("Sewn dart")
         g.particle_distance = .015

@@ -49,8 +49,9 @@ agent's agreement before merging.
   `scripts/test.sh tests/core/test_*.py`, plus the Blender and UI test files
   for what you changed and for the code that uses it.
 - **Run everything once before merging** (`scripts/test.sh` and
-  `scripts/test_ui.sh`) when a change touches `native/`, `designblender/solver/`,
-  the garment document or how it is stored. These can break any feature.
+  `scripts/with_blender_profile.sh scripts/test_ui.sh`) when a change touches
+  `native/`, `designblender/solver/`, the garment document or how it is stored.
+  These can break any feature.
 - **Run everything on `main` at milestones:** after a large feature, after
   about five merges, and before a release. Fix any failure before starting
   new work. Agent A does this and tells Agent B.
@@ -89,9 +90,11 @@ larger collision cases benefited from automatic threading. The tests keep
 all simulation steps and checks; the crossing helper batches the same checks
 and reuses unchanged mesh connectivity.
 
-Run `scripts/test_ui.sh` for the interactive tests. It opens a Blender window;
-leave the window available while the tests send mouse and keyboard events.
-Use `DESIGNBLENDER_UI_TEST=name scripts/test_ui.sh` to select a test by name.
+Run `scripts/with_blender_profile.sh scripts/test_ui.sh` for the interactive
+tests on macOS or Linux. The wrapper keeps Blender's recovery file and
+preferences private to the run. On Windows, `scripts\test_ui.bat` does this
+itself. Leave the window available while the tests send mouse and keyboard
+events. Set `DESIGNBLENDER_UI_TEST=name` to select a test by name.
 
 ## Tools and named sizes
 

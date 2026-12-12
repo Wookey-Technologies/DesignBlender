@@ -168,7 +168,7 @@ class FoldInputTest(unittest.TestCase):
         self.assertEqual(data.seam_angles, [])
 
 
-@unittest.skipIf(sansar_clothfit.unavailable(), "solver library not built; run scripts/build_native.sh")
+@unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
 class FoldSimulationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

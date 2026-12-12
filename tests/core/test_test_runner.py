@@ -58,15 +58,73 @@ class DiscoveryTest(unittest.TestCase):
                 self.assertIs(library.dbs_create, create)
 
 
+def fake_blender(script):
+    if sys.platform == "win32":
+        launcher = script.with_suffix(".bat")
+        launcher.write_text(f'@echo off\n"{sys.executable}" "{script}" %*\nexit /b %errorlevel%\n')
+        return launcher
+    script.chmod(0o755)
+    return script
+
+
 class RunnerTest(unittest.TestCase):
+    def test_ui_launcher_preserves_recovery_and_uses_the_chosen_blender(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            recovery = root / "quit.blend"
+            recovery.write_text("previous session")
+            report = root / "profile.json"
+            blender = root / "custom blender"
+            blender.write_text("#!" + sys.executable + "\n"
+                               "import json, os, pathlib\n"
+                               "temp = pathlib.Path(os.environ['TEMP'])\n"
+                               "(temp / 'quit.blend').write_text('test scene')\n"
+                               "keys = ('TEMP', 'TMP', 'TMPDIR', 'BLENDER_USER_RESOURCES', 'BLENDER_USER_CONFIG')\n"
+                               "paths = [os.getenv(k) for k in keys]\n"
+                               "pathlib.Path(os.environ['PROFILE_LOG']).write_text(json.dumps(paths))\n"
+                               "print('UI TESTS PASSED')\n")
+            env = os.environ | dict(BLENDER=str(fake_blender(blender)), PROFILE_LOG=str(report),
+                                    TEMP=folder, TMP=folder, TMPDIR=folder, BLENDER_USER_RESOURCES=folder,
+                                    BLENDER_USER_CONFIG=folder)
+            if sys.platform == "win32":
+                command = [str(run_tests.ROOT / "scripts/test_ui.bat")]
+            else:
+                guide = (run_tests.ROOT / "native/PACKAGING.md").read_text(encoding="utf-8")
+                recipe = guide.split("```sh\n")[1].split("```")[0]
+                selection = next(line for line in recipe.splitlines() if line.startswith("export BLENDER="))
+                launcher = next(line for line in recipe.splitlines() if line.endswith("scripts/test_ui.sh"))
+                command = ["sh", "-ec", selection + "\n" + launcher]
+            result = subprocess.run(command, cwd=run_tests.ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(recovery.read_text(), "previous session")
+            temp, tmp, tmpdir, resources, config = json.loads(report.read_text())
+            self.assertEqual(temp, tmp)
+            self.assertEqual(temp, tmpdir)
+            self.assertTrue(Path(resources).is_relative_to(temp))
+            self.assertTrue(config is None or Path(config).is_relative_to(temp))
+            self.assertFalse(Path(temp).exists())
+
+    @unittest.skipUnless(os.name == "posix", "Linux install command")
+    def test_linux_standalone_command_respects_blender_outside_path(self):
+        guide = (run_tests.ROOT / "native/PACKAGING.md").read_text(encoding="utf-8")
+        command = guide.split("```sh\n")[2].split("```")[0]
+        with tempfile.TemporaryDirectory() as folder:
+            blender = Path(folder) / "custom blender"
+            blender.write_text('#!/bin/sh\nprintf "%s " "$@"\n')
+            blender.chmod(0o755)
+            output = subprocess.check_output(["sh", "-ec", command], env=os.environ | {"BLENDER": str(blender)},
+                                             text=True)
+            self.assertIn("--python scripts/check_package.py -- linux-x64", output)
+
     def test_python_probe_must_finish_successfully_before_running_tests(self):
         with tempfile.TemporaryDirectory() as folder:
             blender = Path(folder) / "blender"
             blender.write_text("#!" + sys.executable + "\n"
                                "import sys\nprint('PYTHON_PREFIX=' + sys.prefix)\n"
                                "print('Python probe crashed')\nsys.exit(7)\n")
-            blender.chmod(0o755)
-            process = subprocess.run([str(run_tests.ROOT / "scripts/test.sh"), "tests/core/test_document.py"],
+            blender = fake_blender(blender)
+            runner = "test.bat" if sys.platform == "win32" else "test.sh"
+            process = subprocess.run([str(run_tests.ROOT / "scripts" / runner), "tests/core/test_document.py"],
                                      env=os.environ | {"BLENDER": str(blender)}, capture_output=True, text=True)
             self.assertNotEqual(process.returncode, 0, process.stdout)
             self.assertIn("Python probe crashed", process.stdout + process.stderr)
@@ -171,7 +229,7 @@ class RunnerTest(unittest.TestCase):
                                " print(files[0] + ' full failure detail')\n"
                                " report = dict(successful=False, ran=1, skipped=0, tests={files[0] + '.test': .01})\n"
                                "path.write_text(json.dumps(report))\n")
-            blender.chmod(0o755)
+            blender = fake_blender(blender)
             with mock.patch.object(run_tests, "ROOT", root), mock.patch.object(run_tests, "TIMINGS", times), \
                  mock.patch.dict(os.environ, {"BLENDER": str(blender), "DESIGNBLENDER_TEST_JOBS": "2",
                                               "MANIFEST_EXIT": "1", "DESIGNBLENDER_TEST_TIMINGS": ""}):

@@ -115,7 +115,7 @@ int main()
             check(dbs_start(&large, 0, -INFINITY, .06), large);
             near(large.scene.queryRadius, .03);
             large.holds.apply(large.scene, large.clothMesh, {}, 1./120);
-            for (size_t i = 1; i < 8; ++i)
+            for (uint32_t i = 1; i < 8; ++i)
             {
                 const auto v = large.scene.particle(large.clothMesh, i);
                 large.scene.positions.set(v, large.holds.bands[0].targets[i] + cf::Vec3{0,0,.008});
@@ -183,7 +183,7 @@ int main()
         }
         s.holds.apply(s.scene, s.clothMesh, s.held, 1./120);
         require(!s.holds.bands[0].anchored[1], "band anchored before reaching the body");
-        for (size_t i = 1; i < 8; ++i)
+        for (uint32_t i = 1; i < 8; ++i)
             s.scene.positions.set(s.scene.particle(s.clothMesh, i), s.holds.bands[0].targets[i]);
         const auto joined = s.scene.particle(s.clothMesh, 1);
         s.scene.velocity.set(joined, {0,0,.1});

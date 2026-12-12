@@ -196,7 +196,7 @@ class JoinCommandTest(unittest.TestCase):
     def test_join_of_simulated_garment(self):
         from designblender import solver
         from designblender.solver import sansar_clothfit
-        if sansar_clothfit.unavailable():
+        if sansar_clothfit.library_missing():
             self.skipTest('solver library not built')
         g, a, lid = cut_fixture(kind='curved', details=False)
         shaping.cut(g, lid)
