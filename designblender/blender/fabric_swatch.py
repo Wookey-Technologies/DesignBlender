@@ -24,35 +24,64 @@ _STEP = 1 / 120
 _THICKEST = 0.001
 
 
-def _circle(radius, spacing):
+def _crossings(radius, rows, spacing):
+    """Where the rows and columns meet a quarter circle. Join close pairs."""
+    angle = np.arcsin(rows[rows < radius - 1e-7] / radius)
+    angle = np.sort(np.r_[angle, math.pi / 2 - angle])
+    breaks = np.flatnonzero(np.diff(angle) * radius > spacing / 2) + 1
+    return np.array([group.mean() for group in np.split(angle, breaks)])
+
+
+def _ring(radius, rows, spacing):
+    quarter = _crossings(radius, rows, spacing)
+    angle = (quarter[:-1] + np.arange(4)[:, None] * math.pi / 2).ravel()
+    return radius * np.column_stack([np.cos(angle), np.sin(angle)])
+
+
+def _circle(radius, plate, spacing):
     """Follow the warp and weft so folding along a yarn need not stretch it."""
-    count = math.floor(radius / spacing)
+    count = math.ceil(radius / spacing)
+    uniform = np.arange(count + 1) * spacing
+    rows = uniform.copy()
+    # Move whole yarns to meet the circular cuts. Moving just their ends
+    # makes a fold stretch the last triangle across the grain.
+    for r in (radius, plate):
+        angle = _crossings(r, uniform, spacing)
+        for x, y in r * np.column_stack([np.cos(angle), np.sin(angle)]):
+            i, j = round(x / spacing), round(y / spacing)
+            if i != j and max(abs(x - uniform[i]), abs(y - uniform[j])) < spacing / 4:
+                rows[i], rows[j] = x, y
     row = np.arange(-count, count + 1)
     grid = np.stack(np.meshgrid(row, row), axis=-1).reshape(-1, 2)
-    grid = grid[np.linalg.norm(grid, axis=1) * spacing < radius - .65 * spacing]
+    points = rows[abs(grid)] * np.sign(grid)
+    distance = np.linalg.norm(points, axis=1)
+    # Leave room for the edge triangles, especially at the clamped hinges.
+    keep = (distance < radius - spacing / 4) & (abs(distance - plate) > spacing / 3)
+    grid = grid[keep]
     # Alternate the diagonals so neither bias is favored.
     index = {tuple(ij): k for k, ij in enumerate(grid)}
     diagonals = []
     for (i, j), k in index.items():
         if (i + 1, j + 1) in index and (i + 1, j) in index and (i, j + 1) in index:
             if (i + j) % 2:
-                diagonals.append((index[i + 1, j], index[i, j + 1]))
-            else:
                 diagonals.append((k, index[i + 1, j + 1]))
-    n = 4 * round(math.tau * radius / spacing / 4)
-    angle = np.arange(n) * math.tau / n
-    rim = radius * np.column_stack([np.cos(angle), np.sin(angle)])
-    points, triangles, _ = cdt(np.vstack([grid * spacing, rim]), diagonals)
+            else:
+                diagonals.append((index[i + 1, j], index[i, j + 1]))
+    # Keep the clamp continuous between grid points at the edge of the plate.
+    edge = _ring(plate, rows, spacing)
+    edges = [(len(grid) + i, len(grid) + (i + 1) % len(edge)) for i in range(len(edge))]
+    points, triangles, _ = cdt(np.vstack([points[keep], edge, _ring(radius, rows, spacing)]),
+                               diagonals + edges)
     return points, triangles
 
 
-def swatch(fabric, radius=RADIUS, plate=PLATE, spacing=SPACING):
+def swatch(fabric, radius=RADIUS, plate=PLATE, spacing=SPACING, *, seed=1):
     """A round sample with its center clamped to the plate."""
-    rest, triangles = _circle(radius, spacing)
+    rest, triangles = _circle(radius, plate, spacing)
     distance = np.linalg.norm(rest, axis=1)
     angle = np.arctan2(rest[:, 1], rest[:, 0])
     # Small waves break the symmetry without picking one fold count.
-    phases = np.random.default_rng(1).uniform(0, math.tau, 13)
+    phases = np.random.default_rng(seed).uniform(0, math.tau, 13)
     waves = sum(np.cos(count * angle + phase) for count, phase in enumerate(phases, 2))
     locked = distance <= plate + 1e-7
     height = .0006 * waves * np.maximum(distance - plate, 0) / (radius - plate)
@@ -62,11 +91,23 @@ def swatch(fabric, radius=RADIUS, plate=PLATE, spacing=SPACING):
                              locked, [], [fabric], np.zeros(len(triangles), int))
 
 
+def settle(data):
+    """Support the hem while the cloth relaxes, then let it hang freely."""
+    distance = np.linalg.norm(data.rest, axis=1)
+    hem = distance > distance.max() - 1e-7
+    positions = data.positions.copy()
+    positions[hem, :2] = data.rest[hem]
+    positions[hem, 2] = 0
+    solve = solver.backend().settle_swatch
+    relaxed = solve(replace(data, positions=positions, locked=data.locked | hem))
+    return solve(replace(data, positions=relaxed))
+
+
 def drape(fabric, radius=RADIUS, plate=PLATE, spacing=SPACING, seconds=None):
     """Hang the cloth to equilibrium, or stop after a given time for motion tests."""
     data = swatch(fabric, radius, plate, spacing)
     if seconds is None:
-        return data.rest, solver.backend().settle_swatch(data), data.triangles
+        return data.rest, settle(data), data.triangles
     session = solver.backend().start(data)
     try:
         for _ in range(round(seconds / _STEP)):

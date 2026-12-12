@@ -807,7 +807,10 @@ picture to see them all, then click one. To narrow the pictures, choose a group
 or type part of a name in **Search**. New pictures show a 30 cm circle of
 cloth settled over an 18 cm plate. Compare how far the hem stands out,
 the folds and the shine. A moving garment can look different. To refresh
-an older picture in **My Fabrics**, save that fabric again.
+an older picture in **My Fabrics**, save that fabric again. If the picture
+fails, Blender warns you and saves the fabric. It keeps the old picture
+when the physical values and color match. That picture may show an older
+texture or finish.
 
 | Fabric Library button | Meaning |
 | --- | --- |

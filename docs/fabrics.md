@@ -98,80 +98,91 @@ by the flat annulus area. A low coefficient means the cloth hangs close to
 the disk. Bending length uses the mean of warp and weft bending rigidity
 divided by weight per area, raised to the one-third power.
 
-The pictures and the table below use the same swatch, shallow starting
-waves, 10 mm grid along the yarns and static solve. Fabric color and
-roughness change under fixed lights. Ordinary garments use time steps so
-they can move while you work. A two-second snapshot can show a very
-different order. See the [strip measurements](../native/DRAPE.md).
+The pictures and the table use the same sample. The grid follows the
+yarns at about 10 mm intervals, with a ring of fixed edges around the
+plate. The cloth starts with shallow waves. A second support holds the
+hem at plate height while the cloth settles. Then the support comes away
+and the cloth settles again under its own weight. Only the plate stays
+fixed. We count the pixels of cloth outside the disk in a 600 × 600
+overhead view. A gap over the plate has no effect on the count.
+
+The pictures show each fabric's color and roughness under fixed lights.
+Ordinary garments use time steps so they can move while you work. A
+two-second snapshot can show a very different order. See the
+[strip measurements](../native/DRAPE.md).
 
 | Fabric | Bending length (cm) | Drape (%) | Folds |
 | --- | ---: | ---: | ---: |
-| Cotton Poplin | 1.7 | 44.4 | 7 |
-| Cotton Voile | 1.5 | 40.4 | 6 |
-| Silk Satin | 1.4 | 30.9 | 7 |
-| Crepe de Chine | 1.1 | 20.7 | 6 |
-| Chiffon | 1.4 | 27.2 | 7 |
-| Organza | 2.6 | 77.8 | 5 |
-| Taffeta | 1.8 | 58.0 | 6 |
-| Linen | 1.9 | 55.4 | 7 |
-| Wool Suiting | 1.6 | 39.6 | 8 |
-| Cotton Twill | 2.0 | 58.9 | 7 |
-| Denim | 2.1 | 63.1 | 6 |
-| Corduroy | 1.7 | 44.1 | 8 |
-| Canvas | 2.9 | 85.1 | 6 |
-| Wool Coating | 2.5 | 71.8 | 6 |
-| Jersey Knit | 1.2 | 24.4 | 7 |
-| Rib Knit | 1.1 | 20.9 | 7 |
-| French Terry | 1.2 | 23.0 | 8 |
-| Sweater Knit | 1.4 | 28.3 | 8 |
-| Leather | 2.8 | 85.5 | 6 |
-| Lambskin | 2.5 | 78.4 | 6 |
-| Suede | 2.2 | 70.3 | 7 |
-| Fleece | 1.8 | 48.4 | 8 |
-| Velvet | 1.8 | 49.0 | 8 |
-| Lace | 1.6 | 39.7 | 8 |
-| Tulle | 2.5 | 81.5 | 6 |
-| Ripstop Nylon | 1.8 | 60.8 | 5 |
-| Rain Shell | 2.6 | 84.1 | 6 |
-| Softshell | 2.4 | 75.9 | 6 |
-| Quilted Padding | 4.2 | 95.6 | 5 |
-| Neoprene | 3.7 | 91.5 | 5 |
+| Cotton Poplin | 1.7 | 53.2 | 6 |
+| Cotton Voile | 1.5 | 48.7 | 8 |
+| Silk Satin | 1.4 | 41.0 | 10 |
+| Crepe de Chine | 1.1 | 30.4 | 8 |
+| Chiffon | 1.4 | 43.2 | 8 |
+| Organza | 2.6 | 83.6 | 4 |
+| Taffeta | 1.8 | 71.0 | 8 |
+| Linen | 1.9 | 63.9 | 10 |
+| Wool Suiting | 1.6 | 52.0 | 10 |
+| Cotton Twill | 2.0 | 67.2 | 8 |
+| Denim | 2.1 | 68.8 | 8 |
+| Corduroy | 1.7 | 57.7 | 10 |
+| Canvas | 2.9 | 88.9 | 6 |
+| Wool Coating | 2.5 | 73.6 | 6 |
+| Jersey Knit | 1.2 | 34.8 | 8 |
+| Rib Knit | 1.1 | 25.8 | 8 |
+| French Terry | 1.2 | 28.1 | 10 |
+| Sweater Knit | 1.4 | 34.8 | 10 |
+| Leather | 2.8 | 89.9 | 8 |
+| Lambskin | 2.5 | 83.2 | 8 |
+| Suede | 2.2 | 74.6 | 6 |
+| Fleece | 1.8 | 56.5 | 8 |
+| Velvet | 1.8 | 61.2 | 8 |
+| Lace | 1.6 | 48.4 | 8 |
+| Tulle | 2.5 | 86.4 | 8 |
+| Ripstop Nylon | 1.8 | 74.0 | 6 |
+| Rain Shell | 2.6 | 86.8 | 6 |
+| Softshell | 2.4 | 79.8 | 6 |
+| Quilted Padding | 4.2 | 96.4 | 4 |
+| Neoprene | 3.7 | 90.8 | 4 |
 
 ### Starting shape
 
-Run with `-- order` to compare the same six samples from three starts.
-The hanging start drops the rim 48 mm and brings it in 24 mm.
-These are percentages. Extra digits distinguish close results.
+Run with `-- order` to compare the same six samples from five starts.
+The two sets of waves have different phases. The hanging starts drop
+the hem 48 mm and bring it in 24 mm before the support lifts it. The
+last start adds the first set of waves to that shape. The numbers are
+percentages.
 
 | Start | Crepe de Chine | Jersey Knit | Cotton Poplin | Denim | Canvas | Leather |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| flat | 19.51 | 26.68 | 41.20 | 64.28 | 82.27 | 82.31 |
-| waves | 20.71 | 24.36 | 44.44 | 63.13 | 85.12 | 85.47 |
-| hanging | 22.94 | 23.53 | 49.31 | 64.28 | 80.15 | 82.31 |
+| flat | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
+| waves | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
+| waves 2 | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
+| hanging | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
+| hanging with waves | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
 
-These three starts agree on the order. The folds can settle into different
-shapes. Canvas and leather are particularly close. Adding waves to the
-already hanging start reversed that pair (86.7% and 85.6%). Mesh spacing
-can also change the order of close pairs. A swatch helps compare a light
-silk with a stiff weave. It cannot predict small differences between bolts.
+All five starts agree to two decimal places with this support and release
+procedure. Releasing cloth directly from different folds can leave it in
+different stable shapes. Canvas and leather are still close. Grid spacing
+also affects the results, so a swatch cannot predict small differences
+between bolts.
 
 ### Comparison with measured cloth
 
 Run with `-- lab` for the seven samples from D. The previous two-second
-test gave 15–29%. The settled test gives 17–93%. It still overestimates
+test gave 15–29%. The settled test gives 29–95%. It still overestimates
 the drape coefficient of several light fabrics and produces too few folds
 for the two interlocks. The lab inputs are approximate and share an
 estimated stretch stiffness of 2,000 N/m in both directions.
 
 | Lab fabric | Bending length (cm) | Lab drape (%) | Drape (%) | Lab folds | Folds |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Interlock K1 | 0.9 | 12 | 17 | 15 | 8 |
-| Interlock K2 | 1.1 | 12 | 22 | 15 | 8 |
-| Viscose W1 | 1.5 | 27 | 39 | 8 | 7 |
-| Plain W2 | 1.5 | 30 | 40 | 8 | 7 |
-| Plain W4 | 1.8 | 35 | 53 | 8 | 7 |
-| Cotton W5 | 2.3 | 80 | 70 | 3 | 6 |
-| Twill W3 | 3.5 | 86 | 93 | 3 | 6 |
+| Interlock K1 | 0.9 | 12 | 29 | 15 | 4 |
+| Interlock K2 | 1.1 | 12 | 29 | 15 | 10 |
+| Viscose W1 | 1.5 | 27 | 53 | 8 | 14 |
+| Plain W2 | 1.5 | 30 | 55 | 8 | 14 |
+| Plain W4 | 1.8 | 35 | 57 | 8 | 4 |
+| Cotton W5 | 2.3 | 80 | 76 | 3 | 8 |
+| Twill W3 | 3.5 | 86 | 95 | 3 | 4 |
 
 ### Stretch
 

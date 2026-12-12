@@ -57,12 +57,14 @@ The circle also has to shear as it folds. On the ordinary triangular
 mesh even the static solve gave about 41% for crepe and 31% for jersey
 from shallow waves. A fold crossing triangles obliquely can stretch
 their yarns. This costs much more for crepe than jersey. The swatch
-follows both yarn directions and alternates the diagonals. With just
-that grid change the two-second results were 55% and 17%. Together
-with the static solve they were 21% and 24%. See the
-[three starting shapes and lab checks](../docs/fabrics.md#drape-and-stretch-checks).
+follows both yarn directions and alternates the diagonals. The yarns
+meet a ring of fixed edges at the plate. Without that ring the cloth
+can sag between the last fixed points inside the plate.
 
-To check close pairs further, repeat each drop with small changes to the
-starting folds and refine the grid. Compare the spread in projected area
-and the stretch along each yarn. This can separate sensitivity to the
-choice of folds from stretch introduced by the mesh.
+Different folds can satisfy both stopping checks and still reverse the
+order of canvas and leather. For a repeatable drop, hold the hem at its
+flat coordinates and let the rest of the cloth settle under gravity.
+Start the second solve from those positions, holding only the plate.
+Each solve must pass both checks. The released crepe and jersey gave
+30% and 35% outside the disk. See the
+[five starting shapes and lab checks](../docs/fabrics.md#drape-and-stretch-checks).
