@@ -2,6 +2,7 @@
 """Small workflow regression; the larger rendered trial is measure_odd_avatars.py."""
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -11,7 +12,7 @@ from mathutils.bvhtree import BVHTree
 import designblender
 from designblender import solver
 from designblender.blender import body, shape_object, starter_tools, store
-from designblender.core import starters
+from designblender.core import body_guides, document, starters
 import dressing
 import odd_avatars
 
@@ -68,19 +69,82 @@ class OddAvatarTest(unittest.TestCase):
                                           area=SimpleNamespace(header_text_set=lambda text: None,
                                                                tag_redraw=lambda: None))
                 starter_tools.DESIGNBLENDER_OT_starter_around_body._update_hover(hover, context, None)
-                interactive = starters.around_body_properties(
-                    kind, hover._preview_section, body_scale=starter_tools._body_scale(bpy.context))
-                scripted = dressing.around(bpy.context, avatar, kind, part)
-                self.assertEqual(scripted, interactive)
-                shapes = []
-                for props in (interactive, scripted):
-                    bpy.context.scene.designblender.garment = None
-                    self.assertEqual(bpy.ops.designblender.starter_around_body('EXEC_DEFAULT', **props),
-                                     {'FINISHED'})
-                    root = bpy.context.scene.designblender.garment
-                    shapes.append(shape_object.read(shape_object.find(root)).positions)
-                    dressing._remove(root)
-                np.testing.assert_allclose(shapes[0], shapes[1], atol=1e-7)
+                self.assertIsNone(hover._preview_section)
+                self.assertIn("Manual at Cursor", hover._preview_message)
+                with self.assertRaisesRegex(starters.StarterError, "Manual at Cursor.*G/R/S"):
+                    dressing.around(bpy.context, avatar, kind, part)
+                # A scripted EXEC must not bypass the refusal shown while hovering.
+                with self.assertRaisesRegex(RuntimeError, "Manual at Cursor.*G/R/S"):
+                    bpy.ops.designblender.starter_around_body(
+                        'EXEC_DEFAULT', kind=kind, initialized=True, use_frame=True,
+                        frame_center=point)
+                self.assertIsNone(bpy.context.scene.designblender.garment)
+
+    def test_incompatible_starters_refuse_without_changing_the_scene(self):
+        for name, kinds in (("short and wide", ("tshirt", "trousers")),
+                            ("huge head", ("tshirt", "trousers")),
+                            ("arms down", ("tshirt", "trousers")),
+                            ("hunched", ("tshirt", "trousers")),
+                            ("faces +X", ("tshirt", "trousers")),
+                            ("no neck", ("cape",)),
+                            ("blob", ("sleeveless_top", "poncho")),
+                            ("wings", ("tshirt",)),
+                            ("six limbs", ("tshirt",))):
+            avatar = odd_avatars.build(name)
+            for kind in kinds:
+                with self.subTest(avatar=name, kind=kind):
+                    objects = set(bpy.data.objects)
+                    with self.assertRaisesRegex(RuntimeError, "Manual at Cursor.*G/R/S.*pins"):
+                        bpy.ops.designblender.add_starter(kind=kind, add_to_current=True)
+                    self.assertIsNone(bpy.context.scene.designblender.garment)
+                    self.assertEqual(set(bpy.data.objects), objects)
+
+    def test_section_check_catches_the_old_skin_point_start(self):
+        for name, kind, clicked, intended in (("short and wide", "tshirt", "chest", "chest"),
+                                               ("short and wide", "trousers", "chest", "waist"),
+                                               ("no neck", "cape", "neck", "neck")):
+            with self.subTest(avatar=name, kind=kind):
+                avatar = odd_avatars.build(name)
+                surface = body.read(bpy.context, avatar.object)
+                tree = BVHTree.FromPolygons(surface.positions.tolist(), surface.triangles.tolist(), all_triangles=True)
+                point, normal, _, _ = tree.find_nearest(Vector(avatar.parts[clicked][0]))
+                radial = body_guides._plane_basis(np.array(normal))[0]
+                frame = starter_tools._frame_matrix(point, (0, 0, 1), radial)
+                garment = starters.draft(kind, **starters.default_measurements(kind, starter_tools._body_scale(bpy.context)))
+                target, target_normal, _, _ = tree.find_nearest(Vector(avatar.parts[intended][0]))
+                section = starters.find_cross_section(surface.positions, surface.triangles, target, target_normal)
+                problems = starters.placement_problems(
+                    garment, kind, section.center, section.direction, section.radius, root_matrix=frame)
+                self.assertTrue(problems, "The former fallback must not pass the section check")
+
+    def test_ordinary_human_starters_still_surround_their_guides(self):
+        avatar = odd_avatars.build("person")
+        for kind in starters.HUMAN_GUIDE_KINDS:
+            with self.subTest(kind=kind):
+                root, said = dressing.start(bpy.context, avatar, kind)
+                self.assertEqual(said, [])
+                garment = store.load(root)
+                self.assertEqual(starters.placement_problems(
+                    garment, kind, *starters.placement_section(kind, garment.guides)), [])
+                dressing._remove(root)
+
+    def test_bad_clearance_move_cannot_change_an_existing_garment(self):
+        avatar = odd_avatars.build("person")
+        root, _ = dressing.start(bpy.context, avatar, "tshirt")
+        before = document.dumps(store.load(root))
+        objects = set(bpy.data.objects)
+
+        def wrong_side(context, garment, root_matrix=None):
+            back = next(p for p in garment.pieces if p.name == "Back")
+            back.placement.location = (0., -.8, 0.)
+            return []
+
+        with patch.object(starter_tools, "_clear_garment_against_body", wrong_side):
+            with self.assertRaisesRegex(RuntimeError, "same side.*Manual at Cursor"):
+                bpy.ops.designblender.add_starter(kind="tshirt", add_to_current=True)
+        self.assertEqual(bpy.context.scene.designblender.garment, root)
+        self.assertEqual(document.dumps(store.load(root)), before)
+        self.assertEqual(set(bpy.data.objects), objects)
 
     def test_turned_snake_can_be_dressed_finished_rebuilt_and_exported(self):
         avatar = odd_avatars.build('snake')

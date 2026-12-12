@@ -99,6 +99,7 @@ def dress(name, kind, part, folder, *, start_only=False):
         surface = body.read(context, avatar.object)
         row["start_checks"] = {f.kind: f.count for f in checks.run_all(
             garment, mesh, positions, surface.positions, surface.triangles)}
+        row["placement_problems"] = dressing.starting_placement_problems(context, avatar, root, kind, part)
         if start_only:
             return row
         stage("simulate and Fit")

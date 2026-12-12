@@ -161,3 +161,36 @@ def test_starters_around_body_click_drag_and_escape(ui):
         bpy.ops.ed.undo()
     yield
     assert state.root(bpy.context) is None
+
+
+def test_starters_manual_cursor_and_refusal_undo(ui):
+    _clear_extra_objects()
+    limb = _make_tapered_limb()
+    bpy.context.scene.designblender.body = limb
+    bpy.context.scene.designblender_starters.starter = "tshirt"
+    bpy.context.scene.cursor.location = (0.7, 0, 0.4)
+    yield from _setup_3d_view(ui, target=(0.4, 0, 0.4), distance=2.5)
+    with ui.context():
+        try:
+            bpy.ops.designblender.add_starter("INVOKE_DEFAULT", kind="tshirt")
+        except RuntimeError as error:
+            assert "Manual at Cursor" in str(error) and "G/R/S" in str(error)
+        else:
+            raise AssertionError("An unsupported body must refuse automatic placement")
+    yield
+    assert state.root(bpy.context) is None
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Before manual starter")
+        assert bpy.ops.designblender.add_starter(
+            "INVOKE_DEFAULT", True, kind="tshirt", manual_placement=True) == {"FINISHED"}
+    yield
+    root = state.root(bpy.context)
+    assert root is not None
+    assert np.allclose(root.location, (0.7, 0, 0.4))
+    assert not store.load(root).guides
+    ui.screenshot("starters_manual_cursor")
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context) is None
+    assert bpy.context.scene.designblender.body.name == "Limb"

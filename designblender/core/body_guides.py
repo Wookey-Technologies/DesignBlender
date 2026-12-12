@@ -590,6 +590,11 @@ def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
     if len(pure_loops) < 3:
         raise GuideError("Not enough pure torso slices below the armpits")
 
+    centers_y = np.array([_loop_bounds(lp)[1] for lp in pure_loops])
+    depth = float(np.median([_loop_bounds(lp)[3] for lp in pure_loops]))
+    if float(np.ptp(centers_y)) > 0.75 * depth:
+        raise GuideError("The torso bends too far for a straight standing guide")
+
     x_torso_min, x_torso_max = float(min(lp[:, 0].min() for lp in pure_loops)), float(max(lp[:, 0].max() for lp in pure_loops))
     w_torso = x_torso_max - x_torso_min
     upper_pure = pure_loops[-min(3, len(pure_loops)):]
@@ -867,6 +872,34 @@ def _fit_arm(name, side, slices, info, verts, tris, height, clearance, leg_ids):
 
 
 # --- Public entry point -------------------------------------------------------
+
+
+def check_starter_fit(vertices, triangles, guides):
+    """Require upper-body coverage before using optional guides for a starter.
+
+    Guides can still be useful for hand placement when a whole human pattern
+    cannot follow them. `guides` contains the tuples returned by `fit`.
+    """
+    from .placement import rotation_matrix
+
+    verts, tris = np.asarray(vertices, float), np.asarray(triangles, int)
+    height = float(np.ptp(verts[:, 2]))
+    points = verts[tris].mean(axis=1)
+    upper = (points[:, 2] >= guides[0][1][2]) & (points[:, 2] <= guides[1][1][2])
+    points = points[upper]
+    distance = np.full(len(points), np.inf)
+    for _, loc, rot, length, r0, r1 in guides[:4]:
+        axis = rotation_matrix(rot)[:, 2]
+        rel = points - loc
+        along = np.clip(rel @ axis, 0.0, length)
+        radius = r0 + (r1 - r0) * along / length
+        distance = np.minimum(distance, np.linalg.norm(rel - along[:, None] * axis, axis=1) - radius)
+    corners = verts[tris[upper]]
+    area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1)
+    # Another clearance outside the fitted envelopes allows small skin details,
+    # but not branches that need their own pattern openings.
+    if float(area[distance > CLEARANCE_FRACTION * height].sum()) > 0.01 * float(area.sum()):
+        raise GuideError("Body parts extend outside the torso and two arm guides; the pattern needs other openings")
 
 
 def fit(vertices, triangles):

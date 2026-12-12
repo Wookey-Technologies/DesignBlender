@@ -4,9 +4,11 @@
 
 Choose a pattern with openings for the parts it must pass around. A shirt with
 two sleeves cannot cover extra arms or wings without changes to the pattern.
-**Add Starter** tries standing human guides. If it reports that the guides did
-not fit, it leaves a default garment at the 3D cursor; move, rotate and size it
-before simulating. A successful Add does not mean the garment fits.
+**Add Starter** tries standing human guides for tops, trousers, capes and
+ponchos. If the body or the starter's openings cannot follow those guides,
+it refuses without adding cloth. Choose **Manual at Cursor** to draft for hand
+placement: use **G/R/S**, adjust the openings and use pins before simulating.
+A successful Add still needs a fit check from the front and back.
 
 For a tube, scarf or skirt, **Around Body** measures the section you click and
 uses your drag for its length. It follows that part's direction, including a
@@ -14,9 +16,11 @@ horizontal neck or tail. A short skirt on a wide section starts with less
 flare so the flat pieces can be cut; use **F9** to adjust it. Give a smooth
 limb tube support with a pin or **Attach to Body** if it slides off.
 
-For tops, trousers, capes and ponchos, **Around Body** places a default-sized
-starter at the clicked skin point. Adjust its size, openings and placement
-before simulating.
+**Around Body** measures tubes, scarves and skirts. One skin point cannot
+establish the torso, neck and limb openings of a top, trousers, cape or poncho;
+those starters need fitted guides or **Manual at Cursor**. A bent torso, extra
+limbs or wing roots can make a human starter unsuitable. Use another starter
+or change the pattern instead of forcing the guides onto that body.
 
 Small starter measurements are kept at their requested size, with thinner
 default fabric for very small garments. The solver still uses physical

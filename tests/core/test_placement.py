@@ -24,6 +24,20 @@ def _add_guide(garment, start_radius, end_radius, length=0.6,
 
 
 class PlacementTest(unittest.TestCase):
+    def test_section_check_finds_same_side_and_wrong_opening(self):
+        front = np.array([[-.5, 1., -.2], [.5, 1., .2]])
+        back = front * [1, -1, 1]
+        for scale in (.003, 1., 10.):
+            rot = placement.rotation_matrix(_quat([1, 2, 3], .91))
+            center = np.array([24., -18., 3.])
+            world = lambda points: points @ rot.T * scale + center
+            check = lambda a, b: placement.section_problems(
+                [world(a), world(b)], center, rot[:, 2], scale)
+            self.assertEqual(check(front, back), [])
+            self.assertIn("same side", " ".join(check(front, back + [0, 3, 0])))
+            # A waistband at the neck, or a cape neckline around the head.
+            self.assertIn("does not reach", " ".join(check(front + [0, 0, 3], back + [0, 0, 3])))
+
     def test_flat(self):
         g = two_panels()
         piece, half = g.pieces[0], math.sqrt(0.5)
