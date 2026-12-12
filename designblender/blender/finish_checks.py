@@ -21,31 +21,51 @@ def objects(root):
 
 
 def _surface(collision, unit):
-    bp, bt = collision.positions, collision.triangles
+    bp = np.asarray(collision.positions, float)
     if unit != 1:
         bp = bp / unit
-    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
-    return tree, (bp, bt, checks._body_normals(bp, bt)[:4])
+    return finish_clearance.prepare_surface(bp, collision.triangles)
 
 
-def _affected(points, triangles, tree, surface):
-    bp, bt, _ = surface
+def _crossings(points, triangles, tree, surface, distance):
+    bp, bt, (normals, *_) = surface
     cloth = BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
     pairs = np.asarray(cloth.overlap(tree), int).reshape(-1, 2)
     crossing = np.zeros(len(triangles), bool)
     if len(pairs):
-        # Reject mere edge contact using the same test as the simulated cloth.
         hit = checks._triangles_intersect(
             np.concatenate((points, bp)), np.concatenate((triangles, bt + len(points))),
             pairs[:, 0], pairs[:, 1] + len(triangles))
         crossing[pairs[hit, 0]] = True
+    # Tree overlap skips coplanar patches, including a body face entirely
+    # within a cloth triangle. Query a sphere enclosing each nearby face.
+    corners = points[triangles]
+    low, high = corners.min(1), corners.max(1)
+    diameter = np.linalg.norm(high - low, axis=1)
+    near = np.flatnonzero(~crossing & (np.abs(distance[triangles]).max(1) <= diameter + 1e-10))
+    centers = (low + high) * .5
+    padding = 4 * np.finfo(np.float32).eps * np.maximum(1., np.abs(centers).max(1) + diameter)
+    for start in range(0, len(near), 1024):
+        pairs = []
+        for i in near[start:start + 1024]:
+            hits = tree.find_nearest_range(centers[i], diameter[i] * .5 + padding[i])
+            pairs.extend((i, hit[2]) for hit in hits)
+        if pairs:
+            ci, bi = np.asarray(pairs).T
+            delta = corners[ci] - bp[bt[bi, 0], None]
+            plane = np.einsum('kij,kj->ki', delta, normals[bi])
+            flat = np.abs(plane).max(1) <= 1e-11
+            if flat.any():
+                ci, bi = ci[flat], bi[flat]
+                hit = checks._coplanar_overlap(corners[ci], bp[bt[bi]], normals[bi])
+                crossing[ci[hit]] = True
+    return np.flatnonzero(crossing)
+
+
+def _affected(points, triangles, tree, surface):
+    bp, bt, _ = surface
     distance, _ = finish_clearance._signed(tree, points, surface)
-    # Blender's overlap test skips coplanar faces. Test just the contact area.
-    touching = np.flatnonzero((np.abs(distance) <= 1e-10)[triangles].any(axis=1))
-    if len(touching):
-        found = checks.check_surface_crossings(points, triangles[touching], bp, bt)
-        crossing[touching[found.triangles]] = True
-    faces = np.flatnonzero(crossing)
+    faces = _crossings(points, triangles, tree, surface, distance)
     if len(faces):
         yield faces, 'crosses'
     # A separate lining can be buried even when the outer shell crosses.
@@ -55,7 +75,7 @@ def _affected(points, triangles, tree, surface):
         yield buried, 'is inside'
 
 
-def placement_warning(garment, mesh, positions, collision, *, pieces=None):
+def placement_warning(garment, mesh, positions, collision, *, pieces=None, surfaces=None):
     """Name pieces buried in or cutting through the body, without moving them."""
     triangles = mesh.triangles
     owners = mesh.vertex_piece[triangles[:, 0]]
@@ -68,15 +88,23 @@ def placement_warning(garment, mesh, positions, collision, *, pieces=None):
             positions, triangles, owners = positions[vertices], local.reshape(-1, 3), owners[keep]
     if not len(triangles):
         return ""
+    bp = collision.positions
+    if (positions.max(0) < bp.min(0)).any() or (bp.max(0) < positions.min(0)).any():
+        return ""
     unit = cloth_scale.mesh_unit(mesh)
     points = positions / unit if unit != 1 else positions
+    if surfaces is None:
+        surfaces = {}
+    key = id(collision), unit
+    if key not in surfaces:
+        surfaces[key] = _surface(collision, unit)
     affected = set()
-    for faces, _ in _affected(points, triangles, *_surface(collision, unit)):
+    for faces, _ in _affected(points, triangles, *surfaces[key]):
         affected.update(owners[faces])
     if not affected:
         return ""
     names = ", ".join(garment.piece(mesh.pieces[i]).name for i in sorted(affected))
-    return f"Cloth inside the body ({names}). Move it outside with G before simulating."
+    return f"Cloth inside the body ({names}). Stop if running. Use Place Piece to drag each panel outside."
 
 
 def _piece(obj, data, face, names):

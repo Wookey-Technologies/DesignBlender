@@ -45,7 +45,8 @@ class StarterError(EditError):
     """A starter cannot be drafted or measured. The message is plain text for the user."""
 
 
-MANUAL_PLACEMENT = "For this body or pose, try Manual at Cursor and place the pieces with G/R/S and pins."
+MANUAL_PLACEMENT = ("For this body or pose, try Manual at Cursor. Use Select Whole Garment before G/R/S, "
+                    "then Place Piece and pins.")
 
 
 @dataclass

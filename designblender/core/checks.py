@@ -45,6 +45,12 @@ def _grid_entries(t_min, t_max, h, max_span=4):
     return origin, c0[rep, 0] + off // (sy * sz), c0[rep, 1] + (off // sz) % sy, c0[rep, 2] + off % sz, rep, large
 
 
+def _volume_terms(a, b, c, origin):
+    """Six times each triangle's signed volume about a point in its shell."""
+    origin = np.asarray(origin, float)
+    return np.einsum('ij,ij->i', a - origin, np.cross(b - origin, c - origin))
+
+
 def _body_normals(verts, tris):
     """Unit face normals, edge/vertex angle-weighted pseudonormals and boundary flags."""
     nv = len(verts)
@@ -57,7 +63,7 @@ def _body_normals(verts, tris):
     keys = np.minimum(ep[:, 0], ep[:, 1]).astype(np.int64) * nv + np.maximum(ep[:, 0], ep[:, 1])
     uniq, inv, counts = np.unique(keys, return_inverse=True, return_counts=True)
     closed = bool((counts == 2).all())
-    if closed and float(np.sum(np.einsum("ij,ij->i", a, np.cross(b, c)))) < 0.0:
+    if closed and len(a) and _volume_terms(a, b, c, a[0]).sum() < 0:
         fn_u = -fn_u
 
     edge_b, vert_b = counts == 1, np.zeros(nv, dtype=bool)
@@ -76,6 +82,16 @@ def _body_normals(verts, tris):
     vl = np.linalg.norm(vert_n, axis=1)
     vert_n = np.divide(vert_n, vl[:, None], out=vert_n, where=vl[:, None] > 1e-12)
     return fn_u, edge_n, vert_n, inv.reshape(-1, 3), edge_b, vert_b, closed
+
+
+def _inside_closed(ta, tb, tc, point):
+    """Confirm a suspected interior point by winding around it."""
+    a, b, c = ta - point, tb - point, tc - point
+    la, lb, lc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
+    angle = np.arctan2(np.einsum('ij,ij->i', a, np.cross(b, c)),
+        la*lb*lc + np.einsum('ij,ij->i', a, b)*lc
+        + np.einsum('ij,ij->i', b, c)*la + np.einsum('ij,ij->i', c, a)*lb).sum()
+    return abs(angle) > np.pi
 
 
 def check_body_penetration(body_vertices, body_triangles, cloth_positions):
@@ -146,12 +162,7 @@ def check_body_penetration(body_vertices, body_triangles, cloth_positions):
         if closed and (negative or np.linalg.norm(normal) < .5):
             # Folded remesh slivers can give a misleading nearest normal.
             # Confirm an inside finding against the whole closed body.
-            a, b, c = ta - p, tb - p, tc - p
-            la, lb, lc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
-            angle = np.arctan2(np.einsum('ij,ij->i', a, np.cross(b, c)),
-                la*lb*lc + np.einsum('ij,ij->i', a, b)*lc
-                + np.einsum('ij,ij->i', b, c)*la + np.einsum('ij,ij->i', c, a)*lb).sum()
-            is_inside = abs(angle) > np.pi
+            is_inside = _inside_closed(ta, tb, tc, p)
         else:
             is_inside = negative
         if is_inside:

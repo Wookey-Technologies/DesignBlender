@@ -105,20 +105,30 @@ def resize(run):
     root = bpy.data.objects[run.root]
     if run.size != 1:
         run.warnings[:run.input_warning_count] = _cloth(run, root, run.size)
-    if run.simulated_body is not None:
-        warning = finish_checks.placement_warning(run.garment, run.mesh_data, run.positions, run.simulated_body)
-        if warning:
-            run.warnings.append(warning)
     if run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.resume(shape_object.find(root), root[store.PROPERTY], run.garment,
                                           run.mesh_data, run.simulated_body, run.data)
+
+
+def _prepare_start(run, bodies):
+    start_clearance.prepare(run.entries, bodies)
+    if not bodies:
+        return
+    # Check the positions going to the solver, including sewing offsets.
+    surfaces = {}
+    for member in run.members:
+        warning = finish_checks.placement_warning(member.garment, member.mesh_data, member.data.positions,
+                                                  member.simulated_body, surfaces=surfaces)
+        if warning:
+            member.warnings.append(warning)
+            run.report({'WARNING'}, f'{member.root}: {warning}' if len(run.entries) > 1 else warning)
 
 
 def begin(run, bodies):
     if hasattr(run, 'entries'):
         # The primary run now has every resized member and Keep Still surface.
         seam_view.watch_run(run, bpy.context.scene.designblender.body)
-        start_clearance.prepare(run.entries, bodies)
+        _prepare_start(run, bodies)
         if len(run.entries) > 1:
             run.combined.positions = np.concatenate([data.positions for _, data, _ in run.entries])
             # Each garment may have a seam-1. Keep the unique solver key but

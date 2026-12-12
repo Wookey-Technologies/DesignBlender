@@ -11,6 +11,7 @@ import numpy as np
 import designblender
 from designblender import solver
 from designblender.blender import animation, body, check_tools, drape_run, outfit, shape_object, shape_tools, simulate, start_clearance, state, store
+from designblender.blender import finish_checks
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, editing, lines, meshing, seam_clearance, sewing, shaping
 from test_placement_tools import make_standing_body
@@ -170,6 +171,40 @@ class SeamClearanceBlenderTest(unittest.TestCase):
                 data = self.read_start(root, mesh, p)
                 start_clearance.prepare([(root, data, False)], [])
                 assert_weld(self, data)
+
+    def test_simulate_checks_both_pockets_after_sewing_offsets_on_one_surface(self):
+        from pockets import coupon
+        context = bpy.context
+        g, mesh, p = coupon()
+        p[:, 2] = 0.
+        roots = []
+        for name, x in (("First", -.5), ("Second", .1)):
+            root = store.create(context, g)
+            root.name = name
+            shape_object.show(root, mesh, p + (x, 0., 0.))
+            roots.append(root)
+        context.scene.designblender.garment = roots[0]
+        outfit.choose(*roots, 'SIMULATE')
+        # The panels start clear. Sewing lifts each patch past the bottom face.
+        bottom = mesh.chains[0].gap / 2
+        self.assertGreater(bottom, 0.)
+        bpy.ops.mesh.primitive_cube_add(size=2., location=(0., 0., 1. + bottom))
+        context.scene.designblender.body = context.object
+        messages = []
+        run = Run()
+        run.report = lambda level, text: messages.append((level, text))
+        self.addCleanup(simulate._stop)
+        with patch.object(finish_checks, '_surface', wraps=finish_checks._surface) as surface:
+            run._start(context)
+            simulate._stop()
+            surface.assert_called_once()
+        self.assertEqual(len(run.members), 2)
+        for member in run.members:
+            self.assertLess(member.positions[:, 2].max(), bottom)
+            self.assertGreater(run.combined.positions[member.region, 2].max(), bottom)
+            self.assertTrue(any(level == {'WARNING'} and
+                                text.startswith(f'{member.root}: Cloth inside the body (Patch pocket)')
+                                for level, text in messages), messages)
 
     def test_restart_preserves_a_patch_sewn_to_an_internal_line(self):
         g = document.new_garment('Patch')

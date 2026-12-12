@@ -5,16 +5,19 @@
 Choose a pattern with openings for the parts it must pass around. A shirt with
 two sleeves cannot cover extra arms or wings without changes to the pattern.
 **Add** tries standing human guides for tops, jackets, trousers, capes and
-ponchos. For a standing figure, try a pose with the arms out or sloping down
-and a gap between the legs. Hands can extend past the wrist guides. If a
+ponchos. The figure can face any direction around Z. Automatic measurement
+uses all six guides, even for trousers. Try a pose with the arms out or sloping
+down and a gap between the legs. Hands can extend past the wrist guides. If a
 guide fails, **Add** tells you where and leaves the garment alone. Orange
 marks show areas beyond the torso and arm guides that may need another
 opening. Press **Esc** to clear them.
 
-For other shapes or poses, choose **Manual at Cursor**. Move, rotate and
-scale with **G/R/S**, adjust the openings and use pins. Check the front
-and back. If a warning names pieces inside the body, move them outside
-and use **Check Garment** to inspect the placement.
+For other shapes or poses, choose **Manual at Cursor**. In the 3D View,
+use **Place Piece** to drag a panel or **Select Whole Garment** before
+**G/R/S** to move, rotate or uniformly scale the entire garment. Adjust
+the openings and use pins. Check the front and back with **Check Garment**.
+**Simulate** checks again after allowing space for sewing. If it names
+pieces inside the body, stop and move those panels outside before restarting.
 
 For a tube, scarf or skirt, **Around Body** measures the section you click and
 uses your drag for its length. It follows that part's direction, including a

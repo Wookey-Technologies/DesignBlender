@@ -17,9 +17,19 @@ GUIDE_NAMES = ("Torso", "Neck", "Left Arm", "Right Arm", "Left Leg", "Right Leg"
 class GuideError(ValueError):
     """The mesh does not look like a standing human body."""
 
-    def __init__(self, message, *, missed=None):
-        super().__init__(message)
+    def __init__(self, message, *, missed=None, guide=None):
+        super().__init__(message.format(guide=guide))
+        self.message = message
+        self.guide = guide
         self.missed = missed
+
+    def for_facing(self, facing_y):
+        # Guide names use +X for left. Report the wearer's side instead.
+        guide = self.guide
+        if facing_y > 0 and guide in GUIDE_NAMES[2:]:
+            side, limb = guide.split()
+            guide = ("Right" if side == "Left" else "Left") + " " + limb
+        return self.message.format(guide=guide)
 
 
 # --- Quaternions and frames ---------------------------------------------------
@@ -480,10 +490,10 @@ def _fit_leg(name, leg_slices, z_crotch, z_min, height, clearance):
     """Fit one leg guide running from hip (crotch height) to ankle."""
     z_ankle = _find_ankle_z(leg_slices, z_min, height)
     if z_crotch - z_ankle < 0.15 * height:
-        raise GuideError(f"{name} is too short to fit a guide")
+        raise GuideError("{guide} is too short to fit a guide", guide=name)
     active = [(z, pts) for z, pts in leg_slices if z_ankle <= z <= z_crotch]
     if len(active) < 4:
-        raise GuideError(f"Not enough slices to fit {name}")
+        raise GuideError("Not enough slices to fit {guide}", guide=name)
 
     zs = np.array([z for z, _ in active])
     centers = np.array([_loop_bounds(pts)[:2] for _, pts in active])
@@ -543,7 +553,7 @@ def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
         if 0.74 <= fracs[k] <= 0.93 and float(diams[k + 1:].max()) > 1.12 * diams[k]
     ]
     if not neck_cands:
-        raise GuideError("Cannot place the neck opening. Human guides need a narrower neck below the head")
+        raise GuideError("Human guides need a narrower neck below the head", guide="Neck")
     neck_k = min(neck_cands, key=lambda k: float(diams[k]))
     head_k = neck_k + 1 + int(np.argmax(diams[neck_k + 1:]))
     d_head, d_neck, w_neck = float(diams[head_k]), float(diams[neck_k]), float(wxs[neck_k])
@@ -553,7 +563,7 @@ def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
     if not np.any(waist_mask):
         raise GuideError("Torso region is too short")
     if w_neck > 0.72 * float(np.median(wxs[waist_mask])):
-        raise GuideError("Cannot place the neck opening. Human guides need a neck narrower than the torso")
+        raise GuideError("Human guides need a neck narrower than the torso", guide="Neck")
 
     sh_rel = np.where((zs > z_crotch + 0.12 * height) & (np.arange(len(indices)) < neck_k))[0]
     if len(sh_rel) == 0:
@@ -592,7 +602,7 @@ def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
 
     pure_loops = [central[indices[k]] for k in range(max(armpit_k, 1))]
     if len(pure_loops) < 3:
-        raise GuideError("Cannot place the armholes. Try a pose with space between the arms and torso")
+        raise GuideError("Cannot fit the arm guides. Try a pose with space between the arms and torso")
 
     centers_y = np.array([_loop_bounds(lp)[1] for lp in pure_loops])
     depth = float(np.median([_loop_bounds(lp)[3] for lp in pure_loops]))
@@ -835,19 +845,19 @@ def _fit_arm(name, side, slices, info, verts, tris, height, clearance, leg_ids):
     span = lambda tr: float(np.linalg.norm(tr[-1] - tr[0])) if len(tr) >= 2 else 0.0
     track = z_track if span(z_track) >= span(x_track) else x_track
     if len(track) < 3 or span(track) < 0.08 * height:
-        raise GuideError(f"Cannot find the {name} guide for the armhole. Try spreading the arms")
+        raise GuideError("Cannot find the {guide} guide. Try spreading the arms", guide=name)
 
     pts_track = np.asarray(track, dtype=float)
     n_fit = max(3, int(round(0.75 * len(pts_track))))
     prefer = pts_track[n_fit - 1] - pts_track[0]
     if np.linalg.norm(prefer) < 1e-6:
-        raise GuideError(f"Could not determine direction for {name}")
+        raise GuideError("Could not determine direction for {guide}", guide=name)
     _, u_arm = _fit_line_3d(pts_track[:n_fit], prefer)
 
     arm_slices, s_split, s_tip = _trace_oblique_arm(
         verts, tris, pts_track[len(pts_track) // 3], u_arm, info["cx_torso"], side, height)
     if len(arm_slices) < 4:
-        raise GuideError(f"Cannot follow the {name} guide from the armhole. Try straightening the arm")
+        raise GuideError("Cannot follow the {guide} guide from the shoulder. Try straightening the arm", guide=name)
 
     kept, centers, line_origin, u_refined = _arm_line(arm_slices, s_split, s_tip, u_arm, height)
     if float(np.dot(u_arm, u_refined)) < math.cos(math.radians(4.0)):
@@ -871,7 +881,7 @@ def _fit_arm(name, side, slices, info, verts, tris, height, clearance, leg_ids):
     p_shoulder = p_sep - back * u_refined
     length = float(np.linalg.norm(p_wrist - p_shoulder))
     if length < 0.08 * height:
-        raise GuideError(f"{name} is too short to fit a guide")
+        raise GuideError("{guide} is too short to fit a guide", guide=name)
     return _make_guide(name, np.vstack([item[3] for item in kept]), p_shoulder, u_refined, length, clearance, 22)
 
 

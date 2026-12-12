@@ -343,29 +343,31 @@ def _try_human_guides(context, kind=None):
 
     if target is not None:
         surface = body.read(context, target, require_closed=True)
-        turn_body = kind in ("hooded_jacket", "shirt")
-        turned = _turned_body(surface, exact=turn_body)
+        turned = _turned_body(surface, exact=kind in ("hooded_jacket", "shirt"))
         rigid = None
-        try:
-            if turned is not None:
-                # Alignment must not make an unsupported automatic start eligible.
-                if facing_setting == "AUTO" and not turn_body:
-                    _fit_starter_guides(surface)
-                surface, rigid = turned[0], (np.zeros(3), turned[1])
-            fitted = _fit_starter_guides(surface)
-        except body_guides.GuideError as error:
-            from . import check_tools
-            detail = str(error)
-            if error.missed is not None:
-                points = error.missed if rigid is None else error.missed @ rigid[1].T
-                check_tools.mark_guide_miss(context, points)
-                detail += ". See orange marks (Esc to clear)"
-            raise StarterError(f"{target.name} — {detail}. " + starters.MANUAL_PLACEMENT) from error
+        if turned is not None:
+            surface, rigid = turned[0], (np.zeros(3), turned[1])
         if facing_setting == "AUTO":
             try:
                 facing_y = body.facing(surface.positions, surface.triangles)
             except body.BodyError:
                 facing_y = 1
+        try:
+            fitted = _fit_starter_guides(surface)
+        except body_guides.GuideError as error:
+            from . import check_tools
+            detail = error.for_facing(facing_y)
+            if kind == "trousers":
+                if error.missed is not None:
+                    detail = "Part of the upper body falls outside the torso and arm guides"
+                detail += ". Measuring trousers needs all six human guides"
+            elif error.guide == "Neck":
+                detail = "Cannot place the neck opening. " + detail
+            if error.missed is not None:
+                points = error.missed if rigid is None else error.missed @ rigid[1].T
+                check_tools.mark_guide_miss(context, points)
+                detail += ". See orange marks (Esc to clear)"
+            raise StarterError(f"{target.name} — {detail}. " + starters.MANUAL_PLACEMENT) from error
         guides = [
             document.Guide(
                 f"guide-{idx}", name,
@@ -891,13 +893,12 @@ def _placement_report(kind, has_body, at_cursor, unclear):
     if has_body and at_cursor:
         if kind in HUMAN_GUIDE_KINDS:
             cursor_note = (
-                "Manual start at the 3D cursor. Place pieces around the body with G/R/S "
-                "and check the openings; use pins before simulating."
+                "Manual start at the 3D cursor. Use Place Piece to drag panels around the body. "
+                "Check the openings and use pins before simulating."
             )
         else:
             cursor_note = (
-                "Added at the 3D cursor. Move, rotate and scale the garment around the body, "
-                "or use Around Body."
+                "Added at the 3D cursor. Use Select Whole Garment before G/R/S, or use Around Body."
             )
     if unclear:
         names = ", ".join(unclear)
@@ -944,7 +945,7 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
 
     manual_placement: BoolProperty(
         name="Manual at Cursor",
-        description="Draft at the 3D cursor for hand placement with G/R/S and pins",
+        description="Draft at the 3D cursor for hand placement with Place Piece and pins",
         default=False,
         options={"HIDDEN", "SKIP_SAVE"},
     )
@@ -1353,6 +1354,8 @@ class DESIGNBLENDER_OT_load_saved_starter(Operator):
     )
 
     def execute(self, context):
+        from . import check_tools
+        check_tools.mark_guide_miss(context)
         try:
             garment, images_meta, display_name = load_starter_file(self.filepath)
             garment.name = display_name
@@ -1486,7 +1489,7 @@ class DESIGNBLENDER_PT_starters(Panel):
             manual.kind = choice
             manual.manual_placement = True
         if check_tools.guide_miss(context) is not None:
-            seam_view.labels(layout.box(), context, "Orange marks show where the pattern may need another opening. "
+            seam_view.labels(layout.box(), context, "Orange marks show where the body extends past the guides. "
                              "Press Esc to clear them.")
 
         row = layout.row(align=True)

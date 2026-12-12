@@ -7,6 +7,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+from ..core import checks
 from ..solver import Body, components
 
 
@@ -27,18 +28,22 @@ def recalculate(bm):
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
 
 
+def _near(point):
+    return "near world XYZ (" + ", ".join(f"{v:.7g}" for v in point) + ") m"
+
+
 def solid_arrays(bm, name):
     """Check the actual triangles sent to the solver, one closed part at a time."""
     surface = arrays(bm)
-    points, faces = surface.positions.astype(float), surface.triangles
+    points, faces = surface.positions, surface.triangles
     # Measure from a point in each part, even far from the scene origin.
     part = components(len(points), faces)[faces[:, 0]]
-    a, b, c = (points[faces] - points[part, None]).transpose(1, 0, 2)
-    volume = np.bincount(part, weights=np.einsum('ij,ij->i', a, np.cross(b, c)))
+    a, b, c = points[faces].transpose(1, 0, 2)
+    volume = np.bincount(part, weights=checks._volume_terms(a, b, c, points[part]))
     bad = (volume[part] == 0) | ~np.isfinite(volume[part])
     if bad.any():
         index = np.flatnonzero(bad)[0]
-        raise PreparationError(f"{name} encloses no usable volume near triangle {index + 1}. "
+        raise PreparationError(f"{name} encloses no usable volume {_near(a[index])}. "
                                "In Edit Mode check for overlapping faces, or add thickness with Solidify.")
     inward = volume[part] < 0
     faces[inward] = faces[inward, ::-1]
@@ -199,16 +204,24 @@ def _repair(context, bm, label, changes):
     return bm
 
 
-def _inside(tree, point, size):
+def _inside(tree, part, point, size):
     direction = Vector((.819, .337, .465)).normalized()
-    count = 0
     origin = Vector(point)
+    seen = set()
     while True:
-        hit, _, _, _ = tree.ray_cast(origin, direction)
+        hit, _, face, _ = tree.ray_cast(origin, direction)
         if hit is None:
-            return count % 2 == 1
-        count += 1
-        origin = hit + direction * (size * 1e-6)
+            return len(seen) % 2 == 1
+        if face in seen:
+            # A repeated hit makes the ray count unreliable.
+            surface = arrays(part)
+            a, b, c = surface.positions[surface.triangles].astype(float).transpose(1, 0, 2)
+            return checks._inside_closed(a, b, c, np.array(point))
+        seen.add(face)
+        # All three components point forward. Advance at least one float32
+        # step even when the part is small compared with its world position.
+        step = hit + direction * (size * 1e-6)
+        origin = Vector(np.nextafter(np.asarray(step, np.float32), np.float32(np.inf)))
 
 
 def _outer(context, parts, changes, name):
@@ -228,9 +241,9 @@ def _outer(context, parts, changes, name):
                 group = groups[i] | groups[j]
                 for k in group:
                     groups[k] = group
-            elif _inside(trees[j], next(iter(parts[i].verts)).co, float((high - low).max())):
+            elif _inside(trees[j], parts[j], next(iter(parts[i].verts)).co, float((high - low).max())):
                 hidden.add(i)
-            elif _inside(trees[i], next(iter(parts[j].verts)).co, float((hi - lo).max())):
+            elif _inside(trees[i], parts[i], next(iter(parts[j].verts)).co, float((hi - lo).max())):
                 hidden.add(j)
     if hidden:
         changes.add("removed enclosed parts")
@@ -299,7 +312,7 @@ def prepare(context, bm, name):
     parts = []
     try:
         for i, faces in enumerate(_parts(bm)):
-            label = f"{name}, part {i + 1}"
+            label = f"{name}, part {i + 1} {_near(faces[0].verts[0].co)}"
             try:
                 parts.append(_repair(context, _copy(faces), label, changes))
             except PreparationError:
