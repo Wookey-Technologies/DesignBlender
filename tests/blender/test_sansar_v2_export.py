@@ -8,10 +8,12 @@ import bpy
 import numpy as np
 
 import designblender
+from designblender import solver
 from designblender.blender import drape_record, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import colorways, document as d, lines, meshing, shaping, sizes, stitches
 from designblender.export import sansar_glb as glb, sansar_v2, sansar_v2_check
+from designblender.solver.runner import STEP
 from blender.test_sansar_export import _closed_tube_garment, _tube_positions, _datablock_counts
 from samples import add_rectangle
 
@@ -89,6 +91,28 @@ class BlenderExportTest(unittest.TestCase):
         saved = sansar_v2_check.check(data)
         _, binary = glb.read_glb(data)
         return saved, saved['extensions']['SANSAR_cloth'], sansar_v2_check.Accessors(saved, binary)
+
+    def test_damping_matches_free_cloth(self):
+        g = d.new_garment('Free cloth')
+        add_rectangle(g, 'Sheet', .2, .2)
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        sim = solver.backend().start(solver.cloth_input(g, mesh, start)[0])
+        self.addCleanup(sim.close)
+        # Get moving well above the settling range, then coast without gravity.
+        for _ in range(12):
+            sim.step(STEP)
+        distance = sim.motion()
+        sim.set_gravity(0)
+        sim.step(STEP)
+        retained = sim.motion() / distance
+        root = store.create(bpy.context, g)
+        shape_object.show(root, mesh, sim.positions())
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'sheet.glb')
+            sansar_export.export(bpy.context, root, str(path), format='V2')
+            damping = self.read(path)[1]['fabrics'][0]['damping']
+            self.assertAlmostEqual(np.exp(-damping * STEP), retained)
 
     def test_complete_garment_exports_checks_and_imports_as_ordinary_glb(self):
         g, look = full_garment()

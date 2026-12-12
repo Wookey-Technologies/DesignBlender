@@ -92,9 +92,10 @@ class ExportTest(unittest.TestCase):
         for key, val in dict(stretchWarp=18000, stretchWeft=9000, shear=120, bendWarp=.004, bendWeft=.008, poisson=.4).items():
             self.assertAlmostEqual(b[key], val)
         self.assertEqual([p['fabric'] for p in prepared.extension['pieces']], [0, 1])
-        for key in ('density', 'friction', 'thickness'):
+        self.assertAlmostEqual(math.exp(-a['damping'] / 120), .985, places=12)
+        for key in ('density', 'friction', 'thickness', 'damping'):
             self.assertEqual(b[key], a[key])
-        for omitted in ('preset', 'contactDistance', 'damping'):
+        for omitted in ('preset', 'contactDistance'):
             self.assertNotIn(omitted, a)
         g.pieces[0].interfacing = d.Interfacing(stretch=3, bending=4)
         self.assertEqual(len(v2.prepare(g, mesh, pos).extension['fabrics']), 1)

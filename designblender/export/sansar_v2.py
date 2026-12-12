@@ -9,9 +9,13 @@ import numpy as np
 
 from ..core import buttons, curves, editing, measure, sewing, tacks
 from ..solver import tacks as tack_hold
+from ..solver.runner import STEP
 from ..core.seam_gaps import MAX_SEAM_GAP
 from . import sansar, sansar_glb as glb, sansar_v2_bands, sansar_v2_check
 from .sansar import ExportError
+
+# Free cloth keeps 98.5% of its velocity per step. V2 stores the rate per second.
+_DAMPING = -math.log(.985) / STEP
 
 
 @dataclass
@@ -114,7 +118,7 @@ def _fabrics(garment, pieces, warnings):
             fabrics.append(dict(name=f.name + (' (interfacing)' if piece.interfacing else ''),
                 density=f.density, stretchWarp=warp, stretchWeft=weft, shear=f.shear * stretch,
                 bendWarp=f.bend_warp * bending, bendWeft=f.bend_weft * bending,
-                poisson=limited, friction=f.friction, thickness=f.thickness))
+                poisson=limited, friction=f.friction, thickness=f.thickness, damping=_DAMPING))
         assigned.append(used[key])
     return fabrics, assigned
 

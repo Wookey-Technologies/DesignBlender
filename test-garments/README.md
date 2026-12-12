@@ -71,7 +71,7 @@ These are the add-on's physical starting presets, not measurements of a particul
 
 The existing v1 exporter writes separate Sansar presets. It does not transfer these anisotropic fabric values. Short skirts use **SILK** (80 g/m², 2 mm); the midi skirt uses **DENIM** (400 g/m², 4 mm); the hoodie uses **JERSEY** (180 g/m², 3 mm); the tops, scarf and cape use **COTTON** (200 g/m², 3 mm). The decoded stiffness, bend, damping, thickness and friction are all checked and recorded in each metrics file. Expect the in-world response to differ from the Blender drape, including a possible clearance adjustment for the thicker Sansar preset.
 
-V2 keeps the physical values listed above. Its fabrics omit `damping`, so all eight use the v2 default **5 s⁻¹**, with velocity decay `exp(-5 * dt)` before force integration. This is separate from the v1 preset damping values. Neither exporter was changed for these samples.
+V2 keeps the physical values listed above. All eight files now store `damping` of **1.81364 s⁻¹** (rounded here). This matches the [free motion measured in DesignBlender](../docs/sansar-cloth-v2.md#material-model-and-conversion), where cloth retains 98.5% of its speed every 1/120 s. The v1 presets are unchanged.
 
 ## Support in Sansar
 

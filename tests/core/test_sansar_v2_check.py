@@ -3,6 +3,7 @@ import copy
 import importlib.util
 import math
 from pathlib import Path
+import random
 import struct
 import time
 import unittest
@@ -51,6 +52,27 @@ class ValidatorTest(unittest.TestCase):
                     self.assertEqual(str(caught.exception), error)
                 else:
                     check.check((FIXTURES / name).read_bytes())
+
+    def test_randomly_damaged_fixtures_raise_only_glb_error(self):
+        rng = random.Random(184)
+
+        def damage(obj, path=()):
+            # Keep the JSON readable so the checker reaches the damaged field.
+            for key, value in (obj.items() if isinstance(obj, dict) else enumerate(obj)):
+                if isinstance(value, dict):
+                    obj[key] = rng.choice([None, False, 1, 'bad', []])
+                    yield path + (key,)
+                    obj[key] = value
+                if isinstance(value, (dict, list)):
+                    yield from damage(value, path + (key,))
+
+        for name, error in generator.EXPECTED.items():
+            if error is None:
+                doc, binary = glb.read_glb((FIXTURES / name).read_bytes())
+                for path in damage(doc):
+                    data = glb.write_glb(doc, binary)
+                    with self.subTest(name=name, path=path), self.assertRaisesRegex(glb.GlbError, r'\S'):
+                        check.check(data)
 
     def test_required_and_unknown_fields_in_every_object(self):
         g = generator.make(True)
@@ -161,6 +183,10 @@ class ValidatorTest(unittest.TestCase):
         g = generator.make()
         g.doc['accessors'][primitive(g)['attributes']['POSITION']]['min'] = [-1, 0, 0]
         self.reject(g, 'bounds')
+        g = generator.make()
+        g.doc['accessors'][primitive(g)['attributes']['POSITION']]['max'] = [1e100, 1, 0]
+        with np.errstate(over='raise'):
+            self.reject(g, 'bounds')
         g = generator.make()
         values(g, primitive(g)['indices'], [0, 1, 4, 0, 2, 3])
         self.reject(g, 'indices')
