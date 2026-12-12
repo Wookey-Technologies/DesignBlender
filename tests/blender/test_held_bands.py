@@ -11,7 +11,7 @@ import numpy as np
 
 import designblender
 from designblender import solver
-from designblender.blender import drape_run, hold_record, shape_object, simulate, store
+from designblender.blender import drape_record, drape_run, hold_record, shape_object, simulate, store
 from designblender.core import checks, graphics, puckering
 from designblender.export.body_record import mesh_sha256
 from designblender.solver import sansar_clothfit
@@ -276,6 +276,7 @@ class HeldFrameRecordTest(unittest.TestCase):
             store.save(self.root, self.g)
         self.assertEqual(run.saved, self.root[store.PROPERTY])
         self.assertTrue(drape_run.keep(run, self.root, self.obj, 1, False))
+        self.assertTrue(drape_record.was_draped(self.obj.data))
         resumed = SimpleNamespace()
         drape_run.prepare(resumed, self.root, [self.body], settings)
         drape_run.resize(resumed)

@@ -189,6 +189,16 @@ class DrapeRecordTest(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn("no recorded body", warnings[0])
 
+    def test_startup_failure_keeps_the_previous_body_until_a_pose_is_shown(self):
+        previous = self.record()
+        self.target.location.z -= .25
+        operator, runner = self.start()
+        runner.state, runner.steps, runner.shown_steps = "failed", 0, 0
+        runner.error = "Could not start"
+        runner.take_positions.return_value = None
+        self.assertEqual(self.tick(operator), {"FINISHED"})
+        self.assertEqual(drape_record.read(self.obj.data), previous)
+
     def test_write_without_body_also_clears_a_record(self):
         self.record()
         drape_record.write(self.obj.data, None, self.positions, False)
