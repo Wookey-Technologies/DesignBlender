@@ -267,6 +267,88 @@ def test_starters_around_body_click_drag_and_escape(ui):
     assert state.root(bpy.context) is None
 
 
+def test_starters_around_body_needs_a_closed_loop_on_the_skin(ui):
+    _clear_extra_objects()
+    mesh = bpy.data.meshes.new("Open sheet")
+    mesh.from_pydata([(-.2, 0, .2), (.2, 0, .2), (.2, 0, .7), (-.2, 0, .7)], [], [(0, 1, 2, 3)])
+    sheet = bpy.data.objects.new("Open sheet", mesh)
+    bpy.context.collection.objects.link(sheet)
+    bpy.context.scene.designblender.body = sheet
+    yield from _setup_3d_view(ui)
+    objects = set(bpy.data.objects)
+    with ui.context():
+        assert bpy.ops.designblender.starter_around_body("INVOKE_DEFAULT", kind="tube") == {"RUNNING_MODAL"}
+    yield
+    ui.at = _screen_of(ui, (.05, 0., .45))
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.screenshot("starters_no_closed_loop")
+    yield from ui.key("LEFTMOUSE")
+    yield from ui.key("ESC")
+    assert state.root(bpy.context) is None
+    assert set(bpy.data.objects) == objects
+
+
+def test_starters_around_body_tail_drag(ui):
+    import odd_avatars
+
+    _clear_extra_objects()
+    avatar = odd_avatars.build("four legs")
+    click, end = avatar.parts["tail"]
+    yield from _setup_3d_view(ui, target=click, distance=.58)
+    ui.area.spaces.active.show_region_ui = False
+    ui.region.data.view_rotation = Vector((-.5, -.5, .8)).to_track_quat('Z', 'Y')
+    yield
+    with ui.context():
+        assert bpy.ops.designblender.starter_around_body("INVOKE_DEFAULT", kind="tube") == {"RUNNING_MODAL"}
+    yield
+    ui.at = _screen_of(ui, click)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    ui.at = _screen_of(ui, end)
+    ui.send("MOUSEMOVE", "NOTHING")
+    yield
+    ui.screenshot("starters_tail_drag")
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    root = state.root(bpy.context)
+    assert root is not None
+    axis = np.array(root.matrix_world)[:3, 2]
+    assert axis @ Vector((-.23, 0., -.10)).normalized() > .97
+    assert root.location.x < -.57
+    # The start ring tilts away from the click. The cuff must still
+    # end at the release, even after the flat panels move off the joint.
+    positions = shape_object.read(shape_object.find(root)).positions
+    assert abs(((positions - end) @ axis).max()) < .012
+    ui.screenshot("starters_tail_created")
+
+
+def test_starters_around_body_drag_past_the_tip(ui):
+    _clear_extra_objects()
+    bpy.context.scene.designblender.body = _make_tapered_limb()
+    yield from _setup_3d_view(ui, distance=2.)
+    ui.area.spaces.active.show_region_ui = False
+    yield
+    objects = set(bpy.data.objects)
+    with ui.context():
+        assert bpy.ops.designblender.starter_around_body("INVOKE_DEFAULT", kind="tube") == {"RUNNING_MODAL"}
+    yield
+    ui.at = _screen_of(ui, (0., -.098, .30))
+    ui.send("LEFTMOUSE", "PRESS")
+    yield
+    # First find a valid end ring, then move beyond the tip before releasing.
+    for z in (.55, .9):
+        ui.at = _screen_of(ui, (0., -.08, z))
+        ui.send("MOUSEMOVE", "NOTHING")
+        yield
+    ui.send("LEFTMOUSE", "RELEASE")
+    yield
+    assert state.root(bpy.context) is None
+    assert set(bpy.data.objects) == objects
+
+
 def test_starters_manual_cursor_and_refusal_undo(ui):
     _clear_extra_objects()
     limb = _make_tapered_limb()
