@@ -44,7 +44,7 @@ class Display:
         self.update(obj, positions, 0, 0, False)
 
     def update(self, obj, positions, step, revision, busy):
-        self.gaps = self.measure.measure(positions)
+        self.gaps = self.measure.measure(positions, sewing=True)
         self.history.update(step, self.gaps, revision, busy)
         opened = self.gaps.distances > MAX_SEAM_GAP
         if not np.array_equal(opened, self._opened):
@@ -91,6 +91,11 @@ class Display:
                  f'Stopped closing at {self.gaps.maxima[index] * 1000:.1f} mm.',
                  'Something may be in the way. Move the pieces, pull the cloth by hand, '
                  'or leave more space between body parts there.']
+        if self.gaps.maxima[index] <= MAX_SEAM_GAP:
+            lines[0] += f' ({self.measure.seams[index]})'
+            action = ('Move the pieces and simulate again.' if self.stopped else
+                      'Pull the cloth clear or stop and move the pieces.')
+            lines[2] = 'A fold or another layer may be blocking the join. ' + action
         if len(stalled) > 1:
             count = len(stalled) - 1
             lines.append(f'{count} other seam{"s" if count != 1 else ""} stopped closing.')
@@ -99,7 +104,8 @@ class Display:
     def name_rows(self, context):
         width = context.region.width, context.preferences.system.ui_scale
         if self._name_layout is None or self._name_layout[0] != width:
-            rows = max((len(wrapped(context, name + ' seam')) for name in self.names), default=1)
+            rows = max((len(wrapped(context, f'{name} seam ({sid})'))
+                        for name, sid in zip(self.names, self.measure.seams)), default=1)
             self._name_layout = width, rows
         return self._name_layout[1]
 
@@ -265,7 +271,8 @@ def _panel(layout, context, display):
     gaps = display.gaps
     if gaps.open.any():
         labels(box, context, f'Sewing: {int(gaps.open.sum())} of {len(display.measure.seams)} seams open')
-        labels(box, context, f'Widest gap: {gaps.widest * 1000:.1f} mm')
+        widest = gaps.maxima[gaps.open].max()
+        labels(box, context, f'Widest gap: {widest * 1000:.1f} mm')
     else:
         labels(box, context, display.measure.summary(gaps))
         box.label(text=' ')

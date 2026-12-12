@@ -530,17 +530,19 @@ or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
 current shape. Undo restores the shape before that run.
 
 The panel reports how many sewn seams are still open and the widest gap.
-**All seams are closed** means every sewn join is within **2 mm** of its intended
-separation, the same limit used by Check Garment. Ordinary edge seams meet; sewing onto an internal
-line keeps a gap equal to the thickest assigned fabric plus **1.5 mm**, so the
-stitches leave room for cloth contact. Disabled seams, unplaced pieces
-and the open part of a zipper do not count. Thin lines in each seam's Pattern
-Editor color show only gaps over that limit. The result stays after Stop;
-editing, moving, rotating or scaling that shape clears the old feedback.
+**All seams are closed** means ordinary edges have joined. A gap even smaller
+than **2 mm** can still be waiting for a safe join. Sewing onto an internal
+line leaves room for cloth contact, with a target gap equal to the thickest
+assigned fabric plus **1.5 mm** and a **2 mm** tolerance. Disabled seams,
+unplaced pieces and the open part of a zipper do not count. Thin lines in
+each seam's Pattern Editor color show only gaps over **2 mm**, the same
+limit used by Check Garment. The result stays after Stop. Editing, moving,
+rotating or scaling that shape clears the old feedback.
 
 If sewing stops making progress for several seconds of simulated cloth time,
-the panel names the pieces and says **Stopped closing at …**. Something may
-be in the way. Move the pieces, pull the cloth by hand, or leave real space
+the panel names the pieces and says **Stopped closing at …**. For a small
+gap it also gives the seam ID. Look for a fold or another layer across the
+stitches. Move the pieces, pull the cloth by hand, or leave real space
 between body parts such as an arm and the torso. Cloth cannot pass where they
 touch. One blocked seam also keeps the others from locking together. The message
 clears when sewing moves again; handling cloth or changing Gravity, Fit or a

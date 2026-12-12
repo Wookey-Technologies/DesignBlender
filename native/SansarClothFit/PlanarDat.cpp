@@ -10,6 +10,38 @@
 #include "SpeedProfile.h"
 #include "SurfaceValidation.h"
 namespace SansarClothFit {
+DatPair::DatPair(const Topology& t,const ContactBatch& batch,const Candidate& pair) {
+    if(pair.type==PairType::VertexFace){
+        auto f=t.face(pair.b);
+        ids={pair.a,f[0],f[1],f[2]};
+        positive=1;
+    }else{
+        ids={t.edgeA[pair.a],t.edgeB[pair.a],t.edgeA[pair.b],t.edgeB[pair.b]};
+        positive=2;
+    }
+    activation=pair.gap;
+    if(activation<0){
+        double band=t.meshes[t.vertexMesh[ids[0]]].halfThickness+
+                    t.meshes[t.vertexMesh[ids[positive]]].halfThickness+batch.clearance;
+        activation=positive==1?t.vertexFaceContactGap(pair.a,t.face(pair.b),band):
+                               t.edgeContactGap(ids[0],ids[1],ids[2],ids[3],band);
+    }
+}
+double DatPair::gap(const std::array<double,4>& supports,double& minus) const {
+    auto middle=supports.begin()+positive;
+    minus=*std::max_element(middle,supports.end());
+    return *std::min_element(supports.begin(),middle)-minus;
+}
+double DatPair::reserve(const Topology& t,const ContactBatch& batch,double gap,bool skinCertified) const {
+    // Keep a relative reserve for small positive gaps. Retain the full
+    // skin offset when the fixed body is covered by the query ball.
+    auto a=t.vertexMesh[ids[0]],b=t.vertexMesh[ids[positive]];
+    double value=batch.separationReserve==separationEpsilon?std::min(separationEpsilon,gap*.1):batch.separationReserve;
+    value=std::max(value,std::min(t.skinOffset(a,b),gap*(skinCertified?1.:.9)));
+    if(a==b&&!t.meshes[a].solid&&!(activation==0&&batch.keepZeroGapReserve))
+        value=std::min(value,activation*.1);
+    return value;
+}
 void PreparedDat::prepare(const Topology& t,const Soa3& ref,const ContactBatch& batch,double gamma,
                           const std::vector<uint32_t>& movingColliders,const Soa3* intent,const ContactExecutor& executor) {
     SpeedScope profile(SpeedKernel::DatPrepare);
@@ -46,25 +78,22 @@ void PreparedDat::prepare(const Topology& t,const Soa3& ref,const ContactBatch& 
     auto preparePartition=[&](uint32_t partition){auto& part=partitions[partition];
     for(size_t p=batch.candidates.size()*partition/count;p<batch.candidates.size()*(partition+1)/count;++p){
         const auto& pair=batch.candidates[p];const auto& prepared=batch.datPlanes[p];
-        std::array<uint32_t,4> ids;unsigned positive=1;
-        if(pair.type==PairType::VertexFace){auto f=t.face(pair.b);ids={pair.a,f[0],f[1],f[2]};}
-        else {ids={t.edgeA[pair.a],t.edgeB[pair.a],t.edgeA[pair.b],t.edgeB[pair.b]};positive=2;}
-        double plus=1e100,minus=-1e100,approachPlus=0,approachMinus=0;bool movingPlus=false,movingMinus=false;
-        for(unsigned k=0;k<4;++k)if(k<positive){plus=std::min(plus,prepared.supports[k]);movingPlus|=active(ids[k]);
-            if(intent&&active(ids[k]))approachPlus=std::max(approachPlus,-dot(prepared.normal,intent->get(ids[k])));}
-            else {minus=std::max(minus,prepared.supports[k]);movingMinus|=active(ids[k]);
-                if(intent&&active(ids[k]))approachMinus=std::max(approachMinus,dot(prepared.normal,intent->get(ids[k])));}
-        double gap=plus-minus;
+        DatPair corners(t,batch,pair);
+        const auto& ids=corners.ids;
+        auto positive=corners.positive;
+        double minus, gap=corners.gap(prepared.supports,minus);
         if(!(gap>0)||length(prepared.normal)<.5){++part.uncertified;for(auto v:ids)if(active(v))part.frozen.push_back(v);continue;}
-        double reserve=batch.separationReserve==separationEpsilon?std::min(separationEpsilon,gap*.1):batch.separationReserve;
-        // Retain the skin offset after reaching it; near-skin admission keeps
-        // its existing geometric certificate and advances under contact force.
-        reserve=std::max(reserve,std::min(t.skinOffset(t.vertexMesh[ids[0]],t.vertexMesh[ids[positive]]),gap*(bodySkinCertified?1.:.9)));
-        double activation=pair.gap;
-        if(activation<0){double band=t.meshes[t.vertexMesh[ids[0]]].halfThickness+t.meshes[t.vertexMesh[ids[positive]]].halfThickness+batch.clearance;
-            activation=pair.type==PairType::VertexFace?t.vertexFaceContactGap(pair.a,t.face(pair.b),band):t.edgeContactGap(ids[0],ids[1],ids[2],ids[3],band);}
-        if(t.vertexMesh[ids[0]]==t.vertexMesh[ids[positive]]&&!t.meshes[t.vertexMesh[ids[0]]].solid&&
-           !(activation==0&&batch.keepZeroGapReserve))reserve=std::min(reserve,activation*.1);
+        double reserve=corners.reserve(t,batch,gap,bodySkinCertified);
+        double approachPlus=0,approachMinus=0;bool movingPlus=false,movingMinus=false;
+        for(unsigned k=0;k<4;++k)if(active(ids[k])){
+            if(k<positive){
+                movingPlus=true;
+                if(intent)approachPlus=std::max(approachPlus,-dot(prepared.normal,intent->get(ids[k])));
+            }else{
+                movingMinus=true;
+                if(intent)approachMinus=std::max(approachMinus,dot(prepared.normal,intent->get(ids[k])));
+            }
+        }
         // Static features retain their full side; two movable sides split slack.
         double lambda=movingPlus&&movingMinus?.5:movingPlus?0:1;
         if(movingPlus&&movingMinus&&approachPlus+approachMinus>0){
@@ -254,67 +283,52 @@ DatResult truncate(const Topology& t, const Soa3& ref, const Soa3& dx, const Con
     size_t first=batch.candidates.size()*partition/partitions,last=batch.candidates.size()*(partition+1)/partitions;
     for (size_t pairIndex=first;pairIndex<last;++pairIndex) {
         const auto& pair=batch.candidates[pairIndex];
-        std::array<uint32_t, 4> ids;
-        int positive = 1;
-        Vec3 cp, cn;
-        double activationGap;
-        if (pair.type == PairType::VertexFace) {
-            auto f = t.face(pair.b);
-            double gap=t.meshes[t.vertexMesh[pair.a]].halfThickness+t.meshes[t.faceMesh[pair.b]].halfThickness+batch.clearance;
-            activationGap=pair.gap>=0?pair.gap:t.vertexFaceContactGap(pair.a,f,gap);
-            if(!prepared){bool sewn=false,incident=false;for(auto v:f){sewn|=t.isStitched(pair.a,v);incident|=v==pair.a;}
-                if(incident||(activationGap==0&&t.vertexMesh[pair.a]==t.faceMesh[pair.b]&&!t.meshes[t.vertexMesh[pair.a]].solid&&!sewn))continue;}
-            ids = {pair.a, f[0], f[1], f[2]};
-            if(!prepared){cp = ref.get(pair.a);
-                cn = closestSurfaceTriangle(t,ref,pair.b,cp).point;}
-        } else {
-            ids = {t.edgeA[pair.a], t.edgeB[pair.a], t.edgeA[pair.b], t.edgeB[pair.b]};
-            double gap=t.meshes[t.edgeMesh[pair.a]].halfThickness+t.meshes[t.edgeMesh[pair.b]].halfThickness+batch.clearance;
-            activationGap=pair.gap>=0?pair.gap:t.edgeContactGap(ids[0],ids[1],ids[2],ids[3],gap);
-            if(!prepared){bool sewn=false,incident=false;for(unsigned a=0;a<2;++a)for(unsigned b=2;b<4;++b){
-                sewn|=t.isStitched(ids[a],ids[b]);incident|=ids[a]==ids[b];}
-            if(incident||(activationGap==0&&t.edgeMesh[pair.a]==t.edgeMesh[pair.b]&&!t.meshes[t.edgeMesh[pair.a]].solid&&!sewn))continue;
-            auto c = closestSurfaceEdges(ref.get(ids[0]), ref.get(ids[1]), ref.get(ids[2]), ref.get(ids[3]),
-                t.arbitraryCollider(t.edgeMesh[pair.a])||t.arbitraryCollider(t.edgeMesh[pair.b]));
-            cp = c.a;
-            cn = c.b;}
-            positive = 2;
+        DatPair corners(t,batch,pair);
+        const auto& ids=corners.ids;
+        auto positive=corners.positive;
+        Vec3 cp,cn;
+        if(!prepared){
+            bool sewn=false,incident=false;
+            for(unsigned a=0;a<positive;++a)for(unsigned b=positive;b<4;++b){
+                sewn|=t.isStitched(ids[a],ids[b]);incident|=ids[a]==ids[b];
+            }
+            auto a=t.vertexMesh[ids[0]],b=t.vertexMesh[ids[positive]];
+            if(incident||(corners.activation==0&&a==b&&!t.meshes[a].solid&&!sewn))continue;
+            if(positive==1){
+                cp=ref.get(pair.a);
+                cn=closestSurfaceTriangle(t,ref,pair.b,cp).point;
+            }else{
+                auto c=closestSurfaceEdges(ref.get(ids[0]),ref.get(ids[1]),ref.get(ids[2]),ref.get(ids[3]),
+                    t.arbitraryCollider(a)||t.arbitraryCollider(b));
+                cp=c.a;
+                cn=c.b;
+            }
         }
         if (mode == BoundMode::Spherical) {
             for (auto id : ids)result.radius[id] = std::min(result.radius[id], pair.distance);
             continue;
         }
         Vec3 n = prepared?batch.datPlanes[pairIndex].normal:unit(cp - cn);
-        double plus = 1e100, minus = -1e100, approachPlus = 0, approachMinus = 0;
-        bool pairMoving=false;for(auto id:ids)pairMoving|=moving[id]!=0;
-        if(commonFraction)approachPlus=approachMinus=-1e100;
-        for (int k = 0; k < 4; ++k) {
-            // Translate supports to the closest feature. Avoid subtracting
-            // metre-scale projections to decide a sub-nanometre gap.
-            double support = prepared?batch.datPlanes[pairIndex].supports[k]:dot(n, ref.get(ids[k])-cp);
-            if (k < positive) {
-                plus = std::min(plus, support);
-                if(pairMoving)approachPlus = std::max(approachPlus, -dot(n, dx.get(ids[k])));
-            } else {
-                minus = std::max(minus, support);
-                if(pairMoving)approachMinus = std::max(approachMinus, dot(n, dx.get(ids[k])));
-            }
-        }
-        double gap = plus - minus;
+        // Project relative to the closest feature to retain small gaps.
+        std::array<double,4> supports;
+        if(prepared)supports=batch.datPlanes[pairIndex].supports;
+        else for(unsigned k=0;k<4;++k)supports[k]=dot(n,ref.get(ids[k])-cp);
+        double minus,gap=corners.gap(supports,minus);
         if (gap <= 0 || length(n) < .5) {
             ++result.uncertified;
             for (auto id : ids)
                 limit(id,0);
             continue;
         }
+        bool pairMoving=false;for(auto id:ids)pairMoving|=moving[id]!=0;
         if(!pairMoving){++stationary;continue;}
-        // Binary64 oracle can certify much smaller gaps than Warp's FP32
-        // profile. Keep a relative reserve instead of freezing separating
-        // motion when a valid positive gap falls below the nominal band.
-        double reserve = batch.separationReserve==separationEpsilon?std::min(separationEpsilon,gap*.1):batch.separationReserve;
-        reserve=std::max(reserve,std::min(t.skinOffset(t.vertexMesh[ids[0]],t.vertexMesh[ids[positive]]),gap*.9));
-        if(t.vertexMesh[ids[0]]==t.vertexMesh[ids[positive]]&&!t.meshes[t.vertexMesh[ids[0]]].solid&&
-           !(activationGap==0&&batch.keepZeroGapReserve))reserve=std::min(reserve,activationGap*.1);
+        double approachPlus=commonFraction?-1e100:0,approachMinus=approachPlus;
+        for(unsigned k=0;k<4;++k){
+            double speed=dot(n,dx.get(ids[k]));
+            if(k<positive)approachPlus=std::max(approachPlus,-speed);
+            else approachMinus=std::max(approachMinus,speed);
+        }
+        double reserve=corners.reserve(t,batch,gap);
         if(commonFraction){double approach=approachPlus+approachMinus;
             double fraction=approach>0?std::clamp(gamma*(gap-reserve)/approach,0.,1.):1;
             for(auto id:ids)limit(id,fraction);
@@ -323,8 +337,8 @@ DatResult truncate(const Topology& t, const Soa3& ref, const Soa3& dx, const Con
                margin = std::min(.5, std::max(.05, reserve / gap));
         lambda = std::clamp(lambda, margin, 1 - margin);
         double plane = minus + lambda * gap;
-        for (int k = 0; k < 4; ++k) {
-            double support=prepared?batch.datPlanes[pairIndex].supports[k]:dot(n,ref.get(ids[k])-cp);
+        for (unsigned k = 0; k < 4; ++k) {
+            double support=supports[k];
             double sign = k < positive ? 1 : -1, s0 = sign * (support - plane) - reserve,
                    d = sign * dot(n, dx.get(ids[k]));
             double f = 1;

@@ -13,6 +13,16 @@ struct DatWorkspace {
     struct Partition { std::vector<double> fractions, radius; std::vector<uint32_t> touched; uint32_t uncertified=0; };
     std::vector<Partition> partitions;
 };
+// The same two sets of corners and separation reserve apply to the
+// per-vertex bounds, a coupled weld and the final displacement check.
+struct DatPair {
+    std::array<uint32_t,4> ids;
+    unsigned positive;
+    double activation;
+    DatPair(const Topology&,const ContactBatch&,const Candidate&);
+    double gap(const std::array<double,4>& supports, double& minus) const;
+    double reserve(const Topology&,const ContactBatch&,double gap,bool skinCertified=false) const;
+};
 // Fixed half-spaces and query-band ball, relative to ONE detection anchor.
 // Each vertex owns its constraints; color proposals consume remaining slack.
 struct PreparedDat {

@@ -117,6 +117,7 @@ class SeamGaps:
                 drawing.append((direct[pair], direct[pair]) if pair in direct
                                else (min(owners[root]), max(owners[root])))
                 memberships.extend((seam, index) for seam in sorted(owners[root]))
+        self._edge_pairs = len(pairs)
         designed = [0.] * len(pairs)
         self._surface = []
         for chain, frame in surface:
@@ -141,7 +142,11 @@ class SeamGaps:
         self._starts = np.flatnonzero(np.r_[True, np.diff(ordered) != 0]) if len(ordered) else np.empty(0, int)
         self._active = ordered[self._starts]
 
-    def measure(self, positions, max_gap=MAX_SEAM_GAP):
+    def measure(self, positions, max_gap=MAX_SEAM_GAP, *, sewing=False):
+        """During sewing, ordinary edges share a position only after joining.
+
+        Surface stitches, garment checks and export keep their gap tolerance.
+        """
         pos = np.asarray(positions)
         delta = pos[self.pairs[:, 0]] - pos[self.pairs[:, 1]]
         distances = np.sqrt(np.einsum('ij,ij->i', delta, delta))
@@ -156,8 +161,11 @@ class SeamGaps:
             members = distances[self._pair]
             maxima[self._active] = np.maximum.reduceat(members, self._starts)
             means[self._active] = np.add.reduceat(members, self._starts) / self._counts[self._active]
-        return Gaps(maxima, means, distances, maxima > max_gap,
-                    float(distances.max(initial=0)))
+        opened = maxima > max_gap
+        if sewing and self._edge_pairs:
+            separate = (self._pair < self._edge_pairs) & (members > 0)
+            opened[self._active] |= np.logical_or.reduceat(separate, self._starts)
+        return Gaps(maxima, means, distances, opened, float(distances.max(initial=0)))
 
     def open_seams(self, gaps):
         return {sid: float(gap) for sid, gap, opened in zip(self.seams, gaps.maxima, gaps.open) if opened}
