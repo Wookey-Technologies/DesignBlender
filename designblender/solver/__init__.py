@@ -106,6 +106,12 @@ class Simulation(Protocol):
     """A running simulation. Use it from one thread at a time."""
 
     def step(self, seconds: float) -> None: ...
+    def hang(self, iterations: int) -> np.ndarray:
+        """Relax the sewn cloth together. Return a checked shape or raise SolverError."""
+        ...
+    def end_hang(self, keep: bool) -> None:
+        """Resume stepping from the latest shape, or restore the shape before hang."""
+        ...
     def positions(self) -> np.ndarray: ...  # (n, 3)
     def sewn(self) -> bool: ...  # every seam is closed
     def motion(self) -> float: ...  # furthest move in the last step, meters

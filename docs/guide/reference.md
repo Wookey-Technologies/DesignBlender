@@ -570,10 +570,24 @@ Click **Simulate** to sew and drape. The same **Simulate/Stop** action is at the
 start of the 3D View header, including when the sidebar is scrolled. This is separate from Blender's timeline
 Play button. **Gravity** can be changed while running: turn it off to close
 seams before letting the garment hang. **Floor** stops cloth at world height 0;
-its change takes effect at the next start. **Stop When Settled** ends the run
-when seams have closed and the cloth rests. Turn it off if you want time to fit
-or pull the cloth after it rests. Click **Stop** or press **Esc** to keep the
-current shape. Click **Simulate** again to continue, even after saving and
+its change takes effect at the next start.
+
+With **Stop When Settled** on, once the seams close and the cloth rests, the
+panel says **Letting the fabric hang**. Watch the folds and hem as the fabric
+takes its final shape. Stiff cloth can flare out a little more. Pulling the
+cloth or changing Fit, pins, fabric, Steam or Gravity resumes simulation.
+Release a fabric slider to try the new fabric at the current Fit. Changing
+fabric keeps Fit relative to the pattern at the start of this run.
+Wind blowing on the cloth skips this last pass. Turn **Stop When Settled**
+off to keep working after the cloth rests.
+
+If the last pass would open a seam, let cloth pass through a surface or
+exceed the solver's memory limit, Simulate keeps the first resting shape.
+If the panel says **Mesh too dense for the final pass**, increase Particle
+Distance and simulate again to try the last pass with fewer points.
+
+Click **Stop** or press **Esc** to keep the latest shape, even while the
+fabric hangs. Click **Simulate** again to continue, even after saving and
 reopening the file. A fold may shift or one stitch may open a little to
 give the seam room to close. A stopped lining stays with its shell. If you
 stop before the first step, the next run still starts from the same placement.

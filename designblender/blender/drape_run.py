@@ -226,10 +226,10 @@ def keep(run, root, obj, factor, settled):
     return unchanged
 
 
-def before_save(run):
+def before_save(run, saved):
     """What `after_save` puts back, so that the run can go on."""
     root, obj = bpy.data.objects[run.root], bpy.data.objects[run.shape]
-    return root[store.PROPERTY], shape_object.size_state(obj), run.saved, run.hold_key
+    return root[store.PROPERTY], shape_object.size_state(obj), saved, run.hold_key
 
 
 def after_save(run, state):

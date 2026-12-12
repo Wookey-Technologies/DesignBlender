@@ -38,6 +38,25 @@ def sheet(unit):
 
 
 class TinyClothTest(unittest.TestCase):
+    def test_hang_and_resume_with_steam_pin_tack_elastic_and_pressure(self):
+        def replay(unit):
+            data = sheet(unit)
+            sim = solver.backend().start(data, gravity=0.)
+            self.addCleanup(sim.close)
+            sim.set_rest_scale(1.001)
+            sim.set_triangle_rest_scales(np.full(len(data.triangles), .999))
+            for _ in range(12):
+                sim.step(STEP)
+            before = sim.positions()
+            settled = sim.hang(4)
+            self.assertGreater(np.max(np.abs(settled - before)), 0.)
+            sim.end_hang(True)
+            sim.step(STEP)
+            return np.array([settled, sim.positions()]) / unit
+
+        np.testing.assert_array_equal(replay(1.), replay(1 / 64))
+        self.assertTrue(np.isfinite(replay(16.)).all())
+
     def test_pocket_stands_off_by_the_scaled_contact_gap(self):
         garment, _, _ = coupon(frozen=True)
         editing.scale_garment(garment, 1 / 64)

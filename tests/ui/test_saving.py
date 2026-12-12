@@ -100,6 +100,52 @@ def test_saving_during_fit_keeps_the_reached_size_and_continues(ui):
     tidy()
 
 
+def test_saving_a_fabric_change_during_hanging_keeps_fit_and_one_undo(ui):
+    import threading
+    from unittest.mock import patch
+    from designblender.blender import fabric_panels
+    from designblender.solver import sansar_clothfit
+
+    root, _ = _scene()
+    text = root[store.PROPERTY]
+    rest = shape_object.read(shape_object.find(root)).rest
+    free_drape()
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Before changing fabric')
+    ready, resume = threading.Event(), threading.Event()
+    solve = sansar_clothfit._Simulation.hang
+
+    def hold(simulation, count):
+        ready.set()
+        resume.wait()
+        return solve(simulation, count)
+
+    try:
+        with patch.object(sansar_clothfit._Simulation, 'hang', hold):
+            start(ui)
+            first = simulate._runner
+            bpy.context.window_manager.designblender_fit = 110
+            bpy.context.scene.designblender_simulation.stop_when_settled = True
+            yield from until(lambda: ready.is_set() and first.shown_scale == 1.10, 'hanging at 110%')
+            bpy.context.scene.designblender_fabric.fabric_bend_warp += 12
+            fabric_panels._forget_field_edit()
+            saved = save_and_read(ui)[root.name]
+            np.testing.assert_allclose(saved.shape.rest, rest * 1.10, atol=1e-7)
+            resume.set()
+        yield from until(lambda: not simulate.running(), 'settling with the new fabric')
+        assert 'Pattern fitted to 110%' in simulate.summary(bpy.context)
+        same_after_stop(saved, root)
+        with ui.context():
+            bpy.ops.ed.undo()
+        yield
+        assert state.root(bpy.context)[store.PROPERTY] == text
+    finally:
+        resume.set()
+        if simulate.running():
+            yield from stop(ui)
+        tidy()
+
+
 def test_saving_during_simulate_keeps_the_drape_body_and_new_pins(ui):
     set_up(distance=.04)
     root = state.root(bpy.context)
