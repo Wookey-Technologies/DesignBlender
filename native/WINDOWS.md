@@ -77,8 +77,10 @@ Keep the output for the [Mac comparison](PACKAGING.md#compare-the-drape).
 Run `scripts\test_ui.bat` separately when the desktop is available. Leave
 the Blender window alone while the tests send mouse and keyboard events.
 The launcher uses a temporary profile to protect **Recover Last Session**.
-Save the console output because it removes its log on exit. Expect
-`UI TESTS PASSED` and a zero exit code.
+An uncaught Python startup error makes Blender exit with code 1. On failure
+the launcher prints the path to the saved `build\ui-*.log`. On success
+expect `UI TESTS PASSED`, a zero exit code and no leftover log. The private
+profile is removed in either case.
 
 ## Clean PC
 
