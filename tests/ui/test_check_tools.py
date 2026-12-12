@@ -272,6 +272,30 @@ def test_simulate_refusal_names_pieces_and_marks_the_crossing(ui):
     check_tools.clear_state()
 
 
+def test_check_finished_mesh_shows_crossing_on_the_shell(ui):
+    from blender.test_check_tools import _make_cylinder_object, _make_draped_tube
+    from designblender.blender import finished_mesh
+    from status_helpers import panel_content, panel_picture
+
+    _clear_scene()
+    root, _, _ = _make_draped_tube()
+    bpy.context.scene.designblender.body = _make_cylinder_object('Dress form')
+    obj, _ = finished_mesh.create(root, store.load(root))
+    obj.name = 'Linen skirt'
+    obj.location.x += .042
+    yield from _setup_3d_view(ui, target=(0., 0., .5), distance=1.05)
+    ui.region.data.view_rotation = Euler((1.25, 0, -1.1), 'XYZ').to_quaternion()
+    with ui.context():
+        assert bpy.ops.designblender.check_garment() == {'FINISHED'}
+    yield
+    assert check_tools.current(bpy.context, root)
+    assert len(check_tools._marks[0])
+    content = panel_content(check_tools.DESIGNBLENDER_PT_checks, ui)
+    text = ' '.join(label for label, _, _ in content.labels)
+    assert 'Linen skirt crosses Dress form' in text, text
+    yield from panel_picture(ui, check_tools.DESIGNBLENDER_PT_checks, 'finished-crossing')
+
+
 def test_check_stale_results_hide_old_ok_and_warn_at_finish(ui):
     from unittest.mock import patch
     from designblender.blender import finished_mesh

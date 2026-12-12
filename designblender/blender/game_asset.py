@@ -523,7 +523,7 @@ class DESIGNBLENDER_OT_stop_game_asset(Operator):
         return {'FINISHED'}
 
 
-def export(context, root, path, kind, separate):
+def export(context, root, path, kind, separate, report=None):
     """Write the levels and their armature. Returns the files written."""
     objects = levels(root)
     if not objects:
@@ -547,6 +547,12 @@ def export(context, root, path, kind, separate):
         if rig:
             rig.hide_viewport = False
             rig.hide_set(False)
+        from . import finish_checks
+        for warning in finish_checks.export_warnings(context, root, objects):
+            if report:
+                report({'WARNING'}, warning)
+            else:
+                print(warning)
         for group, target in zip(groups, targets):
             for other in layer.objects:
                 other.select_set(other in group or other == rig)
@@ -586,7 +592,7 @@ class _Export(ExportHelper):
 
     def execute(self, context):
         try:
-            files = export(context, state.root(context), self.filepath, self.kind, self.separate)
+            files = export(context, state.root(context), self.filepath, self.kind, self.separate, self.report)
         except (placement.PlacementError, RuntimeError, OSError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}

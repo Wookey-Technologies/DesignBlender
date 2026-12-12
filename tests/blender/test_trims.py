@@ -187,6 +187,24 @@ class TrimBlenderTest(unittest.TestCase):
         self.assertEqual(checks.check_body_penetration(bp, bt, tp).count, 0)
         self.assertEqual(len(tree(bp, bt).overlap(tree(tp, tt))), 0)
 
+    def test_check_names_a_crossing_binding_separately_from_the_finished_cloth(self):
+        from blender.test_check_tools import _make_cylinder_object, _make_draped_tube
+        from designblender.blender import check_tools, finish_checks
+        root, _, _ = _make_draped_tube()
+        garment = store.load(root)
+        trims.add_trim(garment, [garment.pieces[0].outline[0].id], kind='binding', width=.006)
+        store.save(root, garment)
+        target = _make_cylinder_object('Form')
+        bpy.context.scene.designblender.body = target
+        finished_mesh.create(root, garment)
+        binding = trim_mesh.find(root)
+        binding.location.y += .05
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        finding, = [f for f in check_tools._findings if f.count]
+        self.assertIn(binding.name, finding.message)
+        self.assertIn(target.name, finding.message)
+        self.assertEqual(finish_checks.export_warnings(bpy.context, root), [finding.message])
+
     def test_trim_does_not_change_solver_input(self):
         from designblender import solver
         self.shape()

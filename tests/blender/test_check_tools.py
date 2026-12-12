@@ -177,6 +177,72 @@ class CheckToolsTest(unittest.TestCase):
         self.assertEqual(bpy.ops.ed.undo(), {"FINISHED"})
         self.assertEqual(bpy.context.mode, "OBJECT")
 
+    def test_finished_crossing_marks_only_the_evaluated_surface_and_warns_at_export(self):
+        from designblender.blender import finish_clearance, finished_mesh
+        root, cloth, _ = _make_draped_tube()
+        target = _make_cylinder_object('Dress form', radius=.206, segs=96)
+        bpy.context.scene.designblender.body = target
+        root.designblender_finish.density = 0
+        obj, _ = finished_mesh.create(root, store.load(root))
+        obj.name = 'Hand shaped coat'
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertFalse(any(f.count for f in check_tools._findings))
+        # Small enough that the automatic clearance budget could erase this edit.
+        for v in obj.data.vertices:
+            if v.co.y < -.17:
+                v.co.y += .006
+        obj.data.update()
+        bpy.context.view_layer.update()
+        self.assertFalse(check_tools.current(bpy.context, root))
+        hand = finish_clearance.shape(obj.data)
+        drape = shape_object.read(cloth).positions
+        finished_mesh.create(root, store.load(root))
+        root.designblender_finish.thickness = False
+        root.designblender_finish.thickness = True
+        np.testing.assert_allclose(finish_clearance.shape(obj.data), hand, atol=1e-7)
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        finding, = [f for f in check_tools._findings if f.count]
+        self.assertEqual(finding.kind, 'finished_crossing')
+        for word in (obj.name, target.name, 'Front', 'crosses', 'near'):
+            self.assertIn(word, finding.message)
+        self.assertEqual(len(check_tools._marks[0]), finding.count)
+        self.assertEqual(len(finding.vertices), 0)
+        self.assertTrue(check_tools.current(bpy.context, root))
+
+        # Export checks again, even with the finish hidden and old results gone.
+        finished_mesh.show(root, False)
+        check_tools.clear_state()
+        with tempfile.TemporaryDirectory() as folder:
+            for version in ('V1', 'V2'):
+                path = os.path.join(folder, version + '.glb')
+                warnings = sansar_export.export(bpy.context, root, path, format=version)
+                self.assertTrue(any(finding.message in warning for warning in warnings), warnings)
+                self.assertTrue(obj.hide_viewport)
+        np.testing.assert_array_equal(shape_object.read(cloth).positions, drape)
+        np.testing.assert_allclose(finish_clearance.shape(obj.data), hand, atol=1e-7)
+
+    def test_finished_checks_follow_the_live_shell_and_body(self):
+        from designblender.blender import finished_mesh
+        root, _, _ = _make_draped_tube()
+        target = _make_cylinder_object('Mannequin', radius=.2)
+        bpy.context.scene.designblender.body = target
+        obj, _ = finished_mesh.create(root, store.load(root))
+        shell = finished_mesh._modifier(obj, 'SOLIDIFY')
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertFalse(any(f.count for f in check_tools._findings))
+        shell.thickness = .04
+        bpy.context.view_layer.update()
+        self.assertFalse(check_tools.current(bpy.context, root))
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertTrue(any(obj.name in f.message and f.count for f in check_tools._findings))
+        target.data.transform(Matrix.Scale(.7, 4))
+        target.data.update()
+        bpy.context.view_layer.update()
+        self.assertFalse(check_tools.current(bpy.context, root))
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertFalse(any(f.count for f in check_tools._findings))
+        self.assertIsNone(check_tools._marks)
+
     def test_missing_body_is_not_a_pass_and_changes_outdate_results(self):
         context = bpy.context
         root, obj, _ = _make_draped_tube()

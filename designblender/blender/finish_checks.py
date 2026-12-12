@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Check the actual finished triangles against the body in its current pose."""
+
+import numpy as np
+from mathutils.bvhtree import BVHTree
+
+from ..core import checks
+from . import body, finish_clearance, finished_mesh, shape_object, store, surface_parts
+
+
+def objects(root):
+    """Details follow the simulated cloth when the finish is turned off."""
+    obj = finished_mesh.find(root)
+    if not obj:
+        return []
+    result = [obj]
+    if root.get(finished_mesh._SHOW):
+        marks = [kind.MARK for kind in surface_parts.kinds()]
+        result.extend(o for o in root.children if o.type == 'MESH' and any(o.get(m) for m in marks))
+    return result
+
+
+def _affected(points, triangles, tree, surface):
+    bp, bt, _ = surface
+    cloth = BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
+    pairs = np.asarray(cloth.overlap(tree), int).reshape(-1, 2)
+    if len(pairs):
+        # Reject mere edge contact using the same test as the simulated cloth.
+        hit = checks._triangles_intersect(
+            np.concatenate((points, bp)), np.concatenate((triangles, bt + len(points))),
+            pairs[:, 0], pairs[:, 1] + len(triangles))
+        if hit.any():
+            return np.unique(pairs[hit, 0]), 'crosses'
+    distance, _ = finish_clearance._signed(tree, points, surface)
+    # Blender's overlap test skips coplanar faces. Test just the contact area.
+    touching = np.flatnonzero((np.abs(distance) <= 1e-10)[triangles].any(axis=1))
+    if len(touching):
+        found = checks.check_surface_crossings(points, triangles[touching], bp, bt)
+        if found.count:
+            return touching[found.triangles], 'crosses'
+    inside = finish_clearance.enclosed(points, triangles, bp, bt, distance < -1e-10)
+    return np.flatnonzero(inside[triangles].any(axis=1)), 'is inside'
+
+
+def _piece(obj, data, face, names):
+    attribute = data.attributes.get(shape_object._PIECE)
+    if attribute and attribute.domain == 'FACE':
+        index = attribute.data[data.loop_triangles[face].polygon_index].value
+        pieces = obj.data.get(finished_mesh._PIECES, ())
+        if 0 <= index < len(pieces) and pieces[index] in names:
+            return ' on ' + names[pieces[index]]
+    return ''
+
+
+def findings(context, root, collision, levels=()):
+    """Keep world triangles for drawing. Evaluated indices cannot select drape points."""
+    items = [*objects(root), *levels]
+    if not items or collision is None:
+        return []
+    target = context.scene.designblender.body
+    bp, bt = collision.positions, collision.triangles
+    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
+    surface = bp, bt, checks._body_normals(bp, bt)[:4]
+    names = {p.id: p.name for p in store.load(root).pieces}
+    result = []
+    with finish_clearance.enabled(context, items):
+        graph = context.evaluated_depsgraph_get()
+        for obj in items:
+            evaluated = obj.evaluated_get(graph)
+            data = evaluated.data
+            if not evaluated.is_evaluated:
+                message = f'Enable {obj.name} in this view layer to check it against {target.name}.'
+                result.append(checks.Finding('finished_crossing', 'Finished triangles', message,
+                                              0, np.empty(0, int), skipped=True))
+                continue
+            if not len(data.polygons):
+                continue
+            world = np.array(evaluated.matrix_world)
+            points = finish_clearance._positions(data) @ world[:3, :3].T + world[:3, 3]
+            triangles = finish_clearance._triangles(data)
+            faces, problem = _affected(points, triangles, tree, surface)
+            if not len(faces):
+                continue
+            marks = points[triangles[faces]]
+            piece = _piece(obj, data, int(faces[0]), names)
+            near = ', '.join(f'{v:.4f}' for v in marks[0].mean(axis=0))
+            message = f'{obj.name} {problem} {target.name}{piece} near ({near}) m in world space.'
+            result.append(checks.Finding('finished_crossing', 'Finished triangles', message,
+                                          len(faces), np.empty(0, int), detail={'marks': marks, 'object': obj.name}))
+    return result
+
+
+def export_warnings(context, root, levels=()):
+    """Recheck now, even if the user never ran Check Garment."""
+    target = context.scene.designblender.body
+    if not target or (not levels and not finished_mesh.find(root)):
+        return []
+    try:
+        collision = body.read(context, target)
+    except body.BodyError as error:
+        return [f'Could not check the finished mesh against {target.name}. {error}']
+    return [f.message for f in findings(context, root, collision, levels)]

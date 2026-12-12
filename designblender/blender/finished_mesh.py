@@ -163,11 +163,14 @@ def _set_density(self, value):
 
 def _clearance(obj):
     from . import finish_armature, finish_clearance, finish_edits, surface_parts
-    with finish_edits.automatic(obj):
-        if obj.get(finish_armature._RIG):
-            finish_armature.clearance(obj)
-        else:
-            finish_clearance.correct(obj)
+    attached = obj.get(finish_armature._RIG)
+    if (obj.mode == 'OBJECT' and (attached or obj.data.get(finish_clearance._BODY))
+            and finish_edits.tracked_layout(obj.data)):
+        with finish_edits.automatic(obj), finish_edits.before_sculpt(obj.data):
+            if attached:
+                finish_armature.clearance(obj)
+            else:
+                finish_clearance.correct(obj)
     surface_parts.moved(obj.parent)
 
 

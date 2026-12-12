@@ -285,6 +285,24 @@ class OddAvatarTest(unittest.TestCase):
         self.assertEqual(document.dumps(store.load(root)), before)
         self.assertEqual(set(bpy.data.objects), objects)
 
+    def test_coarse_tshirt_clears_person_after_finishing_and_refitting(self):
+        context = bpy.context
+        avatar = odd_avatars.build('person')
+        root, _ = dressing.start(context, avatar, 'tshirt')
+        dressing.coarsen(root)
+        result = dressing.simulate(context, fit=1.03)
+        self.assertFalse(result.refused, result.refused)
+        dressing.inspect(context, root, result)
+        self.assertFalse(result.problems, result.problems)
+        self.assertEqual(dressing.finish(context, root), '')
+
+        other = avatar.object.copy()
+        other.data = avatar.object.data.copy()
+        other.data.transform(Matrix.Scale(.98, 4))
+        context.scene.collection.objects.link(other)
+        context.view_layer.update()
+        self.assertEqual(dressing.rebuild(context, root, other), '')
+
     def test_turned_snake_can_be_dressed_finished_rebuilt_and_exported(self):
         avatar = odd_avatars.build('snake')
         matrix = Matrix.Translation((1, -2, .3)) @ Matrix.Rotation(.7, 4, 'Z')

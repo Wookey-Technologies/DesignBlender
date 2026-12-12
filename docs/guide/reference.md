@@ -1172,8 +1172,7 @@ it has no layer or pressure settings.
 ## Checks and measuring
 
 In **3D View > DesignBlender > Checks**, click **Check Garment** before or after draping.
-Choose **Show > Simulated** first if a finished mesh is displayed: checks
-describe the simulated cloth. Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
+Read every result. **Inside body**, **Cloth crossings**, **Open seams**,
 **Seam lengths** and **Inside-out seams** check different problems. The checks
 show seam gaps in millimeters and flag gaps over 2 mm and flat length
 differences over 5%. No body chosen means the body check is skipped. A skipped check has not passed.
@@ -1185,6 +1184,13 @@ After a pattern edit that cannot be matched to the existing cloth, update the
 cloth before checking again. With no cloth yet, checks use the placed pieces.
 They include other garments set to **Simulate Too** or **Keep Still**. Surface contact
 alone is allowed. Crossings are marked in orange in the 3D view.
+
+With a body chosen, Check Garment also checks the finished mesh in the current
+pose, including smoothing, thickness and hand edits. Choose **Show > Finished**
+to see it and check its surface details, including piping and binding.
+**Finished triangles** names the object and body, gives a nearby point in
+world coordinates and marks the affected triangles in orange. Use the marks
+to inspect the finished surface. The selection icons apply to simulated cloth.
 
 A dart, pleat or cut can leave sewn neighbours overlapping by a fraction of a
 millimeter along their shared seam. Check Garment lists these overlaps, but you
@@ -1427,6 +1433,10 @@ Tight folded seams use a normal shell to avoid long thickness spikes.
 
 Corrections are limited by fabric thickness, edge size and nearby cloth layers.
 They do not repair cloth that was already inside the body, or fit a new pose.
+Sculpting goes back on after these corrections. If a hand edit reaches into
+the body, **Check Garment** shows where to adjust it.
+After hand changes to the mesh layout, or on an older mesh without edit
+tracking, changing Density or Thickness leaves the control points in place.
 Simulate again after moving or reposing the body, then update the finished mesh.
 With no usable body, finishing keeps the cloth as it is.
 
@@ -1468,6 +1478,8 @@ Use **Show** to inspect a level beside the original finished garment, then
 when present. By default each level gets its own file. Turning off **One File
 per Level** puts all levels in one file; they overlap until the engine's LOD
 system is configured. Export checks every destination before writing any level.
+It warns if the finished mesh or an exported level crosses the chosen body
+in the current pose. Inspect the named object before using the files.
 Choose a new name or move older exports first; existing files are kept.
 Exports include the current rig and skin weights,
 without animation clips. Check the pose and material in your destination
@@ -1496,6 +1508,8 @@ undo history, including on failure.
 
 The sidebar and file chooser both state **Source: simulated cloth**.
 Finished Mesh smoothing/thickness are not included in the export.
+Both versions warn if the separate finished mesh crosses the chosen body.
+You can still export the drape and adjust the finish later.
 Simulate on the intended body first. Version 1 refuses seam gaps over
 2 mm, using the same limit as sewing feedback and Check Garment. It welds the
 closed seam edges. Both formats check the GLB before writing.

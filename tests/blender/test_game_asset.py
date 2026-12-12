@@ -292,6 +292,26 @@ class GameAssetTest(unittest.TestCase):
         self.assertFalse(objects[0].hide_render)
         self.check_clean()
 
+    def test_export_warns_about_the_hidden_finish_and_crossing_level_by_name(self):
+        from blender.test_check_tools import _make_cylinder_object
+        root, _, _ = _make_draped_tube(radius=.21)
+        finished, _ = finished_mesh.create(root, store.load(root))
+        level, = make(root, (5000,))
+        self.assertTrue(finished.hide_viewport)
+        target = _make_cylinder_object('New body')
+        bpy.context.scene.designblender.body = target
+        target.location.x = .06
+        messages = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder, 'asset.glb'))
+            game_asset.export(bpy.context, root, path, 'GLTF', False,
+                              report=lambda level, text: messages.append(text))
+        for obj in (finished, level):
+            self.assertTrue(any(obj.name in text and target.name in text and 'near' in text
+                                for text in messages), messages)
+        self.assertTrue(finished.hide_viewport)
+        self.assertFalse(level.hide_viewport)
+
     def test_export_checks_all_actual_destinations_before_writing(self):
         root, _, _ = self.fixture()
         objects = make(root, (260, 120))

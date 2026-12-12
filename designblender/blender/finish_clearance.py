@@ -179,18 +179,55 @@ def _signed(tree, points, surface):
     return length, direction
 
 
+def enclosed(points, triangles, bp, bt, inside):
+    """Without a crossing, a whole connected patch must be inside or outside.
+
+    A folded sliver or a cap over a hole can give a wrong nearest normal.
+    Confirm suspicious patches by winding, once per patch.
+    """
+    if not inside.any():
+        return inside
+    parent = np.arange(len(points))
+    faces = triangles
+    while len(faces):
+        labels = parent[faces]
+        low = labels.min(axis=1)
+        np.minimum.at(parent, labels, low[:, None])
+        while not np.array_equal(parent, higher := parent[parent]):
+            parent = higher
+        faces = faces[labels.max(axis=1) != low]
+    patches, first = np.unique(parent[inside], return_index=True)
+    confirmed = checks.check_body_penetration(bp, bt, points[inside][first])
+    return inside & np.isin(parent, patches[confirmed.vertices])
+
+
+@contextmanager
+def enabled(context, objects):
+    """Blender returns the unmodified mesh for objects disabled in the viewport."""
+    hidden = [obj for obj in objects if obj.hide_viewport]
+    try:
+        for obj in hidden:
+            obj.hide_viewport = False
+        yield
+    finally:
+        for obj in hidden:
+            obj.hide_viewport = True
+        if hidden:
+            context.view_layer.update()
+
+
 def correct(obj):
     """Recheck actual modifier triangles. Keep edits by subtracting only our last move."""
-    with _own_shape(obj):
+    if not obj.data.get(_BODY) or obj.mode != 'OBJECT':
+        return
+    with enabled(bpy.context, [obj]), _own_shape(obj):
         _correct(obj)
 
 
 def _correct(obj):
     from . import finished_mesh
-    collision = obj.data.get(_BODY)
-    if collision is None or obj.mode != 'OBJECT':
-        return
     mesh = obj.data
+    collision = mesh[_BODY]
     world = np.array(shape_object.world_matrix(obj))
     if abs(np.linalg.det(world[:3, :3])) < 1e-20:
         return
@@ -214,21 +251,56 @@ def _correct(obj):
         return
     bp = _positions(collision) @ world[:3, :3].T + world[:3, 3]
     bt = _triangles(collision)
-    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
-    surface = bp, bt, checks._body_normals(bp, bt)[:4]
-    base = BVHTree.FromPolygons(source.tolist(), faces.tolist(), all_triangles=True)
     solid = next((m for m in obj.modifiers if m.type == 'SOLIDIFY'), None)
     size = float(np.linalg.norm(world[:3, :3], axis=0).max())
     thickness = abs(solid.thickness) * size if solid else 0
     fabric_thickness = abs(obj.get(finished_mesh._THICKNESS, thickness / size)) * size
-    limits, edges = finish.clearance_limits(source, faces, fabric_thickness)
-    distance, normal = _signed(tree, source, surface)
-    # Existing penetrations and stale drapes must not be pulled out of the body.
+    shell = thickness * (1 + abs(solid.offset)) if solid and solid.show_viewport else 0
     contact = mesh.attributes.get(_ELIGIBLE)
+    eligible = None
     if contact:
         eligible = np.empty(len(source), bool)
         contact.data.foreach_get('value', eligible)
-        eligible &= distance >= -limits
+    inverse = np.linalg.inv(world[:3, :3])
+    coords = shape(mesh) if previous else local
+
+    def write(position):
+        nonlocal coords
+        wanted = local + (position - source) @ inverse.T
+        if not np.array_equal(coords, wanted):
+            move(mesh, wanted)
+            coords = wanted
+
+    def evaluate(position):
+        write(position)
+        data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        return _positions(data) @ world[:3, :3].T + world[:3, 3], _triangles(data)
+
+    write(clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible))
+    if previous is None:
+        previous = mesh.attributes.new(_DELTA, 'FLOAT_VECTOR', 'POINT')
+    delta = (coords.astype(np.float32) - local).astype(np.float32)
+    previous.data.foreach_set('vector', delta.ravel())
+    mesh.update()
+    if key is not None:
+        _cache[key] = delta
+        while len(_cache) > 32:
+            _cache.popitem(last=False)
+
+
+def clear_frame(source, faces, bp, bt, evaluate, fabric_thickness, shell, eligible=None):
+    """Return corrected control points for one pose, all in world space.
+
+    evaluate(points) supplies the finished positions and triangles, including
+    the shell. Only points that cleared the body before welding may move.
+    """
+    tree = BVHTree.FromPolygons(bp.tolist(), bt.tolist(), all_triangles=True)
+    surface = bp, bt, checks._body_normals(bp, bt)[:4]
+    base = BVHTree.FromPolygons(source.tolist(), faces.tolist(), all_triangles=True)
+    limits, edges = finish.clearance_limits(source, faces, fabric_thickness)
+    distance, normal = _signed(tree, source, surface)
+    if eligible is not None:
+        eligible = eligible & (distance >= -limits)
     else:
         eligible = distance >= -1e-6
         baseline_hits = base.overlap(tree)
@@ -236,7 +308,6 @@ def _correct(obj):
             eligible[np.unique(faces[np.unique(np.array(baseline_hits)[:, 0])])] = False
     limits[~eligible] = 0
     # Do not let a correction pass through another fold, pocket or cloth layer.
-    shell = thickness * (1 + abs(solid.offset)) if solid and solid.show_viewport else 0
     for i in np.flatnonzero(eligible):
         start = Vector(source[i]) + Vector(normal[i]) * 1e-7
         hit, _, _, length = base.ray_cast(start, Vector(normal[i]), float(limits[i] * 2))
@@ -244,55 +315,53 @@ def _correct(obj):
             limits[i] = min(limits[i], max(0, min(length * .45, (length - shell) * .8)))
     required = np.zeros(len(source))
     amount = required.copy()
-    inverse = np.linalg.inv(world)
-    margin = max(1e-7, min(thickness, fabric_thickness) * .01)
-
-    def write(value):
-        position = source + normal * value[:, None]
-        coords = position @ inverse[:3, :3].T + inverse[:3, 3]
-        move(mesh, coords)
-        bpy.context.view_layer.update()
-        return coords.astype(np.float32).astype(float)
-
-    coords = write(amount) if previous and np.any(delta) else local.copy()
+    margin = max(1e-7, fabric_thickness * .01)
+    last = np.zeros(len(faces))
+    best, score = source, None
     for _ in range(12):
-        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-        data = evaluated.to_mesh()
-        try:
-            p = _positions(data) @ world[:3, :3].T + world[:3, 3]
-            t = _triangles(data)
-        finally:
-            evaluated.to_mesh_clear()
+        position = source + normal * amount[:, None]
+        p, t = evaluate(position)
         if not len(p) or not len(t):
             break
         garment = BVHTree.FromPolygons(p.tolist(), t.tolist(), all_triangles=True)
-        hits = garment.overlap(tree)
+        hits = np.asarray(garment.overlap(tree), int).reshape(-1, 2)
         # Original subdivision vertices cover each cloth component. Test all
         # crossing faces too; a whole component inside has no crossing faces.
-        indexes = [np.arange(min(len(source), len(p)))]
-        if solid and solid.show_viewport and len(p) >= 2 * len(source):
-            indexes.append(np.arange(len(p)//2, len(p)//2 + len(source)))
-        if hits:
-            indexes.append(t[np.unique(np.array(hits)[:, 0])].ravel())
-        points = p[np.unique(np.concatenate(indexes))]
-        signed, _ = _signed(tree, points, surface)
-        inside = signed < 0
-        samples = points[inside]
-        deficits = margin - signed[inside]
-        # Vertices alone miss triangles spanning a convex part of the body.
-        if hits and not len(samples):
-            pairs = np.array(hits)
+        test = np.zeros(len(p), bool)
+        test[:len(source)] = True
+        if shell and len(p) >= 2 * len(source):
+            test[len(p)//2:len(p)//2 + len(source)] = True
+        test[t[hits[:, 0]]] = True
+        depth = np.zeros(len(p))
+        depth[test] = _signed(tree, p[test], surface)[0]
+        inside = depth < 0
+        if not len(hits):
+            inside = enclosed(p, t, bp, bt, inside)
+        samples, deficits = p[inside], margin - depth[inside]
+        # A clear corner on every side can still hide a crossing in the middle.
+        # Don't wait for unrelated vertices to clear before testing those faces.
+        pairs = hits[~inside[t[hits[:, 0]]].any(axis=1)]
+        if len(pairs):
             tri = p[t[pairs[:, 0]]]
             witnesses = finish.crossing_witnesses(tri, bp[bt[pairs[:, 1]]])
             signed, _ = _signed(tree, witnesses, surface)
-            inside = signed <= 0
-            samples, deficits = witnesses[inside], margin - signed[inside]
+            buried = signed <= 0
+            samples = np.concatenate((samples, witnesses[buried]))
+            deficits = np.concatenate((deficits, margin - signed[buried]))
+        # Opposing surfaces can leave no room. Keep the best measured pass.
+        remaining = (len(np.unique(hits[:, 0])) + inside.sum(), deficits.max(initial=0))
+        if score is None or remaining < score:
+            best, score = position, remaining
         if not len(samples):
             break
         before = required.copy()
         owners = np.array([base.find_nearest(point)[2] for point in samples])
         step = np.zeros(len(faces))
         np.maximum.at(step, owners, deficits * 1.05)
+        # On a tight bend the control points move in different directions.
+        # Continue a previous step where subdivision absorbed most of it.
+        step = np.maximum(step, np.minimum(last, 3 * step))
+        last = step
         vertices = faces[step > 0]
         np.maximum.at(required, vertices.ravel(),
                       (amount[vertices] + step[step > 0, None]).ravel())
@@ -300,13 +369,4 @@ def _correct(obj):
         if np.max(required - before) < margin * .01:
             break
         amount = finish.smooth_clearance(required, limits, edges)
-        coords = write(amount)
-    if previous is None:
-        previous = mesh.attributes.new(_DELTA, 'FLOAT_VECTOR', 'POINT')
-    delta = (coords - local).astype(np.float32)
-    previous.data.foreach_set('vector', delta.ravel())
-    mesh.update()
-    if key is not None:
-        _cache[key] = delta
-        while len(_cache) > 32:
-            _cache.popitem(last=False)
+    return best

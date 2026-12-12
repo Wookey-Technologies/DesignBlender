@@ -19,7 +19,7 @@ from mathutils import Vector, geometry
 
 from .. import solver
 from ..core import checks, drape, measure, meshing, placement
-from . import body, outfit, shape_object, simulate, state, store
+from . import body, finish_checks, outfit, shape_object, simulate, state, store
 from .delaunay import cdt
 from .pattern_tool import MouseTool
 
@@ -80,9 +80,19 @@ def _remember_stamp(context):
 @persistent
 def _changed(scene, depsgraph):
     global _current_stamp, _refreshing
-    if _findings_stamp is None or _refreshing:
+    if _findings_stamp is None or _current_stamp is None or _refreshing:
         return
     root = next((r for r in store.roots(scene) if r.session_uid == _findings_stamp[0]), None)
+    # Modifiers, sculpting, shape keys and a new pose can all change the
+    # evaluated triangles. Invalidate without evaluating them on every redraw.
+    target = scene.designblender.body
+    if root and target:
+        watched = {item.session_uid for obj in [target, *finish_checks.objects(root)]
+                   for item in (obj, obj.data) if item}
+        if any(update.id.original.session_uid in watched and
+               (update.is_updated_geometry or update.is_updated_transform) for update in depsgraph.updates):
+            invalidate()
+            return
     _refreshing = True
     try:
         _current_stamp = _stamp(bpy.context, root) if root is not None else None
@@ -93,11 +103,14 @@ def _changed(scene, depsgraph):
 def _mark_findings(mesh, positions):
     global _marks
     faces = [f.triangles for f in _findings if f.count and len(f.triangles)]
-    points = [f.vertices for f in _findings if f.count and not len(f.triangles)]
-    if not faces and not points:
+    points = [f.vertices for f in _findings if f.count and len(f.vertices) and not len(f.triangles)]
+    marks = [f.detail['marks'] for f in _findings if 'marks' in f.detail]
+    if faces:
+        marks.append(positions[mesh.triangles[np.unique(np.concatenate(faces))]])
+    if not marks and not points:
         _marks = None
         return
-    _marks = (positions[mesh.triangles[np.unique(np.concatenate(faces))]] if faces else np.empty((0, 3, 3)),
+    _marks = (np.concatenate(marks) if marks else np.empty((0, 3, 3)),
               positions[np.unique(np.concatenate(points))] if points else np.empty((0, 3)))
 
 
@@ -213,7 +226,8 @@ def _stamp(context, root):
     obj, target = shape_object.find(root), context.scene.designblender.body
     return (root.session_uid, root[store.PROPERTY],
             _shape_stamp(obj),
-            (target.session_uid, tuple(map(tuple, target.matrix_world))) if target is not None else None,
+            (target.session_uid, target.name, tuple(map(tuple, target.matrix_world))) if target is not None else None,
+            tuple((o.session_uid, o.name) for o in finish_checks.objects(root)) if target else (),
             tuple((other.session_uid, other[store.PROPERTY], mode,
                    _shape_stamp(shape_object.find(other)))
                   for other, mode in outfit.choices(context.scene, root) if other != root and mode != 'IGNORE'))
@@ -469,6 +483,8 @@ class DESIGNBLENDER_OT_check_garment(Operator):
                                    b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
         if len(outfit.choices(context.scene, root)) > 1:
             _findings.append(outfit.crossings(context.scene, root, mesh, positions))
+        if member is None and b_mesh:
+            _findings.extend(finish_checks.findings(context, root, b_mesh))
         _mark_findings(mesh, positions)
         _remember_stamp(context)
         context.scene.designblender_checks.show_previous = False
@@ -557,7 +573,8 @@ class DESIGNBLENDER_PT_checks(Panel):
                                  text="", icon="RESTRICT_SELECT_OFF").kind = finding.kind
                 if sep:
                     item.label(text=tail.rstrip(")"), icon="BLANK1")
-                if finding.count and finding.kind in {'cloth_crossing', 'body_crossing', 'garment_crossing'}:
+                if finding.count and finding.kind in {'cloth_crossing', 'body_crossing', 'garment_crossing',
+                                                      'finished_crossing'}:
                     from .seam_view import labels
                     labels(item, context, finding.message)
 
