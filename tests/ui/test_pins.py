@@ -159,6 +159,61 @@ def test_pins_drag_escape_and_undo_do_not_keep_stale_changes(ui):
             assert state.root(bpy.context)[store.PROPERTY] == restored
 
 
+def test_pins_return_to_target_keeps_both_recordings_without_an_undo_step(ui):
+    yield from _return_to_target(ui, rotated=False)
+
+
+def test_pins_return_to_same_pixel_on_rotated_garment_in_perspective(ui):
+    yield from _return_to_target(ui, rotated=True)
+
+
+def _return_to_target(ui, rotated):
+    from animation_samples import playback
+    from designblender.blender import animation_cache, finish_animation
+    obj, _, _ = prepare(ui)
+    yield
+    move(ui, (0, 0, 1))
+    yield
+    yield from ui.key('P')
+    if rotated:
+        from mathutils import Euler, Vector
+        root = state.root(bpy.context)
+        root.rotation_euler = Euler((.3, .45, .65))
+        root.location = (.25, .1, .85)
+        bpy.context.view_layer.update()
+        view = ui.region.data
+        view.view_location = root.matrix_world @ Vector((0, 0, 1))
+        view.view_rotation = Euler((.12, -.16, .3)).to_quaternion()
+        view.view_perspective = 'PERSP'
+        yield
+    yield from drag_pin(ui, np.array((.03, .02, 0)))
+    root = state.root(bpy.context)
+    before = root[store.PROPERTY]
+    playback(root, obj)
+    finish_animation.follow(root)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Animation ready')
+    yield
+    target = marks(ui)[0][1]
+    move(ui, target)
+    yield
+    ui.send('LEFTMOUSE', 'PRESS')
+    yield
+    move(ui, target + (.03, 0, 0))
+    yield
+    assert not animation_cache.enabled(obj)
+    move(ui, target)
+    yield
+    ui.send('LEFTMOUSE', 'RELEASE')
+    yield
+    assert before == root[store.PROPERTY] and animation_cache.enabled(obj)
+    assert finish_animation.showing(root)
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert not finish_animation.active(state.root(bpy.context))
+
+
 def test_pins_without_body_hold_gravity_and_selection_belongs_to_garment(ui):
     prepare(ui)
     yield
@@ -181,6 +236,68 @@ def test_pins_without_body_hold_gravity_and_selection_belongs_to_garment(ui):
     held = simulate._operator.data.pins[0]
     assert held.patch.center(simulate._operator.drag.positions)[2] > .99
     yield from stop(ui)
+
+
+def test_pins_live_cancel_radius_keeps_the_original_grip_under_gravity(ui):
+    prepare(ui)
+    yield
+    move(ui, (0, 0, 1))
+    yield
+    yield from ui.key('P')
+    bpy.context.scene.designblender_simulation.gravity = True
+    start(ui)
+    try:
+        run = simulate._operator
+        yield from until(lambda: run.runner.steps > 20, 'cloth under gravity')
+        original = run.data.pins[0]
+        settings = bpy.context.scene.designblender_pin
+        radius = settings.radius
+        settings.radius = 25
+        settings.radius = 40
+        assert run.pins_changed and len(run.data.pins[0].offsets) > len(original.offsets)
+        steps = run.runner.steps
+        yield from until(lambda: run.runner.steps > steps + 30, 'previewing a wider grip')
+        settings.radius = radius
+        yield
+        assert simulate.running() and not run.pins_changed
+        assert run.garment == store.load(state.root(bpy.context))
+        np.testing.assert_array_equal(run.data.pins[0].target, original.target)
+        np.testing.assert_array_equal(run.data.pins[0].offsets, original.offsets)
+    finally:
+        if simulate.running():
+            yield from stop(ui)
+
+
+def test_pins_live_escape_puts_in_place_grip_back(ui):
+    prepare(ui)
+    yield
+    move(ui, (0, 0, 1))
+    yield
+    yield from ui.key('P')
+    start(ui)
+    try:
+        run = simulate._operator
+        yield from until(lambda: run.runner.state == 'settled', 'starting')
+        original = run.data.pins[0]
+        assert run.garment.pieces[0].pins[0].target is None
+        move(ui, original.target)
+        yield
+        ui.send('LEFTMOUSE', 'PRESS')
+        yield
+        move(ui, original.target + (.03, 0, 0))
+        yield
+        assert np.linalg.norm(run.data.pins[0].target - original.target) > .02
+        yield from until(lambda: np.linalg.norm(original.patch.center(run.drag.positions) - original.target) > .01,
+                         'following the pin')
+        yield from ui.key('ESC')
+        ui.send('LEFTMOUSE', 'RELEASE')
+        yield
+        assert simulate.running() and not run.pins_changed
+        np.testing.assert_array_equal(run.data.pins[0].target, original.target)
+        np.testing.assert_array_equal(run.data.pins[0].offsets, original.offsets)
+    finally:
+        if simulate.running():
+            yield from stop(ui)
 
 
 def test_pins_live_p_move_alt_remove_fit_and_single_drape_undo(ui):

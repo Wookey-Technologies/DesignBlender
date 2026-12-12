@@ -35,18 +35,10 @@ def load(root):
     return document.loads(root[PROPERTY])
 
 
-def save(root, garment, undo_message=None):
-    """Replace the document. An invalid one raises and changes nothing.
-
-    `undo_message` adds a named undo step. Leave it out in operators that use
-    the UNDO option, because Blender adds their step when they finish.
-    """
-    from . import fabric_look, surface_parts
-
-    text = document.dumps(garment)
-    if root[PROPERTY] != text and re.search(r'"(button|buttonhole|pin|trim|hardware|tack)-\d', root[PROPERTY]):
+def _report_changes(previous, garment):
+    if re.search(r'"(button|buttonhole|pin|trim|hardware|tack)-\d', previous):
         from ..core import buttons
-        before = document.loads(root[PROPERTY])
+        before = document.loads(previous)
         for label, collection in (('buttons and buttonholes', buttons.items), ('pins', lambda p: p.pins), ('hardware', lambda p: p.hardware)):
             current_ids = {item.id for p in garment.pieces for item in collection(p)}
             removed = [item.id for p in before.pieces for item in collection(p) if item.id not in current_ids]
@@ -73,10 +65,29 @@ def save(root, garment, undo_message=None):
                     and b.id in current and not current[b.id].fastened]
         if released:
             bpy.ops.designblender._fabric_report('EXEC_DEFAULT', message='Unfastened buttons: ' + ', '.join(released))
+
+
+def save(root, garment, undo_message=None, *, prepared=None):
+    """Replace the document. An invalid one raises and changes nothing.
+
+    `undo_message` adds a named undo step. Leave it out in operators that use
+    the UNDO option, because Blender adds their step when they finish.
+    A prepared mesh and positions replace the cloth in the same object,
+    even if a join absorbed its only panel.
+    """
+    from . import fabric_look, field_edit, shape_object, surface_parts
+
+    text = document.dumps(garment)
     accepted = []
     if root[PROPERTY] != text:
         from ..core import colorways
         from . import animation, animation_cache, simulate
+        edit = field_edit.pending.get(root)
+        if edit and edit.last is not None:
+            edit.commit()
+            edit = None
+        if not edit:
+            _report_changes(root[PROPERTY], garment)
         before = document.loads(root[PROPERTY])
         same_cloth = colorways.physical_key(before) == colorways.physical_key(garment)
         if same_cloth:
@@ -86,6 +97,9 @@ def save(root, garment, undo_message=None):
             from . import seam_view
             seam_view.invalidate_run(root)
             animation_cache.invalidate(root)
+            removed = {p.id for p in before.pieces} - {p.id for p in garment.pieces}
+            if removed and prepared is None and not edit and not simulate.participates(root):
+                shape_object.remove_deleted(root, removed)
         fabric_look.make_local(root)
         # The running solver watches document text. Accept look-only saves at
         # this boundary without changing its inputs, runner or result.
@@ -101,11 +115,13 @@ def save(root, garment, undo_message=None):
                         colorways.copy_looks(member.garment, garment)
                     accepted.append(member)
         root[PROPERTY] = text
-    fabric_look.refresh(root, garment)
-    surface_parts.refresh(root, garment)
+    if prepared is not None:
+        shape_object.show(root, *prepared)
+    else:
+        fabric_look.refresh(root, garment)
+        surface_parts.refresh(root, garment)
     for job in accepted:
         if job is not None:
-            from . import shape_object
             job.mesh = shape_object.find(root).data.session_uid
     if undo_message is not None:
         bpy.ops.ed.undo_push(message=undo_message)

@@ -107,7 +107,8 @@ def _surfaces(context, origin, direction, owners, stop=np.inf, *, step=1e-5):
         owner = owners.get(obj)
         if owner is not None:
             root, cloth = owner
-            if cloth is not None and 0 <= face < len(cloth.face_piece):
+            if (cloth is not None and 0 <= face < len(cloth.face_piece)
+                    and 0 <= cloth.face_piece[face] < len(cloth.pieces)):
                 found.append((distance, root.name, cloth.pieces[cloth.face_piece[face]]))
         elif obj.display_type not in {"WIRE", "BOUNDS"}:
             found.append((distance, None, None))

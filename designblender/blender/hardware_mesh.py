@@ -7,7 +7,7 @@ import numpy as np
 from mathutils import Matrix
 
 from ..core import hardware, skinning
-from . import finish_armature, shape_object
+from . import field_edit, finish_armature, shape_object
 
 NAME = 'Hardware'
 MARK = 'designblender_hardware'
@@ -250,6 +250,8 @@ def refresh(root, garment, surface, source, cache, live=False):
     for key in objects.keys()-present:
         if borrowed and objects[key].get(finish_animation._PART):
             surface_parts._visibility(objects[key], None)
+            continue
+        if field_edit.defer_remove(root, objects[key]):
             continue
         bpy.data.objects.remove(objects[key], do_unlink=True)
         del objects[key]

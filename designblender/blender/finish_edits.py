@@ -432,13 +432,18 @@ def read(obj):
     return None
 
 
+def piece_map(mesh, data):
+    """Use the face IDs at creation, even on an evaluated copy of an old finish."""
+    from . import finished_mesh
+    stamps = data.get(_STAMPS, {})
+    if _PIECE in mesh.attributes and 'pieces' in stamps:
+        return mesh.attributes[_PIECE], stamps['pieces']
+    return mesh.attributes.get(shape_object._PIECE), data.get(shape_object._MARK, data.get(finished_mesh._PIECES))
+
+
 def _pieces(mesh):
     """Each face's piece ID, '' for a face that has none."""
-    from . import finished_mesh
-    attribute, names = mesh.attributes.get(shape_object._PIECE), mesh.get(finished_mesh._PIECES)
-    stamps = mesh.get(_STAMPS, {})
-    if _PIECE in mesh.attributes and 'pieces' in stamps:
-        attribute, names = mesh.attributes[_PIECE], stamps['pieces']
+    attribute, names = piece_map(mesh, mesh)
     if attribute is None or names is None or shape_object._REST not in mesh.attributes:
         return None
     index = _get(attribute)[:, 0]

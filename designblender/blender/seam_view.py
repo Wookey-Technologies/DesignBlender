@@ -137,22 +137,26 @@ def watch_run(run, target):
 
 def invalidate_run(root=None):
     """An edit makes the last run's advice unsafe, including its Undo hint."""
-    from . import simulate
+    from . import field_edit, simulate
     # Fit and pin changes are saved before the run publishes its message.
     if simulate._message and (root is None or root.session_uid in _inputs):
+        if root in field_edit.pending:
+            field_edit.pending[root].invalidate_run = True
+            return
         simulate._message_owner = None
         _inputs.clear()
         _obstacles.clear()
 
 
 def current(context):
+    from . import field_edit
     global _display
     root = state.root(context)
     display = _others.get(root.name, _display) if root else None
     if display is None or root.name != display.root:
         return None
     if not display.valid():
-        if display.stopped:
+        if display.stopped and root not in field_edit.pending:
             invalidate_run()
             if display is _display:
                 _display = None
@@ -164,6 +168,7 @@ def current(context):
 
 def changed(scene, depsgraph):
     """Only reread stopped geometry when Blender says it changed."""
+    from . import field_edit
     global _display
     if _obstacles:
         updates = {u.id.original.session_uid for u in depsgraph.updates
@@ -177,6 +182,8 @@ def changed(scene, depsgraph):
         if not display.stopped:
             continue
         obj = bpy.data.objects.get(display.object)
+        if obj and obj.parent in field_edit.pending:
+            continue
         if (not display.valid() or any(update.is_updated_geometry
                 and update.id.original in (obj, obj.data) and not display.unchanged_geometry(obj)
                 for update in depsgraph.updates)):

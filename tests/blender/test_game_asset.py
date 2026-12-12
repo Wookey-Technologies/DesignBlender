@@ -106,6 +106,28 @@ class GameAssetTest(unittest.TestCase):
         root.designblender_finish.thickness = False
         self.assertTrue(game_asset.stale(root))
 
+    def test_cancel_pin_radius_returns_to_the_game_level(self):
+        from animation_samples import playback
+        from designblender.blender import fabric_panels, finish_animation, pin_tools
+        from designblender.core import pins
+        g, root, cloth = flat_panels(.04)
+        pin = pins.add(g, g.pieces[0].id, (.1, .15))
+        store.save(root, g)
+        pin_tools.select(bpy.context, pin.id)
+        playback(root, cloth)
+        finish, _ = finish_animation.follow(root)
+        level, = make(root, (100,))
+        settings = bpy.context.scene.designblender_pin
+        radius = settings.radius
+        settings.radius = radius + 5
+        settings.radius = radius
+        fabric_panels._forget_field_edit()
+        bpy.context.scene.frame_set(2)
+        self.assertTrue(finish_animation.active(root))
+        for obj in (level, finish, cloth):
+            self.assertEqual(obj.visible_get(), obj == level)
+            self.assertEqual(not obj.hide_render, obj == level)
+
     def test_escape_from_fold_preview_restores_the_shown_level_for_view_and_render(self):
         root, item = make_fold()
         root.designblender_finish.density = 0

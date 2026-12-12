@@ -281,6 +281,18 @@ class JoinCommandTest(unittest.TestCase):
                                        - joined.positions[joined.triangles[:, 1]], axis=1)
                 np.testing.assert_allclose(solid, flat, atol=1e-4)
 
+    def test_join_keeps_modifiers_when_only_the_absorbed_panel_is_placed(self):
+        g, a, b, seam = two_rectangles()
+        b.placement = document.Placement()
+        root = self.save(g)
+        obj = shape_object.sync(root, g)
+        modifier = obj.modifiers.new('My smoothing', 'SMOOTH')
+        state.selection.add(seam.id)
+        self.assertEqual(self.command('join_pieces'), {'FINISHED'})
+        self.assertEqual(shape_object.find(root), obj)
+        self.assertEqual(obj.modifiers.get('My smoothing'), modifier)
+        self.assertEqual(shape_object.piece_ids(root), {a.id})
+
     def test_edit_mode_refusal_leaves_scene_unchanged(self):
         g, a, b, seam = two_rectangles()
         a.placement = b.placement = document.Placement()

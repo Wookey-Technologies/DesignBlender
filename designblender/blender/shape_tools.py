@@ -319,9 +319,7 @@ class DESIGNBLENDER_OT_pleat(Command, Operator):
         except (editing.EditError, meshing.MeshError, placement.PlacementError) as error:
             self.report({"WARNING"}, str(error))
             return {"CANCELLED"}
-        store.save(root, garment)
-        if prepared is not None:
-            shape_object.show(root, *prepared)
+        store.save(root, garment, prepared=prepared)
         state.hover = None
         state.garment(context)
         state.selection.clear()
@@ -347,9 +345,7 @@ class DESIGNBLENDER_OT_cut(Command, Operator):
         except (editing.EditError, meshing.MeshError, placement.PlacementError) as error:
             self.report({"WARNING"}, str(error))
             return {"CANCELLED"}
-        store.save(root, garment)
-        if prepared is not None:
-            shape_object.show(root, *prepared)
+        store.save(root, garment, prepared=prepared)
         state.hover = None
         state.garment(context)
         state.redraw(context)
@@ -411,9 +407,7 @@ class DESIGNBLENDER_OT_join_pieces(Command, Operator):
         except (editing.EditError, meshing.MeshError, placement.PlacementError) as error:
             self.report({"WARNING"}, str(error))
             return {"CANCELLED"}
-        store.save(root, garment)
-        if prepared is not None:
-            shape_object.show(root, *prepared)
+        store.save(root, garment, prepared=prepared)
         state.hover = None
         state.garment(context)
         state.selection.clear()

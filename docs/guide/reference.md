@@ -467,6 +467,9 @@ and use the list. Point and edge selection does not override that list.
 Open **Human placement guides (optional)** for guide creation, facing,
 visibility, region buttons and the selected piece's guided coordinates.
 
+Press **Esc** while dragging a piece or a placement field to put the cloth
+back as it was, including its folds and any recorded drape.
+
 Use **Fold** in the 3D toolbar to turn placed cloth along an internal line or
 seam before draping. See [Fold cloth in 3D](folding.md) for steps and keys.
 
@@ -916,6 +919,9 @@ Use **3D View > DesignBlender > Pins** for the following controls. The
 | Change a pin | Choose it from the pin menu, or click its mark with the normal selection tool. The selected mark is yellow. Switch between **In Place** and **On Body**, or click **Enabled** to turn it off. The menu also lists disabled pins so you can turn them back on. |
 | Remove pins | **Alt-click** a mark or use the trash icon. **Clear All** removes every pin on this garment, including disabled ones. |
 
+During simulation, press **Esc** while dragging **Radius** to restore the
+spot's original grip. The cloth keeps moving as it settles back.
+
 For a whole internal line, click the line with **Select Piece** in the
 Pattern Editor and use **Pins > Pin Selected Lines** in the header. You can
 also use **Select on Cloth** and the **Selection** tab in 3D. Pinning the
@@ -926,6 +932,10 @@ legs free. Deleting an edge or line removes its pin.
 **Join Pieces** keeps a corner where a pinned edge ends. If the seam itself
 is pinned, turn on **Keep join line**. If the pinned edge would cover only
 part of a new edge, match the splits on both sides before joining.
+For a box or lasso pin, Join Pieces keeps the corners at the ends of the
+join so the area follows its original panel in each size. Turn on **Keep
+join line** if you need to change the curve between those corners in another
+size.
 
 Area outlines follow the flat pattern through Fit, grading and bends. Changing
 the mesh spacing samples the area again. Cutting through a pinned area gives

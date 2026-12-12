@@ -11,7 +11,7 @@ from bpy.types import Operator, Panel, PropertyGroup
 from ..core import curves, document, editing, fabrics
 from ..core.fabric_presets import ROUGHNESS
 from . import colorway_look, fabric_library, fabric_look, fabric_maps, fabric_solid, pattern_editor, seam_view, state, store
-from .field_edit import FieldEdit, normalized
+from .field_edit import Edit, FieldEdit, normalized
 
 _STATE_ITEMS = (("active", "Active", "Simulated cloth"),
                 ("frozen", "Frozen", "Held fixed during simulation"),
@@ -62,53 +62,69 @@ def _set_active_fabric(context, fabric_id):
 
 
 @persistent
-def _forget_field_edit(*_):
+def _forget_field_edit(*args):
+    from . import field_edit, placement_tools
     global _field_edit
+    if args:  # Undo or loading a file can also interrupt a modal tool.
+        for edit in list(field_edit.pending.values()):
+            edit.commit()
+    placement_tools._field_edit = None
     if _field_edit:
         _field_edit.commit()
     _field_edit = None
 
 
 @persistent
-def _forget_file_state(*_):
-    _forget_field_edit()
+def _forget_file_state(*args):
+    _forget_field_edit(*args)
     _active_fabrics.clear()
     _piece_fabric_items_cache.clear()
     _image_items_cache.clear()
 
 
-def _edit_field(context, key, current, value, read, mutate, reversible=True):
-    """Save edits without rounding untouched fields; Esc restores the exact JSON."""
-    from . import animation_cache
+def _edit_field(context, key, current, value, read, mutate, reversible=True, *, place=False):
+    """Blender sends the original displayed value on Esc. Replay every
+    other value on the unrounded document, including on multi-selection.
+    """
+    from . import placement_tools
     global _field_edit
     root = state.root(context)
-    stamp = (root.session_uid, root[store.PROPERTY])
+    stamp = placement_tools._field_stamp if place else lambda root: root[store.PROPERTY]
     key = (context.window.as_pointer(), root.session_uid, *key)
-    if not reversible:
-        _forget_field_edit()
-    elif _field_edit:
-        _field_edit = _field_edit.continuing(key, stamp)
+    if _field_edit:
+        _field_edit = _field_edit.continuing(key, stamp(root))
     if _field_edit and _field_edit.restores(value):
-        store.save(root, document.loads(_field_edit.snapshot))
-        animation_cache.restore_playback(root, _field_edit.playback)
+        _field_edit.snapshot.restore()
         _forget_field_edit()
     else:
-        current_doc = store.load(root)
-        if all(normalized(v) == normalized(value) for v in read(current_doc)):
+        if all(normalized(v) == normalized(value) for v in read(state.garment(context))):
             return
-        garment = document.loads(_field_edit.snapshot) if _field_edit else current_doc
-        original = _field_edit or FieldEdit(key, normalized(current), root[store.PROPERTY], stamp,
-                                           animation_cache.playback(root) if reversible else None)
+        start = reversible and _field_edit is None
+        garment = document.loads(_field_edit.snapshot.text) if _field_edit else store.load(root)
         try:
-            mutate(garment)
-            with animation_cache.preview(original.playback):
+            affected = mutate(garment)
+            if start:
+                prints = key[-1] in ('grain', 'print_x', 'print_y', 'print_angle')
+                _field_edit = FieldEdit(key, normalized(current), Edit(root, prints=prints), None)
+            if _field_edit:
+                _field_edit.snapshot.last = None
+            if place:
+                placement_tools._apply_placement(context, _field_edit.snapshot, garment, affected)
+            else:
                 store.save(root, garment)
         except ValueError as error:
+            if start and _field_edit:
+                _field_edit.snapshot.restore()
+                _forget_field_edit()
             bpy.ops.designblender._fabric_report("EXEC_DEFAULT", message=str(error))
             return
-        if reversible and _field_edit is None and context.region and context.region.type == "UI":
-            bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT")
-        _field_edit = original.advanced((root.session_uid, root[store.PROPERTY])) if reversible else None
+        if _field_edit:
+            _field_edit.snapshot.last = root[store.PROPERTY]
+            _field_edit = _field_edit.advanced(stamp(root), value)
+            if place:
+                placement_tools._field_edit = _field_edit
+            if start and context.region and context.region.type == "UI":
+                bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT")
     state.garment(context)
     state.redraw(context)
 
@@ -234,10 +250,10 @@ def _look_property(field, **options):
                 socket.default_value = value
             else:
                 fabric_look.set_width(mat, value / 1000)
-            if _field_edit is None and context.region and context.region.type == "UI":
+            start = _field_edit is None
+            _field_edit = original.advanced((root.session_uid, mat.session_uid, normalized(socket.default_value)))
+            if start and context.region and context.region.type == "UI":
                 bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT")
-            _field_edit = original.advanced((root.session_uid, mat.session_uid,
-                                            normalized(socket.default_value)))
         if field == "roughness":
             fabric_maps.sync_roughness(mat)
         _changed(context)
@@ -502,26 +518,32 @@ class DESIGNBLENDER_OT_watch_fabric_field(Operator):
     bl_label = "Watch Fabric Field"
     bl_options = {"INTERNAL"}
 
-    placement: bpy.props.BoolProperty()
     density_root: StringProperty()
 
     def invoke(self, context, event):
-        from . import finished_mesh, placement_tools
+        from . import finished_mesh
         if self.density_root:
             self.forget = finished_mesh.watch_density(bpy.data.objects[self.density_root])
         else:
-            self.forget = placement_tools._forget_field_edit if self.placement else _forget_field_edit
+            self.forget = _forget_field_edit
         # Arrow clicks commit on release; a new modal handler would invalidate the button.
         if event.value == 'RELEASE' or event.type in {'RET', 'NUMPAD_ENTER', 'TAB', 'ESC', 'RIGHTMOUSE'}:
-            bpy.app.timers.register(self.forget)
+            self._end(event)
             return {"CANCELLED"}
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
-    def modal(self, context, event):
-        if event.type in {"LEFTMOUSE", "RIGHTMOUSE", "RET", "NUMPAD_ENTER", "ESC", "TAB"}:
-            # Defer until Blender has committed the value or restored it on Esc.
+    def _end(self, event):
+        # Esc still has to send the starting value. On release, free preview
+        # meshes before Blender records its undo step.
+        if self.density_root or event.type in {'ESC', 'RIGHTMOUSE'}:
             bpy.app.timers.register(self.forget)
+        else:
+            self.forget()
+
+    def modal(self, context, event):
+        if event.type in {"LEFTMOUSE", "RIGHTMOUSE", "RET", "NUMPAD_ENTER", "ESC", "TAB", "WINDOW_DEACTIVATE"}:
+            self._end(event)
             return {"FINISHED", "PASS_THROUGH"}
         return {"PASS_THROUGH"}
 

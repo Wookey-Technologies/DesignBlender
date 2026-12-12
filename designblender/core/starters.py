@@ -3618,14 +3618,8 @@ def _merge_garment(target, source, replace_default_fabric=False):
             if pin.path is not None:
                 pin.path = id_map[pin.path]
             if pin.area is not None:
-                landmarks = {}
-                for key, point in pin.area.frame.items():
-                    parts = key.split(':')
-                    if len(parts) == 3 and parts[0] in id_map and parts[1] in id_map:
-                        landmarks[f'{id_map[parts[0]]}:{id_map[parts[1]]}:{parts[2]}'] = point
-                    elif key in id_map:
-                        landmarks[id_map[key]] = point
-                pin.area.frame = landmarks
+                from . import pins
+                pin.area.frame = pins._remap_frame(pin.area.frame, id_map)
         for point in piece.tack_points:
             point.id = renew(point.id)
         if piece.symmetry is not None:
