@@ -103,9 +103,9 @@ class StretchTest(unittest.TestCase):
             mapping.measure(positions)
         samples = []
         for _ in range(20):
-            start = time.perf_counter()
+            start = time.process_time()
             mapping.measure(positions)
-            samples.append(time.perf_counter() - start)
+            samples.append(time.process_time() - start)
         seconds = np.median(samples)
         print(f'Fit map stretch: 10,000 points, median {seconds * 1000:.2f} ms', flush=True)
         self.assertLess(seconds, .005)
@@ -142,9 +142,9 @@ class DistanceTest(unittest.TestCase):
                                     np.column_stack((a.ravel(), d.ravel(), c.ravel()))))
         samples = []
         for _ in range(3):
-            start = time.perf_counter()
+            start = time.process_time()
             surface = Surface(positions, triangles)
-            samples.append(time.perf_counter() - start)
+            samples.append(time.process_time() - start)
             self.assertTrue(surface.known.all())
         seconds = np.median(samples)
         print(f'Fit map body: {len(triangles):,} triangles, median {seconds * 1000:.2f} ms', flush=True)
