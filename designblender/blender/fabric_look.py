@@ -239,6 +239,8 @@ def refresh(root, garment):
         mat = material(root, fabric.id)
         if mat is not None:
             material_fabrics.setdefault(mat, set()).add(fabric.id)
+    from . import pucker_look
+    pucker_look.refresh(root, garment, mesh_pieces)
     for mat, fabric_ids in material_fabrics.items():
         graphic_look.refresh(root, garment, mat, fabric_ids, mesh_pieces)
     if obj is not None and obj.mode == "EDIT":

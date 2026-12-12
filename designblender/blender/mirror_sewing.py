@@ -105,7 +105,7 @@ def _header(self, context):
 def register():
     bpy.types.Scene.designblender_mirror_sewing = BoolProperty(
         name="Mirror Sewing", default=True,
-        description="Sewing, topstitching and body attachments on one side also act on the mirrored side, "
+        description="Sewing, puckering, topstitching and body attachments on one side also act on the mirrored side, "
                     "for pieces that are linked as mirror images or edited symmetrically")
     bpy.types.NODE_HT_header.append(_header)
 

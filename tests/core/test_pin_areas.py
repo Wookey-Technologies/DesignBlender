@@ -26,7 +26,7 @@ class AreaPinsTest(unittest.TestCase):
             del pin['path'], pin['area']
             loaded = doc.loads(json.dumps(data))
             self.assertEqual(loaded.pieces[0].pins, self.p.pins)
-            self.assertEqual(json.loads(doc.dumps(loaded))['schema_version'], 21)
+            self.assertEqual(json.loads(doc.dumps(loaded))['schema_version'], 22)
 
     def test_split_delete_and_repin(self):
         a, b = pins.add_paths(self.g, [self.edge, self.line])

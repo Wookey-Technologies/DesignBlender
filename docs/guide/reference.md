@@ -356,8 +356,8 @@ while you choose them. Press **M** during Sew Edges or Sew Part to switch it.
 Turn it off to sew or edit just the selected side.
 
 Reverse, sliding an end, on/off, delete, **Fold Angle**, **Fold Direction** and
-zippers also follow an existing image. Topstitching and body attachments follow
-the same mirror links. **Mirror Copy** adds a copied piece's sewing to symmetric
+zippers also follow an existing image. Topstitching, puckering and body attachments
+follow the same mirror links. **Mirror Copy** adds a copied piece's sewing to symmetric
 neighbors; it names any neighbor that still needs sewing. Center seams are
 created once. Cloth without an image, or already sewn differently on the other
 side, stays independent. Editing a lone seam leaves it alone; turning the
@@ -1136,6 +1136,31 @@ Sizing the garment scales offset and row spacing but keeps thread dimensions.
 Sansar export bakes its flat color over the other artwork; Texture Size controls
 the available detail. It does not export separate thread geometry.
 
+## Seam puckering
+
+Select a seam, outline edges or internal lines in the Pattern Editor. Open
+**Details > Seam Puckering** and turn on **Puckering**. Use **Material Preview**
+or **Rendered** to see the small folds in the cloth. Release a slider to
+update the surface. **Esc** cancels the drag.
+
+* **Width (mm)** sets how far the folds reach on each side of the sewing.
+* **Strength** controls how deeply the sewing appears to pinch the cloth.
+* **Density / 10 cm** sets the average number of folds along 10 cm of sewing.
+* **Variation** changes the spacing, direction and depth from fold to fold.
+
+For a shirt placket, start with 14 mm, strength 0.4 and 11 folds per 10 cm.
+For denim, try 22 mm, strength 0.6 and 7 folds per 10 cm. Add topstitching
+separately for visible thread. Select a whole seam to match the folds across
+both pieces, including eased or reversed sewing. Seam settings take priority
+over edge settings along the sewn part. Turn off **Puckering** on that seam
+to go back to the edge settings.
+
+Puckering starts off and is shared across sizes and colorways. It combines
+with the fabric normal map on simulated cloth and the finished mesh. It
+leaves the simulation, mesh and outline unchanged. **Make Game Asset** and
+Sansar export bake the folds into the normal map. Use a larger **Texture Size**
+if fine puckers disappear at export.
+
 ## Piping and binding
 
 Piping is a round cord on the front of an edge or seam. Binding is a thick
@@ -1777,7 +1802,7 @@ Fabric tint, prints, graphics and topstitching bake to one color image.
 Opacity goes into its alpha channel. Sansar clips at 50%, so fine lace can
 lose detail and soft transparency becomes a cutout. Normal and roughness
 images bake separately when used. Both sides show the front fabric and artwork.
-**Texture Size** offers 1024, 2048 or 4096 when images or stitching need it.
+**Texture Size** offers 1024, 2048 or 4096 for images, stitching and puckering.
 Check the reported pixels per centimeter for small details. Missing images
 are skipped with a message. Unsupported materials use the plain fabric color.
 Separate zipper parts, piping, binding, buttons and buttonholes are omitted.

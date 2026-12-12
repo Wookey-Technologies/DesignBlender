@@ -171,6 +171,8 @@ def _portable_material(root, garment, fabric, made, warnings):
     current = fabric_look.material(root, fabric.id)
     copy = current.copy() if current else fabric_look._new(fabric)
     made.append(copy)
+    from . import pucker_look
+    pucker_look.remove(copy)
     fabric_solid.discard(copy)
     graphic_look.refresh(root, garment, copy, set(), [])  # artwork belongs to the garment
     if copy.use_nodes:

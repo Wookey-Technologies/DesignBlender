@@ -3,7 +3,8 @@
 
 import numpy as np
 
-from ..core import stitches
+from ..core import puckering, stitches
+from ..core.document import piece_edges
 from ..export import texture_bake
 from . import colorway_look, fabric_look, fabric_maps, graphic_look
 
@@ -13,12 +14,16 @@ SIZE_ITEMS = [(str(size), str(size), f"{size} × {size} pixels") for size in tex
 def matters(root, garment, colorway="CURRENT"):
     if root is None or garment is None:
         return False
+    if any(item.pucker and item.pucker.strength for item in garment.seams):
+        return True
     current = garment.current_colorway
     selected = current if colorway == 'CURRENT' else colorway
     looks = [look for look in garment.colorways if selected in ('ALL', look.id)]
     for piece in garment.pieces:
         if piece.state == "off":
             continue
+        if any(e.pucker and e.pucker.strength for e in piece_edges(piece)):
+            return True
         if len(stitches.segments(garment, piece.id).positions):
             return True
         for look in looks:
@@ -73,10 +78,11 @@ def read(root, garment, piece_ids):
                 warnings.append(f'{label}: the image could not be read; exported without that image.')
         return cache[key]
 
+    paths = puckering.bands(garment)
     for pid in piece_ids:
         piece = garment.piece(pid)
         fabric = fabrics[piece.fabric or garment.default_fabric]
-        look = texture_bake.Look(fabric.color)
+        look = texture_bake.Look(fabric.color, puckers=paths.get(pid, []))
         look.thread = stitches.segments(garment, pid)
         looks.append(look)
         mat = colorway_look.material(root, fabric.id, garment.current_colorway)
