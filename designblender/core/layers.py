@@ -77,7 +77,30 @@ def _stacks(garment, ids):
     return groups
 
 
-def contact_layers(garment, pieces, chains=(), vertex_piece=None, positions=None, *, unit=None):
+def _lining_in_place(garment, chains, positions, faces, unit):
+    """Older stops without a body have no drape record. Look for a lining
+    already drawn up against its shell, on the intended side. A uniform
+    placement offset or coincident cloth still needs the first arrangement.
+    """
+    from .surface_pattern import vertex_normals
+
+    sides = {sid: np.sign(p.layer - q.layer) for sid, p, q in _layer_joins(garment)}
+    joins = [c for c in chains if c.seam in sides and len(c.a)]
+    if not joins:
+        return False
+    normals = vertex_normals(positions, faces)
+    gaps = []
+    for c in joins:
+        offset = positions[c.a] - positions[c.b]
+        height = np.sum(offset * normals[c.a], axis=1) * sides[c.seam]
+        if (height <= 0).any():
+            return False
+        gaps.append(np.linalg.norm(offset, axis=1))
+    gap = np.concatenate(gaps)
+    return gap.max() <= MAX_SEAM_GAP * unit and np.ptp(gap) >= 1e-5 * unit
+
+
+def contact_layers(garment, pieces, chains=(), vertex_piece=None, positions=None, *, unit=None, stored_faces=None):
     """Keep numbered layers while sewing panels together. Once joined, let
     the seams and ordinary contact hold the lining against its own shell.
     Rearranging a closed stack can turn part of it through a fold or limb.
@@ -94,6 +117,8 @@ def contact_layers(garment, pieces, chains=(), vertex_piece=None, positions=None
                 and (len(groups[a]) > 1 or len(groups[b]) > 1)
                 and np.any(np.linalg.norm(positions[chain.a] - positions[chain.b], axis=1) > MAX_SEAM_GAP * unit)):
             sewing_panels.update(groups[a], groups[b])
+    if sewing_panels and stored_faces is not None and _lining_in_place(garment, chains, positions, stored_faces, unit):
+        sewing_panels.clear()
     levels = {}
     for p in pieces:
         if p.id in sewing_panels:

@@ -165,6 +165,18 @@ def backend():
     raise SolverError("No cloth solver is available. " + " ".join(reasons))
 
 
+def prepare_join(data, bodies, draped):
+    """Return safe starting points or a crossing at an immediate join."""
+    if data.seams:
+        try:
+            engine = backend()
+        except SolverError:
+            return data.positions, None  # geometry checks work without a solver
+        if 'prepare_join' in dir(engine):
+            return engine.prepare_join(data, bodies, draped)
+    return data.positions, None
+
+
 def free_motion_damping():
     """Velocity decay per second, measured on a freely coasting sheet."""
     from .runner import STEP
@@ -185,11 +197,13 @@ def flat_layout(mesh):
     return rest, unit
 
 
-def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprints=None, body_points=None):
+def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprints=None, body_points=None,
+                draped=False):
     """Combine a meshed garment and its starting shape.
 
     Returns (ClothInput, warnings). Each triangle keeps its piece's fabric.
     body_points maps tacks held to the body to their places in the scene.
+    draped is None for stored cloth without a record, including older stops.
     """
     from .holds import body_holds
     from .openings import separate
@@ -256,7 +270,8 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
     warnings.extend(messages)
     masses, messages = point_masses(garment, mesh, metric, fabrics, triangle_fabric, hardware_footprints)
     warnings.extend(messages)
-    levels = layers.contact_layers(garment, pieces, chains, mesh.vertex_piece, positions, unit=unit)
+    levels = layers.contact_layers(garment, pieces, () if draped else chains, mesh.vertex_piece,
+                                   positions, unit=unit, stored_faces=mesh.triangles if draped is None else None)
     return ClothInput(
         separate(positions, mesh.triangles, sewn, fixed, unit),
         rest, mesh.triangles, metric, fixed,

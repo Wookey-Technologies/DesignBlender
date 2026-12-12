@@ -38,9 +38,7 @@ def clearance(body, positions):
 def write(mesh, body, positions, settled):
     """Hash the prepared collision surface used by the solver, including caps."""
     if body is None:
-        clear(mesh)
-        # The lining is still in place, even without a body to record.
-        mesh[_WITHOUT_BODY] = True
+        restore(mesh, None, draped=True)
         return
     digest = body_record.mesh_sha256(body.positions, body.triangles)
     reference = body_record.REFERENCE_BODIES.get(digest)
@@ -63,14 +61,23 @@ def was_draped(mesh):
     return _PROPERTY in mesh or _WITHOUT_BODY in mesh
 
 
+def placement(obj):
+    """A new placement, a kept drape, or unknown for unmarked saved cloth."""
+    if obj is None:
+        return False
+    return True if was_draped(obj.data) else None
+
+
 def clear(mesh):
     for key in (_PROPERTY, _WITHOUT_BODY):
         if key in mesh:
             del mesh[key]
 
 
-def restore(mesh, record):
+def restore(mesh, record, *, draped=False):
     """Restore a placement preview's saved record along with its shape."""
     clear(mesh)
     if record is not None:
         mesh[_PROPERTY] = record
+    elif draped:
+        mesh[_WITHOUT_BODY] = True
