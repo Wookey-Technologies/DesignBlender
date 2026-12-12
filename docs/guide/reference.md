@@ -26,7 +26,7 @@ opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
 | **Body** | Choose the target body mesh right at the top of the **Starters** panel before adding or wrapping a starter. | Shared with **Simulation > Body**. |
 | **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho** and **Cape**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). When a body is chosen but human guides do not fit, the garment lands at the 3D cursor with a reminder to move, rotate and scale it around the body. After placement (and after redo-panel tweaks), overlapping pieces are nudged outward just enough to clear the body; any piece that cannot be cleared is reported in the info line. |
 | **Around Body** | Click a point on the chosen **Body** in the 3D View, then drag along the limb or trunk to set the length. | Shows the local cross-section ring square to the limb's centerline while hovering, or reports when no closed loop exists there. **Tube**, **Scarf** and **Skirt** take their girth, center and direction from that cross-section plus ease; a tapered **Tube** also measures the dragged end. **Esc** or right-click cancels. |
-| **Save as Starter** | Saves the active garment's pattern, seams, fabrics, graphic image references and free placements (without the draped shape) under a name in the extension data folder. | Supports any Unicode name without file collisions and writes atomically. Saved starters appear in the same starter menu and dropdown. Loading validates the file, assigns fresh IDs, and can either start a new garment or **Add to Current Garment**. Replacing an existing name or deleting a saved starter asks for confirmation. |
+| **Save as Starter** | Saves the active garment's pattern, seams, fabrics, graphic image references, starting placements and 3D fold choices (without the draped shape) under a name in the extension data folder. | Folded starters keep their curved guide placements. Supports any Unicode name without file collisions and writes atomically. Saved starters appear in the same starter menu and dropdown. Loading validates the file, assigns fresh IDs, and can either start a new garment or **Add to Current Garment**. Replacing an existing name or deleting a saved starter asks for confirmation. |
 
 ## Drawing
 
@@ -220,7 +220,7 @@ detail. A notch is a small matching mark along an edge.
 | **Internal Line** | Start inside a piece or on its boundary. Click points. **Enter** or double-click finishes an open line. Click the first point to close it. | Type edge lengths. **Shift** uses 15° directions; **Ctrl** disables snapping; **Backspace** steps back; **Esc** cancels. Keep the path in the cloth. An open path for cutting must end on the outline. |
 | **Internal Rectangle**, **Internal Ellipse** | Draw a box inside a piece, as for Rectangle Piece or Ellipse Piece. | The shape must fit inside the piece. Width × height typing, **Shift**, **Alt**, **Ctrl** and **Esc** work as for the corresponding piece tools. |
 | **Line > Hole** | Select a closed internal line, then enable Hole to remove its inside. | Open lines cannot be holes. A hole cannot contain another internal line. |
-| **Line > Fold Angle**, **Fold Direction** | Select internal lines. **Mountain** creases toward the front of the cloth; **Valley** creases away from it. | A plain, flat line has angle 0°. A pressed flat fold is 180°. These controls are disabled for holes. Simulate to see the fold. |
+| **Line > Fold Angle**, **Fold Direction** | Select internal lines. **Mountain** makes a ridge on the front of the cloth; **Valley** makes a groove. | A plain, flat line has angle 0°. A pressed flat fold is 180°. These controls are disabled for holes. **Fold in 3D** moves the cloth before simulation; the angle controls alone set its crease for simulation. |
 | **Make Piece** | Select a closed internal line and choose Make Piece in Line. | Makes a separate piece from its shape. An open line cannot make a piece. |
 | **Notch** | Click an edge to add a notch. Drag an existing notch along its edge. | Type a distance from the nearer end before release. **Esc** cancels; **Delete** removes a selected notch. It marks the pattern; it does not hold cloth together. |
 
@@ -294,6 +294,7 @@ internal joins leave room for cloth thickness. Use Topstitching to add a visible
 | **Sew Part** | Click the start and end of the first path, then the start and end of the other. It can follow outlines or internal lines. | Type a path length. The second side can snap to the first side's length. **Ctrl** disables snapping. **Backspace** steps back; **Esc** cancels. |
 | **Select Seam** | Click a seam's colored path. Drag an end handle to slide its end along the cloth boundary. | **Shift-click** extends selection. **F** reverses the second side. **X/Delete** removes the seam. **Esc** cancels a handle drag. |
 | **Seam** | Shows **First side**, **Second side** and **Difference** for one seam. | **Reverse Seam** changes which ends meet. **Turn Off** excludes selected seams from sewing; **Turn On** enables them again. **Delete** removes them. |
+| **Seam > Fold Angle**, **Fold Direction** | Set the crease on every selected seam, from 0° (flat) to 180° (pressed flat). | **Fold in 3D** folds the placed cloth now and matches its simulation angle. Both sides of the seam must be placed and the seam must be on. |
 
 **Mirror Sewing** in the Pattern Editor header is on by default. Sew one side
 of linked mirror pairs or symmetric pieces and its image is sewn too, including
@@ -410,6 +411,9 @@ Use **3D View > DesignBlender > Placement**. When whole pieces are selected in
 the Pattern Editor, the panel shows **Placing: …** with their names. When none
 are selected, it shows **Placing (none selected):** and the **Piece** list.
 
+Use **Fold** in the 3D toolbar to turn placed cloth along an internal line or
+seam before draping. See [Fold cloth in 3D](folding.md) for steps and keys.
+
 | Control or tool | Steps | Limits |
 | --- | --- | --- |
 | **Place Free** | Put selected pieces into 3D at their pattern-table positions. Select one piece and edit **Position in Garment** and **Rotation in Garment**. | These coordinates are relative to the garment object. The initial plane is XY. Rotate it to face the body and leave a gap outside the body. |
@@ -419,7 +423,7 @@ are selected, it shows **Placing (none selected):** and the **Piece** list.
 | **Front**, **Back** | Click the appropriate button beside a fitted guide's name. | Each guide places selected pieces. Mirror Placement may also move a partner. |
 | **Guide** and guided controls | For a guided piece, adjust **Around**, **Height**, **Tilt**, **Wrap** and **Distance**. **Wrap** goes from flat at 0 to fully bent around the guide at 1. | **Distance** moves outward from the guide. Choose **None** for free placement. |
 | **Show Guides** | Show or hide the guide outlines. | Hiding them does not remove the placement. |
-| **Reset** | Return the targeted pieces to their stored starting placement. | Discards those pieces' simulated shapes. |
+| **Reset** | Return the targeted pieces to their stored starting placement. | Discards those pieces' simulated shapes and restores their 3D folds when the complete sewn fold assembly is reset together. |
 | **Place on Sewn Lines** | Bring selected pockets, loops or linings to their internal sewing on a placed garment. | Gives one flat starting frame; Simulate conforms it to curved cloth. |
 | **Remove** | Take the targeted pieces out of 3D. | Keeps their flat patterns. Unplaced pieces are left out of simulation. |
 

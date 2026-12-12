@@ -89,6 +89,26 @@ class StarterBlenderTest(unittest.TestCase):
         starter_tools._custom_starters_dir = Path(self._tmp.name)
         self.addCleanup(setattr, starter_tools, "_custom_starters_dir", None)
 
+    def test_explicit_facing_survives_rotating_the_body_for_measurement(self):
+        for feet, setting, expected in ((-1, 'POS_Y', 1), (0, 'NEG_Y', -1)):
+            with self.subTest(feet=feet, setting=setting):
+                form = make_standing_body('Turned', facing_y=feet)
+                form.matrix_world = Matrix.Rotation(math.radians(25), 4, 'Z')
+                bpy.context.view_layer.update()
+                bpy.context.scene.designblender.body = form
+                bpy.context.scene.designblender_placement.facing = setting
+                guides, facing, surface, rigid = starter_tools._try_human_guides(bpy.context)
+                self.assertIsNotNone(guides)
+                self.assertIsNotNone(rigid)
+                self.assertEqual(facing, expected)
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+                root = state.root(bpy.context)
+                g = store.load(root)
+                mesh, x, _ = shape_object.starting_shape(root, g)
+                front = next(i for i, pid in enumerate(mesh.pieces) if g.piece(pid).name == 'Front')
+                axis = np.array(form.matrix_world)[:3, :3] @ np.array([0., 1., 0.])
+                self.assertGreater(float(x[mesh.vertex_piece == front].mean(0) @ axis) * expected, .1)
+
     def test_human_guide_placement_and_free_group_transforms(self):
         # Standing human body: Top takes measurements and placements from human guides.
         human = make_standing_body("Human", facing_y=1)

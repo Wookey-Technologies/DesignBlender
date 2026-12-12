@@ -3274,26 +3274,59 @@ def transform_garment_placement(garment, translation, rotation_matrix):
         if p.placement.guide is not None:
             # Guide placement `location` is a world-space offset vector added to guide_frame.
             p.placement.location = tuple(float(v) for v in (r @ np.asarray(p.placement.location, dtype=float)))
+            p.placement.rotation = body_guides.matrix_to_quat(r @ placement.rotation_matrix(p.placement.rotation) @ r.T)
         else:
             p.placement.location = tuple(float(v) for v in (r @ np.asarray(p.placement.location, dtype=float) + t))
             p.placement.rotation = body_guides.matrix_to_quat(r @ placement.rotation_matrix(p.placement.rotation))
     document.validate(garment)
 
 
+def move_guides(garment, translation, rotation_matrix):
+    """Move the guides and what hangs on them. Free placements already follow the garment."""
+    t, r = np.asarray(translation, dtype=float), np.asarray(rotation_matrix, dtype=float)
+    for g in garment.guides:
+        g.location = tuple(float(v) for v in r @ np.asarray(g.location, dtype=float) + t)
+        g.rotation = body_guides.matrix_to_quat(r @ placement.rotation_matrix(g.rotation))
+    for p in garment.pieces:
+        if p.placement is not None and p.placement.guide is not None:
+            p.placement.location = tuple(float(v) for v in r @ np.asarray(p.placement.location, dtype=float))
+            p.placement.rotation = body_guides.matrix_to_quat(r @ placement.rotation_matrix(p.placement.rotation) @ r.T)
+
+
 # --- Saved starter ID renewal and garment merging -----------------------------
 
 
-def prepare_for_save(garment, root_matrix=None):
-    """Return a clean copy ready to save as a starter (free placements, no guides).
+def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False):
+    """Return a clean copy ready to save as a starter.
 
     Preserves fabrics, graphics image keys, seams, pairs, symmetry, stitches,
     buttons, buttonholes, attachments, elastics, trims, pins and tacks. Any guide placement
-    is converted to an equivalent free placement so the starter is portable.
+    is converted to a free placement, unless `preserve_guides` keeps curved
+    placements in the garment's local frame for replaying folds.
     """
     copy_g = copy.deepcopy(garment)
     by_id = {g.id: g for g in copy_g.guides}
     world = np.eye(4) if root_matrix is None else np.asarray(root_matrix, dtype=float)
     inv_world = np.linalg.inv(world)
+
+    if preserve_guides:
+        # A folded curved band needs its whole placement, not just its tangent.
+        scale = float(np.linalg.norm(world[:3, 0]))
+        rotation = inv_world[:3, :3] * scale
+        for guide in copy_g.guides:
+            guide.location = tuple(inv_world[:3, :3] @ np.asarray(guide.location) + inv_world[:3, 3])
+            guide.rotation = body_guides.matrix_to_quat(rotation @ placement.rotation_matrix(guide.rotation))
+            guide.length /= scale
+            guide.start_radius /= scale
+            guide.end_radius /= scale
+        for piece in copy_g.pieces:
+            if piece.placement is not None and piece.placement.guide is not None:
+                piece.placement.location = tuple(inv_world[:3, :3] @ np.asarray(piece.placement.location))
+                piece.placement.rotation = body_guides.matrix_to_quat(
+                    rotation @ placement.rotation_matrix(piece.placement.rotation) @ rotation.T)
+                piece.placement.height /= scale
+        document.validate(copy_g)
+        return copy_g
 
     for piece in copy_g.pieces:
         place = piece.placement
