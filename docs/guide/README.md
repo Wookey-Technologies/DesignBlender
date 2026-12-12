@@ -28,8 +28,9 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 ## Install and find the controls
 
 Follow [Building and installing](../../README.md#building-and-installing) in the
-project README. It describes the supported Blender version, platform and zip
-installation. Enable DesignBlender before starting a tutorial.
+project README. Choose the zip for your operating system and processor.
+Each zip contains one cloth solver. Enable DesignBlender before starting
+a tutorial.
 
 In any area's editor-type menu, choose **Pattern Editor**. Its left toolbar has
 drawing, editing and sewing tools. Press **T** if it is hidden. Hover over an

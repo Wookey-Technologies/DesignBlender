@@ -1,20 +1,98 @@
 # Packaging
 
-`scripts/package.sh` currently builds only `macos-arm64`. It uses the manifest's
-version, builds a Release solver for macOS 13.0, stages the add-on's Python files
-and that one library, and builds and validates a Blender extension zip. Native
-source, build files, tests, caches and other platforms' libraries stay out.
-`dist/` receives the archive only after its installation test passes.
+Build each zip on the system where it will be installed. The Windows and
+Linux recipes still need native runs and clean-machine tests. No script
+uploads a build. Publishing to the Blender extensions site belongs to #35.
 
-The test sets `BLENDER_USER_RESOURCES` to a fresh temporary directory, removes
-other user resource overrides and Python import paths, and uses a system-only
-`PATH`. It marks a copy of the zip as quarantined to model a browser download.
-Blender's extension installer installs and enables it in a local repository.
-The test imports only the installed extension, uses the drafting and sewing
-functions and the Simulate button's start function to fit two panels around a
-body, checks closed seams and body clearance, exports through the Sansar
-operator, verifies the GLB, disables the extension and requires a clean process
-exit. The temporary profile and garment are then removed.
+| Build host | From the checkout root | Library in `solver/bin` |
+| --- | --- | --- |
+| Apple Silicon Mac | `scripts/package.sh` | `designblender_solver.dylib` |
+| Windows x64 | [Windows instructions](WINDOWS.md) | `designblender_solver.dll` |
+| Linux x64 | [Linux instructions](#linux-x64) | `designblender_solver.so` |
+
+Use Blender 5.3.1, CMake 3.24+ and the host's C++17 compiler. Set `BLENDER`
+to the executable if needed. The builder runs the Release native tests,
+copies the Python files, fabric pictures, notices and one solver, and writes
+one platform into the staged manifest. The source manifest stays unchanged.
+Blender builds and validates the archive. The file list must match the stage
+exactly. The zip reaches `dist/` only after the installation test passes.
+
+The checker copies the zip into a fresh profile with a system PATH, clears
+user resource and Python path overrides, and adds the quarantine attribute
+on macOS. Blender's extension installer enables the add-on in a local
+repository. The test checks the installed paths, exercises the Simulate
+button's start function on two panels, checks closure and clearance, exports
+and verifies a Sansar GLB, then drapes the starter T-shirt. It disables the
+extension and checks for a clean exit. The profile is removed afterwards.
+
+## Compare the drape
+
+`tests/package/smoke.py` uses the six-piece T-shirt at 45 mm spacing on a
+closed form. It sews for 240 steps without gravity and hangs for 90 more
+at 120 steps per second. Compare the printed bounds in meters with these
+Blender 5.3.1 results from 484 points and 12 seams.
+
+| Mac build | Minimum X, Y, Z | Maximum X, Y, Z |
+| --- | --- | --- |
+| arm64 | −0.3377, −0.1786, −0.4176 | 0.3471, 0.2110, 0.2496 |
+| x86-64 solver under Rosetta, identical inputs | −0.3314, −0.1680, −0.4241 | 0.3328, 0.2072, 0.2661 |
+
+Between these builds the final positions differed by 27 mm on average,
+up to 88 mm at one point. The sleeves and the diagonal fold across the front
+changed most visibly. Both runs had zero seam gap and passed every garment check.
+Investigate a large shape change. Reject open or flipped seams, crossings,
+buried points or a failed check. Rosetta exercises a different CPU target
+with the Mac toolchain. Each target OS still needs its own test.
+
+## Windows x64
+
+Follow the [one-page Windows checklist](WINDOWS.md). Release builds use the
+static MSVC runtime, [strict floating point](https://learn.microsoft.com/en-us/cpp/build/reference/fp-specify-floating-point-behavior)
+and warnings as errors. The C API uses C linkage and DLL exports. The audit
+checks x64, system dependencies and the version export. Loading the installed
+DLL checks the ABI version and resolves all functions used by Python. Keep
+the runtime credit in NOTICE and check the build tools'
+[distribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)
+before distributing a Windows build.
+
+## Linux x64
+
+Use an x86-64 build host with glibc 2.28 to match
+[Blender's minimum](https://www.blender.org/download/requirements/).
+Install GCC with C++17 and the static libstdc++ and libgcc archives, Make,
+binutils, CMake and Blender. Put `blender` on PATH or export `BLENDER` with
+its full path. Set `GCC_LICENSE_DIR` to the directory containing the matching
+GCC source release's `COPYING3` and `COPYING.RUNTIME` files. For example, with
+the two files in `build/gcc-licenses`, run from the checkout root
+
+```sh
+export BLENDER="$(command -v blender)"
+export GCC_LICENSE_DIR="$PWD/build/gcc-licenses"
+export DESIGNBLENDER_TEST_JOBS=2
+scripts/build_native.sh -G "Unix Makefiles" -DCMAKE_CXX_COMPILER=g++
+ctest --test-dir build/native -C Release --output-on-failure --no-tests=error
+scripts/test.sh
+scripts/test_ui.sh
+scripts/package.sh
+```
+
+The UI tests need a desktop. Expect nine passing native tests, zero failed
+jobs, `UI TESTS PASSED`, then `Package passed` and
+`dist/designblender-0.1.0-linux-x64.zip`. Check any skips. The audit uses
+`readelf` and `ldd` to require x86-64, baseline system libraries, no search
+paths and GLIBC symbols at most 2.28. A newer build host can introduce newer
+symbols even with static GCC runtimes. Avoid `-march=native`.
+
+On a clean glibc 2.28 machine with Blender and no build tools, copy the zip,
+`scripts/check_package.py` and `tests/package/smoke.py` in their folders.
+Run the following command and compare the T-shirt results above.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python scripts/check_package.py -- linux-x64 dist/designblender-0.1.0-linux-x64.zip
+```
+
+Then install the zip with **Install from Disk** and drape the T-shirt by hand.
+Record the distro, glibc and Blender versions and the results before release.
 
 ## macOS distribution check
 
@@ -24,7 +102,7 @@ Those libraries ship with macOS, so the installed solver needs no developer
 tools or Homebrew. It applies an ad hoc signature and runs `codesign --verify
 --strict` before archiving. The installed copy must also load and simulate.
 The deployment target was inspected; running on macOS 13 itself still needs a
-separate machine. Current verification uses Blender 5.3.1 on macOS 26.6.2 arm64.
+separate machine. The package was checked with Blender 5.3.1 on macOS 15.3 arm64.
 
 Ad hoc signing satisfies local code integrity, but supplies no Developer ID
 or notarization ticket. `spctl --assess --type execute --verbose=2` rejects this
@@ -47,63 +125,9 @@ Eigen header in the native compiler's dependency files (including COLAMD).
 Eigen 3.4.0 is unchanged and compiled with `EIGEN_MPL2_ONLY`; NOTICE gives the
 exact source archive and hash for recipients, as required for
 [MPL executable distribution](https://www.mozilla.org/en-US/MPL/2.0/FAQ/#q8-i-want-to-distribute-outside-my-organization-executable-programs-or-libraries-that-i-have-compiled-from-someone-elses-unchanged-mpl-licensed-source-code-either-standalone-or-part-of-a-larger-work-what-do-i-have-to-do).
-No RapidJSON, CUDA, OpenMP or other third-party runtime is linked or bundled.
+Make builds use compiler dependency files. MSVC writes
+[include lists](https://learn.microsoft.com/en-us/cpp/build/reference/sourcedependencies)
+as JSON. Linux builds also include the [GCC runtime license and exception](https://gcc.gnu.org/onlinedocs/gcc-13.3.0/libstdc%2B%2B/manual/manual/license.html)
+for the statically linked libraries. No RapidJSON, CUDA or OpenMP is bundled.
 Blender and its Python, NumPy and glTF exporter come from the user's Blender
 installation; they are not redistributed in this zip.
-
-## Windows and Linux packages: required work, not performed
-
-Each platform needs its own native build, dependency audit, manifest and
-installation test before it can be declared supported. Do not add platforms to
-the current zip. Keep the same Python files and license bundle, and replace the
-Mac library rather than including it beside another platform's library.
-
-For **Windows x64**:
-
-1. On Windows with Blender 5.3+, CMake 3.24+ and Visual Studio C++ build tools,
-   use an x64 developer prompt and run
-   `cmake -S native -B build/windows -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`,
-   then `cmake --build build/windows --config Release --parallel`. `/MT` avoids
-   requiring a separate Visual C++ redistributable; retain the strict FP flags.
-2. Copy `build/windows/Release/designblender_solver.dll` into the staged
-   `solver/bin/`. Use `dumpbin /headers` to confirm x64 and `dumpbin /dependents`
-   to require only Windows system DLLs. Resolve any additional DLL dependency
-   by removing it or bundling its redistributable and license, then repeat the
-   audit. Never ship debug CRT or developer-directory dependencies.
-   Retain the redistributable-code notices required by the MSVC toolchain license.
-3. Adapt the stage/audit code to that DLL and the actual Eigen dependency files
-   (MSVC dependency tracking differs from Make's `.o.d` files); retain the
-   copyrights, permissions and license texts of every compiled dependency.
-   Set only `platforms = ["windows-x64"]` in the staged manifest.
-4. Run `blender --command extension build --source-dir <stage>
-   --output-filepath dist/designblender-0.1.0-windows-x64.zip` and
-   `blender --command extension validate <zip>`. Port the temporary-profile
-   verifier's macOS quarantine/PATH handling to Windows, then run the same
-   installed garment smoke test. Run both full suites and repeat on a clean
-   Windows machine with Blender but no developer tools before shipping.
-
-For **Linux x64**:
-
-1. Use an x86_64 build environment with glibc no newer than the oldest Linux
-   supported by the target Blender release, Blender 5.3+, CMake 3.24+ and GCC
-   with C++17 support. Run `cmake -S native -B build/linux
-   -DCMAKE_BUILD_TYPE=Release
-   -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc"`, then
-   `cmake --build build/linux --parallel`. Keep strict FP and avoid `-march=native`.
-2. Stage `build/linux/designblender_solver.so` in `solver/bin/`. Check
-   `readelf -h` for x86-64, `readelf -d` and `ldd` for only baseline system
-   dependencies and no build RPATH/RUNPATH, and `readelf --version-info` for
-   GLIBC symbols available on the oldest supported distro. Include GCC's
-   GPLv3 license and Runtime Library Exception texts for the statically linked
-   runtimes, plus their copyright notices; add these to NOTICE.
-3. Adapt staging/auditing to the `.so` and actual Eigen dependency files, set
-   only `platforms = ["linux-x64"]` in the staged manifest, then build
-   `dist/designblender-0.1.0-linux-x64.zip` and validate it with the same Blender
-   extension commands as above.
-4. Port the profile verifier's macOS quarantine/PATH handling to Linux, run the
-   installed garment smoke test and both full suites (a display is needed for
-   UI tests), then repeat the smoke test on the oldest supported clean Linux
-   distro with Blender and no compiler before shipping.
-
-Publishing to the Blender extensions site belongs to issue #35. This task
-does not upload packages or change the project's source license.

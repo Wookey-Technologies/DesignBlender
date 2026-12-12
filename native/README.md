@@ -3,7 +3,11 @@
 `SansarClothFit/` is a CPU cloth solver in C++17. `capi.cpp` gives it a small C
 interface, which `designblender/solver/sansar_clothfit.py` calls.
 
-Build it with `scripts/build_native.sh`. That needs CMake 3.24 or newer and a
+Build it with `scripts/build_native.sh` on macOS or Linux, or
+`scripts\build_native.bat` in a Windows x64 developer prompt. Run
+`ctest --test-dir build/native -C Release --output-on-failure` for the native
+tests. See [packaging](PACKAGING.md) for the platform checks and release steps.
+Building needs CMake 3.24 or newer and a
 C++17 compiler, and downloads Eigen 3.4.0 the first time. The library goes to
 `designblender/solver/bin/`, which is not committed. Without it, the rest of
 the add-on still works and the solver reports that it is unavailable.

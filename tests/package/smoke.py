@@ -22,6 +22,43 @@ def installed(name):
     return module
 
 
+def drape_starter():
+    """Check a six-piece starter on a small closed form, at a fixed step count."""
+    solver = installed("solver")
+    checks = installed("core.checks")
+    shape = installed("blender.shape_object")
+    garment = installed("core.starters").draft("tshirt")
+    garment.particle_distance = .045
+    root = installed("blender.store").create(bpy.context, garment)
+    mesh, start, _ = shape.starting_shape(root, garment)
+    assert len(mesh.chains) == 12
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, location=(0, 0, -.1))
+    form = bpy.context.object
+    form.scale = (.191, .093, .382)
+    bpy.context.view_layer.update()
+    body = installed("blender.body").read(bpy.context, form, require_closed=True)
+    cloth, _ = solver.cloth_input(garment, mesh, start, pin_matrix=np.array(root.matrix_world))
+    simulation = solver.backend().start(cloth, [body], gravity=0)
+    try:
+        for _ in range(240):
+            simulation.step(1 / 120)
+        simulation.set_gravity(-9.81)
+        for _ in range(90):
+            simulation.step(1 / 120)
+        end = simulation.positions()
+        assert simulation.sewn(), "The starter T-shirt did not finish sewing"
+    finally:
+        simulation.close()
+    assert np.isfinite(end).all()
+    for result in checks.run_all(garment, mesh, end, body.positions, body.triangles):
+        assert not result.skipped and not result.count, result.message
+    gap = max(np.linalg.norm(end[c.a] - end[c.b], axis=1).max() for c in mesh.chains)
+    assert gap < 1e-6, gap
+    assert end[:, 2].min() < start[:, 2].min() - .02 and end[:, 2].max() > .15
+    print(f"Starter T-shirt: {len(end)} points, 330 steps, max gap {gap:.6f} m, "
+          f"bounds {end.min(0).round(4)} to {end.max(0).round(4)} m, all checks passed", flush=True)
+
+
 def main():
     assert Path(bpy.utils.user_resource("CONFIG")).resolve().is_relative_to(PROFILE)
     assert addon_utils.check(MODULE) == (True, True), "Installation did not enable the extension"
@@ -35,8 +72,9 @@ def main():
     simulate = installed("blender.simulate")
     backend = installed("solver.sansar_clothfit")
     assert Path(backend.LIBRARY).resolve().is_relative_to(PROFILE)
-    attributes = subprocess.check_output(["/usr/bin/xattr", backend.LIBRARY], text=True).splitlines()
-    print("Installed solver quarantine:", "com.apple.quarantine" in attributes, flush=True)
+    if sys.platform == "darwin":
+        attributes = subprocess.check_output(["/usr/bin/xattr", backend.LIBRARY], text=True).splitlines()
+        print("Installed solver quarantine:", "com.apple.quarantine" in attributes, flush=True)
     assert backend.unavailable() is None, backend.unavailable()
 
     library = installed("blender.fabric_library_tools")
@@ -96,6 +134,7 @@ def main():
     assert len(payload.rest) == len(mesh.rest) - sum(len(c.a) for c in mesh.chains)
     assert len(payload.triangles) == 3 * len(mesh.triangles)
     assert not payload.seams
+    drape_starter()
     addon_utils.disable(MODULE, default_set=True)
     assert addon_utils.check(MODULE) == (False, False)
     assert not hasattr(bpy.types.Scene, "designblender")

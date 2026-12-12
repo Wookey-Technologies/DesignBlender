@@ -33,3 +33,11 @@ are covered by that NOTICE and the bundled Apache-2.0 license. macOS's libc++
 and libSystem are linked from the operating system, not bundled.
 
 Sansar export code derives from the Sansar cloth exporter, relicensed to Apache-2.0 by its owner.
+
+Platform runtimes
+  Windows x64 builds link the Microsoft Visual C++ runtime statically.
+  Copyright (c) Microsoft Corporation. All rights reserved.
+  Linux x64 builds link libstdc++ and libgcc statically.
+  Copyright (C) Free Software Foundation, Inc.
+  The Linux package includes the GNU GPL version 3 and the GCC Runtime
+  Library Exception in licenses/GCC/COPYING3 and licenses/GCC/COPYING.RUNTIME.
