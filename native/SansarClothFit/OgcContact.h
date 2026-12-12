@@ -89,6 +89,7 @@ struct CandidateCache {
     bool fixedQueriesShared = false;
     bool pruneFixedBroadphase = true; // the existing query ball proves distant fixed pairs redundant
     bool fixedBroadphasePruned = false;
+    bool narrowSewing = false;
     const Topology* source = nullptr;
     std::vector<MeshRange> meshes;
     std::vector<std::pair<uint32_t,uint32_t>> stitches;
@@ -109,6 +110,8 @@ void contactBlock(const Contact&, uint32_t vertex, const Soa3&, const Soa3& prev
                   double stiffness, Vec3& force, Mat3& hessian);
 void lagFriction(ContactBatch&, const Soa3&, double stiffness);
 // Zero-gap geometric self bounds for rest-near pairs; no contact force is added.
+// Pass the cache only immediately after detectContacts with the same geometry
+// and clearance. Its rows replace the tree queries for this pass.
 void appendRestNearSelfBounds(const Topology&,const Soa3&,const Bvh&,const Bvh&,ContactBatch&,const ContactExecutor& = {},CandidateCache* = nullptr);
 double contactEnergy(const Contact&, const Soa3&, const Soa3& previous, double dt, double stiffness);
 } // namespace SansarClothFit

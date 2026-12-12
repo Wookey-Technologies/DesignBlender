@@ -813,15 +813,18 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     }
     candidateCache.shareFixedQueries=shareFixedContactQueries;
     candidateCache.pruneFixedBroadphase=pruneFixedContactBroadphase;
+    // Rest neighbors need separation planes even without repulsion. Gather
+    // them in the same pass unless static cloth needs the full locked search.
+    const bool restBounds=trajectory.exact()&&!trajectory.analytic();
+    const auto& locks=topology.vertexLocked;
+    const bool combined=restBounds&&(topology.outfit||animatedBody||
+        (cacheCandidates&&std::none_of(locks.begin(),locks.end(),[](uint8_t held){return held;})));
     auto b = detectContacts(topology, positions, faceBvh, edgeBvh, queryRadius, .0005, !trajectory.exact(),parallelFor,trajectory.analytic(),cacheCandidates?&candidateCache:nullptr,recycle,
-        (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy,(topology.outfit||animatedBody)&&trajectory.exact()&&!trajectory.analytic());
+        (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy,combined);
     b.separationReserve=1e-7; // keep runtime chords outside the observer's 10 nm coplanar band
     b.keepZeroGapReserve=dynamicStrainLimiting&&trajectory.exact()&&!quasiStatic&&seams.progress==1;
-    // Rest proximity disables thickness repulsion, never geometric separation.
-    // Outfits and animation gathered these with ordinary contacts, in the same order.
-
-    if(!topology.outfit&&!animatedBody&&trajectory.exact()&&!trajectory.analytic())
-        appendRestNearSelfBounds(topology,positions,faceBvh,edgeBvh,b,parallelFor,&candidateCache);
+    if(restBounds&&!combined)
+        appendRestNearSelfBounds(topology,positions,faceBvh,edgeBvh,b,parallelFor,cacheCandidates?&candidateCache:nullptr);
     for(const auto& stitch:seams.stitches)if(seams.progress>0&&stitch.initialGap>1e-12){
         Vec3 d{};for(unsigned k=0;k<4;++k)if(stitch.weights[k]!=0)d+=positions.get(stitch.vertices[k])*stitch.weights[k];
         auto n=unit(d);b.sewingSupports.push_back({stitch.vertices,stitch.weights,n,dot(n,d)});}
@@ -2338,11 +2341,16 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                             std::sqrt(mesh.friction*.3),vertexAreas[v],dt,contactStiffness,f,h);}
                     if(blockObserver)components[4]=f-prior;
                     prior=f;
+                    // The line search starts at this pose. Keep individual terms
+                    // so it can add them in the same order, even on a fold.
+                    std::array<double,32> hingeEnergy;
+                    const bool keepEnergy=settleDamp&&hinges.offsets[v+1]-hinges.offsets[v]<=hingeEnergy.size();
                     for(uint32_t j=hinges.offsets[v];j<hinges.offsets[v+1];++j) {
                         auto e=hinges.ids[j];std::array<uint32_t,4> ids{topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};
                         std::array<Vec3,4> x{positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2]),positions.get(ids[3])};
                         unsigned corner=0;while(ids[corner]!=v)++corner;
-                        bendingBlock(x,restAngles[e],bendWeights[e]*recoveryScale,corner,f,h);
+                        bendingBlock(x,restAngles[e],bendWeights[e]*recoveryScale,corner,f,h,false,
+                            keepEnergy?&hingeEnergy[j-hinges.offsets[v]]:nullptr);
                     }
                     if(blockObserver)components[5]=f-prior;
                     prior=f;
@@ -2426,7 +2434,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                             d=d*ceiling;
                         }
                         if(settleDamp&&length(d)>1e-6) {
-                            auto localEnergy=[&](Vec3 xv) {
+                            auto localEnergy=[&](Vec3 xv,bool start=false) {
                                 double e=.5*inertia*dot(xv-guess.get(v),xv-guess.get(v));
                                 e+=seams.surfaceEnergy(v,positions,xv);
                                 if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(v,xv);
@@ -2444,6 +2452,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                                         const auto& lsMat=material[lsFace];
                                         Vec3 lsU{},lsV{};
                                         for(unsigned lsC=0;lsC<3;++lsC){lsU+=lsTx[lsC]*lsMat.g0[lsC];lsV+=lsTx[lsC]*lsMat.g1[lsC];}
+                                        if(withinStretch(lsU,lsV,fabricRecoveryStretch))continue;
                                         const double lsAng=.5*std::atan2(2*dot(lsU,lsV),dot(lsU,lsU)-dot(lsV,lsV));
                                         const double lsStf=10*lsMat.area*std::max(lsMat.c00,lsMat.c11);
                                         for(unsigned lsM=0;lsM<2;++lsM) {
@@ -2454,6 +2463,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                                     }
                                 }
                                 for(uint32_t lsJ=hinges.offsets[v];lsJ<hinges.offsets[v+1];++lsJ) {
+                                    if(start&&keepEnergy){e+=hingeEnergy[lsJ-hinges.offsets[v]];continue;}
                                     const uint32_t lsEd=hinges.ids[lsJ];
                                     const std::array<uint32_t,4> lsIds{topology.edgeA[lsEd],topology.edgeB[lsEd],topology.edgeOpp0[lsEd],topology.edgeOpp1[lsEd]};
                                     const std::array<Vec3,4> lsTx{lsIds[0]==v?xv:positions.get(lsIds[0]),lsIds[1]==v?xv:positions.get(lsIds[1]),
@@ -2501,7 +2511,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                                 return e;
                             };
                             const Vec3 lsX0=positions.get(v);
-                            const double lsE0=localEnergy(lsX0);
+                            const double lsE0=localEnergy(lsX0,true);
                             bool lsAccepted=false;
                             for(int lsStep=0;lsStep<8;++lsStep) {
                                 if(localEnergy(lsX0+d)<=lsE0+1e-12){lsAccepted=true;break;}
