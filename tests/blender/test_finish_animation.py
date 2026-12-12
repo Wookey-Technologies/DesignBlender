@@ -708,6 +708,46 @@ class FollowTest(unittest.TestCase):
             for name, expected in before.items():
                 np.testing.assert_allclose(visible(root)[name], expected, atol=1e-6)
 
+    def test_detail_edit_only_retires_the_finished_bake_on_commit(self):
+        root, cloth = self.details()
+        state.selection.add(store.load(root).pieces[0].buttons[0].id)
+        settings = self.scene.designblender_buttons
+        original = settings.diameter
+        settings.diameter = 24
+        self.assertTrue(animation_cache.enabled(cloth))
+        settings.diameter = original
+        fabric_panels._forget_field_edit()
+        self.assertTrue(finish_animation.showing(root))
+        settings.diameter = 24
+        fabric_panels._forget_field_edit()
+        self.assertTrue(animation_cache.enabled(cloth))
+        self.assertFalse(finish_animation.active(root))
+
+    def test_save_during_detail_edit_retires_only_the_finished_bake(self):
+        root, cloth = self.details()
+        state.selection.add(store.load(root).pieces[0].buttons[0].id)
+        self.scene.designblender_buttons.diameter = 30
+        path = str(self.folder / 'button.blend')
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        root = state.root(bpy.context)
+        self.assertAlmostEqual(store.load(root).pieces[0].buttons[0].diameter, .03)
+        self.assertTrue(animation_cache.enabled(shape_object.find(root)))
+        self.assertFalse(finish_animation.active(root))
+        self.assertIn('Follow Animation again', root[finish_animation._WARNING])
+
+    def test_stitch_name_keeps_the_finished_recording_but_spacing_changes_it(self):
+        root, cloth = self.details()
+        g = store.load(root)
+        g.stitches[0].name = 'Left edge'
+        store.save(root, g)
+        self.assertTrue(finish_animation.showing(root))
+        self.assertFalse(finished_mesh.stale(root))
+        g.stitches[0].gap *= 2
+        store.save(root, g)
+        self.assertFalse(finish_animation.active(root))
+        self.assertTrue(animation_cache.enabled(cloth))
+
     def test_print_field_uses_the_renamed_source_cache(self):
         g, root, cloth = flat_panels(.04)
         state.selection.add(g.pieces[0].id)

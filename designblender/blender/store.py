@@ -81,7 +81,7 @@ def save(root, garment, undo_message=None, *, prepared=None):
     accepted = []
     if root[PROPERTY] != text:
         from ..core import colorways
-        from . import animation, animation_cache, simulate
+        from . import animation, animation_cache, finish_animation, finished_mesh, simulate
         edit = field_edit.pending.get(root)
         if edit and edit.last is not None:
             edit.commit()
@@ -93,6 +93,14 @@ def save(root, garment, undo_message=None, *, prepared=None):
         if same_cloth:
             animation_cache.accept(root, root[PROPERTY], text)
             accepted.append(animation.accept(root, root[PROPERTY], text))
+            if (finish_animation.active(root)
+                    and colorways.physical_key(before, finished=True) != colorways.physical_key(garment, finished=True)):
+                # The cloth cache still fits. Only the baked details need rebuilding.
+                if edit:
+                    finished_mesh.simulated(root)
+                    edit.details_changed = True
+                else:
+                    finish_animation.stop(root, 'Details changed. Use Follow Animation again.')
         else:
             from . import seam_view
             seam_view.invalidate_run(root)

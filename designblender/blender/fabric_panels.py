@@ -75,6 +75,12 @@ def _forget_field_edit(*args):
 
 
 @persistent
+def _before_save(*_):
+    # A field set outside the sidebar has no mouse release to end its preview.
+    _forget_field_edit()
+
+
+@persistent
 def _forget_file_state(*args):
     _forget_field_edit(*args)
     _active_fabrics.clear()
@@ -1051,6 +1057,7 @@ def register():
     bpy.types.Scene.designblender_fabric = PointerProperty(type=FabricSettings)
     bpy.app.handlers.depsgraph_update_post.append(fabric_solid.paint_source)
     bpy.app.handlers.load_pre.append(_forget_file_state)
+    bpy.app.handlers.save_pre.append(_before_save)
     for handlers in _HANDLERS:
         handlers.append(_forget_field_edit)
 
@@ -1059,6 +1066,7 @@ def unregister():
     _forget_file_state()
     bpy.app.handlers.depsgraph_update_post.remove(fabric_solid.paint_source)
     bpy.app.handlers.load_pre.remove(_forget_file_state)
+    bpy.app.handlers.save_pre.remove(_before_save)
     for handlers in _HANDLERS:
         handlers.remove(_forget_field_edit)
     del bpy.types.Scene.designblender_fabric

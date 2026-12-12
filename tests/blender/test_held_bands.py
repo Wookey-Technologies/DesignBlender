@@ -12,7 +12,7 @@ import numpy as np
 import designblender
 from designblender import solver
 from designblender.blender import drape_run, hold_record, shape_object, simulate, store
-from designblender.core import checks, puckering
+from designblender.core import checks, graphics, puckering
 from designblender.export.body_record import mesh_sha256
 from designblender.solver import sansar_clothfit
 from held_bands import STEP, advance, cuff, four_legged_body, rotation, skirt, turn
@@ -262,6 +262,26 @@ class HeldFrameRecordTest(unittest.TestCase):
         self.root = store.create(bpy.context, self.g)
         bpy.context.scene.designblender.garment = self.root
         self.obj = shape_object.show(self.root, self.mesh, self.data.positions)
+
+    def test_adding_artwork_mid_drape_keeps_original_band_frames_on_resume(self):
+        settings = bpy.context.scene.designblender_simulation
+        run = SimpleNamespace()
+        drape_run.prepare(run, self.root, [self.body], settings)
+        drape_run.resize(run)
+        run.shape = self.obj.name
+        final = run.positions @ rotation(5).T + (0, .008, 0)
+        shape_object.move(self.obj, final)
+        with patch.object(simulate, '_operator', SimpleNamespace(members=[run])):
+            graphics.add_graphic(self.g, self.g.pieces[0].id)
+            store.save(self.root, self.g)
+        self.assertEqual(run.saved, self.root[store.PROPERTY])
+        self.assertTrue(drape_run.keep(run, self.root, self.obj, 1, False))
+        resumed = SimpleNamespace()
+        drape_run.prepare(resumed, self.root, [self.body], settings)
+        drape_run.resize(resumed)
+        np.testing.assert_allclose(resumed.positions, final, atol=1e-6)
+        np.testing.assert_array_equal(resumed.data.holds[0].reference, run.data.holds[0].reference)
+        np.testing.assert_array_equal(resumed.data.holds[0].across, run.data.holds[0].across)
 
     def test_moving_and_turning_a_print_keeps_the_band_frames(self):
         signature = hold_record.key(self.g, self.mesh, self.body)

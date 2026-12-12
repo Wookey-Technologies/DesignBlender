@@ -459,25 +459,50 @@ def test_graphics_pattern_pixels_material_front_back_reload_and_limits(ui):
         space.overlay.show_overlays = True
 
 
-def test_graphics_document_change_stops_simulation(ui):
+def test_graphics_keep_sewing_until_a_physical_document_change(ui):
     from designblender.blender import simulate
     from test_simulate import set_up, until
     set_up()
     root = state.root(bpy.context)
     obj = shape_object.find(root)
-    mesh = obj.data
-    with ui.context():
-        assert bpy.ops.designblender.simulate('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+    settings = bpy.context.scene.designblender_simulation
+    settle = settings.stop_when_settled
+    settings.stop_when_settled = False
     try:
+        with ui.context():
+            assert bpy.ops.designblender.simulate('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
         yield from until(lambda: simulate._runner and simulate._runner.steps > 3, 'graphics simulation')
         mesh = obj.data
+        runner = simulate._runner
         work = store.load(root)
-        graphics.add_graphic(work, work.pieces[0].id)
+        image = arrow_image()
+        bpy.context.scene.designblender_graphic.existing_image = str(image.session_uid)
+        state.selection.add(work.pieces[0].id)
+        with ui.context():
+            assert bpy.ops.designblender.add_graphic('EXEC_DEFAULT', True, existing=True) == {'FINISHED'}
+        yield
+        graphic = simulate._operator.garment.pieces[0].graphics[0]
+        assert graphic_look.image_for_graphic(root, graphic) == image
+        mat = fabric_look.material(root, work.default_fabric)
+        assert graphic_look.GROUP in mat.node_tree.nodes
+        work = store.load(root)
+        graphics.set_graphic(work, graphic.id, width=.12, rotation=.2)
+        work.fabrics[0].color = (.25, .35, .45)
         store.save(root, work)
         assert obj.data == mesh
-        yield from until(lambda: not simulate.running(), 'stop after graphic document edit')
+        step = runner.steps
+        yield from until(lambda: runner.steps > step or not simulate.running(), 'sewing after decorating')
+        assert simulate._runner is runner and simulate._operator._changed(bpy.context) is None
+        assert simulate._operator.garment.pieces[0].graphics[0].width == .12
+        ui.screenshot('graphics_while_sewing')
+        # A physical edit in the same document must still stop this run.
+        work.fabrics[0].density *= 1.1
+        store.save(root, work)
+        yield from until(lambda: not simulate.running(), 'stop after fabric density edit')
+        assert 'garment changed' in simulate._message
         assert obj.data == mesh
     finally:
+        settings.stop_when_settled = settle
         if simulate.running():
             with ui.context():
                 bpy.ops.designblender.stop_simulation()

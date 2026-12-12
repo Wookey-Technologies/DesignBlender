@@ -13,7 +13,7 @@ from designblender.blender import (
     animation, animation_cache, body, fabric_look, fit_map, graphic_look,
     outfit, shape_object, store, surface_parts,
 )
-from designblender.core import colorways, drape, hardware, sizes
+from designblender.core import colorways, drape, graphics, hardware, sizes
 from animation_samples import garment, playback, points, transform
 
 
@@ -379,6 +379,76 @@ class AnimationFeaturesTest(unittest.TestCase):
                 self.assertTrue(job.changed(bpy.context))
         finally:
             job.close('Stopped', keep=False)
+
+    def test_recording_uses_scene_range_and_keeps_start_pose_until_publication(self):
+        scene = bpy.context.scene
+        scene.frame_start, scene.frame_end = 8, 10
+        scene.designblender_simulation.gravity = False
+        self.assertEqual((scene.designblender_animation_start, scene.designblender_animation_end), (8, 10))
+        scene.frame_end = 9
+        job = animation.Job(bpy.context)
+        complete = False
+        try:
+            self.assertEqual((job.start, job.end), (8, 9))
+            with patch.object(animation, '_job', job):
+                g = store.load(self.root)
+                graphics.add_graphic(g, g.pieces[0].id)
+                store.save(self.root, g)
+                self.assertFalse(job.changed(bpy.context))
+                self.assertTrue(animation_cache.enabled(self.obj))
+                self.assertEqual(job.document, self.root[store.PROPERTY])
+                while not (message := job.tick(bpy.context)):
+                    self.assertEqual(scene.frame_current, 8)
+                    time.sleep(.002)
+                self.assertEqual(message, 'Animation complete')
+                self.assertEqual(scene.frame_current, 8)
+                complete = True
+        finally:
+            job.close('Animation complete' if complete else 'Stopped', keep=complete)
+        self.assertEqual(scene.frame_current, 9)
+        self.assertEqual(animation_cache.record(self.obj)['end'], 9)
+
+    def test_cancel_first_range_edit_keeps_following_the_timeline_after_reload(self):
+        scene = bpy.context.scene
+        scene.frame_start, scene.frame_end = 7, 25
+        for field in ('designblender_animation_start', 'designblender_animation_end'):
+            original = getattr(scene, field)
+            setattr(scene, field, original + 10)
+            setattr(scene, field, original)
+            for name in ('start_frame', 'end_frame'):
+                self.assertFalse(scene.designblender_simulation.is_property_set(name))
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory, 'cancel.blend'))
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            scene = bpy.context.scene
+            scene.frame_start, scene.frame_end = 3, 50
+            self.assertEqual(animation.frame_range(scene), (3, 50))
+            scene.designblender_simulation.gravity = False
+            job = animation.Job(bpy.context)
+            try:
+                self.assertEqual((job.start, job.end), (3, 50))
+            finally:
+                job.close('Stopped', keep=False)
+
+    def test_editing_either_end_keeps_the_displayed_range_across_save(self):
+        scene = bpy.context.scene
+        scene.frame_start, scene.frame_end = 7, 25
+        scene.designblender_animation_end = 21
+        self.assertEqual((scene.frame_start, scene.frame_end), (7, 25))
+        scene.frame_start, scene.frame_end = 1, 250
+        self.assertEqual(animation.frame_range(scene), (7, 21))
+        scene.designblender_animation_start = 11
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory, 'range.blend'))
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        scene = bpy.context.scene
+        self.assertEqual(animation.frame_range(scene), (11, 21))
+        # Old files sometimes saved just one end and used the old default for the other.
+        scene.designblender_simulation.property_unset('start_frame')
+        scene.frame_start = 7
+        self.assertEqual(animation.frame_range(scene), (1, 21))
 
     def test_simulating_one_garment_keeps_the_other_drape_and_parts(self):
         other_root, other = garment()

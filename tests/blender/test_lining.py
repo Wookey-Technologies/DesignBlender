@@ -15,7 +15,7 @@ import designblender
 from animation_samples import playback
 from designblender import solver
 from designblender.blender import (animation_cache, body, button_mesh, cloth_drag, finish_animation, finished_mesh,
-                                   fold_tools, game_mesh, pin_view, shape_object, state, store)
+                                   fold_tools, game_mesh, layer_tools, pin_view, shape_object, state, store)
 from designblender.core import buttons, checks, document as d, editing, finish, layers, lines, pins, placement, quads, sewing, starters
 from designblender.export import sansar, sansar_v2
 
@@ -234,17 +234,45 @@ class LiningTest(unittest.TestCase):
         saved = self.root[store.PROPERTY]
         self.assertEqual(self.add(False), {'CANCELLED'})
         self.assertEqual(self.root[store.PROPERTY], saved)
+        for _ in range(2):
+            self.assertIn('farther from the body', layer_tools.last_failure(bpy.context))
+            self.assertIn(self.p.name, layer_tools.last_failure(bpy.context))
         np.testing.assert_array_equal(self.shape().positions, old.positions)
         self.assertEqual(state.selection, {self.p.id})
         self.assertEqual(self.add(True), {'FINISHED'})
+        self.assertIsNone(layer_tools.last_failure(bpy.context))
         shape = self.shape()
         self.assertLess(shape.positions[shape.vertex_piece == 1, 0].max(), -.001)
+
+    def test_clear_refusal_when_the_same_body_moves_or_cloth_is_edited(self):
+        bpy.ops.mesh.primitive_cube_add(size=.4, location=(0, 0, -.201))
+        cube = bpy.context.scene.designblender.body = bpy.context.object
+        self.install()
+        cloth = shape_object.sync(self.root, self.g)
+        self.assertEqual(self.add(False), {'CANCELLED'})
+        self.assertIn('No room', layer_tools.last_failure(bpy.context))
+        cube.location.z -= .15
+        bpy.context.view_layer.update()
+        self.assertIsNone(layer_tools.last_failure(bpy.context))
+        cube.location.z += .15
+        bpy.context.view_layer.update()
+        self.assertEqual(self.add(False), {'CANCELLED'})
+        self.assertIn('No room', layer_tools.last_failure(bpy.context))
+        shape_object.move(cloth, self.shape().positions + (0, 0, .15))
+        bpy.context.view_layer.update()
+        self.assertIsNone(layer_tools.last_failure(bpy.context))
+        self.assertEqual(self.add(False), {'FINISHED'})
 
     def test_unplaced_piece_and_crossing_another_panel_do_not_publish_a_copy(self):
         self.p.placement = None
         self.install()
         self.assertEqual(self.add(True), {'CANCELLED'})
         self.assertIsNone(shape_object.find(self.root))
+        self.assertIn('Place Panel', layer_tools.last_failure(bpy.context))
+        state.selection.clear()
+        self.assertIsNone(layer_tools.last_failure(bpy.context))
+        state.selection.add(self.p.id)
+        self.assertIsNone(layer_tools.last_failure(bpy.context))
         self.p.placement = d.Placement()
         flap = editing.add_rectangle(self.g, 'Flap', (-.05, -.05), (.05, .05))
         flap.placement = d.Placement(location=(0., 0., .051),

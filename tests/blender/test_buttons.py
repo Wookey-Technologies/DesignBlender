@@ -9,7 +9,7 @@ import numpy as np
 
 import designblender
 from designblender.blender import button_mesh, button_tools, edit_tools, fabric_panels, finished_mesh, pattern_editor, shape_object, simulate, state, store, surface_parts
-from designblender.core import buttons, document as doc, editing, mirroring, sewing, stitches
+from designblender.core import buttons, document as doc, editing, mirroring, sewing, starters, stitches
 
 
 
@@ -37,6 +37,27 @@ class ButtonMeshTest(unittest.TestCase):
 
     def context(self):
         return bpy.context.temp_override(area=self.area, region=next(r for r in self.area.regions if r.type == 'WINDOW'))
+
+    def test_one_row_advice_on_a_single_symmetric_piece(self):
+        g = starters.draft_sleeveless_top()
+        front = g.pieces[0]
+        scene = bpy.context.scene
+        root = scene.designblender.garment = store.create(bpy.context, g)
+        scene.designblender_mirror_sewing = False
+        for hole, field in ((False, 'buttons'), (True, 'buttonholes')):
+            tool = mock.Mock(buttonhole=hole, pointer=editing.to_table(front, (.07, .03)))
+            button_tools.DESIGNBLENDER_OT_add_button.release(tool, bpy.context)
+            self.assertEqual(len(getattr(store.load(root).pieces[0], field)), 2)
+            self.assertIn('Edit Symmetrically', tool.report.call_args.args[1])
+            panel = mock.Mock()
+            with mock.patch.object(button_tools.seam_view, 'labels') as labels:
+                button_tools.DESIGNBLENDER_PT_buttons.draw(panel, bpy.context)
+            self.assertIn('Edit Symmetrically', labels.call_args.args[2])
+            self.assertNotIn('Mirror Shape', labels.call_args.args[2])
+        tool = mock.Mock(buttonhole=False, pointer=editing.to_table(front, (0, .03)))
+        button_tools.DESIGNBLENDER_OT_add_button.release(tool, bpy.context)
+        tool.report.assert_not_called()
+        self.assertEqual(len(store.load(root).pieces[0].buttons), 3)
 
     def test_parts_of_one_color_share_a_replaced_material(self):
         piece = self.g.pieces[0]

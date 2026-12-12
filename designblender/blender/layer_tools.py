@@ -14,31 +14,36 @@ from . import body, fold_tools, mirror_sewing, shape_object, state, store
 from .delaunay import cdt
 from .edit_tools import Command
 
-_failure = None
+_refusal = None
 
 
-def _selection(context):
-    target = context.scene.designblender.body
-    return (state.root(context).session_uid, state.revision(), target.session_uid if target else None,
-            frozenset(state.selection))
+@persistent
+def _clear(*_):
+    global _refusal
+    _refusal = None
+
+
+def _request(context):
+    from . import simulate
+    root = state.root(context)
+    body = context.scene.designblender.body
+    return (root and root.session_uid, state.revision(), frozenset(state.selection),
+            body and body.session_uid, simulate.running())
 
 
 def last_failure(context):
     """Keep the reason beside the buttons for the selection that failed."""
-    if _failure and _failure[0] == _selection(context):
-        return _failure[1]
+    if _refusal:
+        if _refusal[0] == _request(context):
+            return _refusal[1]
+        _clear()
 
 
 @persistent
-def _body_changed(scene, depsgraph):
-    global _failure
-    if not _failure:
-        return
-    target = scene.designblender.body
-    if target and target.session_uid == _failure[0][2] and any(
-            (u.is_updated_geometry or u.is_updated_transform)
-            and u.id.original in (target, target.data) for u in depsgraph.updates):
-        _failure = None
+def _changed(scene, depsgraph):
+    if _refusal and any((update.is_updated_geometry or update.is_updated_transform)
+                        and update.id.original.session_uid in _refusal[2] for update in depsgraph.updates):
+        _clear()
         state.redraw(bpy.context)
 
 
@@ -154,13 +159,21 @@ def _prepare(context, root, garment, sources, edges, outside):
 
 
 class _AddLayer(Command):
+    def _refuse(self, context, message):
+        global _refusal
+        root = state.root(context)
+        objects = (root, shape_object.find(root), context.scene.designblender.body)
+        watched = {item.session_uid for obj in objects if obj for item in (obj, obj.data) if item}
+        _refusal = _request(context), message, watched
+        self.report({'WARNING'}, message)
+        state.redraw(context)
+        return {'CANCELLED'}
+
     def execute(self, context):
-        global _failure
         from . import simulate
-        _failure = None
+        _clear()
         if simulate.running():
-            self.report({'WARNING'}, "Stop simulation before adding a layer")
-            return {'CANCELLED'}
+            return self._refuse(context, "Stop simulation before adding a layer")
         root = state.root(context)
         garment = store.load(root)
         edges = {e.id for p in garment.pieces for e in p.outline if e.id in state.selection}
@@ -170,10 +183,7 @@ class _AddLayer(Command):
             store.save(root, garment)
         except (editing.EditError, document.DocumentError, meshing.MeshError, placement.PlacementError,
                 body.BodyError) as error:
-            _failure = _selection(context), str(error)
-            state.redraw(context)
-            self.report({'WARNING'}, str(error))
-            return {'CANCELLED'}
+            return self._refuse(context, str(error))
         shape_object.show(root, mesh, result)
         for item, other in fold_tools.fold_sides(root).items():
             if item in ids:
@@ -202,17 +212,21 @@ class DESIGNBLENDER_OT_add_layer_inside(_AddLayer, Operator):
 
 
 _CLASSES = (DESIGNBLENDER_OT_add_layer_outside, DESIGNBLENDER_OT_add_layer_inside)
+_HANDLERS = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 
 
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
-    bpy.app.handlers.depsgraph_update_post.append(_body_changed)
+    bpy.app.handlers.depsgraph_update_post.append(_changed)
+    for handlers in _HANDLERS:
+        handlers.append(_clear)
 
 
 def unregister():
-    global _failure
-    _failure = None
-    bpy.app.handlers.depsgraph_update_post.remove(_body_changed)
+    _clear()
+    bpy.app.handlers.depsgraph_update_post.remove(_changed)
+    for handlers in _HANDLERS:
+        handlers.remove(_clear)
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

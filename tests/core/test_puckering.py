@@ -62,6 +62,7 @@ class PuckeringTest(unittest.TestCase):
         live = copy.deepcopy(self.g)
         puckering.set_puckering(self.g, [self.seam.id, self.b.outline[0].id])
         self.assertEqual(colorways.physical_key(live), colorways.physical_key(self.g))
+        self.assertEqual(colorways.physical_key(live, finished=True), colorways.physical_key(self.g, finished=True))
         self.assertEqual(drape.pattern(live), drape.pattern(self.g))
         colorways.copy_looks(live, self.g)
         self.assertEqual(live, self.g)

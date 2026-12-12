@@ -9,9 +9,9 @@ import numpy as np
 from mathutils import Matrix
 
 import designblender
-from designblender.blender import pattern_editor, seam_view, shape_object, simulate, state, store
+from designblender.blender import finished_mesh, pattern_editor, seam_view, shape_object, simulate, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import meshing
+from designblender.core import document, editing, finish, meshing, sewing
 from samples import two_panels
 
 
@@ -160,6 +160,63 @@ class SeamViewTest(unittest.TestCase):
         self.display.update(self.obj, self.positions, 615, 0, False)
         self.assertIn('All seams are closed', self.panel_text())
         self.assertFalse(self.display.stall_text())
+
+    def test_sewing_splits_waiting_joins_from_gaps_over_the_finish_limit(self):
+        first, second = self.mesh.chains
+        self.display.limit = .0005
+        self.positions[first.b] = self.positions[first.a] + (0, 0, self.display.limit)
+        self.display.update(self.obj, self.positions, 1, 0, False)
+        text = self.panel_text()
+        self.assertIn('1 seam waiting to join', text)
+        self.assertIn('1 too wide to weld', text)
+        self.assertIn('Widest gap: 32.0 mm', text)
+        self.positions[second.b] = self.positions[second.a] + (0, 0, .0003)
+        self.display.update(self.obj, self.positions, 2, 0, False)
+        text = self.panel_text()
+        self.assertIn('2 seams waiting to join', text)
+        self.assertIn('Gaps within finish limit', text)
+        self.assertIn('Widest gap: 0.5 mm', text)
+
+    def test_finish_advice_matches_actual_welds_at_both_scales(self):
+        for size, unit in ((.2, 1), (.01, 1/64)):
+            for gap, expected in ((.003, 0), (.006, 1)):
+                with self.subTest(size=size, gap=gap):
+                    g = document.new_garment('Panels')
+                    g.particle_distance = size/5
+                    a, b = [editing.add_rectangle(g, name, (0, 0), (size, size)) for name in ('A', 'B')]
+                    a.placement = document.Placement()
+                    b.placement = document.Placement(location=(size + gap*unit, 0, 0))
+                    sewing.add_seam(g, [document.Span(a.outline[1].id)], [document.Span(b.outline[3].id, 1, 0)])
+                    root = store.create(bpy.context, g)
+                    mesh, positions, _ = shape_object.starting_shape(root, g)
+                    obj = shape_object.show(root, mesh, positions)
+                    display = seam_view.Display(root, obj, g, mesh, positions)
+                    self.assertGreater(len(display.lines), 0)
+                    layout = Layout()
+                    seam_view._panel(layout, self.context, display)
+                    result, opened = finished_mesh.create(root, g)
+                    self.assertEqual(opened, expected)
+                    self.assertEqual(display.wide, opened)
+                    self.assertIn('1 too wide to weld' if opened else 'Gaps within finish limit', layout.text)
+                    welded = 0 if opened else len(mesh.chains[0].a)
+                    self.assertEqual(len(result.data.vertices), len(positions) - welded)
+
+    def test_finish_counts_direct_joins_and_keeps_a_pocket_gap(self):
+        shape = shape_object.read(self.obj)
+        first, second = self.mesh.chains
+        first.a, first.b = np.array([0]), np.array([1])
+        second.a, second.b = np.array([1]), np.array([2])
+        shape.positions[:3] = [(0, 0, z) for z in (0, .003, .006)]
+        for gap in (0., .004):
+            second.gap = gap
+            shape.positions[2, 2] = .006 + gap
+            display = seam_view.Display(self.root, self.obj, self.garment, self.mesh, shape.positions)
+            result = finish.build(self.garment, shape, self.mesh.chains)
+            self.assertEqual(display.wide, result.open_seams)
+            self.assertEqual(result.open_seams, 0)
+            layout = Layout()
+            seam_view._panel(layout, self.context, display)
+            self.assertIn('Gaps within finish limit', layout.text)
 
     def test_long_piece_names_wrap_and_reserve_the_same_heading_height(self):
         self.display.names = ['Front', 'Very long gathered sleeve panel and back collar facing', 'W' * 80]

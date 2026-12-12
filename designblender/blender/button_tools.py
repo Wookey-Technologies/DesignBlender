@@ -8,11 +8,17 @@ from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, PointerP
 from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 
 from ..core import buttons, editing, graphics
-from . import edit_tools, fabric_panels, pattern_editor, state, store
+from . import edit_tools, fabric_panels, pattern_editor, seam_view, state, store
 from .field_edit import normalized
 from .pattern_tool import PatternTool
 
 _color_values = {}
+_LINKED = ('Linked halves share buttons and buttonholes even with Mirror Sewing off. '
+           'For one row, select a piece and turn off Pattern > Mirror > Mirror Shape first.')
+_SYMMETRIC = ('A symmetric piece mirrors buttons and buttonholes across its center even with Mirror Sewing off. '
+              'For one off-center row, select the piece and turn off Pattern > Mirror > Edit Symmetrically first.')
+_ONE_ROW = ('For one row, select the piece first. In Pattern > Mirror, turn off Mirror Shape for a linked '
+            'pair or Edit Symmetrically for one symmetric piece. Mirror Sewing does not control this.')
 
 
 def selected(garment):
@@ -101,6 +107,10 @@ class DESIGNBLENDER_OT_add_button(PatternTool, Operator):
                 store.save(root, g)
                 state.selection.clear()
                 state.selection.add(item.id)
+                if editing.linked_partner(g, piece):
+                    self.report({'INFO'}, 'Added to both pieces. Turn off Mirror Shape first for one row.')
+                elif piece.symmetry is not None and item.position[0] != 0:
+                    self.report({'INFO'}, 'Added on both sides of center. Turn off Edit Symmetrically first for one row.')
                 return self.finish(context)
         self.report({'WARNING'}, 'Place buttons and buttonholes inside the piece and outside its holes')
         return self.cancelled(context)
@@ -143,7 +153,7 @@ class DESIGNBLENDER_OT_space_buttons(edit_tools.Command, Operator):
 class AddButtonTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = 'designblender.add_button_tool'
     bl_label = 'Add Button'
-    bl_description = 'Click inside a piece to place a button'
+    bl_description = 'Click inside a piece to place a button. ' + _ONE_ROW
     bl_icon = 'ops.mesh.primitive_cylinder_add_gizmo'
     bl_keymap = (('designblender.add_button', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True}, None),)
 
@@ -151,7 +161,7 @@ class AddButtonTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):
 class AddButtonholeTool(edit_tools.PatternWorkSpaceTool, WorkSpaceTool):
     bl_idname = 'designblender.add_buttonhole_tool'
     bl_label = 'Add Buttonhole'
-    bl_description = 'Click inside a piece to place a stitched buttonhole'
+    bl_description = 'Click inside a piece to place a stitched buttonhole. ' + _ONE_ROW
     bl_icon = 'ops.mesh.primitive_torus_add_gizmo'
     bl_keymap = (('designblender.add_button', {'type': 'LEFTMOUSE', 'value': 'PRESS', 'any': True},
                  {'properties': [('buttonhole', True)]}),)
@@ -189,7 +199,13 @@ class DESIGNBLENDER_PT_buttons(Panel):
         row.operator('wm.tool_set_by_id', text='Add Button').name = AddButtonTool.bl_idname
         row.operator('wm.tool_set_by_id', text='Add Buttonhole').name = AddButtonholeTool.bl_idname
         layout.operator('wm.tool_set_by_id', text='Select Buttons').name = ButtonsTool.bl_idname
-        chosen = selected(state.garment(context))
+        garment = state.garment(context)
+        chosen = selected(garment)
+        focus = {p.id for p, _ in chosen} or {p.id for p in garment.pieces if p.id in state.selection}
+        if any(pair.shape and (not focus or pair.a in focus or pair.b in focus) for pair in garment.pairs):
+            seam_view.labels(layout.column(align=True), context, _LINKED)
+        if any(p.symmetry is not None and (not focus or p.id in focus) for p in garment.pieces):
+            seam_view.labels(layout.column(align=True), context, _SYMMETRIC)
         if not chosen:
             layout.label(text='Select buttons or buttonholes')
             return
