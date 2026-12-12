@@ -410,6 +410,7 @@ private:
 public:
     bool step(double dt = 1. / 120, uint32_t iterations = 4, double trajectoryIncrement = .02);
     bool beginSettle(); // refuses until exact body/lower target and closed construction
+    void hangCloth(unsigned iterations);
     bool resumeAtTarget(); // explicit continuation of an owned-valid contact-band state
     // Tool target is an intended displacement and is truncated, never teleported.
     bool moveTool(uint32_t vertex, Vec3 desired);
@@ -498,7 +499,7 @@ public:
     struct RecoveryGuide { std::array<uint32_t,4> ids;std::array<double,4> weights;Vec3 target;double stiffness,forceCap; };
     std::vector<RecoveryGuide> recoveryGuidesFrozen;
     void validateStaticProfile() const;
-    bool quasiStaticIteration(double, std::vector<uint8_t>&);
+    bool quasiStaticIteration(double, std::vector<uint8_t>&, bool garment = false);
     double objective(const Soa3&, const ContactBatch&, const Soa3&, double) const;
     void physicalBlock(uint32_t, const ContactBatch&, const Soa3&, double, Vec3&, Mat3&) const;
     void measureSettle(double, const std::vector<uint8_t>&);

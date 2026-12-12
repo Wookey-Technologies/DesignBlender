@@ -13,6 +13,10 @@ STEP = 1 / 120  # seconds of cloth time
 # A few points keep twitching, so a limit for all would never hold.
 _STILL = 1.5e-3
 _STILL_STEPS = 60
+_HANG_WINDOW = 4
+_HANG_LIMIT = 36
+_DENSE_LIMIT = 12  # a coupled solve gets much costlier on a fine mesh
+_HANG_STILL = .0005  # meters in the solver's working scale
 _FIT_RATE = .10  # at most ten percentage points per second of cloth time
 
 
@@ -29,19 +33,24 @@ class Runner:
     """Start it, poll `take_positions` and `state`, then call `stop`.
 
     `state` is "starting", "running", "settled", "stopped" or "failed".
-    Settled means the seams are closed and the cloth has come to rest; it keeps
-    running, and goes back to "running" if something moves it again.
+    Settled means the seams are closed and the cloth has come to rest; with
+    automatic stopping it holds the final shape until stopped or edited.
     """
 
-    def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None, animation=False, winds=()):
+    def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None, animation=False, winds=(),
+                 stop_when_settled=False, fit=(1., 1.)):
         self.state = "starting"
         self.error = ""
         self.steps = 0
         self.revision = self.shown_revision = self.shown_steps = 0
         self.shown_busy = False
-        self.fit_target = self.rest_scale = self.shown_scale = 1.0
+        self.shown_scale, self.fit_target = fit
+        self.rest_scale = self.shown_scale
         self.tight = False
-        self._lock = threading.Lock()
+        self.hanging = False
+        self.hang_warning = ""
+        self._auto = stop_when_settled
+        self._lock = threading.Condition()
         self._stopping = threading.Event()
         self._gravity = None  # a change the thread has not applied yet
         self._wind = list(winds) or None  # as above; still air needs no call
@@ -49,7 +58,7 @@ class Runner:
         self._pins = None
         self._held = False
         self._latest = None
-        self._latest_scale = 1.0
+        self._latest_scale = self.shown_scale
         self._latest_progress = (0, 0, False)
         self._steam = self.shown_steam = self._latest_steam = None
         self._steam_locked = np.all(data.locked[data.triangles], axis=1)
@@ -73,6 +82,20 @@ class Runner:
                 self.shown_steps, self.shown_revision, self.shown_busy = self._latest_progress
         return latest
 
+    def _wake(self):
+        self.revision += 1
+        self.hanging = False
+        self.hang_warning = ""
+        if self.state == "settled":
+            self.state = "running"
+        self._lock.notify()
+
+    def set_stop_when_settled(self, enabled):
+        with self._lock:
+            if enabled != self._auto:
+                self._auto = enabled
+                self._wake()
+
     def set_fit(self, scale):
         if not np.isfinite(scale) or not .3 <= scale <= 1.5:
             raise SolverError("Fit must be between 30% and 150%.")
@@ -80,11 +103,9 @@ class Runner:
             if self._stopping.is_set() or self.state in {"failed", "stopped"}:
                 return
             if scale != self.fit_target:
-                self.revision += 1
+                self._wake()
                 self._fit = self.fit_target = scale
                 self.tight = False
-                if self.state == "settled":
-                    self.state = "running"
 
     def set_steam(self, scales):
         values = np.array(scales, dtype=float, copy=True)
@@ -95,24 +116,18 @@ class Runner:
             if self._stopping.is_set() or self.state in {'failed', 'stopped'}:
                 return
             self._steam = values
-            self.revision += 1
-            if self.state == 'settled':
-                self.state = 'running'
+            self._wake()
 
     def set_gravity(self, gravity):
         with self._lock:
-            self.revision += 1
+            self._wake()
             self._gravity = gravity
-            if self.state == "settled":
-                self.state = "running"
 
     def set_wind(self, winds):
         """Replace every wind: (velocity in m/s, gusts, seed) each."""
         with self._lock:
-            self.revision += 1
+            self._wake()
             self._wind = list(winds)
-            if self.state == "settled":
-                self.state = "running"
 
     def grab(self, vertices, targets):
         """Hold these points at the latest targets; discard older requests."""
@@ -120,15 +135,13 @@ class Runner:
             if self._stopping.is_set() or self.state in {"failed", "stopped"}:
                 return
             self._grab = (np.array(vertices, copy=True), np.array(targets, copy=True))
-            self.revision += 1
+            self._wake()
             self._held = True
-            if self.state == "settled":
-                self.state = "running"
 
     def release(self):
         """Let go, including a grab the thread has not applied yet."""
         with self._lock:
-            self.revision += 1
+            self._wake()
             if self.state not in {"failed", "stopped"}:
                 self._grab = (None, None)
             self._held = False
@@ -136,15 +149,19 @@ class Runner:
     def set_pins(self, pins):
         """Replace persistent holds at the next step, including an empty list."""
         with self._lock:
-            self.revision += 1
+            self._wake()
             self._pins = list(pins)
-            if self.state == "settled":
-                self.state = "running"
+
+    @property
+    def stopping(self):
+        return self._stopping.is_set()
 
     def stop(self, wait=True):
         """Stop after the current step. Starting can take seconds to stop."""
         self._stopping.set()
         self._frame_ready.set()
+        with self._lock:
+            self._lock.notify()
         if wait:
             self._thread.join()
 
@@ -235,6 +252,37 @@ class Runner:
             if simulation is not None:
                 simulation.close()
 
+    def _hang(self, simulation, data, resting, revision):
+        # Check movement over the same window even when large meshes need
+        # smaller batches to keep Stop and the cloth tools responsive.
+        dense = np.count_nonzero(~data.locked) > 2000
+        batch = 1 if dense else _HANG_WINDOW
+        iterations = _DENSE_LIMIT if dense else _HANG_LIMIT
+        limit = _HANG_STILL * data.working_unit()
+        before = resting
+        keep = True
+        try:
+            for count in range(batch, iterations + 1, batch):
+                if self._stopping.is_set() or self.revision != revision:
+                    break
+                positions = simulation.hang(batch)
+                with self._lock:
+                    self._latest = positions
+                if count % _HANG_WINDOW == 0:
+                    if np.max(np.linalg.norm(positions - before, axis=1)) < limit:
+                        break
+                    before = positions
+        except SolverError as error:
+            # The sewn drape was already usable. Discard the entire pass.
+            keep = False
+            with self._lock:
+                self._latest = resting
+                if self.revision == revision:
+                    self.hang_warning = ("Mesh too dense for the final pass" if "scratch budget" in str(error)
+                                         else "Could not finish the final pass")
+        finally:
+            simulation.end_hang(keep)
+
     def _run(self, backend, data, bodies, gravity, floor):
         simulation = None
         try:
@@ -247,7 +295,13 @@ class Runner:
             # Frozen edges still give a panel its size.
             still = _STILL * max((np.linalg.norm(np.ptp(data.rest[groups == k], axis=0)) for k in active), default=0)
             before, since = None, 0
-            target = scale = 1.0
+            blowing = False
+            # A fabric edit restarts from the shown drape. Fit still refers
+            # to the original pattern for the whole Simulate action.
+            target = self.fit_target
+            scale = self.shown_scale
+            if scale != 1:
+                scale = simulation.set_rest_scale(scale)
             steam_target = steam_scale = None
             while not self._stopping.is_set():
                 with self._lock:
@@ -273,6 +327,7 @@ class Runner:
                     before = None
                 if wind is not None:
                     simulation.set_wind(wind)
+                    blowing = any(any(velocity) for velocity, _, _ in wind)
                     before = None
                 if fit is not None:
                     target = fit
@@ -308,13 +363,21 @@ class Runner:
                     resting = simulation.sewn() and all(
                         np.percentile(moved[piece], 95) < still for piece in moving)
                     with self._lock:
-                        resting = (resting and self._gravity is None and self._wind is None
-                                   and self._grab is None and not self._held
-                                   and self._pins is None
-                                   and self._fit is None and not fitting
-                                   and self._steam is None and not steaming)
-                        self.state = "settled" if resting else "running"
+                        resting = (resting and revision == self.revision and not held
+                                   and not fitting and not steaming)
+                        finish = resting and self._auto
+                        self.hanging = finish and bool(moving) and not blowing
+                        self.state = "settled" if resting and not finish else "running"
                     before, since = positions, 0
+                    if finish:
+                        if self.hanging:
+                            self._hang(simulation, data, positions, revision)
+                        with self._lock:
+                            self.hanging = False
+                            if self.revision == revision and not self._stopping.is_set():
+                                self.state = "settled"
+                                self._lock.wait_for(lambda: self._stopping.is_set() or self.revision != revision)
+                        before = None
             self.state = "stopped"
         except SolverError as error:
             self.error = str(error)
