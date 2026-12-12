@@ -1387,7 +1387,8 @@ Separate zipper parts, piping, binding, buttons and buttonholes are omitted.
 **Version 2 (draft)** keeps each piece's fabric, grain, shrinkage, layer and
 pressure, sewn seams and fold angles, internal folds, held bands, enabled pins,
 elastic and fastened button pairs. Closed sewing is welded; sewing that is
-still open keeps its pairs.
+still open keeps its pairs. Each fabric includes the measured rate at which
+freely moving cloth slows down in Blender.
 Steam changes local rest size separately from the flat pattern. Held bands
 keep their covered area and use the receiving program's default stiffness
 unless you set one. Frozen pieces do not become pins. The recorded drape body,
@@ -1400,9 +1401,8 @@ geometry, piping, binding and zipper parts by name. Elastic below 50% relaxed
 length and Poisson ratios outside the format's limits are limited with a
 message. Both formats share the render materials, texture controls and content
 checks. An invalid export leaves the existing target file alone.
-**Sansar cannot read version 2 yet.** Use it to inspect or exchange the draft
-cloth data in an ordinary GLB viewer; use version 1 for current Sansar files.
 
-**Sansar export has not been tried in the Sansar client yet.** A successful
-export here proves that the file was written and checked, not that it has been
-accepted or worn in Sansar.
+**Use version 1 for Sansar.** The Sansar reader accepted the three valid
+version 2 [test files](../../tests/fixtures/sansar_v2/README.md) and rejected
+the four invalid ones as expected. We haven't tested importing or wearing
+garments from either version in the Sansar client.

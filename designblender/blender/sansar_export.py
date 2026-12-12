@@ -20,9 +20,10 @@ from ..export.sansar import ExportError
 from . import colorway_tools, drape_record, sansar_textures, shape_object, state, store
 
 
+FORMAT_HELP = "Use version 1 for Sansar. Version 2 passed the reader tests. Client support is unverified"
 FORMATS = (
     ("V1", "Version 1 (current Sansar)", "Current Sansar garment format"),
-    ("V2", "Version 2 (draft)", "Sansar cannot read version 2 yet"),
+    ("V2", "Version 2 (draft)", FORMAT_HELP),
 )
 
 
@@ -326,8 +327,7 @@ def export_colorways(context, root, filepath, colorway='CURRENT', facing=sansar.
 
 
 class SansarExportSettings(PropertyGroup):
-    format: EnumProperty(name="Format", description="Sansar cannot read version 2 yet",
-                         items=FORMATS, default="V1")
+    format: EnumProperty(name="Format", description=FORMAT_HELP, items=FORMATS, default="V1")
     colorway: EnumProperty(name='Colorway', items=colorway_tools.export_items)
     facing: EnumProperty(
         name="Garment Faces",
@@ -356,8 +356,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
     bl_label = "Export Sansar Garment"
     filename_ext = ".glb"
     filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
-    format: EnumProperty(name="Format", description="Sansar cannot read version 2 yet",
-                         items=FORMATS, default="V1")
+    format: EnumProperty(name="Format", description=FORMAT_HELP, items=FORMATS, default="V1")
     colorway: EnumProperty(name='Colorway', items=colorway_tools.export_items)
 
     facing: EnumProperty(

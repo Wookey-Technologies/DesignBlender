@@ -2,9 +2,11 @@
 import hashlib
 import math
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
+from designblender import solver
 from designblender.core import document as d
 from designblender.core.meshing import SeamChain
 from designblender.export import sansar, sansar_glb as glb, sansar_v2 as v2, sansar_v2_check
@@ -92,9 +94,10 @@ class ExportTest(unittest.TestCase):
         for key, val in dict(stretchWarp=18000, stretchWeft=9000, shear=120, bendWarp=.004, bendWeft=.008, poisson=.4).items():
             self.assertAlmostEqual(b[key], val)
         self.assertEqual([p['fabric'] for p in prepared.extension['pieces']], [0, 1])
-        for key in ('density', 'friction', 'thickness'):
+        self.assertAlmostEqual(math.exp(-a['damping'] / 120), .985, places=12)
+        for key in ('density', 'friction', 'thickness', 'damping'):
             self.assertEqual(b[key], a[key])
-        for omitted in ('preset', 'contactDistance', 'damping'):
+        for omitted in ('preset', 'contactDistance'):
             self.assertNotIn(omitted, a)
         g.pieces[0].interfacing = d.Interfacing(stretch=3, bending=4)
         self.assertEqual(len(v2.prepare(g, mesh, pos).extension['fabrics']), 1)
@@ -103,6 +106,13 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(limited.extension['fabrics'][0]['poisson'], .49)
         self.assertIn(f.name, limited.warnings[0])
         self.assertGreater(1 - .49**2 * 9000 / 180000, 0)
+
+    def test_each_fabric_uses_the_solver_damping_rate(self):
+        g, mesh, pos = garment()
+        g.pieces[1].interfacing = d.Interfacing(stretch=3, bending=4)
+        with patch.object(solver, 'free_motion_damping', return_value=2.5):
+            fabrics = v2.prepare(g, mesh, pos).extension['fabrics']
+        self.assertEqual([f['damping'] for f in fabrics], [2.5, 2.5])
 
     def test_default_interfacing_is_distinct_from_bare_fabric(self):
         g, mesh, pos = garment()

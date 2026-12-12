@@ -12,6 +12,7 @@ simulated. Use `backend()` to get one; never import a backend directly.
 """
 
 import importlib
+import math
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
@@ -134,6 +135,14 @@ def backend():
             return module
         reasons.append(f"{module.NAME}: {reason}")
     raise SolverError("No cloth solver is available. " + " ".join(reasons))
+
+
+def free_motion_damping():
+    """Velocity decay per second, measured on a freely coasting sheet."""
+    from .runner import STEP
+
+    # The sheet keeps 98.5% of its speed per step, above the settling range.
+    return -math.log(.985) / STEP
 
 
 def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprints=None, body_points=None):

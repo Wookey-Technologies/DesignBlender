@@ -1,7 +1,7 @@
 # SANSAR_cloth v2: garment file format (draft)
 
 Status: **draft, exporter implemented.** DesignBlender exports and validates v2.
-Sansar has no v2 importer yet. The fixture generator is separate from the exporter.
+The Sansar reader passed the seven [fixture checks](#example-files-and-validation-status).
 Field names and rules may change until both sides implement v2.
 
 This document is the single source of truth for the format. The exporter, the
@@ -271,11 +271,20 @@ conversion to the current discrete model, not a calibrated match to the
 sheet curvature energy. Rest bending in the first version is flat.
 
 Damping means v(t + Δt) = exp(−`damping` × Δt) v(t) before force integration,
-with Δt in seconds. It is not a per-step multiplier. The present neural API
-has one material and one global damping rate per garment. For the first
-version, take scaled-rest-area-weighted means of the converted fabric
-parameters and damping; differing fabrics are therefore used approximately.
-This is a proposed importer policy, not an already implemented v2 conversion.
+with Δt in seconds. Readers use 5 s⁻¹ when the field is absent.
+
+DesignBlender writes **−120 ln(0.985) ≈ 1.81364 s⁻¹** on every fabric,
+including interfacing. To measure this, let a free 20 cm square fall for
+12 steps of 1/120 s, then turn off gravity. With no wind, holds or contact,
+the distance moved each step was 0.985 times the previous step's distance.
+After one second the square retained 0.985¹²⁰ ≈ 16.31% of its speed.
+The exported rate describes free motion. The extra damping used while
+sewing or settling depends on the simulation state and stays in the solver.
+
+The present neural API has one material and one global damping rate per
+garment. The proposed importer averages the converted fabric parameters
+and damping, weighting each fabric by its scaled rest area. This gives an
+approximation for garments with several fabrics.
 
 ### Pieces
 
@@ -495,10 +504,9 @@ only and v1 test files are re-exported.
 
 ## How Sansar uses each part
 
-**There is no Sansar v2 importer yet.** The first-version column describes
-what the current neural solver can represent and the planned conversion,
-not a tested importer. Lookbook and in-world columns describe the intended
-use once the format is implemented; they are not promises of current support.
+The first-version column describes what the current neural solver can
+represent and the planned conversion. The Lookbook and in-world columns
+describe intended use. Reader tests alone do not establish client support.
 
 | Part | Lookbook fitting | In-world cloth | First version (neural) |
 |---|---|---|---|
@@ -541,11 +549,14 @@ checks each expected error and verifies that repairing that one defect passes.
 The adjacent README lists the errors and commands. This check covers the
 rules exercised by the examples; it is not a production importer validator.
 
-The fixtures could not be run through a Sansar importer because a v2 importer
-does not exist. A general glTF validator can check the GLB container and core
-glTF data, but does not know the `SANSAR_cloth` rules.
+The Sansar reader returned the expected result for all seven fixtures
+([issue #184](https://github.com/Wookey-Technologies/DesignBlender/issues/184)).
+The DesignBlender checker test also replaces JSON objects in the three valid
+files with random values of the wrong type, using a fixed seed. Each damaged
+copy must raise `GlbError` with a message.
 
 The structural checks passed with normal Python and Blender's bundled
 Python. The valid files also loaded in Blender's glTF importer with the
 expected triangle counts. The Khronos glTF validator reports no errors or
-warnings for any of the seven files.
+warnings for any of the seven files. It checks the GLB container and core
+glTF data only. The four invalid files break `SANSAR_cloth` rules.

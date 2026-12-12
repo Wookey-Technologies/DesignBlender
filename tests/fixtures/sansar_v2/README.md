@@ -43,11 +43,13 @@ file has one intentional defect: an added unknown field, one float changed
 from 1 to 1.5, a seam using the absent square diagonal (1, 3), or a diamond
 dart whose middle pair joins a particle to itself. Repairing only that defect must pass the same check.
 
-This is a fixture self-check, not a complete glTF validator or a production
-v2 importer. As of 2026-12-11, Sansar has no v2 importer, so these files could
-not be run through one. The current neural mesh builder also needs its
-shared-edge agreement restriction relaxed to accept the full example's
-different neighboring rest scales; the spec permits them.
+The self-check covers only the rules exercised by these examples.
+The Sansar reader returned the expected results above for all seven files
+([issue #184](https://github.com/Wookey-Technologies/DesignBlender/issues/184)).
+We haven't tested importing or wearing garments in the Sansar client.
+The current neural mesh builder still needs its shared-edge agreement
+restriction relaxed to accept the full example's different neighboring
+rest scales, which the spec permits.
 
 The Khronos glTF validator (npm `gltf-validator`) reports no errors or warnings
 for any of the seven files. It checks core glTF and GLB structure only: it does

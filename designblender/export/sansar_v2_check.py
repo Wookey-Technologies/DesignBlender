@@ -73,7 +73,11 @@ class Accessors:
                     bounds = a[key]
                     require(isinstance(bounds, list) and len(bounds) == width, f'{path}.{key}: wrong bounds.')
                     require(all(type(v) in (int, float) and math.isfinite(v) for v in bounds), f'{path}.{key}: invalid bounds.')
-                    require(np.array_equal(np.asarray(bounds, dtype=dtype), actual), f'{path}.{key}: bounds do not match the values.')
+                    # Round float bounds to storage precision. Casting integer bounds would truncate fractions.
+                    if values.dtype.kind == 'f':
+                        with np.errstate(over='ignore'):
+                            bounds = np.asarray(bounds, dtype=dtype).tolist()
+                    require(bounds == actual.tolist(), f'{path}.{key}: bounds do not match the values.')
             self.cache[index] = values
         values = self.cache[index]
         return values.ravel() if a['type'] == 'SCALAR' else values
@@ -298,5 +302,5 @@ def check(data):
         return doc
     except glb.GlbError as error:
         raise glb.GlbError(str(error).splitlines()[0]) from error
-    except (KeyError, TypeError, ValueError, IndexError, OverflowError) as error:
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError, OverflowError) as error:
         raise glb.GlbError('The GLB has an invalid field or data range. Re-export the garment.') from error
