@@ -8,7 +8,9 @@
 #include <numeric>
 
 namespace SansarClothFit {
-static void limitCloth(const VbdScene& scene, Soa3& next)
+enum class Relief : uint8_t { Outside, Inside, ClearExit };
+
+static void limitCloth(const VbdScene& scene, Soa3& next, const Bvh& body, const std::vector<Relief>& relief)
 {
     Bvh tree;
     tree.build(scene.topology, scene.positions, false, scene.animatedCloth ? 5 : 1);
@@ -21,6 +23,8 @@ static void limitCloth(const VbdScene& scene, Soa3& next)
         auto smooth = displacement;
         for (auto v : scene.topology.colors.ids)
         {
+            if (scene.pinFrames[v] == PinFrame::WorldLocked)
+                continue;
             Vec3 average{};
             const auto begin = scene.topology.neighbors.offsets[v], end = scene.topology.neighbors.offsets[v+1];
             for (auto j = begin; j < end; ++j)
@@ -29,6 +33,32 @@ static void limitCloth(const VbdScene& scene, Soa3& next)
                 smooth.set(v, displacement.get(v) * .5 + average * (.5 / (end - begin)));
         }
         displacement = std::move(smooth);
+    }
+    for (auto v : scene.topology.colors.ids)
+    {
+        // At a held pose, keep a reachable exit for a small patch. During
+        // motion or a deep pinch, spread the correction over several steps.
+        if (relief[v] == Relief::ClearExit)
+        {
+            displacement.set(v, next.get(v) - scene.positions.get(v));
+            continue;
+        }
+        if (relief[v] == Relief::Inside)
+            continue;
+        // Smoothing can pull a clear neighbor into a different face. Spend
+        // at most half its distance to the nearest skin, in any direction.
+        const auto p = scene.positions.get(v);
+        const auto d = displacement.get(v);
+        const double travel = length(d);
+        if (travel == 0)
+            continue;
+        double distance = 2 * travel;
+        body.nearest(p, distance, [&](uint32_t f) {
+            const auto q = closestSurfaceTriangle(scene.topology, scene.positions, f, p);
+            distance = std::min(distance, length(q.point - p));
+        }, 2);
+        if (distance < 2 * travel)
+            displacement.set(v, d * (.5 * distance / travel));
     }
     std::vector<double> fractions(scene.positions.size(), 1);
     DesignBlender::limitFastCloth(scene.topology, scene.positions, displacement, fractions, 0,
@@ -278,9 +308,10 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
     BodyWinding winding(topology, positions, tree);
     auto relieved = positions;
     // Small trapped patches can use an exit beyond overlapping shells.
-    std::vector<uint8_t> inside(positions.size());
+    std::vector<Relief> relief(positions.size(), Relief::Outside);
     auto classify = [&](uint32_t v) {
-        inside[v] = pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(positions.get(v));
+        if (pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(positions.get(v)))
+            relief[v] = Relief::Inside;
     };
     for (const auto& mesh : topology.meshes)
         if (mesh.active)
@@ -295,12 +326,13 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
     for (auto v : topology.colors.ids)
     {
         parent[v] = root(v);
-        enclosed[parent[v]] += inside[v];
+        enclosed[parent[v]] += relief[v] == Relief::Inside;
         ++count[parent[v]];
     }
     auto relieve = [&](uint32_t v) {
-        if (!inside[v])
+        if (relief[v] == Relief::Outside)
             return;
+        const bool smallPatch = enclosed[parent[v]] <= std::max(3u, count[parent[v]] / 50);
         const auto p = positions.get(v);
         double best = std::numeric_limits<double>::infinity();
         Vec3 foot{}, normal{};
@@ -314,7 +346,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
                 const auto n = unit(cross(b - a, c - a));
                 const auto& mesh = topology.meshes[topology.vertexMesh[v]];
                 const auto outside = q + n * (mesh.bodySkinOffset + mesh.halfThickness + .000501);
-                if (enclosed[parent[v]] <= std::max(3u, count[parent[v]] / 50) && winding.insideAny(outside))
+                if (smallPatch && winding.insideAny(outside))
                     return;
                 best = distance;
                 foot = q;
@@ -328,6 +360,8 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         const double size = length(correction), cap = .5 * queryRadius;
         if (size > cap)
             correction = correction * (cap / size);
+        else if (!bodyMoved && smallPatch)
+            relief[v] = Relief::ClearExit;
         relieved.set(v, p + correction);
         velocity.set(v, {});
     };
@@ -342,7 +376,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         }
     if (relieved.x != positions.x || relieved.y != positions.y || relieved.z != positions.z)
     {
-        limitCloth(*this, relieved);
+        limitCloth(*this, relieved, tree, relief);
         std::string reason;
         for (unsigned retry = 0; retry < 24 && !validateSeed(topology, relieved, reason, 1, parallelFor); ++retry)
             for (auto v : topology.colors.ids)

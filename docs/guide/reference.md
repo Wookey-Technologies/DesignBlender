@@ -716,8 +716,10 @@ Use smooth starts and stops. The tube tests now cover **3 m/s body travel**,
 the body before each solve; a loose hem can still lag and swing. For a first
 character check, use **20 mm spacing**, around **1.5 m/s body travel** and
 **2–3 m/s at hands and feet**, then inspect the completed range. Folds, close
-layers and body shape still matter, especially at fine spacing. These speeds need review:
-the measured running body still has buried points near 3 m/s limb movement.
+layers and body shape still matter, especially at fine spacing. In the 40 mm
+running test at 24 fps, the leg showed through the hem between cloth points
+even though every point stayed outside the body. Inspect fast limbs from
+several angles and try a smaller particle distance if you see clipping.
 
 An arm pressed firmly into the body can leave cloth trapped after release.
 The range reports inside points, cloth crossing warnings and limited movement;

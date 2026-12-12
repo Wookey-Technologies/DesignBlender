@@ -1,7 +1,7 @@
 # Moving bodies
 
 Animation is an additive Runner mode; ordinary draping follows its original
-code path. Animation adds no garment document fields. The combined native ABI is 21,
+code path. Animation adds no garment document fields. The combined native ABI is 22,
 with wind and tacks retained from main and garment schema 19. The
 600-step comparison against the local `main` library remains bitwise equal.
 
@@ -55,9 +55,10 @@ connected garment. A common rigid fit also handles conflicting component
 endpoints. Timed body poses always advance; a refused solve retains the carried
 cloth, rather than the old world pose. Prescribed intersecting shells can
 still enclose cloth. Bounded outward relief remains capped at half a query
-radius per substep, with four smoothing passes and swept, element and endpoint
-checks on the relief. Patches of at most three points or 2% of a connected
-garment aim for clearance outside every shell. Broad pinches keep local relief.
+radius per substep. Four passes spread the correction to nearby cloth, subject
+to body clearance and the swept, element and endpoint checks. Patches of at
+most three points or 2% of a connected garment aim for clearance outside every
+shell. Broad pinches keep local relief.
 Relief is a position correction; inertia compensation does not cancel it.
 
 Both diffusion attempts keep contact rows exact; extra smoothing extends the
@@ -399,8 +400,8 @@ Completed frames now receive a volume check before recording. Only a frame with
 inside points asks the backend for bounded relief: one application
 of the existing half-query-radius correction.
 Each application keeps the existing smoothing, swept cloth, element and endpoint
-checks. No body pose, frame time, damping or query radius changes. Cloth that
-was already outside receives no correction. Remaining inside points produce a
+checks. No body pose, frame time, damping or query radius changes. Frames with
+no inside points skip this pass. Remaining inside points produce a
 plain per-garment warning with affected frame and point counts and advice to
 use a smaller particle distance.
 
@@ -451,3 +452,21 @@ check passed at 3.59 ms. The main reference libraries were built locally so the
 three optional static bitwise checks ran too. Native checks pass with and
 without profile counters. Other platforms, production character animations,
 long ranges and the complete moving-body stress grid were not rerun.
+
+## Keeping neighboring points clear (#214)
+
+On the 40 mm runner at 24 fps, one point lay 0.166 mm inside the leg at the
+end of frame 32. The completed-frame correction added in #196 freed that
+point. Smoothing also moved a neighbor that had only 0.0024 mm of clearance.
+It ended up 0.161 mm inside and stayed inside through frame 33.
+
+For an outside point, relief now limits the smoothed displacement to half
+the distance to the nearest body triangle. Even a partial step in any
+direction keeps at least half the gap. World-locked points stay fixed.
+When the pose holds still and a small trapped patch has a clear exit within
+the movement limit, its points keep their own exit targets through smoothing.
+Cloth path and endpoint checks can still shorten the correction.
+
+All 37 sampled poses of that run now keep the cloth points outside, with a
+minimum gap of 0.0365 mm after float32 conversion. This checks points only.
+The leg still shows through the interiors of coarse triangles at the hem.
