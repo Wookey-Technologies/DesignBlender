@@ -14,8 +14,8 @@ MODES = (('IGNORE', 'Ignore', 'Leave this garment out of the run'),
 
 
 class OtherGarment(PropertyGroup):
-    garment: PointerProperty(type=bpy.types.Object)
-    mode: EnumProperty(items=MODES, default='STILL')
+    garment: PointerProperty(type=bpy.types.Object, update=state.checks_changed)
+    mode: EnumProperty(items=MODES, default='STILL', update=state.checks_changed)
 
 
 def visible(root, obj):

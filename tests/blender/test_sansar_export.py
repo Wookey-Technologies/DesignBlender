@@ -455,6 +455,12 @@ class SansarExportBlenderTest(unittest.TestCase):
             def operator(self, *_args, **_kwargs):
                 pass
 
+            def box(self):
+                return self
+
+            def label(self, **_kwargs):
+                pass
+
         layout = _Layout()
         sansar_export.DESIGNBLENDER_PT_sansar_export.draw(type("_P", (), {"layout": layout})(), bpy.context)
         self.assertTrue(layout.use_property_split)

@@ -246,12 +246,14 @@ def test_simulate_refusal_names_pieces_and_marks_the_crossing(ui):
     from test_simulate import until
 
     _clear_scene()
+    gravity = bpy.context.scene.designblender_simulation.gravity
     root, _, _, _ = crossing_garment()
     yield from _setup_3d_view(ui, target=(0,0,0), distance=.65)
     ui.region.data.view_rotation = Euler((1.1, 0, .6), 'XYZ').to_quaternion()
     with ui.context():
         assert bpy.ops.designblender.simulate('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
     yield from until(lambda: not simulate.running(), 'the crossing refusal')
+    bpy.context.scene.designblender_simulation.gravity = gravity
     assert 'Leg crosses Waistband' in simulate._message, simulate._message
     assert 'faces ' not in simulate._message, simulate._message
     assert check_tools._marks is not None and len(check_tools._marks[0])
@@ -268,3 +270,86 @@ def test_simulate_refusal_names_pieces_and_marks_the_crossing(ui):
         bpy.ops.object.mode_set(mode='OBJECT')
     yield from ui.key('ESC')
     check_tools.clear_state()
+
+
+def test_check_stale_results_hide_old_ok_and_warn_at_finish(ui):
+    from unittest.mock import patch
+    from designblender.blender import finished_mesh
+    from status_helpers import panel_content, panel_picture
+
+    _, root, obj, _ = _make_body_and_shirt()
+    yield from _setup_3d_view(ui)
+    with ui.context():
+        assert bpy.ops.designblender.check_garment() == {'FINISHED'}
+    old_stamp = check_tools._findings_stamp
+    assert check_tools.current(bpy.context, root)
+    p = shape_object.read(obj).positions
+    p[shape_object.read(obj).vertex_piece == 0, 1] += .02
+    shape_object.move(obj, p)
+    yield
+    assert not check_tools.current(bpy.context, root)
+    assert check_tools._findings_stamp == old_stamp
+    assert not bpy.ops.designblender.select_check_finding.poll()
+    # Neither the Checks panel nor the finish warning may read geometry in draw.
+    with patch.object(shape_object, 'read', side_effect=AssertionError('geometry read in draw')), \
+         patch.object(check_tools.checks, 'run_all', side_effect=AssertionError('checks in draw')):
+        for panel in (check_tools.DESIGNBLENDER_PT_checks, finished_mesh.DESIGNBLENDER_PT_finished_mesh):
+            content = panel_content(panel, ui)
+            assert any(text == 'Checks out of date' for text, _, _ in content.labels)
+            assert not any(icon == 'CHECKMARK' for _, icon, _ in content.labels)
+            assert any(op == 'designblender.check_garment' for op, _, _ in content.operators)
+    yield from panel_picture(ui, check_tools.DESIGNBLENDER_PT_checks, '12-after-stale-checks')
+    yield from panel_picture(ui, finished_mesh.DESIGNBLENDER_PT_finished_mesh, '12-after-stale-at-finish')
+    bpy.context.scene.designblender_checks.show_previous = True
+    content = panel_content(check_tools.DESIGNBLENDER_PT_checks, ui)
+    previous = [(text, active) for text, icon, active in content.labels if icon == 'CHECKMARK']
+    assert previous and all(not active for _, active in previous), previous
+    assert not any(op == 'designblender.select_check_finding' for op, _, _ in content.operators)
+    yield from panel_picture(ui, check_tools.DESIGNBLENDER_PT_checks, '12-after-previous-check')
+    with ui.context():
+        assert bpy.ops.designblender.check_garment() == {'FINISHED'}
+    assert check_tools.current(bpy.context, root)
+    assert not bpy.context.scene.designblender_checks.show_previous
+    assert next(f for f in check_tools._findings if f.kind == 'open_seam').count > 0
+    content = panel_content(check_tools.DESIGNBLENDER_PT_checks, ui)
+    assert not any(text == 'Checks out of date' for text, _, _ in content.labels)
+    yield from panel_picture(ui, check_tools.DESIGNBLENDER_PT_checks, '12-after-rechecked')
+
+
+def test_check_body_and_other_garment_choices_warn_before_rechecking(ui):
+    from unittest.mock import patch
+    from designblender.blender import finished_mesh, outfit
+    from status_helpers import panel_content, panel_picture
+
+    body_obj, root, obj, mesh = _make_body_and_shirt()
+    garment = store.load(root)
+    garment.name = 'Other Shirt'
+    other = store.create(bpy.context, garment)
+    shape_object.show(other, mesh, shape_object.read(obj).positions + (.01, 0, 0))
+    bpy.context.scene.designblender.garment = root
+    outfit.choose(root, other, 'IGNORE')
+    yield from _setup_3d_view(ui)
+    with ui.context():
+        assert bpy.ops.designblender.check_garment() == {'FINISHED'}
+    for change in ('body', 'other garment'):
+        with ui.context():
+            if change == 'body':
+                bpy.context.scene.designblender.body = None
+            else:
+                assert bpy.ops.designblender.other_garment(
+                    garment=other.name, action='MODE', mode='STILL') == {'FINISHED'}
+        assert not check_tools.current(bpy.context, root), change
+        assert not bpy.ops.designblender.select_check_finding.poll(), change
+        with patch.object(shape_object, 'read', side_effect=AssertionError('geometry read in draw')):
+            for panel in (check_tools.DESIGNBLENDER_PT_checks, finished_mesh.DESIGNBLENDER_PT_finished_mesh):
+                content = panel_content(panel, ui)
+                assert any(text == 'Checks out of date' for text, _, _ in content.labels), change
+                assert not any(icon == 'CHECKMARK' for _, icon, _ in content.labels), change
+        yield
+        if change == 'other garment':
+            yield from panel_picture(ui, finished_mesh.DESIGNBLENDER_PT_finished_mesh, 'review-settings-stale')
+        with ui.context():
+            assert bpy.ops.designblender.check_garment() == {'FINISHED'}
+        assert check_tools.current(bpy.context, root)
+    assert next(f.count for f in check_tools._findings if f.kind == 'garment_crossing') > 0
+    bpy.context.scene.designblender.body = body_obj

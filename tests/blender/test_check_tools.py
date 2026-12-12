@@ -3,6 +3,7 @@ import math
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import bmesh
 import bpy
@@ -10,9 +11,9 @@ import numpy as np
 from mathutils import Euler, Matrix
 
 import designblender
-from designblender.blender import body, check_tools, sansar_export, shape_object, state, store
+from designblender.blender import body, check_tools, outfit, sansar_export, shape_object, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import document, editing, measure, meshing
+from designblender.core import document, drape, editing, measure, meshing
 from designblender.core.document import Placement, Seam, Span
 from samples import add_rectangle
 
@@ -217,6 +218,101 @@ class CheckToolsTest(unittest.TestCase):
         self.assertEqual(set(bpy.data.objects.keys()), objects_before)
         self.assertEqual(list(obj.data.materials), mats_before)
         self.assertEqual(set(obj.data.attributes.keys()), attrs_before)
+
+    def test_body_choice_immediately_outdates_checks(self):
+        cylinder = _make_cylinder_object()
+        root, _, _ = _make_draped_tube()
+        for target in (cylinder, None):
+            self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+            self.assertTrue(check_tools.current(bpy.context, root))
+            bpy.context.scene.designblender.body = target
+            self.assertFalse(check_tools.current(bpy.context, root))
+            self.assertFalse(bpy.ops.designblender.select_check_finding.poll())
+
+    def test_other_garment_mode_immediately_outdates_checks(self):
+        root, _, _ = _make_draped_tube()
+        other, _, _ = _make_draped_tube(radius=.205)
+        bpy.context.scene.designblender.garment = root
+        outfit.choose(root, other, 'IGNORE')
+        for mode in ('STILL', 'SIMULATE', 'IGNORE'):
+            self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+            self.assertTrue(check_tools.current(bpy.context, root))
+            self.assertEqual(bpy.ops.designblender.other_garment(
+                garment=other.name, action='MODE', mode=mode), {'FINISHED'})
+            self.assertFalse(check_tools.current(bpy.context, root))
+            self.assertFalse(bpy.ops.designblender.select_check_finding.poll())
+
+    def test_stopped_pocket_checks_exact_saved_coordinates(self):
+        from pockets import coupon
+        garment, _, positions = coupon(frozen=True)
+        garment.fabrics[0].thickness = .003
+        mesh = meshing.build(garment, cdt)
+        positions[mesh.vertex_piece == 1, 2] = 1.001
+        root = store.create(bpy.context, garment)
+        bpy.context.scene.designblender.garment = root
+        obj = shape_object.show(root, mesh, positions)
+        saved = shape_object.read(obj)
+        expected = check_tools.checks.run_all(store.load(root), mesh, saved.positions)
+        expected_seam = next(f for f in expected if f.kind == 'open_seam')
+        self.assertEqual(expected_seam.count, 3)
+        original = check_tools.checks.run_all
+
+        def check_saved(garment, checked_mesh, checked_positions, *args):
+            np.testing.assert_array_equal(checked_positions, saved.positions)
+            np.testing.assert_array_equal(checked_mesh.triangles, saved.triangles)
+            return original(garment, checked_mesh, checked_positions, *args)
+
+        with patch.object(check_tools.checks, 'run_all', side_effect=check_saved) as checked:
+            check_tools.simulation_failure(bpy.context)
+            self.assertEqual(checked.call_count, 1)
+            self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+            self.assertEqual(checked.call_count, 2)
+        actual = next(f for f in check_tools._findings if f.kind == 'open_seam')
+        self.assertEqual(actual.count, expected_seam.count)
+        self.assertAlmostEqual(actual.detail['max_gap'], expected_seam.detail['max_gap'])
+        self.assertTrue(check_tools.current(bpy.context, root))
+        np.testing.assert_array_equal(shape_object.read(obj).positions, saved.positions)
+
+    def test_checks_keep_hand_edited_faces_and_remap_seam_vertices(self):
+        root, obj, mesh = _make_draped_tube(back_h=.6)
+        before = shape_object.read(obj)
+        expected = check_tools.checks.run_all(store.load(root), mesh, before.positions)
+        order = np.arange(len(before.rest))[::-1]
+        inverse = np.argsort(order)
+        # Legacy cloth with reversed vertex order and one face removed.
+        edited = drape.Shape(before.pieces, before.vertex_piece[order], before.rest[order],
+                             inverse[before.triangles[1:]], before.positions[order])
+        obj = shape_object.show(root, edited, edited.positions)
+        original = check_tools.checks.run_all
+
+        def check_saved(garment, checked_mesh, positions, *args):
+            np.testing.assert_array_equal(positions, shape_object.read(obj).positions)
+            np.testing.assert_array_equal(checked_mesh.triangles, edited.triangles)
+            for source, actual in zip(mesh.chains, checked_mesh.chains):
+                np.testing.assert_array_equal(actual.a, inverse[source.a])
+                np.testing.assert_array_equal(actual.b, inverse[source.b])
+            return original(garment, checked_mesh, positions, *args)
+
+        with patch.object(check_tools.checks, 'run_all', side_effect=check_saved):
+            self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        self.assertEqual(next(f.count for f in check_tools._findings if f.kind == 'open_seam'),
+                         next(f.count for f in expected if f.kind == 'open_seam'))
+
+    def test_cloth_face_edit_outdates_checks_without_moving_vertices(self):
+        root, obj, _ = _make_draped_tube()
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        before = shape_object.read(obj).positions
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[bm.faces[0]], context='FACES_ONLY')
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj.data.update()
+        bpy.context.view_layer.update()
+        np.testing.assert_array_equal(shape_object.read(obj).positions, before)
+        self.assertFalse(check_tools.current(bpy.context, root))
+        self.assertFalse(bpy.ops.designblender.select_check_finding.poll())
 
     def test_clear_measure_leaves_no_objects(self):
         objects_before = set(bpy.data.objects.keys())

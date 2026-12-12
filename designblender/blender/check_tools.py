@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """3D View Measure tool and garment Checks panel."""
 
+from dataclasses import replace
+
 import blf
 import bmesh
 import bpy
 import gpu
 import numpy as np
 from bpy.app.handlers import persistent
-from bpy.props import EnumProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup, SpaceView3D, WorkSpaceTool
 from bpy_extras.view3d_utils import (
     location_3d_to_region_2d, region_2d_to_origin_3d, region_2d_to_vector_3d,
@@ -16,8 +18,9 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector, geometry
 
 from .. import solver
-from ..core import checks, measure, meshing, placement
+from ..core import checks, drape, measure, meshing, placement
 from . import body, outfit, shape_object, simulate, state, store
+from .delaunay import cdt
 from .pattern_tool import MouseTool
 
 _TAPE_COLOR = (1.0, 0.85, 0.15, 1.0)
@@ -28,6 +31,9 @@ _CHORD_COLOR = (1.0, 1.0, 1.0, 0.55)
 _measurement = None   # active Measure tool display data; leaves no scene objects
 _findings = None      # list[checks.Finding] from last Check Garment
 _findings_stamp = None  # what the garment and body were when checked
+_current_stamp = None  # refreshed outside drawing
+_refreshing = False
+_failure = None       # garment and message for the stopped run's recovery controls
 _marks = None         # world triangles and points for the current findings
 _draw_handlers = []
 _keymaps = []
@@ -35,8 +41,53 @@ _keymaps = []
 
 def clear_state(*_):
     """Drop in-memory measurements and check results."""
-    global _measurement, _findings, _findings_stamp, _marks
-    _measurement = _findings = _findings_stamp = _marks = None
+    global _measurement, _findings, _findings_stamp, _current_stamp, _marks, _failure
+    _measurement = _findings = _findings_stamp = _current_stamp = _marks = _failure = None
+
+
+def invalidate():
+    """RNA choices can change without a dependency graph update."""
+    global _current_stamp
+    _current_stamp = None
+
+
+def current(context, root):
+    """Read cached check state; drawing must not read cloth geometry."""
+    return (root is not None and _findings_stamp is not None
+            and _findings_stamp[0] == root.session_uid
+            and _findings_stamp[1] == root[store.PROPERTY]
+            and _findings_stamp == _current_stamp)
+
+
+def outdated_notice(layout, context):
+    root = state.root(context)
+    if (_findings_stamp is None or root is None or _findings_stamp[0] != root.session_uid
+            or current(context, root)):
+        return False
+    box = layout.box()
+    row = box.row()
+    row.alert = True
+    row.label(text='Checks out of date', icon='ERROR')
+    box.operator('designblender.check_garment', icon='FILE_REFRESH')
+    return True
+
+
+def _remember_stamp(context):
+    global _findings_stamp, _current_stamp
+    _findings_stamp = _current_stamp = _stamp(context, state.root(context))
+
+
+@persistent
+def _changed(scene, depsgraph):
+    global _current_stamp, _refreshing
+    if _findings_stamp is None or _refreshing:
+        return
+    root = next((r for r in store.roots(scene) if r.session_uid == _findings_stamp[0]), None)
+    _refreshing = True
+    try:
+        _current_stamp = _stamp(bpy.context, root) if root is not None else None
+    finally:
+        _refreshing = False
 
 
 def _mark_findings(mesh, positions):
@@ -52,8 +103,9 @@ def _mark_findings(mesh, positions):
 
 def jump_button(layout, context):
     root = state.root(context)
-    if _marks is not None and root is not None and _findings_stamp == _stamp(context, root):
-        finding = next((f for f in _findings if f.count and len(f.vertices)), None)
+    if _marks is not None and current(context, root):
+        finding = next((f for f in _findings if f.count and len(f.vertices)
+                        and f.kind in {'cloth_crossing', 'body_crossing', 'garment_crossing', 'body_penetration'}), None)
         if finding is not None:
             layout.operator('designblender.select_check_finding', text='Show Crossing',
                             icon='VIEWZOOM').kind = finding.kind
@@ -121,23 +173,53 @@ def simulation_refusal(context, run, error):
     local = checks.Finding(found.kind, found.label, description, len(faces),
         np.unique(item.triangles[faces]), faces, dict(found.detail, root=root.name))
     _findings = [local]
-    _findings_stamp = _stamp(context, state.root(context))
+    _remember_stamp(context)
     _marks = (data.positions[data.triangles[all_faces]], np.empty((0, 3)))
     return f'{description}. {advice}, then simulate again. Click Show Crossing to inspect the mark'
+
+
+def simulation_failure(context):
+    """Check the saved cloth, whose vertex numbers may differ from the solver's."""
+    global _failure
+    root = state.root(context)
+    _failure = (root.session_uid, simulate._message)
+    # The run has finished, including any Fit resize. Check Garment reads that result.
+    try:
+        bpy.ops.designblender.check_garment()
+    except RuntimeError as error:
+        # Recovery stays available even if the saved cloth could not be checked.
+        print(f'DesignBlender could not check the stopped cloth: {error}', flush=True)
+
+
+def recovery_panel(layout, context):
+    root = state.root(context)
+    if root is None or _failure != (root.session_uid, simulate._message):
+        return
+    from .seam_view import labels
+    layout.operator('designblender.check_garment', text='Check Current Cloth', icon='VIEWZOOM')
+    labels(layout, context, 'Undo to restore before this run. Or use Placement > Reset, then place again.')
+
+
+def _shape_stamp(obj):
+    if obj is None:
+        return None
+    shape = shape_object.read(obj)
+    return shape.positions.tobytes(), shape.triangles.tobytes()
 
 
 def _stamp(context, root):
     """Changes when the pattern, the cloth's shape or the choice and place of the body does."""
     obj, target = shape_object.find(root), context.scene.designblender.body
     return (root.session_uid, root[store.PROPERTY],
-            shape_object.read(obj).positions.tobytes() if obj is not None else None,
+            _shape_stamp(obj),
             (target.session_uid, tuple(map(tuple, target.matrix_world))) if target is not None else None,
             tuple((other.session_uid, other[store.PROPERTY], mode,
-                   shape_object.read(shape_object.find(other)).positions.tobytes())
+                   _shape_stamp(shape_object.find(other)))
                   for other, mode in outfit.choices(context.scene, root) if other != root and mode != 'IGNORE'))
 
 
 class CheckSettings(PropertyGroup):
+    show_previous: BoolProperty(name='Previous Check', default=False, options={'SKIP_SAVE'})
     measure_mode: EnumProperty(
         name="Measure", default="GIRTH",
         description="Measure a girth around the body, or the length between two points",
@@ -319,6 +401,36 @@ class MeasureTool(WorkSpaceTool):
 # --- Check operators and panel ------------------------------------------------
 
 
+def _check_shape(root, garment):
+    """Use the visible cloth and its seam numbers, without preparing a new run."""
+    obj = shape_object.find(root)
+    if obj is None:
+        mesh, positions, _ = shape_object.starting_shape(root, garment)
+        data, _ = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))
+        return mesh, data.positions
+    shape_object.check_transform(root)
+    shape_object.check_transform(obj)
+    shape = shape_object.read(obj)
+    mesh = meshing.build(garment, cdt, shape.pieces)
+    kept = drape.reuse(shape, mesh)
+    if kept is not None:
+        return kept, shape.positions
+    # Hand edits may change the triangles or vertex order. Match seam points by
+    # their piece and flat coordinates, never by freshly generated vertex IDs.
+    lookup = {}
+    for i, (piece, point) in enumerate(zip(shape.vertex_piece, shape.rest)):
+        key = (shape.pieces[piece], *point)
+        lookup[key] = -1 if key in lookup else i
+    mapping = np.array([lookup.get((mesh.pieces[piece], *point), -1)
+                        for piece, point in zip(mesh.vertex_piece, mesh.rest.astype(np.float32))], int)
+    if mesh.pieces != shape.pieces or (mapping < 0).any():
+        raise placement.PlacementError('Update the cloth after pattern edits, then check again')
+    return replace(mesh, rest=shape.rest, vertex_piece=shape.vertex_piece,
+                   triangles=shape.triangles, triangle_piece=shape.vertex_piece[shape.triangles[:, 0]],
+                   chains=[replace(c, a=mapping[c.a], b=mapping[c.b]) for c in mesh.chains],
+                   edge_vertices={key: mapping[vertices] for key, vertices in mesh.edge_vertices.items()}), shape.positions
+
+
 class DESIGNBLENDER_OT_check_garment(Operator):
     """Run all geometry and sewing checks on the current garment"""
 
@@ -333,7 +445,7 @@ class DESIGNBLENDER_OT_check_garment(Operator):
         return True
 
     def execute(self, context):
-        global _findings, _findings_stamp
+        global _findings
         root = state.root(context)
         garment = store.load(root)
         try:
@@ -344,9 +456,7 @@ class DESIGNBLENDER_OT_check_garment(Operator):
             if member is not None:
                 garment, mesh, positions = member.garment, member.drag.mesh, member.drag.positions
             else:
-                mesh, positions, _ = shape_object.starting_shape(root, garment)
-                data, _ = solver.cloth_input(garment, mesh, positions, shape_object.world_matrix(root))
-                positions = data.positions
+                mesh, positions = _check_shape(root, garment)
             if not mesh.pieces:
                 raise placement.PlacementError("Place at least one piece in 3D first")
             target = context.scene.designblender.body
@@ -359,7 +469,8 @@ class DESIGNBLENDER_OT_check_garment(Operator):
         if len(outfit.choices(context.scene, root)) > 1:
             _findings.append(outfit.crossings(context.scene, root, mesh, positions))
         _mark_findings(mesh, positions)
-        _findings_stamp = _stamp(context, root)
+        _remember_stamp(context)
+        context.scene.designblender_checks.show_previous = False
         state.redraw(context)
         return {"FINISHED"}
 
@@ -377,10 +488,9 @@ class DESIGNBLENDER_OT_select_check_finding(Operator):
     def poll(cls, context):
         root = state.root(context)
         return (root is not None and _findings is not None and shape_object.find(root) is not None
-                and _findings_stamp == _stamp(context, root))
+                and current(context, root))
 
     def execute(self, context):
-        global _findings_stamp
         finding = next((f for f in (_findings or ()) if f.kind == self.kind), None)
         root = bpy.data.objects.get(finding.detail.get('root', '')) if finding else None
         root = root or state.root(context)
@@ -406,7 +516,7 @@ class DESIGNBLENDER_OT_select_check_finding(Operator):
         context.tool_settings.mesh_select_mode = (True, False, False)
         bpy.ops.object.mode_set(mode="EDIT")
         context.scene.designblender.garment = root
-        _findings_stamp = _stamp(context, root)
+        _remember_stamp(context)
         if context.area is not None and context.area.type == 'VIEW_3D' and context.region.type == 'WINDOW':
             bpy.ops.view3d.view_selected(use_all_regions=False)
         return {"FINISHED"}
@@ -420,19 +530,26 @@ class DESIGNBLENDER_PT_checks(Panel):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator(DESIGNBLENDER_OT_check_garment.bl_idname, icon="CHECKMARK")
+        stale = outdated_notice(layout, context)
+        if not stale:
+            layout.operator(DESIGNBLENDER_OT_check_garment.bl_idname, icon="CHECKMARK")
         root = state.root(context)
         if root is not None and _findings is not None and _findings_stamp[0] == root.session_uid:
+            if stale:
+                settings = context.scene.designblender_checks
+                layout.prop(settings, 'show_previous', icon='TRIA_DOWN' if settings.show_previous else 'TRIA_RIGHT',
+                            emboss=False)
+                if not settings.show_previous:
+                    return
             box = layout.box()
-            if _findings_stamp != _stamp(context, root):
-                box.label(text="Changed since the last check", icon="FILE_REFRESH")
+            box.enabled = not stale
             for finding in _findings:
                 head, sep, tail = _finding_summary(context, finding).partition(" (")
                 item = box.column(align=True)
                 row = item.row(align=True)
                 row.label(text=head,
                           icon="QUESTION" if finding.skipped else "ERROR" if finding.count else "CHECKMARK")
-                if finding.count > 0 and len(finding.vertices):
+                if not stale and finding.count > 0 and len(finding.vertices):
                     row.operator(DESIGNBLENDER_OT_select_check_finding.bl_idname,
                                  text="", icon="RESTRICT_SELECT_OFF").kind = finding.kind
                 if sep:
@@ -465,7 +582,7 @@ def _draw_3d():
     prev = (gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get())
     try:
         root = state.root(context)
-        if (_marks is not None and root is not None and _findings_stamp == _stamp(context, root)):
+        if _marks is not None and current(context, root):
             triangles, points = _marks
             gpu.state.depth_test_set('NONE')
             gpu.state.depth_mask_set(False)
@@ -563,6 +680,7 @@ def register():
     _draw_handlers.append(SpaceView3D.draw_handler_add(_draw_3d, (), "WINDOW", "POST_VIEW"))
     _draw_handlers.append(SpaceView3D.draw_handler_add(_draw_2d, (), "WINDOW", "POST_PIXEL"))
     bpy.app.handlers.load_pre.append(_on_load_pre)
+    bpy.app.handlers.depsgraph_update_post.append(_changed)
     keyconfig = bpy.context.window_manager.keyconfigs.addon
     if keyconfig is not None:
         keymap = keyconfig.keymaps.new(name="3D View", space_type="VIEW_3D")
@@ -576,6 +694,7 @@ def unregister():
     _keymaps.clear()
     if _on_load_pre in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(_on_load_pre)
+    bpy.app.handlers.depsgraph_update_post.remove(_changed)
     while _draw_handlers:
         SpaceView3D.draw_handler_remove(_draw_handlers.pop(), "WINDOW")
     bpy.utils.unregister_tool(MeasureTool)
