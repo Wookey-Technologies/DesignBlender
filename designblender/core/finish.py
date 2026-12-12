@@ -156,7 +156,7 @@ def build(garment, shape, chains):
     values = {f.id: f.thickness for f in garment.fabrics}
     for i, pid in enumerate(shape.pieces):
         mask = own == i
-        uv[mask] = fabrics.pattern_uv(shape.rest[mask], pieces[pid].grain if pid in pieces else 0)
+        uv[mask] = fabrics.print_uv(shape.rest[mask], fabrics.print_frame(pieces.get(pid)))
         thickness[mask] = values[fabric_ids[i]]
     averaged = np.zeros(len(used))
     np.add.at(averaged, mapping[source], thickness[source])

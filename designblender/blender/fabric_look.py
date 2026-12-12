@@ -4,6 +4,7 @@
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
+from mathutils import Euler
 
 from ..core import document, fabrics
 from ..core.fabric_presets import DEFAULT_ROUGHNESS
@@ -15,13 +16,14 @@ MATERIALS = "designblender_fabric_materials"
 _OWNER = "designblender_material_owner"
 _COLORS = "designblender_fabric_colors"
 SLOTS = "designblender_fabric_slots"
+_FRAMES = "designblender_print_frames"
 SURFACE = "Fabric Surface"
 TINT = "Fabric Color"
 TEXTURE = "Fabric Texture"
 MAPPING = "Fabric Size"
 UV = "Fabric Pattern"
 _cache = {}
-_waiting = set()  # names of garments to refresh once their mesh leaves Edit Mode
+_waiting = set()  # garment session IDs, so a rename during Edit Mode is harmless
 
 
 def node(material, name):
@@ -109,6 +111,21 @@ def set_roughness(mat, value):
     surface = node(mat, SURFACE)
     if surface:
         surface.inputs["Roughness"].default_value = value
+
+
+def mapping(mat):
+    """Transform Pattern meters into image repeats in the Fabric Size node."""
+    size = node(mat, MAPPING)
+    if size is None:
+        return np.diag([10, 10, 1])
+    scale = np.array(size.inputs['Scale'].default_value)
+    rotation = Euler(size.inputs['Rotation'].default_value).to_matrix()
+    matrix = np.eye(3)
+    matrix[:2, :2] = (np.array(rotation) @ np.diag(scale))[:2, :2]
+    matrix[:2, 2] = size.inputs['Location'].default_value[:2]
+    if not np.isfinite(matrix).all():
+        raise ValueError("fabric size is invalid")
+    return matrix
 
 
 def width(mat):
@@ -199,7 +216,7 @@ def refresh(root, garment):
         graphic_look.refresh(root, garment, mat, fabric_ids, mesh_pieces)
     if obj is not None and obj.mode == "EDIT":
         # Its attributes read as empty now, and its faces belong to the editor.
-        _waiting.add(root.name)
+        _waiting.add(root.session_uid)
     elif obj is not None:
         _mesh(obj, garment, root)
     colorway_look.track(root)
@@ -230,9 +247,10 @@ def _mesh(obj, garment, root):
             mesh.materials.append(mat)
     if old_slots != used:
         mesh[SLOTS] = used
-    grains = tuple(pieces[pid].grain if pid in pieces else 0 for pid in mesh_pieces)
-    key = (mesh.session_uid, len(mesh.vertices), len(mesh.loops), len(mesh.polygons),
-           grains, tuple(fabric_ids), tuple(used))
+    frames = tuple(fabrics.print_frame(pieces.get(pid)) for pid in mesh_pieces)
+    topology = mesh.get(shape_object._TOPOLOGY, "")
+    key = (mesh.session_uid, topology, len(mesh.vertices), len(mesh.loops), len(mesh.polygons),
+           frames, tuple(fabric_ids), tuple(used))
     saved = _cache.get(obj.session_uid)
     if saved and saved[0] == key and mesh.uv_layers.get("Pattern"):
         _assign_faces(mesh, saved[1])
@@ -248,20 +266,38 @@ def _mesh(obj, garment, root):
     mesh.polygons.foreach_get("loop_start", starts)
     assigned = np.array([used.index(fid) for fid in fabric_ids], np.int32)[own[vertices[starts]]]
     _assign_faces(mesh, assigned)
-    uv = np.empty((count, 2), np.float32)
-    rest = rest.reshape(-1, 2)
-    for index, grain in enumerate(grains):
-        mask = own == index
-        uv[mask] = fabrics.pattern_uv(rest[mask], grain)
-    wanted_uv = uv[vertices].ravel()
+    _pattern(mesh, mesh_pieces, frames, topology, own[vertices], rest.reshape(-1, 2)[vertices])
+    _cache[obj.session_uid] = key, assigned
+
+
+def _pattern(mesh, pieces, frames, topology, own, rest):
+    # Keep the last frame with the UVs. Both travel together through Undo and file loads.
     layer = mesh.uv_layers.get("Pattern")
+    saved = mesh.get(_FRAMES, {})
+    previous = saved.get("frames", {})
+    rebuild = layer is None or saved.get("topology", topology) != topology
     if layer is None:
         layer = mesh.uv_layers.new(name="Pattern")
-    current_uv = np.empty(len(vertices) * 2, np.float32)
-    layer.uv.foreach_get("vector", current_uv)
-    if not np.array_equal(wanted_uv, current_uv):
-        layer.uv.foreach_set("vector", wanted_uv)
-    _cache[obj.session_uid] = key, assigned
+    uv = np.empty((len(own), 2), np.float32)
+    layer.uv.foreach_get("vector", uv.ravel())
+    changed = False
+    for index, (pid, frame) in enumerate(zip(pieces, frames)):
+        old = tuple(previous.get(pid, frame))
+        if not rebuild and old == frame:
+            continue
+        mask = own == index
+        local = rest[mask]
+        wanted = fabrics.print_uv(local, frame)
+        if not rebuild:
+            # Rotate any hand adjustment with its piece, including split UV corners.
+            delta = uv[mask] - fabrics.print_uv(local, old).astype(np.float32)
+            wanted += fabrics.pattern_uv(delta, frame[2] - old[2])
+        uv[mask] = wanted
+        changed = True
+    if changed:
+        layer.uv.foreach_set("vector", uv.ravel())
+    if changed or _FRAMES not in mesh:
+        mesh[_FRAMES] = {"topology": topology, "frames": dict(zip(pieces, frames))}
 
 
 def _assign_faces(mesh, assigned):
@@ -294,13 +330,16 @@ def _reload(root):
 def _after_edit_mode(*_):
     if not _waiting:
         return
-    for name in list(_waiting):
-        root = bpy.data.objects.get(name)
-        obj = shape_object.find(root) if root is not None and store.is_root(root) else None
-        if obj is not None and obj.mode == "EDIT":
+    roots = {o.session_uid: o for o in bpy.data.objects if o.session_uid in _waiting and store.is_root(o)}
+    for uid in list(_waiting):
+        root = roots.get(uid)
+        obj = shape_object.find(root) if root is not None else None
+        from . import finished_mesh
+        finished = finished_mesh.find(root) if root is not None else None
+        if any(o is not None and o.mode == "EDIT" for o in (obj, finished)):
             continue
-        _waiting.discard(name)
-        if obj is not None:
+        _waiting.discard(uid)
+        if root is not None:
             _reload(root)
 
 

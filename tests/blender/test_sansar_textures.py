@@ -303,6 +303,26 @@ class SansarTexturesTest(unittest.TestCase):
             actual = texture_bake.to_linear(atlas[y * 16 + 8, x * 16 + 8] / 255)
             np.testing.assert_allclose(actual, reference[y, x, :3], atol=0.018, err_msg=f'pixel {x}, {y}')
 
+    def test_placed_nonsquare_repeat_matches_blender(self):
+        image = bpy.data.images.new('Check', 32, 16, float_buffer=True)
+        y, x = np.mgrid[:16, :32]
+        pixels = np.ones((16, 32, 4), np.float32)
+        pixels[..., 0] = .5 + .4 * np.sin(x * np.pi / 16)
+        pixels[..., 1] = .5 + .4 * np.cos(y * np.pi / 8)
+        image.pixels.foreach_set(pixels.ravel())
+        image.update()
+        fabric_look.set_image(self.mat, image)
+        fabric_look.set_width(self.mat, .32)
+        self.p.print_x, self.p.print_y, self.p.print_angle = .061, -.017, -.89
+        store.save(self.root, self.g)
+        welded = sansar.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        atlas = texture_bake.bake([self.p], self.mesh.rest[self.mesh.triangles], self.mesh.triangle_piece,
+                                  welded.corner_uvs, [self.look()], 1024)
+        reference = self.emission_bake(self.mat, welded.corner_uvs)
+        for x, y in [(28, 28), (30, 32), (10, 20), (40, 50), (5, 15)]:
+            actual = texture_bake.to_linear(atlas[y * 16 + 8, x * 16 + 8] / 255)
+            np.testing.assert_allclose(actual, reference[y, x, :3], atol=.018, err_msg=f'pixel {x}, {y}')
+
     def test_image_encodings_and_alpha_modes_match_blender(self):
         # Exercise actual shader color conversion, rather than assuming how Image.pixels behaves.
         welded = sansar.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))

@@ -73,6 +73,9 @@ def copy_looks(target, source):
     sync(view)
     target.colorways = view.colorways
     target.next_id = max(target.next_id, view.next_id)
+    for piece in target.pieces:
+        other = view.piece(piece.id)
+        piece.print_x, piece.print_y, piece.print_angle = other.print_x, other.print_y, other.print_angle
     _put(target, find(view, view.current_colorway))
 
 
@@ -173,6 +176,8 @@ def physical_key(garment):
         item.color = (0, 0, 0)
     for graphic in _graphics(work).values():
         graphic.image, graphic.visible = None, True
+    for piece in work.pieces:
+        piece.print_x = piece.print_y = piece.print_angle = 0.
     data = asdict(work)
     for key in ('colorways', 'current_colorway', 'next_id'):
         data.pop(key)

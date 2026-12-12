@@ -17,6 +17,7 @@ hover = None  # picking.Hit under the pointer, or None
 overlay = None  # pattern_editor.Drawing that a running tool shows on top
 
 _preview = None  # garment shown while a tool is dragging
+preview_print = None  # piece ID if only its print is changing
 _loaded = None  # (JSON text, garment) last read from a root object
 _owner = None  # session_uid of the garment the selection belongs to
 _revision = 0
@@ -55,13 +56,14 @@ def revision():
     return _revision
 
 
-def set_preview(value):
+def set_preview(value, *, print_piece=None):
     """Show an unsaved garment, or the saved one again if None.
 
     Call this again after changing the preview, so that views redraw it.
     """
-    global _preview, _revision
+    global _preview, _revision, preview_print
     _preview = value
+    preview_print = print_piece
     _revision += 1
 
 

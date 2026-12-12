@@ -201,6 +201,9 @@ def set_piece(
     name=_UNSET,
     fabric=_UNSET,
     grain=_UNSET,
+    print_x=_UNSET,
+    print_y=_UNSET,
+    print_angle=_UNSET,
     particle_distance=_UNSET,
     state=_UNSET,
 ):
@@ -214,7 +217,7 @@ def set_piece(
     `state` is NOT copied to a shape-linked partner: freezing or turning off a
     piece is a per-piece 3D simulation control (for example, freezing one side
     while fitting the other), not part of the shared pattern shape. `name` is
-    also kept per piece.
+    also kept per piece, as is the placement of the fabric print.
     """
     targets = [garment.piece(pid) for pid in dict.fromkeys(piece_ids)]
     if not targets:
@@ -230,6 +233,12 @@ def set_piece(
             raise EditError("Grain angle must be a finite number")
     if state is not _UNSET and state not in PIECE_STATES:
         raise EditError(f"Piece state must be one of {', '.join(PIECE_STATES)}")
+    placement = {}
+    for field, value in (('print_x', print_x), ('print_y', print_y), ('print_angle', print_angle)):
+        if value is not _UNSET:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise EditError("Print position and angle must be finite numbers")
+            placement[field] = math.remainder(value, math.tau) if field == 'print_angle' else float(value)
 
     linked = []
     seen = set()
@@ -248,6 +257,8 @@ def set_piece(
             _check_spacing(particle_distance, linked)
 
     for piece in targets:
+        for field, value in placement.items():
+            setattr(piece, field, value)
         if name is not _UNSET:
             piece.name = name
         if state is not _UNSET:
@@ -279,5 +290,36 @@ def set_piece(
 
 def pattern_uv(points, grain):
     """Pattern meters along weft (U) and warp (V), seen from the front."""
-    c, s = math.cos(grain), math.sin(grain)
-    return np.asarray(points) @ np.array([[c, -s], [s, c]])
+    return np.asarray(points) @ editing._rotation(grain)
+
+
+def print_frame(piece):
+    """Repeat origin and direction in the piece's own frame, before image scaling."""
+    # Bake inputs may supply only a grain. A deleted piece has no frame.
+    return (getattr(piece, 'print_x', 0.), getattr(piece, 'print_y', 0.),
+            getattr(piece, 'grain', 0.) + getattr(piece, 'print_angle', 0.))
+
+
+def print_uv(points, frame):
+    """Meters in the fabric image. The origin moves with the print."""
+    x, y, angle = frame
+    return pattern_uv(np.asarray(points) - (x, y), angle)
+
+
+def match_print(garment, seam_id, move='b', fraction=.5):
+    """Align the repeat and its direction at the same fraction of each sewn side."""
+    from . import zippers
+    seam = next((s for s in garment.seams if s.id == seam_id), None)
+    if seam is None or move not in ('a', 'b') or not 0 <= fraction <= 1:
+        raise EditError("Choose a seam, a side and a position along the seam")
+    sides = [zippers.side_points(garment, side, [fraction], strict=True)[0] for side in (seam.a, seam.b)]
+    (fixed, a, ta, _), (moving, b, tb, _) = sides if move == 'b' else reversed(sides)
+    if fixed == moving:
+        raise EditError("Choose a seam between two different pieces")
+    source, target = garment.piece(fixed), garment.piece(moving)
+    # Use the tangent in sewing order, even when an edge is walked backwards.
+    angle = (source.grain + source.print_angle
+             + math.atan2(tb[1], tb[0]) - math.atan2(ta[1], ta[0]))
+    origin = b - editing._rotation(angle) @ print_uv(a, print_frame(source))
+    set_piece(garment, [moving], print_x=origin[0], print_y=origin[1], print_angle=angle - target.grain)
+    return moving

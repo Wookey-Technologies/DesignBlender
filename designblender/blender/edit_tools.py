@@ -294,7 +294,7 @@ class _EditTool(PatternTool):
         if not self.action:
             return None
         with sizes.preview():
-            state.set_preview(self.action.apply(context, self))
+            state.set_preview(self.action.apply(context, self), print_piece=getattr(self.action, 'print_piece', None))
         return self.action.draw(context, self)
 
     def save(self, context):

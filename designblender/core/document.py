@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -306,6 +306,9 @@ class Piece:
     pressure: float = 0.0  # Pa toward the front; negative toward the back
     steam: Optional[Steam] = None
     tack_points: list[TackPoint] = field(default_factory=list)
+    print_x: float = 0.0  # repeat origin in local meters
+    print_y: float = 0.0
+    print_angle: float = 0.0  # counterclockwise from the grain
 
 
 @dataclass
@@ -1161,6 +1164,12 @@ def loads(text: str) -> Garment:
         for piece in pieces if isinstance(pieces, list) else []:
             if isinstance(piece, dict):
                 piece.setdefault('tack_points', [])
+    if version < 20 and isinstance(data.get('garment'), dict):
+        pieces = data['garment'].get('pieces')
+        for piece in pieces if isinstance(pieces, list) else []:
+            if isinstance(piece, dict):
+                for field in ('print_x', 'print_y', 'print_angle'):
+                    piece.setdefault(field, 0.0)
     garment = _parse(Garment, data.get("garment"), "garment")
     if version < 16:
         from . import colorways

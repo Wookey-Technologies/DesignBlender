@@ -8,14 +8,19 @@ from . import curves, drape, editing, sewing, shaping
 MAX_TEETH = 4096  # per seam, regardless of particle distance
 
 
-def side_points(garment, spans, fractions):
+def side_points(garment, spans, fractions, *, strict=False):
     """Piece, flat position, walked tangent and inward sign at each fraction."""
     owners = garment.edge_owners()
-    lengths = np.array([sewing.side_length(garment, [s]) for s in spans])
+    lengths = np.array([sewing.span_length(owners, span) for span in spans])
+    if not lengths.any() or (strict and min(lengths) <= 0):
+        raise editing.EditError("The seam has an edge with no length")
+    # A corner can sit on its neighbor while the pattern is being repaired.
+    spans = [span for span, length in zip(spans, lengths) if length > 0]
+    lengths = lengths[lengths > 0]
     stops = np.r_[0, np.cumsum(lengths)]
     along = np.asarray(fractions) * stops[-1]
     which = np.clip(np.searchsorted(stops, along, side='right') - 1, 0, len(spans)-1)
-    result = []
+    result, inward = [], {}
     for distance, index in zip(along, which):
         span = spans[index]
         piece, edge = owners[span.edge]
@@ -24,9 +29,10 @@ def side_points(garment, spans, fractions):
         curve = editing.edge_curve(piece, edge)
         t = float(curves.fraction_to_t(curve, fraction))
         direction = 1 if span.end > span.start else -1
-        inward = 1 if shaping._path_signed_area(piece, piece.outline) > 0 else -1
+        if piece.id not in inward:
+            inward[piece.id] = 1 if shaping._path_signed_area(piece, piece.outline) > 0 else -1
         result.append((piece.id, curves.evaluate(curve, t), curves.tangent(curve, t) * direction,
-                       inward * direction))
+                       inward[piece.id] * direction))
     return result
 
 
@@ -92,7 +98,10 @@ def hardware(garment, surface, stops=None):
     seams = [s for s in garment.seams if s.zipper is not None]
     for slot, seam in enumerate(seams):
         zipper = seam.zipper
-        length = (sewing.side_length(garment, seam.a) + sewing.side_length(garment, seam.b)) / 2
+        lengths = [sewing.side_length(garment, spans) for spans in (seam.a, seam.b)]
+        if not min(lengths):
+            continue
+        length = sum(lengths) / 2
         count = min(MAX_TEETH, max(1, int(np.ceil(length / (zipper.width * .65)))))
         fractions = (np.arange(count) + .5) / count
         closed = (stops.get(seam.id, 0) if stops is not None else zipper.closed) if seam.enabled else 0

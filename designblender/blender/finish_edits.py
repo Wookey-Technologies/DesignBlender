@@ -15,7 +15,7 @@ import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
-from ..core import document, drape, hand_edits
+from ..core import document, drape, fabrics, hand_edits
 from . import finish_clearance, graphic_look, shape_object
 
 _BASE = 'designblender_finish_automatic'  # on points: the shape before body clearance and hand changes
@@ -23,6 +23,7 @@ _BONES = 'designblender_finish_bones'  # on points: a checksum of the avatar's w
 _BONE_PAINT = 'designblender_finish_bone_paint'  # on points: painting carried through earlier updates
 _PIECE = 'designblender_finish_piece'  # the original face piece, before live graphics remap it
 _STAMPS = 'designblender_finish_stamps'
+_PRINTS = 'designblender_finish_prints'
 _LAST = 'designblender_finish_last_edit'  # on the mesh: hand work as it was after the last update
 BEFORE = 'designblender_before_update'
 NOTES = 'designblender_finish_not_carried'
@@ -210,6 +211,48 @@ def remember(obj, painted_bones=None):
                      'pieces': list(mesh[finished_mesh._PIECES]),
                      **{name: _mark_stamp(mesh, name) for name in _MARKS}}
     remember_bones(obj, painted_bones)
+
+
+def _prints(garment):
+    return {p.id: [p.print_x, p.print_y, p.print_angle] for p in garment.pieces
+            if p.print_x or p.print_y or p.print_angle}
+
+
+def remember_prints(mesh, garment):
+    mesh[_PRINTS] = _prints(garment)
+
+
+def refresh_prints(obj, garment):
+    """Move prints on an existing finish without rebuilding it or losing painted UVs."""
+    mesh = obj.data
+    previous = {key: list(value) for key, value in mesh.get(_PRINTS, {}).items()}
+    wanted = _prints(garment)
+    if previous == wanted or not mesh.uv_layers.get('Pattern'):
+        return
+    pieces = _pieces(mesh)
+    if pieces is None:
+        return
+    own = np.repeat(pieces, _numbers(mesh.polygons, 'loop_total', 1, np.int32))
+    stamps = mesh.get(_STAMPS)
+    clean = stamps is not None and stamps['uv'] == _pattern_stamp(mesh)
+    uv = _get(mesh.attributes['Pattern'])
+    rest = _get(mesh.attributes[shape_object._REST])
+    for piece in garment.pieces:
+        if previous.get(piece.id) == wanted.get(piece.id):
+            continue
+        mask = own == piece.id
+        local = rest[mask]
+        if not clean:
+            # Undo only the old print transform, retaining hand edits in piece space.
+            x, y, angle = previous.get(piece.id, (0., 0., 0.))
+            local = fabrics.pattern_uv(uv[mask], -piece.grain - angle) + (x, y)
+        uv[mask] = fabrics.print_uv(local, fabrics.print_frame(piece))
+    with automatic(obj):
+        mesh.uv_layers['Pattern'].uv.foreach_set('vector', uv.ravel())
+        if clean:
+            stamps['uv'] = _pattern_stamp(mesh)
+        mesh.update()
+        remember_prints(mesh, garment)
 
 
 def _user_layers(mesh):

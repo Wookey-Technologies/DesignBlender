@@ -547,6 +547,7 @@ class DESIGNBLENDER_PT_seam(Panel):
             column.label(text=f"First side: {state.format_length(context, a)}")
             column.label(text=f"Second side: {state.format_length(context, b)}")
             column.label(text=f"Difference: {state.format_length(context, abs(b - a))}")
+            layout.operator("designblender.match_print", icon="UV").seam_id = seams[0].id
         else:
             layout.label(text=f"{len(seams)} seams selected")
         layout.operator(DESIGNBLENDER_OT_reverse_seam.bl_idname, icon="ARROW_LEFTRIGHT")
