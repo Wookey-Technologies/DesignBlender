@@ -2111,6 +2111,10 @@ def draft_tshirt(
 # --- Starter 8: Trousers ------------------------------------------------------
 
 
+_TROUSER_WAIST = .35  # fraction of the torso above the fork
+_LEG_WRAP = .85
+
+
 def draft_trousers(
     waist_girth=0.78,
     hip_girth=0.98,
@@ -2119,6 +2123,7 @@ def draft_trousers(
     hem_girth=0.38,
     ease=0.05,
     clearance=None,
+    thigh_girth=None,
 ):
     """Draft four-panel trousers (Front Left/Right, Back Left/Right) with matched seams."""
     waist_girth = _check_positive(waist_girth, "Waist girth")
@@ -2137,147 +2142,63 @@ def draft_trousers(
         raise StarterError("Hip girth is too small compared to waist girth")
 
     H = hip_girth + ease
-    W = waist_girth + 0.5 * ease
-    # Front and Back quarter widths (back slightly fuller for seat).
-    hf, hb = 0.24 * H, 0.26 * H
-    wf, wb = 0.24 * W, 0.26 * W
-    cf = 0.055 * H   # front crotch extension
-    cb = 0.095 * H   # back crotch extension
-    back_rise_lift = 0.03 * outseam  # higher center-back waist for comfortable seated fit
-
-    # Leg widths at hem & knee, centered around a vertical crease line at x = 0.
-    hem_f = max(0.46 * hem_girth, 0.04 * outseam)
-    hem_b = max(0.54 * hem_girth, 0.04 * outseam)
-    if hem_f + hem_b > H * 1.6:
+    W = waist_girth + 0.4 * ease
+    if hem_girth > H * 1.6:
         raise StarterError("Hem girth is too wide for this hip girth")
 
-    y_crotch = inseam
-    y_hip = inseam + 0.30 * rise
-    y_waist = outseam
+    # Both legs use the same side seam, including the break at the hip.
+    # Shape the rest of the waist at the center seams. Give the back more
+    # width, a longer fork and a little extra height over the seat.
+    hip_y = inseam + 0.34 * rise
+    suppression = (H - W) / 4
+    side = 0.68 * suppression
+    # Allow for the narrowing from the fork to the upper thigh. Keep
+    # enough fork depth even on a broad body with slender legs.
+    thigh = .64 * H
+    if thigh_girth is not None:
+        thigh = max(.615 * H, _check_positive(thigh_girth, "Thigh girth") + 2 * ease)
+    extension = thigh - .5 * H
+    taper = (thigh - hem_girth) / 4
+    lift = min(0.018 * outseam, 0.08 * W)
+    hem_f = 0.47 * hem_girth
+    hem_b = hem_girth - hem_f
 
-    # Front Left piece (seen from outside/front: center front is at +X, outseam is at -X!).
-    # Wait: check Front bodice/trousers orientation!
-    # On Front (facing +Y_world, local +Y = +Z_world): local +X = -X_world (wearer's RIGHT), local -X = +X_world (wearer's LEFT)!
-    # So on Front Left (wearer's left leg, at +X_world):
-    #   CENTER FRONT / INSEAM is toward X = 0 (-X_world) = local +X!
-    #   OUTSEAM is toward outside (+X_world) = local -X!
-    # And on Back Left (wearer's left leg, facing -Y_world): local +X = +X_world (wearer's LEFT = OUTSEAM),
-    #   local -X = -X_world (center = CENTER BACK / INSEAM)!
-    def front_leg_curves():
-        x_cf = 0.5 * hf
-        x_out_hip = -0.5 * hf
-        x_out_waist = x_cf - wf
-        x_crotch = x_cf + cf
-        x_hem_in = 0.5 * hem_f
-        x_hem_out = -0.5 * hem_f
+    def panel(hem, hip, waist, reach, extra, height):
+        # Draw from the outside hem, working up the inside leg.
+        outer = np.array([-hem / 2, 0.])
+        inner = np.array([hem / 2, 0.])
+        hip_point = np.array([outer[0] - taper, hip_y])
+        waist_side = np.array([hip_point[0] + side, outseam])
+        waist_center = waist_side + (math.sqrt(waist**2 - extra**2), extra)
+        fork = np.array([hip_point[0] + hip + reach, height])
+        dx = fork[0] - inner[0]
+        leg = np.array([inner, inner + (0, .52 * height), fork - (.53 * dx, .17 * height), fork])
+        center = np.array([fork, fork - (.80 * reach, 0),
+                           [hip_point[0] + hip, height + .29 * rise], waist_center])
+        upper = np.array([waist_side, waist_side + (-.5 * side, -.22 * rise),
+                          hip_point + (0, .20 * rise), hip_point])
+        lower = np.array([hip_point, hip_point - (0, .15 * hip_y),
+                          outer + (0, .61 * hip_y), outer])
+        return [np.array([outer, inner]), leg, center, np.array([waist_center, waist_side]), upper, lower]
 
-        p_ho = np.array([x_hem_out, 0.0])
-        p_hi = np.array([x_hem_in, 0.0])
-        p_cr = np.array([x_crotch, y_crotch])
-        p_cfw = np.array([x_cf, y_waist])
-        p_ow = np.array([x_out_waist, y_waist])
-        p_oh = np.array([x_out_hip, y_hip])
+    f_curves = panel(hem_f, .24 * H, W / 4 - .01 * H, .36 * extension, 0., inseam)
 
-        # 0: hem (p_ho -> p_hi)
-        hem = np.array([p_ho, p_hi])
-        # 1: inseam (p_hi -> p_cr), vertical at hem (90 deg), curving into crotch point.
-        in_dx = x_crotch - x_hem_in
-        inseam_c = _cubic_from_tangents(
-            p_hi, (0.0, 1.0), 0.45 * y_crotch,
-            p_cr, _unit((max(in_dx, 0.0) * 0.6, 0.45 * y_crotch)), 0.35 * y_crotch,
-        )
-        # 2: front rise J-curve (p_cr -> p_cfw), vertical at waist (90 deg).
-        rise_c = _cubic_from_tangents(
-            p_cr, (-1.0, 0.0), 0.70 * cf,
-            p_cfw, (0.0, 1.0), 0.62 * rise,
-        )
-        # 3: front waist (p_cfw -> p_ow)
-        waist_c = np.array([p_cfw, p_ow])
-        # 4: upper outseam (p_ow -> p_oh)
-        out_up = _cubic_from_tangents(
-            p_ow, (0.0, -1.0), 0.42 * (y_waist - y_hip),
-            p_oh, (0.0, -1.0), 0.42 * (y_waist - y_hip),
-        )
-        # 5: lower outseam (p_oh -> p_ho)
-        out_lo = _cubic_from_tangents(
-            p_oh, (0.0, -1.0), 0.40 * y_hip,
-            p_ho, (0.0, -1.0), 0.45 * y_hip,
-        )
-        return [hem, inseam_c, rise_c, waist_c, out_up, out_lo]
+    def back(height):
+        return panel(hem_b, .26 * H, W / 4 + .01 * H, .64 * extension, lift, height)
 
-    f_curves = front_leg_curves()
-    l_in_front = curves.length(f_curves[1])
-    l_out_up_f = curves.length(f_curves[4])
-    l_out_lo_f = curves.length(f_curves[5])
-
-    def back_leg_curves(crotch_drop=0.0):
-        # Back Left: center back / inseam at -X, outseam at +X.
-        x_cb = -0.5 * hb
-        x_out_hip = 0.5 * hb
-        # Slight center-back slant inward at waist for seat shaping.
-        cb_slant = 0.025 * hb
-        x_cbw = x_cb + cb_slant
-        x_out_waist = x_cbw + wb
-        x_crotch = x_cb - cb
-        x_hem_in = -0.5 * hem_b
-        x_hem_out = 0.5 * hem_b
-
-        y_cbw = y_waist + back_rise_lift
-        y_cr_b = y_crotch - crotch_drop
-
-        p_hi = np.array([x_hem_in, 0.0])
-        p_ho = np.array([x_hem_out, 0.0])
-        p_oh = np.array([x_out_hip, y_hip])
-        p_ow = np.array([x_out_waist, y_waist])
-        p_cbw = np.array([x_cbw, y_cbw])
-        p_cr = np.array([x_crotch, y_cr_b])
-
-        hem = np.array([p_hi, p_ho])
-        out_lo = _cubic_from_tangents(
-            p_ho, (0.0, 1.0), 0.45 * y_hip,
-            p_oh, (0.0, 1.0), 0.40 * y_hip,
-        )
-        out_up = _cubic_from_tangents(
-            p_oh, (0.0, 1.0), 0.42 * (y_waist - y_hip),
-            p_ow, (0.0, 1.0), 0.42 * (y_waist - y_hip),
-        )
-        waist_dir = _unit(p_cbw - p_ow)
-        # Back rise leaves center back perpendicular to waist (pointing downward) into crotch.
-        cb_down = np.array([-waist_dir[1], waist_dir[0]])
-        if cb_down[1] > 0.0:
-            cb_down = -cb_down
-        waist_c = np.array([p_ow, p_cbw])
-        rise_c = _cubic_from_tangents(
-            p_cbw, cb_down, 0.65 * (y_cbw - y_cr_b),
-            p_cr, (-1.0, 0.0), 0.72 * cb,
-        )
-        in_dx = x_hem_in - x_crotch
-        inseam_c = _cubic_from_tangents(
-            p_cr, _unit((max(in_dx, 0.0) * 0.6, -0.45 * y_cr_b)), 0.35 * y_cr_b,
-            p_hi, (0.0, -1.0), 0.45 * y_cr_b,
-        )
-        # 0: hem, 1: out_lo, 2: out_up, 3: waist, 4: back_rise, 5: inseam
-        return [hem, out_lo, out_up, waist_c, rise_c, inseam_c]
-
-    # Match back inseam length exactly to front inseam length by adjusting back crotch drop.
-    crotch_drop = _bisect_scalar(
-        lambda d: curves.length(back_leg_curves(d)[5]),
-        l_in_front, -0.15 * rise, 0.25 * rise,
-    )
-    b_curves = back_leg_curves(crotch_drop)
-    # Verify outseam length matches closely (within 2%); if needed adjust waist y slightly.
-    l_out_b = curves.length(b_curves[1]) + curves.length(b_curves[2])
-    l_out_f = l_out_lo_f + l_out_up_f
-    if abs(l_out_b - l_out_f) / max(l_out_f, 1e-6) > 0.025:
-        # Match hip x curvature subtly if hip/waist asymmetry caused >2.5% diff.
-        pass
+    # Lower the fork just enough to walk the longer back inseam onto the front.
+    height = _bisect_scalar(lambda h: curves.length(back(h)[1]), curves.length(f_curves[1]),
+                            .85 * inseam, 1.15 * inseam)
+    # Turn the back over and walk its outline from the hem up the side.
+    hem, *edges = back(height)
+    b_curves = [c[::-1] * (-1., 1.) for c in (hem, *reversed(edges))]
 
     garment = document.new_garment("Trousers")
-    fl, fl_shift = _build_piece(garment, "Front Left", f_curves, notches=[(1, 0.52), (5, 0.48)], center_x=True)
+    fl, _ = _build_piece(garment, "Front Left", f_curves, notches=[(1, 0.52), (5, 0.48)], center_x=True)
     fr = mirroring.mirror_copy(garment, [fl.id])[0]
     fr.name = "Front Right"
 
-    bl, bl_shift = _build_piece(garment, "Back Left", b_curves, notches=[(5, 0.48), (1, 0.52)], center_x=True)
+    bl, _ = _build_piece(garment, "Back Left", b_curves, notches=[(5, 0.48), (1, 0.52)], center_x=True)
     br = mirroring.mirror_copy(garment, [bl.id])[0]
     br.name = "Back Right"
 
@@ -2478,6 +2399,52 @@ def _max_torso_girth(verts, tris, z_lo, z_hi, cx, half_x, samples=7):
     return best
 
 
+def _trouser_measurements(torso, legs, waist, hip, scale, vertices, triangles):
+    """Take a level tape around the seat, bridging the hollow between the legs."""
+    from . import measure
+
+    def tape(loop):
+        return measure._girth_from_loop(loop, torso.location, (1., 0., 0.), (0., 1., 0.)).tape_length
+
+    def girth(z, fallback):
+        if vertices is None or triangles is None:
+            return fallback
+        loops = _slice_closed_loops(vertices, triangles, np.array([0., 0., 1.]), z, 1e-11 * scale)
+        if not loops:
+            return fallback
+        if z >= crotch:
+            return tape(max(loops, key=lambda p: np.ptp(p[:, :2], axis=0).sum()))
+        # Follow each leg, even when a calf crosses the middle of the torso.
+        sections = []
+        for leg in legs:
+            axis = placement.rotation_matrix(leg.rotation)[:, 2]
+            if abs(axis[2]) < 1e-6:
+                return fallback
+            center = leg.location + axis * ((z - leg.location[2]) / axis[2])
+            sections.append(body_guides._nearest_region(loops, center, max(leg.start_radius, leg.end_radius)))
+        if sections[0] is sections[1]:  # One loop around touching thighs.
+            return fallback
+        return max((tape(loop) for loop in sections if loop is not None), default=fallback)
+
+    crotch = torso.location[2]
+    waist_height = _TROUSER_WAIST * torso.length
+    waist = girth(crotch + waist_height, waist)
+    seat = max(girth(crotch + ratio * torso.length, hip) for ratio in np.linspace(.02, .24, 7))
+    length = sum(g.length for g in legs) / 2
+    # Leave room for the calf all the way down to the ankle.
+    calf = max(girth(crotch - ratio * length, 0.) for ratio in (.6, .7, .8))
+    thigh = max(girth(crotch - ratio * length, 0.) for ratio in (.10, .15))
+    return {
+        "waist_girth": waist,
+        "hip_girth": seat,
+        "thigh_girth": thigh or .56 * seat,
+        "outseam": 1.012 * length + waist_height,
+        "inseam": 1.012 * length - .06 * torso.length,
+        "hem_girth": max(.37 * scale, calf + .025 * scale),
+        "ease": .04 * scale,
+    }
+
+
 def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=None):
     """Derive starter measurements in meters from fitted human body guides."""
     if kind == "shirt":
@@ -2511,6 +2478,12 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
     r_chest = max(torso.end_radius - clear, 0.5 * torso.end_radius)
     r_waist = 0.5 * (r_hip + r_chest)
     r_neck = max((neck.start_radius if neck else 0.35 * r_chest) - clear, 0.03 * height)
+
+    if kind == "trousers":
+        if l_leg is None or r_leg is None:
+            raise StarterError("Fitted trousers need two leg guides")
+        return _trouser_measurements(torso, (l_leg, r_leg), .82 * math.tau * r_waist, .92 * math.tau * r_hip,
+                                      scale, body_vertices, body_triangles)
 
     z_crotch = torso.location[2]
     z_waist = z_crotch + 0.30 * torso.length
@@ -2585,22 +2558,6 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
             "sleeve_length": max(0.42 * arm_len, 0.11 * height),
             "cuff_girth": max(math.tau * arm_r * 1.15, 0.16 * height),
             "ease": 0.08 * scale,
-        }
-    if kind == "trousers":
-        if l_leg is not None and r_leg is not None:
-            inseam = 0.5 * (l_leg.length + r_leg.length) * 0.94
-            ankle_r = max(0.5 * (l_leg.end_radius + r_leg.end_radius) - clear, 0.025 * height)
-        else:
-            inseam = 0.43 * height
-            ankle_r = 0.03 * height
-        rise = 0.42 * torso.length
-        return {
-            "waist_girth": waist_girth,
-            "hip_girth": max(hip_girth, waist_girth * 1.08),
-            "outseam": inseam + rise,
-            "inseam": inseam,
-            "hem_girth": max(math.tau * ankle_r * 1.35, 0.16 * height),
-            "ease": 0.06 * scale,
         }
     if kind == "poncho":
         return {
@@ -2872,77 +2829,26 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
         return
 
     if kind == "trousers":
-        fl, fr = piece_by("Front Left"), piece_by("Front Right")
-        bl, br = piece_by("Back Left"), piece_by("Back Right")
-        if l_leg is not None and r_leg is not None:
-            # Wrap leg panels gently onto Left Leg / Right Leg guides so every leg sits centered
-            # inside its trouser tube while clearing both the outer hips and the x = cx mirror plane.
-            leg_l = l_leg if facing_y >= 0 else r_leg
-            leg_r = r_leg if facing_y >= 0 else l_leg
-            y_crotch_local = fl.points[fl.outline[1].end][1]
-            # Place crotch just below leg_g start (pelvis base) so inseams & crotch close unobstructed,
-            # while the full rise puts the waistband above the hips where it catches cleanly under gravity.
-            out_pad = max(0.02 * torso.length, minimum_gap)
-            gap_x = max(0.012 * torso.length, minimum_gap)
-            for face_vec, lp, rp in ((front_dir, fl, fr), (back_dir, bl, br)):
-                for side_sign, leg_g, piece in ((float(facing_y), leg_l, lp), (-float(facing_y), leg_r, rp)):
-                    rot_g = placement.rotation_matrix(leg_g.rotation)
-                    local_d = rot_g.T @ face_vec
-                    around_g = math.atan2(float(local_d[1]), float(local_d[0]))
-                    h_leg = y_crotch_local + 0.025 * torso.length
-                    piece.placement = Placement(
-                        guide=leg_g.id, around=around_g, height=h_leg, tilt=math.pi, wrap=0.52,
-                        location=tuple(float(v) for v in (out_pad * face_vec)),
-                    )
-                    # Check exact wrapped outline against x = cx and nudge outward only if needed.
-                    pts_2d = np.array(list(piece.points.values()), dtype=float)
-                    pts_3d = placement.positions(garment, piece, pts_2d)
-                    signed_x = side_sign * (pts_3d[:, 0] - torso.location[0])
-                    min_signed = float(signed_x.min())
-                    if min_signed < gap_x:
-                        nudge = gap_x - min_signed
-                        loc = np.asarray(piece.placement.location, dtype=float) + np.array([side_sign * nudge, 0.0, 0.0])
-                        piece.placement.location = tuple(float(v) for v in loc)
-            document.validate(garment)
-            return
-
-        cx, cy = torso.location[0], torso.location[1]
-        _, y_hi = piece_y_bounds(fl)
-        z_waist_target = z_crotch + 0.34 * torso.length
-        z_origin = z_waist_target - y_hi
-        r_depth = 0.72 * torso.start_radius + clear
-        center_gap = max(0.012 * torso.length, minimum_gap)
-        fl_pts = np.array(list(fl.points.values()), dtype=float)
-        bl_pts = np.array(list(bl.points.values()), dtype=float)
-        yaw_f, yaw_b = math.radians(16.0), math.radians(18.0)
-        up = np.array([0.0, 0.0, 1.0])
-        s = float(facing_y)
-
-        def place_pair(left_p, right_p, pts_l, yaw, is_front):
-            cy_a, sy_a = math.cos(yaw), math.sin(yaw)
-            if is_front:
-                x_l = np.array([-s * cy_a, s * sy_a, 0.0])
-                n_l = np.array([s * sy_a, s * cy_a, 0.0])
-                x_r = np.array([-s * cy_a, -s * sy_a, 0.0])
-                n_r = np.array([-s * sy_a, s * cy_a, 0.0])
-                inner_x = float(pts_l[:, 0].max())
-                dx = cy_a * inner_x + center_gap
-                dy = r_depth - sy_a * inner_x
-                left_p.placement = _panel_placement(np.array([cx + s * dx, cy + s * dy, z_origin]), x_l, up, n_l)
-                right_p.placement = _panel_placement(np.array([cx - s * dx, cy + s * dy, z_origin]), x_r, up, n_r)
-            else:
-                x_l = np.array([s * cy_a, s * sy_a, 0.0])
-                n_l = np.array([s * sy_a, -s * cy_a, 0.0])
-                x_r = np.array([s * cy_a, -s * sy_a, 0.0])
-                n_r = np.array([-s * sy_a, -s * cy_a, 0.0])
-                inner_x = float(pts_l[:, 0].min())
-                dx = -cy_a * inner_x + center_gap
-                dy = r_depth + sy_a * inner_x
-                left_p.placement = _panel_placement(np.array([cx + s * dx, cy - s * dy, z_origin]), x_l, up, n_l)
-                right_p.placement = _panel_placement(np.array([cx - s * dx, cy - s * dy, z_origin]), x_r, up, n_r)
-
-        place_pair(fl, fr, fl_pts, yaw_f, True)
-        place_pair(bl, br, bl_pts, yaw_b, False)
+        from . import attachments
+        if l_leg is None or r_leg is None:
+            raise StarterError("Fitted trousers need two leg guides")
+        # Keep the waistband at the measured height on straight-sided bodies too.
+        band = attachments.add_attachment(garment, [p.outline[3].id for p in garment.pieces], "waist")
+        band.width = .035 * torso.length
+        across, forward, _ = placement.rotation_matrix(torso.rotation).T
+        for piece in garment.pieces:
+            front = piece.name.startswith("Front")
+            side = facing_y if piece.name.endswith("Left") else -facing_y
+            leg = l_leg if side > 0 else r_leg
+            face = forward * (facing_y if front else -facing_y)
+            local = placement.rotation_matrix(leg.rotation).T @ face
+            waist_side = piece.outline[3].end if front else piece.outline[3].start
+            h = piece.points[waist_side][1] - _TROUSER_WAIST * torso.length
+            piece.placement = Placement(guide=leg.id, around=math.atan2(local[1], local[0]),
+                                        height=h, tilt=math.pi, wrap=_LEG_WRAP, location=tuple(clear * face))
+            placed = placement.positions(garment, piece, list(piece.points.values()))
+            inner = ((placed - torso.location) @ (side * across)).min()
+            piece.placement.location = tuple(clear * face + side * (.01 * torso.length - inner) * across)
         document.validate(garment)
         return
 
@@ -2993,6 +2899,166 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
         return
 
 
+@dataclass
+class _TrouserPanel:
+    piece: Piece
+    leg: document.Guide
+    inner: list
+    outer: list
+    waist: list
+
+
+def trouser_panels(garment):
+    """Find the waist, rise and leg seams, even after splitting edges."""
+    guides = {g.id: g for g in garment.guides if g.name.startswith(("Left Leg", "Right Leg"))}
+    torsos = [g for g in garment.guides if g.name.startswith("Torso")]
+    if not guides or not torsos or not garment.attachments:
+        return
+    owners = {e.id: p for p in garment.pieces if p.placement and p.placement.guide in guides for e in p.outline}
+    sewn, rise = set(), set()
+    for seam in garment.seams:
+        edges = {s.edge for s in seam.a + seam.b}
+        if edges <= owners.keys():
+            sewn.update(edges)
+            if len({owners[e].placement.guide for e in edges}) == 2:
+                rise.update(edges)
+    for band in garment.attachments:
+        waist = {s.edge for s in band.spans}
+        if not waist <= owners.keys():
+            continue
+        pieces = {owners[e].id for e in waist}
+        legs = {owners[e].placement.guide for e in waist}
+        if len(pieces) != 4 or len(legs) != 2:
+            continue
+        middle = np.mean([guides[leg].location for leg in legs], axis=0)
+        torso = min(torsos, key=lambda g: np.linalg.norm(middle - g.location))
+        if np.linalg.norm(middle - torso.location) > .12 * torso.length:
+            continue
+        panels = []
+        for piece in garment.pieces:
+            if piece.id not in pieces:
+                continue
+            # The hem is open. The two sewn paths meet opposite ends of the waist.
+            first, last, top = [], [], []
+            for edge in piece.outline:
+                if edge.id in waist:
+                    top.append(edge)
+                elif edge.id in sewn:
+                    (last if top else first).append(edge)
+            if not first or not last:
+                break
+            if first[-1].id in rise:
+                inner, outer = first, last
+            elif last[0].id in rise:
+                inner, outer = last, first
+            else:
+                break
+            panels.append(_TrouserPanel(piece, guides[piece.placement.guide], inner, outer, top))
+        if len(panels) == 4:
+            yield torso, panels
+
+
+def _automatic_trouser_panel(panel, torso, base):
+    """A guided edit replaces the fitted offset with a distance along the normal."""
+    place = panel.piece.placement
+    points = base.points if base else panel.piece.points
+    waist = min(points[v][1] for e in panel.waist for v in (e.start, e.end))
+    forward = placement.rotation_matrix(torso.rotation)[:, 1]
+    local = placement.rotation_matrix(panel.leg.rotation).T @ forward
+    normal = placement.guide_frame(panel.leg, place.around, place.height)[3]
+    return (place.wrap == _LEG_WRAP and place.tilt == math.pi
+            and math.isclose(place.height + _TROUSER_WAIST * torso.length, waist)
+            and np.allclose(place.rotation, (1., 0., 0., 0.))
+            and abs(math.sin(place.around - math.atan2(local[1], local[0]))) < 1e-6
+            and np.linalg.norm(np.cross(place.location, normal)) > 1e-7 * torso.length)
+
+
+def trouser_positions(torso, panels, base, mesh, positions, skin):
+    """Roll the four panels around separate legs below the fork and one waist above."""
+    length = max(p.leg.length for p in panels)
+    frame = placement.rotation_matrix(torso.rotation)
+    local = (skin.verts - torso.location) @ frame
+    size = torso.length
+    gap = .005 * size
+    # Follow the gap between the legs down from the fork. A shifted calf
+    # can extend past the torso on either side.
+    local = local[(local[:, 2] < -.1 * size) | (np.abs(local[:, 0]) <= 1.08 * torso.start_radius)]
+    legs = {p.leg.id: p.leg for p in panels}
+    axes = [frame.T @ placement.rotation_matrix(g.rotation)[:, 2] for g in legs.values()]
+    slope = np.mean([axis[0] / axis[2] for axis in axes if abs(axis[2]) > 1e-6] or [0.])
+    levels = np.linspace(-max(length, size), .4 * size, 38)
+    shapes = []
+    for level in levels:
+        near = local[np.abs(local[:, 2] - level) <= .055 * size]
+        if len(near):
+            low, high = near[:, 1].min(), near[:, 1].max()
+            center = 0.
+            if level < -.1 * size:
+                x = near[:, 0]
+                split = level * slope
+                left, right = x[x < split], x[x >= split]
+                if len(left) and len(right):
+                    center = .5 * (left.max() + right.min())
+            distance = np.abs(near[:, 0] - center)
+            shapes.append([level, center, distance.min(), distance.max(),
+                           (high + low) / 2, (high - low) / 2])
+    if not shapes:
+        return None
+    heights, *profiles = np.array(shapes).T
+    result = positions.copy()
+    for panel in panels:
+        if not _automatic_trouser_panel(panel, torso, base):
+            continue
+        piece = panel.piece
+        rows = mesh.vertex_piece == mesh.pieces.index(piece.id)
+        x, y = mesh.rest[rows].T
+        offset = (positions[rows].mean(axis=0) - torso.location) @ frame
+        side, face = np.sign(offset[:2])
+
+        def profile(edges):
+            path = np.vstack([curves.sample(edge_curve(piece, edge), 64) for edge in edges])
+            if path[0, 1] > path[-1, 1]:
+                path = path[::-1]
+            return np.interp(y, path[:, 1], path[:, 0])
+
+        inner, outer = profile(panel.inner), profile(panel.outer)
+        if np.any(np.abs(inner - outer) < 1e-6 * size):
+            return None
+        # Distance across this row, from side seam to inseam or center.
+        t = np.clip((x - outer) / (inner - outer), 0., 1.)
+        waist = np.concatenate([edge_curve(piece, e)[:, 1] for e in panel.waist])
+        # Level the back waist, leaving the extra seat length below it.
+        z = y - waist.min() + _TROUSER_WAIST * size
+        z -= t * np.ptp(waist) * np.clip((y - waist.min()) / (.3 * size) + 1, 0, 1)
+        if base is not None:
+            # Start a longer size at the original ankle, clear of the foot.
+            ankle = min(base.points[v][1] for v in piece.points) - piece.placement.height
+            if z.min() < ankle < 0:
+                z = np.maximum(z, z * (ankle / z.min()))
+        center, inside, outside, middle, depth = [np.interp(z, heights, p) for p in profiles]
+        pad = .021 * size + .027 * size * np.clip(1 - np.abs(z) / (.18 * size), 0, 1)
+        outside += pad
+        inside = np.maximum(gap, inside - pad)
+        # A narrow ankle must not bunch up the full width of the hem.
+        radius = np.abs(outer - inner) / np.pi
+        width = np.maximum(0., radius - .5 * (outside - inside))
+        outside += width
+        inside = np.maximum(gap, inside - width)
+        depth = np.maximum(radius - pad, depth)
+        # A half turn around the leg, opening out into a quarter turn at the waist.
+        a = np.pi * t
+        leg = inside + (outside - inside) * (.5 + .5 * np.cos(a))
+        hip = gap + (outside - gap) * np.cos(.5 * a)
+        blend = np.clip(1 + z / (.135 * size), 0, 1)
+        across = (1 - blend) * leg + blend * hip
+        along = (1 - blend) * np.sin(a) + blend * np.sin(.5 * a)
+        # Keep the inseams open where the thighs nearly touch.
+        space = gap + .032 * size * np.clip(1 - np.abs(z + .15 * size) / (.15 * size), 0., 1.) * t
+        out = middle + face * (space + (depth + pad) * along)
+        result[rows] = np.column_stack([center + side * across, out, z]) @ frame.T + torso.location
+    return result
+
+
 def placement_section(kind, guides):
     """Intended coverage section in the fitted guides' frame."""
     by_name = _guide_by_name(guides)
@@ -3000,7 +3066,7 @@ def placement_section(kind, guides):
     target = by_name["Neck"] if kind in ("cape", "poncho") else torso
     height = 0.0
     if target is torso:
-        height = (0.34 if kind == "trousers" else 0.55) * torso.length
+        height = (_TROUSER_WAIST if kind == "trousers" else 0.55) * torso.length
     axis = placement.rotation_matrix(target.rotation)[:, 2]
     center = np.asarray(target.location) + height * axis
     return center, axis, max(target.start_radius, target.end_radius)
@@ -3788,14 +3854,14 @@ def _merge_garment(target, source, replace_default_fabric=False):
         qb = np.asarray(b.rotation, dtype=float)
         return abs(float(qa @ qb)) >= 1.0 - 1e-5
 
-    target_used_guides = {
-        p.placement.guide for p in target.pieces
-        if p.placement is not None and p.placement.guide is not None
-    }
-    src_used_guides = {
-        p.placement.guide for p in src.pieces
-        if p.placement is not None and p.placement.guide is not None
-    }
+    def used_guides(garment):
+        used = {p.placement.guide for p in garment.pieces if p.placement and p.placement.guide}
+        # Trouser panels refer to the legs, but their shared waist needs the torso too.
+        used.update(torso.id for torso, *_ in trouser_panels(garment))
+        return used
+
+    target_used_guides = used_guides(target)
+    src_used_guides = used_guides(src)
     target_had_guides = bool(target.guides)
     existing_guide_names = {g.name for g in target.guides}
     for g in src.guides:
