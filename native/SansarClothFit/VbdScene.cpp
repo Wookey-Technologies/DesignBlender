@@ -1801,7 +1801,8 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             if(seams.guideFolds(topology,positions,surfaceWorkspace->tree))
                 topologyState=std::make_shared<SceneTopologyState>(SceneTopologyState{topology,particleMaps,seams,authoredFoldAngles});
         }
-        if(constructionPending_&&!animatedBody&&!seams.folds.empty())
+        const bool guidedSewing=constructionPending_&&!animatedBody&&!seams.folds.empty();
+        if(guidedSewing)
             seams.guideGuess(trajectory.seed,positions,pinStrength,guess);
         // Inertial guess is itself a DAT update, including hard tool/pin targets.
         setupProfile.stop();
@@ -2199,6 +2200,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 recoveryGuidesFrozen.clear();
                 continue;
             }
+            bool renewAfterSweep=false;
             for (uint32_t c = 0; c + 1 < topology.colors.offsets.size(); ++c) {
                 if(updateSoftPins)updateSoftPins();
                 SpeedScope colorsProfile(SpeedKernel::StepColors);
@@ -2231,7 +2233,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     if(blockObserver)components[0]=f;
                     Vec3 prior=f;
                     seams.block(v,positions,f,h);
-                    if(constructionPending_&&!animatedBody&&!seams.folds.empty())
+                    if(guidedSewing)
                         seams.guideBlock(v,trajectory.seed,previous,positions.get(v),f,h);
                     if(!elasticSegments.empty())elasticBlock(v,f,h);
                     if(!trianglePressures.empty()||!triangleLayers.empty())pieceLoadBlock(v,f,h);
@@ -2564,7 +2566,11 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 }
                 if(touching&&lean&&wasExact)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];
                     if(dynamicBounds.hasCandidate[v]&&length(positions.get(v)-dynamicBounds.reference.get(v))>.9*dynamicBounds.radius){
-                        epochReady=false;dynamicEpochValid=false;}}
+                        // Both sides of a guided stitch should see the same
+                        // contact planes. Keep clipping to the original ball
+                        // until every color has had a turn to move.
+                        if(guidedSewing)renewAfterSweep=true;
+                        else {epochReady=false;dynamicEpochValid=false;}}}
                 if(blockObserver)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];auto& trace=blockTraces[v];
                     if(trace.vertex==invalidId)continue;trace.datFraction=r.fractions[v];trace.accepted=dx.get(v)*r.fractions[v];
                     for(auto& move:trace.moves)move=move*r.fractions[v];
@@ -2575,6 +2581,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 refreshPressure();
                 if(lean)colorFractions.swap(r.fractions);
             }
+            if(renewAfterSweep){epochReady=false;dynamicEpochValid=false;}
             // Small intended Newton moves, rather than DAT-truncated moves,
             // establish convergence. Keep at least two certified iterations.
             if(iterationObserver)iterationObserver(iteration,iterationResidual);
@@ -2629,7 +2636,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         // Stacked openings can snag between the sparse surface checks.
         // Retry just that step inside one fresh contact epoch. The two
         // sides are still distinct here, so retain ALL contacts and stitches.
-        if(constructionPending_&&!seams.folds.empty()&&lean&&wasExact&&!animatedBody){
+        if(guidedSewing&&lean&&wasExact){
             std::string reason;
             if(!surfaceWorkspace)surfaceWorkspace=std::make_unique<SurfaceWorkspace>();
             if(!validateRuntimeSurface(topology,positions,reason,true,parallelFor,surfaceWorkspace.get())){

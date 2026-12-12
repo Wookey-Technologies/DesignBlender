@@ -133,11 +133,10 @@ static void foldedSeam(bool blocked, bool floor = false)
                 "Folded seam still has separate particles");
 }
 
-static void sewUnderFold(bool clear)
+static void startUnderFold(dbs_session& s, bool clear, unsigned seed = 0)
 {
     // The straight stitch from the first panel to the second passes through
     // the free end of a folded third panel. It needs room to turn back.
-    dbs_session s(1);
     auto& cloth = s.cloth;
     cloth.positions = {{-.04,0,.02}, {-.02,0,.02}, {-.04,.02,.02}, {-.02,.02,.02},
                        {0,0,0}, {.02,0,0}, {0,.02,0}, {.02,.02,0},
@@ -150,12 +149,66 @@ static void sewUnderFold(bool clear)
         cloth.rest[v] = {1 + .034 * (v%2), cloth.positions[v].y, 0};
     cloth.triangles = {{0,1,2}, {1,3,2}, {4,5,6}, {5,7,6}, {8,9,10}, {9,11,10}};
     s.locked.resize(12);
+    // Leave the two ends on the same cross sections of the flap.
+    if (seed)
+        for (unsigned v = 0; v < cloth.positions.size(); ++v)
+            for (unsigned axis : {0,2})
+                cloth.positions[v][axis] += 3e-8 * std::sin(seed * (1 + 3*v + axis));
     const uint32_t a[] = {1,3}, b[] = {4,6}, c[] = {5,7}, d[] = {8,10};
     check(dbs_add_seam(&s,a,b,2,0),s);
     check(dbs_add_seam(&s,c,d,2,2.9),s);
     check(dbs_start(&s,0,-INFINITY,.012),s);
     require(!dbs_sewn(&s),"Fold must start open");
     require(s.scene.seams.folds.empty()==clear,"Only a fold covering a stitch needs a guide");
+}
+
+static void doubledCorner()
+{
+    // Both ends of the first edge also belong to other stitches.
+    // The second edge has free ends. Both start straight.
+    cf::SeamModel seams;
+    seams.chains.push_back({"edge",{0,1,2},{3,4,5}});
+    seams.guidedChains = {1};
+    seams.folds.resize(6);
+    seams.participation = cf::makeCsr(6,{{0,0},{0,3},{1,1},{2,2},{2,4},{3,0},{4,1},{5,2}});
+    cf::Soa3 seed, x;
+    for (double z : {0.,.01})
+    {
+        for (double y : {0.,.018,.036}) seed.push({0,y,z});
+        x.push({0,0,z});
+        x.push({.006,-.002,z});
+        x.push({0,.003,z});
+    }
+    std::vector<double> pins(6);
+    pins[2] = 1;
+    auto guess = x;
+    seams.guideGuess(seed,x,pins,guess);
+    require(guess.y[0] < x.y[0] && guess.y[1] > x.y[1],"Corner stayed folded over its next stitch");
+    for (unsigned v : {2,3,5})
+        require(guess.get(v)==x.get(v),"Straightening a corner pulled a pinned or free end");
+}
+
+static void closeUnderFold()
+{
+    // Catch up after a flap has held the panels apart until the last
+    // 16 steps of sewing. The two ends hit their movement bounds together.
+    for (unsigned seed = 0; seed < 6; ++seed)
+    {
+        dbs_session s(1);
+        startUnderFold(s,false,seed);
+        s.scene.seams.progress = 1 - 16./180;
+        s.scene.constructionSeconds = s.scene.seams.progress * s.scene.seams.duration;
+        for (unsigned i = 0; i < 40 && !dbs_sewn(&s); ++i) check(dbs_step(&s,1./120),s);
+        require(dbs_sewn(&s),s.scene.diagnostic.message);
+        std::string reason;
+        require(cf::validateRuntimeSurface(s.scene.topology,s.scene.positions,reason),reason);
+    }
+}
+
+static void sewUnderFold(bool clear)
+{
+    dbs_session s(1);
+    startUnderFold(s,clear);
     const auto start = s.scene.snapshot();
     bool guided = false;
     for (unsigned i = 0; i < 210 && !dbs_sewn(&s); ++i)
@@ -358,6 +411,8 @@ int main(int argc, char** argv)
         foldedSeam(false);
         foldedSeam(true);
         foldedSeam(false,true);
+        doubledCorner();
+        closeUnderFold();
         sewUnderFold(true);
         sewUnderFold(false);
         seamMomentum();
