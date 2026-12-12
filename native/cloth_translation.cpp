@@ -46,7 +46,9 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
     for (auto v : t.colors.ids)
     {
         const auto group = parent[v];
-        pulled[group] |= scene.gravity != 0;
+        // A free flap can give the whole garment momentum as the
+        // crease takes over. Balance it even with gravity switched off.
+        pulled[group] |= scene.gravity != 0 || (isolated && scene.seams.balanceLift);
         pulled[group] |= elastic[group];
         fixed[group] |= scene.pinStrength[v] >= .999 ||
                         (scene.pinStrength[v] > 0 && scene.pinFrames[v] == cf::PinFrame::BodyAttached);

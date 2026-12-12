@@ -11,7 +11,7 @@ from designblender import solver
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
 from designblender.core.document import Edge, Fold, InternalLine, Seam, Span, new_garment
-from designblender.solver import sansar_clothfit
+from designblender.solver import outfit, sansar_clothfit
 from samples import add_rectangle
 from small_details import pattern
 
@@ -100,6 +100,23 @@ def knife_pleat(distance=0.01):
     data.locked[:] = mesh.rest[:, 0] <= 0.03 + 1e-8
     assert warnings == []
     return mesh, data
+
+
+def panels(edges, widths, seams, angle):
+    """Two rows of points per panel. Edges are (x, z) pairs in mm."""
+    positions = np.array([(x, y, z) for edge in edges for y in (0, 20) for x, z in edge]) * .001
+    rest = np.array([(i + x * .001, y) for i, width in enumerate(widths)
+                     for y in (0, .02) for x in (0, width)])
+    faces = np.vstack([np.array([[0, 1, 2], [1, 3, 2]]) + i * 4 for i in range(len(edges))])
+    return solver.ClothInput(positions, rest, faces, rest[faces], np.zeros(len(rest), bool),
+                             [(np.array(a), np.array(b)) for a, b in seams],
+                             [solver.Fabric("f", "Cotton")], np.zeros(len(faces), int),
+                             seam_angles=[0, angle])
+
+
+def covered_seam():
+    return panels([((-80, 40), (-40, 40)), ((0, 0), (40, 0)), ((40, 1.2), (-28, 12))],
+                  [40, 40, 68], [([1, 3], [4, 6]), ([5, 7], [8, 10])], -2.9)
 
 
 def settle(data, gravity=0.0, steps=7200):
@@ -204,6 +221,61 @@ class FoldSimulationTest(unittest.TestCase):
                 print(f"reversed {kind}: {angle:.2f} degrees ", end="")
                 self.assertAlmostEqual(angle, 90, delta=1)
                 self.assertTrue(sewn)
+
+    def test_stitch_through_flat_flap_keeps_signed_fold_in_both_orders(self):
+        # The flap starts coplanar with the frozen support. A second stitch
+        # passes through it. The order of the hinge ends gives no lift direction.
+        for angle in (2.9, -math.radians(135)):
+            for reverse in (False, True):
+                with self.subTest(angle=angle, reverse=reverse):
+                    fold = ([11, 9], [14, 12]) if reverse else ([9, 11], [12, 14])
+                    data = panels([((-20, 20), (0, 20)), ((60, -20), (80, -20)),
+                                   ((-25, 0), (0, 0)), ((2, 0), (42, 0))],
+                                  [20, 20, 25, 40], [([1, 3], [4, 6]), fold], angle)
+                    data.locked[8:12] = True
+                    end, sewn, _ = settle(data, steps=600)
+                    self.assertTrue(sewn)
+                    a, b, c = end[12:15]
+                    front = np.cross(b - a, c - a)
+                    self.assertAlmostEqual(math.atan2(front[0], front[2]), angle, delta=.02)
+
+    def test_released_fold_keeps_free_garment_in_place(self):
+        data = covered_seam()
+        a, b, c = data.metric.transpose(1, 0, 2)
+        areas = np.abs(np.linalg.det(np.stack((b - a, c - a), axis=1)))
+
+        def center(points):
+            return np.average(points[data.triangles].mean(axis=1), axis=0, weights=areas)
+
+        start = center(data.positions)
+        sim = solver.backend().start(data, gravity=0)
+        self.addCleanup(sim.close)
+        for step in range(1, 601):
+            sim.step(STEP)
+            if step in (210, 361, 600):
+                self.assertTrue(sim.sewn())
+                self.assertLess(np.linalg.norm(center(sim.positions()) - start), .001)
+
+    def test_fold_does_not_straighten_another_garments_curved_seam(self):
+        angles = np.radians(np.linspace(-75, 75, 9))
+        xy = np.array([(r * math.cos(a), r * math.sin(a)) for inner in (.055, .08)
+                       for a in angles for r in (inner, inner + .025)])
+        half = len(xy) // 2
+        rest = xy.copy()
+        rest[half:, 0] += 1
+        points = np.column_stack((xy, np.zeros(len(xy))))
+        points[:, 0] += .7
+        points[half:, 0] += .022
+        faces = np.vstack([np.array([[0, 1, 2], [1, 3, 2]]) + i
+                           for start in (0, half) for i in range(start, start + half - 2, 2)])
+        bands = solver.ClothInput(points, rest, faces, rest[faces], np.zeros(len(xy), bool),
+                                  [(np.arange(1, half, 2), np.arange(half, len(xy), 2))],
+                                  [solver.Fabric("f", "Cotton")], np.zeros(len(faces), int))
+        combined, regions = outfit.combine([("Bands", bands, False), ("Flap", covered_seam(), False)])
+        alone, sewn, _ = settle(bands, steps=360)
+        together, both_sewn, _ = settle(combined, steps=360)
+        self.assertTrue(sewn and both_sewn)
+        np.testing.assert_allclose(together[regions[0]].mean(0), alone.mean(0), atol=.001)
 
     def test_open_seam_folds_before_it_is_joined(self):
         for direction, sign in (("mountain", 1), ("valley", -1)):

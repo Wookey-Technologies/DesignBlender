@@ -57,7 +57,7 @@ static double seamBendingWeight(const SeamHinge& h,const Soa3& rest,double rigid
 }
 void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement,bool preclosedFit) {
     auto n=topology.vertexMesh.size();rest.validate(n);arrangement.validate(n);
-    stitches.clear();bends.clear();progress=0;
+    stitches.clear();bends.clear();folds.clear();lifted={};guidedChains.clear();watchFolds=false;progress=0;
     size_t knotsBudget=0;for(const auto& c:chains)knotsBudget+=c.a.size()+c.b.size()+2;
     // Worst case includes a ten-participant virtual hinge clique per knot.
     if(knotsBudget>reverseEntryBudget/110)throw std::runtime_error("seam scratch budget exceeded");

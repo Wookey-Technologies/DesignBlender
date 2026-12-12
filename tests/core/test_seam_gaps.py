@@ -16,6 +16,22 @@ def chain(sid, a, b, fractions=None):
 
 
 class SeamGapsTest(unittest.TestCase):
+    def test_live_sewing_waits_for_edges_but_keeps_surface_clearance(self):
+        pocket = chain('pocket', [2], [3])
+        pocket.gap = .0021
+        measure = SeamGaps([chain('side', [0], [1]), pocket])
+        positions = np.zeros((4, 3))
+        positions[1, 2], positions[3, 2] = .0002, .0026
+        self.assertFalse(measure.measure(positions).open.any())
+        gaps = measure.measure(positions, sewing=True)
+        self.assertEqual(measure.open_seams(gaps), {'side': .0002})
+        history = StallHistory()
+        for step in range(0, 601, 15):
+            history.update(step, gaps)
+        self.assertEqual(history.stalled.tolist(), [True, False])
+        positions[1] = positions[0]
+        self.assertFalse(history.update(615, measure.measure(positions, sewing=True)).any())
+
     def test_empty_surface_runs_have_no_seams_or_gaps(self):
         c = chain('empty', [], [])
         c.gap = .0021

@@ -10,7 +10,7 @@ import numpy as np
 from . import SolverError, components
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 24  # must equal dbs_version() in native/capi.cpp
+_VERSION = 25  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None

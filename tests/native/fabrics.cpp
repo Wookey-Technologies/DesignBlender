@@ -58,6 +58,134 @@ static void seamBending()
     near(s.scene.energy(),.5*rigidity*angle*angle);
 }
 
+static void foldedSeam(bool blocked, bool floor = false)
+{
+    // Two panels and the tip of a nearby fold. The closest corners are
+    // about 2 microns apart. The seam midpoint approaches by .59 mm.
+    dbs_session s(1);
+    auto& cloth = s.cloth;
+    cloth.positions = {{0,0,.000002}, {.02,0,.003}, {0,.02,.000002}, {.02,.02,.003},
+                       {.02,0,.001824}, {.04,0,.001824}, {.02,.02,.001824}, {.04,.02,.001824},
+                       {-.01,-.01,0}, {-.000001,.01,0}, {-.01,.03,0}, {-.000001,.03,0}};
+    cloth.rest = cloth.positions;
+    for (unsigned v = 0; v < 12; ++v)
+    {
+        cloth.rest[v].z = 0;
+        cloth.rest[v].x += v / 4;
+    }
+    cloth.triangles = {{0,1,2}, {1,3,2}, {4,5,6}, {5,7,6}, {8,9,10}, {9,11,10}};
+    s.locked.resize(12);
+    if (blocked)
+    {
+        // Put a fixed flap between the two sides instead of beside them.
+        for (unsigned v = 8; v < 12; ++v)
+            cloth.positions[v] = {.015+.01*(v%2),v<10?-.01:.03,.0024};
+        std::fill(s.locked.begin()+4,s.locked.end(),1);
+    }
+    if (floor)
+    {
+        for (auto& p : cloth.positions) p.z += .0001;
+        cloth.calibratedFabric = true;
+        cloth.fabric = {3000,3000,25,.2,.000006,.15,.3};
+        cloth.halfThickness = .0003;
+        cloth.charts.resize(cloth.triangles.size());
+        for (unsigned f = 0; f < cloth.triangles.size(); ++f)
+            for (unsigned k = 0; k < 3; ++k)
+                cloth.charts[f].metric[k] = cloth.rest[cloth.triangles[f][k]];
+    }
+    // Start apart to avoid the automatic weld on import.
+    for (unsigned v = 0; v < 4; ++v)
+        cloth.positions[v].z += .012;
+    const uint32_t a[] = {1,3}, b[] = {4,6};
+    check(dbs_add_seam(&s,a,b,2,0),s);
+    check(dbs_start(&s,floor ? -9.81 : 0,floor ? 0 : -INFINITY,.012),s);
+    require(!dbs_sewn(&s),"Folded seam must start open");
+    // Isolate the final weld from the preceding spring solve.
+    for (unsigned v = 0; v < 4; ++v)
+        s.scene.positions.set(v,cloth.positions[v] - cf::Vec3{0,0,.012});
+    s.scene.seams.progress = 1;
+    s.scene.constructionSeconds = s.scene.seams.duration + .1;
+    if (floor)
+    {
+        // A retry can move a corner on the third panel through the floor.
+        // Check the weld itself and the subsequent fall under gravity.
+        for (unsigned step = 0; step < 120; ++step)
+        {
+            check(dbs_step(&s,1./120),s);
+            for (double z : s.scene.positions.z)
+                require(z >= 0,"A folded seam pushed cloth through the floor");
+        }
+    }
+    else
+        check(dbs_step(&s,1e-7),s);
+    if (blocked)
+    {
+        require(!dbs_sewn(&s),"Weld ignored the locked fold and seam");
+        for (unsigned v = 4; v < 12; ++v)
+            require(s.scene.positions.get(v)==cloth.positions[v],"Weld moved frozen cloth");
+        return;
+    }
+    require(dbs_sewn(&s),s.scene.diagnostic.message);
+    std::string reason;
+    require(cf::validateRuntimeSurface(s.scene.topology,s.scene.positions,reason),reason);
+    for (unsigned k = 0; k < 2; ++k)
+        require(s.scene.particle(s.clothMesh,a[k]) == s.scene.particle(s.clothMesh,b[k]),
+                "Folded seam still has separate particles");
+}
+
+static void sewUnderFold(bool clear)
+{
+    // The straight stitch from the first panel to the second passes through
+    // the free end of a folded third panel. It needs room to turn back.
+    dbs_session s(1);
+    auto& cloth = s.cloth;
+    cloth.positions = {{-.04,0,.02}, {-.02,0,.02}, {-.04,.02,.02}, {-.02,.02,.02},
+                       {0,0,0}, {.02,0,0}, {0,.02,0}, {.02,.02,0},
+                       {.02,0,.0006}, {-.014,0,.006}, {.02,.02,.0006}, {-.014,.02,.006}};
+    if (clear)
+        for (unsigned v : {9,11})
+            cloth.positions[v] = {.008, cloth.positions[v].y, .032};
+    cloth.rest = cloth.positions;
+    for (unsigned v = 8; v < 12; ++v)
+        cloth.rest[v] = {1 + .034 * (v%2), cloth.positions[v].y, 0};
+    cloth.triangles = {{0,1,2}, {1,3,2}, {4,5,6}, {5,7,6}, {8,9,10}, {9,11,10}};
+    s.locked.resize(12);
+    const uint32_t a[] = {1,3}, b[] = {4,6}, c[] = {5,7}, d[] = {8,10};
+    check(dbs_add_seam(&s,a,b,2,0),s);
+    check(dbs_add_seam(&s,c,d,2,2.9),s);
+    check(dbs_start(&s,0,-INFINITY,.012),s);
+    require(!dbs_sewn(&s),"Fold must start open");
+    require(s.scene.seams.folds.empty()==clear,"Only a fold covering a stitch needs a guide");
+    const auto start = s.scene.snapshot();
+    bool guided = false;
+    for (unsigned i = 0; i < 210 && !dbs_sewn(&s); ++i)
+    {
+        const auto builds = cf::speedTotals.calls[size_t(cf::SpeedKernel::BvhBuild)].load();
+        const auto checks = cf::speedTotals.calls[size_t(cf::SpeedKernel::Surface)].load();
+        check(dbs_step(&s,1./120),s);
+        if (i == 5 && !clear && cf::speedProfileEnabled())
+        {
+            require(cf::speedTotals.calls[size_t(cf::SpeedKernel::Surface)].load() > checks,
+                    "Guided sewing skipped its crossing check");
+            require(cf::speedTotals.calls[size_t(cf::SpeedKernel::BvhBuild)].load() == builds,
+                    "Guided sewing rebuilt the surface tree");
+        }
+        guided |= !s.scene.seams.folds.empty();
+    }
+    require(guided,"The flap covered a stitch after startup without getting a guide");
+    require(dbs_sewn(&s),s.scene.diagnostic.message);
+    require(s.scene.seams.folds.empty(),"Fold guide survived welding");
+    std::string reason;
+    require(cf::validateRuntimeSurface(s.scene.topology,s.scene.positions,reason),reason);
+    if (clear)
+    {
+        s.scene.restore(start);
+        require(s.scene.seams.folds.empty(),"Restoring a clear fold retained a later guide");
+        for (unsigned i = 0; i < 60; ++i) check(dbs_step(&s,1./120),s);
+        require(!s.scene.seams.folds.empty(),"Restored scene stopped checking for obstructions");
+    }
+}
+
 static void seamMomentum()
 {
     dbs_session s(1);
@@ -227,6 +355,11 @@ int main(int argc, char** argv)
         near(cf::joinedRigidity(.000006,.0003),2*.000006*.0003/(.000006+.0003));
         near(cf::joinedRigidity(0,.0003),0);
         seamBending();
+        foldedSeam(false);
+        foldedSeam(true);
+        foldedSeam(false,true);
+        sewUnderFold(true);
+        sewUnderFold(false);
         seamMomentum();
 
         // The native boundary also refuses a missing fabric and bad thickness.

@@ -503,7 +503,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==24,"The solver with static fabric swatches needs library version 24");
+    require(dbs_version()==25,"Sewing under folds with static swatch support needs library version 25");
     for(bool still : {false,true})
     {
         dbs_session s(1);
@@ -549,6 +549,27 @@ static void steamOutfitRest()
         require(cache.anchor.z==anchor.z,"Steam lost the 2q outfit search band");
         require(!retained.candidates.empty()&&retained.candidates.size()==fresh.candidates.size(),
                 "The outfit search missed contacts after Steam changed rest sizes");
+    }
+}
+
+static void contactReserve()
+{
+    MovingCloth cloth;
+    cloth.triangle(flat(0));
+    auto& t = cloth.topology;
+    t.cook();
+    cf::ContactBatch batch;
+    for (auto type : {cf::PairType::VertexFace, cf::PairType::EdgeEdge})
+    {
+        cf::DatPair pair(t,batch,{type,0,0,0,0});
+        double minus;
+        const double gap = pair.gap({.006,.003,0,.001},minus);
+        require(std::abs(gap-(type == cf::PairType::VertexFace ? .003 : .002)) < 1e-12,"Wrong support gap");
+        require(pair.reserve(t,batch,gap)==0,"Same-sheet contact kept an inactive reserve");
+        batch.keepZeroGapReserve = true;
+        require(pair.reserve(t,batch,cf::separationEpsilon)==cf::separationEpsilon*.1,
+                "A small gap lost its relative separation reserve");
+        batch.keepZeroGapReserve = false;
     }
 }
 
@@ -604,6 +625,7 @@ int main()
         retainedBroadMargin();
         steamOutfitRest();
         lockedContacts();
+        contactReserve();
         localImpactAndRecheck();
         edgeImpact();
         returnedInsideBound();

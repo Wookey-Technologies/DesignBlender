@@ -25,7 +25,7 @@ body places in world coordinates. The library retains the existing combined
 mesh convention of using its thickest fabric's collision thickness.
 
 Empty wind and tack lists take the previous path without changing solver
-arithmetic. The native and Python versions must both remain 21.
+arithmetic. The native and Python versions must match.
 
 `tests/blender/test_wind_solver.py` checks particle refinement, deterministic
 gusts, plate orientation, a gale on light cloth, waking and stopping wind.
