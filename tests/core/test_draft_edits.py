@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from designblender.core import (buttons, curves, document as d, draft_edits as de, editing, lines, mirroring,
-                                picking, seam_allowance, sewing, shaping, sizes, starters, steam, symmetry)
+                                picking, seam_allowance, sewing, shaping, sizes, starters, steam, symmetry, tacks)
 from designblender.core.editing import EditError
 
 
@@ -673,6 +673,40 @@ class FlipTest(Case):
                 self.near(np.multiply(left.points[a], (-1, 1)), right.points[b], 0)
                 # About its own middle, so each stays over the same place in 3D.
                 self.near(left.points[a][0] + before[0][a][0], 0)
+        d.validate(self.g)
+
+    def test_symmetric_tack_to_unflipped_cloth_stays_on_its_side_in_every_size(self):
+        p, q = piece(self.g), piece(self.g, 'Other', (1, 0))
+        symmetry.make_symmetric(self.g, p.id)
+        for a, b in ((p, q), (q, p)):
+            tacks.add(self.g, a.id, (.08, .12), b.id, (-.07, .13), length=.015, side='back')
+        self.graded()
+        for vertical in (False, True):
+            before = {s.name: sizes.at_size(self.g, s.name) for s in self.g.sizes}
+            de.flip_pieces(self.g, [p.id], vertical)
+            for name, old in before.items():
+                new = sizes.at_size(self.g, name)
+                for tack in new.tacks:
+                    was = tacks.ends(old, tacks.find(old, tack.id))
+                    now = tacks.ends(new, tack)
+                    for (old_piece, old_point), (new_piece, new_point) in zip(was, now):
+                        self.near(new_point.position, old_point.position)
+                        self.assertEqual(new_piece.id, old_piece.id)
+                    self.assertEqual((tack.length, tack.side), (.015, 'back'))
+                d.validate(new)
+
+    def test_tacks_between_flipped_ends_and_on_the_same_piece_turn_with_cloth(self):
+        p, q = piece(self.g), piece(self.g, 'Other', (1, 0))
+        symmetry.make_symmetric(self.g, p.id)
+        symmetry.make_symmetric(self.g, q.id)
+        tacks.add(self.g, p.id, (.08, .12), q.id, (-.07, .13))
+        tacks.add(self.g, p.id, (.09, .12), p.id, (-.08, .13))
+        before = {x.id: x.position for own in self.g.pieces for x in own.tack_points}
+        de.flip_pieces(self.g, [p.id, q.id])
+        for own in self.g.pieces:
+            for point in own.tack_points:
+                self.near(point.position, np.multiply(before[point.id], (-1, 1)))
+        self.assertEqual(len(self.g.tacks), 2)
         d.validate(self.g)
 
     def test_plan_groups_sewn_pieces_and_names_crossing_seams(self):

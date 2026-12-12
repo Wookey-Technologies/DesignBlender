@@ -12,6 +12,13 @@ LEFT = ((-0.25, -0.15), (-0.05, 0.15))
 RIGHT = ((0.05, -0.15), (0.25, 0.15))
 
 
+def _scroll_sidebar_top(ui, sidebar):
+    ui.at = (sidebar.x + 80, sidebar.y + 80)
+    for _ in range(25):
+        ui.send('WHEELUPMOUSE', 'PRESS')
+        yield
+
+
 def _open_sidebar(ui):
     ui.area.spaces.active.show_region_ui = True
     yield
@@ -19,6 +26,7 @@ def _open_sidebar(ui):
     sidebar.active_panel_category = "Pattern"
     yield
     yield
+    yield from _scroll_sidebar_top(ui, sidebar)
     return sidebar
 
 
@@ -44,6 +52,27 @@ def _find_slider(ui, sidebar, read_value, y_top, y_bottom, dx=70, x_fraction=.30
         yield
         if changed:
             return x_start, y
+    return None
+
+
+def _find_field(ui, sidebar, name):
+    """Find a hovered RNA field without clicking headers or changing values."""
+    x = sidebar.x + int(sidebar.width * .30)
+    for y in range(sidebar.y + sidebar.height - 40, sidebar.y + 20, -8):
+        ui.at = (x, y)
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        with bpy.context.temp_override(window=ui.window, area=ui.area, region=sidebar):
+            if not bpy.ops.ui.copy_data_path_button.poll():
+                continue
+            clipboard = bpy.context.window_manager.clipboard
+            try:
+                bpy.ops.ui.copy_data_path_button()
+                path = bpy.context.window_manager.clipboard
+            finally:
+                bpy.context.window_manager.clipboard = clipboard
+        if path.endswith('designblender_fabric.' + name):
+            return x, y
     return None
 
 
@@ -375,7 +404,6 @@ def test_exact_drafting_point_and_edge_sidebar_undo_redo_and_esc(ui):
     pid = piece.outline[0].start
     eid = piece.outline[0].id
     sidebar = yield from _open_sidebar(ui)
-    top = sidebar.y + sidebar.height
     with ui.context():
         bpy.ops.designblender.frame_pattern(everything=True)
     yield
@@ -390,16 +418,21 @@ def test_exact_drafting_point_and_edge_sidebar_undo_redo_and_esc(ui):
         assert not fabric_panels.DESIGNBLENDER_PT_edge.poll(bpy.context)
     yield
     yield
+    # The preceding test may have scrolled this tab. Reset after the Point
+    # panel appears: changing the selected kind also changes the panel layout.
+    yield from _scroll_sidebar_top(ui, sidebar)
     ui.screenshot("exact_drafting_point")
 
     read_x = lambda: ui.garment().pieces[0].points[pid][0]
     before = _doc_text()
-    pos_x = yield from _find_slider(ui, sidebar, read_x, top - 250, top - 330)
+    original_x = read_x()
+    pos_x = yield from _find_field(ui, sidebar, 'point_x')
     assert pos_x is not None, "Could not locate Point X slider"
     assert _doc_text() == before
     yield from _drag_slider(ui, *pos_x, dx=40)
     after = _doc_text()
     assert after != before
+    assert read_x() != original_x
     with ui.context():
         bpy.ops.ed.undo()
     yield
@@ -419,17 +452,20 @@ def test_exact_drafting_point_and_edge_sidebar_undo_redo_and_esc(ui):
         assert not fabric_panels.DESIGNBLENDER_PT_point.poll(bpy.context)
     yield
     yield
+    yield from _scroll_sidebar_top(ui, sidebar)
     ui.screenshot("exact_drafting_edge")
 
     from designblender.core import curves, editing
     read_len = lambda: curves.length(editing.edge_curve(ui.garment().pieces[0], ui.garment().pieces[0].outline[0]))
     before = _doc_text()
-    pos_len = yield from _find_slider(ui, sidebar, read_len, top - 310, top - 390)
+    original_length = read_len()
+    pos_len = yield from _find_field(ui, sidebar, 'edge_length')
     assert pos_len is not None, "Could not locate Edge Length slider"
     assert _doc_text() == before
     yield from _drag_slider(ui, *pos_len, dx=40)
     after = _doc_text()
     assert after != before
+    assert read_len() != original_length
     with ui.context():
         bpy.ops.ed.undo()
     yield

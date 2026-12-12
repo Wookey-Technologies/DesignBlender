@@ -688,7 +688,7 @@ def _flip_one(piece, vertical, center):
 
 
 def _keep_sides(garment, flipped):
-    """On symmetric pieces, seams and buttons to unflipped pieces stay on their side."""
+    """On symmetric pieces, joins to unflipped pieces stay on their side."""
     owners = garment.edge_owners()
     turned = {p.id for p in garment.pieces if p.id in flipped and p.symmetry is not None}
     from . import symmetry
@@ -714,6 +714,13 @@ def _keep_sides(garment, flipped):
                 image = piece.symmetry[button.id]
                 if button.id in outside or image in outside:
                     button.hole, button.fastened = old[image]
+    from . import tacks
+    for tack in garment.tacks:
+        ends = tacks.ends(garment, tack)
+        if len(ends) == 2 and any(piece.id not in flipped for piece, _ in ends):
+            for piece, point in ends:
+                if piece.id in turned:
+                    point.position = (0.0 - point.position[0], point.position[1])
 
 
 def flip_pieces(garment, piece_ids, vertical=False):

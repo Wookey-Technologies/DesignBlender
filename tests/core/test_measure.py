@@ -91,6 +91,22 @@ def make_wrapped_cloth(radius, height, theta_start, theta_end, segs=24, rings=8,
     return np.array(verts, dtype=float), np.array(tris, dtype=int)
 
 
+class NearestTriangleTest(unittest.TestCase):
+    def test_surface_edge_and_vertex_weights_on_the_nearest_face(self):
+        corners = np.array([[(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+                            [(0, 0, 3), (2, 0, 3), (0, 2, 3)]], float)
+        for point, expected, weights in (
+                ((.4, .6, 4), (.4, .6, 3), (.5, .2, .3)),
+                ((1, -1, 4), (1, 0, 3), (.5, .5, 0)),
+                ((3, -1, 4), (2, 0, 3), (0, 1, 0))):
+            with self.subTest(point=point):
+                face, foot, found = measure.nearest_triangle(point, corners)
+                self.assertEqual(face, 1)
+                np.testing.assert_allclose(foot, expected, atol=1e-14)
+                np.testing.assert_allclose(found, weights, atol=1e-14)
+                np.testing.assert_allclose(found @ corners[face], expected, atol=1e-14)
+
+
 class BodyGirthTest(unittest.TestCase):
     def test_cylinder_and_box_girths(self):
         r = 0.18

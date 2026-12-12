@@ -3,8 +3,8 @@
 import bpy
 import numpy as np
 
-from designblender.blender import pattern_editor, shape_object, state, store
-from designblender.core import curves, document, editing, lines, picking, sewing, sizes, symmetry
+from designblender.blender import pattern_editor, shape_object, state, store, tack_body, tack_view
+from designblender.core import curves, document, editing, lines, picking, sewing, sizes, symmetry, tacks
 from test_shape_tools import end_drag, saved, start_drag, undo_redo
 
 
@@ -41,6 +41,54 @@ def menu(ui, index):
         yield from ui.key('DOWN_ARROW')
     yield from ui.key('RET')
     yield
+
+
+def test_drafting_flip_moves_body_tack_ends_with_sewn_cloth_and_undo(ui):
+    from mathutils import Euler
+    from test_placement_tools import _setup_3d_view
+    garment = ui.create(((-.1, -.15), (.1, .15)), ((.3, -.15), (.5, .15)))
+    root = state.root(bpy.context)
+    a, b = garment.pieces
+    turn = tuple(Euler((np.pi / 2, 0, 0)).to_quaternion())
+    a.placement = document.Placement(location=(.3, .24, .9), rotation=turn)
+    b.placement = document.Placement(location=(.3, .24, .6), rotation=turn)
+    garment.seams.append(document.Seam(garment.new_id('seam'),
+        [document.Span(a.outline[0].id)], [document.Span(b.outline[2].id, 1, 0)]))
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, .75))
+    body = bpy.context.object
+    body.name = 'Tack body'
+    body.scale = (.4, .3, .8)
+    bpy.context.scene.designblender.body = body
+    bpy.context.view_layer.update()
+    fingerprint, points, triangles = tack_body.surface(bpy.context, body)
+    face = triangles[np.argmax(points[triangles].mean(axis=1)[:, 0])]
+    target = points[face].mean(axis=0)
+    anchor = tack_body.make(root, fingerprint, face, (1/3, 1/3, 1/3), target)
+    tack = tacks.add(garment, a.id, (.04, .02), body=anchor, length=.01)
+    store.save(root, garment, undo_message='Sewn cloth and body tack')
+    shape_object.sync(root, garment)
+    state.selection.update((a.id, b.id))
+    yield from _setup_3d_view(ui, target=(0, 0, .75), distance=1.8)
+    body.select_set(False)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Ready tack flip')
+    yield
+    ui.screenshot('flip_tack_before')
+    before = saved()
+    ui.at = (ui.region.x + 400, ui.region.y + 300)
+    yield from menu(ui, 4)
+    yield
+    after_shape = shape_object.read(shape_object.find(state.root(bpy.context))).positions.copy()
+    with ui.context():
+        marks = tack_view.markers(bpy.context, ui.garment())
+    assert len(marks) == 1
+    assert marks[0][0].id == tack.id
+    np.testing.assert_allclose(marks[0][1][1], target * (-1, 1, 1), atol=2e-7)
+    assert marks[0][1][0, 0] < 0
+    ui.screenshot('flip_tack_after')
+    yield from undo_redo(ui, before)
+    np.testing.assert_allclose(shape_object.read(shape_object.find(state.root(bpy.context))).positions,
+                               after_shape, atol=2e-7)
 
 
 def test_drafting_round_drag_typed_multiple_corners_all_sizes_undo_escape(ui):
