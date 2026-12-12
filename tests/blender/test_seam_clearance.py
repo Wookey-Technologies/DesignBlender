@@ -12,7 +12,7 @@ import designblender
 from designblender import solver
 from designblender.blender import animation, body, check_tools, drape_run, outfit, shape_object, shape_tools, simulate, start_clearance, state, store
 from designblender.blender.delaunay import cdt
-from designblender.core import checks, document, editing, lines, meshing, sewing, shaping
+from designblender.core import checks, document, editing, lines, meshing, seam_clearance, sewing, shaping
 from test_placement_tools import make_standing_body
 from test_start_checks import submitted_run
 from test_outfit import Run
@@ -52,6 +52,63 @@ def overlapping_outfit(mode):
     return primary, secondary, backup
 
 
+def fan(count, gap, reverse):
+    """Triangles sewn around a common tip. Only the first two tips touch."""
+    points = np.array([
+        (0, 0), (40, 0), (gap, 40),
+        (0, 0), (-gap, 40), (-40, 0),
+        (-15, -15), (-55, -15), (-15, -55),
+        (15, -15), (15, -55), (55, -15),
+    ][:3 * count]) * .001
+    rest = points.copy()
+    rest[:, 0] += np.repeat(np.arange(count), 3)
+    faces = np.arange(len(points)).reshape(-1, 3)
+    seams = [(a[[0, 2]], b[[0, 1]]) for a, b in zip(faces, faces[1:])]
+    if reverse:
+        seams = [(b[::-1], a[::-1]) for a, b in reversed(seams)]
+    start = np.column_stack([points, np.zeros(len(points))])
+    return solver.ClothInput(start, rest, faces, rest[faces], np.zeros(len(points), bool),
+                             seams, [solver.Fabric('f', 'Cotton')], np.zeros(count, int))
+
+
+def assert_weld(self, data):
+    sim = solver.backend().start(data, gravity=0)
+    try:
+        for _ in range(240):
+            sim.step(1 / 120)
+            if sim.sewn():
+                break
+        self.assertTrue(sim.sewn())
+        end = sim.positions()
+        for a, b in data.seams:
+            np.testing.assert_array_equal(end[a], end[b])
+    finally:
+        sim.close()
+
+
+class SeamJunctionTest(unittest.TestCase):
+    def test_miniature_junction_uses_the_cloths_sewing_reserve(self):
+        data = fan(3, 8, False)
+        data.positions /= 16
+        data.rest /= 16
+        data.metric /= 16
+        unit = data.working_unit()
+        self.assertLess(unit, 1)
+        before = data.positions.copy()
+        start_clearance.prepare([('Small fan', data, False)], [])
+        moved = np.linalg.norm(data.positions[[0, 3]] - before[[0, 3]], axis=1)
+        np.testing.assert_allclose(moved, seam_clearance.SETBACK * unit)
+
+    def test_touching_pair_moves_to_meet_the_other_panels_in_either_seam_order(self):
+        # The other ends of the first seam start 16 mm apart or also touch.
+        for count, gap in ((3, 8), (4, 8), (4, 0)):
+            for reverse in (False, True):
+                with self.subTest(count=count, gap=gap, reverse=reverse):
+                    data = fan(count, gap, reverse)
+                    start_clearance.prepare([('Fan', data, False)], [])
+                    assert_weld(self, data)
+
+
 class SeamClearanceBlenderTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -76,6 +133,105 @@ class SeamClearanceBlenderTest(unittest.TestCase):
         drape_run.resize(run)
         bodies = [run.simulated_body] if run.simulated_body is not None else []
         start_clearance.prepare([(run.root, run.data, False)], bodies)
+
+    def placed(self, garment, offset=0.):
+        root = store.create(bpy.context, garment)
+        garment = store.load(root)
+        mesh = meshing.build(garment, cdt)
+        positions = np.column_stack([mesh.rest, np.zeros(len(mesh.rest))])
+        for i, piece in enumerate(mesh.pieces):
+            positions[mesh.vertex_piece == i, :2] += garment.piece(piece).layout.position
+        positions[:, 1] += offset
+        return root, mesh, positions
+
+    def read_start(self, root, mesh, positions):
+        shape_object.show(root, mesh, positions)
+        settings = bpy.context.scene.designblender_simulation
+        settings.gravity = False
+        run = SimpleNamespace()
+        drape_run.prepare(run, root, [], settings)
+        return run.data
+
+    def test_corner_rounding_does_not_hide_the_open_end_of_a_seam(self):
+        # Blender rounds the third tip to opposite sides of 2 mm. The
+        # other end of the touching seam still needs to close by 16 mm.
+        for offset in (0., 1.):
+            with self.subTest(offset=offset):
+                g = document.new_garment('Three tips')
+                g.particle_distance = .02
+                a = editing.add_polygon(g, 'Right', [(0, 0), (.04, 0), (.008, .04)])
+                b = editing.add_polygon(g, 'Left', [(0, 0), (-.008, .04), (-.04, 0)])
+                c = editing.add_polygon(g, 'Lower', [(0, 0), (-.04, 0), (0, -.04)])
+                for left, right in ((a, b), (b, c)):
+                    sewing.add_seam(g, [sewing.edge_span(left.outline[2].id, 1)],
+                                    [sewing.edge_span(right.outline[0].id, 0)])
+                root, mesh, p = self.placed(g, offset)
+                p[mesh.vertex_piece == 2, 1] -= .002
+                data = self.read_start(root, mesh, p)
+                start_clearance.prepare([(root, data, False)], [])
+                assert_weld(self, data)
+
+    def test_restart_preserves_a_patch_sewn_to_an_internal_line(self):
+        g = document.new_garment('Patch')
+        g.particle_distance = .025
+        base = editing.add_rectangle(g, 'Base', (-.15, -.05), (.15, .15))
+        lines.add_line(g, base.id, [(-.1, 0), (0, 0)])
+        left = editing.add_rectangle(g, 'Left', (-.1, 0), (0, .1))
+        right = editing.add_rectangle(g, 'Right', (0, 0), (.1, .1))
+        sewing.add_seam(g, [sewing.edge_span(left.outline[1].id, 0)], [sewing.edge_span(right.outline[3].id, 1)])
+        line = g.piece(base.id).lines[0].edges[0]
+        sewing.add_seam(g, [sewing.edge_span(left.outline[0].id, 0)], [sewing.edge_span(line.id, 0)])
+        root, mesh, p = self.placed(g)
+        gap = mesh.chains[-1].gap
+        self.assertGreater(gap, checks.MAX_SEAM_GAP)
+        p[mesh.vertex_piece != 0, 2] = gap
+        data = self.read_start(root, mesh, p)
+        before = data.positions.copy()
+        start_clearance.prepare([(root, data, False)], [])
+        np.testing.assert_array_equal(data.positions, before)
+        sim = solver.backend().start(data, gravity=0)
+        try:
+            self.assertTrue(sim.sewn())
+            sim.step(1 / 120)
+            np.testing.assert_allclose(sim.positions(), before, atol=1e-7)
+        finally:
+            sim.close()
+
+    def strips(self, split=False, overlap=False):
+        g = document.new_garment('Joined strips')
+        g.particle_distance = .02
+        tip = 0 if overlap else .008
+        a = editing.add_polygon(g, 'Right', [(0, 0), (.04, 0), (.04, .12), (tip, .12), (0, .08), (0, .04)])
+        b = editing.add_polygon(g, 'Left', [(0, 0), (0, .04), (0, .08), (-tip, .12), (-.04, .12), (-.04, 0)])
+        c = editing.add_rectangle(g, 'Lower', (-.04, -.06), (0, -.02))
+        left = [sewing.edge_span(a.outline[i].id, 1) for i in (5, 4, 3)]
+        right = [sewing.edge_span(b.outline[i].id, 0) for i in (0, 1, 2)]
+        if split:
+            sewing.add_seam(g, left[:1], right[:1])
+            left, right = left[1:], right[1:]
+        sewing.add_seam(g, left, right)
+        sewing.add_seam(g, [sewing.edge_span(b.outline[5].id, 1)], [sewing.edge_span(c.outline[2].id, 0)])
+        root, mesh, p = self.placed(g)
+        if overlap:
+            seam = mesh.chains[0]
+            for side, sign in ((seam.a, 1), (seam.b, -1)):
+                p[side, 0] = sign * np.interp(p[side, 1].round(6), [0, .04, .08, .12], [0, .008, 0, -.0002])
+        return self.read_start(root, mesh, p)
+
+    def test_touching_edge_can_be_sewn_in_two_sections(self):
+        whole, split = self.strips(), self.strips(split=True)
+        np.testing.assert_array_equal(whole.positions, split.positions)
+        for data in (whole, split):
+            start_clearance.prepare([('Strips', data, False)], [])
+        np.testing.assert_array_equal(whole.positions, split.positions)
+        assert_weld(self, split)
+
+    def test_overlap_and_touching_corner_clear_in_one_start(self):
+        data = self.strips(overlap=True)
+        self.assertGreater(checks.check_cloth_crossings(data.positions, data.triangles).count, 0)
+        start_clearance.prepare([('Strips', data, False)], [])
+        self.assertEqual(checks.check_cloth_crossings(data.positions, data.triangles).count, 0)
+        assert_weld(self, data)
 
     def test_simulate_secondary_uses_the_primary_ignore_choice(self):
         primary, secondary, backup = overlapping_outfit('IGNORE')
