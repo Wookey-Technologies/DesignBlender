@@ -56,17 +56,22 @@ can still hide an unjoined seam. The solver must reach the exact body, close
 the seam to within 1 mm, certify the entire move, and pass the stretch,
 crossing and containment checks before replacing two edges with one.
 
-A straight stitch can run through the free side of a return fold. In that
-case the solver temporarily opens the flap and draws overlapping ends back
-along their seam edges. These are forces and starting guesses for the normal
-cloth solve. Once the join succeeds, the authored folds take over. If a step
-would leave the panels crossed, the solver retries a shorter move from the
-previous surface with both edges and their contacts still present.
+A straight stitch can run through the free side of a return fold, even if
+it started clear. During sewing the solver watches for this and opens the
+flap when needed. A flat, extended flap follows its signed crease. The lift
+pulls equally on the flap and its hinge and eases off as the edges meet.
+Only connected panels get help straightening their seam edges. These are
+forces and starting guesses for the normal cloth solve.
+
+If a step would leave the panels crossed, the solver retries a shorter move
+from the previous surface with both edges and their contacts still present.
+The checks reuse the same surface tree as the other collision tests.
 
 If the usual weld stays blocked, a second proposal moves each set of joined
 points together. It shares the required correction with movable cloth at the
-contact, within the original movement bounds. The original checks run on
-the new proposal. An obstructed seam can still refuse to close.
+contact, within the original movement bounds. Both proposals must respect
+the floor bound for every original cloth point, including nearby layers.
+An obstructed seam can still refuse to close.
 
 ## Origin of SansarClothFit
 

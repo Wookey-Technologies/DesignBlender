@@ -65,7 +65,10 @@ class SeamModel {
         double travel=0;
     };
     std::vector<FoldGuide> folds;
-    void guideFolds(const Topology&,const Soa3&,const Bvh&);
+    Csr lifted;
+    std::vector<uint8_t> guidedChains;
+    bool watchFolds=false, balanceLift=false;
+    bool guideFolds(const Topology&,const Soa3&,const Bvh&);
     void guideGuess(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& guess) const;
     void guideBlock(uint32_t,const Soa3& seed,const Soa3& previous,Vec3 point,Vec3&,Mat3&) const;
     std::vector<SeamChain> chains;

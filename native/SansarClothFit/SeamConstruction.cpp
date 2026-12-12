@@ -6,7 +6,7 @@
 #include "Geometry.h"
 namespace SansarClothFit {
 // A free return fold can cover a second seam before its panels meet.
-// Only guide it if the initial stitch actually goes through the flap.
+// Only guide it if a stitch actually goes through the flap.
 static bool stitchThrough(const Topology& t, const Soa3& x, const Bvh& faces, const Stitch& s,
                           const std::vector<uint8_t>& flap) {
     Vec3 a{},b{};
@@ -28,18 +28,23 @@ static bool stitchThrough(const Topology& t, const Soa3& x, const Bvh& faces, co
     },true);
     return hit;
 }
-void SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
+bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
     auto folded=[](const SeamChain& c){return !c.permanent&&std::abs(c.restAngle)>.5*std::acos(-1.);};
-    if(std::none_of(chains.begin(),chains.end(),folded))return;
+    watchFolds=false;
+    if(std::none_of(chains.begin(),chains.end(),folded))return false;
     // Flood the panel without following stitches to other panels.
-    auto grow=[&](std::vector<uint32_t>& panel,std::vector<uint8_t>& member){
+    auto grow=[&](std::vector<uint32_t>& panel,std::vector<uint8_t>& member,bool sewn=false){
         for(auto v:panel)member[v]=1;
         for(size_t i=0;i<panel.size();++i){
             auto v=panel[i];
-            for(auto k=t.neighbors.offsets[v];k<t.neighbors.offsets[v+1];++k){
-                auto u=t.neighbors.ids[k];
-                if(!member[u]){member[u]=1;panel.push_back(u);}
-            }
+            auto visit=[&](const Csr& edges){
+                for(auto k=edges.offsets[v];k<edges.offsets[v+1];++k){
+                    auto u=edges.ids[k];
+                    if(!member[u]){member[u]=1;panel.push_back(u);}
+                }
+            };
+            visit(t.neighbors);
+            if(sewn)visit(t.seamNeighbors);
         }
     };
     std::vector<uint8_t> fixed(x.size()),hinge(x.size()),seen(x.size()),member(x.size()),support(x.size());
@@ -49,11 +54,12 @@ void SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
     for(uint32_t seed=0;seed<x.size();++seed)if(hinge[seed]&&!seen[seed]){
         std::vector<uint32_t> panel{seed};
         grow(panel,seen);
-        if(std::any_of(panel.begin(),panel.end(),[&](auto v){return fixed[v];}))continue;
+        if(std::any_of(panel.begin(),panel.end(),[&](auto v){return fixed[v]||(!folds.empty()&&folds[v].anchor!=invalidId);}))continue;
         for(auto v:panel)member[v]=1;
         bool blocked=std::any_of(stitches.begin(),stitches.end(),[&](const auto& s){
             return !s.side && !folded(chains[s.chain]) && stitchThrough(t,x,faces,s,member);
         });
+        auto before=anchors.size();
         if(blocked)for(const auto& h:bends){
             if(!folded(chains[h.chain]))continue;
             bool first=member[h.vertices[8]];
@@ -64,13 +70,19 @@ void SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
             };
             auto a=endpoint(0),b=endpoint(1);
             if(a==b)continue;
-            if(folds.empty())folds.resize(x.size());
-            anchors.push_back(h.vertices[first?9:8]);
             // Open away from the support face, regardless of seam winding.
             auto axis=unit(x.get(b)-x.get(a));
             auto other=x.get(h.vertices[first?9:8])-x.get(a);
             auto near=x.get(h.vertices[first?8:9])-x.get(a);
-            if(dot(cross(axis,other),near)<0)axis=-axis;
+            // An extended flap needs no opening. Leave its direction
+            // to the signed crease, including when both spans reverse.
+            if(dot(cross(axis,other),cross(axis,near))<=0)continue;
+            if(folds.empty())folds.resize(x.size());
+            anchors.push_back(h.vertices[first?9:8]);
+            double side=dot(cross(axis,other),near);
+            if(std::abs(side)<=1e-10*length(other)*length(near))
+                side=(first?-1:1)*chains[h.chain].restAngle;
+            if(side<0)axis=-axis;
             for(auto v:panel)if(!hinge[v]){
                 auto& g=folds[v];
                 auto anchor=length(x.get(a)-x.get(v))<length(x.get(b)-x.get(v))?a:b;
@@ -80,9 +92,11 @@ void SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
                 g={anchor,along,r-along,cross(axis,r),{},0};
             }
         }
+        if(anchors.size()==before)watchFolds=true;
         for(auto v:panel)member[v]=0;
     }
-    if(folds.empty())return;
+    if(anchors.empty())return false;
+    balanceLift=true;
     grow(anchors,support);
 
     // Two overlapping open ends can catch one another under the flap.
@@ -110,6 +124,18 @@ void SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
             folds[v].travel=folds[w].travel=std::min(.026,.25*length(x.get(edge.front())-x.get(edge.back())));
         }
     }
+    // Follow cloth and stitches, never contacts, to find the runs that
+    // belong to this garment. An outfit may share one active mesh.
+    std::fill(support.begin(),support.end(),0);
+    grow(anchors,support,true);
+    guidedChains.resize(chains.size());
+    for(size_t i=0;i<chains.size();++i)
+        if(support[chains[i].a.front()]&&!chains[i].permanent)guidedChains[i]=1;
+    std::vector<std::pair<uint32_t,uint32_t>> links;
+    for(uint32_t v=0;v<folds.size();++v)
+        if(folds[v].anchor!=invalidId)links.emplace_back(folds[v].anchor,v);
+    lifted=makeCsr(checkedIndex(folds.size()),std::move(links));
+    return true;
 }
 void SeamModel::guideGuess(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& guess) const {
     double opening=std::min(1.,3*progress);
@@ -121,7 +147,8 @@ void SeamModel::guideGuess(const Soa3& seed,const Soa3& x,const std::vector<doub
     // Keep initially smooth runs from doubling back as long stitches
     // shorten. At a free end the two corners can curl into the next
     // stitch. Carry a straight edge with its attached end during sewing.
-    for(const auto& c:chains)if(!c.permanent)for(auto* side:{&c.a,&c.b}){
+    for(size_t i=0;i<chains.size();++i)if(guidedChains[i])for(auto* side:{&chains[i].a,&chains[i].b}){
+        const auto& c=chains[i];
         const auto& edge=*side;
         auto freeEnd=[&](auto v){return participation.offsets[v+1]-participation.offsets[v]==1;};
         auto direction=[&](const auto& e){return unit(seed.get(e.back())-seed.get(e.front()));};
@@ -159,14 +186,23 @@ void SeamModel::guideBlock(uint32_t v,const Soa3& seed,const Soa3& previous,Vec3
             h.addOuter(g.slide,g.slide,stiffness);
         }
     }
-    if(g.anchor!=invalidId){
-        // Rotate the free part about the closest hinge in the arrangement.
-        // The previous anchor position is common to all parallel colors.
-        const double lift=1.25*opening;
-        Vec3 goal=previous.get(g.anchor)+g.along+g.radius*std::cos(lift)+g.tangent*std::sin(lift);
-        constexpr double stiffness=150;
+    // Pull the flap and its hinge together. Use the same snapshot for
+    // neighbors in parallel colors. Ease off before the crease takes over.
+    if(g.anchor==invalidId&&lifted.offsets[v]==lifted.offsets[v+1])return;
+    double lift=1.25*opening;
+    auto offset=[&](const FoldGuide& fold){
+        return fold.along+fold.radius*std::cos(lift)+fold.tangent*std::sin(lift);
+    };
+    double release=std::min(1.,3*(1-progress));
+    double stiffness=150*release*release;
+    auto spring=[&](Vec3 goal){
         f+=(goal-point)*stiffness;
         for(unsigned axis=0;axis<3;++axis)h.a[axis][axis]+=stiffness;
+    };
+    if(g.anchor!=invalidId)spring(previous.get(g.anchor)+offset(g));
+    for(auto k=lifted.offsets[v];k<lifted.offsets[v+1];++k){
+        auto u=lifted.ids[k];
+        spring(previous.get(u)-offset(folds[u]));
     }
 }
 } // namespace SansarClothFit

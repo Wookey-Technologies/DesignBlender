@@ -58,7 +58,7 @@ static void seamBending()
     near(s.scene.energy(),.5*rigidity*angle*angle);
 }
 
-static void foldedSeam(bool blocked)
+static void foldedSeam(bool blocked, bool floor = false)
 {
     // Two panels and the tip of a nearby fold. The closest corners are
     // about 2 microns apart. The seam midpoint approaches by .59 mm.
@@ -82,19 +82,42 @@ static void foldedSeam(bool blocked)
             cloth.positions[v] = {.015+.01*(v%2),v<10?-.01:.03,.0024};
         std::fill(s.locked.begin()+4,s.locked.end(),1);
     }
+    if (floor)
+    {
+        for (auto& p : cloth.positions) p.z += .0001;
+        cloth.calibratedFabric = true;
+        cloth.fabric = {3000,3000,25,.2,.000006,.15,.3};
+        cloth.halfThickness = .0003;
+        cloth.charts.resize(cloth.triangles.size());
+        for (unsigned f = 0; f < cloth.triangles.size(); ++f)
+            for (unsigned k = 0; k < 3; ++k)
+                cloth.charts[f].metric[k] = cloth.rest[cloth.triangles[f][k]];
+    }
     // Start apart to avoid the automatic weld on import.
     for (unsigned v = 0; v < 4; ++v)
         cloth.positions[v].z += .012;
     const uint32_t a[] = {1,3}, b[] = {4,6};
     check(dbs_add_seam(&s,a,b,2,0),s);
-    check(dbs_start(&s,0,-INFINITY,.012),s);
+    check(dbs_start(&s,floor ? -9.81 : 0,floor ? 0 : -INFINITY,.012),s);
     require(!dbs_sewn(&s),"Folded seam must start open");
     // Isolate the final weld from the preceding spring solve.
     for (unsigned v = 0; v < 4; ++v)
         s.scene.positions.set(v,cloth.positions[v] - cf::Vec3{0,0,.012});
     s.scene.seams.progress = 1;
     s.scene.constructionSeconds = s.scene.seams.duration + .1;
-    check(dbs_step(&s,1e-7),s);
+    if (floor)
+    {
+        // A retry can move a corner on the third panel through the floor.
+        // Check the weld itself and the subsequent fall under gravity.
+        for (unsigned step = 0; step < 120; ++step)
+        {
+            check(dbs_step(&s,1./120),s);
+            for (double z : s.scene.positions.z)
+                require(z >= 0,"A folded seam pushed cloth through the floor");
+        }
+    }
+    else
+        check(dbs_step(&s,1e-7),s);
     if (blocked)
     {
         require(!dbs_sewn(&s),"Weld ignored the locked fold and seam");
@@ -133,14 +156,34 @@ static void sewUnderFold(bool clear)
     check(dbs_start(&s,0,-INFINITY,.012),s);
     require(!dbs_sewn(&s),"Fold must start open");
     require(s.scene.seams.folds.empty()==clear,"Only a fold covering a stitch needs a guide");
-    if (clear)
-        return;
+    const auto start = s.scene.snapshot();
+    bool guided = false;
     for (unsigned i = 0; i < 210 && !dbs_sewn(&s); ++i)
+    {
+        const auto builds = cf::speedTotals.calls[size_t(cf::SpeedKernel::BvhBuild)].load();
+        const auto checks = cf::speedTotals.calls[size_t(cf::SpeedKernel::Surface)].load();
         check(dbs_step(&s,1./120),s);
+        if (i == 5 && !clear && cf::speedProfileEnabled())
+        {
+            require(cf::speedTotals.calls[size_t(cf::SpeedKernel::Surface)].load() > checks,
+                    "Guided sewing skipped its crossing check");
+            require(cf::speedTotals.calls[size_t(cf::SpeedKernel::BvhBuild)].load() == builds,
+                    "Guided sewing rebuilt the surface tree");
+        }
+        guided |= !s.scene.seams.folds.empty();
+    }
+    require(guided,"The flap covered a stitch after startup without getting a guide");
     require(dbs_sewn(&s),s.scene.diagnostic.message);
     require(s.scene.seams.folds.empty(),"Fold guide survived welding");
     std::string reason;
     require(cf::validateRuntimeSurface(s.scene.topology,s.scene.positions,reason),reason);
+    if (clear)
+    {
+        s.scene.restore(start);
+        require(s.scene.seams.folds.empty(),"Restoring a clear fold retained a later guide");
+        for (unsigned i = 0; i < 60; ++i) check(dbs_step(&s,1./120),s);
+        require(!s.scene.seams.folds.empty(),"Restored scene stopped checking for obstructions");
+    }
 }
 
 static void seamMomentum()
@@ -314,6 +357,7 @@ int main(int argc, char** argv)
         seamBending();
         foldedSeam(false);
         foldedSeam(true);
+        foldedSeam(false,true);
         sewUnderFold(true);
         sewUnderFold(false);
         seamMomentum();

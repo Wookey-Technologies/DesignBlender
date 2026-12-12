@@ -1321,6 +1321,10 @@ void VbdScene::measureSettle(double dt,const std::vector<uint8_t>& limited) {
         // This rounds only the work clock, never geometry or target progress.
         if(settleMetrics.seconds+dt*1e-9>=settleWorkSeconds)settleMetrics.verdict=SettleVerdict::WorkCap;}
 }
+static double weldFloor(const PreparedDat& bounds,uint32_t v){
+    double z=bounds.reference.z[v];
+    return z-bounds.floorGamma*std::max(0.,z-bounds.floorZ);
+}
 // Project the contact bounds on the joined points, so moving one side of
 // a seam also moves its other side. This is only a proposal for truncate().
 static void projectWeld(const Topology& t, const Soa3& x, const ContactBatch& batch,
@@ -1337,19 +1341,11 @@ static void projectWeld(const Topology& t, const Soa3& x, const ContactBatch& ba
     for(size_t i=0;i<batch.candidates.size();++i){
         const auto& pair=batch.candidates[i];
         const auto& plane=batch.datPlanes[i];
-        std::array<uint32_t,4> ids;
-        unsigned split=1;
-        if(pair.type==PairType::VertexFace){
-            auto f=t.face(pair.b);
-            ids={pair.a,f[0],f[1],f[2]};
-        }else{
-            split=2;
-            ids={t.edgeA[pair.a],t.edgeB[pair.a],t.edgeA[pair.b],t.edgeB[pair.b]};
-        }
-        auto first=plane.supports.begin(),middle=first+split;
-        double gap=*std::min_element(first,middle)-*std::max_element(middle,plane.supports.end());
-        double skin=t.skinOffset(t.vertexMesh[ids[0]],t.vertexMesh[ids[split]]);
-        double reserve=std::max(batch.separationReserve,std::min(skin,.9*gap));
+        DatPair corners(t,batch,pair);
+        const auto& ids=corners.ids;
+        auto split=corners.positive;
+        double minus,gap=corners.gap(plane.supports,minus);
+        double reserve=corners.reserve(t,batch,gap);
         // truncate() bounds the fastest closing corners by the smallest
         // support gap. Stay just inside its .85 limit during projection.
         double slack=.84*std::max(0.,gap-reserve);
@@ -1380,6 +1376,11 @@ static void projectWeld(const Topology& t, const Soa3& x, const ContactBatch& ba
             if(distance>radius){
                 worst=std::max(worst,distance-radius);
                 joined.set(w,x.get(v)+d*(radius/distance));
+            }
+            if(std::isfinite(bounds.floorZ)){
+                double low=weldFloor(bounds,v);
+                worst=std::max(worst,low-joined.z[w]);
+                joined.z[w]=std::max(joined.z[w],low);
             }
         }
         if(worst<1e-12)break;
@@ -1445,6 +1446,7 @@ bool VbdScene::weldConstructedSeams() {
     // proposes a point: the unchanged chord/element and full exclusion gates
     // below remain authoritative.
     PreparedDat quotientBounds;quotientBounds.prepare(topology,positions,batch,.85,{},&displacement,parallelFor);
+    quotientBounds.floorZ=floorZ;
     std::vector<uint32_t> groupSize(next.positions.size(),0);
     for(auto w:remap)++groupSize[w];
     std::vector<uint8_t> groupLocked(next.positions.size(),0);
@@ -1503,6 +1505,10 @@ bool VbdScene::weldConstructedSeams() {
         double fraction=1;
         for(uint32_t v=0;v<positions.size();++v)if(length(displacement.get(v))>1e-12)
             fraction=std::min(fraction,bounds.fractions[v]);
+        // Check both proposals against every original cloth point,
+        // including neighbors moved by the coupled projection.
+        if(std::isfinite(floorZ))for(auto v:topology.colors.ids)
+            if(expanded.z[v]<weldFloor(quotientBounds,v))fraction=0;
         if(fraction>=1-1e-12)break;
         // Let the ordinary springs finish first. A prompt weld should
         // leave all the cloth away from the seam where it was.
@@ -1558,8 +1564,10 @@ bool VbdScene::weldConstructedSeams() {
     topology=std::move(next.topology);particleMaps=std::move(next.particleMaps);positions=std::move(next.positions);
     rest=std::move(next.rest);velocity=std::move(next.velocity);pinTargets=std::move(next.pinTargets);
     pinStrength=std::move(next.pinStrength);pinFrames=std::move(next.pinFrames);pinBuyerHard=std::move(next.pinBuyerHard);authoredFoldAngles=std::move(next.authoredFoldAngles);
+    bool guided=seams.balanceLift;
     seams=std::move(next.seams);attachments.clear();pinIssues=std::move(weldIssues);constructionPending_=false;trajectory={};
     topologyState.reset();masses.clear();cook();
+    seams.balanceLift=guided;
     trajectory=std::move(continued);
     for(uint32_t v=0;v<positions.size();++v)if(pinFrames[v]==PinFrame::BodyAttached){double strength=pinStrength[v];
         if(!attachPinToBody(v))throw std::runtime_error(diagnostic.message);pinStrength[v]=strength;}
@@ -1785,6 +1793,14 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     y = pinTargets.get(v);
                 guess.set(v, y);
             }
+        if(constructionPending_&&!animatedBody&&seams.watchFolds){
+            // A closing stitch can slip behind a previously clear flap.
+            // Keep the old guide set available for snapshot rollback.
+            if(!surfaceWorkspace)surfaceWorkspace=std::make_unique<SurfaceWorkspace>();
+            surfaceWorkspace->update(topology,positions);
+            if(seams.guideFolds(topology,positions,surfaceWorkspace->tree))
+                topologyState=std::make_shared<SceneTopologyState>(SceneTopologyState{topology,particleMaps,seams,authoredFoldAngles});
+        }
         if(constructionPending_&&!animatedBody&&!seams.folds.empty())
             seams.guideGuess(trajectory.seed,positions,pinStrength,guess);
         // Inertial guess is itself a DAT update, including hard tool/pin targets.
@@ -2564,7 +2580,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             if(iterationObserver)iterationObserver(iteration,iterationResidual);
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
         }
-        const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&gravity!=0;
+        const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&(gravity!=0||seams.balanceLift);
         if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation||!elasticSegments.empty()||!trianglePressures.empty())){
             auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
             bool moving=false;
@@ -2615,7 +2631,8 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         // sides are still distinct here, so retain ALL contacts and stitches.
         if(constructionPending_&&!seams.folds.empty()&&lean&&wasExact&&!animatedBody){
             std::string reason;
-            if(!validateRuntimeSurface(topology,positions,reason,true,parallelFor)){
+            if(!surfaceWorkspace)surfaceWorkspace=std::make_unique<SurfaceWorkspace>();
+            if(!validateRuntimeSurface(topology,positions,reason,true,parallelFor,surfaceWorkspace.get())){
                 Soa3 dx;dx.resize(positions.size());
                 for(auto v:topology.colors.ids)dx.set(v,positions.get(v)-previous.get(v));
                 positions=previous;
@@ -2635,7 +2652,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     auto ids=topology.face(i);
                     safe=maximumStretch(material[i],{trial.get(ids[0]),trial.get(ids[1]),trial.get(ids[2])})<=4.;
                 }
-                if(safe&&validateRuntimeSurface(topology,trial,reason,false,parallelFor))
+                if(safe&&validateRuntimeSurface(topology,trial,reason,false,parallelFor,surfaceWorkspace.get()))
                     positions=std::move(trial);
             }
         }

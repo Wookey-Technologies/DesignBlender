@@ -552,6 +552,27 @@ static void steamOutfitRest()
     }
 }
 
+static void contactReserve()
+{
+    MovingCloth cloth;
+    cloth.triangle(flat(0));
+    auto& t = cloth.topology;
+    t.cook();
+    cf::ContactBatch batch;
+    for (auto type : {cf::PairType::VertexFace, cf::PairType::EdgeEdge})
+    {
+        cf::DatPair pair(t,batch,{type,0,0,0,0});
+        double minus;
+        const double gap = pair.gap({.006,.003,0,.001},minus);
+        require(std::abs(gap-(type == cf::PairType::VertexFace ? .003 : .002)) < 1e-12,"Wrong support gap");
+        require(pair.reserve(t,batch,gap)==0,"Same-sheet contact kept an inactive reserve");
+        batch.keepZeroGapReserve = true;
+        require(pair.reserve(t,batch,cf::separationEpsilon)==cf::separationEpsilon*.1,
+                "A small gap lost its relative separation reserve");
+        batch.keepZeroGapReserve = false;
+    }
+}
+
 static void lockedContacts()
 {
     cf::Topology t;
@@ -604,6 +625,7 @@ int main()
         retainedBroadMargin();
         steamOutfitRest();
         lockedContacts();
+        contactReserve();
         localImpactAndRecheck();
         edgeImpact();
         returnedInsideBound();
