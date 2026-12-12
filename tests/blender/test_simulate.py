@@ -79,6 +79,249 @@ def wait(condition):
         time.sleep(0.001)
 
 
+class SewFirstTest(unittest.TestCase):
+    def trace(self, joined, *, gravity=-9.81, winds=(), edit=None, steps=200, data=None):
+        """Run still cloth for exactly this many steps, with a known join step."""
+        if data is None:
+            data = SimpleNamespace(**vars(DATA), seams=[(np.array([0, 1]), np.array([1, 2]))],
+                                   seam_info=[], layers=[], working_unit=lambda: 1.)
+        sim = FakeSimulation()
+        ready = threading.Event()
+        trace = []
+
+        def start(data, bodies, gravity, floor):
+            sim.gravity.append(gravity)
+            sim.wind = []
+            ready.wait()
+            return sim
+
+        def step(seconds):
+            trace.append((sim.gravity[-1], sim.wind, runner.sewing, runner.state))
+            if edit:
+                edit(runner, len(trace))
+            if len(trace) == steps:
+                runner.stop(wait=False)
+
+        sim.start, sim.step = start, step
+        positions = getattr(data, 'positions', np.zeros((len(data.locked), 3)))
+        sim.positions = lambda: positions
+        sim.sewn = lambda: len(trace) >= joined
+        sim.set_wind = lambda wind: setattr(sim, 'wind', wind)
+        runner = Runner(sim, data, gravity=gravity, winds=winds)
+        ready.set()
+        runner._thread.join()
+        self.assertEqual(runner.error, '')
+        self.assertEqual(len(trace), steps)
+        return trace, sim
+
+    def test_late_join_needs_a_whole_rest_window_at_full_weight(self):
+        trace, _ = self.trace(180, steps=320)
+        gravity, _, sewing, state = zip(*trace)
+        self.assertEqual(sewing, (True,) * 180 + (False,) * 140)
+        self.assertEqual(gravity[:180], (0.,) * 180)
+        self.assertTrue(-9.81 < gravity[180] < 0)
+        full = gravity.index(-9.81)
+        self.assertTrue(all(a > b for a, b in zip(gravity[180:full], gravity[181:])))
+        self.assertGreaterEqual(state.index('settled'), full + 60)
+
+    def test_latest_wind_waits_even_with_gravity_off_and_controls_stay_live(self):
+        first, second = [((1., 0., 0.), 0, 1)], [((0., 2., 0.), 0, 2)]
+
+        def edit(runner, step):
+            if step == 5:
+                runner.set_gravity(0.)
+                runner.set_wind(second)
+                runner.set_fit(.99)
+                runner.grab([0], [[0., 0., .1]])
+                runner.set_pins(['pin'])
+            if step == 20:
+                runner.release()
+            if step == 100:
+                runner.set_gravity(-9.81)
+                runner.set_wind([])
+        trace, sim = self.trace(80, winds=first, edit=edit)
+        gravity, wind, _, _ = zip(*trace)
+        self.assertEqual(gravity, (0.,) * 100 + (-9.81,) * 100)
+        self.assertEqual(wind, ([],) * 80 + (second,) * 20 + ([],) * 100)
+        self.assertEqual(sim.pins, [['pin']])
+        self.assertEqual(len(sim.grabs), 1)
+        self.assertEqual(sim.fits[-1], .99)
+
+    def test_only_fixed_seams_do_not_delay_free_cloth(self):
+        data = SimpleNamespace(locked=np.arange(6) < 3, triangles=np.array([[0, 1, 2], [3, 4, 5]]),
+                               rest=np.tile(DATA.rest, (2, 1)), seams=[(np.array([0, 1]), np.array([1, 2]))])
+        trace, _ = self.trace(2000, data=data, steps=1)
+        self.assertEqual(trace[0], (-9.81, [], False, 'running'))
+
+    def test_fixed_open_seam_beside_a_closed_or_open_moving_seam(self):
+        data = SimpleNamespace(locked=np.arange(6) < 3, triangles=np.array([[0, 1, 2], [3, 4, 5]]),
+                               rest=np.tile(DATA.rest, (2, 1)), positions=np.zeros((6, 3)),
+                               seams=[(np.array([i]), np.array([i+1])) for i in (0, 3)],
+                               seam_info=[], layers=[], working_unit=lambda: 1.)
+        data.positions[0, 0] = .042
+        wind = [((1., 0., 0.), 0, 1)]
+        trace, _ = self.trace(2000, winds=wind, data=data, steps=1)
+        self.assertEqual(trace[0], (-9.81, wind, False, 'running'))
+        data.positions[3, 0] = .001
+        trace, _ = self.trace(2000, winds=wind, data=data, steps=1)
+        self.assertEqual(trace[0], (0., [], True, 'running'))
+
+        def join(runner, step):
+            if step == 20:
+                data.positions[3, 0] = 0.
+        trace, _ = self.trace(2000, winds=wind, data=data, steps=160, edit=join)
+        self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:20]))
+        self.assertLess(trace[20][0], 0.)
+        self.assertEqual(trace[-1], (-9.81, wind, False, 'running'))
+
+    def test_already_joined_and_interrupted_gravity_ramp(self):
+        wind = [((0., 1., 0.), 0, 1)]
+        trace, _ = self.trace(0, winds=wind, steps=1)
+        self.assertEqual(trace[0], (-9.81, wind, False, 'running'))
+
+        def edit(runner, step):
+            if step == 2:
+                runner.set_gravity(-9.81)
+            if step == 11:
+                runner.set_gravity(0.)
+        trace, _ = self.trace(10, gravity=0., edit=edit)
+        gravity, _, _, _ = zip(*trace)
+        self.assertEqual(gravity[:10], (0.,) * 10)
+        self.assertLess(gravity[10], 0.)
+        self.assertEqual(set(gravity[11:]), {0.})
+
+    def test_unfinished_sewing_cannot_hold_back_forces_forever_or_settle(self):
+        wind = [((0., 1., 0.), 0, 1)]
+        trace, _ = self.trace(2000, winds=wind, steps=1500)
+        # The first stall check must still see five uninterrupted seconds.
+        self.assertTrue(all(entry[:2] == (0., []) for entry in trace[:601]))
+        self.assertEqual(trace[-1][:2], (-9.81, wind))
+        self.assertEqual({entry[-1] for entry in trace}, {'running'})
+
+    def test_grab_past_the_cutoff_gives_the_seam_a_fresh_wait_on_release(self):
+        def edit(runner, step):
+            if step == 500:
+                runner.grab([0], [[0., 0., 0.]])
+            if step == 801:
+                runner.release()
+        wind = [((1., 0., 0.), 0, 1)]
+        trace, _ = self.trace(1000, winds=wind, edit=edit, steps=1100)
+        self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:1000]))
+        self.assertEqual(trace[-1][:3], (-9.81, wind, False))
+
+    def test_grabbing_during_a_late_join_pauses_weight_and_wind_until_sewn(self):
+        def edit(runner, step):
+            if step == 700:
+                runner.grab([0], [[0., 0., .03]])
+            if step == 810:
+                runner.release()
+        wind = [((1., 0., 0.), 0, 1)]
+        trace, _ = self.trace(900, winds=wind, edit=edit, steps=1000)
+        self.assertEqual(trace[699][:3], (-9.81, wind, False))
+        self.assertTrue(all(row[:3] == (0., [], True) for row in trace[700:900]))
+        self.assertEqual(trace[-1][:3], (-9.81, wind, False))
+
+    def test_slow_wide_seam_stays_weightless_even_after_release_at_any_scale(self):
+        for unit in (1., 1/128):
+            data = SimpleNamespace(**vars(DATA), seams=[(np.array([0]), np.array([1]))],
+                                   positions=np.zeros((3, 3)), seam_info=[], layers=[], working_unit=lambda: unit)
+            data.positions[0, 0] = .025 * unit
+            def edit(runner, step):
+                if step == 50:
+                    runner.grab([0], data.positions[:1])
+                if step == 800:
+                    runner.release()
+            trace, _ = self.trace(2000, data=data, edit=edit, steps=1500, winds=[((1., 0., 0.), 0, 1)])
+            self.assertTrue(all(row[:3] == (0., [], True) for row in trace))
+
+    def test_gravity_edit_during_sewing_resets_solver_progress_and_wait(self):
+        def edit(runner, step):
+            if step == 500:
+                runner.set_gravity(0.)
+        trace, sim = self.trace(2000, edit=edit, steps=1100)
+        self.assertEqual(sim.gravity, [0., 0.])  # start and a fresh solver observation
+        self.assertTrue(all(row[2] for row in trace))
+
+    def test_a_slow_join_gets_weight_only_within_welding_distance(self):
+        for unit in (1., 1/128):
+            data = SimpleNamespace(**vars(DATA), seams=[(np.array([0]), np.array([1]))],
+                                   positions=np.zeros((3, 3)), seam_info=[], layers=[], working_unit=lambda: unit)
+            data.positions[0, 0] = .0051 * unit
+
+            def narrow(runner, step):
+                if step == 630:
+                    data.positions[0, 0] = .0049 * unit
+
+            trace, _ = self.trace(2000, data=data, edit=narrow, steps=800)
+            self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:630]))
+            self.assertTrue(-9.81 < trace[630][0] < 0.)
+            self.assertEqual(trace[-1], (-9.81, [], False, 'running'))
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_free_gather_cannot_settle_above_the_floor(self):
+        from test_band_zipper import strips
+        for spacing in (.018, .020):
+            with self.subTest(spacing=spacing):
+                g = strips([120], [168], spacing=spacing)
+                g.seams[-1].zipper = None
+                mesh = meshing.build(g, cdt)
+                x = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+                x[:, 0] += np.where(mesh.vertex_piece == 0, -.056, .056)
+                data, _ = solver.cloth_input(g, mesh, x)
+                runner = Runner(solver.backend(), data, floor=0., stop_when_settled=True)
+                try:
+                    while runner.state in ('starting', 'running') and runner.steps < 4000:
+                        time.sleep(.005)
+                    self.assertEqual(runner.state, 'settled', runner.error)
+                    points = runner.take_positions()
+                    a, b = data.seams[0]
+                    np.testing.assert_array_equal(points[a], points[b])
+                    self.assertGreaterEqual(points[:, 2].min(), 0.)
+                    self.assertLess(points[:, 2].min(), .002)
+                finally:
+                    runner.stop()
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_half_zipped_strips_join_in_the_air_then_fall_to_the_floor(self):
+        from test_band_zipper import strips
+        g = strips([120], [120], spacing=.03)
+        g.seams[-1].zipper.closed = .5
+        mesh = meshing.build(g, cdt)
+        x = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        x[:, 0] += np.where(mesh.vertex_piece == 0, -.056, .056)
+        data, _ = solver.cloth_input(g, mesh, x)
+        joined = []
+        ready = threading.Event()
+
+        def start(*args):
+            simulation = solver.backend().start(*args)
+            step = simulation.step
+            ready.wait()
+
+            def observe(seconds):
+                step(seconds)
+                if not joined and simulation.sewn():
+                    joined.append(simulation.positions())
+                if runner.steps == 299:
+                    runner.stop(wait=False)
+
+            simulation.step = observe
+            return simulation
+
+        runner = Runner(SimpleNamespace(start=start), data, floor=0.)
+        ready.set()
+        runner._thread.join()
+        self.assertEqual(runner.error, '')
+        self.assertEqual(len(joined), 1)
+        self.assertAlmostEqual(joined[0][:, 2].mean(), 1., delta=.005)
+        a, b = data.seams[0]
+        self.assertLess(len(a), len(mesh.chains[0].a))
+        points = runner.take_positions()
+        np.testing.assert_array_equal(points[a], points[b])
+        self.assertGreaterEqual(points[:, 2].min(), 0.)
+        self.assertLess(points[:, 2].min(), .002)
+
+
 class RunnerTest(unittest.TestCase):
     def test_auto_stop_publishes_batches_and_pulling_resumes_stepping(self):
         simulation = FakeSimulation()

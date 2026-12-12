@@ -150,37 +150,34 @@ def check_finished(name):
         obj.to_mesh_clear()
 
 
-def simulate_to(ui, steps, fit=None, prefix='top', stop_step=700):
+def simulate_to(ui, fit=None, prefix='top', stop_step=700):
     settings = bpy.context.scene.designblender_simulation
     settings.stop_when_settled = False
-    settings.gravity = False
+    settings.gravity = True
     settings.floor = False
     assert ui.op('simulate', 'INVOKE_DEFAULT') == {'RUNNING_MODAL'}
-    yield from wait_for(lambda: simulate._runner.steps >= steps or simulate._runner.state == 'settled', 'initial drape')
-    # Observe sewing, then let gravity help the cloth hang and finish closing.
-    def gap():
-        positions = shape_object.read(shape_object.find(state.root(bpy.context))).positions
-        value = max(float(np.linalg.norm(positions[a]-positions[b], axis=1).max())
-                   for a, b in simulate._operator.data.seams)
-        return value
+    runner = simulate._runner
+    sewing = simulate._operator.sewing
+    yield from wait_for(lambda: runner.steps > 0, 'initial drape')
     ui.shot(prefix + '-sewing', SCRATCH, SCRATCH)
-    print('SEAM GAP BEFORE GRAVITY', gap(), flush=True)
-    settings.gravity = True
-    at = simulate._runner.steps
-    yield from wait_for(lambda: simulate._runner.steps >= at+100, 'hanging the sewn garment')
+    yield from wait_for(lambda: not runner.sewing and not sewing.gaps.open.any(), 'all seams to close')
+    at = runner.shown_steps
+    yield from wait_for(lambda: runner.shown_steps >= at + 100, 'hanging the sewn garment')
+    assert settings.gravity and not sewing.gaps.open.any()
+    print('SEAMS CLOSED', prefix, at, 'before Fit at', runner.shown_steps, flush=True)
     ui.shot(prefix + '-before-fit', SCRATCH, SCRATCH)
     if fit is not None:
-        # Exercise the real Fit field, using the same popup interaction as tests/ui/test_fit.py.
+        # Fit is the slider just below Stop.
         ui.area.spaces.active.show_region_ui = False
         yield
-        ui.at = (ui.region.x + 300, ui.region.y + 400)
+        ui.at = (ui.region.x + 375, ui.region.y + 425)
         ui.send('MOUSEMOVE', 'NOTHING')
         yield
         with ui.context():
             bpy.ops.wm.call_panel(name='DESIGNBLENDER_PT_simulate', keep_open=True)
         yield
         yield
-        ui.at = (ui.at[0]+80, ui.at[1])
+        ui.at = (ui.at[0], ui.at[1]-27)
         ui.send('MOUSEMOVE', 'NOTHING')
         yield
         yield from ui.key('LEFTMOUSE')
@@ -191,6 +188,7 @@ def simulate_to(ui, steps, fit=None, prefix='top', stop_step=700):
         assert abs(simulate._runner.fit_target-fit/100) < 1e-6
         yield from wait_for(lambda: abs(simulate._runner.rest_scale-fit/100) < 1e-6, 'Fit')
         print('FIT', fit, 'step', simulate._runner.steps, flush=True)
+    assert not runner.sewing and not sewing.gaps.open.any()
     yield from photo(ui, prefix + '-fit')
     yield from ui.key('ESC')
     # A person can stop a stable-looking drape without waiting for automatic settling.
@@ -289,8 +287,7 @@ def top(ui):
     state.selection.clear()
     yield from ui.view((0, 0, 1.25), 1.3)
     yield from panel_photo(ui, 'DESIGNBLENDER_PT_placement', 'top-placed')
-    bpy.context.scene.designblender_simulation.gravity = True
-    yield from simulate_to(ui, 150, fit=104)
+    yield from simulate_to(ui, fit=104)
     yield from ui.view((0, 0, 1.22), 1.15)
     yield from photo(ui, 'top-draped')
     # Add a row along the open borders: hem, armholes and neckline.
@@ -393,7 +390,7 @@ def animal(ui):
         bpy.ops.transform.translate(value=(.15, -.1, 0))
     assert abs(root.rotation_euler.z-creature.rotation_euler.z) < 1e-6
     yield from photo(ui, 'animal-placed')
-    yield from simulate_to(ui, 150, fit=104, prefix='animal')
+    yield from simulate_to(ui, fit=104, prefix='animal')
     yield from ui.view((.2, 0, .45), 1.4, rotation=(1.2, 0, -.5))
     yield from photo(ui, 'animal-draped')
     bpy.ops.wm.save_as_mainfile(filepath=str(SCRATCH/'animal-neck-tube.blend'))

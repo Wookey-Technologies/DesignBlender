@@ -68,7 +68,7 @@ needs space even where the outer cloth just clears the body.
 
 ## Check the opening
 
-Turn **Gravity** off and click **Simulate** once. Expect seven seams without
+Leave **Gravity** on and click **Simulate** once. Expect seven seams without
 a lining or seventeen with one. Wait for **All seams are closed**. If the
 hem keeps moving, click **Stop** to inspect the zipper. The teeth and pull
 reappear when simulation stops. Follow the teeth across the waist seam to

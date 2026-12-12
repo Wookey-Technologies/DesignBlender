@@ -133,16 +133,13 @@ We do not use **Create / Fit Human Guides** for this example.
 
 ## Drape and adjust Fit
 
-In **Simulation**, turn **Gravity** off, leave **Floor** off, and disable **Stop
-When Settled** so you have time to fit the top. Click **Simulate**. The seams
-start pulling together while the panels stay near their starting height.
-Watch **Sewing** and the colored lines across open seams. This top has four
-seams to close; neck and arm openings do not count. **All seams are closed**
-means the sewn edges have joined.
+In **Simulation**, leave **Gravity** on and **Floor** off. Turn off **Stop
+When Settled** so you have time to fit the top. Click **Simulate** once.
+Watch **Sewing before gravity** and the colored lines across open seams.
+This top has four seams to close. The neck and arm openings do not count.
+When the panel says **All seams are closed**, the top begins to hang.
 
-Let it reach about **150** steps. Then enable **Gravity** while it runs, even
-if small seam gaps remain. Give it another **100** steps
-to hang. Double-click the **Fit** number below
+Let the shoulders settle on the form. Double-click the **Fit** number below
 **Stop**, type **104**, and press Enter. This grows the whole pattern to
 **104%** of its starting size. Wait for the cloth to respond. Fit changes the
 size gradually; the typed target is not an instant new drape.
@@ -150,7 +147,7 @@ The panel shows the reached and requested percentages while they differ.
 
 ![The running cloth sits around the form; the Simulation popover shows the typed 104% Fit target.](images/top-fit.jpg)
 
-Let it run to about **700** steps, then click **Stop**. Inspect it from the
+When Fit reaches **104%** and the folds look steady, click **Stop**. Inspect it from the
 front, sides and back. The neck should sit below the base of the neck; the
 shoulder strips should rest on top of the shoulders. No skin should poke through
 the cloth. Use **Checks > Check Garment** and read the results.

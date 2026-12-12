@@ -987,7 +987,6 @@ class _MeasurementProps:
             has_body=context.scene.designblender.body is not None,
             at_cursor=placed_at_cursor,
             unclear=unclear,
-            pockets=self.pockets,
             combined=combined,
         )
         target = context.scene.designblender.body
@@ -1006,7 +1005,7 @@ class _MeasurementProps:
         return {"FINISHED"}
 
 
-def _placement_report(kind, has_body, at_cursor, unclear, pockets=False, combined=False):
+def _placement_report(kind, has_body, at_cursor, unclear, combined=False):
     """Return `(report_level, message)` for starter placement feedback."""
     cursor_note = ""
     if has_body and at_cursor:
@@ -1025,12 +1024,8 @@ def _placement_report(kind, has_body, at_cursor, unclear, pockets=False, combine
         return "WARNING", f"{cursor_note} {clear_note}".strip()
     if cursor_note:
         return "INFO", cursor_note
-    if kind == "trousers" and combined and has_body:
-        return "INFO", "Sew the outfit with Gravity off. Turn Gravity on once the seams have closed."
-    if kind == "hooded_jacket" and not at_cursor:
-        if pockets:
-            return "INFO", "Simulate with Gravity and Stop When Settled on."
-        return "INFO", "Sew with Gravity off and Stop When Settled on. Once settled, enable Gravity and Simulate again."
+    if (kind == "trousers" and combined and has_body) or (kind == "hooded_jacket" and not at_cursor):
+        return "INFO", "Simulate with Gravity and Stop When Settled on."
     return "", ""
 
 

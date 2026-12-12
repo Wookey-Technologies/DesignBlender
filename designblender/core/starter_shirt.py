@@ -5,6 +5,7 @@ Patterns are drawn as seen from the front of the cloth, in meters, with the
 origin where the shoulder meets the neck: +Y up, and X zero at the center.
 """
 
+from dataclasses import replace
 import math
 
 import numpy as np
@@ -638,19 +639,9 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
         outward = out + 0.9 * up
         local = rotation.T @ outward
         around = math.atan2(local[1], local[0])
-        crown, wrist = highest(sleeve), min(p[1] for p in sleeve.points.values())
-        high_cuff = highest(cuff)
-        # Keep the end at the wrist so the closing cuff misses the fingers.
-        start = min(0.02 * guide.length, 0.99 * guide.length - (crown - wrist + 2 * high_cuff))
+        turn = None
         if vertices is not None:
             guide.end_radius = min(guide.end_radius, 1.35 * _edge_lengths(cuff)[0] / math.tau)
-        for piece, at in ((sleeve, start + crown), (cuff, start + crown - wrist + 0.03 * guide.length + high_cuff)):
-            lo, hi = picking.piece_bounds(piece)
-            slope = (guide.end_radius - guide.start_radius) / guide.length
-            r = guide.start_radius + slope * at
-            wrap = min(1.0, 0.85 * math.tau * r / float(hi[0] - lo[0]))
-            piece.placement = Placement(guide=guide.id, around=around, height=float(at), tilt=math.pi, wrap=wrap)
-        if vertices is not None:
             # Swing the cap clear of the shoulder about the wrist. Translating
             # the whole sleeve would leave its seam across the forearm.
             axis = rotation[:, 2]
@@ -658,11 +649,68 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
             top = np.cross(across, axis)
             tilted = _unit(axis - 0.32 * guide.start_radius / guide.length * top)
             turn = np.column_stack([np.cross(across, tilted), across, tilted]) @ np.column_stack([top, across, axis]).T
-            pivot = np.asarray(guide.location) + guide.length * axis
-            origin = placement.positions(garment, sleeve, [[0, 0]])[0]
-            sleeve.placement.rotation = body_guides.matrix_to_quat(turn)
-            sleeve.placement.location = tuple((turn - np.eye(3)) @ (origin - pivot))
+        sleeve.placement, cuff.placement = _arm(guide, sleeve, cuff, around, turn)
     document.validate(garment)
+
+
+def _arm(guide, sleeve, cuff, around, turn, *, old=False):
+    crown = max(p[1] for p in sleeve.points.values())
+    wrist = min(p[1] for p in sleeve.points.values())
+    high_cuff = max(p[1] for p in cuff.points.values())
+    # Clear the armpit without gravity. Keep the cuff center just above the wrist.
+    gap = 0.01 * guide.length
+    end = min(1.05 * guide.length, guide.length + high_cuff - 2 * gap)
+    if old:
+        gap, end = 0.03 * guide.length, 0.99 * guide.length
+    start = min(0.02 * guide.length, end - (crown - wrist + 2 * high_cuff))
+
+    def wrap(piece, at):
+        lo, hi = picking.piece_bounds(piece)
+        slope = (guide.end_radius - guide.start_radius) / guide.length
+        r = guide.start_radius + slope * at
+        fraction = min(1.0, 0.85 * math.tau * r / float(hi[0] - lo[0]))
+        return Placement(guide=guide.id, around=around, height=float(at), tilt=math.pi, wrap=fraction)
+
+    arm = wrap(sleeve, start + crown)
+    if turn is not None:
+        pivot = np.asarray(guide.location) + guide.length * placement.rotation_matrix(guide.rotation)[:, 2]
+        origin = placement.guide_frame(guide, around, arm.height)[0]
+        arm.rotation = body_guides.matrix_to_quat(turn)
+        arm.location = tuple((turn - np.eye(3)) @ (origin - pivot))
+    return arm, wrap(cuff, start + crown - wrist + gap + high_cuff)
+
+
+def starting_sleeves(garment, mesh, positions):
+    """Refit untouched sleeves from before sew-first on the simulation copy."""
+    by = _named(garment)
+    if 'Collar' not in by or 'Yoke' not in by:
+        return positions
+    guides = {g.id: g for g in garment.guides}
+    result = positions
+    for side in ('Left', 'Right'):
+        pair = by.get(side + ' Sleeve'), by.get(side + ' Cuff')
+        if any(p is None or p.state != 'active' or p.id not in mesh.pieces or not p.placement for p in pair):
+            continue
+        arm, cuff = (p.placement for p in pair)
+        guide = guides.get(arm.guide)
+        if not guide or cuff.guide != guide.id or guide.name not in ('Left Arm', 'Right Arm'):
+            continue
+        turn = placement.rotation_matrix(arm.rotation)
+        old = _arm(guide, *pair, arm.around, turn, old=True)
+        if any(replace(p.placement, location=q.location, rotation=q.rotation) != q
+               or not np.allclose(p.placement.location, q.location, rtol=0, atol=1e-9)
+               or not np.allclose(p.placement.rotation, q.rotation, rtol=0, atol=1e-9)
+               for p, q in zip(pair, old)):
+            continue
+        rows = [mesh.vertex_piece == mesh.pieces.index(p.id) for p in pair]
+        if any(not np.allclose(positions[own], placement.positions(garment, p, mesh.rest[own]),
+                               rtol=0, atol=2e-7) for p, own in zip(pair, rows)):
+            continue
+        if result is positions:
+            result = positions.copy()
+        for p, own, new in zip(pair, rows, _arm(guide, *pair, arm.around, turn)):
+            result[own] = placement.positions(garment, replace(p, placement=new), mesh.rest[own])
+    return result
 
 
 def _fall(collar):

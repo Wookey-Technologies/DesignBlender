@@ -171,9 +171,9 @@ required forward direction or human pose. Keep the body still once simulation st
 
 ## Sew, drape and use Fit
 
-Leave **Floor** off. Turn **Gravity** off and **Stop When Settled** off, then **Simulate**. Give
-the side seams about **150** steps to start closing. Turn Gravity on, even
-if gaps remain, and give the tube another **100** steps to hang around the neck.
+Leave **Gravity** on and **Floor** off. Turn off **Stop When Settled** so
+you have time to fit the tube. Click **Simulate** once. Watch the side seams
+join, then let the tube hang around the neck.
 
 Double-click **Fit**, type **104**, and press Enter. This grows the tube to
 **104%** of its size at the start of this run. It adds a little room without
@@ -187,7 +187,7 @@ cloth by hand. The feedback works in any body pose or facing.
 
 ![The running neck tube surrounds the animal neck while the Fit control shows the 104% target.](images/animal-fit.jpg)
 
-At about **700** total steps, click **Stop**. Fit returns to **100%** because
+When Fit reaches **104%** and the folds look steady, click **Stop**. Fit returns to **100%** because
 the new size is now in the pattern. Run **Check Garment**. Inspect the far
 side too. A tube that slips needs a supporting shape below it, a different
 pattern or a [pin](reference.md#pins); a tighter Fit alone is not a substitute
