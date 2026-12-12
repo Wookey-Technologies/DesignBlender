@@ -14,7 +14,7 @@ from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_
 from gpu_extras.batch import batch_for_shader
 from mathutils import Euler, Quaternion, Vector, geometry
 
-from ..core import body_guides, document, meshing, placement, surface_seams
+from ..core import body_guides, document, meshing, placement, starter_jacket, surface_seams
 from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
 from ..core.placement import guide_frame
@@ -906,10 +906,12 @@ class DESIGNBLENDER_OT_reset_placement(Operator):
             self.report({"ERROR"}, "Selected pieces are not placed in 3D")
             return {"CANCELLED"}
         try:
-            shape_object.sync(root, garment, reset_ids)
+            mesh, positions, left_out = shape_object.starting_shape(root, garment, reset_ids)
+            positions = starter_jacket.starting_positions(garment, mesh, positions, reset_ids)
+            shape_object.sync(root, garment, reset_ids, starting=(mesh, positions, left_out))
             _keep_folds(context, root, garment, reset_ids, self.report)
             state.redraw(context)
-        except (placement.PlacementError, meshing.MeshError) as error:
+        except (placement.PlacementError, meshing.MeshError, starter_jacket.StarterError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         return {"FINISHED"}

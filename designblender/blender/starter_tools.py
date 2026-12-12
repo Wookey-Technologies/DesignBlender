@@ -21,7 +21,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
-from ..core import body_guides, colorways, document, folding, meshing, placement, starters
+from ..core import body_guides, checks, colorways, document, drape, folding, meshing, placement, starters
 from ..core.editing import EditError
 from ..core.starters import AROUND_BODY_KINDS, HUMAN_GUIDE_KINDS, STARTER_IDS, STARTER_KINDS, StarterError
 from . import body, fold_tools, graphic_look, saved_files, starter_looks, shape_object, state, store
@@ -289,7 +289,7 @@ def _clear_garment_against_body(context, garment, root_matrix=None):
     return unclear
 
 
-def _turned_body(surface):
+def _turned_body(surface, *, exact=False):
     """The body turned to stand across X, and the matrix that turns it back.
 
     The guides need the arms along X. Returns None if they already are, or if
@@ -299,9 +299,9 @@ def _turned_body(surface):
     spread, axes = np.linalg.eigh(np.cov(flat.T))
     angle = math.atan2(axes[1, 1], axes[0, 1])
     angle = (angle + math.pi / 2) % math.pi - math.pi / 2  # the wide axis has no front or back
-    if abs(angle - math.copysign(math.pi / 2, angle)) < math.radians(2):
+    if not exact and abs(angle - math.copysign(math.pi / 2, angle)) < math.radians(2):
         angle = math.copysign(math.pi / 2, angle)
-    if spread[1] < 1.3 * spread[0] or abs(angle) < math.radians(10):
+    if not exact and (spread[1] < 1.3 * spread[0] or abs(angle) < math.radians(10)):
         return None
     c, s = math.cos(angle), math.sin(angle)
     back = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
@@ -314,7 +314,7 @@ def _fit_starter_guides(surface):
     return fitted
 
 
-def _try_human_guides(context):
+def _try_human_guides(context, turn_body=False):
     """Return `(guides, facing_y, body_surface, rigid_transform)`.
 
     When a Body is chosen, always fits the Body afresh (never reusing guides
@@ -335,12 +335,12 @@ def _try_human_guides(context):
             surface = body.read(context, target, require_closed=True)
         except body.BodyError:
             return None, facing_y, None, None
-        turned = _turned_body(surface)
+        turned = _turned_body(surface, exact=turn_body)
         rigid = None
         try:
             if turned is not None:
                 # Alignment must not make an unsupported automatic start eligible.
-                if facing_setting == "AUTO":
+                if facing_setting == "AUTO" and not turn_body:
                     _fit_starter_guides(surface)
                 surface, rigid = turned[0], (np.zeros(3), turned[1])
             fitted = _fit_starter_guides(surface)
@@ -406,12 +406,39 @@ def _frame_matrix(center, direction, radial=None):
     return mat
 
 
-def _install_garment(context, garment, root_matrix=None, add_to_current=False, images_meta=None, folds=(), warnings=None):
+def _arrange_starter(garment, root_matrix=None):
+    """Place the cloth and roll any jacket sleeves before replaying folds."""
+    from ..core import starter_jacket
+    ready = [p.id for p in garment.pieces if p.placement is not None]
+    mesh = meshing.build(garment, cdt, ready)
+    frame = SimpleNamespace(matrix_world=Matrix.Identity(4) if root_matrix is None else root_matrix)
+    positions = np.empty((len(mesh.rest), 3))
+    for i, pid in enumerate(mesh.pieces):
+        own = mesh.vertex_piece == i
+        positions[own] = shape_object.placed_positions(frame, garment, garment.piece(pid), mesh.rest[own])
+    return mesh, starter_jacket.starting_positions(garment, mesh, positions, mesh.pieces)
+
+
+def _install_garment(context, garment, root_matrix=None, add_to_current=False, images_meta=None, folds=(), warnings=None,
+                     arranged=None):
     """Create a new active garment or merge into the current one, and sync its 3D shape."""
     cur_root = state.root(context)
     missing_images = []
     warnings = [] if warnings is None else warnings
     folds = folds if isinstance(folds, dict) else dict.fromkeys(folds, False)
+
+    def sync(root, target, new_ids, mapping):
+        if arranged is None:
+            shape_object.sync(root, target, reset=new_ids)
+            return
+        mesh, positions, left_out = shape_object.starting_shape(root, target, reset=new_ids)
+        source, points = arranged
+        shape = drape.Shape([mapping[pid] for pid in source.pieces], source.vertex_piece,
+                            source.rest, source.triangles, points)
+        transferred, _ = drape.transfer(shape, mesh)
+        own = np.isin(mesh.vertex_piece, [mesh.pieces.index(pid) for pid in shape.pieces])
+        positions[own] = transferred[own]
+        shape_object.sync(root, target, starting=(mesh, positions, left_out))
 
     if add_to_current and cur_root is not None:
         # Bake any uniform Empty scale first so world-sized incoming pieces merge accurately.
@@ -444,7 +471,7 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
             else:
                 missing_images = _restore_graphic_images(cur_root, target, new_ids, images_meta, mapping)
         store.save(cur_root, target)
-        shape_object.sync(cur_root, target, reset=new_ids)
+        sync(cur_root, target, new_ids, mapping)
         warnings.extend(fold_tools.install(context, cur_root, {mapping.get(item, item): side for item, side in folds.items()}))
         state.selection.clear()
         state.selection.update(new_ids)
@@ -469,7 +496,7 @@ def _install_garment(context, garment, root_matrix=None, add_to_current=False, i
         store.save(root, loaded)
         fresh = loaded
     context.scene.designblender.garment = root
-    shape_object.sync(root, fresh)
+    sync(root, fresh, [p.id for p in fresh.pieces], mapping)
     warnings.extend(fold_tools.install(context, root, {mapping.get(item, item): side for item, side in folds.items()}))
     if context.mode == "OBJECT":
         for obj in context.selected_objects:
@@ -508,6 +535,10 @@ class StarterSettings(PropertyGroup):
 # --- Shared measurement properties mixin --------------------------------------
 
 
+_JACKET_FIELDS = ("chest_girth", "hem_girth", "length", "shoulder_width", "neck_width", "armhole_depth",
+                  "sleeve_length", "cuff_girth", "band_width", "hood_height", "hood_depth", "ease")
+
+
 class _MeasurementProps:
     kind: EnumProperty(
         name="Garment",
@@ -542,6 +573,9 @@ class _MeasurementProps:
     outseam: FloatProperty(name="Outseam", subtype="DISTANCE", default=1.00, min=0.0001, max=50.0)
     inseam: FloatProperty(name="Inseam", subtype="DISTANCE", default=0.76, min=0.0001, max=50.0)
     hem_girth: FloatProperty(name="Hem Girth", subtype="DISTANCE", default=0.38, min=0.0001, max=50.0)
+    band_width: FloatProperty(name="Band Width", subtype="DISTANCE", default=0.06, min=0.0001, max=5.0)
+    hood_height: FloatProperty(name="Hood Height", subtype="DISTANCE", default=0.35, min=0.0001, max=25.0)
+    hood_depth: FloatProperty(name="Hood Depth", subtype="DISTANCE", default=0.24, min=0.0001, max=25.0)
     flare: FloatProperty(name="Flare", default=2.0, min=1.0, max=6.0, precision=2)
     sweep: FloatProperty(name="Sweep", default=1.35, min=0.6, max=1.85, precision=2)
     ease: FloatProperty(name="Ease", subtype="DISTANCE", default=0.04, min=0.0, max=20.0)
@@ -644,6 +678,8 @@ class _MeasurementProps:
                 "hem_girth": self.hem_girth,
                 "ease": self.ease,
             }
+        if k == "hooded_jacket":
+            return {name: getattr(self, name) for name in _JACKET_FIELDS}
         raise StarterError(f"Unknown starter kind {k!r}")
 
     def _draw_measurements(self, layout):
@@ -700,6 +736,9 @@ class _MeasurementProps:
             layout.prop(self, "inseam")
             layout.prop(self, "hem_girth")
             layout.prop(self, "ease")
+        elif k == "hooded_jacket":
+            for name in _JACKET_FIELDS:
+                layout.prop(self, name)
         layout.prop(self, "add_to_current")
 
     def _run_draft_and_install(self, context):
@@ -708,9 +747,10 @@ class _MeasurementProps:
             root_mat = None
             placed_at_cursor = bool(self.at_cursor)
             if self.use_guides and self.kind in HUMAN_GUIDE_KINDS:
-                guides, facing_y, _, rigid = _try_human_guides(context)
+                guides, facing_y, surface, rigid = _try_human_guides(context, turn_body=self.kind == "hooded_jacket")
                 if guides is not None:
-                    starters.place_on_human_guides(garment, self.kind, guides, facing_y=facing_y)
+                    skin = () if surface is None else (surface.positions, surface.triangles)
+                    starters.place_on_human_guides(garment, self.kind, guides, facing_y, *skin)
                     if rigid is not None:
                         starters.transform_garment_placement(garment, rigid[0], rigid[1])
                     placed_at_cursor = False
@@ -730,9 +770,22 @@ class _MeasurementProps:
                 if unclear or problems:
                     why = "; ".join(problems) if problems else "Some pieces cannot clear the body"
                     raise StarterError(why + ". " + starters.MANUAL_PLACEMENT)
-            if self.use_guides and starters._pieces_cross(garment, meshing.build(garment, cdt), np.eye(4)):
+            arranged = None
+            if self.kind == "hooded_jacket" and self.use_guides and not placed_at_cursor:
+                mesh, positions = _arrange_starter(garment)
+                if checks.check_cloth_crossings(positions, mesh.triangles, mesh.chains).count:
+                    raise StarterError("The jacket's starting pieces cross; adjust the measurements")
+                target = context.scene.designblender.body
+                if target is not None:
+                    skin = body.read(context, target, require_closed=True)
+                    if (checks.check_surface_crossings(positions, mesh.triangles, skin.positions, skin.triangles).count
+                            or checks.check_body_penetration(skin.positions, skin.triangles, positions).count):
+                        raise StarterError("The jacket's starting pieces cross the body; adjust the measurements")
+                arranged = mesh, positions
+            elif self.use_guides and starters._pieces_cross(garment, meshing.build(garment, cdt), np.eye(4)):
                 raise StarterError("The starting pieces cross. Adjust the measurements. " + starters.MANUAL_PLACEMENT)
-            _install_garment(context, garment, root_matrix=root_mat, add_to_current=self.add_to_current)
+            _install_garment(context, garment, root_matrix=root_mat, add_to_current=self.add_to_current,
+                             arranged=arranged)
         except (StarterError, EditError, document.DocumentError, placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -767,6 +820,8 @@ def _placement_report(kind, has_body, at_cursor, unclear):
         return "WARNING", f"{cursor_note} {clear_note}".strip()
     if cursor_note:
         return "INFO", cursor_note
+    if kind == "hooded_jacket" and not at_cursor:
+        return "INFO", "Sew with Gravity off and Stop When Settled on; then enable Gravity and Simulate again."
     return "", ""
 
 
@@ -799,7 +854,7 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
         self.start_max_radius = 0.0
         self.end_max_radius = 0.0
 
-        guides, _, surface, _ = (None, 1, None, None) if force_free else _try_human_guides(context)
+        guides, _, surface, _ = (None, 1, None, None) if force_free else _try_human_guides(context, turn_body=self.kind == "hooded_jacket")
         if guides is not None and self.kind in HUMAN_GUIDE_KINDS:
             verts = surface.positions if surface is not None else None
             tris = surface.triangles if surface is not None else None
@@ -1199,12 +1254,13 @@ class DESIGNBLENDER_OT_load_saved_starter(Operator):
             root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
             starters.move_guides(garment, np.array(root_mat)[:3, 3], np.array(root_mat)[:3, :3])
             unclear = _clear_garment_against_body(context, garment, root_matrix=root_mat)
+            folds = load_starter_folds(self.filepath)
+            arranged = _arrange_starter(garment, root_mat) if folds and garment.guides else None
             warnings = []
             _, missing = _install_garment(
                 context, garment, root_matrix=root_mat,
                 add_to_current=self.add_to_current, images_meta=images_meta,
-                folds=load_starter_folds(self.filepath),
-                warnings=warnings,
+                folds=folds, warnings=warnings, arranged=arranged,
             )
         except (StarterError, EditError, document.DocumentError, placement.PlacementError, meshing.MeshError) as error:
             self.report({"ERROR"}, str(error))

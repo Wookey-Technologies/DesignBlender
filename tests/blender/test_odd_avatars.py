@@ -88,7 +88,7 @@ class OddAvatarTest(unittest.TestCase):
                             ("faces +X", ("tshirt", "trousers")),
                             ("no neck", ("cape",)),
                             ("blob", ("sleeveless_top", "poncho")),
-                            ("wings", ("tshirt",)),
+                            ("wings", ("tshirt", "hooded_jacket")),
                             ("six limbs", ("tshirt",))):
             avatar = odd_avatars.build(name)
             for kind in kinds:
@@ -122,7 +122,10 @@ class OddAvatarTest(unittest.TestCase):
         for kind in starters.HUMAN_GUIDE_KINDS:
             with self.subTest(kind=kind):
                 root, said = dressing.start(bpy.context, avatar, kind)
-                self.assertEqual(said, [])
+                if kind == "hooded_jacket":
+                    self.assertEqual(said, ["Sew with Gravity off and Stop When Settled on; then enable Gravity and Simulate again."])
+                else:
+                    self.assertEqual(said, [])
                 garment = store.load(root)
                 self.assertEqual(starters.placement_problems(
                     garment, kind, *starters.placement_section(kind, garment.guides)), [])
