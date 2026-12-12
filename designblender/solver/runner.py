@@ -5,8 +5,8 @@ import threading
 
 import numpy as np
 
-from . import SolverError, components
-from ..core.seam_gaps import StallHistory
+from . import SolverError, components, sewing
+from ..core.seam_gaps import MAX_SEAM_GAP, StallHistory
 
 STEP = 1 / 120  # seconds of cloth time
 # The garment is at rest when 95% of every piece moves less than this fraction of
@@ -264,7 +264,7 @@ class Runner:
         batch = 1 if dense else _HANG_WINDOW
         iterations = _DENSE_LIMIT if dense else _HANG_LIMIT
         limit = _HANG_STILL * data.working_unit()
-        before = resting
+        before = positions = resting
         keep = True
         try:
             for count in range(batch, iterations + 1, batch):
@@ -287,28 +287,57 @@ class Runner:
                                          else "Could not finish the final pass")
         finally:
             simulation.end_hang(keep)
+        return positions if keep else resting
+
+    def _drop(self, simulation, data, positions, revision, contact):
+        """A tight gather can stop moving in midair. Solve the cloth together
+        until it reaches the floor, then resume ordinary steps on contact.
+        """
+        height = positions[:, 2].min()
+        while height > contact:
+            positions = self._hang(simulation, data, positions, revision)
+            if self._stopping.is_set() or self.revision != revision:
+                return
+            lower = positions[:, 2].min()
+            if lower > contact and height - lower < _HANG_STILL * data.working_unit():
+                raise SolverError("The cloth stopped above the floor. Pull it down or try a different particle distance.")
+            height = lower
 
     def _run(self, backend, data, bodies, gravity, floor):
         simulation = None
         try:
             # Fixed seams (for example on Keep Still cloth) cannot pull together.
-            movable = any(not (data.locked[a].all() and data.locked[b].all())
-                          for a, b in getattr(data, 'seams', ()))
+            movable = [i for i, (a, b) in enumerate(getattr(data, 'seams', ()))
+                       if not (data.locked[a].all() and data.locked[b].all())]
             applied = 0. if movable else gravity
             simulation = backend.start(data, bodies, applied, floor)
             # Start can join close edges. Ask the solver before the first step,
             # including for a resumed drape or a pocket with a deliberate gap.
-            self.sewing = movable and not simulation.sewn()
+            self.sewing = bool(movable) and not simulation.sewn()
+            assisting = False
+            gaps = None
+            if self.sewing and len(movable) != len(data.seams):
+                # A blocked frozen seam can keep the whole outfit unjoined.
+                # Only moving seams count for the wait, even on a restart.
+                gaps = sewing.seam_gaps(data, sewing.details(data), movable)
+                limit = MAX_SEAM_GAP * data.working_unit()
+                self.sewing = bool(gaps.measure(simulation.positions(), limit, sewing=True).open.any())
+            sewing_since = 0
             ramp = 0
             self.state = "running"
             groups = components(len(data.locked), data.triangles)
             labels = np.where(data.locked, -1, groups)
             active = np.unique(labels[labels >= 0])
             moving = [np.flatnonzero(labels == k) for k in active]
+            contact = None
+            if floor is not None and not bodies and not data.locked.any():
+                contact = floor + data.thickness + .0015 * data.working_unit()
+            pinned = bool(getattr(data, 'pins', ()))
             # Frozen edges still give a panel its size.
             still = _STILL * max((np.linalg.norm(np.ptp(data.rest[groups == k], axis=0)) for k in active), default=0)
             before, since = None, 0
             blowing = False
+            wanted_wind = applied_wind = None
             # A fabric edit restarts from the shown drape. Fit still refers
             # to the original pattern for the whole Simulate action.
             target = self.fit_target
@@ -319,11 +348,11 @@ class Runner:
             while not self._stopping.is_set():
                 with self._lock:
                     revision, held = self.revision, self._held
-                    if self._gravity is not None:
+                    gravity_changed = self._gravity is not None
+                    if gravity_changed:
                         gravity, self._gravity = self._gravity, None
-                    wind = None
-                    if not self.sewing:
-                        wind, self._wind = self._wind, None
+                    if self._wind is not None:
+                        wanted_wind, self._wind = self._wind, None
                     grab, self._grab = self._grab, None
                     fit, self._fit = self._fit, None
                     steam, self._steam = self._steam, None
@@ -337,18 +366,25 @@ class Runner:
                         before = None
                 if pins is not None:
                     simulation.set_pins(pins)
+                    pinned = bool(pins)
                     before = None
+                if assisting and held:
+                    # Let the user correct a late join without fighting the forces.
+                    self.sewing, assisting, ramp = True, False, 0
                 force = 0. if self.sewing else gravity
                 if ramp:
                     force *= ramp / _GRAVITY_STEPS
                     ramp = ramp + 1 if gravity and ramp < _GRAVITY_STEPS else 0
-                if force != applied:
+                # An edit starts a fresh stall observation even at zero force.
+                if gravity_changed or force != applied:
                     simulation.set_gravity(force)
                     applied = force
                     before = None
-                if wind is not None:
-                    simulation.set_wind(wind)
-                    blowing = any(any(velocity) for velocity, _, _ in wind)
+                wind = None if self.sewing else wanted_wind
+                if wind is not applied_wind:
+                    simulation.set_wind(wind or [])
+                    applied_wind = wind
+                    blowing = any(any(velocity) for velocity, _, _ in wind or [])
                     before = None
                 if fit is not None:
                     target = fit
@@ -377,12 +413,22 @@ class Runner:
                     self._latest_steam = steam_scale
                     self._latest_progress = (self.steps, revision, held or fitting or steaming)
                 if self.sewing:
-                    # A grab or a slowly creeping seam can keep resetting the
-                    # stall check. Release once, without declaring a join.
-                    if simulation.sewn() or self.steps >= _SEW_LIMIT:
+                    if held or fitting or steaming or grab is not None or pins is not None or gravity_changed:
+                        sewing_since = self.steps
+                    joined = simulation.sewn()
+                    # Weight can help the last small gaps close. Never pull on
+                    # a wide opening or count time spent handling the cloth.
+                    if not joined and self.steps - sewing_since >= _SEW_LIMIT:
+                        if gaps is None:
+                            gaps = sewing.seam_gaps(data, sewing.details(data), movable)
+                            limit = MAX_SEAM_GAP * data.working_unit()
+                        assisting = self.revision == revision and gaps.measure(positions).widest <= limit
+                    if joined or assisting:
                         self.sewing = False
                         ramp = 1
                     continue
+                if assisting and simulation.sewn():
+                    assisting = False
                 since += 1
                 if before is None:
                     before, since = positions, 0
@@ -390,14 +436,21 @@ class Runner:
                     moved = np.linalg.norm(positions - before, axis=1)
                     resting = simulation.sewn() and all(
                         np.percentile(moved[piece], 95) < still for piece in moving)
+                    airborne = (resting and contact is not None and gravity < 0 and not pinned
+                                and not blowing and positions[:, 2].min() > contact)
                     with self._lock:
                         resting = (resting and revision == self.revision and not held
                                    and not fitting and not steaming)
                         finish = resting and self._auto
                         self.hanging = finish and bool(moving) and not blowing
-                        self.state = "settled" if resting and not finish else "running"
+                        self.state = "settled" if resting and not finish and not airborne else "running"
                     before, since = positions, 0
                     if finish:
+                        if airborne:
+                            self._drop(simulation, data, positions, revision, contact)
+                            self.hanging = False
+                            before = None
+                            continue
                         if self.hanging:
                             self._hang(simulation, data, positions, revision)
                         with self._lock:

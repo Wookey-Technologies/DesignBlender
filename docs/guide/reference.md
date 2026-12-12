@@ -585,8 +585,10 @@ gradually takes its weight. Cloth with no open seams hangs right away,
 including when you continue a sewn drape after **Stop**.
 
 Garments set to **Simulate Too** sew and drape together. **Keep Still** cloth
-stays fixed. You can pull cloth, adjust **Fit** or change pins while the seams
-close. Change **Gravity** or **Wind** at any time. If you change either during
+stays fixed. An open seam on fixed cloth can still stop the run, but it
+does not delay gravity on already sewn cloth. You can pull cloth, adjust
+**Fit** or change pins while the seams close. Change **Gravity** or **Wind**
+at any time. If you change either during
 sewing, the latest setting applies when draping begins. **Floor** stops
 cloth at world height 0 and takes effect at the next start.
 
@@ -638,9 +640,12 @@ stops and keeps the current shape. Its message identifies a seam by its piece
 names and seam ID, and includes its pattern lengths if they differ by more
 than 5%. An open seam with different lengths is named first. Check those
 lengths or any intended gathering before trying again.
-Progress is checked separately for each seam. If sewing continues for five
-seconds of cloth time, gravity and wind can start even with seams still open.
-The panel keeps showing the gaps and the cloth cannot settle until they close.
+Progress is checked separately for each seam. After five seconds of cloth
+time without handling, gravity and wind can help finish a slow join if every
+moving seam is within **2 mm** of its target, less on very small garments.
+Pulling on the cloth pauses this help until you let go and sewing has had
+time to resume. The panel keeps showing the gaps. The cloth cannot settle
+until the joins finish.
 If a seam on another garment stops the run,
 the **Garment** picker switches to that garment. Check its piece names and
 seam ID in the message. **Check Current Cloth** checks that same garment.

@@ -195,6 +195,9 @@ def _pierces(a, b):
     """Test complete edges against a face, including its boundary."""
     normal = np.cross(b[:, 1] - b[:, 0], b[:, 2] - b[:, 0])
     length = np.linalg.norm(normal, axis=1)
+    # The side test measures twice an area. Cap its roundoff allowance
+    # relative to the face so it does not reach past a miniature seam.
+    tolerance = np.minimum(1e-12, 1e-8 * length)
     normal = np.divide(normal, length[:, None], out=np.zeros_like(normal), where=length[:, None] > 0)
     hit = np.zeros(len(a), bool)
     for k in range(3):
@@ -205,7 +208,7 @@ def _pierces(a, b):
         fraction = np.divide(before, before - after, out=np.zeros(len(a)), where=through)
         point = p + fraction[:, None] * (q - p)
         for j in range(3):
-            through &= np.einsum('ij,ij->i', np.cross(b[:, (j + 1) % 3] - b[:, j], point - b[:, j]), normal) >= -1e-12
+            through &= np.einsum('ij,ij->i', np.cross(b[:, (j + 1) % 3] - b[:, j], point - b[:, j]), normal) >= -tolerance
         hit |= through
     return hit
 
