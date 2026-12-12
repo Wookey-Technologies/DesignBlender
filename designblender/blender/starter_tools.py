@@ -89,8 +89,9 @@ def save_starter_file(root, name, overwrite=False):
 
     garment = store.load(root)
     frames = shape_object.manual_frames(root)
+    keep_guides = bool(frames or fold_tools.folded(root) or any(starters.tshirt_bodices(garment)))
     clean = starters.prepare_for_save(garment, root_matrix=np.array(root.matrix_world, dtype=float),
-                                      preserve_guides=bool(frames or fold_tools.folded(root)), manual_frames=frames)
+                                      preserve_guides=keep_guides, manual_frames=frames)
     payload = {"starter_name": display_name}
     payload.update(json.loads(document.dumps(clean)))
 
@@ -438,6 +439,27 @@ def _arrange_starter(garment, root_matrix=None):
         own = mesh.vertex_piece == i
         positions[own] = shape_object.placed_positions(frame, garment, garment.piece(pid), mesh.rest[own])
     return mesh, starter_jacket.starting_positions(garment, mesh, positions, mesh.pieces)
+
+
+def _tshirt_shoulders(context, garment, mesh, positions, piece_ids):
+    """Use the wrapped placement if there is no room to turn the shoulders in."""
+    selected = set(piece_ids).intersection(mesh.pieces)
+    for torso, a, b in starters.tshirt_bodices(garment):
+        if a.id not in selected or b.id not in selected:
+            continue
+        rows = np.isin(mesh.vertex_piece, (mesh.pieces.index(a.id), mesh.pieces.index(b.id)))
+        bent = starters.tshirt_shoulders(torso, (a, b), positions[rows])
+        if bent is None:
+            continue
+        skin = _clearance_surface(context)
+        if skin is None:
+            continue
+        candidate = positions.copy()
+        candidate[rows] = bent
+        moving = rows[mesh.triangles].any(axis=1)
+        if not starters.placement_blocked(mesh, candidate, moving, skin, .25 * garment.particle_distance):
+            positions = candidate
+    return positions
 
 
 def _check_starting_pieces(garment, mesh, positions, skin=None):
@@ -863,6 +885,10 @@ class _MeasurementProps:
                     if target is not None:
                         skin = body.read(context, target)
                 _check_starting_pieces(garment, mesh, positions, skin)
+                if self.kind == "tshirt":
+                    bent = _tshirt_shoulders(context, garment, mesh, positions, mesh.pieces)
+                    if bent is not positions:
+                        arranged = mesh, bent
                 if self.pockets and skin is not None:
                     surface = _clearance_surface(context)
                     for group in starter_jacket.shoulder_groups(garment, mesh, mesh.pieces):
@@ -1378,7 +1404,10 @@ class DESIGNBLENDER_OT_load_saved_starter(Operator):
             starters.move_guides(garment, np.array(root_mat)[:3, 3], np.array(root_mat)[:3, :3])
             folds = load_starter_folds(self.filepath)
             unclear = _clear_garment_against_body(context, garment, root_matrix=root_mat, folds=folds)
-            arranged = _arrange_starter(garment, root_mat) if folds and garment.guides else None
+            arranged = None
+            if garment.guides and (folds or any(starters.tshirt_bodices(garment))):
+                mesh, positions = _arrange_starter(garment, root_mat)
+                arranged = mesh, _tshirt_shoulders(context, garment, mesh, positions, mesh.pieces)
             warnings = []
             _, missing = _install_garment(
                 context, garment, root_matrix=root_mat,

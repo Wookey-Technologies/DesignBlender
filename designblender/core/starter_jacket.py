@@ -588,21 +588,6 @@ def starting_bend(guide, placed, current):
     return next((f for f in _BENDS if np.allclose(current, placed - f * bend, rtol=0, atol=2e-7)), None)
 
 
-def _blocked(mesh, result, moving, skin, margin):
-    """Check each moving patch with its boundary triangles, then against all cloth."""
-    from . import checks
-    for piece in np.unique(mesh.triangle_piece[moving]):
-        faces = mesh.triangles[moving & (mesh.triangle_piece == piece)]
-        rows, local = np.unique(faces, return_inverse=True)
-        points = result[rows]
-        low, high = points.min(0) - margin, points.max(0) + margin
-        nearby = np.flatnonzero(((skin.t_min <= high) & (skin.t_max >= low)).all(1))
-        blocked, _ = starters._piece_body_overlap_info(points, local.reshape(-1, 3), skin, nearby, margin)
-        if blocked:
-            return True
-    return checks.check_cloth_crossings(result, mesh.triangles, moving=moving).count > 0
-
-
 def close_shoulders(garment, mesh, positions, skin, group, *, lift_hood=False):
     """Bring the shoulders together before gravity pulls the jacket down."""
     jacket, pieces = group
@@ -628,7 +613,7 @@ def close_shoulders(garment, mesh, positions, skin, group, *, lift_hood=False):
         result[rows] = positions[rows] - fraction * bend
         changed = (result != positions).any(axis=1)
         moving = changed[mesh.triangles].any(axis=1)
-        if _blocked(mesh, result, moving, skin, 0.25 * garment.particle_distance):
+        if starters.placement_blocked(mesh, result, moving, skin, 0.25 * garment.particle_distance):
             continue
         for guide, shift in shifts:
             guide.location = tuple(map(float, guide.location + shift))

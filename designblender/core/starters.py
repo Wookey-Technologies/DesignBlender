@@ -2497,9 +2497,10 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
     if torso is None:
         raise StarterError("Fitted human guides need a Torso guide")
 
+    across, _, up = placement.rotation_matrix(torso.rotation).T
     # Estimate standing height from guides (crotch to neck base is ~36% of height).
     if l_leg is not None:
-        height = (torso.location[2] + torso.length - (l_leg.location[2] - l_leg.length)) / 0.80
+        height = (np.subtract(torso.location, l_leg.location) @ up + torso.length + l_leg.length) / 0.80
     else:
         height = torso.length / 0.36
     scale = max(height / _HUMAN_HEIGHT, 1e-3)
@@ -2537,7 +2538,7 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
     neck_girth = _bounded_girth(g_neck, r_neck, 0.95, 0.75)
 
     if l_arm is not None and r_arm is not None:
-        shoulder_w = abs(l_arm.location[0] - r_arm.location[0])
+        shoulder_w = abs(np.subtract(l_arm.location, r_arm.location) @ across)
         arm_len = 0.5 * (l_arm.length + r_arm.length)
         arm_r = max(0.5 * (l_arm.start_radius + r_arm.start_radius) - clear, 0.025 * height)
     else:
@@ -2634,24 +2635,18 @@ def measurements_from_guides(kind, guides, body_vertices=None, body_triangles=No
     return default_measurements(kind, scale)
 
 
-def _slide_sleeve(garment, arm, pair, center, width):
+def _slide_sleeve(arm, panels, clear):
     """Move both halves down the arm together, at most the depth of the cap."""
-    sign = np.sign(arm.location[0] - center)
-    panels = []
-    for piece in pair:
-        outline = np.vstack([curves.sample(edge_curve(piece, e), 12) for e in piece.outline])
-        panels.append((piece, piece.placement.height, outline))
-
-    cap = edge_curve(pair[0], pair[0].outline[2])
+    front = panels[0][0]
+    cap = edge_curve(front, front.outline[2])
     length = max(np.ptp(outline[:, 1]) for _, _, outline in panels)
-    limit = min(abs(cap[0, 1] - cap[-1, 1]), arm.length - length - .01 * arm.length)
-    for slide in np.arange(0., limit, .02 * arm.length):
-        inside = math.inf
-        for piece, height, outline in panels:
+    limit = min(abs(cap[0, 1] - cap[-1, 1]), .99 * arm.length - length)
+    if limit <= 0:
+        return
+    for slide in np.append(np.arange(0., limit, .02 * arm.length), limit):
+        for piece, height, _ in panels:
             piece.placement.height = float(height + slide)
-            x = placement.positions(garment, piece, outline)[:, 0]
-            inside = min(inside, (sign * (x - center)).min())
-        if inside >= width:
+        if clear(arm, panels):
             return
 
     # No room before the wrist. Leave the sleeve at the shoulder and let
@@ -2662,30 +2657,105 @@ def _slide_sleeve(garment, arm, pair, center, width):
 
 def _clear_tshirt_sides(garment, torso, front, back, front_dir, sleeves, gap):
     """Keep the side seams from closing around the sleeve openings."""
-    center = torso.location[0]
-    underarm = front.points[front.outline[1].end]
-    side = abs(placement.positions(garment, front, [underarm])[0, 0] - center)
+    across, _, up = placement.rotation_matrix(torso.rotation).T
+    # Both side seams have the same profile. A long sleeve can clear the
+    # underarm while the upper sleeve still lies between the stitches.
+    side = curves.sample(edge_curve(front, front.outline[1]), 24)
 
-    def cuff_clear(piece):
-        cuff = edge_curve(piece, piece.outline[0])
-        return np.min(np.abs(placement.positions(garment, piece, cuff)[:, 0] - center)) > side
+    def profile():
+        points = placement.positions(garment, front, side) - torso.location
+        return points @ up, np.abs(points @ across)
 
-    if all(cuff_clear(p) for _, pair in sleeves for p in pair):
+    def panels(pair):
+        for piece in pair:
+            outline = np.vstack([curves.sample(edge_curve(piece, e), 12) for e in piece.outline])
+            yield piece, piece.placement.height, outline
+
+    def clear(arm, pair):
+        outward = across * np.sign(np.subtract(arm.location, torso.location) @ across)
+        for piece, _, outline in pair:
+            points = placement.positions(garment, piece, outline) - torso.location
+            reach = np.interp(points @ up, heights, widths, left=0., right=0.)
+            if (points @ outward <= reach).any():
+                return False
+        return True
+
+    sampled = [(arm, list(panels(pair))) for arm, pair in sleeves]
+    heights, widths = profile()
+    if all(clear(arm, pair) for arm, pair in sampled):
         return
 
     # Roll the sides closer to the torso, leaving even a flared hem open.
-    width = 0.
     for piece, direction in ((front, front_dir), (back, -front_dir)):
         place = piece.placement
         place.wrap = 1.
         place.location = (0., 0., 0.)
         points = placement.positions(garment, piece, list(piece.points.values())) - torso.location
-        width = max(width, np.abs(points[:, 0]).max())
         shift = max(gap - (points @ direction).min(), 0.)
         place.location = tuple(float(v) for v in shift * direction)
 
-    for arm, pair in sleeves:
-        _slide_sleeve(garment, arm, pair, center, width + gap)
+    # Clear the underarm and any flare alongside the sleeve. A wide hem
+    # well below the cuff should not pull the cap away from the shoulder.
+    heights, widths = profile()
+    widths = np.maximum(widths, widths[-1]) + gap
+    for arm, pair in sampled:
+        _slide_sleeve(arm, pair, clear)
+
+
+def tshirt_bodices(garment):
+    """Find the two panels sewn to each other and to the four sleeve halves."""
+    guides = {g.id: g for g in garment.guides if g.name.startswith("Torso")}
+    if not guides:
+        return
+    panels = {p.id: p for p in garment.pieces
+              if p.placement and p.placement.guide in guides and len(p.outline) == 9}
+    if len(panels) < 2:
+        return
+    owners = garment.edge_owners()
+    joined = {}
+    for seam in garment.seams:
+        if len(seam.a) == len(seam.b) == 1:
+            a, b = seam.a[0].edge, seam.b[0].edge
+            joined[a], joined[b] = owners[b][0], owners[a][0]
+    for pid, panel in panels.items():
+        other = joined.get(panel.outline[1].id)
+        if not other or other.id not in panels or other.id <= pid or other.placement.guide != panel.placement.guide:
+            continue
+        if not all(joined.get(panel.outline[i].id) is other for i in (3, 6, 8)):
+            continue
+        sleeves = [joined.get(p.outline[i].id) for p in (panel, other) for i in (2, 7)]
+        if all(p and len(p.outline) == 4 for p in sleeves):
+            yield guides[panel.placement.guide], panel, other
+
+
+def tshirt_shoulders(torso, panels, positions):
+    """Lay a narrow opening across the shoulders before gravity can pull it below them."""
+    _, normal, up = placement.rotation_matrix(torso.rotation).T
+    front, back = panels
+    if not np.allclose(front.placement.location, np.negative(back.placement.location)):
+        return None
+    for panel in panels:
+        place = panel.placement
+        # Leave raised arms, wide openings and hand-edited placements alone.
+        neck = [panel.points[panel.outline[i].start][0] for i in (4, 6)]
+        top = max(y for x, y in panel.points.values())
+        if (abs(neck[1] - neck[0]) >= torso.end_radius or place.wrap != 1. or place.tilt != 0.
+                or not math.isclose(place.height + top, 1.055 * torso.length)
+                or abs(math.cos(place.around)) > 1e-7 or not np.allclose(place.rotation, (1., 0., 0., 0.))):
+            return None
+
+    offset = positions - torso.location
+    depth = offset @ normal
+    height = offset @ up
+    below = height.max() - height
+    # Turn the upper strip inward, leaving a gap at the neck. Spread its
+    # rise down to the hem so the hem and the side openings stay in place.
+    travel = np.maximum(0., np.abs(depth) - .06 * torso.length)
+    if 2 * travel.max() >= below.max():
+        return None
+    rise = np.minimum(below, travel * (below.max() - below) / (below.max() - travel))
+    inward = np.sign(depth) * np.maximum(0., travel - below)
+    return positions + np.outer(rise, up) - np.outer(inward, normal)
 
 
 def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None, body_triangles=None):
@@ -2743,6 +2813,9 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
     clear = max(0.02 * torso.length, minimum_gap)
 
     if kind in ("sleeveless_top", "tshirt"):
+        # Around is local to the guide. Offsets and arm directions are in world space.
+        front_dir = placement.rotation_matrix(torso.rotation) @ front_dir
+        back_dir = -front_dir
         front = piece_by("Front")
         back = piece_by("Back")
         if kind == "sleeveless_top":
@@ -2766,7 +2839,7 @@ def place_on_human_guides(garment, kind, guides, facing_y=1, body_vertices=None,
             )
 
         if kind == "tshirt" and l_arm is not None and r_arm is not None:
-            # body_guides always puts "Left Arm" at +X_world; wearer's left is +facing_y * X_world.
+            # Left Arm is on the torso's positive X side.
             arm_l = l_arm if facing_y >= 0 else r_arm
             arm_r = r_arm if facing_y >= 0 else l_arm
             sleeves = []
@@ -3209,6 +3282,21 @@ def _piece_body_overlap_info(p_verts, p_tris, bsurf, sub_b_idx, margin, collect_
     return collides, normals
 
 
+def placement_blocked(mesh, result, moving, skin, margin):
+    """Check each moving patch with its boundary triangles, then against all cloth."""
+    from . import checks
+    for piece in np.unique(mesh.triangle_piece[moving]):
+        faces = mesh.triangles[moving & (mesh.triangle_piece == piece)]
+        rows, local = np.unique(faces, return_inverse=True)
+        points = result[rows]
+        low, high = points.min(0) - margin, points.max(0) + margin
+        nearby = np.flatnonzero(((skin.t_min <= high) & (skin.t_max >= low)).all(1))
+        blocked, _ = _piece_body_overlap_info(points, local.reshape(-1, 3), skin, nearby, margin)
+        if blocked:
+            return True
+    return checks.check_cloth_crossings(result, mesh.triangles, moving=moving).count > 0
+
+
 def _piece_outward_direction(garment, piece, p_verts, p_tris, root_matrix, straight=False):
     """Primary world-space outward unit normal of a placed cloth piece.
 
@@ -3561,7 +3649,7 @@ def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False, manual
     Preserves fabrics, graphics image keys, seams, pairs, symmetry, stitches,
     buttons, buttonholes, attachments, elastics, trims, pins and tacks. Any guide placement
     is converted to a free placement, unless `preserve_guides` keeps curved
-    placements in the garment's local frame for replaying folds.
+    placements in the garment's local frame for fitted sleeves or folds.
     """
     copy_g = copy.deepcopy(garment)
     by_id = {g.id: g for g in copy_g.guides}
@@ -3569,7 +3657,7 @@ def prepare_for_save(garment, root_matrix=None, *, preserve_guides=False, manual
     inv_world = np.linalg.inv(world)
 
     if preserve_guides:
-        # A folded curved band needs its whole placement, not just its tangent.
+        # A rolled sleeve or folded band needs its whole curved placement.
         frames = manual_frames or {}
         transforms = {}
         for guide in copy_g.guides:

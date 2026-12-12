@@ -21,7 +21,7 @@ from designblender.blender import (body as collision_body, check_tools, drape_ru
                                    shape_object, starter_tools, state, store)
 from designblender.core import checks, document, editing, fabrics, starters, trims
 from designblender.core.document import Graphic
-from test_placement_tools import make_standing_body
+from test_placement_tools import make_remeshed_body, make_standing_body
 
 
 def _make_cylinder_obj(name="Limb", r0=0.09, r1=0.07, length=0.65, rot=(0.0, 0.0, 0.0), loc=(0.0, 0.0, 0.4)):
@@ -252,20 +252,8 @@ class StarterBlenderTest(unittest.TestCase):
         starter_tools._custom_starters_dir = Path(self._tmp.name)
         self.addCleanup(setattr, starter_tools, "_custom_starters_dir", None)
 
-    def _tshirt_form(self, degrees=0., location=(0., 0., 0.)):
-        form = make_standing_body('Mannequin', facing_y=-1)
-        form.data.remesh_voxel_size = .018
-        bpy.context.view_layer.objects.active = form
-        form.select_set(True)
-        bpy.ops.object.voxel_remesh()
-        form.rotation_euler.z = math.radians(degrees)
-        form.location = location
-        bpy.context.view_layer.update()
-        bpy.context.scene.designblender.body = form
-        return form
-
     def test_automatic_tshirt_aligns_to_turned_body_and_can_start_sewing(self):
-        form = self._tshirt_form(degrees=25)
+        form = make_remeshed_body(degrees=25, location=(0., 0., 0.))
         bpy.context.scene.designblender_placement.facing = 'AUTO'
 
         # With unaligned measurements the sleeves pierce the front and back.
@@ -290,11 +278,28 @@ class StarterBlenderTest(unittest.TestCase):
         finally:
             simulation.close()
 
-    def test_tshirt_side_seams_clear_the_sleeves_and_sew_on_the_mannequin(self):
+    def test_reusing_turned_guides_keeps_tshirt_outside_the_body(self):
+        scene = bpy.context.scene
+        form = make_remeshed_body(degrees=60)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        original = state.root(bpy.context)
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+        for facing in ('AUTO', 'NEG_Y'):
+            with self.subTest(facing=facing):
+                scene.designblender.garment = original
+                scene.designblender.body = None
+                scene.designblender_placement.facing = facing
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+                scene.designblender.body = form
+                root = state.root(bpy.context)
+                mesh, pos, _ = shape_object.starting_shape(root, store.load(root))
+                self.assertFalse(checks.check_body_penetration(skin.positions, skin.triangles, pos).count)
+                self.assertFalse(checks.check_surface_crossings(pos, mesh.triangles, skin.positions, skin.triangles).count)
+                self.assertNotIn('inside the body', self._start_warnings(root, skin))
+
+    def _check_tshirt_stitches(self, form, *, check_skin=True):
         from mathutils.bvhtree import BVHTree
 
-        form = self._tshirt_form(location=(.4, -.2, 0.))
-        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
         root = state.root(bpy.context)
         garment = store.load(root)
         mesh, positions, _ = shape_object.starting_shape(root, garment)
@@ -304,8 +309,9 @@ class StarterBlenderTest(unittest.TestCase):
         # the sleeves and caught a fold at the bottom of each armhole.
         sleeves = np.array(['Sleeve' in garment.piece(pid).name for pid in mesh.pieces])
         faces = mesh.triangles[sleeves[mesh.triangle_piece]]
-        trees = [BVHTree.FromPolygons(v.tolist(), t.tolist(), all_triangles=True)
-                 for v, t in ((positions, faces), (skin.positions, skin.triangles))]
+        trees = [BVHTree.FromPolygons(positions.tolist(), faces.tolist(), all_triangles=True)]
+        if check_skin:
+            trees.append(BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True))
         bodice = [chain for chain in mesh.chains
                   if not sleeves[mesh.vertex_piece[[chain.a[0], chain.b[0]]]].any()]
         self.assertEqual(len(bodice), 4)
@@ -314,6 +320,46 @@ class StarterBlenderTest(unittest.TestCase):
                 delta = Vector(b - a)
                 for tree in trees:
                     self.assertIsNone(tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0], chain.seam)
+        return garment, mesh, positions, skin
+
+    def test_tshirt_upper_sleeve_clears_the_stitches_even_when_the_cuff_does(self):
+        for wrist, options in ((.44, {'sleeve_length': .30}), (.49, {})):
+            with self.subTest(wrist=wrist):
+                form = make_remeshed_body(wrist_x=wrist)
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt', **options), {'FINISHED'})
+                self._check_tshirt_stitches(form)
+
+    def test_tshirt_sleeve_can_travel_the_full_cap_depth(self):
+        for wrist in (.36, .362):
+            with self.subTest(wrist=wrist):
+                form = make_remeshed_body(wrist_x=wrist)
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+                # Two stitches per side pull across skin but no longer catch cloth.
+                g, _, _, _ = self._check_tshirt_stitches(form, check_skin=False)
+                for sleeve in g.pieces[2:]:
+                    arm = next(a for a in g.guides if a.id == sleeve.placement.guide)
+                    cap = sleeve.outline[2]
+                    low, high = sorted(sleeve.points[i][1] for i in (cap.start, cap.end))
+                    self.assertAlmostEqual(sleeve.placement.height - high - .01 * arm.length, high - low)
+
+    def test_saved_tshirt_keeps_its_wrapped_start(self):
+        form = make_remeshed_body()
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        garment, mesh, before, _ = self._check_tshirt_stitches(form)
+        path = starter_tools.save_starter_file(state.root(bpy.context), 'Fitted tee')
+        self.assertEqual(bpy.ops.designblender.load_saved_starter(filepath=str(path)), {'FINISHED'})
+        loaded, after_mesh, after, _ = self._check_tshirt_stitches(form)
+        self.assertEqual(len(loaded.guides), len(garment.guides))
+        np.testing.assert_allclose(after_mesh.rest, mesh.rest, atol=1e-8)
+        np.testing.assert_allclose(after, before, atol=2e-7)
+        self.assertEqual(bpy.ops.designblender.reset_placement(), {'FINISHED'})
+        _, _, reset, _ = self._check_tshirt_stitches(form)
+        np.testing.assert_allclose(reset, before, atol=2e-7)
+
+    def test_tshirt_side_seams_clear_the_sleeves_and_sew_on_the_mannequin(self):
+        form = make_remeshed_body()
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        garment, mesh, positions, skin = self._check_tshirt_stitches(form)
 
         cloth, _ = solver.cloth_input(garment, mesh, positions)
         simulation = solver.backend().start(cloth, [skin])
@@ -323,8 +369,20 @@ class StarterBlenderTest(unittest.TestCase):
                 if simulation.sewn():
                     break
             self.assertTrue(simulation.sewn())
+            # Let the shoulders settle after the weld. A trapped neckline
+            # stayed stretched to more than twice its cut length.
+            for _ in range(120):
+                simulation.step(1 / 120)
+            sewn = simulation.positions()
         finally:
             simulation.close()
+
+        def length(points, indices):
+            return sum(np.linalg.norm(np.diff(points[mesh.edge_vertices[p.outline[i].id]], axis=0), axis=1).sum()
+                       for p in garment.pieces[:2] for i in indices)
+
+        for edges in ((4, 5), (0,)):  # neckline, hem
+            self.assertLess(length(sewn, edges), 1.3 * length(mesh.rest, edges))
 
     def test_explicit_facing_survives_rotating_the_body_for_measurement(self):
         for feet, setting, expected in ((-1, 'POS_Y', 1), (0, 'NEG_Y', -1)):
