@@ -640,11 +640,14 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
         around = math.atan2(local[1], local[0])
         crown, wrist = highest(sleeve), min(p[1] for p in sleeve.points.values())
         high_cuff = highest(cuff)
-        # Keep the end at the wrist so the closing cuff misses the fingers.
-        start = min(0.02 * guide.length, 0.99 * guide.length - (crown - wrist + 2 * high_cuff))
+        # The sleeve must clear the armpit without gravity pulling it down.
+        # Keep the cuff center just above the wrist and its end clear of the fingers.
+        gap = 0.01 * guide.length
+        end = min(1.05 * guide.length, guide.length + high_cuff - 2 * gap)
+        start = min(0.02 * guide.length, end - (crown - wrist + 2 * high_cuff))
         if vertices is not None:
             guide.end_radius = min(guide.end_radius, 1.35 * _edge_lengths(cuff)[0] / math.tau)
-        for piece, at in ((sleeve, start + crown), (cuff, start + crown - wrist + 0.03 * guide.length + high_cuff)):
+        for piece, at in ((sleeve, start + crown), (cuff, start + crown - wrist + gap + high_cuff)):
             lo, hi = picking.piece_bounds(piece)
             slope = (guide.end_radius - guide.start_radius) / guide.length
             r = guide.start_radius + slope * at
