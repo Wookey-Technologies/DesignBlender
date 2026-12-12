@@ -323,7 +323,10 @@ class GameAssetTest(unittest.TestCase):
         target = _make_cylinder_object()
         bpy.context.scene.designblender.body = target
         collision = body.read(bpy.context, target)
+        level.keyframe_insert(data_path='location', frame=1)
         level.location.x += .05
+        level.keyframe_insert(data_path='location', frame=2)
+        bpy.context.scene.frame_set(2, subframe=.25)
         modifier = level.modifiers.new('Fit to body', 'DISPLACE')
         modifier.direction = 'X'
         modifier.mid_level = 0
@@ -338,6 +341,7 @@ class GameAssetTest(unittest.TestCase):
             path = str(Path(folder, 'level.glb'))
             game_asset.export(bpy.context, root, path, 'GLTF', False,
                               report=lambda level, text: messages.append(text))
+            self.assertEqual(bpy.context.scene.frame_current_final, 2.25)
             before = set(bpy.context.scene.objects)
             bpy.ops.import_scene.gltf(filepath=path)
             imported, = [o for o in bpy.context.scene.objects if o not in before and o.type == 'MESH']

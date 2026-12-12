@@ -324,7 +324,7 @@ def test_check_select_simulated_finding_from_finished_and_undo(ui):
     inside = next(f for f in check_tools._findings if f.kind == 'body_penetration')
     assert inside.count and any(f.kind == 'finished_crossing' for f in check_tools._findings)
     with ui.context():
-        assert bpy.ops.designblender.select_check_finding(kind=inside.kind) == {'FINISHED'}
+        assert bpy.ops.designblender.select_check_finding('EXEC_DEFAULT', True, kind=inside.kind) == {'FINISHED'}
     yield
     assert bpy.context.edit_object == cloth and not cloth.hide_viewport
     assert root.designblender_finish.show == 'SIMULATED'

@@ -98,6 +98,7 @@ def _run_gltf_export(path):
             export_lights=False,
             export_extras=False,
             export_animations=False,
+            export_current_frame=True,
             export_skins=False,
             export_morph=False,
             export_gpu_instances=False,

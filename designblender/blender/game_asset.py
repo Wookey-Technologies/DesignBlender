@@ -578,7 +578,7 @@ def export(context, root, path, kind, separate, report=None):
             if kind == 'GLTF':
                 bpy.ops.export_scene.gltf(filepath=target, export_format='GLB', use_selection=True, export_animations=False,
                                           export_yup=True, export_skins=rig is not None, export_extras=False,
-                                          export_apply=False)
+                                          export_apply=False, export_current_frame=True)
             else:
                 bpy.ops.export_scene.fbx(filepath=target, use_selection=True, object_types={'ARMATURE', 'MESH'},
                                          bake_anim=False, add_leaf_bones=False, mesh_smooth_type='FACE',
