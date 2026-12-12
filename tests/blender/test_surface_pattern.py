@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
+from contextlib import redirect_stdout
+import io
 import math
 from pathlib import Path
 import tempfile
@@ -348,6 +350,18 @@ class SurfaceOperatorTest(unittest.TestCase):
         _, garment, _, _ = self.make(obj, lambda f: f.calc_center_median().length > .1)
         self.assertTrue(any(line.hole for line in garment.pieces[0].lines))
         self.assertIsNone(bpy.context.scene.designblender.body)
+
+    def test_isolated_mark_inside_selected_faces_warns_about_missing_sewing(self):
+        bpy.ops.mesh.primitive_grid_add(x_subdivisions=4, y_subdivisions=4, size=.4)
+        obj = bpy.context.object
+        center = min(obj.data.vertices, key=lambda v: v.co.length)
+        edge = next(e for e in obj.data.edges if center.index in e.vertices[:])
+        edge.use_seam = True
+        select_faces(obj)
+        with redirect_stdout(io.StringIO()) as report:
+            self.assertEqual(bpy.ops.designblender.pattern_from_faces(), {"FINISHED"})
+        self.assertIn("Made 1 piece with 0 seams.", report.getvalue())
+        self.assertIn("Warning: Some internal lines were not sewn", report.getvalue())
 
     def test_add_to_moved_current_garment_carries_the_old_shape(self):
         obj = cylinder()

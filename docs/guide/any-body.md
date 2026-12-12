@@ -35,7 +35,8 @@ For a quicker fitted start on your own creature or garment mesh:
 
 1. Select its mesh, enter **Edit Mode**, switch to face selection, and select
    the region to cover. For a trouser leg, leave its top and cuff open.
-2. Optionally mark mesh edges as **Seam** where you want cuts. Automatic cuts
+2. Optionally mark mesh edges as **Seam** to open the surface or divide it
+   into panels. A single edge deep inside a panel can stay unsewn. Automatic cuts
    use the surface's shape and do not assume a human facing or inner side.
 3. Open **3D View > N > DesignBlender > Pattern from Surface** and click
    **Pattern from Faces**. The posed surface stays unchanged.
@@ -201,10 +202,19 @@ Blender's **G** and **R** to move or turn it. Return to Draw Body Lines to draw.
 The plane follows the body object. Mirrored lines are projected onto its skin;
 a body need not be exactly symmetric. Turn it off to draw one-sided lines; existing mirrored lines stay in place.
 
-**Make Pattern** cuts a private surface at the lines and adds sewn, editable
-pieces already wrapped around the body. **F9** offers **Ease (mm)** and
-**Max Stretch (%)**, just like Pattern from Faces. Start with **15 mm** and
-**10%**. Curved regions may need extra sewn pieces to stay within that stretch.
+**Make Pattern** cuts a private surface at the lines and places editable
+pieces on the body. A line with cloth on just one side stays a free edge.
+With cloth on both sides, the line must open the surface or divide it into
+panels to become a seam. If the tool warns that it left a line unsewn,
+extend it to the cloth edge or snap it to another cut and try again.
+
+For a band, orbit the body and check that the green selection goes all the
+way around. If the side lines divide the band into a front and a back,
+choose both regions.
+
+**F9** offers **Ease (mm)** and **Max Stretch (%)**, just like Pattern from
+Faces. Start with **15 mm** and **10%**. Curved regions may need extra
+sewn pieces to stay within that stretch.
 A tube needs a side line connecting its openings. If the tool asks for one,
 draw it and choose the cloth again. A flat patch can have a hole. Ease cannot fit every narrow fold: lower Ease
 or choose smaller regions if the tool asks.

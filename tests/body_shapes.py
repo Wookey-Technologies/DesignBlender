@@ -193,19 +193,22 @@ def trunk_and_tail(obj):
     return pen.save()
 
 
-def winged_bands(obj):
-    """A belly band below the wings, plus a sewn tail sleeve."""
+def winged_bands(obj, *, complete=True):
+    """A belly band and a tail sleeve, or just their front and top patches."""
     pen = Pen(obj)
     upper = pen.line((0, -.22, .86), (.17, 0, .86), (0, .22, .86))
     lower = pen.line((0, -.2, .69), (.15, 0, .69), (0, .2, .69))
     pen.line(pen.join(upper, (.17, 0, .86)), pen.join(lower, (.15, 0, .69)))
+    # Picks on the mirror plane need a separate click for the opposite panel.
     pen.choose((0, -.22, .77))
-    pen.choose((0, .22, .77))
+    if complete:
+        pen.choose((0, .22, .77))
     first = pen.ring((0, .58, .27), (0, 1, -.25), .045)
     last = pen.ring((0, .82, .22), (0, 1, -.15), .025)
     pen.line(pen.join(first, (.045, .58, .27)), pen.join(last, (.025, .82, .22)))
     pen.choose((0, .7, .25))
-    pen.choose((0, .7, .20))
+    if complete:
+        pen.choose((0, .7, .20))
     return pen.save()
 
 
