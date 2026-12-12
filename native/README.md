@@ -89,15 +89,19 @@ A straight stitch can run through the free side of a return fold, even if
 it started clear. During sewing the solver watches for this and opens the
 flap when needed. A flat, extended flap follows its signed crease. The lift
 pulls equally on the flap and its hinge and eases off as the edges meet.
-Only connected panels get help straightening their seam edges. At a junction
-the corner and the next stitch can move in opposite directions to keep a
-smooth edge from doubling back. These are forces and starting guesses for
-the normal cloth solve.
+Only connected panels get help straightening their seam edges. A corner
+sewn to several different points can move opposite the next stitch to
+keep the edge from doubling back. Two corners beside the same stitch
+share that correction. Splitting a seam repeats the same pair of points
+and adds no corner correction.
 
-During guided sewing, reaching the edge of a contact bound schedules a
-refresh after a full solver sweep. This gives both sides of a shrinking
-seam a turn under the same limits. Each move still has to fit inside its
-bound. Fast motion can still trigger an immediate refresh.
+For a guided fold in free space or a guided garment with seam junctions,
+reaching the edge of a contact bound schedules a refresh after a full
+solver sweep. This gives the stitches a turn under the same limits.
+For independent seams over a body or floor, the solver refreshes before
+the next group of points moves so the cloth can slide as it lands.
+Each move stays inside its bound. Fast motion can still trigger an
+immediate refresh.
 
 If a step would leave the panels crossed, the solver retries a shorter move
 from the previous surface with both edges and their contacts still present.

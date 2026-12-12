@@ -1802,6 +1802,11 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 topologyState=std::make_shared<SceneTopologyState>(SceneTopologyState{topology,particleMaps,seams,authoredFoldAngles});
         }
         const bool guidedSewing=constructionPending_&&!animatedBody&&!seams.folds.empty();
+        // A free fold or competing pulls at a junction need a common
+        // allowance. Independent seams landing on a surface need fresh
+        // contact planes as soon as a point runs out of room to slide.
+        const bool shareBounds=guidedSewing&&(!seams.guidedJunctions.empty()||
+                                             (colliders==0&&!std::isfinite(floorZ)));
         if(guidedSewing)
             seams.guideGuess(trajectory.seed,positions,pinStrength,guess);
         // Inertial guess is itself a DAT update, including hard tool/pin targets.
@@ -2566,10 +2571,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 }
                 if(touching&&lean&&wasExact)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];
                     if(dynamicBounds.hasCandidate[v]&&length(positions.get(v)-dynamicBounds.reference.get(v))>.9*dynamicBounds.radius){
-                        // Both sides of a guided stitch should see the same
-                        // contact planes. Keep clipping to the original ball
-                        // until every color has had a turn to move.
-                        if(guidedSewing)renewAfterSweep=true;
+                        if(shareBounds)renewAfterSweep=true;
                         else {epochReady=false;dynamicEpochValid=false;}}}
                 if(blockObserver)for(uint32_t k=begin;k<end;++k){auto v=topology.colors.ids[k];auto& trace=blockTraces[v];
                     if(trace.vertex==invalidId)continue;trace.datFraction=r.fractions[v];trace.accepted=dx.get(v)*r.fractions[v];

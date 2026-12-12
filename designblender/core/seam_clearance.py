@@ -50,10 +50,10 @@ def separate(positions, rest, triangles, seams, *, locked=None, obstacles=()):
 
     opened, failed = open_groups(pos, _groups(pairs, tris))
     if failed:
-        # Rounding for the saved mesh can make the next stitch cross too.
-        # Give the same clearance check room to open both together.
+        # Rounding can make the next stitch cross too. A later opening
+        # can clear that stitch while the original crossing remains.
         rounded = checks._crossing_pairs(opened.astype(np.float32).astype(float), tris, moving=moving)
-        if len(rounded):
+        if len(rounded) or opened is not pos:
             groups = _groups(np.concatenate(failed), tris, rounded)
             opened, _ = open_groups(opened, groups, together=True)
     return positions if opened is pos else opened

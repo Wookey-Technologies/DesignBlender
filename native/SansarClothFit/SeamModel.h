@@ -67,6 +67,7 @@ class SeamModel {
     std::vector<FoldGuide> folds;
     Csr lifted;
     std::vector<uint8_t> guidedChains;
+    std::vector<uint32_t> guidedJunctions;
     bool watchFolds=false, balanceLift=false;
     bool guideFolds(const Topology&,const Soa3&,const Bvh&);
     void guideGuess(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& guess) const;
