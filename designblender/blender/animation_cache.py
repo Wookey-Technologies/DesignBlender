@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Blender's own Mesh Cache playback, with the drape kept underneath."""
 
+from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -48,9 +50,7 @@ def enabled(obj):
 
 
 def stamp(obj):
-    coordinates = np.empty(len(obj.data.vertices) * 3, np.float32)
-    obj.data.vertices.foreach_get('co', coordinates)
-    digest = hashlib.sha256(coordinates.tobytes())
+    digest = hashlib.sha256(shape_object.local_positions(obj).tobytes())
     for collection, attribute in ((obj.data.loops, 'vertex_index'), (obj.data.polygons, 'loop_total')):
         values = np.empty(len(collection), np.int32)
         collection.foreach_get(attribute, values)
@@ -173,33 +173,78 @@ def invalidate(root):
     modifier = modifier_for(obj, saved)
     if modifier is not None:
         modifier.show_viewport = modifier.show_render = False
-    if root not in _staging:
+    if root in _staging:
+        from . import finished_mesh
+        finished_mesh.simulated(root)
+    else:
         from . import finish_animation
         if finish_animation.active(root):
             finish_animation.stop(root, 'Animation is out of date. Simulate again.')
 
 
+@dataclass
+class _Playback:
+    root: bpy.types.Object
+    uid: int
+    text: str
+    viewport: bool
+    render: bool
+    showing: bool
+    staged: bool = False
+
+
 def playback(root):
     """Keep the playback settings that a temporary edit may disable."""
+    from . import finish_animation
     obj = shape_object.find(root)
     if enabled(obj):
-        modifier = obj.modifiers[MODIFIER]
-        return obj.session_uid, obj[PROPERTY], modifier.show_viewport, modifier.show_render
+        modifier = modifier_for(obj)
+        return _Playback(root, obj.session_uid, obj[PROPERTY], modifier.show_viewport, modifier.show_render,
+                         finish_animation.showing(root))
+
+
+@contextmanager
+def preview(snapshot):
+    """Keep the baked finish and its detail meshes until the edit is committed."""
+    from . import finish_animation
+    if not snapshot or snapshot.staged or not finish_animation.active(snapshot.root):
+        yield
+        return
+    root = snapshot.root
+    _staging.add(root)
+    try:
+        yield
+        snapshot.staged = not enabled(shape_object.find(root))
+    finally:
+        if not snapshot.staged:  # Look-only changes leave the recording enabled.
+            _staging.discard(root)
+
+
+def commit_playback(snapshot):
+    if snapshot and snapshot.staged:
+        from . import finish_animation
+        snapshot.staged = False
+        root = snapshot.root
+        if root in _staging:
+            _staging.remove(root)
+            if not enabled(shape_object.find(root)):
+                finish_animation.stop(root, 'Animation is out of date. Simulate again.')
 
 
 def restore_playback(root, snapshot):
     if snapshot is None:
         return
-    uid, text, viewport, render = snapshot
     obj = shape_object.find(root)
-    if obj is None or obj.session_uid != uid or MODIFIER not in obj.modifiers:
-        return
-    saved = json.loads(text)
-    if (record(obj) == dict(saved, stale=True) and stamp(obj) == saved['shape']
-            and store.same_cloth(root[store.PROPERTY], saved['document'])):
-        obj[PROPERTY] = text
-        modifier = obj.modifiers[MODIFIER]
-        modifier.show_viewport, modifier.show_render = viewport, render
+    saved = json.loads(snapshot.text)
+    modifier = modifier_for(obj)
+    if (modifier and obj.session_uid == snapshot.uid and record(obj) == dict(saved, stale=True)
+            and stamp(obj) == saved['shape'] and store.same_cloth(root[store.PROPERTY], saved['document'])):
+        obj[PROPERTY] = snapshot.text
+        modifier.show_viewport, modifier.show_render = snapshot.viewport, snapshot.render
+        if snapshot.showing:
+            from . import finished_mesh
+            finished_mesh.show(root, True)
+    commit_playback(snapshot)
 
 
 def accept(root, before, after):

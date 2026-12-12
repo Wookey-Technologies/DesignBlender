@@ -62,6 +62,8 @@ def _set_active_fabric(context, fabric_id):
 @persistent
 def _forget_field_edit(*_):
     global _field_edit
+    if _field_edit:
+        _field_edit.commit()
     _field_edit = None
 
 
@@ -80,22 +82,25 @@ def _edit_field(context, key, current, value, read, mutate, reversible=True):
     root = state.root(context)
     stamp = (root.session_uid, root[store.PROPERTY])
     key = (context.window.as_pointer(), root.session_uid, *key)
-    _field_edit = _field_edit.continuing(key, stamp) if _field_edit and reversible else None
+    if not reversible:
+        _forget_field_edit()
+    elif _field_edit:
+        _field_edit = _field_edit.continuing(key, stamp)
     if _field_edit and _field_edit.restores(value):
-        text, playback = _field_edit.snapshot
-        store.save(root, document.loads(text))
-        animation_cache.restore_playback(root, playback)
+        store.save(root, document.loads(_field_edit.snapshot))
+        animation_cache.restore_playback(root, _field_edit.playback)
         _forget_field_edit()
     else:
         current_doc = store.load(root)
         if all(normalized(v) == normalized(value) for v in read(current_doc)):
             return
-        garment = document.loads(_field_edit.snapshot[0]) if _field_edit else current_doc
-        original = _field_edit or FieldEdit(key, normalized(current),
-            (root[store.PROPERTY], animation_cache.playback(root)), stamp)
+        garment = document.loads(_field_edit.snapshot) if _field_edit else current_doc
+        original = _field_edit or FieldEdit(key, normalized(current), root[store.PROPERTY], stamp,
+                                           animation_cache.playback(root) if reversible else None)
         try:
             mutate(garment)
-            store.save(root, garment)
+            with animation_cache.preview(original.playback):
+                store.save(root, garment)
         except ValueError as error:
             bpy.ops.designblender._fabric_report("EXEC_DEFAULT", message=str(error))
             return
@@ -414,10 +419,18 @@ class DESIGNBLENDER_OT_watch_fabric_field(Operator):
     bl_label = "Watch Fabric Field"
     bl_options = {"INTERNAL"}
 
+    placement: bpy.props.BoolProperty()
+    density_root: StringProperty()
+
     def invoke(self, context, event):
+        from . import finished_mesh, placement_tools
+        if self.density_root:
+            self.forget = finished_mesh.watch_density(bpy.data.objects[self.density_root])
+        else:
+            self.forget = placement_tools._forget_field_edit if self.placement else _forget_field_edit
         # Arrow clicks commit on release; a new modal handler would invalidate the button.
         if event.value == 'RELEASE' or event.type in {'RET', 'NUMPAD_ENTER', 'TAB', 'ESC', 'RIGHTMOUSE'}:
-            bpy.app.timers.register(_forget_field_edit)
+            bpy.app.timers.register(self.forget)
             return {"CANCELLED"}
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
@@ -425,7 +438,7 @@ class DESIGNBLENDER_OT_watch_fabric_field(Operator):
     def modal(self, context, event):
         if event.type in {"LEFTMOUSE", "RIGHTMOUSE", "RET", "NUMPAD_ENTER", "ESC", "TAB"}:
             # Defer until Blender has committed the value or restored it on Esc.
-            bpy.app.timers.register(_forget_field_edit)
+            bpy.app.timers.register(self.forget)
             return {"FINISHED", "PASS_THROUGH"}
         return {"PASS_THROUGH"}
 

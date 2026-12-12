@@ -20,10 +20,18 @@ class FieldEdit(NamedTuple):
     original: object
     snapshot: object
     stamp: tuple
+    playback: object = None
+
+    def commit(self):
+        if self.playback:
+            from . import animation_cache
+            animation_cache.commit_playback(self.playback)
 
     def continuing(self, key, stamp):
         """Other fields, documents or external edits end this edit."""
-        return self if self.key == key and self.stamp == stamp else None
+        if self.key == key and self.stamp == stamp:
+            return self
+        self.commit()
 
     def restores(self, value):
         return normalized(value) == self.original

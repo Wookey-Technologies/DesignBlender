@@ -891,6 +891,10 @@ same edge or line again updates its hold and enables it. Splitting a pinned
 edge pins both halves. A dart keeps both sections pinned and leaves the dart
 legs free. Deleting an edge or line removes its pin.
 
+**Join Pieces** keeps a corner where a pinned edge ends. If the seam itself
+is pinned, turn on **Keep join line**. If the pinned edge would cover only
+part of a new edge, match the splits on both sides before joining.
+
 Area outlines follow the flat pattern through Fit, grading and bends. Changing
 the mesh spacing samples the area again. Cutting through a pinned area gives
 each piece its own pin for the part it keeps. Cutting out an unpinned hole

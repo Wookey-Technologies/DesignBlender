@@ -2,16 +2,21 @@
 import math
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import bmesh
 import bpy
 import numpy as np
+from mathutils import Vector
 
 import designblender
+from animation_samples import playback
 from designblender import solver
-from designblender.blender import body, fold_tools, shape_object, state, store
-from designblender.core import checks, document as d, editing, finish, layers, lines, placement, quads, sewing, starters
+from designblender.blender import (animation_cache, body, button_mesh, cloth_drag, finish_animation, finished_mesh,
+                                   fold_tools, game_mesh, pin_view, shape_object, state, store)
+from designblender.core import buttons, checks, document as d, editing, finish, layers, lines, pins, placement, quads, sewing, starters
 from designblender.export import sansar, sansar_v2
 
 
@@ -344,6 +349,51 @@ class LiningTest(unittest.TestCase):
             mesh, x = self.simulate(collider, 5)
             for finding in checks.run_all(g, mesh, x, collider.positions, collider.triangles):
                 self.assertEqual(finding.count, 0, finding.message)
+
+    def test_finished_lining_keeps_its_pins_and_button(self):
+        self.install()
+        self.add(False)
+        root, context = self.root, bpy.context
+        g = store.load(root)
+        shell, lining = g.pieces
+        for p in g.pieces:
+            pins.add_paths(g, [p.outline[0].id])
+            pins.add_area(g, p.id, d.PinArea([[(-.03, 0), (0, .03), (.03, 0), (-.03, 0)]], p.points))
+        buttons.add(g, lining.id, (.04, .04))
+        store.save(root, g)
+        area = next(a for a in context.screen.areas if a.type == 'VIEW_3D')
+        region = next(r for r in area.regions if r.type == 'WINDOW')
+        event = SimpleNamespace(mouse_x=0, mouse_y=0)
+        ray = Vector((.006, -.003, -1)), Vector((0, 0, 1))
+        settings = root.designblender_finish
+        settings.density, settings.quad_size = 0, .03
+        with context.temp_override(area=area, region=region), patch.object(cloth_drag, 'ray', return_value=ray), \
+                patch.object(cloth_drag, 'view_at', return_value=(area, region, None)):
+            context.space_data.shading.show_xray = True
+            for topology in ('TRIANGLES', 'QUADS'):
+                for thick in (False, True):
+                    settings.topology, settings.thickness = topology, thick
+                    playback(root, shape_object.find(root))
+                    finish_animation.follow(root)
+                    self.assertTrue(animation_cache.enabled(button_mesh.find(root)))
+                    self.assertEqual(pin_view.pick(context, event)[0], lining.id)
+                    self.assertEqual(len(pin_view.markers(context, g, root=root)), 4)
+                    box = [(-1e4, -1e4), (1e4, -1e4), (1e4, 1e4), (-1e4, 1e4), (-1e4, -1e4)]
+                    self.assertEqual(set(pin_view.areas(context, root, box)), {shell.id, lining.id})
+
+    def test_game_charts_keep_both_layers_of_a_padded_panel(self):
+        self.install()
+        self.add(False)
+        root = self.root
+        root.designblender_finish.density = 0
+        finished_mesh.create(root, store.load(root))
+        for thick in (False, True):
+            root.designblender_finish.thickness = thick
+            model = game_mesh.read(root, None)
+            self.assertEqual(set(model.chart), {0, 1})
+            self.assertEqual(bool((model.back >= 0).any()), thick)
+            a, b, c = model.surface.flat[model.surface.triangles].transpose(1, 0, 2)
+            self.assertTrue((game_mesh.simplify.cross(b-a, c-a) > 0).all())
 
     def test_padded_panel_welds_in_both_finishes_and_sansar_formats(self):
         self.p.pressure = 20.

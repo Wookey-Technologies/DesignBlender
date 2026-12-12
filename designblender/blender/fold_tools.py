@@ -105,6 +105,7 @@ class _Preview:
     def __init__(self, obj):
         self.obj = obj
         self.before = shape_object.read(obj).positions
+        self.local = shape_object.local_positions(obj)
         self.animation = obj.get(animation_cache.PROPERTY)
         modifier = animation_cache.modifier_for(obj)
         self.playback = (modifier.show_viewport, modifier.show_render) if modifier is not None else None
@@ -121,7 +122,7 @@ class _Preview:
         if not self.moved:
             return
         try:
-            shape_object.move(self.obj, self.before)
+            shape_object.move(self.obj, self.local, local=True)
             if self.animation is not None:
                 self.obj[animation_cache.PROPERTY] = self.animation
                 modifier = animation_cache.modifier_for(self.obj)

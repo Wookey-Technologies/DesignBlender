@@ -297,8 +297,15 @@ def _replace_mesh(obj, data):
         bpy.data.meshes.remove(old)
 
 
-def move(obj, positions):
-    """Set the world position of every vertex."""
+def local_positions(obj):
+    """Keep exact coordinates for Esc, without a round trip through world space."""
+    local = np.empty(3 * len(obj.data.vertices), np.float32)
+    obj.data.vertices.foreach_get("co", local)
+    return local.reshape(-1, 3)
+
+
+def move(obj, positions, *, local=False):
+    """Set every vertex in world space, or restore saved local positions."""
     from . import animation_cache, finished_mesh, simulate, placement_tools
     animation_cache.invalidate(obj.parent)
     try:
@@ -310,9 +317,10 @@ def move(obj, positions):
         placement_tools._report_error(str(error))
         return
     finished_mesh.simulated(obj.parent)
-    world = np.array(world_matrix(obj).inverted())
-    local = positions @ world[:3, :3].T + world[:3, 3]
-    obj.data.vertices.foreach_set("co", local.ravel().astype(np.float32))
+    if not local:
+        world = np.array(world_matrix(obj).inverted())
+        positions = positions @ world[:3, :3].T + world[:3, 3]
+    obj.data.vertices.foreach_set("co", positions.ravel().astype(np.float32, copy=False))
     obj.data.update()
     from . import surface_parts
     surface_parts.moved(obj.parent)

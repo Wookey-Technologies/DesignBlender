@@ -11,7 +11,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from ..core import colorways, document, drape, fabrics, finish, meshing, placement, quads, sewing
+from ..core import colorways, document, drape, fabrics, finish, layers, meshing, placement, quads, sewing
 from . import colorway_look, colorway_tools, fabric_look, graphic_look, shape_object, simulate, state, store
 
 MARK = "designblender_finished"
@@ -66,6 +66,13 @@ def refresh_looks(root, garment):
 
 def _modifier(obj, kind):
     return next((m for m in obj.modifiers if m.type == kind), None) if obj else None
+
+
+@lru_cache(maxsize=32)
+def turned(text, pieces):
+    """Fronts reversed when this mesh was sewn, even if the pattern has changed since."""
+    ids = layers.turned_pieces(document.loads(text), pieces) if text else set()
+    return np.array([pid in ids for pid in pieces], bool)
 
 
 def refresh_graphics(root, piece_ids):
@@ -171,11 +178,35 @@ def _get_density(self):
 
 
 def _set_density(self, value):
+    from . import animation_cache, finish_animation
     self["density"] = value
-    modifier = _modifier(find(self.id_data), "SUBSURF")
+    root = self.id_data
+    modifier = _modifier(find(root), "SUBSURF")
     if modifier:
+        region = bpy.context.region
+        preview = region and region.type == 'UI' and finish_animation.active(root)
+        if preview and root not in animation_cache._staging:
+            bpy.ops.designblender._watch_fabric_field("INVOKE_DEFAULT", density_root=root.name)
         modifier.levels = modifier.render_levels = value
-        _clearance(find(self.id_data))
+        if not preview:
+            _clearance(find(root))
+
+
+def watch_density(root):
+    """Only redo clearance and detach the bake if the slider change sticks."""
+    from . import animation_cache
+    modifier = _modifier(find(root), "SUBSURF")
+    levels, render = modifier.levels, modifier.render_levels
+    animation_cache._staging.add(root)
+
+    def done():
+        animation_cache._staging.discard(root)
+        if modifier.levels == levels:
+            modifier.render_levels = render
+        else:
+            _clearance(find(root))
+
+    return done
 
 
 def _clearance(obj):
