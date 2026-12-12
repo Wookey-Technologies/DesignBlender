@@ -11,18 +11,25 @@ shorter than the openings they join, so they draw the sleeve ends and hem in.
 1. Choose your body's mesh in **DesignBlender > Starters > Body**. Start with
    a standing body with its arms away from its sides. Set Scene **Unit Scale**
    to **1.0**. The body can face any direction about the vertical axis.
-2. Choose **Hooded Jacket**, then **Add**. Human guides measure and place the
+2. Choose **Hooded Jacket**. Turn on **Patch Pockets** for two lower front
+   pockets, then click **Add**. Human guides measure and place the
    jacket on the chosen body. If the guides or openings do not fit, Add
    leaves your work unchanged. Choose **Manual at Cursor** to arrange the
-   pieces yourself with **G/R/S** and pins. See [Dress any body](any-body.md).
+   pieces yourself with **Place Piece** and pins. See [Dress any body](any-body.md).
 3. Open **Adjust Last Operation** with **F9** to change the draft measurements.
    **Length** includes the hem band; **Sleeve Length** includes the cuff.
    **Ease** is extra room around the chest and hem. The cuffs have their own
    girth. Adding ease to the body does not enlarge the rib bands.
-4. Open the **Pattern Editor** and frame the pattern. There are eleven pieces:
-   two fronts, a back, two sleeves, two cuffs, a hem band and three hood panels.
+4. Open the **Pattern Editor** and frame the pattern. The eleven base pieces
+   are two fronts, a back, two sleeves, two cuffs, a hem band and three hood panels.
    The left and right pieces are linked mirrors. The fronts have a zipper
    already sewn from the bottom of the band to the neckline.
+
+**Patch Pockets** adds two linked pieces. Each pocket has a topstitched open
+top. Its sides and bottom sew to an internal line on the front.
+The pockets shrink to clear the zipper, side seams and hem band. On the printed
+pattern, transfer that line to both fronts and cut a mirrored pair of pockets.
+To add a pocket by hand, see [Pockets, loops and linings](reference.md#pockets-loops-and-linings).
 
 ![The jacket pattern has curved sleeve caps and hood sides, a center hood strip, and three narrow rib bands.](images/jacket-pattern.jpg)
 
@@ -43,7 +50,15 @@ If you change their Placement controls, Reset follows those settings instead.
 
 ![The separate panels start clear of the body, with cuffs at the wrists and the crown strip above the head.](images/jacket-start.jpg)
 
-In **Simulation**, turn **Gravity** off, leave **Floor** off, and enable
+With **Patch Pockets**, the shoulders start closer together when there is
+room. This helps them sew before the jacket drops. To restore this bend,
+keep the body selected in **Body** and reset the jacket pieces together.
+Leave **Gravity** and
+**Stop When Settled** on and **Floor** off. Press **Simulate** once. When
+it settles, check that both pockets lie flat outside the fronts and that
+the tops stay open.
+
+For the base jacket, turn **Gravity** off, leave **Floor** off, and enable
 **Stop When Settled**. Click **Simulate** and let this first run stop by itself.
 The panels sew together while staying near their starting height. This can
 take several minutes on a detailed body. Wait for **Settled** even if the
@@ -54,13 +69,14 @@ If the run stops and names a blocked seam, keep **Gravity** off. Inspect
 the paired ends, placement and clearance at that seam. Correct the problem
 before trying again. See [Troubleshooting](troubleshooting.md).
 
-Once the panel says **Settled**, turn **Gravity** on and click **Simulate**
+Once the base jacket says **Settled**, turn **Gravity** on and click **Simulate**
 again. Let the sewn jacket hang and settle.
 
 Run **Checks > Check Garment** with **Show > Simulated**. Require no body
-penetrations, crossing cloth, open seams or flipped seams. The three length
-differences at the cuff and hem joins are intentional gathers: the rib is
-shorter than the main cloth. A length difference elsewhere needs correction.
+penetrations, crossing cloth, open seams, flipped seams or seam length errors.
+Check Garment recognizes the starter's shorter rib cuffs and hem band as
+gathers. If you change their proportions or the ease, check any reported
+length difference against the amount you want to gather.
 
 Inspect the front, both sides, back and above. Sleeves should hang from the
 shoulders, cuffs should draw in at the wrists, and the hem band should sit
@@ -79,11 +95,16 @@ In **Selected Item**, change **Width**, **Color** and **Closed**. Keep **Closed 
 first finished jacket. Opening it changes which part is sewn during the next
 simulation; it does not cut a second opening.
 
-Return to **3D Viewport**. In **DesignBlender > Finished Mesh**, set
-**Density** to **2** and click
-**Create Finished Mesh**. This smooths the sewn drape. Check the neckline,
-underarms, cuffs and hood again; smoothing cannot repair an open seam or a bad
-fit. Turn off **Placement > Human placement guides (optional) > Show Guides** for a clear final view.
+Return to **3D Viewport > DesignBlender > Finished Mesh**. For a jacket
+with pockets, set **Density** to **0** and turn off **Thickness** before
+clicking **Create Finished Mesh**. This keeps the simulated surfaces.
+Smoothing or adding thickness can push a pocket through its front. Inspect
+the layers from both sides. **Check Garment** checks the finished mesh
+against the body but does not check one finished layer against another.
+
+For a jacket without pockets, try **Density 2** to smooth the sewn drape.
+Check the neckline, underarms, cuffs and hood again.
+Turn off **Placement > Human placement guides (optional) > Show Guides** for a clear final view.
 Save the .blend file to keep both the editable pattern and drape.
 
 ![The finished jacket retains its front zipper, contrasting rib bands and rounded hood.](images/jacket-finished.jpg)

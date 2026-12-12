@@ -17,7 +17,7 @@ from .editing import edge_curve
 from .starter_jacket import _around
 from .starters import (
     StarterError, _arc_curves, _arrange_layout, _bisect_scalar, _build_piece, _check_nonnegative, _check_positive,
-    _cubic_from_tangents, _edge_lengths, _set_garment_defaults, _slice_closed_loops, _unit,
+    _cubic_from_tangents, _edge_lengths, _patch_pocket, _place_pockets, _set_garment_defaults, _slice_closed_loops, _unit,
 )
 
 _COLLAR_FLARE = 0.15  # extra length at the collar's outer edge
@@ -66,6 +66,7 @@ def draft_shirt(
     cuff_girth=0.23,
     ease=0.12,
     sleeve_difference=0.0,
+    pockets=False,
 ):
     """Draft the shirt on a simple stand-in body. `neck_girth` is the finished collar."""
     chest = _check_positive(chest_girth, "Chest girth") + _check_nonnegative(ease, "Ease")
@@ -252,8 +253,18 @@ def draft_shirt(
         fabrics.set_piece(garment, [piece.id], particle_distance=round(1.5 * fine, 5))
         piece.interfacing = Interfacing(stretch=2.0, bending=10.0)
 
+    last_row = [right_stand, left_stand]
+    if pockets:
+        # Leave the button band and curved armhole clear.
+        span = min(half_hem, half_chest, curves.bounds(armhole_front)[0][0])
+        width = min(0.12 * size, 0.58 * span, 0.65 * (length - rise + under))
+        if width < 0.07 * size:
+            raise StarterError("The front is too narrow or short for a chest pocket")
+        top = min(0.58 * under, -front_low - 0.025 * size)
+        center = np.array([0.55 * span, top]) - left_shift
+        last_row.append(_patch_pocket(garment, left_front, center, width))
     _arrange_layout(garment, [[right_front, back_piece, left_front], [yoke_piece, right_sleeve, left_sleeve],
-                              [collar_piece, right_cuff, left_cuff], [right_stand, left_stand]])
+                              [collar_piece, right_cuff, left_cuff], last_row])
     place(garment, _stand_in(half_shoulder, neck, size, sleeve), facing_y=1)
     document.validate(garment)
     return garment
@@ -612,6 +623,7 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
         offset = 0.05 * radius * front if sign > 0 else np.zeros(3)
         piece.placement = Placement(guide=front_guide.id, around=front_angle + sign * line / front_guide.start_radius,
                                     height=shoulder - highest(piece), location=tuple(offset))
+    _place_pockets(garment, by)
     for piece in (yoke, back):
         piece.placement = Placement(guide=barrel.id, around=front_angle + math.pi,
                                     height=shoulder - highest(piece), wrap=min(1.0, (2.25 * r / width) ** 4))

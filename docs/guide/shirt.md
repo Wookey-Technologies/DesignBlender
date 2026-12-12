@@ -17,6 +17,8 @@ areas even if **Check Garment** is clear.
 
 1. In **DesignBlender > Starters**, choose a **Body** with a neck and two
    arms held away from its sides. Choose **Shirt** and click **Add**.
+   For a topstitched patch pocket on the wearer's left, turn on **Chest Pocket**
+   before adding the shirt or in **Adjust Last Operation** (F9).
    The body can face any direction around the vertical axis. For a different
    shape or pose, use **Manual at Cursor** and
    [place the pieces yourself](any-body.md). The manual shirt keeps its

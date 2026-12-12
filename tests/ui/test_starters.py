@@ -440,6 +440,31 @@ def test_starters_hooded_jacket_and_undo(ui):
     ui.area.spaces.active.show_region_ui = False
 
 
+def test_starters_patch_pockets_and_undo(ui):
+    _clear_extra_objects()
+    settings = bpy.context.scene.designblender_starters
+    settings.starter = 'hooded_jacket'
+    yield from _setup_3d_view(ui, target=(0, 0, 0), distance=2.4)
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    assert not settings.pockets
+    ui.screenshot('starters_pockets_before')
+    for down in (118, 143):  # Patch Pockets, then Add
+        ui.at = sidebar.x + 57, sidebar.y + sidebar.height - down
+        ui.send('MOUSEMOVE', 'NOTHING')
+        yield
+        yield from ui.key('LEFTMOUSE')
+    yield
+    g = ui.garment()
+    assert {p.name for p in g.pieces if p.name.endswith(' Pocket')} == {'Left Pocket', 'Right Pocket'}
+    ui.screenshot('starters_patch_pockets')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context) is None
+    bpy.context.scene.designblender_starters.pockets = False
+    ui.area.spaces.active.show_region_ui = False
+
+
 def test_starters_shirt_fold_and_undo(ui):
     _clear_extra_objects()
     bpy.context.scene.designblender_starters.starter = 'shirt'
