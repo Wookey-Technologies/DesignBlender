@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 
 from .. import solver
-from ..core import colorways, steam
+from ..core import colorways, layers, steam
 from ..core.meshing import SeamChain
 from . import cloth_drag, drape_record, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
 
@@ -34,10 +34,11 @@ def obstacle(root):
     # Locked surface stitches cannot close at a different garment's thickness.
     chains = [c for c in chains if not c.gap]
     sewn = [(c.a, c.b) for c in chains]
+    levels = layers.contact_layers(garment, pieces)
     data = solver.ClothInput(shape.positions, rest, shape.triangles, shape.rest[shape.triangles],
         np.ones(len(rest), bool),
         sewn, fabrics, np.asarray(assigned)[owners],
-        layers=[pieces[i].layer for i in owners], seam_info=solver.seam_information(garment, chains))
+        layers=[levels[i] for i in owners], seam_info=solver.seam_information(garment, chains))
     return SimpleNamespace(root=root.name, root_uid=root.session_uid, shape=obj.name,
         mesh=obj.data.session_uid, count=len(rest), saved=root[store.PROPERTY], data=data,
         root_matrix=shape_object.world_matrix(root), shape_matrix=shape_object.world_matrix(obj))

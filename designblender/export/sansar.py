@@ -6,13 +6,13 @@ this module welds seam pairs, packs pattern coordinates for corner rest and UVs,
 checks Sansar's format limits, and embeds + verifies the SCLTHP01 payload.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
 
 from . import sansar_glb, sansar_payload
-from ..core import editing, sewing, tacks
+from ..core import editing, layers, sewing, tacks
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 
 MAX_COORDINATE = 100.0  # meters
@@ -125,6 +125,7 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
             "Move it closer to the origin before exporting."
         )
 
+    mesh = replace(mesh, triangles=layers.oriented_triangles(garment, mesh))
     triangles = vertex_to_particle[mesh.triangles]
     _check_topology(pieces, mesh, welded_pos, triangles)
 

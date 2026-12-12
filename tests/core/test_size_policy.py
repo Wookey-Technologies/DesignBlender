@@ -28,6 +28,7 @@ _READERS = {
     'graphics': 'find on_cloth pick overlaps',
     'held_points': 'attachment_points',
     'hardware': 'find problems is_image frames',
+    'layers': 'contact_layers turned_pieces oriented_triangles',
     'lines': 'check_line check_curved_line',
     'meshing': 'build',
     'mirror_sewing': 'image side_image with_images mirrors_itself',
@@ -93,6 +94,7 @@ EXEMPT['body_seams.synchronize'] = 'Changes an independent surface pattern befor
 EXEMPT.update((f'mirror_sewing.{name}', 'Decides in the shown size what the image is, then calls shared edits.') for name in
               'sew slide align_zippers add_stitch set_stitch add_attachment mirror_copy'.split())
 EXEMPT['draft_edits.extend_line'] = 'Checks that every size meets the same edge, then makes one shared edit.'
+EXEMPT['layers.add_layer'] = 'Chooses one layout across all sizes, then makes one shared edit.'
 EXEMPT['starters.merge_garment'] = 'Dispatches the complete merge to colorways.merge and sizes.merge.'
 EXEMPT.update((f'colorways.{name}', 'Look-only edit: never writes geometry or size records.') for name in
               'sync switch add duplicate rename reorder remove use_fabric_in_all validate copy_looks'.split())

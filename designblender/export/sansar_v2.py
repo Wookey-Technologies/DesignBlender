@@ -2,13 +2,13 @@
 """Prepare physical garment data and finish an ordinary GLB as cloth v2."""
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
 
 from .. import solver
-from ..core import buttons, curves, editing, measure, sewing, tacks
+from ..core import buttons, curves, editing, layers, measure, sewing, tacks
 from ..core.seam_gaps import MAX_SEAM_GAP
 from ..solver import tacks as tack_hold
 from . import sansar, sansar_glb as glb, sansar_v2_bands, sansar_v2_check
@@ -23,8 +23,11 @@ class Garment(sansar.WeldedGarment):
     lists: list
 
 
-def _fold(value):
-    return dict(angle=value.angle, direction=value.direction)
+def _fold(value, turned=False):
+    direction = value.direction
+    if turned:
+        direction = 'valley' if direction == 'mountain' else 'mountain'
+    return dict(angle=value.angle, direction=direction)
 
 
 def _runs(segments):
@@ -138,6 +141,8 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     binding, welded_pos = sansar._weld(pieces, mesh, positions, closed)
     if facing == '-Y':
         welded_pos[:, :2] *= -1
+    turned = layers.turned_pieces(garment, mesh.pieces)
+    mesh = replace(mesh, triangles=layers.oriented_triangles(garment, mesh))
     triangles = binding[mesh.triangles]
     sansar._check_topology(pieces, mesh, welded_pos, triangles)
     if (np.abs(welded_pos) > 100).any():
@@ -161,7 +166,8 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
 
     fabrics, assigned = _fabrics(garment, pieces, warnings)
     ext = dict(schemaVersion=2, mesh=0, particleCount=len(welded_pos), fabrics=fabrics,
-               pieces=[dict(name=p.name, id=p.id, fabric=f, grain=p.grain, layer=p.layer, pressure=p.pressure)
+               pieces=[dict(name=p.name, id=p.id, fabric=f, grain=p.grain, layer=p.layer,
+                            pressure=-p.pressure if p.id in turned else p.pressure)
                        for p, f in zip(pieces, assigned)])
     if body is not None:
         ext['body'] = dict(kind='custom', pose='bind', **{k: body[k] for k in ('meshSha256', 'clearance') if k in body})
@@ -170,7 +176,8 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     closed_ids = {id(c) for c in closed}
     for chain in chains:
         seam = seam_by_id[chain.seam]
-        item = dict(name=seam.id, id=seam.id, fold=_fold(seam.fold))
+        piece = mesh.pieces[mesh.vertex_piece[chain.a[0]]]
+        item = dict(name=seam.id, id=seam.id, fold=_fold(seam.fold, piece in turned))
         a, b = _dart_tip(garment, mesh, seam, chain)
         a, b = binding[a], binding[b]
         if id(chain) in closed_ids:
@@ -202,7 +209,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             segments = [(binding[a], binding[b]) for edge in line.edges if edge.id in mesh.edge_vertices
                         for a, b in zip(mesh.edge_vertices[edge.id][:-1], mesh.edge_vertices[edge.id][1:])]
             for path in _runs(segments):
-                folds.append(dict(name=line.id, id=line.id, particles=listing(path), fold=_fold(line.fold)))
+                folds.append(dict(name=line.id, id=line.id, particles=listing(path), fold=_fold(line.fold, piece.id in turned)))
     attachments = []
     metric = corner_rest.astype(np.float32).astype(float)
     u, v = metric[:, 1] - metric[:, 0], metric[:, 2] - metric[:, 0]

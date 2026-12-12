@@ -14,7 +14,7 @@ from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_
 from gpu_extras.batch import batch_for_shader
 from mathutils import Euler, Quaternion, Vector, geometry
 
-from ..core import body_guides, document, meshing, placement, starter_jacket, surface_seams
+from ..core import body_guides, document, layers, meshing, placement, starter_jacket, surface_seams
 from ..core.body_guides import matrix_to_quat
 from ..core.document import Guide, Placement
 from ..core.placement import guide_frame
@@ -905,6 +905,14 @@ class DESIGNBLENDER_OT_reset_placement(Operator):
         if not reset_ids:
             self.report({"ERROR"}, "Selected pieces are not placed in 3D")
             return {"CANCELLED"}
+        from . import fold_tools
+        folded = set(fold_tools.folded(root))
+        if folded:
+            creased = {p.id for p in garment.pieces if any(line.id in folded for line in p.lines)}
+            stacks = layers._stacks(garment, creased)
+            if any(stacks[pid] - set(reset_ids) for pid in creased.intersection(reset_ids)):
+                self.report({'WARNING'}, "Select the folded layers together before resetting their placement")
+                return {'CANCELLED'}
         try:
             mesh, positions, left_out = shape_object.starting_shape(root, garment, reset_ids)
             positions = starter_jacket.starting_positions(garment, mesh, positions, reset_ids)
