@@ -127,6 +127,8 @@ def run_all():
         area.spaces.active.show_region_toolbar = True
         area.spaces.active.show_region_ui = False
         bpy.context.scene.designblender.garment = None
+        # The scene's collision body survives removal of the previous garment.
+        bpy.context.scene.designblender.body = None
         for root in store.roots(bpy.context.scene):
             for obj in list(root.children_recursive):
                 bpy.data.objects.remove(obj, do_unlink=True)

@@ -2,6 +2,7 @@
 """Runs a simulation in a background thread, so the caller stays responsive."""
 
 import threading
+from time import perf_counter
 
 import numpy as np
 
@@ -11,18 +12,16 @@ from ..core.seam_gaps import MAX_SEAM_GAP, StallHistory
 
 STEP = 1 / 120  # seconds of cloth time
 # The garment is at rest when 95% of every piece moves less than this fraction of
-# the largest piece's diagonal, over this many steps: about 1 mm for a skirt.
+# the largest piece's diagonal over half a second: about 1 mm for a skirt.
 # A few points keep twitching, so a limit for all would never hold.
 _STILL = 1.5e-3
-_STILL_STEPS = 60
 _HANG_WINDOW = 4
 _HANG_LIMIT = 36
 _DENSE_LIMIT = 12  # a coupled solve gets much costlier on a fine mesh
 _HANG_STILL = .0005  # meters in the solver's working scale
 _FIT_RATE = .10  # at most ten percentage points per second of cloth time
 # Give the solver a full chance to report a stall, starting at its first sample.
-_SEW_LIMIT = 1 + StallHistory.WARMUP + StallHistory.WINDOW
-_GRAVITY_STEPS = 60  # half a second to put the weight on the new joins
+_SEW_SECONDS = (StallHistory.WARMUP + StallHistory.WINDOW) * STEP
 
 
 def _between(before, after, fraction):
@@ -43,10 +42,14 @@ class Runner:
     """
 
     def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None, animation=False, winds=(),
-                 stop_when_settled=False, fit=(1., 1.)):
+                 stop_when_settled=False, fit=(1., 1.), *, substeps=120, iterations=4, still=_STILL):
         self.state = "starting"
         self.error = ""
         self.steps = 0
+        self.step_ms = 0.
+        self.substeps = substeps
+        self._iterations = iterations
+        self._still = still
         self.revision = self.shown_revision = self.shown_steps = 0
         self.shown_busy = False
         self.shown_scale, self.fit_target = fit
@@ -312,6 +315,12 @@ class Runner:
                        if not (data.locked[a].all() and data.locked[b].all())]
             applied = 0. if movable else gravity
             simulation = backend.start(data, bodies, applied, floor)
+            if self._iterations != 4:
+                simulation.set_iterations(self._iterations)
+            dt = 1 / self.substeps
+            half_second = round(self.substeps / 2)
+            sew_limit = 1 + round(_SEW_SECONDS * self.substeps)
+            elapsed = 0.
             # Start can join close edges. Ask the solver before the first step,
             # including for a resumed drape or a pocket with a deliberate gap.
             self.sewing = bool(movable) and not simulation.sewn()
@@ -336,7 +345,7 @@ class Runner:
                 contact = floor + data.thickness + .0015 * data.working_unit()
             pinned = bool(getattr(data, 'pins', ()))
             # Frozen edges still give a panel its size.
-            still = _STILL * max((np.linalg.norm(np.ptp(data.rest[groups == k], axis=0)) for k in active), default=0)
+            still = self._still * max((np.linalg.norm(np.ptp(data.rest[groups == k], axis=0)) for k in active), default=0)
             before, since = None, 0
             blowing = False
             wanted_wind = applied_wind = None
@@ -375,8 +384,8 @@ class Runner:
                     self.sewing, assisting, ramp = True, False, 0
                 force = 0. if self.sewing else gravity
                 if ramp:
-                    force *= ramp / _GRAVITY_STEPS
-                    ramp = ramp + 1 if gravity and ramp < _GRAVITY_STEPS else 0
+                    force *= ramp / half_second
+                    ramp = ramp + 1 if gravity and ramp < half_second else 0
                 # An edit starts a fresh stall observation even at zero force.
                 if gravity_changed or force != applied:
                     simulation.set_gravity(force)
@@ -399,16 +408,19 @@ class Runner:
                     before = None
                 fitting = False
                 if target != scale:
-                    requested = scale + float(np.clip(target - scale, -_FIT_RATE * STEP, _FIT_RATE * STEP))
+                    requested = scale + float(np.clip(target - scale, -_FIT_RATE * dt, _FIT_RATE * dt))
                     previous = scale
                     scale = simulation.set_rest_scale(requested)
                     self.tight = scale > requested + 1e-8
                     fitting = abs(scale - previous) > 1e-8
                     if fitting:
                         before = None
-                simulation.step(STEP)
+                started = perf_counter()
+                simulation.step(dt)
                 self.steps += 1
                 positions = simulation.positions()
+                elapsed += perf_counter() - started
+                self.step_ms = 1000 * elapsed / self.steps
                 with self._lock:
                     self._latest = positions
                     self._latest_scale = self.rest_scale = scale
@@ -420,7 +432,7 @@ class Runner:
                     joined = simulation.sewn()
                     # Weight can help a slow join once every moving seam is
                     # close enough to weld. Handling starts a fresh wait.
-                    late = self.steps - sewing_since >= _SEW_LIMIT
+                    late = self.steps - sewing_since >= sew_limit
                     if not joined and (mixed or late):
                         if gaps is None:
                             gaps = sewing.seam_gaps(data, sewing.details(data), movable)
@@ -438,7 +450,7 @@ class Runner:
                 since += 1
                 if before is None:
                     before, since = positions, 0
-                elif since == _STILL_STEPS:
+                elif since == half_second:
                     moved = np.linalg.norm(positions - before, axis=1)
                     resting = simulation.sewn() and all(
                         np.percentile(moved[piece], 95) < still for piece in moving)

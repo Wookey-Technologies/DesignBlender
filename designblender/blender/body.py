@@ -137,7 +137,14 @@ def read(context, obj, require_closed=True, report=None):
         digest.update(np.asarray(evaluated.matrix_world).tobytes())
         key = (obj.session_uid, require_closed, digest.digest())
         if key not in _cache:
-            _cache[key] = _read(context, mesh, evaluated.matrix_world, obj.name, require_closed)
+            surface, message, reported = _read(context, mesh, evaluated.matrix_world, obj.name, require_closed)
+            # Blender can enumerate identical polygons in different orders.
+            # Contact normals and BVH ties depend on face order. Keep the
+            # original rows for saved fingerprints and the winding for contact.
+            faces = surface.triangles
+            keys = np.sort(faces, axis=1)
+            surface.collision_order = np.lexsort((*faces.T[::-1], *keys.T[::-1]))
+            _cache[key] = surface, message, reported
         _cache.move_to_end(key)
         while len(_cache) > 4:
             _cache.popitem(last=False)

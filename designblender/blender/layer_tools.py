@@ -95,7 +95,8 @@ def _prepare(context, root, garment, sources, edges, outside):
         shape = shape_object.read(obj)
         stamp = obj.data.get(shape_object._TOPOLOGY)
         if stamp is None:
-            stamp = shape_object.topology_stamp(meshing.build(garment, cdt, shape.pieces))
+            stamp = shape_object.topology_stamp(meshing.build(
+                garment, cdt, shape.pieces, spacing_scale=shape_object.mesh_spacing(obj)))
         if (stamp != shape_object.topology_stamp(shape) or len(obj.data.polygons) != len(shape.triangles)
                 or any(edge.is_loose for edge in obj.data.edges)):
             raise editing.EditError("The cloth topology was edited. Undo the mesh edits before adding a layer")
@@ -126,7 +127,7 @@ def _prepare(context, root, garment, sources, edges, outside):
     # An edge sewn elsewhere can give the two panels different triangulations.
     # Use their common pattern coordinates, never their vertex numbers.
     created = [p.id for p in copies]
-    mesh = meshing.build(garment, cdt, [*old.pieces, *created])
+    mesh = meshing.build(garment, cdt, [*old.pieces, *created], spacing_scale=old.spacing_scale)
     original = drape.Shape(old.pieces, old.vertex_piece, old.rest, old.triangles, positions)
     result, _ = drape.transfer(original, mesh)
     raised = replace(original, positions=lifted)

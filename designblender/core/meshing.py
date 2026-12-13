@@ -29,9 +29,14 @@ class MeshError(ValueError):
     """The pattern cannot be meshed. The message names the piece or seam."""
 
 
-def spacing_message(name, area):
+def spacing_message(name, area, spacing_scale=1.):
     """Minimum spacing for the point budget, rounded up in scene units."""
     minimum = math.ceil(math.sqrt(area / MAX_PIECE_VERTICES) * 1e9) / 1e6
+    if spacing_scale != 1.:
+        distance = math.ceil(minimum / spacing_scale * 1000) / 1000
+        return (f"{name}: effective spacing must be at least {minimum:.9g} mm. "
+                f"At {spacing_scale:.0%} Particle Spacing, set the garment's Particle Distance "
+                f"to at least {distance:g} mm.")
     return f"{name}: use a particle distance of at least {minimum:.9g} mm for a piece this size."
 
 
@@ -57,17 +62,21 @@ class GarmentMesh:
     edge_vertices: dict  # edge ID -> vertices from its start to its end
     pattern: dict | None = None  # material landmarks for carrying a drape
     seam_ends: dict | None = None  # span ends along each paired walk, for hardware
+    spacing_scale: float = 1.  # simulation spacing relative to the garment default
 
 
-def build(garment, cdt, pieces=None, *, piece_mesher=None, match_breaks=True):
+def build(garment, cdt, pieces=None, *, piece_mesher=None, match_breaks=True, spacing_scale=1.):
     """Mesh every piece that is not off, and pair up the enabled seams.
 
     `pieces` limits this to some piece IDs. Seams to other pieces are left out.
+    A spacing scale leaves explicit piece distances and cut tolerances alone.
     Disable break matching only to recover the layout of older saved cloth.
     """
+    if not math.isfinite(spacing_scale) or spacing_scale <= 0:
+        raise MeshError("Particle spacing must be positive")
     pieces = [p for p in garment.pieces
               if p.state != "off" and (pieces is None or p.id in pieces)]
-    outlines = _Edges(garment, pieces)
+    outlines = _Edges(garment, pieces, spacing_scale)
     seams = [
         s for s in garment.seams
         if s.enabled and all(span.edge in outlines.curve for span in s.a + s.b)
@@ -107,6 +116,7 @@ def build(garment, cdt, pieces=None, *, piece_mesher=None, match_breaks=True):
         np.concatenate(triangle_piece) if rest else np.empty(0, int),
         chains,
         edge_vertices,
+        spacing_scale=spacing_scale,
     )
     from . import drape
     mesh.pattern = drape.pattern(garment)
@@ -229,13 +239,14 @@ def _separate_sewn_edges(mesh, layers):
 class _Edges:
     """Curves, lengths and cut positions of every edge being meshed."""
 
-    def __init__(self, garment, pieces):
+    def __init__(self, garment, pieces, spacing_scale=1.):
         self.curve, self.length, self.cuts, self.spacing, self.ends = {}, {}, {}, {}, {}
         self.piece_spacing, self.owner = {}, {}
+        self.spacing_scale = spacing_scale
         self.unit = garment.particle_distance / 0.01
         self.merge_distance = MERGE_DISTANCE * self.unit
         for piece in pieces:
-            spacing = piece.particle_distance or garment.particle_distance
+            spacing = piece.particle_distance or garment.particle_distance * spacing_scale
             # Resolve narrow folded strips even after the particle distance grows.
             folds = []
             fold_ends = set()
@@ -515,7 +526,8 @@ def _sample_piece(piece, edges, counts):
     spacing = round(edges.piece_spacing[piece.id] / edges.unit, 12)
     area = abs(_signed_area(loops[0]))
     if area / spacing**2 > MAX_PIECE_VERTICES:
-        raise MeshError(spacing_message(piece.name, area * edges.unit**2))
+        scale = 1. if piece.particle_distance else edges.spacing_scale
+        raise MeshError(spacing_message(piece.name, area * edges.unit**2, scale))
 
     return points, segments, samples, loops, spacing
 

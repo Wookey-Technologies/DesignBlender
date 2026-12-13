@@ -36,6 +36,7 @@ class Body:
 
     positions: np.ndarray  # (n, 3)
     triangles: np.ndarray  # (m, 3)
+    collision_order: np.ndarray | None = None  # stable face indices when the source enumerates faces arbitrarily
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,9 @@ class ClothInput:
 class Simulation(Protocol):
     """A running simulation. Use it from one thread at a time."""
 
+    def set_iterations(self, iterations: int) -> None:
+        """Passes over cloth and contacts per ordinary step."""
+        ...
     def step(self, seconds: float) -> None: ...
     def hang(self, iterations: int) -> np.ndarray:
         """Relax the sewn cloth together. Return a checked shape or raise SolverError."""
@@ -187,7 +191,7 @@ def free_motion_damping():
     """Velocity decay per second, measured on a freely coasting sheet."""
     from .runner import STEP
 
-    # The sheet keeps 98.5% of its speed per step, above the settling range.
+    # The sheet keeps 98.5% of its speed per 1/120 second, above the settling range.
     return -math.log(.985) / STEP
 
 

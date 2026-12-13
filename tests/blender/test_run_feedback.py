@@ -11,10 +11,10 @@ import numpy as np
 
 import designblender
 from designblender import solver
-from designblender.blender import (check_tools, drape_record, drape_run, fabric_panels, fit_map,
+from designblender.blender import (check_tools, cloth_drag, drape_record, drape_run, fabric_panels, fit_map,
                                    outfit, pin_tools, seam_view, shape_object, simulate, state, store)
 from designblender.blender.delaunay import cdt
-from designblender.core import document, meshing, pins, sizes
+from designblender.core import checks, document, drape, meshing, pins, sizes
 from designblender.solver import sansar_clothfit
 from samples import add_rectangle, two_panels
 from test_outfit import Run, wait
@@ -101,6 +101,139 @@ class RunFeedbackTest(unittest.TestCase):
     def change_bend(self):
         self.scene.designblender_fabric.fabric_bend_warp += 12
         fabric_panels._forget_field_edit()
+
+    def test_quality_and_custom_values_stay_with_the_scene(self):
+        settings = self.scene.designblender_simulation
+        self.assertEqual(settings.quality, 'NORMAL')
+        self.assertEqual((settings.spacing, settings.substeps, settings.iterations), (100, 120, 4))
+        self.assertAlmostEqual(settings.settle, .15)
+        for field in ('spacing', 'substeps', 'iterations', 'settle'):
+            settings.quality = 'FINAL'
+            self.assertEqual(settings.quality, 'FINAL')
+            value = getattr(settings, field)
+            setattr(settings, field, value / 2 if field == 'settle' else value + 1)
+            self.assertEqual(settings.quality, 'CUSTOM')
+        changed = settings.settle
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'quality.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+            settings.quality = 'NORMAL'
+            bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+            settings = bpy.context.scene.designblender_simulation
+            self.assertEqual(settings.quality, 'CUSTOM')
+            self.assertEqual(settings.settle, changed)
+            settings.quality = 'NORMAL'
+            self.assertEqual((settings.spacing, settings.substeps, settings.iterations), (100, 120, 4))
+            self.assertAlmostEqual(settings.settle, .15)
+            settings.spacing += 1
+            self.assertEqual(settings.quality, 'CUSTOM')
+            settings.spacing -= 1
+            self.assertEqual(settings.quality, 'NORMAL')
+
+    def test_preview_changes_the_drape_mesh_until_the_next_simulation(self):
+        settings = self.scene.designblender_simulation
+        settings.quality = 'PREVIEW'
+        root, run = self.sheet()
+        original = root[store.PROPERTY]
+        normal = meshing.build(store.load(root), cdt)
+        self.assertLess(len(run.mesh_data.rest), len(normal.rest))
+        self.assertEqual(run.runner.substeps, settings.substeps)
+        wait(lambda: run.runner.state in {'settled', 'failed'})
+        self.assertEqual(run.runner.state, 'settled', run.runner.error)
+        self.assertEqual(run.runner.steps, 1 + settings.substeps // 2)
+        self.assertEqual(run.modal(bpy.context, TIMER), {'FINISHED'})
+        self.assertEqual(root[store.PROPERTY], original)
+        settings.quality = 'NORMAL'
+        shown, _, _ = shape_object.starting_shape(root, store.load(root))
+        np.testing.assert_array_equal(shown.rest, run.mesh_data.rest)
+        next_run, _ = self.start(root)
+        np.testing.assert_array_equal(next_run.mesh_data.rest, normal.rest)
+        np.testing.assert_array_equal(next_run.mesh_data.triangles, normal.triangles)
+        wait(lambda: next_run.runner.state in {'settled', 'failed'})
+        self.assertEqual(next_run.runner.state, 'settled', next_run.runner.error)
+        self.assertEqual(next_run.modal(bpy.context, TIMER), {'FINISHED'})
+        self.assertEqual(shape_object.mesh_spacing(shape_object.find(root)), 1.)
+
+    def test_final_keeps_the_mesh_when_new_triangles_cut_through_a_fold(self):
+        g = document.new_garment('Folded layers')
+        g.particle_distance = .04
+        add_rectangle(g, 'Inside', .24, .24).particle_distance = .04
+        add_rectangle(g, 'Outside', .24, .24)
+        root = store.create(bpy.context, g)
+        mesh = meshing.build(g, cdt)
+        # Both layers follow the same sharp ridge. Only the outside would
+        # resample it, bridging across the ridge on the inside.
+        x, y = mesh.rest.T
+        positions = np.column_stack((x, y, .5 - abs(x - .12) + .004 * mesh.vertex_piece))
+        obj = shape_object.show(root, mesh, positions)
+        drape_record.write(obj.data, None, positions, True)
+        fine = meshing.build(g, cdt, spacing_scale=.9)
+        crossed, _ = drape.transfer(shape_object.read(obj), fine)
+        self.assertGreater(checks.check_cloth_crossings(crossed, fine.triangles).count, 0)
+        self.scene.designblender_simulation.quality = 'FINAL'
+        run, messages = self.start(root)
+        self.assertIn('crossing a fold', ' '.join(messages))
+        self.assertEqual(run.runner.substeps, 150)
+        self.assertEqual(run.mesh_data.spacing_scale, 1.)
+        np.testing.assert_array_equal(run.mesh_data.triangles, mesh.triangles)
+        wait(lambda: run.runner.steps >= 3 or run.runner.state == 'failed')
+        self.assertGreaterEqual(run.runner.steps, 3, run.runner.error)
+        run.runner.stop()
+        self.assertEqual(run.modal(bpy.context, TIMER), {'FINISHED'})
+        self.assertEqual(shape_object.mesh_spacing(obj), 1.)
+        self.assertFalse(checks.check_cloth_crossings(shape_object.read(obj).positions, mesh.triangles).count)
+
+    def test_fit_map_and_picking_wait_for_the_first_pose_on_the_new_mesh(self):
+        self.scene.designblender_fit_map.mode = 'STRETCH'
+        self.scene.designblender_simulation.quality = 'FINAL'
+        root, run = self.sheet()
+        obj = shape_object.find(root)
+        self.assertFalse(run.fit_display.prepare(self.scene.designblender_fit_map))
+        event = SimpleNamespace(mouse_x=0, mouse_y=0)
+        with patch.object(cloth_drag, 'view_at', return_value=None) as view:
+            self.assertFalse(run.drag.press(bpy.context, event, obj))
+            view.assert_not_called()
+        wait(lambda: run.runner.state in {'settled', 'failed'})
+        self.assertEqual(run.runner.state, 'settled', run.runner.error)
+        drape_run.show(run, run.runner.take_positions(), run.runner)
+        bpy.context.view_layer.update()
+        self.assertIs(fit_map.current(bpy.context), run.fit_display)
+        self.assertIs(seam_view.current(bpy.context), run.sewing)
+        self.assertTrue(run.fit_display.prepare(self.scene.designblender_fit_map))
+        self.assertEqual(len(run.fit_display.loops), len(obj.data.loops))
+        self.assertEqual(len(obj.data.vertices), len(run.mesh_data.rest))
+        with patch.object(cloth_drag, 'view_at', return_value=None) as view:
+            run.drag.press(bpy.context, event, obj)
+            view.assert_called_once()
+
+    def test_final_keeps_sewn_frozen_points_while_another_panel_moves(self):
+        g = document.new_garment('Frozen seam')
+        g.particle_distance = .03
+        left, right, loose = [add_rectangle(g, name, .15, .18) for name in ('Left', 'Right', 'Loose')]
+        left.state = right.state = 'frozen'
+        g.seams.append(document.Seam(g.new_id('seam'), [document.Span(left.outline[1].id)],
+                                     [document.Span(right.outline[3].id, 1, 0)]))
+        root = store.create(bpy.context, g)
+        mesh = meshing.build(g, cdt, spacing_scale=1.1)
+        x, y = mesh.rest.T
+        positions = np.column_stack((x + .15 * mesh.vertex_piece, y,
+                                     .5 + .02 * np.cos(70 * y) + .2 * (mesh.vertex_piece == 2)))
+        obj = shape_object.show(root, mesh, positions)
+        drape_record.write(obj.data, None, positions, True)
+        before = shape_object.read(obj).positions
+        self.scene.designblender_simulation.quality = 'FINAL'
+        run, messages = self.start(root)
+        self.assertIn('frozen cloth', ' '.join(messages))
+        self.assertEqual(run.mesh_data.spacing_scale, 1.1)
+        wait(lambda: run.runner.steps >= 3 or run.runner.state == 'failed')
+        self.assertGreaterEqual(run.runner.steps, 3, run.runner.error)
+        run.runner.stop()
+        self.assertEqual(run.modal(bpy.context, TIMER), {'FINISHED'})
+        after = shape_object.read(obj).positions
+        locked = mesh.vertex_piece != mesh.pieces.index(loose.id)
+        np.testing.assert_array_equal(before[locked], after[locked])
+        chain = mesh.chains[0]
+        np.testing.assert_array_equal(after[chain.a], after[chain.b])
 
     def test_fabric_restart_keeps_live_pin_addition_and_deletion_in_each_size(self):
         for remove in (False, True):

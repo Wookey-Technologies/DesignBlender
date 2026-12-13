@@ -474,7 +474,7 @@ def _check_shape(root, garment):
     shape_object.check_transform(root)
     shape_object.check_transform(obj)
     shape = shape_object.read(obj)
-    mesh = meshing.build(garment, cdt, shape.pieces)
+    mesh = meshing.build(garment, cdt, shape.pieces, spacing_scale=shape_object.mesh_spacing(obj))
     kept = drape.reuse(shape, mesh)
     if kept is not None:
         return kept, shape.positions

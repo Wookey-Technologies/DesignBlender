@@ -64,6 +64,7 @@ struct dbs_session
     double restScale = 1;
     std::vector<double> triangleScales;
     uint32_t animationRefusals = 0, profileSteps = 0;
+    uint32_t iterations = 4;
     bool started = false;
 };
 
@@ -159,7 +160,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 35; }
+DBS_API uint32_t dbs_version() { return 40; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -393,12 +394,13 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
                 interior[side] |= edge->second.faces == 2;
             }
         chain.permanent = interior[0] || interior[1];
+        chain.joinsLayers = !s->layers.empty() && s->layers[ea->second.face] != s->layers[eb->second.face];
         if (chain.permanent)
         {
             chain.surfaceSide = interior[1] ? 1 : 0;
             if (interior[0] && interior[1] && !s->layers.empty())
                 chain.surfaceSide = s->layers[ea->second.face] < s->layers[eb->second.face] ? 0 : 1;
-            if (!s->layers.empty() && s->layers[ea->second.face] != s->layers[eb->second.face])
+            if (chain.joinsLayers)
                 chain.side = s->layers[ea->second.face] > s->layers[eb->second.face] ? 1 : -1;
             chain.gap = 2 * s->cloth.halfThickness + .0015;
         }
@@ -744,6 +746,14 @@ DBS_API int dbs_animation_holds(dbs_session* s, const double* xyz, uint32_t coun
     });
 }
 
+DBS_API int dbs_set_iterations(dbs_session* s, uint32_t iterations)
+{
+    return guarded(s, [&] {
+        require(iterations >= 1 && iterations <= 16, "Use 1 to 16 contact iterations.");
+        s->iterations = iterations;
+    });
+}
+
 DBS_API int dbs_step(dbs_session* s, double seconds)
 {
     return guarded(s, [&] {
@@ -765,7 +775,7 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
             s->points.apply(s->scene, s->clothMesh, s->held, seconds);
         const bool pullingSurface = !s->held.empty() && std::any_of(s->scene.seams.chains.begin(), s->scene.seams.chains.end(),
             [](const cf::SeamChain& chain) { return chain.permanent; });
-        const unsigned iterations = pullingSurface ? 16 : holding && s->scene.constructionPending() ? 1 : 4;
+        const unsigned iterations = pullingSurface ? 16 : holding && s->scene.constructionPending() ? 1 : s->iterations;
         s->wind.apply(s->scene, seconds);
         const auto animationBefore = s->scene.animatedBody ? s->scene.positions : cf::Soa3{};
         if (s->scene.animatedBody)

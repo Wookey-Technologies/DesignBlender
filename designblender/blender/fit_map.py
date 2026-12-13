@@ -76,6 +76,7 @@ class Display:
         target = bpy.context.scene.designblender.body
         self.body = None if target is None else (target.name, target.session_uid, target.matrix_world.copy())
         self.stopped = False
+        self.awaiting_pose = False
         self.animation_frame = None
         self.revision = 0
         self.key = None
@@ -89,6 +90,11 @@ class Display:
         self.update(obj, positions, 1)
 
     def update(self, obj, positions, scale):
+        if self.awaiting_pose and obj.data.session_uid != self.mesh_uid:
+            self.mesh_uid = obj.data.session_uid
+            self.local, self.loops, self.faces = self.geometry(obj)
+            self.positions = None
+            self.awaiting_pose = False
         if self.positions is not None and self.scale == scale and np.array_equal(self.positions, positions):
             return
         self.positions, self.scale = np.array(positions, copy=True), scale
@@ -139,7 +145,7 @@ class Display:
                 and obj.mode == 'OBJECT' and shape_object.world_matrix(obj) == self.matrix)
 
     def prepare(self, settings):
-        if settings.mode == 'OFF':
+        if self.awaiting_pose or settings.mode == 'OFF':
             self.values = self.batch = self.hover = None
             return False
         key = self.revision, settings.mode
@@ -295,7 +301,7 @@ def start_pointer():
 
 @persistent
 def changed(scene, depsgraph):
-    if _display is None:
+    if _display is None or _display.awaiting_pose:
         return
     if _display.animation_frame is not None and _display.animation_frame != scene.frame_current_final:
         return  # current() replaces the pose and keeps the unchanged rest mapping
