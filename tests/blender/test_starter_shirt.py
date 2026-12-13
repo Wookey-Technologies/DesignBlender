@@ -309,6 +309,20 @@ class ShirtPlacementTest(unittest.TestCase):
         np.testing.assert_array_equal(shape_object.read(obj).positions, shown)
 
     def test_three_centimeter_shirt_has_a_clear_collar_after_settling(self):
+        self._check_three_centimeter_shirt()
+
+    def test_three_centimeter_sleeves_settle_without_crossing_from_a_noisy_start(self):
+        original = solver.cloth_input
+
+        def noisy(garment, mesh, positions, *args, **kwargs):
+            noise = np.random.default_rng(11).uniform(-1e-7, 1e-7, positions.shape)
+            return original(garment, mesh, positions + noise, *args, **kwargs)
+
+        # The inside sleeve seam can fold flat during the final pass.
+        with patch.object(solver, 'cloth_input', noisy):
+            self._check_three_centimeter_shirt()
+
+    def _check_three_centimeter_shirt(self):
         odd_avatars.build('3 cm tall')
         self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
         result = simulate.run_to_settled(bpy.context, max_steps=1800)

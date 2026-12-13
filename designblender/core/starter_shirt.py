@@ -875,13 +875,14 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
             top = np.cross(across, axis)
             tilted = _unit(axis - (0.10 * guide.start_radius + slide) / guide.length * top)
             turn = np.column_stack([np.cross(across, tilted), across, tilted]) @ np.column_stack([top, across, axis]).T
-        sleeve.placement, cuff.placement = _arm(guide, sleeve, cuff, around, turn)
+        sleeve.placement, cuff.placement = _arm(guide, sleeve, cuff, around, turn,
+                                                shirt=garment if close_fit and not slide else None)
         sleeve.placement.height += slide
         cuff.placement.height += slide
     document.validate(garment)
 
 
-def _arm(guide, sleeve, cuff, around, turn, *, old=False):
+def _arm(guide, sleeve, cuff, around, turn, *, old=False, shirt=None):
     crown = max(p[1] for p in sleeve.points.values())
     wrist = min(p[1] for p in sleeve.points.values())
     high_cuff = max(p[1] for p in cuff.points.values())
@@ -918,7 +919,21 @@ def _arm(guide, sleeve, cuff, around, turn, *, old=False):
         origin = placement.guide_frame(guide, around, arm.height)[0]
         arm.rotation = body_guides.matrix_to_quat(turn)
         arm.location = tuple((turn - np.eye(3)) @ (origin - pivot))
-    return arm, wrap(cuff, start + crown - wrist + gap + high_cuff)
+    band = wrap(cuff, start + crown - wrist + gap + high_cuff)
+    if shirt is None or arm.wrap == 1.0 or band.height >= guide.length:
+        return arm, band
+
+    # When the sleeve is wide enough to hit the wrap limit, its inside seam
+    # can fold flat as the sides close. If the corners clear the shirt, take
+    # up slack towards the wrist without swinging the cap farther out.
+    barrel = next((g for g in shirt.guides if g.name == "Shirt"), None)
+    if barrel is not None:
+        corners = placement.positions(shirt, replace(sleeve, placement=arm), list(sleeve.points.values()))
+        if np.min(np.abs(corners[:, 0] - barrel.location[0])) > barrel.start_radius:
+            shift = min(shirt.particle_distance, guide.length - band.height)
+            arm.height += shift
+            band.height += shift
+    return arm, band
 
 
 def starting_sleeves(garment, mesh, positions):
@@ -949,7 +964,7 @@ def starting_sleeves(garment, mesh, positions):
             continue
         if result is positions:
             result = positions.copy()
-        for p, own, new in zip(pair, rows, _arm(guide, *pair, arm.around, turn)):
+        for p, own, new in zip(pair, rows, _arm(guide, *pair, arm.around, turn, shirt=garment)):
             result[own] = placement.positions(garment, replace(p, placement=new), mesh.rest[own])
     return result
 
