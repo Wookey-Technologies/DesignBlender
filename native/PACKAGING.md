@@ -11,8 +11,8 @@ uploads a build. Publishing to the Blender extensions site belongs to #35.
 | Windows x64 | [Windows instructions](WINDOWS.md) | `designblender_solver.dll` |
 | Linux x64 | [Linux instructions](#linux-x64) | `designblender_solver.so` |
 
-Use Blender 5.3.1, CMake 3.24+ and the host's C++17 compiler. Set `BLENDER` to the executable if needed.
-The builder runs the Release native tests,
+Use Blender 5.3.1, CMake 3.24+ and the host's C++17 compiler. Set `BLENDER`
+to the executable if needed. The builder runs the Release native tests,
 copies the Python files, fabric pictures, notices and one solver, and writes
 one platform into the staged manifest. The source manifest stays unchanged.
 Blender builds and validates the archive. The file list must match the stage
@@ -37,10 +37,12 @@ check, including seams at multi-piece corners, and must surround the middle
 of the form. Compare the printed bounds in meters with these Blender 5.3.1
 results.
 
-| Windows x64 build | Points | Minimum X, Y, Z | Maximum X, Y, Z |
-| --- | --- | --- | --- |
-| 45 mm | 484 | −0.3345, −0.1161, −0.3853 | 0.3113, 0.1890, 0.2519 |
-| 26 mm | 1339 | −0.2884, −0.1018, −0.3883 | 0.3093, 0.1626, 0.2385 |
+| Build | Spacing | Points | Minimum X, Y, Z | Maximum X, Y, Z |
+| --- | --- | --- | --- | --- |
+| Windows x64 | 45 mm | 484 | −0.3345, −0.1161, −0.3853 | 0.3113, 0.1890, 0.2519 |
+| Mac arm64 | 45 mm | 484 | −0.3324, −0.1591, −0.3831 | 0.3644, 0.2172, 0.2463 |
+| Windows x64 | 26 mm | 1339 | −0.2884, −0.1018, −0.3883 | 0.3093, 0.1626, 0.2385 |
+| Mac arm64 | 26 mm | 1339 | −0.3054, −0.1466, −0.3960 | 0.2974, 0.1899, 0.2413 |
 
 Expect differences of a few centimeters and a different number of steps
 between builds. Small rounding differences change how the sleeves fold, and
