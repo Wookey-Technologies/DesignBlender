@@ -15,6 +15,7 @@ struct LayerSurface {
     uint32_t mesh;
     const std::vector<int32_t>& layers;
     std::map<int32_t, std::vector<uint8_t>> lowerNodes;
+    double sewingRadius = 0;
 
     LayerSurface(const cf::Topology& t, const cf::Soa3& x, uint32_t m,
                  const std::vector<int32_t>& order) : topology(t), positions(x), mesh(m), layers(order)
@@ -109,11 +110,16 @@ struct LayerSurface {
         if (nearBody && cf::dot(normal, foot-bodyFoot) < 0)
             normal = -normal;
         const double side = cf::dot(p-foot, normal);
-        // Past an open edge there is no lower cloth to be outside of: a shirt
-        // above a waistband may be narrower than the waistband.
-        if (cf::length(p - foot - normal * side) > gap && onOpenEdge(feature))
-            return false;
-        // An already correct order has no layer spring, even inside the gap.
+        if (onOpenEdge(feature))
+        {
+            // A closing seam can draw cloth around a fixed armhole and trap
+            // it underneath. Keep the starting clearance within one contact
+            // search radius of that edge until the panels are sewn.
+            if (distance < sewingRadius && !topology.movingFace(nearest))
+                threshold = gap;
+            else if (cf::length(p - foot - normal * side) > gap)
+                return false; // Cloth past an open hem can hang freely.
+        }
         if (side >= threshold - 1e-10)
             return false;
         goal = p + normal * (gap - side);
@@ -317,6 +323,8 @@ void VbdScene::preparePieceLoads()
         return;
     const auto order = vertexLayers(topology, pieceLoadMesh, triangleLayers);
     LayerSurface surface(topology, positions, pieceLoadMesh, triangleLayers);
+    if (topology.outfit && constructionPending())
+        surface.sewingRadius = queryRadius;
     for (uint32_t v = range.vertexBegin; v < range.vertexEnd; ++v)
     {
         if (pinStrength[v] >= .999)

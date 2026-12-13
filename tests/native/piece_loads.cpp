@@ -69,6 +69,42 @@ static void layerSpring()
     for(auto k:scene.layerStiffness)require(k==0,"Frozen cloth must receive no layer spring.");
 }
 
+static void sewingOverOpenEdge()
+{
+    // The first panel is 1 mm above the lower sheet and 6 mm past its rim.
+    // Its partner pulls it back across the rim as the seam closes.
+    cf::MeshInput cloth;
+    cloth.positions={{0,0,1},{.1,0,1},{0,.1,1},
+                     {.02,-.006,1.001},{.04,-.03,1.001},{.06,-.006,1.001},
+                     {.02,.02,1.001},{.06,.02,1.001},{.02,.05,1.001}};
+    cloth.rest=cloth.positions;
+    cloth.triangles={{0,1,2},{3,4,5},{6,7,8}};
+    cloth.locked={1,1,1,0,0,0,0,0,0};
+    auto check = [&](bool guide) {
+        cf::VbdScene scene;
+        scene.topology.outfit=true;
+        scene.queryRadius=.012;
+        scene.pieceLoadMesh=scene.addMesh(cloth,true);
+        scene.triangleLayers={0,1,1};
+        scene.cook();
+        scene.preparePieceLoads();
+        require((scene.layerStiffness[3]>0)==guide,
+                "Only guide cloth around a fixed edge during sewing.");
+        if(guide)
+        {
+            const auto move=scene.layerTargets.get(3)-scene.positions.get(3);
+            require(move.z>0 && move.x==0 && move.y==0,"Guide the panel outward without stopping its slide.");
+        }
+        require(scene.layerStiffness[4]==0 && scene.layerStiffness[6]==0,
+                "Leave distant cloth and correctly ordered face contacts free.");
+    };
+    check(false);
+    cloth.seams.push_back({"join",{3,5},{6,7}});
+    check(true);
+    cloth.locked.clear();
+    check(false);
+}
+
 static void animatedRestart()
 {
     cf::MeshInput cloth;
@@ -92,6 +128,6 @@ static void animatedRestart()
 
 int main()
 {
-    try { pressure();layerSpring();animatedRestart();std::cout<<"Pressure follower, area, energy and layer spring checks passed\n";return 0; }
+    try { pressure();layerSpring();sewingOverOpenEdge();animatedRestart();std::cout<<"Pressure follower, area, energy and layer spring checks passed\n";return 0; }
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
