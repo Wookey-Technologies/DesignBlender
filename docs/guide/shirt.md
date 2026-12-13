@@ -2,7 +2,7 @@
 
 [Guide contents](README.md)
 
-The experimental **Shirt** starter makes a long-sleeved shirt in Cotton
+The **Shirt** starter makes a long-sleeved shirt in Cotton
 Poplin. The wearer's left front overlaps the right at the placket, the
 band that carries the buttons and buttonholes. A yoke joins the shoulders
 across the upper back. The short spread collar turns down over a separate
@@ -30,16 +30,23 @@ areas even if **Check Garment** is clear.
    curved guides and folded collar. Move the garment parent to position
    the whole shirt before checking for body intersections.
 2. Press **F9** to adjust the measurements. The fitted shirt samples the
-   upper chest and shoulder slope. If a slice includes the arms, the
-   shirt uses a lower chest measurement. Check **Chest Girth** against
-   the fullest part of the chest. **Ease** adds room around the chest and half
-   as much around the hem. **Length** runs from the neck at the shoulder
-   to the front hem. **Neck Girth** sets the finished neckline.
+   upper chest, waist and shoulder slope. If a slice includes the arms, the
+   shirt uses a lower chest measurement. On a narrow waist the plain shirt
+   curves inward at the sides. It keeps more room for wide hips and
+   leaves the sides straight if it can't trace a clear waist.
+   The sleeves taper only where both forearms have room.
+   The pocket shirt keeps a relaxed cut so the extra layer on one side
+   doesn't pull the button band sideways.
+   Check **Chest Girth** against the fullest part of the chest.
+   **Ease** adds room around the chest and half as much around the hem.
+   **Length** runs from the neck at the shoulder to the front hem.
+   **Neck Girth** sets the finished neckline.
 3. Check that both sleeves surround the arms. As both arms rise toward a
    T-pose, the starter brings the shoulder seams in toward the joints and
    lowers the sleeve caps to give the underarms more length. The cuffs can
    start over the hands and move back as the shoulders sew. If only one
-   arm is raised, both caps stay taller. Check for folds at the raised
+   arm is raised, both caps stay taller. Raising either arm toward
+   horizontal relaxes the waist and sleeves. Check for folds at the raised
    shoulder after sewing.
    **Sleeve Length** includes the cuff. When the arms differ in length,
    the field shows the average.
@@ -72,8 +79,9 @@ the sleeves.
 To return to the starting arrangement, select all the shirt pieces and
 use **Placement > Reset**.
 
-The fitted sleeve shape is set when you add the shirt. To fit an older
-shirt to a T-pose with the lower caps, add a new **Shirt** on that body.
+The waist and sleeve shapes are set when you add the shirt. Saved shirts
+keep their cut. To use the new fit or the lower caps for a T-pose, add
+a new **Shirt** on that body.
 On an older shirt saved before sewing, **Simulate** can move an untouched
 sleeve and cuff closer to the wrist so the underarm closes. Your saved
 placement stays the same. If you already moved the sleeve or cuff by hand,

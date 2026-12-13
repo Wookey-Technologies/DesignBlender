@@ -219,6 +219,15 @@ def skin(shape, name="Avatar", voxel=.018):
                       ("SMOOTH", dict(factor=.6, iterations=4)))
 
 
+def narrow_waist(shape):
+    form = skin(shape)
+    for v in form.data.vertices:
+        if abs(v.co.x) < .18 and .85 < v.co.z < 1.18:
+            v.co.xy *= .75
+    form.data.update()
+    return form
+
+
 def _edit(obj, change):
     bm = bmesh.new()
     bm.from_mesh(obj.data)

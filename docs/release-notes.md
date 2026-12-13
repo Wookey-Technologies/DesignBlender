@@ -26,7 +26,7 @@ pieces beside the drape.
 There are ten built-in starters.
 
 - Try **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape**,
-  [**Hooded Jacket**](guide/hooded-jacket.md) or the experimental
+  [**Hooded Jacket**](guide/hooded-jacket.md) or the
   [**Shirt**](guide/shirt.md) for an automatic fit on a human figure.
 - Use **Around Body** with **Tube**, **Scarf** or **Skirt** to measure a
   section of a mesh by dragging along it. Try a tube on a
@@ -61,10 +61,9 @@ for limits and [sample garments](../test-garments/README.md) for examples.
 
 ## Known limits
 
-- **Fit.** On the experimental Shirt, check the collar and button band even
-  after the seams close. Raising just one arm can lift the hem on that side
-  ([#235](https://github.com/Wookey-Technologies/DesignBlender/issues/235),
-  [#269](https://github.com/Wookey-Technologies/DesignBlender/issues/269)).
+- **Fit.** On the Shirt, check the collar and button band even after the
+  seams close. Raising just one arm can lift the hem on that side
+  ([#269](https://github.com/Wookey-Technologies/DesignBlender/issues/269)).
   Folded bands on very small garments can fail to sew
   ([#230](https://github.com/Wookey-Technologies/DesignBlender/issues/230)).
 - **Motion.** Drape can vary between computers, especially with layers or
