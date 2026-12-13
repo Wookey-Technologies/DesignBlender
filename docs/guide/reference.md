@@ -564,9 +564,12 @@ The patch and its supporting panel stay separate at the stitches. Check the
 opening from above. **Check Garment** measures closure from the simulated
 stitch gap and checks for crossings between finished layers.
 Topstitching, buttons and transferred armature weights follow their own piece.
-Sansar **Version 1** cannot represent
-these permanent joins and refuses them by piece name before writing a file.
-**Version 2 (draft)** keeps them as stitches.
+
+Sansar **Version 1** joins the two surfaces at each sewn point. A pocket
+stays attached along its sides and bottom. The top stays open. The export
+adds cloth points near the sewing and loses the small gap between layers at
+each stitch, so the folds can change when you simulate in Sansar.
+**Version 2 (draft)** keeps the separate surfaces and their stitch lengths.
 
 You can simulate garments with pockets together with other garments. If a
 moving garment has these joins, the thickest fabric used by each garment must be
@@ -1910,8 +1913,8 @@ or its layers cross each other.
 You can still export the drape and adjust the finish later.
 Simulate on the intended body first. Version 1 refuses seam gaps over
 2 mm (less for [very small garments](#very-small-garments)), using the same limit as sewing feedback and Check Garment. It welds the
-closed seam edges. It cannot weld [pockets sewn to internal lines](#pockets-loops-and-linings).
-Leave **Patch Pockets** and **Chest Pocket** off for Version 1.
+closed seam edges. For [pockets sewn to internal lines](#pockets-loops-and-linings),
+the limit applies to the distance from the intended stitch position.
 Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
