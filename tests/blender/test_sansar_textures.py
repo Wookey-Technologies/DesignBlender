@@ -146,7 +146,7 @@ class SansarTexturesTest(unittest.TestCase):
                 self.assertEqual(mat['alphaMode'], 'OPAQUE')
             # Apply the native importer's texture constraints to this real export.
             for change, message in [
-                (lambda g: g['images'][0].update(uri='print.png'), 'embedded'),
+                (lambda g: g['images'][0].update(uri='print.png'), 'remove the URI'),
                 (lambda g: g['images'][0].update(mimeType='image/webp'), 'PNG or JPEG'),
                 (lambda g: g['images'].extend([g['images'][0]] * 8), '8 embedded images'),
                 (lambda g: g['samplers'][0].update(wrapS=33071), 'repeat'),
