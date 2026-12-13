@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix
@@ -15,7 +16,7 @@ import designblender
 import odd_avatars
 from designblender import solver
 from designblender.blender import body, drape_run, placement_tools, shape_object, simulate, starter_tools, state, store
-from designblender.core import buttons, checks, folding, meshing, placement, starter_shirt
+from designblender.core import buttons, checks, folding, meshing, placement, starter_shirt, starters
 from test_placement_tools import make_standing_body
 
 
@@ -25,6 +26,69 @@ class ShirtPlacementTest(unittest.TestCase):
         designblender.register()
         self.addCleanup(designblender.unregister)
         state.selection.clear()
+
+    def test_add_clears_both_fronts_without_separating_the_buttons(self):
+        for spec in (dict(arm_angle=18), dict(arm_angle=60, arm_r=.07)):
+            with self.subTest(**spec):
+                form = odd_avatars.skin(odd_avatars.person(**spec))
+                bpy.context.view_layer.update()
+                bpy.context.scene.designblender.body = form
+                self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+                root = state.root(bpy.context)
+                g = store.load(root)
+                mesh, x, _ = shape_object.starting_shape(root, g)
+                skin = body.read(bpy.context, form)
+                self.assertFalse(checks.check_cloth_crossings(x, mesh.triangles).count)
+                self.assertFalse(checks.check_surface_crossings(x, mesh.triangles, skin.positions, skin.triangles).count)
+                by = starter_shirt._named(g)
+                left, right = by['Left Front'], by['Right Front']
+                holes = placement.positions(g, left, [h.position for h in left.buttonholes])
+                row = placement.positions(g, right, [b.position for b in right.buttons])
+                np.testing.assert_allclose(holes[:, [0, 2]], row[:, [0, 2]], atol=1e-6)
+                self.assertTrue(np.all(holes[:, 1] < row[:, 1]))
+
+    def test_chest_tape_stops_below_joined_arms(self):
+        for angle in (25, 30):
+            with self.subTest(angle=angle):
+                form = odd_avatars.skin(odd_avatars.person(arm_angle=angle))
+                bpy.context.view_layer.update()
+                bpy.context.scene.designblender.body = form
+                guides, _, skin, _ = starter_tools._try_human_guides(bpy.context, 'shirt')
+                fit = starters.measurements_from_guides('shirt', guides, skin.positions, skin.triangles)
+                self.assertAlmostEqual(fit['chest_girth'], .85, delta=.04)
+                self.assertLess(fit['shoulder_width'], .45)
+
+    def test_subdividing_flat_shoulders_keeps_the_same_fit(self):
+        bm = bmesh.new()
+        self.addCleanup(bm.free)
+
+        def block(center, dims, angle=0.):
+            matrix = Matrix.Translation(center) @ Matrix.Rotation(angle, 4, 'Y') @ Matrix.Diagonal((*dims, 1.))
+            bmesh.ops.create_cube(bm, size=1., matrix=matrix)
+
+        block((0, 0, 1.1), (.36, .19, .60))
+        across = [edge for edge in bm.edges if abs((edge.verts[0].co - edge.verts[1].co).x) > .1]
+        block((0, 0, 1.46), (.09, .09, .12))
+        block((0, 0, 1.62), (.19, .18, .20))
+        for side in (-1, 1):
+            block((side * .1, 0, .40), (.122, .113, .8))
+            block((side * .1, -.09, .04), (.11, .25, .08))
+            block((side * .405, 0, 1.137), (.08, .08, .64), -side * .8)
+        fits = []
+        for cuts in (0, 17):
+            if cuts:
+                bmesh.ops.subdivide_edges(bm, edges=across, cuts=cuts, use_grid_fill=True)
+            mesh = bpy.data.meshes.new('Blocks')
+            bm.to_mesh(mesh)
+            form = bpy.data.objects.new('Blocks', mesh)
+            bpy.context.scene.collection.objects.link(form)
+            bpy.context.view_layer.update()
+            bpy.context.scene.designblender.body = form
+            guides, _, skin, _ = starter_tools._try_human_guides(bpy.context, 'shirt')
+            fits.append(starters.measurements_from_guides('shirt', guides, skin.positions, skin.triangles))
+            self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        for name, value in fits[0].items():
+            self.assertAlmostEqual(value, fits[1][name], delta=.0001, msg=name)
 
     def test_small_and_large_bodies_keep_clear_stands_and_wearable_buttons(self):
         for name in ('3 cm tall', '10 m tall'):
