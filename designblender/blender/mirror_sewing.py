@@ -71,16 +71,17 @@ def preview(drawing, garment, a, b=None):
     """Show the mirror image on the pattern and return its sides for the cloth."""
     if not on():
         return ()
-    owners = garment.edge_owners()
     if b:
         sides = mirror_sewing.image(garment, a, b)
         if sides is not None:
-            pattern_editor.add_seam(drawing, *sides, owners, 5.0, _PREVIEW)
+            if drawing is not None:
+                pattern_editor.add_seam(drawing, *sides, garment.edge_owners(), 5.0, _PREVIEW)
             return sides
     else:
         side = mirror_sewing.side_image(garment, a)
         if side is not None:
-            pattern_editor.add_side(drawing, side, owners, 5.0, _PREVIEW)
+            if drawing is not None:
+                pattern_editor.add_side(drawing, side, garment.edge_owners(), 5.0, _PREVIEW)
             return (side,)
     return ()
 

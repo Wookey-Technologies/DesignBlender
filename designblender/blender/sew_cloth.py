@@ -7,7 +7,7 @@ import numpy as np
 from bpy.types import Operator, WorkSpaceTool
 
 from ..core import sewing
-from . import cloth_view, pattern_editor, pin_view, select_tools, sew_tools, simulate, state
+from . import animation, cloth_view, pattern_editor, pin_view, select_tools, sew_tools, simulate, state
 
 _START = (.15, 1, .82, 1)
 _END = (1, .64, .16, 1)
@@ -20,13 +20,14 @@ _handler = None
 
 def can_sew(context):
     return (context.space_data is not None and context.space_data.type == "VIEW_3D"
-            and context.mode == "OBJECT" and not simulate.running() and state.root(context) is not None)
+            and context.mode == "OBJECT" and not simulate.running() and not animation.running()
+            and state.root(context) is not None)
 
 
-def pick(context, event):
+def pick(context, event, start=None):
     global _hover
     _hover = None
-    return cloth_view.EdgePick(context, state.root(context), event)
+    return cloth_view.EdgePick(context, state.root(context), event, start)
 
 
 class DESIGNBLENDER_OT_hover_sew_cloth(Operator):
@@ -84,18 +85,16 @@ def _sides(context, shown, sides, scale, mirror=False):
             if span.edge not in shown.lines.by_edge:
                 continue
             points = shown.lines.part(shown.samples, span)
-            path, front = cloth_view._pixels(context.region, context.region_data, points)
-            if not front.all():
-                continue
-            if mirror:
-                pin_view.stroke(path, (1, .8, .4, .55), 3 * scale)
-            else:
-                _stroke(path, _END, 4, scale)
-                paths.append(path)
-            if span is side[0]:
-                ends[0].append(path[0])
-            if span is side[-1]:
-                ends[1].append(path[-1])
+            for path, start, end in cloth_view.screen_paths(context.region, context.region_data, points):
+                if mirror:
+                    pin_view.stroke(path, (1, .8, .4, .55), 3 * scale)
+                else:
+                    _stroke(path, _END, 4, scale)
+                    paths.append(path)
+                if start and span is side[0]:
+                    ends[0].append(path[0])
+                if end and span is side[-1]:
+                    ends[1].append(path[-1])
     for pair, color in zip(ends, (_START, _END)):
         if mirror:
             if len(pair) == 2:
@@ -110,13 +109,12 @@ def _sides(context, shown, sides, scale, mirror=False):
         _arrow(path, scale)
 
 
-def _label(context, garment, sides, point, typed, snapped):
+def _label(context, garment, sides, point, typed, snapped, lengths=None):
     parts = []
-    lengths = []
     owners = garment.edge_owners()
-    for side in sides:
-        length = sum(sewing.span_length(owners, span) for span in side)
-        lengths.append(length)
+    if lengths is None:
+        lengths = [sum(sewing.span_length(owners, span) for span in side) for side in sides]
+    for side, length in zip(sides, lengths):
         names = dict.fromkeys(owners[s.edge][0].name for s in side)
         parts.append(f"{' / '.join(names)}  {state.format_length(context, length)}")
     if len(lengths) == 2:
@@ -126,7 +124,7 @@ def _label(context, garment, sides, point, typed, snapped):
             parts.append("Equal length" if abs(diff) < 1e-9 else difference)
         else:
             parts.append(("+" if diff > 0 else "−") + difference)
-    if point and not sides:
+    if point and len(sides) < 2 and (not sides or point != (sides[0][0].edge, sides[0][0].start)):
         parts.append(select_tools.describe(garment, point[0]))
     if typed:
         parts.append(typed)
@@ -176,7 +174,7 @@ def _draw():
             screen, front = cloth_view._pixels(context.region, context.region_data, pos[None])
             if front[0]:
                 _dot(screen[0], _START, scale)
-        label = _label(context, shown.garment, sides, point, typed, snapped)
+        label = _label(context, shown.garment, sides, point, typed, snapped, preview.lengths if active else None)
         left, bottom, right, _ = pattern_editor._clear_rect(context.area, context.region, 0)
         select_tools._text(context, (left + right) / 2, bottom + 24 * scale, label, (1, 1, 1, 1), centered=True)
     finally:

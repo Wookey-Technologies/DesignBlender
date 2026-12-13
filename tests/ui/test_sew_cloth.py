@@ -141,6 +141,13 @@ def test_sew_cloth_partial_direction_snap_type_and_cancel(ui):
     yield from ready(ui)
     yield from _click(ui, (0, -.298, 0))
     yield from _click(ui, (0, -.1, 0))
+    move(ui, (.1, -.358, 0))
+    yield
+    preview = state.overlay
+    assert preview.snapped
+    label = sew_cloth._label(bpy.context, g, preview.sides, preview.point, preview.typed, preview.snapped)
+    assert g.pieces[0].name in label and g.pieces[1].name in label and "Snapped" in label, label
+    ui.screenshot("sew_cloth_second_start")
     yield from _click(ui, (.1, -.36, 0))
     move(ui, (.1, -.118, 0))
     yield
@@ -167,6 +174,58 @@ def test_sew_cloth_partial_direction_snap_type_and_cancel(ui):
     yield from ui.key("BACK_SPACE")
     yield from ui.key("ESC")
     assert not ui.garment().seams and state.overlay is None
+
+
+def test_sew_cloth_back_to_first_path_from_another_piece(ui):
+    g, mesh, positions = panels(gap=.1)
+    g.seams.clear()
+    show(g, mesh, positions)
+    view(ui)
+    ui.tool("sew_part_cloth")
+    yield from ready(ui)
+    yield from _click(ui, (0, -.2, 0))
+    yield from _click(ui, (0, 0, 0))
+    yield from _click(ui, (.1, -.1, 0))
+    yield from ui.key("BACK_SPACE")
+    yield from ui.key("BACK_SPACE")
+    assert state.overlay.point[0] == g.pieces[0].outline[1].id
+    yield from _click(ui, (0, .1, 0))
+    assert abs(state.overlay.lengths[0] - .3) < .005
+    yield from ui.key("ESC")
+
+
+def test_sew_cloth_repick_first_direction(ui):
+    g, mesh, positions = panels(gap=.1)
+    g.seams.clear()
+    show(g, mesh, positions)
+    view(ui)
+    ui.tool("sew_cloth")
+    yield from ready(ui)
+    yield from _click(ui, (0, .2, 0))
+    assert state.overlay.sides[0][0].start == 1
+    yield from ui.key("BACK_SPACE")
+    yield from _click(ui, (0, -.2, 0))
+    assert state.overlay.sides[0][0].start == 0
+    yield from ui.key("ESC")
+
+
+def test_sew_cloth_finish_line_at_outline(ui):
+    from designblender.blender.delaunay import cdt
+    from designblender.core import document, editing, lines, meshing
+
+    g = document.new_garment("Attached line")
+    piece = editing.add_rectangle(g, "Panel", (-.2, -.15), (.2, .15))
+    lines.add_line(g, piece.id, [(0, -.1), (piece.outline[2].id, .5)])
+    mesh = meshing.build(g, cdt)
+    show(g, mesh, np.column_stack((mesh.rest, np.zeros(len(mesh.rest)))))
+    view(ui)
+    ui.tool("sew_part_cloth")
+    yield from ready(ui)
+    yield from _click(ui, (0, -.05, 0))
+    yield from _click(ui, (0, .15, 0))
+    [span], = state.overlay.sides
+    assert span.edge == piece.lines[0].edges[0].id and span.end == 1, span
+    yield from ui.key("ESC")
 
 
 def test_sew_cloth_occlusion_and_backspace(ui):

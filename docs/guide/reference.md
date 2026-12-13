@@ -404,15 +404,17 @@ before assuming a lumpy seam is a simulation failure.
 
 ### Sew on the garment
 
-Stop simulation and choose **Sew Edges** in the 3D View toolbar or
+Stop simulation or animation recording. Choose **Sew Edges** in the 3D View toolbar or
 **N > Selection**. Work in Object Mode on the active garment. You can sew
 placed pieces or use the shape left by a drape.
 
 1. On an open armhole, click the front edge near the underarm.
 2. Hover over the front of the sleeve cap near its underarm. The green line
    pairs the starts and the orange line pairs the ends. Both white arrows
-   should run toward the shoulder. If one runs backward, move to the other
-   end of that edge. Check the flat lengths at the bottom of the view.
+   should run toward the shoulder. To reverse the sleeve arrow, hover near
+   the other end of the sleeve edge. To reverse the first arrow, press
+   **Backspace** and click the armhole edge again near the intended start.
+   Check the flat lengths at the bottom of the view.
 3. Click to sew. Orbit to the back to join the rest of the cap. If the
    armhole runs across the back and a yoke, **Shift-click** the back edge,
    click the yoke edge, then click the matching sleeve edge.
