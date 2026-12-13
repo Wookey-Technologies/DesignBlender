@@ -133,7 +133,7 @@ static void foldedSeam(bool blocked, bool floor = false)
                 "Folded seam still has separate particles");
 }
 
-static void startUnderFold(dbs_session& s, bool clear, unsigned seed = 0)
+static void startUnderFold(dbs_session& s, bool clear, unsigned seed = 0, bool tab = false)
 {
     // The straight stitch from the first panel to the second passes through
     // the free end of a folded third panel. It needs room to turn back.
@@ -148,7 +148,20 @@ static void startUnderFold(dbs_session& s, bool clear, unsigned seed = 0)
     for (unsigned v = 8; v < 12; ++v)
         cloth.rest[v] = {1 + .034 * (v%2), cloth.positions[v].y, 0};
     cloth.triangles = {{0,1,2}, {1,3,2}, {4,5,6}, {5,7,6}, {8,9,10}, {9,11,10}};
-    s.locked.resize(12);
+    if (tab)
+    {
+        // Continue the one-row flap past the end of the sewn hinge.
+        for (unsigned v : {10,11})
+        {
+            auto p = cloth.positions[v], r = cloth.rest[v];
+            p.y = r.y = .04;
+            cloth.positions.push_back(p);
+            cloth.rest.push_back(r);
+        }
+        cloth.triangles.push_back({10,11,12});
+        cloth.triangles.push_back({11,13,12});
+    }
+    s.locked.resize(cloth.positions.size());
     // Leave the two ends on the same cross sections of the flap.
     if (seed)
         for (unsigned v = 0; v < cloth.positions.size(); ++v)
@@ -160,6 +173,16 @@ static void startUnderFold(dbs_session& s, bool clear, unsigned seed = 0)
     check(dbs_start(&s,0,-INFINITY,.012),s);
     require(!dbs_sewn(&s),"Fold must start open");
     require(s.scene.seams.folds.empty()==clear,"Only a fold covering a stitch needs a guide");
+}
+
+static void partialHinge()
+{
+    dbs_session s(1);
+    startUnderFold(s,false,0,true);
+    const auto& folds = s.scene.seams.folds;
+    require(folds[13].anchor != cf::invalidId,"Missing guide on the free corner");
+    for (const auto& fold : folds)
+        require(!fold.retract,"A free corner past the seam counted as a second row");
 }
 
 static void splitAndJunction()
@@ -539,6 +562,7 @@ int main(int argc, char** argv)
         foldedSeam(false);
         foldedSeam(true);
         foldedSeam(false,true);
+        partialHinge();
         splitAndJunction();
         straightSeam(Run::Straight);
         straightSeam(Run::Curved);

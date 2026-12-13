@@ -67,6 +67,7 @@ class SeamModel {
         uint32_t anchor=invalidId;
         Vec3 along,radius,tangent,slide;
         double travel=0;
+        bool retract=false;
     };
     std::vector<FoldGuide> folds;
     Csr lifted;
