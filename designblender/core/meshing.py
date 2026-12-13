@@ -57,17 +57,21 @@ class GarmentMesh:
     edge_vertices: dict  # edge ID -> vertices from its start to its end
     pattern: dict | None = None  # material landmarks for carrying a drape
     seam_ends: dict | None = None  # span ends along each paired walk, for hardware
+    spacing_scale: float = 1.  # simulation spacing relative to the garment default
 
 
-def build(garment, cdt, pieces=None, *, piece_mesher=None, match_breaks=True):
+def build(garment, cdt, pieces=None, *, piece_mesher=None, match_breaks=True, spacing_scale=1.):
     """Mesh every piece that is not off, and pair up the enabled seams.
 
     `pieces` limits this to some piece IDs. Seams to other pieces are left out.
+    A spacing scale leaves explicit piece distances and cut tolerances alone.
     Disable break matching only to recover the layout of older saved cloth.
     """
+    if not math.isfinite(spacing_scale) or spacing_scale <= 0:
+        raise MeshError("Particle spacing must be positive")
     pieces = [p for p in garment.pieces
               if p.state != "off" and (pieces is None or p.id in pieces)]
-    outlines = _Edges(garment, pieces)
+    outlines = _Edges(garment, pieces, spacing_scale)
     seams = [
         s for s in garment.seams
         if s.enabled and all(span.edge in outlines.curve for span in s.a + s.b)
@@ -107,6 +111,7 @@ def build(garment, cdt, pieces=None, *, piece_mesher=None, match_breaks=True):
         np.concatenate(triangle_piece) if rest else np.empty(0, int),
         chains,
         edge_vertices,
+        spacing_scale=spacing_scale,
     )
     from . import drape
     mesh.pattern = drape.pattern(garment)
@@ -229,13 +234,13 @@ def _separate_sewn_edges(mesh, layers):
 class _Edges:
     """Curves, lengths and cut positions of every edge being meshed."""
 
-    def __init__(self, garment, pieces):
+    def __init__(self, garment, pieces, spacing_scale=1.):
         self.curve, self.length, self.cuts, self.spacing, self.ends = {}, {}, {}, {}, {}
         self.piece_spacing, self.owner = {}, {}
         self.unit = garment.particle_distance / 0.01
         self.merge_distance = MERGE_DISTANCE * self.unit
         for piece in pieces:
-            spacing = piece.particle_distance or garment.particle_distance
+            spacing = piece.particle_distance or garment.particle_distance * spacing_scale
             # Resolve narrow folded strips even after the particle distance grows.
             folds = []
             fold_ends = set()

@@ -673,7 +673,7 @@ to **Keep Still** do not move, so they set no limit.
 
 ## Simulating and fitting
 
-**Simulation** contains **Garment**, **Body**, **Simulate**, **Fit**, **Gravity**,
+**Simulation** contains **Garment**, **Body**, **Quality**, **Simulate**, **Fit**, **Gravity**,
 **Floor** and **Stop When Settled**. Use Object Mode. Place pieces before starting.
 
 Click **Simulate** to sew and drape. The same **Simulate/Stop** action is at the
@@ -682,6 +682,46 @@ Play button. Leave **Gravity** on. During **Sewing before gravity**, the pieces
 join without falling or blowing away. Then **Draping** begins and the fabric
 gradually takes its weight. Cloth with no open seams hangs right away,
 including when you continue a sewn drape after **Stop**.
+
+### Simulation quality
+
+Choose **Quality** before clicking **Simulate**. Try **Preview** while adjusting
+the cut and placement. Use **Normal** for the garment's usual drape or **Final**
+to see finer folds. The scene remembers the settings for the next run, including
+any garments set to **Simulate Too**. Earlier files open at **Normal** with
+their original particle distances.
+
+| Quality | Particle Spacing | Substeps per Second | Contact Iterations | Settle Motion |
+| --- | ---: | ---: | ---: | ---: |
+| Preview | 110% | 110 | 3 | 0.25% |
+| Normal | 100% | 120 | 4 | 0.15% |
+| Final | 90% | 150 | 5 | 0.12% |
+
+Open **Advanced** to adjust individual values. The selector shows **Custom**
+when the values differ from all three presets. Choosing a preset resets all four.
+
+- **Particle Spacing** scales the garment's **Particle Distance** for this run.
+  At 20 mm, Preview uses 22 mm and Final uses 18 mm. A piece with its own
+  distance keeps it. Switching quality leaves the pattern and visible cloth
+  alone until you simulate again. Rebuilding a close fit at a new spacing
+  can put a few points inside the body. If you see a warning, inspect the
+  area and use **Check Garment** on the settled cloth.
+- **Substeps per Second** sets how many steps advance one second of cloth
+  motion. More steps give the cloth less distance to travel at once.
+- **Contact Iterations** sets how many times each step solves the fabric and
+  its contacts together. Held bands and pulled surface stitches use special
+  counts while sewing.
+- **Settle Motion** sets how little the cloth must move over half a second.
+  The percentage refers to the largest piece's diagonal. At least 95% of the
+  moving points on each piece must be under that limit. Smaller values wait
+  for more movement to die away.
+
+During sewing and draping, **ms per step** shows the average time spent
+stepping the cloth and reading its positions. Setup and the last hanging pass
+are separate. Total time also depends on how many steps the cloth takes to
+settle. **Simulate Animation** uses the current drape and its own timing.
+
+### Running the simulation
 
 Garments set to **Simulate Too** sew and drape together. **Keep Still** cloth
 stays fixed. An open seam on fixed cloth can still stop the run, but it

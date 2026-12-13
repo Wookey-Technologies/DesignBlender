@@ -105,6 +105,9 @@ class ClothInput:
 class Simulation(Protocol):
     """A running simulation. Use it from one thread at a time."""
 
+    def set_iterations(self, iterations: int) -> None:
+        """Passes over cloth and contacts per ordinary step."""
+        ...
     def step(self, seconds: float) -> None: ...
     def hang(self, iterations: int) -> np.ndarray:
         """Relax the sewn cloth together. Return a checked shape or raise SolverError."""

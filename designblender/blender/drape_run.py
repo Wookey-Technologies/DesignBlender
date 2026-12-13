@@ -51,13 +51,15 @@ def inputs(run, root, context, *, for_drape=False):
     if root.mode != "OBJECT" or any(child.mode != "OBJECT" for child in root.children):
         raise solver.SolverError("Leave Edit Mode before applying the garment size")
     run.garment = store.load(root)
+    run.spacing_scale = context.scene.designblender_simulation.spacing / 100 if for_drape else None
     run.tack_places, run.tacks_moved, lost = tack_body.resolve(context, root, run.garment, context.scene.designblender.body)
     # Simulate applies pending sizes later, once it has checked the outfit.
     return _cloth(run, root, 1. if for_drape else run.size, for_drape=for_drape), lost
 
 
 def _cloth(run, root, size, *, for_drape):
-    run.mesh_data, run.positions, run.left_out = shape_object.starting_shape(root, run.garment, size=size)
+    run.mesh_data, run.positions, run.left_out = shape_object.starting_shape(
+        root, run.garment, size=size, spacing_scale=run.spacing_scale)
     if not run.mesh_data.pieces:
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
     matrix = np.array(shape_object.world_matrix(root))
@@ -197,7 +199,9 @@ def show(run, positions, runner):
         run.fit_display.revision += 1
         run.fit_display.steaming = True
     run.fit_display.update(obj, positions, runner.shown_scale)
-    run.sewing.update(obj, positions, runner.shown_steps, runner.shown_revision,
+    # Seam stall history counts 120 ticks per second of cloth time.
+    ticks = runner.shown_steps * 120 // runner.substeps
+    run.sewing.update(obj, positions, ticks, runner.shown_revision,
                        runner.shown_busy or runner.shown_revision != runner.revision)
 
 

@@ -23,6 +23,7 @@ _MARK = "designblender_pieces"  # on the mesh: IDs in the order _PIECE uses
 _PIECE = "designblender_piece"
 _REST = "designblender_rest"
 _TOPOLOGY = "designblender_meshed_pattern"
+_SPACING = "designblender_spacing_scale"
 _PATTERN = "designblender_shape_pattern"
 _CONNECTIVITY = "designblender_shape_edges"
 _MANUAL = "designblender_manual_guides"
@@ -131,7 +132,8 @@ def saved_layout(garment, mesh, stamp):
     if (stamp and any(len(s.a) > 1 and len(s.b) > 1 for s in garment.seams)
             and topology_stamp(mesh) != stamp):
         try:
-            previous = meshing.build(garment, cdt, mesh.pieces, match_breaks=False)
+            previous = meshing.build(garment, cdt, mesh.pieces, match_breaks=False,
+                                     spacing_scale=mesh.spacing_scale)
         except meshing.MeshError:
             return mesh  # A new pattern may only mesh with matched breaks.
         if topology_stamp(previous) == stamp:
@@ -139,18 +141,24 @@ def saved_layout(garment, mesh, stamp):
     return mesh
 
 
-def _size_pattern(garment, shape, factor, frames, stamp):
+def mesh_spacing(obj):
+    """Rebuild the visible mesh at the spacing it had when simulated."""
+    return obj.data.get(_SPACING, 1.) if obj else 1.
+
+
+def _size_pattern(garment, shape, factor, frames, obj):
     """Resize local copies, preserving the mapping from edited vertices."""
     from ..core import starters
     if shape is not None:
-        generated = meshing.build(garment, cdt, shape.pieces)
-        old_mesh = saved_layout(garment, generated, stamp)
+        generated = meshing.build(garment, cdt, shape.pieces, spacing_scale=mesh_spacing(obj))
+        old_mesh = saved_layout(garment, generated, obj.data.get(_TOPOLOGY))
     editing.scale_garment(garment, factor)
     if frames:
         starters.scale_manual_guides(garment, factor, frames)
     if shape is None:
         return None, None
-    mesh = meshing.build(garment, cdt, shape.pieces, match_breaks=old_mesh is generated)
+    mesh = meshing.build(garment, cdt, shape.pieces, match_breaks=old_mesh is generated,
+                         spacing_scale=old_mesh.spacing_scale)
     if (old_mesh.pieces != mesh.pieces
             or not np.array_equal(old_mesh.vertex_piece, mesh.vertex_piece)
             or not np.array_equal(old_mesh.triangles, mesh.triangles)
@@ -191,8 +199,7 @@ def apply_size(root):
         return
     targets = {pin.id: pin.target for piece in garment.pieces for pin in piece.pins if pin.target is not None}
     shape = read(obj) if obj is not None else None
-    stamp = obj.data.get(_TOPOLOGY) if obj else None
-    old_mesh, mesh = _size_pattern(garment, shape, factor, manual_frames(root), stamp)
+    old_mesh, mesh = _size_pattern(garment, shape, factor, manual_frames(root), obj)
     if obj is not None:
         rest = shape.rest
         data = obj.data.copy()
@@ -351,6 +358,8 @@ def show(root, mesh, positions):
         "value", mesh.vertex_piece.astype(np.int32))
     data[_MARK] = mesh.pieces
     data[_TOPOLOGY] = topology_stamp(mesh)
+    if getattr(mesh, 'spacing_scale', 1.) != 1.:
+        data[_SPACING] = mesh.spacing_scale
     if getattr(mesh, 'pattern', None) is not None:
         data[_PATTERN] = json.dumps(mesh.pattern)
         if hasattr(mesh, 'edge_vertices'):
@@ -522,7 +531,7 @@ def _coincident_seams(mesh, positions):
     return result
 
 
-def starting_shape(root, garment, reset=(), *, size=1.):
+def starting_shape(root, garment, reset=(), *, size=1., spacing_scale=None):
     """Mesh the garment and find where it starts in 3D.
 
     Pieces that already have a 3D shape keep it, adapted to pattern edits,
@@ -542,14 +551,16 @@ def starting_shape(root, garment, reset=(), *, size=1.):
     frames = manual_frames(root)
     if size != 1:
         try:
-            _size_pattern(garment, shape, size, frames, obj.data.get(_TOPOLOGY) if obj else None)
+            _size_pattern(garment, shape, size, frames, obj)
         except editing.EditError as error:
             raise placement.PlacementError(str(error)) from error
         world[:3, :3] /= size
     known = (set(shape.pieces) if shape else set()) - reset
     ready = [p.id for p in garment.pieces if p.placement is not None or p.id in known]
     left_out = [p for p in garment.pieces if p.state != "off" and p.id not in ready]
-    mesh = meshing.build(garment, cdt, ready)
+    if spacing_scale is None:
+        spacing_scale = mesh_spacing(obj)
+    mesh = meshing.build(garment, cdt, ready, spacing_scale=spacing_scale)
     positions, missing = np.full((len(mesh.rest), 3), np.nan), list(mesh.pieces)
     bends = {}
 

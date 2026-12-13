@@ -3,6 +3,7 @@ import time
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -323,6 +324,32 @@ class SewFirstTest(unittest.TestCase):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_custom_step_rate_iterations_and_rest_threshold(self):
+        # The cloth moves 0.2% in half a second. Only the looser limit accepts it.
+        size = np.linalg.norm(np.ptp(DATA.rest, axis=0))
+        for limit, expected in ((.0015, 'running'), (.0025, 'settled')):
+            fake = FakeSimulation()
+            fake.set_iterations = lambda count: setattr(fake, 'iterations', count)
+            fake.positions = lambda: np.array([[fake.count * size * .002 / 45, 0., 0.]] * 3)
+            ready, trace = threading.Event(), []
+
+            def step(seconds):
+                ready.wait()
+                trace.append((seconds, runner.state))
+                fake.count += 1
+                if fake.count == 47:
+                    runner.stop(wait=False)
+
+            fake.step = step
+            with patch('designblender.solver.runner.perf_counter', side_effect=range(94)):
+                runner = Runner(fake, DATA, substeps=90, iterations=3, still=limit)
+                ready.set()
+                runner._thread.join()
+            self.assertEqual(runner.error, '')
+            self.assertEqual(fake.iterations, 3)
+            self.assertEqual(trace, [(1 / 90, 'running')] * 46 + [(1 / 90, expected)])
+            self.assertEqual(runner.step_ms, 1000)
+
     def test_auto_stop_publishes_batches_and_pulling_resumes_stepping(self):
         simulation = FakeSimulation()
         pending, resume = threading.Event(), threading.Event()

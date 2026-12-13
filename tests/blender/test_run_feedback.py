@@ -102,6 +102,54 @@ class RunFeedbackTest(unittest.TestCase):
         self.scene.designblender_fabric.fabric_bend_warp += 12
         fabric_panels._forget_field_edit()
 
+    def test_quality_and_custom_values_stay_with_the_scene(self):
+        settings = self.scene.designblender_simulation
+        self.assertEqual(settings.quality, 'NORMAL')
+        self.assertEqual((settings.spacing, settings.substeps, settings.iterations), (100, 120, 4))
+        self.assertAlmostEqual(settings.settle, .15)
+        for field in ('spacing', 'substeps', 'iterations', 'settle'):
+            settings.quality = 'FINAL'
+            self.assertEqual(settings.quality, 'FINAL')
+            value = getattr(settings, field)
+            setattr(settings, field, value / 2 if field == 'settle' else value + 1)
+            self.assertEqual(settings.quality, 'CUSTOM')
+        changed = settings.settle
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / 'quality.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+            settings.quality = 'NORMAL'
+            bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+            settings = bpy.context.scene.designblender_simulation
+            self.assertEqual(settings.quality, 'CUSTOM')
+            self.assertEqual(settings.settle, changed)
+            settings.quality = 'NORMAL'
+            self.assertEqual((settings.spacing, settings.substeps, settings.iterations), (100, 120, 4))
+            self.assertAlmostEqual(settings.settle, .15)
+            settings.spacing += 1
+            self.assertEqual(settings.quality, 'CUSTOM')
+            settings.spacing -= 1
+            self.assertEqual(settings.quality, 'NORMAL')
+
+    def test_preview_changes_the_drape_mesh_until_the_next_simulation(self):
+        settings = self.scene.designblender_simulation
+        settings.quality = 'PREVIEW'
+        root, run = self.sheet()
+        original = root[store.PROPERTY]
+        normal = meshing.build(store.load(root), cdt)
+        self.assertLess(len(run.mesh_data.rest), len(normal.rest))
+        self.assertEqual(run.runner.substeps, settings.substeps)
+        wait(lambda: run.runner.state in {'settled', 'failed'})
+        self.assertEqual(run.runner.state, 'settled', run.runner.error)
+        self.assertEqual(run.runner.steps, 1 + settings.substeps // 2)
+        self.assertEqual(run.modal(bpy.context, TIMER), {'FINISHED'})
+        self.assertEqual(root[store.PROPERTY], original)
+        settings.quality = 'NORMAL'
+        shown, _, _ = shape_object.starting_shape(root, store.load(root))
+        np.testing.assert_array_equal(shown.rest, run.mesh_data.rest)
+        next_run, _ = self.start(root)
+        np.testing.assert_array_equal(next_run.mesh_data.rest, normal.rest)
+        np.testing.assert_array_equal(next_run.mesh_data.triangles, normal.triangles)
+
     def test_fabric_restart_keeps_live_pin_addition_and_deletion_in_each_size(self):
         for remove in (False, True):
             with self.subTest(remove=remove):
