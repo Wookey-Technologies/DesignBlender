@@ -1,8 +1,8 @@
 # Packaging
 
 Build each zip on the system where it will be installed. The Windows x64
-native tests have passed. Windows packaging and clean-machine testing
-remain open, as do the Linux build and clean-machine tests. No script
+build, tests and packaging have passed. A Windows test on a clean machine
+remains open, as do the Linux build and clean-machine tests. No script
 uploads a build. Publishing to the Blender extensions site belongs to #35.
 
 | Build host | From the checkout root | Library in `solver/bin` |
@@ -11,8 +11,7 @@ uploads a build. Publishing to the Blender extensions site belongs to #35.
 | Windows x64 | [Windows instructions](WINDOWS.md) | `designblender_solver.dll` |
 | Linux x64 | [Linux instructions](#linux-x64) | `designblender_solver.so` |
 
-Use Blender 5.3.1 (5.3.0 for the first Windows run), CMake 3.24+ and the
-host's C++17 compiler. Set `BLENDER` to the executable if needed.
+Use Blender 5.3.1, CMake 3.24+ and the host's C++17 compiler. Set `BLENDER` to the executable if needed.
 The builder runs the Release native tests,
 copies the Python files, fabric pictures, notices and one solver, and writes
 one platform into the staged manifest. The source manifest stays unchanged.
@@ -31,27 +30,22 @@ drape it keeps waiting as long as the simulation makes progress.
 
 ## Compare the drape
 
-`tests/package/smoke.py` uses the six-piece T-shirt at 45 mm spacing on a
-closed form. It sews for 240 steps without gravity and hangs for 90 more
-at 120 steps per second. Compare the printed bounds in meters with these
-Blender 5.3.1 results from 484 points and 12 seams.
+`tests/package/smoke.py` puts the six-piece T-shirt on a closed form twice
+with **Simulate**: first at 45 mm spacing, then with **Add** at the default
+26 mm. Gravity is on. Each shirt must sew, settle and pass every garment
+check, including seams at multi-piece corners, and must surround the middle
+of the form. Compare the printed bounds in meters with these Blender 5.3.1
+results.
 
-| Mac build | Minimum X, Y, Z | Maximum X, Y, Z |
-| --- | --- | --- |
-| arm64 | −0.3377, −0.1786, −0.4176 | 0.3471, 0.2110, 0.2496 |
-| x86-64 solver under Rosetta, identical inputs | −0.3314, −0.1680, −0.4241 | 0.3328, 0.2072, 0.2661 |
+| Windows x64 build | Points | Minimum X, Y, Z | Maximum X, Y, Z |
+| --- | --- | --- | --- |
+| 45 mm | 484 | −0.3345, −0.1161, −0.3853 | 0.3113, 0.1890, 0.2519 |
+| 26 mm | 1339 | −0.2884, −0.1018, −0.3883 | 0.3093, 0.1626, 0.2385 |
 
-Between these builds the final positions differed by 27 mm on average,
-up to 88 mm at one point. The sleeves and the diagonal fold across the front
-changed most visibly. Both runs had zero seam gap and passed every garment check.
-Investigate a large shape change. Reject open or flipped seams, crossings,
-buried points or a failed check. Rosetta exercises a different CPU target
-with the Mac toolchain. Each target OS still needs its own test.
-
-The second run uses **Add** at the cursor, then selects the same form and
-starts **Simulate** at the default 26 mm spacing with gravity on. Expect
-`Add T-shirt` after at least 900 steps. Both shirts must surround the middle
-of the form and pass all checks, including seams at multi-piece corners.
+Expect differences of a few centimeters and a different number of steps
+between builds. Small rounding differences change how the sleeves fold, and
+when the seams finish joining (#258). Investigate a larger shape change.
+Reject open or flipped seams, crossings, buried points or a failed check.
 
 ## Windows x64
 

@@ -10,7 +10,7 @@ installing a tested zip need only Blender.
    newer and Visual Studio 2022 Community or Build Tools. Select
    **Desktop development with C++**, including MSVC v143 x64/x86 tools and
    the Windows SDK. Use an English language pack for the build tools.
-   The first Windows build used Blender 5.3.0, MSVC 14.44 and CMake 4.4.4.
+   Last tested with Blender 5.3.1, MSVC 14.44 and CMake 4.4.4.
 2. Open **x64 Native Tools Command Prompt for VS 2022**. Change to the root
    of a fresh DesignBlender checkout. Use a short folder name. Close Blender
    instances using this checkout's DLL before rebuilding. The first build
