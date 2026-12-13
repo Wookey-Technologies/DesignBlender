@@ -187,6 +187,38 @@ int main()
                 }
             }
         }
+        // The wind solve count stays the same across all quality settings.
+        for (unsigned hz = 60; hz <= 240; ++hz)
+        {
+            DesignBlender::Wind wind;
+            wind.sources.push_back({{0, 3, 0}});
+            unsigned solves = 0;
+            for (unsigned i = 0; i < hz; ++i)
+                solves += wind.substeps(1. / hz);
+            require(solves == 600, "wind solve count changed at " + std::to_string(hz) + " Hz");
+        }
+        {
+            // A refused cloth update still consumes the whole animation interval.
+            dbs_session control(1), refused(1);
+            const double wind[] = {3., 0., 0., 1., 3.};
+            for (auto* s : {&control, &refused})
+            {
+                prepare(*s, 5.);
+                check(dbs_set_wind(s, wind, 1), *s);
+            }
+            refused.scene.iterationObserver = [](uint32_t, double) {
+                throw std::runtime_error("refuse the first wind solve");
+            };
+            for (unsigned step = 1; step <= 2; ++step)
+            {
+                check(dbs_step(&control, 1./120), control);
+                check(dbs_step(&refused, 1./120), refused);
+                refused.scene.iterationObserver = {};
+                require(dbs_animation_refusals(&refused) == 1, "expected one refused update");
+                near(refused.wind.sources.front().travel, {.025 * step, 0, 0});
+                near(refused.wind.at({}), control.wind.at({}));
+            }
+        }
         std::cout << "moving body: rigid carry and free momentum passed\n";
         return 0;
     }
