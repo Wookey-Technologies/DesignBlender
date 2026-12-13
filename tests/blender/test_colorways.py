@@ -14,7 +14,7 @@ from designblender import solver
 from designblender.blender import (colorway_look, drape_record, fabric_look, finished_mesh, graphic_look,
     sansar_export, sansar_textures, shape_object, starter_tools, state, store)
 from designblender.core import colorways as cw, document as d, editing, fabrics, graphics, meshing, sizes, starters
-from designblender.export import sansar, sansar_glb
+from designblender.export import sansar, sansar_v2_check
 from core.test_colorways import garment
 
 
@@ -206,7 +206,7 @@ class ColorwaysTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir='.') as folder:
             path = str(Path(folder, 'color.glb'))
             sansar_export.export(bpy.context, root, path, texture_size=1024, colorway=second)
-            sansar_glb.verify_garment_glb(Path(path).read_bytes())
+            sansar_v2_check.check(Path(path).read_bytes())
             paths = sansar_export.colorway_paths(g, path)
             self.assertEqual(len({p.name.casefold() for _, p in paths}), 3)
             calls = []

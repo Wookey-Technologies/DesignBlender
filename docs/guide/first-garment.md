@@ -211,15 +211,15 @@ patterns and simulated shape remain available.
 
 Open **Sansar Export** in the 3D sidebar, or choose **File > Export > Sansar
 Garment (.glb)**. For this form and placement, set **Garment Faces** to **-Y**
-and keep **Format** at **Version 1 (current Sansar)**, with **Fabric** set to
-**Cotton**. Keep **Texture Size** at **2048** for the baked thread color.
-Choose a location and export `sleeveless-top.glb`.
+and **Texture Size** to **2048** for the baked thread color. The export uses
+the Cotton Poplin you assigned earlier. Choose a location and export
+`sleeveless-top.glb`.
 
-Export uses the simulated garment, not Finished Mesh's extra smoothing and
-thickness. A gap over **2 mm** on this top prevents export. The limit is
-lower for [very small garments](reference.md#very-small-garments). Read
+Check the simulated garment first. Finished Mesh smoothing and thickness
+stay in Blender. A seam with a gap over **2 mm** on this top exports as
+stitch pairs. If you want a welded seam, simulate until it closes. Read
 any messages about missing images or omitted details.
 
-**Version 2 (draft)** keeps more cloth settings. The Sansar reader handled
-all seven version 2 test files as expected. **Neither version has been tried
-in the Sansar client.** This walkthrough checks the GLB in Blender.
+The Sansar reader handled all seven v2 test files as expected.
+**The export has not been tried in the Sansar client.** This walkthrough
+checks the GLB in Blender.

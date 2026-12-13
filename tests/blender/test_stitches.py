@@ -247,7 +247,7 @@ class StitchTest(unittest.TestCase):
 
     def test_checks_graphics_and_export_only_use_cloth(self):
         from designblender.blender import check_tools, graphic_look, sansar_export
-        from designblender.export import sansar_glb
+        from sansar_file import Cloth
         self.add(); thread = self.shape()
         before = check_tools._stamp(bpy.context, self.root)
         thread.data.vertices[0].co.z += 100
@@ -256,9 +256,9 @@ class StitchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder, 'cloth.glb'))
             sansar_export.export(bpy.context, self.root, path)
-            _, payload = sansar_glb.verify_garment_glb(Path(path).read_bytes())
-        self.assertEqual(len(payload.rest), len(mesh.rest))
-        self.assertEqual(len(payload.triangles), mesh.triangles.size)
+            cloth = Cloth(Path(path).read_bytes())
+        self.assertEqual(len(cloth.positions), len(mesh.rest))
+        self.assertEqual(cloth.triangles.size, mesh.triangles.size)
         g = store.load(self.root)
         graphics.add_graphic(g, self.p.id)
         store.save(self.root, g)

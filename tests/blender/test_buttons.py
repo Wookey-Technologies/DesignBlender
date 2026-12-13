@@ -260,23 +260,22 @@ class ButtonMeshTest(unittest.TestCase):
 
     def test_sansar_excludes_selected_parts_and_warns(self):
         from designblender.blender import sansar_export
-        from designblender.export import sansar_glb
+        from sansar_file import Cloth
         obj = button_mesh.find(self.root)
         obj.hide_select = False
         obj.select_set(True)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'buttons.glb')
             warnings = sansar_export.export(bpy.context, self.root, str(path))
-            self.assertIn('Sansar export leaves out button and buttonhole geometry.', warnings)
-            gltf, cloth = sansar_glb.verify_garment_glb(path.read_bytes())
-            self.assertEqual(len(gltf['meshes']), 1)
-            self.assertFalse(cloth.seams)
-            charts = {}
-            for particle, rest in zip(cloth.triangles, cloth.corner_rest):
-                charts.setdefault(particle, set()).add(rest)
-            joined = [v for v, rest in charts.items() if len(rest) > 1]
-            self.assertEqual(len(joined), 1)
-            self.assertEqual(len(charts[joined[0]]), 2)
+            self.assertTrue(any(self.button.id in w and 'button and buttonhole geometry' in w for w in warnings))
+            cloth = Cloth(path.read_bytes())
+            self.assertEqual(len(cloth.doc['meshes']), 1)
+            seam, = cloth.extension['seams']
+            self.assertEqual((seam['kind'], seam['id']), ('stitched', self.button.id))
+            a, b = cloth.read(seam['pairs'])[0]
+            self.assertNotEqual(a, b)
+            self.assertIn(a, cloth.triangles[cloth.triangle_piece == 0])
+            self.assertIn(b, cloth.triangles[cloth.triangle_piece == 1])
         self.assertTrue(obj.select_get())
 
     def test_applying_size_preserves_world_diameter(self):

@@ -16,7 +16,14 @@ from .sansar import ExportError
 
 
 @dataclass
-class Garment(sansar.WeldedGarment):
+class Garment:
+    positions: np.ndarray  # (p, 3) Sansar Z-up, +Y facing, meters
+    triangles: np.ndarray  # (m, 3) welded particle indices
+    corner_rest: np.ndarray  # (m, 3, 2) piece-local pattern coordinates in meters
+    corner_uvs: np.ndarray  # (m, 3, 2) packed into 0..1 at one uniform scale
+    materials: list[sansar.MaterialSection]
+    triangle_material: np.ndarray
+    warnings: list[str]
     triangle_piece: np.ndarray
     scales: np.ndarray
     extension: dict
@@ -112,7 +119,7 @@ def _fabrics(garment, pieces, warnings):
         if key not in used:
             if f.thickness < .0001:
                 raise ExportError(f"{f.name} is {cloth_scale.mm(f.thickness)} mm thick. Sansar v2 requires at "
-                                  "least 0.1 mm. Keep the finished mesh or use the Sansar v1 fabric preset.")
+                                  "least 0.1 mm. Increase the fabric thickness or keep the finished mesh.")
             warp, weft = f.stretch_warp * stretch, f.stretch_weft * stretch
             poisson = .2 * warp / weft
             limited = min(poisson, .49, math.nextafter(math.sqrt(warp / weft), 0))
@@ -162,7 +169,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     sansar_v2_check._rest_check(corner_rest.astype(np.float32).astype(float))
     from ..core.steam import triangle_values
     scales = (1 - triangle_values(garment, mesh) / 100).astype(np.float32)
-    materials, tri_material, _ = sansar._materials(garment, pieces, mesh, sansar.DEFAULT_FABRIC, material_sections)
+    materials, tri_material = sansar._materials(garment, pieces, mesh, material_sections)
     warnings, lists = [], []
 
     def listing(values, shape='SCALAR', component=5123):

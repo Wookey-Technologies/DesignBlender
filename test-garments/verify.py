@@ -21,7 +21,6 @@ from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, meshing
 from designblender.solver.holds import DEFAULT_STIFFNESS
 from build import KINDS, hood_balance, start_positions, verify_export, welded_ids
-from recipes import FABRICS
 
 
 def check_private_paths(path):
@@ -68,7 +67,7 @@ def main():
     samples = [(kind, 'male') for kind in KINDS] + [('short-skirt', 'female'), ('tie-top', 'female')]
     privacy_errors = []
     for kind, sex in samples:
-        for suffix in ('.blend', '.glb', '.v2.glb', '.garment.json', '.metrics.json', '.holds.json', '.jpg'):
+        for suffix in ('.blend', '.v2.glb', '.garment.json', '.metrics.json', '.holds.json', '.jpg'):
             try:
                 check_private_paths(args.directory / f'{kind}-{sex}{suffix}')
             except AssertionError as error:
@@ -102,9 +101,7 @@ def main():
         assert np.allclose(shape.rest, mesh.rest, atol=1e-7, rtol=0), name
         positions = shape.positions
         assert all(f.count == 0 for f in checks.run_all(garment, mesh, positions)), name
-        exported = verify_export(base.with_suffix('.glb'), garment, mesh, positions, FABRICS[kind][1])
-        exported_v2 = verify_export(base.with_suffix('.v2.glb'), garment, mesh, positions, FABRICS[kind][1],
-                                    'V2', drape_record.read(cloth.data))
+        exported = verify_export(base.with_suffix('.v2.glb'), garment, mesh, positions, drape_record.read(cloth.data))
         holds = json.loads(base.with_suffix('.holds.json').read_text())
         check_held_frames(cloth, garment, mesh, holds)
         v2p = welded_ids(mesh)
@@ -125,8 +122,7 @@ def main():
                 assert np.allclose(point['held_position_m'], positions[point['source_vertex']]*[-1,-1,1], atol=1e-6)
         assert len(holds['attachments']) == len(garment.attachments)
         metrics = json.loads(base.with_suffix('.metrics.json').read_text())
-        assert metrics['export'] == exported
-        assert metrics['export_v2'] == exported_v2
+        assert metrics['export_v2'] == exported
         if kind == 'hoodie':
             actual = hood_balance(garment, mesh, positions)
             for key, value in actual.items():
@@ -171,7 +167,7 @@ def main():
             assert measure['max_seam_gap_m'] <= .002
         assert metrics['continued_max_move_m'] < .005
         assert base.with_suffix('.jpg').is_file()
-        print(f'PASS {name}: {exported["particles"]} particles; v1 and v2; cloth only; rest, seams, fabric, size and holds checked', flush=True)
+        print(f'PASS {name}: {exported["particles"]} particles; cloth only; rest, seams, fabric, size and holds checked', flush=True)
     size = sum(p.stat().st_size for p in args.directory.rglob('*') if p.is_file() and '__pycache__' not in p.parts)
     assert size < 15*1024*1024, size
     print(f'PASS bundle: {size/1024/1024:.2f} MiB', flush=True)

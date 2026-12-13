@@ -16,7 +16,7 @@ import designblender
 from designblender import solver
 from designblender.blender import finish_armature, finished_mesh, hardware_mesh, hardware_tools, pattern_editor, shape_object, simulate, state, store, surface_parts
 from designblender.core import document as d, editing, hardware, lines, meshing
-from designblender.export import sansar
+from designblender.export import sansar_v2
 from blender.test_finished_mesh import flat_panels
 from blender.test_finish_armature import rigged_tubes
 
@@ -374,10 +374,10 @@ class HardwareBlenderTest(unittest.TestCase):
     def test_sansar_reports_each_omitted_name(self):
         mesh = shape_object.read(self.cloth)
         source, positions, _ = shape_object.starting_shape(self.root, self.g)
-        result = sansar.prepare(self.g, source, positions)
+        result = sansar_v2.prepare(self.g, source, positions)
         self.assertTrue(any('Stud' in warning and 'hardware' in warning for warning in result.warnings))
 
-    def test_panel_weight_is_saved_and_sansar_reports_lost_weight_once(self):
+    def test_panel_weight_is_saved_and_sansar_reports_lost_weight_per_item(self):
         state.selection.clear(); state.selection.add(self.item.id)
         settings = bpy.context.scene.designblender_hardware
         self.assertEqual(settings.weight, 0)
@@ -386,12 +386,12 @@ class HardwareBlenderTest(unittest.TestCase):
         self.assertAlmostEqual(hardware.find(saved, self.item.id)[1].weight, .1, places=6)
         hardware.duplicate(saved, self.item.id)
         source, positions, _ = shape_object.starting_shape(self.root, saved)
-        result = sansar.prepare(saved, source, positions)
-        self.assertEqual(sum('no hardware weight setting' in w for w in result.warnings), 1)
+        result = sansar_v2.prepare(saved, source, positions)
+        self.assertEqual(sum('0.1 g weight' in w for w in result.warnings), 2)
         for item in saved.pieces[0].hardware:
             item.weight = 0
-        result = sansar.prepare(saved, source, positions)
-        self.assertFalse(any('no hardware weight setting' in w for w in result.warnings))
+        result = sansar_v2.prepare(saved, source, positions)
+        self.assertEqual(sum('0 g weight' in w for w in result.warnings), 2)
 
     def test_footprint_follows_mesh_edits_scale_turn_and_back_face(self):
         hardware.set_part(self.g, self.item.id, weight=.1, scale=(-2, 3, 1), rotation=.7, side='back')

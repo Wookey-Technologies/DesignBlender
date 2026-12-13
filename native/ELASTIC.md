@@ -40,8 +40,10 @@ elastic. When joined pieces have different treatments, the first piece's
 settings win with a message, as with fabric and grain.
 
 Sansar export keeps the drape, writes the shrunk grain metric into corner rest,
-and leaves UVs on the original pattern. One warning explains that Sansar has
-no corresponding elastic or piece-treatment settings. Client wear is untested.
+and leaves UVs on the original pattern. Interfacing changes fabric stretch,
+shear and bending. Elastic paths keep their strength and relaxed length,
+with a warning and a limit of 50% for shorter relaxed lengths. Client wear
+is untested.
 
 ## Reference tests
 

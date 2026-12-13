@@ -251,12 +251,12 @@ def rebuild(context, root, target):
     return buried(context, finished_mesh.find(root))
 
 
-def export(context, root, format):
+def export(context, root):
     from designblender.blender import sansar_export
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "garment.glb"
         try:
-            _with_quiet(sansar_export.export, context, root, str(path), format=format)
+            _with_quiet(sansar_export.export, context, root, str(path))
         except sansar_export.ExportError as error:
             return str(error)
         return "" if path.stat().st_size > 1000 else "empty file"

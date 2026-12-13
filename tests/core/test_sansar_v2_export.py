@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-import hashlib
 import math
 import unittest
 from unittest.mock import patch
@@ -383,10 +382,3 @@ class ExportTest(unittest.TestCase):
         self.assertNotEqual(pairs[0, 0], pairs[2, 0])
         doc, binary = render(prepared)
         sansar_v2_check.check(v2.finish_glb(prepared, doc, binary))
-
-    def test_v1_encoded_bytes_remain_identical(self):
-        g, mesh, pos = garment()
-        prepared = sansar.prepare(g, mesh, pos)
-        doc, binary = render(prepared)
-        data = sansar.finish_glb(prepared, doc, binary, exporter_version='test', blender_version='test')
-        self.assertEqual(hashlib.sha256(data).hexdigest(), 'f538179369bb6372d887e2834f5120fdc1ec842e814f65fe6f5d864cec5f493a')

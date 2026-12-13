@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from . import sansar_glb as glb
-from .sansar_v2_schema import fields, fold, metadata, number, require, REGIONS
+from .sansar_v2_schema import fields, fold, metadata, number, require, MAX_TRIANGLES, REGIONS
 
 _DTYPES = {5120: '<i1', 5121: '<u1', 5122: '<i2', 5123: '<u2', 5125: '<u4', 5126: '<f4'}
 _WIDTHS = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
@@ -188,7 +188,7 @@ def _mesh(doc, ext, access):
         positions.append(pos)
         particles.append(ids)
     tri, rest, part = np.concatenate(triangles), np.concatenate(rests), np.concatenate(pieces)
-    require(1 <= len(tri) <= 100000, 'Use 1..100,000 triangles; increase particle distance.')
+    require(1 <= len(tri) <= MAX_TRIANGLES, 'Use 1..100,000 triangles; increase particle distance.')
     pos, ids = np.concatenate(positions), np.concatenate(particles)
     require(np.array_equal(np.unique(tri), np.arange(ext['particleCount'])), 'Particles must have no gaps and every point must belong to a triangle.')
     order = np.argsort(ids, kind='stable')

@@ -21,7 +21,7 @@ areas even if **Check Garment** is clear.
    sides. Choose **Shirt** in **Starters**. For a topstitched patch pocket
    on the wearer's left, turn on **Chest Pocket**. Click **Add**. You can
    also change the pocket setting in **Adjust Last Operation** (F9).
-   [Sansar Version 1](reference.md#pockets-loops-and-linings) keeps the pocket.
+   [Sansar export](reference.md#pockets-loops-and-linings) keeps the pocket.
    The pocket's outer corner starts a little higher on sloping shoulders to help
    the opening hang level.
    The body can face any direction around the vertical axis. For a different
@@ -92,8 +92,9 @@ neck, select its button and choose **Unfasten** in **Buttons and Buttonholes**.
 Simulate again to let the fronts move apart. Topstitching marks the placket,
 hem, yoke, collar and cuffs.
 
-For [Sansar Version 1](reference.md#sansar-export), check the overlap
-before exporting. Each fastened button holds the layers together at one
-point. The placket can still fold between buttons. The short collar tacks
-also hold without any slack. The buttons themselves, including the
+Before [exporting to Sansar](reference.md#sansar-export), check the overlap.
+Each fastened button joins the nearest cloth points with one stitch. The
+placket can still fold between buttons. The collar tacks have 4 mm of
+thread, so export warns and leaves them out. Check the collar again if you
+simulate the exported shirt. The buttons themselves, including the
 decorative cuff buttons, stay in Blender.

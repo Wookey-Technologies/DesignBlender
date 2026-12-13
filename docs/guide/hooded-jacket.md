@@ -28,7 +28,7 @@ shorter than the openings they join, so they draw the sleeve ends and hem in.
 
 **Patch Pockets** adds two linked pieces. Each pocket has a topstitched open
 top. Its sides and bottom sew to an internal line on the front.
-[Sansar Version 1](reference.md#pockets-loops-and-linings) keeps both pockets.
+[Sansar export](reference.md#pockets-loops-and-linings) keeps both pockets.
 The pockets shrink to clear the zipper, side seams and hem band. On the printed
 pattern, transfer that line to both fronts and cut a mirrored pair of pockets.
 To add a pocket by hand, see [Pockets, loops and linings](reference.md#pockets-loops-and-linings).

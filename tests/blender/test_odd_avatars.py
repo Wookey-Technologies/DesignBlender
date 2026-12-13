@@ -417,8 +417,7 @@ class OddAvatarTest(unittest.TestCase):
         self.assertFalse(result.problems, result.problems)
         self.assertFalse(result.worn, result.worn)
         self.assertEqual(dressing.finish(bpy.context, root), '')
-        for version in ('V1', 'V2'):
-            self.assertEqual(dressing.export(bpy.context, root, version), '')
+        self.assertEqual(dressing.export(bpy.context, root), '')
         # Another head shape, with the dressed neck unchanged.
         other = avatar.object.copy()
         other.data = avatar.object.data.copy()

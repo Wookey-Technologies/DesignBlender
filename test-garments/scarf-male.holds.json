@@ -1,5 +1,5 @@
 {
-  "coordinates": "Sansar Z up, +Y forward, meters; zero-based welded particle IDs in the v1 SCLTHP01 payload, not render vertices",
+  "coordinates": "Sansar Z up, +Y forward, meters; zero-based welded particle IDs from _SANSAR_PARTICLE",
   "body_triangle_order": "DesignBlender prepared collision body, recorded SHA256 in metrics",
   "instructions": "Hold each particle at held_position_m on the fitted body. Sum stiffness for duplicate particle IDs. body_anchor_m plus offset_m gives held_position_m.",
   "attachments": []

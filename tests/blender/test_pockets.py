@@ -8,7 +8,7 @@ from designblender import solver
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, drape, finish, meshing, quads, surface_seams
 from designblender.core.document import Fold
-from designblender.export import sansar
+from designblender.export import sansar_v2
 from pockets import STEP, coupon, line, measure, worn
 
 
@@ -89,7 +89,7 @@ class InteriorSewingTest(unittest.TestCase):
             finally:
                 sim.close()
 
-    def test_finish_and_quads_keep_separate_sheets_and_v1_welds_only_stitches(self):
+    def test_finish_quads_and_sansar_keep_separate_sheets(self):
         g, mesh, start = coupon(frozen=True)
         start[mesh.vertex_piece == 1, 2] = 1+mesh.chains[0].gap
         self.assertEqual(checks.check_open_seams(start, mesh.chains).count, 0)
@@ -103,43 +103,29 @@ class InteriorSewingTest(unittest.TestCase):
             self.assertGreater(np.linalg.norm(carried.positions[chain.a]-carried.positions[chain.b], axis=1).min(), .001)
         finished = quads.build(g, carried, target)
         self.assertEqual(finished.open_seams, 0)
-        welded = sansar.prepare(g, mesh, start, facing='+Y')
+        welded = sansar_v2.prepare(g, mesh, start, facing='+Y')
         faces = welded.triangles
-        panel = faces[welded.texture_mesh.triangle_piece == 0]
-        patch = faces[welded.texture_mesh.triangle_piece == 1]
-        shared = np.intersect1d(panel, patch)
-        self.assertEqual(len(shared), 2 * sum(len(c.a) - 1 for c in mesh.chains) + 1)
-        np.testing.assert_array_equal(welded.positions[shared, 2], 1)
+        np.testing.assert_array_equal(welded.positions, start)
+        np.testing.assert_array_equal(faces, mesh.triangles)
+        pairs = {tuple(pair) for seam in welded.extension['seams'] for pair in welded.lists[seam['pairs']][0]}
+        self.assertEqual(pairs, {pair for chain in mesh.chains for pair in zip(chain.a, chain.b)})
         # Only the two top corners are sewn. All the original mouth points
         # in between still belong to the patch alone.
         top = mesh.edge_vertices[g.pieces[1].outline[2].id][1:-1]
         self.assertGreater(len(top), 0)
-        for point in start[top]:
-            self.assertTrue(np.all(welded.positions[np.setdiff1d(patch, panel)] == point, axis=1).any())
+        self.assertTrue(set(top).isdisjoint(v for pair in pairs for v in pair))
         self.assertEqual(checks.check_cloth_crossings(welded.positions, faces).count, 0)
 
-        start[mesh.vertex_piece == 1, 0] += .003
-        with self.assertRaisesRegex(sansar.ExportError, 'Coat front.*Patch pocket.*still open'):
-            sansar.prepare(g, mesh, start)
-
-    def test_v1_refuses_a_patch_crossing_the_panel_next_to_the_stitches(self):
-        g, mesh, start = coupon()
-        start[mesh.vertex_piece == 1, 2] = 1 - .001
-        for chain in mesh.chains:
-            start[chain.a, 2] = 1 + chain.gap
-        with self.assertRaisesRegex(sansar.ExportError, 'cloth crosses at a welded internal line'):
-            sansar.prepare(g, mesh, start)
-
-    def test_v1_sewn_corners_keep_the_flat_pattern_and_face_direction(self):
+    def test_sansar_sewn_corners_keep_the_flat_pattern_and_face_direction(self):
         for kind in ('pocket', 'loop', 'lining'):
             with self.subTest(kind=kind):
                 g, mesh, start = coupon(kind, closed=True)
                 start[mesh.vertex_piece == 1, 2] = 1 + mesh.chains[0].gap
-                welded = sansar.prepare(g, mesh, start)
+                welded = sansar_v2.prepare(g, mesh, start)
                 a, b, c = welded.positions[welded.triangles].transpose(1, 0, 2)
                 self.assertTrue((np.cross(b - a, c - a)[:, 2] > 0).all())
                 a, b, c = welded.corner_rest.transpose(1, 0, 2)
-                areas = np.cross(b - a, c - a)[:, 2] / 2
+                areas = np.linalg.det(np.stack((b - a, c - a), axis=1)) / 2
                 self.assertTrue((areas > 0).all())
                 self.assertAlmostEqual(areas.sum(), sum(np.prod(np.ptp(mesh.rest[mesh.vertex_piece == i], axis=0))
                                                         for i in (0, 1)))

@@ -11,7 +11,7 @@ import numpy as np
 import designblender
 from designblender.blender import edit_tools, fabric_look, fabric_panels, finished_mesh, pattern_editor, sansar_export, shape_object, simulate, state, store, surface_parts, trim_mesh
 from designblender.core import document as d, editing, sewing, trims
-from designblender.export import sansar_glb
+from designblender.export import sansar_glb, sansar_v2_check
 
 
 class TrimBlenderTest(unittest.TestCase):
@@ -146,14 +146,14 @@ class TrimBlenderTest(unittest.TestCase):
         store.save(self.root, g)
         self.assertIs(obj.data.materials[0], custom)
 
-    def test_sansar_reports_omission_and_keeps_payload(self):
+    def test_sansar_reports_omission_and_keeps_cloth(self):
         self.add(); self.shape()
         with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder, 'sansar.glb'))
             warnings = sansar_export.export(bpy.context, self.root, path)
-            _, payload = sansar_glb.verify_garment_glb(Path(path).read_bytes())
+            doc = sansar_v2_check.check(Path(path).read_bytes())
         self.assertTrue(any('piping and binding' in w for w in warnings))
-        self.assertEqual(len(payload.rest), len(self.cloth.data.vertices))
+        self.assertEqual(doc['extensions']['SANSAR_cloth']['particleCount'], len(self.cloth.data.vertices))
 
     def test_saved_trim_and_material_restore(self):
         self.add('binding'); obj = self.shape()

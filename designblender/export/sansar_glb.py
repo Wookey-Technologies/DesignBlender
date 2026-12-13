@@ -1,20 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Sansar
 # SPDX-License-Identifier: Apache-2.0
-"""GLB container helpers and the SANSAR_cloth schema checks.
-
-No Blender dependency. verify_garment_glb() applies the same rules as the native
-importer so a file that passes here is expected to pass in Sansar, and the
-exporter can check its own output before reporting success.
-"""
+"""GLB container, image and render checks for Sansar cloth."""
 
 import json
-import math
 import struct
 
-from . import sansar_payload as payload_codec
-
 EXTENSION = "SANSAR_cloth"
-SCHEMA_VERSION = 1
 PARTICLE_ATTRIBUTE = "_SANSAR_PARTICLE"
 
 GLB_MAGIC = 0x46546C67  # "glTF"
@@ -27,18 +18,8 @@ MAX_IMAGES = 8
 MAX_TEXTURE_SIZE = 8192
 MAX_TEXTURE_PIXELS = 64 * 1024 * 1024
 
-FLOAT = 5126
-UNSIGNED_BYTE = 5121
-UNSIGNED_SHORT = 5123
-UNSIGNED_INT = 5125
 REPEAT = 10497
 TRIANGLES = 4
-
-POSITION_TOLERANCE = 1e-4  # meters
-UV_TOLERANCE = 1e-5
-
-_COMPONENT = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
-_WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 
 # Guidance shown when Blender emits a glTF extension that the Sansar cloth
 # material cannot represent.
@@ -194,37 +175,6 @@ def buffer_view_bytes(gltf, binary, index):
     return binary[start:start + view["byteLength"]]
 
 
-def read_accessor(gltf, binary, index, expect_type, expect_components):
-    """Return accessor elements as tuples (or scalars), with bounds checks."""
-    accessor = _index(gltf, "accessors", index, "Primitive")
-    if accessor.get("type") != expect_type or accessor.get("componentType") not in expect_components:
-        raise GlbError("Accessor %d must be %s of %s" % (index, expect_type, expect_components))
-    if "sparse" in accessor:
-        raise GlbError("Sparse accessors are not supported (accessor %d)" % index)
-    if accessor.get("componentType") == FLOAT and accessor.get("normalized"):
-        raise GlbError("Float accessor %d cannot be normalized" % index)
-    if "bufferView" not in accessor:
-        raise GlbError("Accessor %d has no bufferView" % index)
-    view = _index(gltf, "bufferViews", accessor["bufferView"], "Accessor %d" % index)
-    code, size = _COMPONENT[accessor["componentType"]]
-    width = _WIDTH[expect_type]
-    element = size * width
-    stride = view.get("byteStride", element)
-    count = accessor.get("count", 0)
-    if not isinstance(count, int) or count < 1:
-        raise GlbError("Accessor %d has an invalid count" % index)
-    offset = accessor.get("byteOffset", 0)
-    if offset % size or stride % size or stride < element:
-        raise GlbError("Accessor %d is misaligned" % index)
-    if offset + stride * (count - 1) + element > view["byteLength"]:
-        raise GlbError("Accessor %d runs past its bufferView" % index)
-    data = buffer_view_bytes(gltf, binary, accessor["bufferView"])
-    unpack = struct.Struct("<%d%s" % (width, code)).unpack_from
-    if width == 1:
-        return [unpack(data, offset + i * stride)[0] for i in range(count)]
-    return [unpack(data, offset + i * stride) for i in range(count)]
-
-
 def to_gltf(p):
     """Sansar/Blender Z-up position to glTF Y-up."""
     return (p[0], p[2], -p[1])
@@ -242,7 +192,7 @@ def _is_identity(node):
 
 
 def check_render_content(gltf, binary_length):
-    """Container, render-mesh, and material rules that do not need the payload.
+    """Check the container, render mesh and materials.
 
     Returns the mesh's first primitive. Raises GlbError listing every problem
     found, so the exporter can show creators everything to fix at once.
@@ -340,41 +290,6 @@ def check_render_content(gltf, binary_length):
     return meshes[0]["primitives"][0]
 
 
-def read_render_mesh(gltf, binary):
-    """Concatenate primitive-local vertices/indices in material section order."""
-    positions, uvs, indices, particles, counts = [], [], [], [], []
-    for primitive in gltf["meshes"][0]["primitives"]:
-        attributes = primitive["attributes"]
-        p = read_accessor(gltf, binary, attributes["POSITION"], "VEC3", (FLOAT,))
-        uv = read_accessor(gltf, binary, attributes["TEXCOORD_0"], "VEC2", (FLOAT,))
-        ix = read_accessor(gltf, binary, primitive["indices"], "SCALAR", (UNSIGNED_BYTE, UNSIGNED_SHORT, UNSIGNED_INT))
-        if gltf["bufferViews"][gltf["accessors"][primitive["indices"]]["bufferView"]].get("byteStride", 0):
-            raise GlbError("Index bufferView must not have a byteStride")
-        if not ix or len(ix) % 3 or any(i >= len(p) for i in ix):
-            raise GlbError("Invalid primitive render triangles")
-        if len(uv) != len(p):
-            raise GlbError("Render mesh UV count does not match POSITION")
-        for name in ("NORMAL", "TANGENT"):
-            if name in attributes:
-                values = read_accessor(gltf, binary, attributes[name], "VEC3" if name == "NORMAL" else "VEC4", (FLOAT,))
-                if len(values) != len(p):
-                    raise GlbError("%s count does not match POSITION" % name)
-                if any(not math.isfinite(c) for row in values for c in row):
-                    raise GlbError("%s contains a non-finite value" % name)
-        ids = (read_accessor(gltf, binary, attributes[PARTICLE_ATTRIBUTE], "SCALAR", (FLOAT,))
-               if PARTICLE_ATTRIBUTE in attributes else [None] * len(p))
-        if len(ids) != len(p):
-            raise GlbError("%s count does not match POSITION" % PARTICLE_ATTRIBUTE)
-        indices.extend(i + len(positions) for i in ix)
-        positions.extend(p)
-        uvs.extend(uv)
-        particles.extend(ids)
-        counts.append(len(ix))
-        if len(positions) > payload_codec.MAX_RENDER_VERTICES or len(indices) > 3 * payload_codec.MAX_TRIANGLES:
-            raise GlbError("Garment render mesh exceeds vertex/triangle limits")
-    return positions, uvs, indices, particles, counts
-
-
 def _material_problems(gltf, material):
     problems = []
     name = material.get("name", "material")
@@ -404,89 +319,3 @@ def _material_problems(gltf, material):
         problems.append("Material %s combines emission with alpha clip; Sansar has no two-sided emissive "
                         "alpha-clip material" % name)
     return problems
-
-
-def embed_garment(gltf, binary, garment_bytes, info):
-    """Append the payload to the BIN chunk and add the root SANSAR_cloth extension.
-
-    info provides the counts and provenance fields recorded in the extension.
-    Returns new (gltf, binary).
-    """
-    gltf = json.loads(json.dumps(gltf))
-    binary = bytearray(binary)
-    binary += b"\0" * (-len(binary) % 4)
-    views = gltf.setdefault("bufferViews", [])
-    views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(garment_bytes),
-                  "name": "SANSAR_cloth payload"})
-    binary += garment_bytes
-    binary += b"\0" * (-len(binary) % 4)
-    gltf["buffers"][0]["byteLength"] = len(binary)
-    extension = {"schemaVersion": SCHEMA_VERSION, "payloadBufferView": len(views) - 1, "mesh": 0}
-    extension.update(info)
-    gltf.setdefault("extensions", {})[EXTENSION] = extension
-    used = gltf.setdefault("extensionsUsed", [])
-    if EXTENSION not in used:
-        used.append(EXTENSION)
-    return gltf, bytes(binary)
-
-
-def _int_field(extension, name):
-    value = extension.get(name)
-    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-        raise GlbError("SANSAR_cloth.%s must be a non-negative integer" % name)
-    return value
-
-
-def verify_garment_glb(data):
-    """Fully verify a garment GLB. Returns (gltf, garment)."""
-    gltf, binary = read_glb(data)
-    extension = gltf.get("extensions", {}).get(EXTENSION)
-    if EXTENSION not in gltf.get("extensionsUsed", []) or not isinstance(extension, dict):
-        raise GlbError("GLB has no SANSAR_cloth garment extension; export it with the Sansar Cloth exporter")
-    if extension.get("schemaVersion") != SCHEMA_VERSION or isinstance(extension.get("schemaVersion"), bool):
-        raise GlbError("Unsupported SANSAR_cloth schemaVersion %r" % extension.get("schemaVersion"))
-    check_render_content(gltf, len(binary))
-    _check_image_budget(gltf, binary)
-    if _int_field(extension, "mesh") != 0:
-        raise GlbError("SANSAR_cloth.mesh must name the garment mesh")
-    view_index = _int_field(extension, "payloadBufferView")
-    view = _index(gltf, "bufferViews", view_index, "SANSAR_cloth.payloadBufferView")
-    if "byteStride" in view:
-        raise GlbError("Payload bufferView must not have a byteStride")
-    for i, accessor in enumerate(gltf.get("accessors", [])):
-        if accessor.get("bufferView") == view_index:
-            raise GlbError("Payload bufferView is shared with accessor %d" % i)
-    for i, image in enumerate(gltf.get("images", [])):
-        if image.get("bufferView") == view_index:
-            raise GlbError("Payload bufferView is shared with image %d" % i)
-    if view["byteLength"] > payload_codec.MAX_PAYLOAD_BYTES:
-        raise GlbError("Garment payload is too large")
-    try:
-        garment = payload_codec.decode(buffer_view_bytes(gltf, binary, view_index))
-    except payload_codec.GarmentError as error:
-        raise GlbError("Garment payload is invalid: %s" % error)
-    counts = {"particleCount": len(garment.rest), "renderVertexCount": len(garment.render_particles),
-              "triangleCount": len(garment.triangles) // 3, "seamCount": len(garment.seams)}
-    for name, value in counts.items():
-        if _int_field(extension, name) != value:
-            raise GlbError("SANSAR_cloth.%s is %r but the payload has %d" % (name, extension[name], value))
-    positions, uvs, indices, ids, counts = read_render_mesh(gltf, binary)
-    if (counts if len(counts) > 1 else []) != garment.section_index_counts:
-        raise GlbError("Primitive sections do not match the payload material sections")
-    r = len(garment.render_particles)
-    if len(positions) != r or len(uvs) != r:
-        raise GlbError("Render mesh has %d vertices but the payload binds %d" % (len(positions), r))
-    if list(indices) != list(garment.render_triangles):
-        raise GlbError("Render mesh triangles do not match the payload render triangles")
-    for i in range(r):
-        expected = to_gltf(garment.arranged[garment.render_particles[i]])
-        if any(not math.isfinite(a) or abs(a - b) > POSITION_TOLERANCE for a, b in zip(positions[i], expected)):
-            raise GlbError("Render vertex %d is not at its bound particle's arranged position" % i)
-        u, v = garment.uvs[2 * i], garment.uvs[2 * i + 1]
-        if (any(not math.isfinite(c) for c in uvs[i])
-                or abs(uvs[i][0] - u) > UV_TOLERANCE
-                or abs(uvs[i][1] - (1.0 - v)) > UV_TOLERANCE):
-            raise GlbError("Render vertex %d UV does not match the payload UV" % i)
-    if any(ids[i] is not None and ids[i] != garment.render_particles[i] for i in range(r)):
-        raise GlbError("%s does not match the payload render bindings" % PARTICLE_ATTRIBUTE)
-    return gltf, garment
