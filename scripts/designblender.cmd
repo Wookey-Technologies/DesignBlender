@@ -4,14 +4,30 @@ setlocal
 if not defined BLENDER (
     set "BLENDER=blender.exe"
     for %%D in ("%ProgramFiles%" "%LocalAppData%\Programs") do (
-        if exist "%%~D\Blender Foundation\Blender 5.3\blender.exe" set "BLENDER=%%~D\Blender Foundation\Blender 5.3\blender.exe"
+        for /d %%V in ("%%~D\Blender Foundation\Blender *") do (
+            if exist "%%~V\blender.exe" set "BLENDER=%%~V\blender.exe"
+        )
     )
 )
+if exist "%BLENDER%" goto found
+where "%BLENDER%" >nul 2>nul && goto found
+echo Cannot find Blender. Set BLENDER to its executable.>&2
+exit /b 3
+:found
 set "startup="
 if exist "%~dp0..\designblender\api.py" set "startup=--factory-startup"
 rem cmd.exe cannot pass an extra file descriptor to Blender's Python.
+rem Launchers started in the same second get the same %RANDOM% sequence,
+rem so take the next name when another launcher has this one.
+set /a tries=0
+:reply
+set /a tries+=1
 set "reply=%TEMP%\designblender-%RANDOM%-%RANDOM%"
-mkdir "%reply%" || exit /b 3
+mkdir "%reply%" 2>nul && goto run
+if %tries% lss 100 goto reply
+echo Cannot make a folder in %TEMP%.>&2
+exit /b 3
+:run
 set "DESIGNBLENDER_CLI_OUTPUT=%reply%\result.txt"
 "%BLENDER%" -b %startup% --disable-autoexec --python-exit-code 3 -P "%~dp0designblender_cli.py" -- %* 1>&2
 set "status=%errorlevel%"

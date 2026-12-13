@@ -178,6 +178,15 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(proc.returncode, status, proc.stderr + proc.stdout[-1000:])
         return json.loads(proc.stdout)
 
+    def test_calls_started_together_each_get_their_reply(self):
+        env = dict(os.environ, BLENDER=bpy.app.binary_path)
+        calls = [subprocess.Popen([LAUNCHER, "help", "--json"], cwd=self.folder, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, env=env) for _ in range(3)]
+        replies = [(call.communicate(), call.returncode) for call in calls]
+        for (out, err), status in replies:
+            self.assertEqual(status, 0, err)
+            self.assertIn("commands", json.loads(out))
+
     def draft(self, name, example):
         job = json.loads((self.folder / f"build/{example}.json").read_text())
         self.invoke("session", name, "body.use", "build/" + job["body"])
