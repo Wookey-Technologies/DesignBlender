@@ -413,7 +413,7 @@ class _Simulation:
 
     def begin_frame(self, bodies, matrix, seconds):
         from . import Body
-        from .moving import PosePath, same_topology, surface
+        from .moving import PosePath, reachable_travel, same_topology, surface
         same_topology(self._bodies, bodies)
         if not np.isfinite(matrix).all() or not np.isfinite(seconds) or seconds <= 0:
             raise SolverError("The animation needs a finite pose and a positive frame rate.")
@@ -421,15 +421,25 @@ class _Simulation:
         self._seed_matrix, self._target_matrix = self._matrix, np.array(matrix, copy=True)
         self._pose_paths = [PosePath(a, b) for a, b in zip(self._bodies, bodies)]
         points = self.positions()
+        # Expect the cloth to keep the speed it had over the last frame.
+        previous = getattr(self, '_frame_start', None)
+        motion = (np.zeros_like(points) if previous is None or previous[0].shape != points.shape
+                  else (points - previous[0]) * (seconds / previous[1]))
+        self._frame_start = points, seconds
         margin = .25 * self._unit
         low, high = points.min(axis=0) - margin, points.max(axis=0) + margin
         deformation = 0
         paths = self._pose_paths
         if len(paths) > 1:
             paths = [PosePath(Body(*surface(self._bodies)), Body(*surface(bodies)))]
+        floor = max(1, int(np.ceil(seconds * 120))) * .25 * self._radius
         for path in paths:
             near = np.all((path.before.positions >= low) & (path.before.positions <= high), axis=1)
-            deformation = max(deformation, path.deformation(near, self._radius))
+            deformation = max(deformation, path.shape_change(near, self._radius))
+            # Body travel counts where it can reach the cloth relative to the
+            # body part carrying it, not across the whole body.
+            deformation = max(deformation, reachable_travel(path.before, path.after, near, points, motion,
+                                                            2 * self._radius, max(deformation, floor)))
         for region in getattr(self._motion.data, 'cached_regions', []):
             travel = np.linalg.norm(self._motion.data.cached_after[region]
                                     - self._motion.data.cached_before[region], axis=1).max(initial=0)
