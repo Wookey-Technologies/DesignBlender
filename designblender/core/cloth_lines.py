@@ -88,16 +88,27 @@ class ClothLines:
             run = self.by_edge[item]
             return [positions[run.start:run.stop]]
         if item in self.sides:
-            return [self._part(positions, self.by_edge[s.edge], *sorted((s.start, s.end)))
-                    for s in self.sides[item] if s.edge in self.by_edge]
+            return [self.part(positions, s) for s in self.sides[item] if s.edge in self.by_edge]
         return [positions[r.start:r.stop] for r in self.runs if r.line == item]
 
-    def _part(self, positions, run, low, high):
+    def position(self, positions, place):
+        """One pattern place (edge, fraction) on the displayed cloth."""
+        edge, fraction = place
+        run = self.by_edge[edge]
+        along = self.fractions[run.start:run.stop]
+        own = positions[run.start:run.stop]
+        return np.array([np.interp(fraction, along, axis) for axis in own.T])
+
+    def part(self, positions, span):
+        """Polyline of a span, in sewing order, including both exact ends."""
+        run = self.by_edge[span.edge]
+        low, high = sorted((span.start, span.end))
         along = self.fractions[run.start:run.stop]
         own = positions[run.start:run.stop]
         inside = (along > low) & (along < high)
-        ends = [[np.interp(f, along, own[:, k]) for k in range(3)] for f in (low, high)]
-        return np.concatenate((ends[:1], own[inside], ends[1:]))
+        ends = [self.position(positions, (span.edge, f)) for f in (low, high)]
+        path = np.concatenate((ends[:1], own[inside], ends[1:]))
+        return path if span.start < span.end else path[::-1]
 
     def near(self, screen, shown, pointer, radius):
         """Edges close to the pointer: (distance, run, fraction, sample, weight), nearest first.

@@ -182,7 +182,7 @@ def pick(context, region, view3d, x, y):
     return list(result.values())
 
 
-def _seen(context, region, view3d, owners, root, shown, run, place):
+def _seen(context, region, view3d, owners, root, shown, run, place, *, sewing=False):
     """Distance to a place on an edge, and whether nothing covers it there.
 
     The cloth of the edge itself, and what is sewn to it, curves and has
@@ -196,11 +196,89 @@ def _seen(context, region, view3d, owners, root, shown, run, place):
     direction.normalize()
     spacing /= (root.matrix_world.inverted().to_3x3() @ direction).length
     depth = (point - origin).dot(direction)
-    own = {(root.name, piece) for piece in shown.lines.partners(run.edge)}
-    for distance, *owner in _surfaces(context, origin, direction, owners, stop=depth - spacing * .05):
+    # Selection can cycle through sewn partners. Sewing must never start
+    # through another layer, even if it shares a seam with this piece.
+    pieces = {run.piece} if sewing else shown.lines.partners(run.edge)
+    own = {(root.name, piece) for piece in pieces}
+    tolerance = spacing * (.001 if sewing else .05)
+    for distance, *owner in _surfaces(context, origin, direction, owners, stop=depth - tolerance):
         if tuple(owner) not in own or distance < depth - spacing * .5:
             return depth, False
     return depth, True
+
+
+class EdgePick:
+    """A visible place on the active garment. Snap in pixels, sew in flat lengths."""
+
+    def __init__(self, context, root, event):
+        self.place = None
+        self.context, self.root = context, root
+        x, y = event.mouse_x, event.mouse_y
+        found = cloth_drag.view_at(context, x, y)
+        if root is None or found is None or found[0] != context.area:
+            return
+        _, self.region, self.view = found
+        self.shown = shown = view(context, root)
+        if shown is None:
+            return
+        self.pointer = np.array((x - self.region.x, y - self.region.y))
+        self.reach = _REACH * context.preferences.system.ui_scale
+        screen, front = _pixels(self.region, self.view, shown.samples)
+        near = shown.lines.near(screen, front, self.pointer, self.reach)
+        if not near:
+            return
+        self.owners = {child: (root, None) for child in root.children}
+        self.owners[surface_parts._source(root)] = root, shown
+        if len(near) > 1:
+            # At a closed join, favor the piece under the mouse.
+            origin, direction = cloth_drag.ray(self.region, self.view, x, y)
+            hits = _surfaces(context, origin, direction, self.owners)
+            if hits:
+                near.sort(key=lambda row: (round(row[0] / 3), row[1].piece != hits[0][2], row[0]))
+        for _, run, fraction, sample, weight in near:
+            if self.view.is_perspective:
+                # Undo the perspective divide before interpolating a flat fraction.
+                row = np.array(self.view.perspective_matrix[3])
+                a, b = shown.samples[sample:sample + 2] @ row[:3] + row[3]
+                weight = weight * a / ((1 - weight) * b + weight * a)
+                lo, hi = shown.lines.fractions[sample:sample + 2]
+                fraction = float(lo + weight * (hi - lo))
+            point = (1 - weight) * shown.samples[sample] + weight * shown.samples[sample + 1]
+            if self._visible(run, point):
+                self.place = run.edge, fraction
+                break
+
+    def _visible(self, run, point):
+        return _seen(self.context, self.region, self.view, self.owners, self.root, self.shown,
+                     run, point, sewing=True)[1]
+
+    def on_path(self, start):
+        if self.place is None:
+            return False
+        runs = self.shown.lines.by_edge
+        first, here = runs.get(start[0]), runs[self.place[0]]
+        return first is not None and (first.piece, first.line) == (here.piece, here.line)
+
+    def distance(self, place):
+        point = self.shown.lines.position(self.shown.samples, place)
+        screen, front = _pixels(self.region, self.view, point[None])
+        return float(np.linalg.norm(screen[0] - self.pointer)) if front[0] else np.inf
+
+    def snap(self, match=None):
+        """Prefer a matching length on a tie. Check visibility at the snap itself."""
+        from ..core import sewing
+        if self.place is None:
+            return None, False
+        candidates = [match] if match is not None else []
+        candidates.extend(place for place, _ in sewing.path_points(self.shown.garment, self.place[0]))
+        for distance, index in sorted((self.distance(p), i) for i, p in enumerate(candidates)):
+            if distance > self.reach:
+                break
+            place = candidates[index]
+            lines = self.shown.lines
+            if self._visible(lines.by_edge[place[0]], lines.position(self.shown.samples, place)):
+                return place, True
+        return self.place, False
 
 
 @persistent

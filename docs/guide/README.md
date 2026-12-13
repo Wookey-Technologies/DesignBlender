@@ -71,7 +71,9 @@ run feedback; **Animation** starts closed. The 3D View header also has
 to **Add another garment** once a garment exists. Starters are also available from the Pattern
 Editor's **Garment** panel and the 3D View **Add > Garment Starter** menu.
 Use the 3D View for **Around Body**, placement, measuring and handling cloth.
-Draw and sew in the Pattern Editor.
+Draw and sew in the Pattern Editor, or use **N > Selection** in the 3D View
+to [draw on cloth](reference.md#draw-on-cloth) and
+[sew on the garment](reference.md#sew-on-the-garment).
 
 Keep the **Garment** field set to the garment you are editing. Choose the
 mesh that the cloth should rest on in **Starters > Body** before adding a
