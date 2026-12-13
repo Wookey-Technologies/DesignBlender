@@ -115,12 +115,13 @@ class SeamViewTest(unittest.TestCase):
         self.assertIsNotNone(seam_view.current(self.context))
 
     def test_panel_sewing_fit_stall_and_fixed_summary_height(self):
-        runner = SimpleNamespace(state='running', steps=601, shown_scale=.97, fit_target=1.04,
+        runner = SimpleNamespace(state='running', steps=601, step_ms=12.3456, shown_scale=.97, fit_target=1.04,
                                  tight=False, rest_scale=.97, hanging=False, sewing=True)
         operator = SimpleNamespace(size=1, frozen=False, members=[None])
         with patch.object(simulate, '_runner', runner), patch.object(simulate, '_operator', operator):
             text = self.panel_text()
             self.assertIn('Sewing before gravity, step 601', ' '.join(text))
+            self.assertIn('12.35 ms per step', text)
             self.assertIn('Fit: at 97%, going to 104%', text)
             self.assertIn('Sewing: 2 of 2 seams open', text)
             for step in range(0, 601, 15):
@@ -137,6 +138,7 @@ class SeamViewTest(unittest.TestCase):
             runner.sewing = False
             text = self.panel_text()
             self.assertIn('Draping, step 601', text)
+            self.assertIn('12.35 ms per step', text)
             self.assertIn('All seams are closed', text)
             self.assertEqual(len(text), open_height)
             runner.hanging = True

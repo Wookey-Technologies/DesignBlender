@@ -123,6 +123,7 @@ def _surface(source, depsgraph, both=False, cache=None, world=None, hit_face=Non
                 world = np.array(shape_object.world_matrix(source))
             positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
             result = Surface((*cache['front'], positions[cache['front_vertices']]))
+            result.spacing_scale = shape_object.mesh_spacing(source)
             result.vertices = cache['front_vertices']
             result.back_vertices = cache['back_vertices'] if both else None
             result.back = (*cache['back'], positions[cache['back_vertices']]) if both else None
@@ -173,6 +174,7 @@ def _surface(source, depsgraph, both=False, cache=None, world=None, hit_face=Non
         positions = local.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
         corners = positions[vertices.reshape(-1, 3)]
         result = Surface((pieces, owner[front], flat[front].astype(float), corners[front]))
+        result.spacing_scale = shape_object.mesh_spacing(source)
         result.vertices = vertices.reshape(-1, 3)[front]
         result.back_vertices = vertices.reshape(-1, 3)[area < -1e-20] if both else None
         result.back = (owner[area < -1e-20], flat[area < -1e-20].astype(float), corners[area < -1e-20]) if both else None

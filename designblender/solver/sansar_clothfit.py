@@ -12,7 +12,7 @@ from . import SolverError, components
 from ..core import cloth_scale
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 34  # must equal dbs_version() in native/capi.cpp
+_VERSION = 37  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -60,6 +60,7 @@ def _load():
             ("animation_holds", ct.c_int, [session, array, count]),
             ("animation_refusals", count, [session]),
             ("step", ct.c_int, [session, real]),
+            ("set_iterations", ct.c_int, [session, count]),
             ("set_gravity", ct.c_int, [session, real]),
             ("set_rest_scale", ct.c_int, [session, real, real]),
             ("rest_scale", real, [session]),
@@ -192,7 +193,8 @@ def _search_radius(data, low=None, unit=None):
         raise SolverError(
             f"A piece has a typical triangle height of {low * 1000:.4g} mm. Fabric "
             f"{cloth_scale.mm(thickness)} mm thick needs at least {minimum:.9g} mm here. "
-            f"Try a particle distance of at least {suggested:g} mm or use a wider piece.")
+            f"Try an effective spacing of at least {suggested:g} mm. Set the piece's own "
+            f"Particle Distance to {suggested:g} mm or more to bypass Particle Spacing, or use a wider piece.")
     return max(0.6 * low, smallest)
 
 
@@ -385,6 +387,9 @@ class _Simulation:
                         np.float64, len(winds), 5)
         self._call("set_wind", values.ctypes.data, len(values))
         self._reset_sewing()
+
+    def set_iterations(self, iterations):
+        self._call("set_iterations", iterations)
 
     def step(self, seconds):
         self._call("step", seconds)

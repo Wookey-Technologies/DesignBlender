@@ -65,8 +65,10 @@ Return another area to **3D Viewport**. Press **N** and choose **DesignBlender**
 for **Starters**, **Simulation**, **Placement**, **Pins**, **Fit Map**, **Checks**,
 **Finished Mesh** and **Sansar Export**, in that workflow order. **Game Asset**
 appears after making a finished mesh. Optional panels
-start closed. Simulation keeps **Fit**, **Gravity** and **Floor** above changing
-run feedback; **Animation** starts closed. The 3D View header also has
+start closed. In **Simulation**, choose [Quality](reference.md#simulation-quality)
+before starting. **Preview** is for a quick fit, **Normal** uses the pattern's
+spacing and **Final** adds detail. **Fit**, **Gravity** and **Floor** stay above
+the changing run feedback. The 3D View header also has
 **Simulate / Stop**, available while the sidebar is scrolled. Starters compact
 to **Add another garment** once a garment exists. Starters are also available from the Pattern
 Editor's **Garment** panel and the 3D View **Add > Garment Starter** menu.

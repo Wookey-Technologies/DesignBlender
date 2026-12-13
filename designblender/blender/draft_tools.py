@@ -262,7 +262,7 @@ def _flip_shape(context, root, before, garment, plan, origin, normal):
     ready = {p.id for p in garment.pieces if p.placement is not None}
     if source is not None:
         ready.update(source.pieces)
-    mesh = meshing.build(garment, cdt, ready)
+    mesh = meshing.build(garment, cdt, ready, spacing_scale=shape_object.mesh_spacing(obj))
     if source is not None:
         kept = _keep_triangles(source, mesh, edge_images)
         if kept is not None:

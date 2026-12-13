@@ -214,6 +214,11 @@ static void oneSolvePerStep()
         require(s.scene.trajectory.exact() && s.scene.recoveryWorkUsed() == recoveryWork,
                 "An exact-body impact advanced recovery");
     }
+    require(!dbs_set_iterations(&s,0) && !dbs_set_iterations(&s,17), "Invalid iteration count accepted");
+    require(dbs_set_iterations(&s,1),s.message);
+    const auto before = s.scene.metrics.dynamicIterations;
+    require(dbs_step(&s,1./120),s.message);
+    require(s.scene.metrics.dynamicIterations == before+1, "Ignored contact iteration count");
 }
 
 static void translatedBodyBound()
@@ -674,7 +679,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==34,"Expected solver library version 34");
+    require(dbs_version()==37,"Expected solver library version 37");
     for(bool still : {false,true})
     {
         dbs_session s(1);

@@ -16,6 +16,16 @@ def chain(sid, a, b, fractions=None):
 
 
 class SeamGapsTest(unittest.TestCase):
+    def test_stall_clock_agrees_for_elapsed_time_and_displayed_steps(self):
+        from designblender.solver.sewing import cloth_ticks
+        for rate in (60, 110, 120, 150, 240):
+            seconds = 0.
+            for step in range(1, 30 * rate + 1):
+                seconds += 1 / rate
+                expected = step * 120 // rate
+                self.assertEqual(cloth_ticks(seconds), expected)
+                self.assertEqual(cloth_ticks(step / rate), expected)
+
     def test_live_sewing_waits_for_edges_but_keeps_surface_clearance(self):
         pocket = chain('pocket', [2], [3])
         pocket.gap = .0021

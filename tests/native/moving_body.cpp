@@ -154,6 +154,10 @@ int main()
             ordinary.scene.dynamicSettleDamping = false;
             for (auto v : ordinary.scene.topology.colors.ids)
                 ordinary.scene.velocity.set(v, {1, 0, 0});
+            // Free cloth keeps the same speed after two half steps as after one 120 Hz step.
+            check(dbs_step(&ordinary, 1./240), ordinary);
+            for (auto v : ordinary.scene.topology.colors.ids)
+                near(ordinary.scene.velocity.get(v), {std::sqrt(ordinary.scene.velocityRetention), 0, 0});
             check(dbs_step(&ordinary, 1./240), ordinary);
             for (auto v : ordinary.scene.topology.colors.ids)
                 near(ordinary.scene.velocity.get(v), {ordinary.scene.velocityRetention, 0, 0});

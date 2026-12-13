@@ -31,13 +31,15 @@ def items(garment):
 
 def geometry(garment, surface, cache):
     # Cache the full pairing, not positions or Closed. Drags and draping reuse it.
-    key = (garment.particle_distance, tuple(surface[0]),
+    spacing = getattr(surface, 'spacing_scale', 1.)
+    key = (garment.particle_distance, spacing, tuple(surface[0]),
            repr([(p.id, p.points, p.outline, p.lines, p.state, p.particle_distance) for p in garment.pieces]),
            repr([(s.id, s.a, s.b, s.enabled) for s in garment.seams]))
     saved = cache.get('pairing')
     stops = seam_ends = None
     try:
-        mesh = saved[1] if saved and saved[0] == key else meshing.build(garment, cdt, surface[0])
+        mesh = saved[1] if saved and saved[0] == key else meshing.build(
+            garment, cdt, surface[0], spacing_scale=spacing)
         cache['pairing'] = key, mesh
         seam_ends = mesh.seam_ends
         stops = {s.id: float(s.zipper.closed == 1) for s in garment.seams if s.zipper is not None}

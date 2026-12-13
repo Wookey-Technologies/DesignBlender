@@ -111,6 +111,30 @@ class JoinCommandTest(unittest.TestCase):
         with bpy.context.temp_override(area=self.area, region=region):
             return getattr(bpy.ops.designblender, name)()
 
+    def test_layer_cut_and_join_preserve_the_back_at_the_displayed_spacing(self):
+        from designblender.blender import layer_tools
+        for spacing in (.9, 1.1):
+            g, front, line = cut_fixture(details=False)
+            back = editing.add_rectangle(g, 'Back', (1, 0), (1.3, .3))
+            back.placement = document.Placement(location=(1, 0, .5))
+            root = self.save(g)
+            mesh, positions, _ = shape_object.starting_shape(root, g, spacing_scale=spacing)
+            own = mesh.vertex_piece == mesh.pieces.index(back.id)
+            peak = np.flatnonzero(own)[np.argmin(np.linalg.norm(mesh.rest[own], axis=1))]
+            positions[peak, 2] += .02
+            obj = shape_object.show(root, mesh, positions)
+            expected = shape_object.read(obj).positions[own]
+            _, layered, points, _ = layer_tools._prepare(bpy.context, root, store.load(root), [front.id], set(), True)
+            self.assertEqual(layered.spacing_scale, spacing)
+            np.testing.assert_allclose(points[layered.vertex_piece == layered.pieces.index(back.id)], expected, atol=1e-7)
+            for command in ('cut', 'join_pieces'):
+                state.selection.clear()
+                state.selection.add(line if command == 'cut' else store.load(root).seams[-1].id)
+                self.assertEqual(self.command(command), {'FINISHED'})
+                self.assertEqual(shape_object.mesh_spacing(obj), spacing)
+                shown = shape_object.read(obj)
+                np.testing.assert_array_equal(shown.positions[shown.vertex_piece == shown.pieces.index(back.id)], expected)
+
     def test_seam_and_two_edges_selection_and_result_selection(self):
         for edge_selection in (False, True):
             g, a, lid = cut_fixture(details=False)

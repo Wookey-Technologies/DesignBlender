@@ -246,6 +246,24 @@ class ZipperMeshTest(unittest.TestCase):
         np.testing.assert_array_equal(before.triangles, after.triangles)
         self.assertNotEqual(int(sewn.a[0]), int(sewing.sewn_runs(g, after)[0].a[0]))
 
+    def test_half_closed_slider_tracks_sewn_pairs_when_spacing_changes(self):
+        g = panels(length=.2, spacing=.02)
+        root, cloth = self.root(g)
+        cache = {}
+        stops = []
+        for spacing in (1., 1.1, .9):
+            mesh = meshing.build(g, cdt, spacing_scale=spacing)
+            shape_object.show(root, mesh, arranged(g, mesh))
+            stop = sewing.sewn_runs(g, mesh)[0].fractions[-1]
+            stops.append(stop)
+            finished, _ = finished_mesh.create(root, g)
+            for source in (cloth, finished):
+                surface = zipper_mesh._surface(source, bpy.context.evaluated_depsgraph_get())
+                actual = zipper_mesh.geometry(g, surface, cache)[0]
+                expected = zippers.hardware(g, surface, {g.seams[0].id: stop}, mesh.seam_ends)[0]
+                np.testing.assert_allclose(actual, expected, atol=1e-8)
+        self.assertEqual(len(set(stops)), 3)
+
     def test_hardware_front_edges_material_and_current_positions(self):
         g = panels(length=.1, closed=.5)
         root, cloth = self.root(g)

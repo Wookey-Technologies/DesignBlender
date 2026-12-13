@@ -255,6 +255,17 @@ class SteamMapTest(unittest.TestCase):
         self.assertEqual({item.identifier: item.value for item in items},
                          dict(OFF=0, STRETCH=1, ALONG=2, ACROSS=3, DISTANCE=4, STEAM=5))
 
+    def test_stopped_steam_uses_the_saved_particle_spacing(self):
+        from designblender.blender import steam as brush
+        g, _, _ = sheet()
+        mesh = meshing.build(g, cdt, spacing_scale=.9)
+        root = store.create(bpy.context, g)
+        bpy.context.scene.designblender.garment = root
+        shape_object.show(root, mesh, np.column_stack((mesh.rest, np.ones(len(mesh.rest)))))
+        displayed = brush.displayed(bpy.context)[1]
+        self.assertEqual(displayed.spacing_scale, .9)
+        np.testing.assert_array_equal(displayed.triangles, mesh.triangles)
+
     def test_warning_checks_mapped_triangles_once_per_pattern_without_remeshing(self):
         from designblender.blender import steam as brush
         g = document.new_garment('Steam readiness')
