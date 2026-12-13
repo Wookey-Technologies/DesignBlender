@@ -294,6 +294,33 @@ static void splitSeam()
     for (auto v : b) near(guess.x[v],.899);
 }
 
+static void looseLining()
+{
+    cf::SeamModel seams;
+    seams.liningGuides.push_back({0,1,0,{0,0,0},{0,1,0},.06});
+    std::vector<double> pins(2);
+    auto advance = [&](double progress, double y) {
+        cf::Soa3 guess;
+        guess.push({.01,y,0});
+        guess.push({-.1,0,0});
+        seams.progress = progress;
+        seams.balanceGuess(pins,guess);
+        near(guess.x[0],.01); // The lining can slide along the band.
+        near(guess.y[1],0);
+        return guess.y[0];
+    };
+    near(advance(.5,.0296),.0298); // Half the lag behind the moving side.
+    near(advance(.5,.031),.031);   // Never pull a leading corner back.
+    near(advance(.5,0),.0005);     // A blocked corner catches up gradually.
+    near(advance(1,0),0);
+    for (auto v : {0,1})
+    {
+        pins[v] = 1;
+        near(advance(.5,0),0);
+        pins[v] = 0;
+    }
+}
+
 static void doubledCorner()
 {
     // Both ends of the first edge also belong to other stitches.
@@ -570,6 +597,7 @@ int main(int argc, char** argv)
         straightSeam(Run::MeetsCurve);
         straightSeam(Run::MeetsAngle);
         splitSeam();
+        looseLining();
         doubledCorner();
         closeUnderFold();
         sewUnderFold(true);

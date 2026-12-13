@@ -14,8 +14,8 @@ over the incident faces when the closest feature is an edge or vertex. Within
 25 cm of a solid body, choose its sign to point away from the body's nearest
 surface at that feature. Otherwise keep the lower cloth's authored front.
 There is no body center, body axis, world up or human anatomy in this rule.
-Cloth past the lower piece's open edge, such as the chest of a shirt above a
-waistband, isn't over that piece and is left alone.
+Cloth beyond an open edge, such as the chest of a shirt above a waistband,
+normally hangs freely.
 
 Before admission, repair the private starting shape from low layers to high
 layers. Vertices, edge midpoints and face centers propose outward corrections
@@ -29,10 +29,20 @@ knotted fold is not promised a solution.
 During sewing and draping, wrong-side vertices receive temporary springs with
 1000 N/m³ times their rest area and targets at most 5 mm away. Targets and
 coefficients freeze for one outer step. Their energy and tangent enter the
-ordinary solve and line search. Once the signed side is nonnegative there is
-no layer spring: ordinary cloth contact keeps the order. All body, frozen
-cloth, swept contact and element checks remain in force. A frozen shirt stays
-bitwise still. Equal layers bypass the entire treatment path.
+ordinary solve and line search. Once a point is on the outside, ordinary
+cloth contact usually keeps it there without a spring.
+
+While sewing an outfit, a closing seam can pull the outer cloth around a
+fixed opening such as a shirt armhole. The guide covers moving stitch points
+and their immediate mesh neighbors on the same layer. It aims for the starting
+gap only where the closest feature is an open edge within the contact search
+radius. Coincident edges stitched together count as closed even before welding.
+
+The guide freezes the surface normal for one step and acts only along it,
+so the cloth can slide along the edge. It stops when the stitch reaches weld
+tolerance or its target stops shrinking. Frozen seams and prescribed animation
+cannot activate it. All body, frozen cloth, swept contact and element checks
+remain in force. Equal layers bypass the entire treatment path.
 
 ## Pressure work
 

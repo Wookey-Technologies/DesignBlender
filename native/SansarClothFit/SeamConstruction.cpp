@@ -183,8 +183,83 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
 static auto pairedEnds(const Stitch& s) {
     return std::pair{s.vertices[s.weights[0]?0:1],s.vertices[s.weights[2]?2:3]};
 }
+struct StraightRun {
+    bool balance=false,narrow=false,balanceInterior=false;
+    double span=0,widest=0,rate=1;
+};
+// A side seam can draw the loose lining through the gap between a band
+// and its panel. Follow the side from the layer attachment to that gap.
+static void guideLinedJoins(SeamModel& model,const Soa3& x,
+                            std::vector<StraightRun>& runs,std::vector<uint8_t>& close) {
+    const auto& chains=model.chains;
+    struct Pull { double gap=0; uint32_t other=invalidId,across=invalidId,chain=invalidId; };
+    std::vector<Pull> pull(x.size());
+    for(size_t i=0;i<chains.size();++i){
+        const auto& c=chains[i];
+        if(!runs[i].balance||runs[i].narrow||c.joinsLayers)continue;
+        auto note=[&](size_t from,size_t to){
+            double gap=length(x.get(c.a[from])-x.get(c.b[from]));
+            auto record=[&](const auto& edge,const auto& opposite){
+                auto& p=pull[edge[from]];
+                if(gap>p.gap)p={gap,edge[to],opposite[from],uint32_t(i)};
+            };
+            record(c.a,c.b);
+            record(c.b,c.a);
+        };
+        note(0,c.a.size()-1);
+        note(c.a.size()-1,0);
+    }
+    std::vector<double> travel(x.size());
+    for(size_t i=0;i<chains.size();++i){
+        const auto& c=chains[i];
+        if(!runs[i].narrow||!c.joinsLayers)continue;
+        double a=std::max(pull[c.a.front()].gap,pull[c.b.front()].gap);
+        double b=std::max(pull[c.a.back()].gap,pull[c.b.back()].gap);
+        // If the sides start farther apart than the width of the panel,
+        // let the two sheets slide while they come together.
+        if(std::max(a,b)>runs[i].span)continue;
+        for(auto v:{c.a.front(),c.a.back(),c.b.front(),c.b.back()}){
+            const auto& p=pull[v];
+            if(p.other==invalidId)continue;
+            // With one end open, as at a partly closed zipper, only
+            // count this edge's half of the pull.
+            double distance=(a>0&&b>0)?std::min(a+b,runs[i].span):.5*p.gap;
+            travel[p.other]=std::max(travel[p.other],distance);
+        }
+    }
+    for(size_t i=0;i<chains.size();++i){
+        const auto& c=chains[i];
+        auto& run=runs[i];
+        if(!run.narrow||c.joinsLayers||run.widest<=.0002)continue;
+        double a=std::min(travel[c.a.front()],travel[c.b.front()]);
+        double b=std::min(travel[c.a.back()],travel[c.b.back()]);
+        if(std::max(a,b)<=run.widest)continue;
+        // Both corners must be moving. Give the whole join the same
+        // duration, at least 5% of sewing even for a very small gap.
+        run.rate=std::min(20.,std::max(a,b)/run.widest);
+        run.balance=false;
+        for(auto v:{c.a.front(),c.a.back(),c.b.front(),c.b.back()}){
+            close[v]=1;
+            if(pull[v].chain!=invalidId)runs[pull[v].chain].balanceInterior=true;
+        }
+        // A loose lining has no side stitches beside the zipper. Carry
+        // both free corners along the pull at the other end of the join.
+        const auto& offsets=model.participation.offsets;
+        auto free=[&](uint32_t v){return offsets[v+1]-offsets[v]==1;};
+        const size_t last=c.a.size()-1,loose=a>b?last:0;
+        if(!free(c.a[loose])||!free(c.b[loose]))continue;
+        for(auto* edge:{&c.a,&c.b}){
+            auto v=(*edge)[loose],anchor=(*edge)[last-loose];
+            const auto& p=pull[anchor];
+            if(p.across==invalidId)continue;
+            auto direction=unit(x.get(p.across)-x.get(anchor));
+            model.liningGuides.push_back({v,anchor,uint32_t(i),x.get(v),direction,.5*p.gap});
+        }
+    }
+}
 void SeamModel::findStraightStitches(const Soa3& x) {
     straightStitches.clear();
+    liningGuides.clear();
     if(stitches.empty())return;
     auto straightSpacing=[&](const auto& edge){
         if(edge.size()<2)return 0.;
@@ -194,7 +269,9 @@ void SeamModel::findStraightStitches(const Soa3& x) {
         if(length(x.get(edge.back())-x.get(edge.front()))<(1-1e-6)*arc)return 0.;
         return arc/(edge.size()-1);
     };
-    std::vector<uint8_t> shaped(x.size()),close(x.size()),balance(chains.size());
+    std::vector<uint8_t> shaped(x.size()),close(x.size());
+    std::vector<StraightRun> runs(chains.size());
+    bool lined=false;
     for(size_t i=0;i<chains.size();++i){
         const auto& c=chains[i];
         double a=straightSpacing(c.a),b=straightSpacing(c.b);
@@ -204,24 +281,44 @@ void SeamModel::findStraightStitches(const Soa3& x) {
         }
         // Leave close layers free to slide. Use one rule along the whole
         // run, even when only the narrow end of a tapered join is close.
-        balance[i]=c.a.size()>=3;
-        for(size_t j=0;j<c.a.size();++j)
-            if(length(x.get(c.a[j])-x.get(c.b[j]))<=.5*std::max(a,b)){
-                close[c.a[j]]=close[c.b[j]]=1;
-                balance[i]=0;
-            }
+        auto& run=runs[i];
+        run.balance=c.a.size()>=3;
+        for(size_t j=0;j<c.a.size();++j){
+            auto v=c.a[j],w=c.b[j];
+            double gap=length(x.get(v)-x.get(w));
+            run.widest=std::max(run.widest,gap);
+            if(gap>.5*std::max(a,b))continue;
+            close[v]=close[w]=1;
+            run.balance=false;
+        }
+        // Judge a narrow opening against the whole join so that adding
+        // samples does not change the sewing order.
+        run.span=std::min(length(x.get(c.a.back())-x.get(c.a.front())),
+                          length(x.get(c.b.back())-x.get(c.b.front())));
+        run.narrow=run.widest<=.1*run.span;
+        if(run.narrow&&c.joinsLayers)lined=true;
     }
-    for(size_t i=0;i<chains.size();++i)if(balance[i]){
+    // A shared corner must still follow its shaped seam, as at an armhole.
+    for(size_t i=0;i<chains.size();++i)if(runs[i].balance||runs[i].narrow){
         const auto& c=chains[i];
-        // Leave a run between two close joins free to slide with its lining.
-        if((close[c.a.front()]||close[c.b.front()])&&(close[c.a.back()]||close[c.b.back()]))balance[i]=0;
-        // A shared corner must still follow its shaped seam, as at an armhole.
-        for(auto* side:{&c.a,&c.b})for(auto v:*side)if(shaped[v])balance[i]=0;
+        for(auto* side:{&c.a,&c.b})for(auto v:*side)if(shaped[v])runs[i]={};
+    }
+    if(lined)guideLinedJoins(*this,x,runs,close);
+    // A run between close joins can slide with its lining. A side pulling
+    // a band still shares the pull at the stitches between its corners.
+    for(size_t i=0;i<chains.size();++i)if(runs[i].balance){
+        const auto& c=chains[i];
+        if((close[c.a.front()]||close[c.b.front()])&&(close[c.a.back()]||close[c.b.back()]))runs[i].balance=false;
     }
     // Consecutive spans can share a stitch, even with the sides reversed.
     std::set<std::pair<uint32_t,uint32_t>> seen;
-    for(uint32_t i=0;i<stitches.size();++i)if(balance[stitches[i].chain]){
+    for(uint32_t i=0;i<stitches.size();++i){
+        const auto& run=runs[stitches[i].chain];
+        stitches[i].closingRate=run.rate;
+        if(!run.balance&&!run.balanceInterior)continue;
         auto [a,b]=pairedEnds(stitches[i]);
+        const auto& c=chains[stitches[i].chain];
+        if(!run.balance&&(a==c.a.front()||a==c.a.back()))continue;
         if(seen.insert(std::minmax(a,b)).second)straightStitches.push_back(i);
     }
 }
@@ -230,6 +327,14 @@ void SeamModel::findStraightStitches(const Soa3& x) {
 // back over the thread. Share the pull before the individual vertex solves.
 void SeamModel::balanceGuess(const std::vector<double>& pins,Soa3& guess) const {
     constexpr double limit=.001; // Per end, so a stitch held back by contact can catch up gradually.
+    for(const auto& g:liningGuides){
+        if(pins[g.vertex]||pins[g.anchor]||(!guidedChains.empty()&&guidedChains[g.chain]))continue;
+        // Take up half the lag along the pull, leaving sideways motion
+        // free. Ease off as the sides meet so the lining can settle.
+        auto point=guess.get(g.vertex);
+        double lag=progress*g.travel-dot(point-g.start,g.direction);
+        guess.set(g.vertex,point+g.direction*std::clamp(.5*lag,0.,limit*(1-progress)));
+    }
     for(auto id:straightStitches){
         const auto& s=stitches[id];
         if(!guidedChains.empty()&&guidedChains[s.chain])continue;

@@ -160,7 +160,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 37; }
+DBS_API uint32_t dbs_version() { return 39; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -394,12 +394,13 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
                 interior[side] |= edge->second.faces == 2;
             }
         chain.permanent = interior[0] || interior[1];
+        chain.joinsLayers = !s->layers.empty() && s->layers[ea->second.face] != s->layers[eb->second.face];
         if (chain.permanent)
         {
             chain.surfaceSide = interior[1] ? 1 : 0;
             if (interior[0] && interior[1] && !s->layers.empty())
                 chain.surfaceSide = s->layers[ea->second.face] < s->layers[eb->second.face] ? 0 : 1;
-            if (!s->layers.empty() && s->layers[ea->second.face] != s->layers[eb->second.face])
+            if (chain.joinsLayers)
                 chain.side = s->layers[ea->second.face] > s->layers[eb->second.face] ? 1 : -1;
             chain.gap = 2 * s->cloth.halfThickness + .0015;
         }
