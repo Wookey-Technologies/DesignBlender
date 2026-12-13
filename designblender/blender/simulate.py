@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Simulate button, its settings and the panel in the 3D view."""
 
+import time
 from types import SimpleNamespace
 
 import bpy
@@ -184,46 +185,40 @@ class SimulationSettings(PropertyGroup):
         description="Stop once the seams are closed and the cloth has come to rest")
 
 
-class DESIGNBLENDER_OT_simulate(Operator):
-    """Sew the garment and drape it on the body. Press again or Esc to stop"""
+class _StepLimit:
+    """Stop at a step boundary, even when the worker outruns polling.
 
-    bl_idname = "designblender.simulate"
-    bl_label = "Simulate"
-    bl_options = {"UNDO"}
+    Let Runner test for rest and finish its final pass on the last allowed
+    step. Refuse only the next step, through the backend's normal stop path.
+    """
+    MESSAGE = 'Reached the simulation step limit'
 
-    @classmethod
-    def poll(cls, context):
-        from . import animation
-        if animation.running():
-            return False
-        if running():
-            return True
-        if state.root(context) is None:
-            cls.poll_message_set("Create or choose a garment first")
-            return False
-        if context.mode != "OBJECT":
-            cls.poll_message_set("Switch to Object Mode first")
-            return False
-        return True
+    def __init__(self, backend, steps):
+        self.backend, self.remaining = backend, steps
 
-    def invoke(self, context, event):
-        global _operator, _timer, _message, _message_owner
-        if running():
-            _runner.stop(wait=False)  # the modal operator sees this and finishes
-            return {"CANCELLED"}
-        try:
-            self._start(context)
-        except (solver.SolverError, MeshError, PlacementError, body.BodyError) as error:
-            self.report({"ERROR"}, str(error))
-            return {"CANCELLED"}
-        _message = ""
-        _message_owner = context.scene.session_uid, state.root(context).session_uid
-        _operator = self
-        _timer = context.window_manager.event_timer_add(1 / 30, window=context.window)
-        context.window_manager.modal_handler_add(self)
-        return {"RUNNING_MODAL"}
+    def start(self, *args):
+        self.simulation = self.backend.start(*args)
+        return self
 
-    def _start(self, context, fit=(1., 1.)):
+    def __getattr__(self, name):
+        return getattr(self.simulation, name)
+
+    def step(self, dt):
+        if not self.remaining:
+            raise solver.SolverError(self.MESSAGE)
+        self.remaining -= 1
+        self.simulation.step(dt)
+
+
+class Run:
+    """One Simulate action, advanced by a timer or a blocking caller."""
+
+    def report(self, level, message):
+        if not hasattr(self, "messages"):
+            self.messages, self.notices = [], []
+        (self.messages if "ERROR" in level else self.notices).append(message)
+
+    def _start(self, context, fit=(1., 1.), *, max_steps=None):
         global _runner
         settings = context.scene.designblender_simulation
         if abs(context.scene.unit_settings.scale_length - 1) > 1e-6:
@@ -287,6 +282,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
         fit_map.watch(context)
         if len(entries) > 1:
             backend = cloth_scene.Backend(backend, [name for name, _, _ in entries])
+        if max_steps is not None:
+            backend = _StepLimit(backend, max_steps)
         self.runner = _runner = Runner(backend, combined, bodies, _GRAVITY if settings.gravity else 0.0,
                                        0.0 if settings.floor else None, winds=self.winds,
                                        stop_when_settled=settings.stop_when_settled, fit=fit,
@@ -317,21 +314,11 @@ class DESIGNBLENDER_OT_simulate(Operator):
                 return 'garment'
         return None
 
-    def modal(self, context, event):
-        if self.runner is not _runner:  # ended by undo or loading a file
-            return {"CANCELLED"}  # unlike FINISHED, adds no undo step
-        undo = event.type == "Z" and (event.ctrl or event.oskey)
-        if undo and event.value == 'PRESS' and self.steam_changed:
-            _stop()
-            return {'CANCELLED', 'PASS_THROUGH'}
-        if event.value == "PRESS" and (event.type == "ESC" or undo):
-            _runner.stop()
-        elif event.type != "TIMER":
-            return {"PASS_THROUGH"}
-
+    def advance(self, context, *, timer=False):
+        """Show the latest pose and commit stopped, failed or settled runs."""
         settings = context.scene.designblender_simulation
         finishing = _finishing(settings)
-        if finishing and event.type == "TIMER":
+        if finishing and timer:
             from . import field_edit
             # Wait for release or cancellation before comparing whole patterns.
             if any(bpy.data.objects.get(item.root) in field_edit.pending for item in self.members):
@@ -355,6 +342,8 @@ class DESIGNBLENDER_OT_simulate(Operator):
             _runner.set_wind(winds)
         # Read the state first: positions taken after it are never older.
         current = _runner.state
+        if current == 'failed' and _runner.error == _StepLimit.MESSAGE:
+            current = 'stopped'
         if current != "stopped":  # stopping keeps the shape as it was
             self.settled = current == "settled"
         positions = _runner.take_positions()
@@ -393,11 +382,6 @@ class DESIGNBLENDER_OT_simulate(Operator):
             return self._finish(context, message)
         return {"PASS_THROUGH"}
 
-    def cancel(self, context):  # Blender closed the window or is quitting
-        if self.runner is _runner:
-            self._finish(context, "Stopped")
-            bpy.ops.ed.undo_push(message="Simulate")
-
     def _finish(self, context, message):
         global _message
         steps = _runner.steps
@@ -420,6 +404,120 @@ class DESIGNBLENDER_OT_simulate(Operator):
                          else f". Pattern fitted to {factor:.0%}")
         state.redraw(context)
         return {"FINISHED"}
+
+
+def run_to_settled(context, *, max_steps=5000, timeout_s=600):
+    """Run the same worker as Simulate and commit its last complete pose.
+
+    The timeout requests a stop. A native step already in progress must
+    return before its surfaces can be released.
+    """
+    global _operator, _message, _message_owner
+    from . import animation
+    run = Run()
+    run.messages, run.notices = [], []
+    settings = context.scene.designblender_simulation
+    previous = settings.stop_when_settled
+    result = dict(state='refused', steps=0, settled=False, error='', hang_warning='',
+                  warnings=run.notices, messages=run.messages)
+    if running() or animation.running():
+        return dict(result, error='Stop the current simulation first')
+    if context.mode != 'OBJECT' or state.root(context) is None:
+        return dict(result, error='Choose a garment in Object Mode first')
+    if (type(max_steps) is not int or max_steps < 1 or type(timeout_s) not in (float, int)
+            or not np.isfinite(timeout_s) or timeout_s <= 0):
+        return dict(result, error='Use a positive step limit and timeout')
+    deadline = time.monotonic() + timeout_s
+    try:
+        settings.stop_when_settled = True
+        try:
+            run._start(context, max_steps=max_steps)
+        except (solver.SolverError, MeshError, PlacementError, body.BodyError, DocumentError) as error:
+            return dict(result, error=str(error))
+        _operator = run
+        _message = ''
+        _message_owner = context.scene.session_uid, state.root(context).session_uid
+        runner = run.runner
+        while runner.state in ('starting', 'running'):
+            if time.monotonic() >= deadline:
+                runner.stop()
+                break
+            time.sleep(.005)
+        status, error = runner.state, runner.error
+        if status == 'stopped':
+            status, error = 'timeout', 'Reached the simulation timeout'
+        elif status == 'failed' and error == _StepLimit.MESSAGE:
+            status = 'step_limit'
+        elif status == 'failed' and not runner.steps:
+            status = 'refused'
+        run.advance(context)
+        return dict(result, state=status, settled=run.settled, steps=runner.steps,
+                    open_seams=int(run.sewing.gaps.open.sum()),
+                    refusal=getattr(run, "refusal", None),
+                    error=error, hang_warning=runner.hang_warning)
+    finally:
+        if running():
+            _stop()
+        settings.stop_when_settled = previous
+
+
+class DESIGNBLENDER_OT_simulate(Operator, Run):
+    """Sew the garment and drape it on the body. Press again or Esc to stop"""
+
+    bl_idname = "designblender.simulate"
+    bl_label = "Simulate"
+    bl_options = {"UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        from . import animation
+        if animation.running():
+            return False
+        if running():
+            return True
+        if state.root(context) is None:
+            cls.poll_message_set("Create or choose a garment first")
+            return False
+        if context.mode != "OBJECT":
+            cls.poll_message_set("Switch to Object Mode first")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        global _operator, _timer, _message, _message_owner
+        if running():
+            _runner.stop(wait=False)  # the modal operator sees this and finishes
+            return {"CANCELLED"}
+        try:
+            self._start(context)
+        except (solver.SolverError, MeshError, PlacementError, body.BodyError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        _message = ""
+        _message_owner = context.scene.session_uid, state.root(context).session_uid
+        _operator = self
+        _timer = context.window_manager.event_timer_add(1 / 30, window=context.window)
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if self.runner is not _runner:  # ended by undo or loading a file
+            return {"CANCELLED"}  # unlike FINISHED, adds no undo step
+        undo = event.type == "Z" and (event.ctrl or event.oskey)
+        if undo and event.value == 'PRESS' and self.steam_changed:
+            _stop()
+            return {'CANCELLED', 'PASS_THROUGH'}
+        if event.value == "PRESS" and (event.type == "ESC" or undo):
+            _runner.stop()
+        elif event.type != "TIMER":
+            return {"PASS_THROUGH"}
+
+        return Run.advance(self, context, timer=event.type == "TIMER")
+
+    def cancel(self, context):  # Blender closed the window or is quitting
+        if self.runner is _runner:
+            self._finish(context, "Stopped")
+            bpy.ops.ed.undo_push(message="Simulate")
 
 
 class DESIGNBLENDER_OT_grab_cloth(Operator):

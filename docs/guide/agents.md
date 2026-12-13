@@ -1,0 +1,184 @@
+# Make clothes in background Blender
+
+Use `designblender.api` from Blender's Python to go from a body to a checked
+Sansar V2 garment. It works on the **current scene and active garment**.
+Run on the main thread in Object Mode with Unit Scale 1. Lengths are meters
+unless the field says otherwise. World Z is up. The body can have any pose,
+size or number of limbs.
+
+## Two examples to run
+
+Build or install the native solver as described in the [README](../../README.md).
+From the checkout, save this block as `dress.py` and run
+`blender -b --factory-startup --python-exit-code 1 -P dress.py`.
+Each example starts with an empty scene. It writes five pictures, a fit
+report and a GLB under `build`. The examples use the checkout's sample bodies.
+
+```python
+from pathlib import Path
+import json
+import sys
+import bpy
+
+sys.path[:0] = [str(Path.cwd()), str(Path.cwd() / "tests")]
+import designblender
+from designblender import api
+import odd_avatars
+
+def require(reply):
+    for warning in reply["warnings"]:
+        print(warning)
+    if not reply["ok"]:
+        raise RuntimeError(json.dumps(reply["problems"], indent=2))
+    return reply["result"]
+
+def finish(folder):
+    run = require(api.simulate("Preview"))
+    require(api.check())
+    fit = require(api.measure())
+    require(api.render(size=800, folder=folder))
+    (folder / "fit.json").write_text(json.dumps(fit, indent=2))
+    require(api.export_sansar(folder / "cloth.glb", facing="-Y"))
+    return run, fit
+
+def shirt(folder):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    form = odd_avatars.skin(odd_avatars.person(), voxel=0.025)
+    require(api.use_body(form))
+    pattern = require(api.new_garment("tshirt", placement="guides"))
+    assert pattern["placement_used"] == "guides"
+    require(api.edit([{"op": "set_particle_distance", "distance": 0.060}]))
+    return finish(folder)
+
+def tail(folder):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    animal = odd_avatars.build("four legs")
+    require(api.use_body(animal.object))
+    start, end = animal.parts["tail"]
+    wrap = {"mode": "around_body", "start": start.tolist(), "end": end.tolist()}
+    pattern = require(api.new_garment("tube", placement=wrap))
+    assert pattern["placement_used"] == "around_body"
+    # The first outline edge of each panel runs along the start ring.
+    ring = [piece["edges"][0]["id"] for piece in pattern["pieces"]]
+    require(api.edit([
+        {"op": "attach", "edges": ring, "region": "other"},
+        {"op": "set_particle_distance", "distance": 0.024},
+    ]))
+    return finish(folder)
+
+if __name__ == "__main__":
+    designblender.register()
+    try:
+        shirt(Path("build/shirt"))
+        tail(Path("build/tail"))
+    finally:
+        designblender.unregister()
+```
+
+For your own scene, open it with `blender -b body.blend --python-exit-code 1 -P job.py`.
+Leave out the factory resets and sample builders. Register once if
+`bpy.context.scene` lacks `designblender`. Pass the evaluated mesh object's
+name or the object itself to `use_body`. To import a mesh, pass a path to a
+single-mesh OBJ or blend file. Supply `object_name` to pick one among several.
+Check `bounds_m`, visible `closed`, `collision_closed`, `repairs` and
+`mesh_sha256`. Collision preparation can cap a hole or thicken a sheet.
+No guide fitting is needed to read the body.
+
+## Read a reply
+
+Every call returns a JSON-safe dictionary. `ok` is false for a failed or
+skipped required check. Read `problems` even when `result` contains data.
+For example, before simulation an open seam is usually expected.
+
+```json
+{
+  "ok": false, "stage": "check", "result": {"findings": []},
+  "problems": [{
+    "code": "open_seam", "severity": "error", "message": "1 open seam",
+    "where": {"pieces": ["piece-2"], "seams": ["seam-47"], "edges": ["edge-8"]},
+    "values": {"count": 1, "max_gap": 0.006},
+    "fix": "Check the paired ends and clear the stitch path, then simulate."
+  }],
+  "warnings": [], "artifacts": []
+}
+```
+
+The example abbreviates the findings. Warnings are strings. Artifacts are
+paths. `check()` returns all rows with their counts, skip flags, details,
+piece IDs and indices in this pose. Discard vertex indices after remeshing.
+
+## Choose and edit a pattern
+
+- `catalog()` lists starter IDs, reference defaults and units, guide and
+  Around Body support, fabric presets, quality levels and finding codes.
+- `new_garment("shirt", {"ease": 0.14}, "Linen", "guides")` fits a button-front
+  shirt. Overrides take precedence over measured values. `"auto"` uses the
+  Add button's policy. Inspect `placement_used` and warnings. Use `"guides"`
+  to require a fitted start, `"cursor"` to place by hand or `"around_body"`
+  with a start and optional end point as above. Points snap to the visible
+  surface in world space. For a slippery limb, attach the first ring.
+- `get_garment_json()` returns the same `result.document`, `pieces` and
+  `seams` as a new garment. `set_garment_json(document)` accepts a validated
+  document dictionary or JSON string. It updates the active pattern or creates
+  one if none is selected. Save the blend file to keep the 3D pose, root
+  transform, external references and drape history too.
+- `edit(ops)` applies a list in order and returns `changes` and the updated
+  document and summary. Use IDs across edits. A piece may also be referenced
+  by its unique name. An edge can be an ID or a pair such as
+  `{"piece":"Front","edge":"Outline 2"}`. The summary numbers outline and
+  internal line edges from one, in walk order. These names can change after
+  structural edits. Seam names describe the pieces and may repeat.
+
+| Operation | Fields after `op` | Effect |
+| --- | --- | --- |
+| `set_fabric` | `preset`, optional fabric ID `fabric` | Apply a preset to that fabric or the default. |
+| `set_particle_distance` | `distance` | Set the default cloth point spacing. Piece overrides take precedence. |
+| `move_point` | `point`, `position: [x,y]` | Set a corner in local pattern coordinates. |
+| `set_edge_length` | `edge`, `length` | Resize a straight or curved edge. |
+| `delete_pieces` | `pieces` | Remove panels and update dependent seams. |
+| `sew` | `a`, `b`, optional `reverse` | Sew whole edges. The second runs backwards by default. The scene's Mirror Sewing switch applies. |
+| `attach` | `edges`, optional `region` | Hold a line against the body. The default region is `other`. |
+| `place_piece` | `piece`, `location: [x,y,z]`, optional `rotation: [w,x,y,z]` | Set a free placement relative to the garment root. Linked placements follow. |
+| `scale_garment` | `factor` | Resize pattern, spacing and free placements about the garment origin. |
+
+## Decide whether to deliver
+
+Use **Preview** for coarse trials. Restore the desired particle distance and
+simulate at **Normal** or **Final** for delivery. The examples use deliberately
+coarse previews. `simulate(quality, max_steps=5000, timeout_s=600)` keeps scene
+gravity, wind and floor settings. It temporarily enables Stop When Settled.
+Read `state`, `steps`, `settled`, `error` and `hang_warning`. A timeout requests
+a stop and waits for any native call in progress. A limit can leave useful
+partial cloth to inspect.
+
+Use `measure()` for minimum and fifth-percentile vertex clearance in mm,
+95th-percentile stretch in percent, widest seam gap in mm and girth ease in
+meters. `signed: false` means some distances are unsigned. Negative signed
+clearance indicates penetration. The default plane passes through the cloth
+center normal to the garment's local Z axis. For specific openings use
+`measure(sections=[{"point":[0,0,1.2],"normal":[0,0,1],"seed":[0,-0.1,1.2]}])`.
+The seed selects the closest body loop. Treat incomplete sections and null
+ease as inconclusive.
+
+Inspect the neckline, hem, folds and coverage. A clean check cannot tell if a
+band slipped onto the wrong limb. `render(views, size, folder, facing="-Y")`
+makes square PNGs. Choose `front`, `side`, `back`, `three_quarter` or `pattern`.
+Workbench shows the cloth and visible body with studio lighting and plain
+colors. The two facing choices are `-Y` and `+Y`. Choose the garment's actual
+front for `export_sansar(path, facing)`. The API writes V2 only and validates
+with the reader. It requires settled cloth on the current collision body and
+fresh, passing checks. Re-simulate older files without a cloth fingerprint.
+
+| Finding or status | What to try |
+| --- | --- |
+| `body_penetration`, `body_crossing` | Select a body and move the affected panels and stitch paths outside it. |
+| `cloth_crossing`, `garment_crossing` | Separate overlapping panels. Check folds and garment order. |
+| `open_seam`, `flipped_seam` | Match endpoints, reverse one side if needed, then clear the sewing path. |
+| `seam_length` | Compare the flat lengths and change an edge or sewing span. |
+| `finished_crossing`, `finished_layers` | Enable the finished object and check thickness, clearance and layers. |
+| `missing_pieces` | Place all active pieces in 3D. |
+| `unknown_starter` | Pick an ID from the catalog. |
+| `refused`, `failed` | Inspect the message, unit scale, current pose and crossing marks. |
+| `timeout`, `step_limit` | Check progress before increasing the budget. |
+| `stale_drape`, `unsettled` | Simulate the current pattern and body to rest before exporting. |
+| `<stage>_error` | Correct the reported input, scene or file problem and repeat that call. |

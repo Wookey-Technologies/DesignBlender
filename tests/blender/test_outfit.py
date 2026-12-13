@@ -14,7 +14,7 @@ import designblender
 from designblender import solver
 from designblender.blender import (
     animation, animation_cache, cloth_drag, hardware_mesh, drape_record, drape_run, fit_map, outfit, pin_tools,
-    seam_view, shape_object, simulate, state, store, surface_parts,
+    shape_object, simulate, state, store, surface_parts,
 )
 from designblender.core import colorways, document, checks, editing, elastic, fabrics, measure, meshing, pins, sewing, sizes
 from designblender.blender.delaunay import cdt
@@ -26,14 +26,8 @@ from samples import add_rectangle
 from test_layers import clean
 
 
-class Run:
-    _start = simulate.DESIGNBLENDER_OT_simulate._start
-    _changed = simulate.DESIGNBLENDER_OT_simulate._changed
-    _finish = simulate.DESIGNBLENDER_OT_simulate._finish
+class Run(simulate.Run):
     modal = simulate.DESIGNBLENDER_OT_simulate.modal
-
-    def report(self, level, message):
-        pass
 
 
 def wait(predicate, seconds=40):

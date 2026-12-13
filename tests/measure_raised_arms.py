@@ -5,8 +5,6 @@ Run with Blender -b --factory-startup --python-exit-code 1 -P tests/measure_rais
 """
 from pathlib import Path
 import sys
-import time
-from types import SimpleNamespace
 
 import bpy
 
@@ -17,7 +15,6 @@ import designblender
 import odd_avatars
 from designblender.blender import body, shape_object, simulate, state, store
 from measure_shirt import check_fit
-from test_outfit import Run
 
 
 def check_shirt(**pose):
@@ -28,20 +25,10 @@ def check_shirt(**pose):
     context.scene.designblender.body = form
     print('Adding shirt', pose, flush=True)
     assert bpy.ops.designblender.add_starter(kind='shirt') == {'FINISHED'}
-    run = Run()
-    run._start(context)
-    simulate._operator = run
-    event = SimpleNamespace(type='TIMER', value='NOTHING')
-    try:
-        while 'PASS_THROUGH' in run.modal(context, event):
-            assert run.runner.steps < 6000, 'Shirt still moving after 6000 steps'
-            time.sleep(1 / 30)
-    finally:
-        if simulate._operator is run:
-            run._finish(context, 'Stopped')
-    print(simulate._message, flush=True)
-    assert run.settled, simulate._message
-    assert not run.sewing.gaps.open.any(), 'Open seams'
+    result = simulate.run_to_settled(context, max_steps=6000, timeout_s=1800)
+    print(result, flush=True)
+    assert result['settled'], result
+    assert not result['open_seams'], 'Open seams'
     root = state.root(context)
     garment = store.load(root)
     mesh, positions, _ = shape_object.starting_shape(root, garment)
