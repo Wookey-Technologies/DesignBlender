@@ -480,13 +480,33 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
             }
         }
     }
-    positions = moved;
+    positions = std::move(moved);
     tree.refit(topology, positions);
     BodyWinding winding(topology, positions, tree);
-    if (bodyMoved)
+    std::vector<Relief> relief(positions.size(), Relief::Outside);
+    auto classify = [&](uint32_t v) {
+        relief[v] = pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(positions.get(v)) ? Relief::Inside : Relief::Outside;
+    };
+    const auto classifyAll = [&] {
+        for (const auto& mesh : topology.meshes)
+            if (mesh.active)
+            {
+                if (parallelFor)
+                    parallelFor(mesh.vertexBegin, mesh.vertexEnd, classify);
+                else
+                    for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
+                        classify(v);
+            }
+    };
+    classifyAll();
+    // Most substeps leave no cloth inside; only then is the carry corrected.
+    if (bodyMoved && std::any_of(topology.colors.ids.begin(), topology.colors.ids.end(),
+                                 [&](uint32_t v) { return relief[v] == Relief::Inside; }))
     {
+        moved = positions;
         keepCarryOutside(*this, tree, winding, before, moved);
         positions = std::move(moved);
+        classifyAll();
     }
     for (auto v : topology.colors.ids)
         animationDisplacement.set(v, positions.get(v) - before.get(v));
@@ -494,20 +514,6 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
     // on later steps too, including after the collider stops moving.
     auto relieved = positions;
     // Count all trapped points in each connected garment, even across clear cloth.
-    std::vector<Relief> relief(positions.size(), Relief::Outside);
-    auto classify = [&](uint32_t v) {
-        if (pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(positions.get(v)))
-            relief[v] = Relief::Inside;
-    };
-    for (const auto& mesh : topology.meshes)
-        if (mesh.active)
-        {
-            if (parallelFor)
-                parallelFor(mesh.vertexBegin, mesh.vertexEnd, classify);
-            else
-                for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
-                    classify(v);
-        }
     std::vector<uint32_t> enclosed(positions.size()), count(positions.size());
     for (auto v : topology.colors.ids)
     {

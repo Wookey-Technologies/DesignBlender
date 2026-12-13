@@ -267,6 +267,37 @@ def armature(distance=.04, bend=False, fast=False):
     return bending_body(distance) if bend else running_body(distance, fast=fast)
 
 
+def joint(distance=.015, degrees=130, knee=False):
+    """A held sleeve (or, with `knee`, a looser trouser leg) on a tube that bends
+    at 0.85 m and straightens again. A simple weighted bend squashes the inside
+    of the joint, so past about 90 degrees the tube crosses itself."""
+    ease, flare, radius = (.10, .14, .06) if knee else (.04, .05, .05)
+    around, rows, joint_height = 20, 35, .85
+    a = np.arange(around)*2*np.pi/around
+    points = np.concatenate([np.column_stack((radius*np.cos(a), radius*np.sin(a), np.full(around, z)))
+                             for z in np.linspace(.5, 1.2, rows+1)])
+    faces = []
+    for r in range(rows):
+        for j in range(around):
+            p, q = r*around+j, r*around+(j+1) % around
+            faces += [(p, q, q+around), (p, q+around, p+around)]
+    top = rows*around
+    faces += [(0, j+1, j) for j in range(1, around-1)]+[(top, top+j, top+j+1) for j in range(1, around-1)]
+    limb = solver.Body(points, np.array(faces))
+    _, _, data, _ = skirt(distance=distance, ease=ease, flare=flare, height=.38, body=limb, gap=.01,
+                          offset=.008, fabric='Cotton Poplin')
+    weight = np.clip((joint_height+.06-points[:, 2])/.12, 0, 1)
+    weight = (weight*weight*(3-2*weight))[:, None]
+    def pose(t):
+        s = min(1, max(0, min(t/.4, (1-t)/.4)))
+        angle = np.radians(degrees)*s*s*(3-2*s)
+        c, n = np.cos(angle), np.sin(angle)
+        origin = np.array((0, 0, joint_height))
+        bent = (points-origin) @ np.array(((1, 0, 0), (0, c, -n), (0, n, c))).T+origin
+        return [solver.Body(points*(1-weight)+bent*weight, limb.triangles)]
+    return data, [limb], pose
+
+
 def layered(distance=.04):
     from dataclasses import replace
     data, bodies, pose = fast_tube(distance, 'walk', 3)

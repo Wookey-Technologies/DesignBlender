@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'tests')]
 
 from designblender import solver
-from moving_body import armature, fast_tube, fast_walking, jerk, layered, pinch, run, trot
+from moving_body import armature, fast_tube, fast_walking, jerk, joint, layered, pinch, run, trot
 
 
 def prepared(sample):
@@ -91,12 +91,18 @@ def main():
         cases = scenarios(spacing)
         if args.case == 'armature-stress':
             cases = [('armature-stress', lambda: armature(spacing, fast=True))]
+        if args.case in ('elbow', 'knee'):
+            # Slow: a 130-degree bend takes minutes per run.
+            cases = [(f'{args.case}-{d}', lambda d=d: joint(spacing, d, args.case == 'knee')) for d in (90, 130)]
         for name, make in cases:
             if args.case not in name:
                 continue
             sample = prepared(make())
             for fps in args.fps:
                 legacy = name in ('pinch', 'press', 'jerk')
+                if name.startswith(('elbow', 'knee')):
+                    record(f'{name}-{spacing}-{fps}', sample, fps, round(1.25*fps), seconds=False, recovery=round(fps/3))
+                    continue
                 record(f'{name}-{spacing}-{fps}', sample, fps, fps if legacy else round(1.5*fps),
                        seconds=not legacy, recovery=round(.5*fps) if legacy else 0)
     if not args.case or args.case == 'performance':
