@@ -374,7 +374,7 @@ internal joins leave room for cloth thickness. Use Topstitching to add a visible
 | **Selected Item: Seam** | Shows **First side**, **Second side** and **Difference** for one seam. | **Reverse Seam** changes which ends meet. **Turn Off** excludes selected seams from sewing; **Turn On** enables them again. **Delete** removes them. |
 | **Selected Item > Fold Angle**, **Fold Direction** | Set the crease on every selected seam, from 0° (flat) to 180° (pressed flat). | **Fold in 3D** folds the placed cloth now and matches its simulation angle. Both sides of the seam must be placed and the seam must be on. |
 
-**Mirror Sewing** in the Pattern Editor header is on by default. Sew one side
+**Mirror Sewing** in the Pattern Editor header and the 3D sewing tools is on by default. Sew one side
 of linked mirror pairs or symmetric pieces and its image is sewn too, including
 partial paths, gathers and sewing onto internal lines. Both paths highlight
 while you choose them. Press **M** during Sew Edges or Sew Part to switch it.
@@ -401,6 +401,45 @@ creases toward the front of the cloth; **Valley** creases away from it.
 Different flat lengths make the longer side gather, or the shorter side stretch.
 A gather is extra cloth drawn into a shorter seam. Check the length difference
 before assuming a lumpy seam is a simulation failure.
+
+### Sew on the garment
+
+Stop simulation or animation recording. Choose **Sew Edges** in the 3D View toolbar or
+**N > Selection**. Work in Object Mode on the active garment. You can sew
+placed pieces or use the shape left by a drape.
+
+1. On an open armhole, click the front edge near the underarm.
+2. Hover over the front of the sleeve cap near its underarm. The green line
+   pairs the starts and the orange line pairs the ends. Both white arrows
+   should run toward the shoulder. To reverse the sleeve arrow, hover near
+   the other end of the sleeve edge. To reverse the first arrow, press
+   **Backspace** and click the armhole edge again near the intended start.
+   Check the flat lengths at the bottom of the view.
+3. Click to sew. Orbit to the back to join the rest of the cap. If the
+   armhole runs across the back and a yoke, **Shift-click** the back edge,
+   click the yoke edge, then click the matching sleeve edge.
+
+![Preview of a sleeve on a synthetic form. Both arrows run from the underarm toward the shoulder.](images/sew-on-cloth.png)
+
+For a collar, collect the neckline in order from the front opening to the
+center back. **Shift-click** each edge and press **Enter** to finish that
+side. Repeat along the bottom of the collar stand, starting at the same
+opening. A plain click on the last edge also finishes a side.
+
+Only visible edges and internal lines can be picked. Where two edges touch,
+zoom in and aim just inside the piece you want. Orbit to see around the body
+or use [Select on Cloth](#select-on-cloth) and **H** to hide a covering layer.
+**Show All** brings it back.
+
+Use **Sew Part** for a shorter run. Click the start, move along the edge in
+the sewing direction, then click the end or type a length and press **Enter**.
+Repeat for the other side. Endpoints snap to corners and the second side
+can snap to the first side's flat length. Hold **Ctrl** to skip snapping.
+
+**M** switches Mirror Sewing during a seam. **Backspace** steps back and
+**Esc** cancels. The new seam is selected in both views whichever one you
+used to sew it. **Undo** removes the seam and its mirror together. Run
+**Simulate** to pull the sewn edges together.
 
 ## Attaching to the body
 
@@ -509,6 +548,7 @@ seam before draping. See [Fold cloth in 3D](folding.md) for steps and keys.
 | **Show Guides** | Show or hide the guide outlines. | Hiding them does not remove the placement. |
 | **Reset** | Return the targeted pieces to their stored starting placement. | Discards those pieces' simulated shapes and restores their 3D folds when the complete sewn fold assembly is reset together. |
 | **On Sewn Lines** | Bring selected pockets, loops or linings to their internal sewing on a placed garment. | Gives one flat starting frame; Simulate conforms it to curved cloth. |
+| **On Sewn Surface** | [Fit one piece to its sewn partner](#place-on-a-sewn-surface) on the current 3D cloth. | Choose **Over**, **Under** or **Beside** and a small starting gap. |
 | **Remove** | Take the targeted pieces out of 3D. | Keeps their flat patterns. Unplaced pieces are left out of simulation. |
 
 The body may face any direction. Choose the mesh object in **Simulation > Body**.
@@ -519,6 +559,53 @@ receive a thin collision shell. This leaves the visible body unchanged. See
 [Dressing any avatar](../any-avatar.md) for how each kind of mesh is prepared. A repair
 message may appear on the first simulation. Keep the body still during the run.
 
+### Place on a sewn surface
+
+To add a pocket to a draped shirt, sew the sides and bottom to internal lines
+on the front. Leave the top open. You can leave the pocket on the pattern
+table until the shirt is in place.
+
+1. Stop **Simulate** or **Simulate Animation**. For a recorded shirt,
+   choose a pose and click **Use Frame as Drape** first.
+   Select just the pocket in the Pattern Editor or use
+   **Choose Piece** in **Placement**. If the pocket is already in 3D, you
+   can click it with [Select on Cloth](#select-on-cloth).
+2. In **Placement**, click **On Sewn Surface**. Choose **Over**, set
+   **Offset** and click **OK**. Press **F9** to change either setting.
+3. Look along the open edge. The pocket should follow the folds with a
+   little space between the two pieces. Click **Simulate** to close the
+   stitches and let the cloth settle, then run **Check Garment**.
+
+![An orange pocket follows the diagonal fold in a blue wrap on a four-legged form before sewing.](images/sewn-surface.jpg)
+
+| Side | Where the piece starts | Example |
+| --- | --- | --- |
+| **Over** | On the front of the supporting cloth | A patch pocket on a curved panel |
+| **Under** | Against its back, with room for the body | A facing turned inside a neckline |
+| **Beside** | Past the sewn outline, continuing the curve of the edge | A cuff below a sleeve or a waistband above a skirt |
+
+The longest stretch of sewing to a placed piece sets the reference.
+**Over** and **Under** follow that one panel. **Beside** can follow a
+continuous seam across both halves of a tapered sleeve.
+
+**Offset** leaves a gap from the edge for **Beside** or from the surface for
+**Over** and **Under**. Start with the suggested gap. It is usually 3 mm
+and smaller for miniatures, including garments scaled in 3D. A sharp fold
+can need more space, while a facing next to the body may need less.
+For internal sewing, check that any different **Layer** numbers agree with
+the chosen side. Leave room for the fabric thickness too. **Simulate** can
+widen a small gap at those stitches.
+
+Placement checks the proposed fit and the gap for sewing against the body
+and other cloth, including the current frame of recorded garments. Adding a
+piece can change the triangles on its support. If that panel hits the body,
+make room under it first. Place new pieces before painting weights or adding
+custom attributes or UV maps. Placement stops if a rebuild would lose them.
+
+**Undo** restores the previous shape. The curved start is saved with the 3D
+cloth. **Reset** starts from a flat placement and reapplies saved folds.
+Use **On Sewn Surface** again to fit the piece to the current drape.
+
 ## Pockets, loops and linings
 
 Sew an outline to an internal line for a patch pocket, flap or belt-loop end.
@@ -527,13 +614,17 @@ The line must follow cloth throughout its length. It may end inside a piece,
 turn corners or close into a loop. For a pocket, sew the sides and bottom and
 leave the top unsewn. Unequal lengths keep their usual ease or gathering.
 
-Place the supporting garment first. Select the pocket and click **Placement >
+Place the supporting garment first. To follow a curve or fold, use
+[On Sewn Surface](#place-on-a-sewn-surface). For a flat start, select the pocket and click **Placement >
 On Sewn Lines** to bring it to its sewing. This also works after fitting
 the garment to a body. It gives the pocket one flat starting placement; use
 Simulate to conform it to a curved garment. A loop can use two separate seams
 for its ends. For a pocket across a panel join or a dart, end each internal
 line at the joined outline and sew the corresponding parts of the pocket edge.
 Do not draw a line across the empty opening of an unsewn dart.
+Across a join, **Over** and **Under** extend one panel past its edge.
+Check the stitches on the other panel and adjust the pocket by hand if the
+cloth turns there.
 
 Different piece **Layers** decide the side: the higher layer goes toward the
 supporting cloth's front, and the lower layer toward its back. With equal
@@ -564,9 +655,12 @@ The patch and its supporting panel stay separate at the stitches. Check the
 opening from above. **Check Garment** measures closure from the simulated
 stitch gap and checks for crossings between finished layers.
 Topstitching, buttons and transferred armature weights follow their own piece.
-Sansar **Version 1** cannot represent
-these permanent joins and refuses them by piece name before writing a file.
-**Version 2 (draft)** keeps them as stitches.
+
+Sansar **Version 1** joins the two surfaces at each sewn point. A pocket
+stays attached along its sides and bottom. The top stays open. The export
+adds cloth points near the sewing and loses the small gap between layers at
+each stitch, so the folds can change when you simulate in Sansar.
+**Version 2 (draft)** keeps the separate surfaces and their stitch lengths.
 
 You can simulate garments with pockets together with other garments. If a
 moving garment has these joins, the thickest fabric used by each garment must be
@@ -1342,8 +1436,9 @@ simulating, with the buttonhole side on the outside.
 Parts retain their physical size when the garment resizes. Parts that leave a
 piece during shape editing are removed. Deleting or turning a piece Off
 unfastens its buttons. Parts of one color share a material. Select the separate
-parts object in the Outliner to replace it in Material Properties. Sansar
-export omits buttons and buttonholes and reports this.
+parts object in the Outliner to replace it in Material Properties.
+[Sansar export](#sansar-export) keeps fastened pairs closed. The visible
+buttons and buttonholes stay in Blender.
 
 ## Hardware
 
@@ -1891,7 +1986,9 @@ message does not appear.
 
 Use **File > Export > Sansar Garment (.glb)**, or **Sansar Export > Sansar
 Garment (.glb)** in the 3D sidebar. Choose **Garment Faces** for the direction
-the garment's front actually faces in Blender. **Format** defaults to
+the garment's front actually faces in Blender. If the front faces sideways,
+align the body and garment with **+Y** or **-Y** first. Choose **+Y** for
+the [practice T-shirt](../../README.md#try-it-on-a-simple-form). **Format** defaults to
 **Version 1 (current Sansar)**, which uses a Sansar **Fabric** preset.
 **-Y** rotates the export to Sansar's +Y forward; **+Y** keeps its facing.
 **Sansar Fabric** offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
@@ -1908,7 +2005,19 @@ or its layers cross each other.
 You can still export the drape and adjust the finish later.
 Simulate on the intended body first. Version 1 refuses seam gaps over
 2 mm (less for [very small garments](#very-small-garments)), using the same limit as sewing feedback and Check Garment. It welds the
-closed seam edges. Both formats check the GLB before writing.
+closed seam edges. For [pockets sewn to internal lines](#pockets-loops-and-linings),
+the limit applies to the distance from the intended stitch position.
+
+Version 1 makes one permanent stitch at each fastened button and its
+buttonhole. The cloth between buttons can still lift and fold. To leave
+a button open, choose **Unfasten** and simulate again before exporting.
+Short [cloth tacks](wind-and-tacks.md#export) also become point stitches.
+These joins can add points and triangles to the simulated cloth.
+If you choose a **Body**, Version 1 checks the new stitch triangles
+against it. If the layers cannot meet safely, export stops at a fastened
+button or leaves out a tack with a warning.
+
+Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
 
@@ -1924,7 +2033,8 @@ images bake separately when used. Both sides show the front fabric and artwork.
 **Texture Size** offers 1024, 2048 or 4096 for images, stitching and puckering.
 Check the reported pixels per centimeter for small details. Missing images
 are skipped with a message. Unsupported materials use the plain fabric color.
-Separate zipper parts, piping, binding, buttons and buttonholes are omitted.
+Both formats omit the separate meshes for zipper parts, piping, binding,
+buttons and buttonholes.
 
 **Version 2 (draft)** keeps each piece's fabric, grain, shrinkage, layer and
 pressure, sewn seams and fold angles, internal folds, held bands, enabled pins,

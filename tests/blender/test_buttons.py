@@ -267,9 +267,16 @@ class ButtonMeshTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'buttons.glb')
             warnings = sansar_export.export(bpy.context, self.root, str(path))
-            self.assertIn('Sansar export leaves out buttons and buttonholes.', warnings)
-            gltf, _ = sansar_glb.read_glb(path.read_bytes())
+            self.assertIn('Sansar export leaves out button and buttonhole geometry.', warnings)
+            gltf, cloth = sansar_glb.verify_garment_glb(path.read_bytes())
             self.assertEqual(len(gltf['meshes']), 1)
+            self.assertFalse(cloth.seams)
+            charts = {}
+            for particle, rest in zip(cloth.triangles, cloth.corner_rest):
+                charts.setdefault(particle, set()).add(rest)
+            joined = [v for v, rest in charts.items() if len(rest) > 1]
+            self.assertEqual(len(joined), 1)
+            self.assertEqual(len(charts[joined[0]]), 2)
         self.assertTrue(obj.select_get())
 
     def test_applying_size_preserves_world_diameter(self):

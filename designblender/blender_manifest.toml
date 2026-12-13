@@ -14,4 +14,4 @@ license = ["SPDX:Apache-2.0"]
 copyright = ["2026 Sansar"]
 
 [permissions]
-files = "Export garments to Sansar GLB files"
+files = "Read and write patterns, fabrics, images, garments and caches"

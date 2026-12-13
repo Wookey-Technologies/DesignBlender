@@ -8,12 +8,13 @@ shorter than the openings they join, so they draw the sleeve ends and hem in.
 
 ## Add the starter
 
-1. Choose your body's mesh in **DesignBlender > Starters > Body**. Start with
-   a standing body with its arms away from its sides. Set Scene **Unit Scale**
-   to **1.0**. The body can face any direction about the vertical axis.
-2. Choose **Hooded Jacket**. Turn on **Patch Pockets** for two lower front
-   pockets, then click **Add**. Human guides measure and place the
-   jacket on the chosen body. If the guides or openings do not fit, Add
+1. Start with a standing body with its arms away from its sides. The body
+   can face any direction about the vertical axis. Follow the
+   [first two T-shirt steps](../../README.md#drape-a-t-shirt) to check the size at
+   **Unit Scale 1.0** and choose the body mesh.
+2. In **Starters**, choose **Hooded Jacket**. For two lower front pockets,
+   turn on **Patch Pockets**. Click **Add**. Human guides measure and place
+   the jacket on the chosen body. If the guides or openings do not fit, Add
    leaves your work unchanged. Choose **Manual at Cursor** to arrange the
    pieces yourself with **Place Piece** and pins. See [Dress any body](any-body.md).
 3. Open **Adjust Last Operation** with **F9** to change the draft measurements.
@@ -27,6 +28,7 @@ shorter than the openings they join, so they draw the sleeve ends and hem in.
 
 **Patch Pockets** adds two linked pieces. Each pocket has a topstitched open
 top. Its sides and bottom sew to an internal line on the front.
+[Sansar Version 1](reference.md#pockets-loops-and-linings) keeps both pockets.
 The pockets shrink to clear the zipper, side seams and hem band. On the printed
 pattern, transfer that line to both fronts and cut a mirrored pair of pockets.
 To add a pocket by hand, see [Pockets, loops and linings](reference.md#pockets-loops-and-linings).

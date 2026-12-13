@@ -14,10 +14,10 @@ from bpy.types import Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ExportHelper
 import numpy as np
 
-from ..core import colorways, document, layers, meshing, placement
+from ..core import buttons, colorways, document, layers, meshing, placement
 from ..export import sansar, sansar_glb, sansar_v2, texture_bake
 from ..export.sansar import ExportError
-from . import colorway_tools, drape_record, sansar_textures, shape_object, state, store
+from . import body, colorway_tools, drape_record, sansar_textures, shape_object, state, store
 
 
 FORMAT_HELP = "Use version 1 for Sansar. Version 2 passed the reader tests. Client support is unverified"
@@ -259,7 +259,15 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
             welded = sansar_v2.prepare(garment, mesh, positions, facing=facing,
                                       material_sections=textured, body=record)
         else:
-            welded = sansar.prepare(garment, mesh, positions, facing=facing, fabric=fabric, material_sections=textured)
+            target = context.scene.designblender.body
+            collision = None
+            if target and (buttons.fastened_pairs(garment) or any(t.b for t in garment.tacks)):
+                try:
+                    collision = body.read(context, target)
+                except body.BodyError as error:
+                    raise ExportError(f"Could not check stitches against {target.name}. {error}") from error
+            welded = sansar.prepare(garment, mesh, positions, facing=facing, fabric=fabric,
+                                    material_sections=textured, body=collision)
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     warnings = list(welded.warnings) + warnings
@@ -275,6 +283,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
     atlas = None
     if textured:
         pieces = [garment.piece(pid) for pid in mesh.pieces]
+        mesh = welded.texture_mesh or mesh
         rest = mesh.rest[layers.oriented_triangles(garment, mesh)]
         try:
             atlas = texture_bake.bake_maps(pieces, rest, mesh.triangle_piece, welded.corner_uvs, looks, int(texture_size))

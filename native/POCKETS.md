@@ -126,8 +126,9 @@ library with its own Python wrapper and uses one solver thread.
 
 ## Limits
 
-Sansar v1 refuses permanent interior joins before writing; welding them would
-put three triangles along an edge. Sansar v2 keeps the two surfaces separate and
+Sansar v1 [joins the layers at individual stitches](../docs/guide/reference.md#pockets-loops-and-linings).
+Each surface keeps its own edges between stitches so no edge has three faces.
+Sansar v2 keeps the two surfaces separate and
 writes each join as stitched pairs without a fold, with the designed gap as each
 pair's rest length. A corner shared by two seams is listed once.
 A path must stay on cloth: split sewing at a panel join or dart opening

@@ -54,6 +54,8 @@ def test_animation_frame_to_drape_is_one_undo_step(ui):
 def test_animation_escape_keeps_completed_frames_and_clear_undoes(ui):
     start(ui, end=100)
     yield from until(lambda: animation._job and animation._job.completed >= 3, 'completed frames')
+    with ui.context():
+        assert not bpy.ops.designblender.place_on_surface.poll()
     yield from ui.key('ESC')
     yield from until(lambda: not animation.running(), 'stopping animation')
     assert animation._message.startswith('Stopped'), animation._message

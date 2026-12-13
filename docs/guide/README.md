@@ -31,10 +31,9 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 
 ## Install and find the controls
 
-Follow [Building and installing](../../README.md#building-and-installing) in the
-project README. Choose the zip for your operating system and processor.
-Each zip contains one cloth solver. Enable DesignBlender before starting
-a tutorial.
+Follow [Install from Disk](../../README.md#install-from-disk) in the project
+README. Each zip includes the solver for that computer. To try the add-on
+without an avatar, [drape a T-shirt on a simple form](../../README.md#try-it-on-a-simple-form).
 
 For a ready two-view layout, open **3D View > N > DesignBlender > Starters**
 and click **Open Garment Workspace**. The **Garment** workspace opens with the
@@ -72,7 +71,9 @@ run feedback; **Animation** starts closed. The 3D View header also has
 to **Add another garment** once a garment exists. Starters are also available from the Pattern
 Editor's **Garment** panel and the 3D View **Add > Garment Starter** menu.
 Use the 3D View for **Around Body**, placement, measuring and handling cloth.
-Draw and sew in the Pattern Editor.
+Draw and sew in the Pattern Editor, or use **N > Selection** in the 3D View
+to [draw on cloth](reference.md#draw-on-cloth) and
+[sew on the garment](reference.md#sew-on-the-garment).
 
 Keep the **Garment** field set to the garment you are editing. Choose the
 mesh that the cloth should rest on in **Starters > Body** before adding a

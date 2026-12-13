@@ -54,8 +54,16 @@ starter does not carry it.
 
 ## Export
 
-The finished mesh keeps the simulated shape and tack marks can still be picked;
-it does not add modeled thread. Sansar v1 keeps the shape but leaves tacks out.
+The finished mesh keeps the simulated shape. You can still pick the tack
+marks. There is no modeled thread.
+
+Sansar v1 joins the cloth at a single point for tacks up to 10 mm long
+(less for [very small garments](reference.md#very-small-garments)). The
+join has no slack and can sit slightly off the mark on a tight fold.
+Check the export messages for tacks left out. These include body tacks,
+longer threads, tacks on pieces that are off or unplaced, and ends that
+cannot meet safely.
+
 Sansar v2 represents touching cloth tacks as single stitch pairs and body tacks
 as body attachments. It cannot keep thread length: long cloth tacks are left
 out, and body tacks become touching attachments, with messages. Wind is left

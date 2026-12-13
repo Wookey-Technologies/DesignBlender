@@ -292,6 +292,141 @@ class SansarExportBlenderTest(unittest.TestCase):
             np.testing.assert_allclose(colors[0], (0.8, 0.1, 0.1), atol=1e-5)
             np.testing.assert_allclose(colors[1], (0.1, 0.2, 0.85), atol=1e-5)
 
+    def test_v1_checks_open_seams_and_exports_the_sewn_starter_pockets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for kind in ("hooded_jacket", "shirt"):
+                with self.subTest(starter=kind):
+                    self.assertEqual(bpy.ops.designblender.add_starter(kind=kind, pockets=True), {"FINISHED"})
+                    path = os.path.join(folder, kind + ".glb")
+                    root = state.root(bpy.context)
+                    with self.assertRaisesRegex(sansar.ExportError, "still open"):
+                        sansar_export.export(bpy.context, root, path, format="V1")
+                    self.assertFalse(os.path.exists(path))
+
+                    # Use just the flat left front and patch to exercise the real
+                    # pocket corners and baked thread without a full drape.
+                    g = store.load(root)
+                    for p in g.pieces:
+                        if p.name not in ("Left Front", "Left Pocket"):
+                            p.placement = None
+                    mesh = meshing.build(g, cdt, [p.id for p in g.pieces if p.placement])
+                    seam, = mesh.chains
+                    pos = np.column_stack((mesh.rest, mesh.vertex_piece * seam.gap))
+                    front = store.create(bpy.context, g)
+                    shape_object.show(front, mesh, pos)
+                    sansar_export.export(bpy.context, front, path, texture_size=1024)
+                    with open(path, "rb") as stream:
+                        doc, payload = sansar_glb.verify_garment_glb(stream.read())
+                    self.assertTrue(doc["images"])
+                    self.assertEqual(payload.seams, [])
+                    # At a stitch, two pattern charts share the same particle.
+                    charts = {}
+                    for vertex, rest in zip(payload.triangles, payload.corner_rest):
+                        charts.setdefault(vertex, set()).add(rest)
+                    joined = [v for v, points in charts.items() if len(points) > 1]
+                    self.assertEqual(len(joined), 2 * len(seam.a) - 1)
+                    np.testing.assert_array_equal(np.array(payload.arranged)[joined, 2], 0)
+
+    def test_v1_draped_jacket_keeps_both_pockets_ordinary_seams_and_thread(self):
+        from pathlib import Path
+        from designblender import solver
+        from designblender.blender import start_clearance
+        from designblender.core import checks, stitches, surface_seams
+        from test_placement_tools import make_remeshed_body
+
+        skin = body.read(bpy.context, make_remeshed_body())
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="hooded_jacket", pockets=True), {"FINISHED"})
+        root = state.root(bpy.context)
+        g = store.load(root)
+        for stitch in g.stitches:
+            stitch.color = (1., 0., 0.)
+        store.save(root, g)
+        mesh, start, missing = shape_object.starting_shape(root, g)
+        self.assertFalse(missing)
+        data, _ = solver.cloth_input(g, mesh, start)
+        start_clearance.prepare([(root.name, data, False)], [skin])
+        sim = solver.backend().start(data, [skin])
+        try:
+            for _ in range(240):
+                sim.step(1 / 120)
+                if sim.sewn():
+                    break
+            self.assertTrue(sim.sewn())
+            pos = sim.positions().copy()
+        finally:
+            sim.close()
+        shape_object.move(shape_object.find(root), pos)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "jacket.glb")
+            sansar_export.export(bpy.context, root, str(path), facing="+Y", texture_size=2048)
+            raw = path.read_bytes()
+            doc, payload = sansar_glb.verify_garment_glb(raw)
+            _, binary = sansar_glb.read_glb(raw)
+            png = Path(folder, "thread.png")
+            png.write_bytes(sansar_glb.buffer_view_bytes(doc, binary, doc["images"][0]["bufferView"]))
+            image = bpy.data.images.load(str(png))
+            try:
+                pixels = np.empty((2048, 2048, 4), np.float32)
+                image.pixels.foreach_get(pixels.ravel())
+            finally:
+                bpy.data.images.remove(image)
+
+        points = np.array(payload.arranged)
+        triangles = np.array(payload.triangles).reshape(-1, 3)
+        self.assertEqual(checks.check_cloth_crossings(points, triangles).count, 0)
+        binding = _welded_particle_ids(mesh)
+        edges = {(a, b) for face in triangles for a, b in zip(face, np.roll(face, -1))}
+        boundary = {v for a, b in edges if (b, a) not in edges for v in (a, b)}
+        for chain in mesh.chains:
+            if not chain.gap:
+                path = binding[chain.a]
+                for a, b in zip(path, path[1:]):
+                    self.assertIn((a, b), edges)
+                    self.assertIn((b, a), edges)
+
+        # Identify the exported pieces by their UV charts, even if glTF reordered the faces.
+        pieces = [g.piece(pid) for pid in mesh.pieces]
+        original = sansar.pattern_uvs(pieces, mesh)
+        uv = np.array(payload.uvs).reshape(-1, 2)[payload.render_triangles].reshape(-1, 3, 2)
+
+        def chart(index):
+            pattern = original[mesh.triangle_piece == index].reshape(-1, 2)
+            low, high = pattern.min(axis=0), pattern.max(axis=0)
+            own = ((uv >= low - 1e-6) & (uv <= high + 1e-6)).all(axis=(1, 2))
+            return triangles[own], low, high
+
+        found = set()
+        for _, patch, panel, _ in surface_seams.supports(g, mesh, pos, mesh.chains):
+            index = mesh.vertex_piece[patch[0]]
+            piece = pieces[index]
+            found.add(piece.name)
+            pocket, low, high = chart(index)
+            front, _, _ = chart(mesh.vertex_piece[panel[0]])
+            shared = np.intersect1d(pocket, front)
+            self.assertEqual(len(shared), 2 * len(patch) - 1)
+            self.assertTrue(set(binding[patch]) <= set(shared))
+            for a, b in zip(panel, panel[1:]):
+                midpoint = (pos[a] + pos[b]) / 2
+                self.assertLess(np.linalg.norm(points[shared] - midpoint, axis=1).min(), 1e-6)
+            mouth = binding[mesh.edge_vertices[piece.outline[-1].id]]
+            self.assertGreater(len(mouth), 2)
+            self.assertTrue(set(mouth) <= boundary)
+            self.assertTrue(set(mouth[1:-1]) <= set(np.setdiff1d(pocket, front)))
+            self.assertTrue(set(mouth[[0, -1]]) <= set(shared))
+
+            # Sample the actual image at the centers of the edge and hem dashes.
+            flat = mesh.rest[mesh.vertex_piece == index]
+            thread = stitches.segments(g, piece.id)
+            xy = (thread.positions.mean(axis=1) - flat.min(axis=0)) / np.ptp(flat, axis=0)
+            x, y = ((low + xy * (high - low)) * 2048).astype(int).T
+            red = pixels[y, x, 0]
+            cx, cy = ((low + high) / 2 * 2048).astype(int)
+            self.assertEqual(len(set(thread.ids)), 2)
+            for row in set(thread.ids):
+                self.assertGreater(np.mean(red[thread.ids == row] - pixels[cy, cx, 0] > .04), .9)
+
+        self.assertEqual(found, {"Left Pocket", "Right Pocket"})
+
     def test_open_seam_refused_and_leaves_no_datablocks(self):
         root, _, _, _ = self._create_draped_tube(gap=0.015)
         shape_obj = shape_object.find(root)
