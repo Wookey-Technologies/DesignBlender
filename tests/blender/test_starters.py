@@ -252,6 +252,37 @@ class StarterBlenderTest(unittest.TestCase):
         starter_tools._custom_starters_dir = Path(self._tmp.name)
         self.addCleanup(setattr, starter_tools, "_custom_starters_dir", None)
 
+    def test_scarf_sews_without_catching_its_front_in_the_side_seam(self):
+        form = make_remeshed_body()
+        rings, tree = starter_tools._around_body_mesh(bpy.context, form)
+        box = [form.matrix_world @ Vector(c) for c in form.bound_box]
+        center = sum(box, Vector()) / 8
+        neck = min(p.z for p in box) + .87 * form.dimensions.z
+        point, normal, _, _ = tree.ray_cast(Vector((center.x, -5, neck)), Vector((0, 1, 0)))
+        props, _, _ = starter_tools._measure_drag(rings, 'scarf', rings.find_cross_section(point, normal), 0.)
+        self.assertEqual(bpy.ops.designblender.starter_around_body('EXEC_DEFAULT', **props), {'FINISHED'})
+
+        root = state.root(bpy.context)
+        garment = store.load(root)
+        mesh, start, _ = shape_object.starting_shape(root, garment)
+        skin = collision_body.read(bpy.context, form)
+        data, _ = solver.cloth_input(garment, mesh, start)
+        start_clearance.prepare([(root.name, data, False)], [skin])
+        sim = solver.backend().start(data, [skin], gravity=0.)
+        try:
+            for _ in range(240):
+                sim.step(1 / 120)
+                if sim.sewn():
+                    break
+            self.assertTrue(sim.sewn())
+            sewn = sim.positions()
+        finally:
+            sim.close()
+        for a, b in data.seams:
+            np.testing.assert_array_equal(sewn[a], sewn[b])
+        for finding in checks.run_all(garment, mesh, sewn, skin.positions, skin.triangles):
+            self.assertFalse(finding.count, finding.message)
+
     def test_automatic_tshirt_aligns_to_turned_body_and_can_start_sewing(self):
         form = make_remeshed_body(degrees=25, location=(0., 0., 0.))
         bpy.context.scene.designblender_placement.facing = 'AUTO'

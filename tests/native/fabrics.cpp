@@ -174,6 +174,57 @@ static void splitAndJunction()
             "Only a change of stitch partner should make a junction");
 }
 
+enum class Run { Straight, Curved, Tapered, MeetsCurve };
+
+static void straightSeam(Run run)
+{
+    // Straight strips with a 20 mm opening, widening to 40 mm in the tapered case.
+    dbs_session s(1);
+    auto& cloth = s.cloth;
+    double spacing = run == Run::Tapered ? .06 : .02;
+    for (double x : {0., .02, .04, .06})
+        for (double y : {0., spacing, 2*spacing})
+            cloth.positions.push_back({x,y,0});
+    cloth.rest = cloth.positions;
+    if (run == Run::Curved) cloth.positions[4].z = .005;
+    if (run == Run::Tapered)
+        for (unsigned i = 6; i < 12; ++i) cloth.positions[i].x += .01 * (i % 3);
+    cloth.triangles = {{0,3,1},{1,3,4},{1,4,2},{2,4,5},
+                       {6,9,7},{7,9,10},{7,10,8},{8,10,11}};
+    s.locked.resize(12);
+    const uint32_t a[] = {3,4,5}, b[] = {6,7,8};
+    check(dbs_add_seam(&s,a,b,3,0),s);
+    if (run == Run::MeetsCurve)
+    {
+        const uint32_t left[] = {3,0,1}, right[] = {6,9,10};
+        check(dbs_add_seam(&s,left,right,3,0),s);
+    }
+    check(dbs_start(&s,0,-INFINITY,.012),s);
+    auto& seams = s.scene.seams;
+    auto pins = s.scene.pinStrength;
+    auto guess = s.scene.positions;
+    seams.progress = .05;
+    seams.balanceGuess(pins,guess);
+    if (run != Run::Straight)
+    {
+        for (auto v : a) near(guess.x[v],.02);
+        for (auto v : b) near(guess.x[v],s.scene.positions.x[v]);
+        return;
+    }
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        near(guess.x[a[i]] + guess.x[b[i]],.06);
+        near(guess.x[b[i]] - guess.x[a[i]],.01901);
+    }
+    pins[4] = 1;
+    guess = s.scene.positions;
+    seams.progress = .5;
+    seams.balanceGuess(pins,guess);
+    near(guess.x[4],.02);
+    near(guess.x[7],.04);
+    near(guess.x[5],.021);
+}
+
 static void doubledCorner()
 {
     // Both ends of the first edge also belong to other stitches.
@@ -443,6 +494,10 @@ int main(int argc, char** argv)
         foldedSeam(true);
         foldedSeam(false,true);
         splitAndJunction();
+        straightSeam(Run::Straight);
+        straightSeam(Run::Curved);
+        straightSeam(Run::Tapered);
+        straightSeam(Run::MeetsCurve);
         doubledCorner();
         closeUnderFold();
         sewUnderFold(true);

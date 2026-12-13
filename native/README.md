@@ -79,6 +79,20 @@ connected group; held groups must have a stalled center of mass. Fresh contacts,
 local swept limits and the element path check guard these corrections. No timestep,
 gravity, air drag or user speed setting changes.
 
+## Sewing straight edges
+
+Version 31 shares the pull when sewing straight edges around a stationary
+body. For matching stitch points, each free end of a long stitch takes
+half the change in length in the initial guess.
+This keeps neighboring stitches from pulling alternate panels first and
+folding an edge over the next stitch. The correction is limited to 1 mm
+per end per step and stops at the end of the shortening phase.
+If any pair starts within half the average stitch spacing on either edge,
+the whole run keeps its ordinary motion so close layers can slide.
+It skips pinned pairs and guided folds. A seam with a curve, designed
+gap or angle keeps its own path, as do runs that share its corners.
+The usual contact and strain limits apply to the whole move.
+
 ## Sewing under a fold
 
 Version 28 keeps the original construction limits. A visible gap below 2 mm

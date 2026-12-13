@@ -30,6 +30,10 @@ struct Stitch {
     Vec3 initialDifference{};
     std::array<uint32_t,4> surface{invalidId,invalidId,invalidId,invalidId};
     double side = 0, surfaceSign = 1;
+    // Keep open edges distinct until welding. Checks use the authored gap.
+    double targetGap(double progress) const {
+        return initialGap*(1-progress)+std::max(gap,.0002)*progress;
+    }
 };
 struct SurfaceStitchRow {
     std::array<uint32_t,8> vertices;
@@ -70,6 +74,9 @@ class SeamModel {
     std::vector<uint32_t> guidedJunctions;
     bool watchFolds=false, balanceLift=false;
     bool guideFolds(const Topology&,const Soa3&,const Bvh&);
+    std::vector<uint32_t> straightStitches;
+    void findStraightStitches(const Soa3& arrangement);
+    void balanceGuess(const std::vector<double>& pins,Soa3& guess) const;
     void guideGuess(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& guess) const;
     void guideBlock(uint32_t,const Soa3& seed,const Soa3& previous,Vec3 point,Vec3&,Mat3&) const;
     std::vector<SeamChain> chains;
