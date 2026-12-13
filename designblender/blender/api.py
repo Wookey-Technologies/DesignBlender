@@ -11,7 +11,7 @@ from mathutils import Vector
 import numpy as np
 
 from ..core import document, fabrics, starters
-from ..export import body_record, sansar_v2_check
+from ..export import body_record, sansar, sansar_v2_check
 from . import (animation, animation_cache, api_pattern, body, check_tools, drape_record,
                sansar_export, shape_object, simulate as simulation, starter_build, state, store)
 
@@ -321,7 +321,8 @@ def measure(sections=None):
 
 
 @_call
-def render(views=("front", "side", "back", "three_quarter", "pattern"), size=800, folder=".", facing="-Y"):
+def render(views=("front", "side", "back", "three_quarter", "pattern"), size=800, folder=".",
+           facing=sansar.DEFAULT_FACING):
     from . import api_render
     images = api_render.render(bpy.context, _root(), views, size, folder, facing)
     return _reply(dict(images=images), artifacts=images.values())
