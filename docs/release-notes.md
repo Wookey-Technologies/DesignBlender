@@ -15,11 +15,13 @@ Each zip includes the cloth solver.
 
 ## Start with a pattern
 
-Try the [T-shirt](../README.md#drape-a-t-shirt) first. In the 3D Viewport,
-press **N**, open **DesignBlender > Starters** and choose a **Body**.
+Follow the [T-shirt setup](../README.md#drape-a-t-shirt) to check the body's
+size. In the 3D Viewport, press **N** and open **DesignBlender**. Choose
+the mesh in **Starters > Body**. With a garment active, use
+**Simulation > Body** and expand **Starters > Add another garment**.
 Pick **T-shirt** and click **Add**. Press **Simulate** to sew the pieces
-and let the shirt settle. To see the flat pieces beside the drape, click
-**Open Garment Workspace**.
+and let the shirt settle. Click **Open Garment Workspace** to see the flat
+pieces beside the drape.
 
 There are ten built-in starters.
 
@@ -31,16 +33,26 @@ There are ten built-in starters.
   [four-legged form](guide/any-body.md). **Manual at Cursor** lets you
   arrange pieces yourself for other shapes and poses.
 
+For Sansar **Version 1**, leave **Patch Pockets** (Hooded Jacket) and
+**Chest Pocket** (Shirt) off before you click **Add**. Version 1
+cannot save [stitches to internal lines](guide/reference.md#pockets-loops-and-linings),
+even when all seams are closed and **Check Garment** passes.
+
 You can also [trace a paper pattern](guide/trace-a-picture.md), make
 [several sizes](guide/three-sizes.md), print a full-size PDF or create a
 finished mesh with smooth edges and thickness.
 
 ## Export to Sansar
 
-Run **Checks > Check Garment** on the draped cloth. Close any open seams,
-then choose **File > Export > Sansar Garment (.glb)**. Keep **Version 1**
-for Sansar and choose a fabric preset. **Version 2** is a draft that carries
-more detail, including each piece's fabric, folds and held bands.
+Check which way the front faces in Blender. If it faces sideways, align the
+body and garment with **+Y** or **-Y** first. Run **Checks > Check Garment**
+on the drape, close any open seams and choose **File > Export > Sansar
+Garment (.glb)**. Set **Garment Faces** to the direction you checked.
+Choose **+Y** for the [practice T-shirt](../README.md#try-it-on-a-simple-form).
+The default **-Y** rotates the export half a turn.
+
+Use **Version 1** for Sansar and choose a fabric preset. **Version 2** is
+a draft that keeps pocket stitches, each piece's fabric, folds and held bands.
 
 Both formats use the simulated cloth. Finished Mesh smoothing and thickness,
 buttons and zipper parts stay in Blender. We haven't tested either format in

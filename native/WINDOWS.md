@@ -68,7 +68,8 @@ To repeat a file, run
 Packaging rebuilds, reruns the native tests, checks the x64 DLL with
 `dumpbin` and tests the zip in a fresh profile. Expect `Starter T-shirt` with
 zero gap, a second `Add T-shirt` run at the default spacing with gravity on,
-`PACKAGE SMOKE PASSED`, then `Package passed` and
+a positive `mean front Y` for the exported T-shirt, `PACKAGE SMOKE PASSED`,
+then `Package passed` and
 `dist\designblender-0.1.0-windows-x64.zip`. The version comes from the manifest.
 Keep the output for the [Mac comparison](PACKAGING.md#compare-the-drape).
 
@@ -98,5 +99,10 @@ Expect the same garment checks and a clean exit. Then follow the README's
 [Install from Disk](../README.md#install-from-disk) steps and
 [drape a T-shirt on the test form](../README.md#try-it-on-a-simple-form).
 Inspect the sleeves, neckline and seams and run **Checks > Check Garment**.
-Use **File > Export > Sansar Garment (.glb)** and check that the file was saved.
+Save the drape and note the folds as seen from **+Y** (**Ctrl+Numpad 1**).
+Use **File > Export > Sansar Garment (.glb)**. Choose **Version 1** and set
+**Garment Faces** to **+Y** for this form. The default **-Y** turns the
+shirt backward. In an empty scene, use **File > Import > glTF 2.0** to
+open the saved GLB. From **+Y**, check that the neckline and folds match
+the same view of the drape.
 Record the Windows and Blender versions, test output and any install prompts.

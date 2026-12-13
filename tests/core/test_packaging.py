@@ -20,6 +20,20 @@ MAC_LIBRARY = Path("solver/bin/designblender_solver.dylib")
 EIGEN_LICENSES = {"COPYING.MPL2", "COPYING.BSD", "COPYING.MINPACK", "COPYING.APACHE", "COPYING.README"}
 
 
+class AttributionTest(unittest.TestCase):
+    def test_newton_references_use_upstream_paths(self):
+        folder = Path(__file__).resolve().parents[2] / "native" / "SansarClothFit"
+        sources = json.loads((folder / "port-map.json").read_text())
+        notice = (folder / "NOTICE").read_text()
+        self.assertIn(sources["newton_sha"], notice)
+        self.assertNotIn(".tmp", notice)
+        prefix = "https://github.com/newton-physics/newton/blob/" + sources["newton_sha"] + "/"
+        paths = [entry for entry in sources["reference_files"] if entry["upstream_url"].startswith(prefix)]
+        self.assertTrue(paths)
+        for entry in paths:
+            self.assertEqual(entry["path"], entry["upstream_url"].removeprefix(prefix))
+
+
 class StagingTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

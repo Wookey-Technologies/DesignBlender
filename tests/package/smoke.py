@@ -79,6 +79,21 @@ def check_shirt(label, garment, mesh, body, start, end, steps):
           f"bounds {end.min(0).round(4)} to {end.max(0).round(4)} m, all checks passed", flush=True)
 
 
+def export_shirt(garment, mesh, end):
+    """The practice shirt already faces +Y. A valid GLB can still be backward."""
+    path = PROFILE / "tshirt.glb"
+    assert bpy.ops.designblender.export_sansar(filepath=str(path), format="V1", facing="+Y") == {"FINISHED"}
+    _, payload = installed("export.sansar_glb").verify_garment_glb(path.read_bytes())
+    pieces = [garment.piece(pid) for pid in mesh.pieces]
+    front = next(i for i, piece in enumerate(pieces) if piece.name == "Front")
+    particle, _ = installed("export.sansar")._weld(pieces, mesh, end, mesh.chains)
+    vertices = mesh.vertex_piece == front
+    front_y = np.asarray(payload.arranged)[particle[vertices], 1].mean()
+    assert front_y > 0, f"Backward T-shirt: mean front Y {front_y:.4f} m"
+    np.testing.assert_allclose(front_y, end[vertices, 1].mean(), atol=1e-6)
+    print(f"Exported T-shirt: mean front Y {front_y:+.4f} m", flush=True)
+
+
 def drape_starter():
     """Compare a coarse shirt across builds, then try Add with the shipping defaults."""
     shape = installed("blender.shape_object")
@@ -113,6 +128,7 @@ def drape_starter():
     end, steps = simulate_garment("Add")
     shape.move(shape.find(root), end)
     check_shirt("Add T-shirt", garment, mesh, body, start, end, steps)
+    export_shirt(garment, mesh, end)
 
 
 def main():

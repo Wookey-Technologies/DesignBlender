@@ -30,14 +30,22 @@ If macOS blocks it, see the [Mac packaging notes](native/PACKAGING.md#macos-dist
 
 ## Drape a T-shirt
 
-1. Open a scene with a body mesh in **Object Mode**. For the automatic fit,
-   try a standing human figure with the arms clear of the torso and the legs
-   apart. Set **Scene Properties > Units > Unit Scale** to **1.0**.
-   [No avatar handy?](#try-it-on-a-simple-form)
-2. With the pointer over the **3D Viewport**, press **N** to open the sidebar.
-   Choose **DesignBlender > Starters**.
-3. Set **Body** to the mesh. Choose **T-shirt** in the menu below it and click
-   **Add**. The front, back and four sleeve pieces appear around the body.
+For the automatic fit, try a standing human figure with the arms clear of
+the torso and the legs apart. [No avatar handy?](#try-it-on-a-simple-form)
+
+1. Open a scene with a body mesh in **Object Mode**. Check
+   **Scene Properties > Units > Unit Scale**. Simulation needs **1.0**, with
+   one Blender unit per meter. If the scale differs, save a copy first.
+   Changing Unit Scale alone leaves the coordinates unchanged. In the copy,
+   set it to **1.0** and resize the body and rig together. Check that both
+   keep their original dimensions in meters. For example, a 170-unit body
+   at **0.01** should measure **1.70 m** after conversion.
+2. In the **3D Viewport**, press **N** and open **DesignBlender**. Choose
+   the mesh in **Starters > Body**. If a garment is already active, choose
+   **Simulation > Body** instead, then expand **Starters > Add another garment**
+   (**Add garment** in a narrow sidebar).
+3. In **Starters**, choose **T-shirt** and click **Add**. The front, back
+   and four sleeve pieces appear around the body.
 4. In **Simulation**, check that **Body** still shows your mesh. Leave
    **Gravity** and **Stop When Settled** on. Click **Simulate** in this panel.
    The timeline Play button is for animation.
@@ -62,6 +70,10 @@ You can see a shirt sew itself together using just one stretched sphere.
 4. Now set **Simulation > Body** to **Icosphere**. Leave **Floor** off because
    the form extends below zero. Click **Simulate** and watch the sleeves close
    and hang down the sides.
+5. Wait for **Settled** and run **Checks > Check Garment**. If you
+   [export to Sansar](docs/guide/reference.md#sansar-export), set
+   **Garment Faces** to **+Y** for this shirt. The default **-Y** turns it
+   backward.
 
 ## User guide
 
