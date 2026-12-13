@@ -141,7 +141,9 @@ def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_s
                 unique, remap = np.unique(points, axis=0, return_inverse=True)
                 finding['crossing_edges'] = crossings(unique, remap[data.triangles])
             if data.layers and len(set(data.layers)) > 1:
-                finding['layer_minimum_mm'] = float(layer_sides(data, points, target).min()*1000)
+                counts = {}
+                finding['layer_minimum_mm'] = float(layer_sides(data, points, target, counts).min()*1000)
+                finding['layer_past_edge'] = counts['past_edge']
             return finding
         reports.append(dict(frame=0, seconds=0, **report(bodies, sim.positions())))
         previous = bodies
@@ -318,7 +320,23 @@ def layered(distance=.04):
     return combined, bodies, pose
 
 
-def layer_sides(data, points, bodies):
+def layer_sides(data, points, bodies, report=None):
+    """Signed distance of each upper-layer point from the nearest lower-layer
+    feature, positive on the side away from the body.
+
+    A point past the lower layer's open edge, such as an outer hem hanging
+    below the inner one, has no layer to be under, so it is left out. That
+    needs all three: its nearest lower feature is an open edge or corner, it
+    lies farther past that edge, in the edge's own face plane, than it lies
+    behind the layer, and a line through it along the lower layer's normal
+    meets no lower cloth within 5 mm. A point under the layer next to its
+    edge still counts. `report`
+    receives how many points were left out as 'past_edge'.
+
+    The side of the lower layer comes from its winding: each connected,
+    consistently wound patch faces the way most of its area faces away from
+    the body. The nearest face alone can't decide it: the flank of a fold
+    can face sideways, so the body direction there can point either way."""
     from mathutils.bvhtree import BVHTree
     lower = data.triangles[np.asarray(data.layers) == 0]
     vertices, remap = np.unique(points[lower].reshape(-1, 3), axis=0, return_inverse=True)
@@ -326,15 +344,62 @@ def layer_sides(data, points, bodies):
     tree = BVHTree.FromPolygons(vertices, faces, all_triangles=True)
     corners = vertices[faces]
     normals = np.cross(corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0])
-    normals /= np.maximum(np.linalg.norm(normals, axis=1)[:, None], 1e-30)
+    areas = np.linalg.norm(normals, axis=1)
+    normals /= np.maximum(areas[:, None], 1e-30)
     from designblender.solver.moving import surface
     body_vertices, body_faces = surface(bodies)
     body_tree = BVHTree.FromPolygons(body_vertices, body_faces, all_triangles=True)
+    # Orient each consistently wound patch. A face's directed edge (a, b)
+    # meets its neighbor's (b, a) when both are wound the same way.
+    edges = {}
+    for f, (a, b, c) in enumerate(faces):
+        for u, v in ((a, b), (b, c), (c, a)):
+            edges.setdefault((min(u, v), max(u, v)), []).append((f, u < v))
+    flip = np.zeros(len(faces), bool)
+    patch = np.full(len(faces), -1)
+    for seed in range(len(faces)):
+        if patch[seed] >= 0:
+            continue
+        patch[seed], stack = seed, [seed]
+        while stack:
+            f = stack.pop()
+            for u, v in ((faces[f, 0], faces[f, 1]), (faces[f, 1], faces[f, 2]), (faces[f, 2], faces[f, 0])):
+                shared = edges[min(u, v), max(u, v)]
+                if len(shared) != 2:
+                    continue
+                (g, forward), = [(g, d) for g, d in shared if g != f]
+                if patch[g] < 0:
+                    patch[g] = seed
+                    flip[g] = flip[f] ^ (forward == (u < v))
+                    stack.append(g)
+    oriented = np.where(flip[:, None], -normals, normals)
+    centers = corners.mean(axis=1)
+    away = np.array([np.asarray(body_tree.find_nearest(p)[0]) for p in centers])
+    away = centers-away
+    votes = np.einsum('ij,ij->i', oriented, away)/np.maximum(np.linalg.norm(away, axis=1), 1e-30)*areas
+    sign = {seed: 1 if votes[patch == seed].sum() >= 0 else -1 for seed in np.unique(patch)}
+    oriented *= np.array([sign[s] for s in patch])[:, None]
     incident = [set() for _ in vertices]
     for f, ids in enumerate(faces):
         for v in ids:
             incident[v].add(f)
-    sides = []
+
+    def outward(f, a, b):
+        # In face f's plane, the direction from its open edge (a, b) away from the face.
+        c, = [v for v in faces[f] if v != a and v != b]
+        o = np.cross(vertices[b]-vertices[a], normals[f])
+        o /= max(np.linalg.norm(o), 1e-30)
+        return -o if o @ (vertices[c]-vertices[a]) > 0 else o
+    open_edges = {key: shared[0][0] for key, shared in edges.items() if len(shared) == 1}
+    open_corners = {}
+    for (a, b), f in open_edges.items():
+        for v in (a, b):
+            open_corners[v] = open_corners.get(v, 0)+outward(f, a, b)
+
+    def covered(p, normal):
+        return any(tree.ray_cast(p, direction, .005)[0] is not None for direction in (normal, -normal))
+
+    sides, past_edge = [], 0
     for p in points[np.unique(data.triangles[np.asarray(data.layers) == 1])]:
         _, _, face, _ = tree.find_nearest(p)
         candidates = sorted(set.union(*(incident[v] for v in faces[face])))
@@ -347,13 +412,21 @@ def layer_sides(data, points, bodies):
         feature = faces[face][np.r_[1-uv.sum(), uv] > 1e-6]
         # Average all faces sharing the closest edge or corner.
         adjacent = set.intersection(*(incident[v] for v in feature))
-        normal = normals[list(adjacent)].sum(axis=0)
+        normal = oriented[list(adjacent)].sum(axis=0)
         normal /= max(np.linalg.norm(normal), 1e-30)
-        body_foot = np.asarray(body_tree.find_nearest(foot)[0])
-        if normal @ (foot-body_foot) < 0:
-            normal = -normal
         side = (p-foot) @ normal
         if len(feature) < 3 and np.linalg.norm(p-foot-normal*side) > .0021:
             continue
+        beyond = None
+        if len(feature) == 2 and (key := (int(min(feature)), int(max(feature)))) in open_edges:
+            beyond = outward(open_edges[key], *key)
+        elif len(feature) == 1 and int(feature[0]) in open_corners:
+            beyond = open_corners[int(feature[0])]
+        beyond = None if beyond is None else beyond/max(np.linalg.norm(beyond), 1e-30)
+        if beyond is not None and (p-foot) @ beyond > abs(side) and not covered(p, normal):
+            past_edge += 1
+            continue
         sides.append(side)
+    if report is not None:
+        report['past_edge'] = past_edge
     return np.asarray(sides)
