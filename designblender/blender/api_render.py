@@ -10,7 +10,8 @@ from mathutils import Vector
 from mathutils.kdtree import KDTree
 
 from ..core import editing, meshing
-from . import body, shape_object, store
+from ..export import sansar
+from . import animation_cache, body, shape_object, store
 from .delaunay import cdt
 
 
@@ -123,7 +124,10 @@ def _drape(context, root, add, garment):
         raise ValueError("Choose a body and place the garment in 3D first")
     skin = body.read(context, target, require_closed=False)
     cloth = shape_object.read(obj)
-    low, high = skin.positions.min(0), skin.positions.max(0)
+    if animation_cache.enabled(obj):
+        cloth.positions = animation_cache.positions(obj, context.scene.frame_current_final, clamp=True)
+    low = np.minimum(skin.positions.min(0), cloth.positions.min(0))
+    high = np.maximum(skin.positions.max(0), cloth.positions.max(0))
     center, scale = (low + high) / 2, (high - low).max()
     _surface(add, "Body", (skin.positions - center) / scale, skin.triangles, (.42, .37, .33))
     colors = {f.id: f.color for f in garment.fabrics}
@@ -136,11 +140,9 @@ def _drape(context, root, add, garment):
 
 
 def render(context, root, views, size, folder, facing):
-    if facing not in ("-Y", "+Y"):
-        raise ValueError("Use -Y or +Y for facing")
-    front = -1 if facing == "-Y" else 1
-    directions = dict(front=(0, front, 0), side=(-front, 0, 0), back=(0, -front, 0),
-                      three_quarter=(-front, front, 0))
+    x, y = sansar.facing_axes(facing)[1]
+    directions = dict(front=(x, y, 0), side=(-y, x, 0), back=(-x, -y, 0),
+                      three_quarter=(x - y, x + y, 0))
     if isinstance(views, str):
         views = [views]
     if not views or set(views) - (set(directions) | {"pattern"}):

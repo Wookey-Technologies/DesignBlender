@@ -194,8 +194,7 @@ def _check_fasteners(context, garment, welded, facing):
         raise ExportError(f"Could not check stitches against {target.name}. {error}") from error
     tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
     points = welded.positions.astype(np.float32)
-    if facing == '-Y':
-        points[:, :2] *= -1
+    points[:, :2] = points[:, :2] @ sansar.facing_axes(facing)
     for stitch in stitches:
         for i, j in welded.lists[stitch['pairs']][0]:
             start, end = Vector(points[i]), Vector(points[j])

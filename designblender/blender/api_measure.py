@@ -26,8 +26,9 @@ def measure(context, root, sections):
     target = context.scene.designblender.body
     if target is None:
         raise ValueError("Choose a collision body to measure clearance")
-    skin = body.read(context, target)
-    distances, signed, _ = display.Distance([skin]).run(xyz)
+    xyz, collision, _ = check_tools.check_surfaces(context, root, xyz, context.scene.frame_current_final)
+    distances, signed, _ = display.Distance([collision]).run(xyz)
+    skin = body.read(context, target, require_closed=False)
     metric = fabric_metric.rest_metric(garment, mesh)
     stretch = fit_map.Stretch(metric, mesh.triangles, mesh.triangle_piece)
     extension = stretch.measure(xyz)

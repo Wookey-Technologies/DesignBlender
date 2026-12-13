@@ -161,8 +161,7 @@ def _fabrics(garment, pieces, warnings):
 
 def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sections=False, body=None):
     """Keep piece-local rest charts, weld closed sewing, and retain authored constraints."""
-    if facing not in ('-Y', '+Y'):
-        raise ExportError('Choose Garment Faces -Y or +Y.')
+    axes = sansar.facing_axes(facing)
     if not mesh.pieces or not len(mesh.triangles):
         raise ExportError('There are no pieces to export.')
     positions = np.asarray(positions, dtype=float)
@@ -176,8 +175,8 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     closed = [c for c in chains if not c.gap and
               (np.linalg.norm(positions[c.a] - positions[c.b], axis=1) <= MAX_SEAM_GAP * unit).all()]
     binding, welded_pos = sansar._weld(pieces, mesh, positions, closed)
-    if facing == '-Y':
-        welded_pos[:, :2] *= -1
+    # Turn the garment's front to +Y before the glTF axis conversion.
+    welded_pos[:, :2] = welded_pos[:, :2] @ axes.T
     turned = layers.turned_pieces(garment, mesh.pieces)
     mesh = replace(mesh, triangles=layers.oriented_triangles(garment, mesh))
     triangles = binding[mesh.triangles]

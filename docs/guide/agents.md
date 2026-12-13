@@ -32,13 +32,13 @@ def require(reply):
         raise RuntimeError(json.dumps(reply["problems"], indent=2))
     return reply["result"]
 
-def finish(folder):
+def finish(folder, facing):
     run = require(api.simulate("Preview"))
     require(api.check())
     fit = require(api.measure())
-    require(api.render(size=800, folder=folder))
+    require(api.render(size=800, folder=folder, facing=facing))
     (folder / "fit.json").write_text(json.dumps(fit, indent=2))
-    require(api.export_sansar(folder / "cloth.glb", facing="-Y"))
+    require(api.export_sansar(folder / "cloth.glb", facing=facing))
     return run, fit
 
 def shirt(folder):
@@ -48,7 +48,7 @@ def shirt(folder):
     pattern = require(api.new_garment("tshirt", placement="guides"))
     assert pattern["placement_used"] == "guides"
     require(api.edit([{"op": "set_particle_distance", "distance": 0.060}]))
-    return finish(folder)
+    return finish(folder, "-Y")
 
 def tail(folder):
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -64,7 +64,7 @@ def tail(folder):
         {"op": "attach", "edges": ring, "region": "other"},
         {"op": "set_particle_distance", "distance": 0.024},
     ]))
-    return finish(folder)
+    return finish(folder, "+X")
 
 if __name__ == "__main__":
     designblender.register()
@@ -77,9 +77,11 @@ if __name__ == "__main__":
 
 For your own scene, open it with `blender -b body.blend --python-exit-code 1 -P job.py`.
 Leave out the factory resets and sample builders. Register once if
-`bpy.context.scene` lacks `designblender`. Pass the evaluated mesh object's
-name or the object itself to `use_body`. To import a mesh, pass a path to a
-single-mesh OBJ or blend file. Supply `object_name` to pick one among several.
+`bpy.context.scene` lacks `designblender`. Pass a scene mesh by name, object
+or evaluated object to `use_body`. Blender keeps the original object and
+evaluates it at the current frame. To import a static mesh, pass a path to a
+single-mesh OBJ or blend file. Supply the source `object_name` to pick one
+among several. For an OBJ use the name after `o` in the file.
 Check `bounds_m`, visible `closed`, `collision_closed`, `repairs` and
 `mesh_sha256`. Collision preparation can cap a hole or thicken a sheet.
 No guide fitting is needed to read the body.
@@ -121,13 +123,15 @@ piece IDs and indices in this pose. Discard vertex indices after remeshing.
   `seams` as a new garment. `set_garment_json(document)` accepts a validated
   document dictionary or JSON string. It updates the active pattern or creates
   one if none is selected. Save the blend file to keep the 3D pose, root
-  transform, external references and drape history too.
+  transform, external references and drape history too. Color-only updates
+  leave an existing cloth recording playable.
 - `edit(ops)` applies a list in order and returns `changes` and the updated
   document and summary. Use IDs across edits. A piece may also be referenced
   by its unique name. An edge can be an ID or a pair such as
   `{"piece":"Front","edge":"Outline 2"}`. The summary numbers outline and
   internal line edges from one, in walk order. These names can change after
-  structural edits. Seam names describe the pieces and may repeat.
+  structural edits. Seam names describe the pieces and may repeat. The API
+  checks the batch before saving, including active pieces still on the table.
 
 | Operation | Fields after `op` | Effect |
 | --- | --- | --- |
@@ -139,7 +143,7 @@ piece IDs and indices in this pose. Discard vertex indices after remeshing.
 | `sew` | `a`, `b`, optional `reverse` | Sew whole edges. The second runs backwards by default. The scene's Mirror Sewing switch applies. |
 | `attach` | `edges`, optional `region` | Hold a line against the body. The default region is `other`. |
 | `place_piece` | `piece`, `location: [x,y,z]`, optional `rotation: [w,x,y,z]` | Set a free placement relative to the garment root. Linked placements follow. |
-| `scale_garment` | `factor` | Resize pattern, spacing and free placements about the garment origin. |
+| `scale_garment` | `factor` | Resize the pattern, spacing, free placements and current cloth about the garment origin. A factor of 1 keeps the exact drape. |
 
 ## Decide whether to deliver
 
@@ -147,9 +151,12 @@ Use **Preview** for coarse trials. Restore the desired particle distance and
 simulate at **Normal** or **Final** for delivery. The examples use deliberately
 coarse previews. `simulate(quality, max_steps=5000, timeout_s=600)` keeps scene
 gravity, wind and floor settings. It temporarily enables Stop When Settled.
-Read `state`, `steps`, `settled`, `error` and `hang_warning`. A timeout requests
-a stop and waits for any native call in progress. A limit can leave useful
-partial cloth to inspect.
+A refused run restores the previous quality settings, including custom values.
+Read `state`, `steps`, `settled`, `error` and `hang_warning`. During sewing,
+`open_seams` counts seams along ordinary edges until their points meet exactly.
+`check()` reports seams whose gaps exceed the garment's tolerance.
+A timeout requests a stop and waits for any native call in progress.
+A limit can leave useful partial cloth to inspect.
 
 Use `measure()` for minimum and fifth-percentile vertex clearance in mm,
 95th-percentile stretch in percent, widest seam gap in mm and girth ease in
@@ -157,17 +164,24 @@ meters. `signed: false` means some distances are unsigned. Negative signed
 clearance indicates penetration. The default plane passes through the cloth
 center normal to the garment's local Z axis. For specific openings use
 `measure(sections=[{"point":[0,0,1.2],"normal":[0,0,1],"seed":[0,-0.1,1.2]}])`.
-The seed selects the closest body loop. Treat incomplete sections and null
-ease as inconclusive.
+The seed selects the closest body loop on the visible surface. Clearance
+uses the collision surface, including any repairs. Treat incomplete sections
+and null ease as inconclusive. During playback, checks, measurements and
+3D pictures use the current recorded cloth pose.
 
 Inspect the neckline, hem, folds and coverage. A clean check cannot tell if a
 band slipped onto the wrong limb. `render(views, size, folder, facing="-Y")`
 makes square PNGs. Choose `front`, `side`, `back`, `three_quarter` or `pattern`.
 Workbench shows the cloth and visible body with studio lighting and plain
-colors. The two facing choices are `-Y` and `+Y`. Choose the garment's actual
-front for `export_sansar(path, facing)`. The API writes V2 only and validates
-with the reader. It requires settled cloth on the current collision body and
-fresh, passing checks. Re-simulate older files without a cloth fingerprint.
+colors. Use the same front for the views and `export_sansar(path, facing)`.
+Choose `-Y`, `+Y`, `-X` or `+X`. For example, the four-legged body faces
+`+X`, so its tail band stays behind it when the exporter turns the front to
+`+Y`. The API writes V2 and validates the file with the reader. Export
+requires a settled drape on the current collision body and fresh, passing
+checks. For a recording, choose **Use Frame as Drape** and simulate again
+before export. The fingerprint includes the whole document, so even a color
+change requires a new drape for export. Older files without a fingerprint
+also need a new drape.
 
 | Finding or status | What to try |
 | --- | --- |

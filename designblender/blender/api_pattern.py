@@ -2,11 +2,13 @@
 """Pattern references, ordered edits and the document returned to scripts."""
 
 import json
+import math
 
 import bpy
 
-from ..core import curves, document, editing, fabrics, starters
+from ..core import curves, document, editing, fabrics, meshing
 from . import mirror_sewing, placement_tools, shape_object, state, store
+from .delaunay import cdt
 
 
 def _edges(piece):
@@ -20,7 +22,10 @@ def _edges(piece):
 
 
 def describe(root):
-    garment = store.load(root)
+    return _describe(store.load(root), root[store.PROPERTY])
+
+
+def _describe(garment, text):
     owners = garment.edge_owners()
     pieces = []
     for piece in garment.pieces:
@@ -33,7 +38,7 @@ def describe(root):
         names = dict.fromkeys(owners[s.edge][0].name for s in seam.a + seam.b)
         seams.append(dict(id=seam.id, name=" / ".join(names), enabled=seam.enabled,
                           a=[s.edge for s in seam.a], b=[s.edge for s in seam.b]))
-    return dict(document=json.loads(root[store.PROPERTY]), pieces=pieces, seams=seams)
+    return dict(document=json.loads(text), pieces=pieces, seams=seams)
 
 
 def _piece(garment, ref):
@@ -99,21 +104,27 @@ def _apply(context, root, garment, op, reset):
         change.update(pieces=[piece.id, partner] if partner else [piece.id])
         reset.update(change["pieces"])
     elif kind == "scale_garment":
-        editing.scale_garment(garment, op["factor"])
-        frames = shape_object.manual_frames(root)
-        if frames:
-            starters.scale_manual_guides(garment, op["factor"], frames)
-        reset.update(p.id for p in garment.pieces if p.placement)
+        shape_object.scale_pattern(garment, op["factor"], shape_object.manual_frames(root))
         change.update(factor=op["factor"])
     else:
         raise ValueError(f"Unknown edit {kind!r}")
     return change
 
 
-def save(context, root, garment, reset):
-    # Validate and mesh before publishing any part of an edit batch.
-    document.dumps(garment)
-    starting = shape_object.starting_shape(root, garment, reset)
+def _save(context, root, garment, reset, text, saved_scale=1.):
+    # Explicit placement can return draped cloth to an unchanged placement.
+    if not reset:
+        if root[store.PROPERTY] == text:
+            return
+        if store.same_cloth(root[store.PROPERTY], text):
+            store.save(root, garment)
+            return
+    starting = shape_object.starting_shape(root, garment, reset, saved_scale=saved_scale)
+    _, _, unplaced = starting
+    if unplaced:
+        # The 3D mesh leaves out flat drafts. Check the whole pattern with
+        # the same seam breaks and point spacing as the pattern view.
+        meshing.build(garment, cdt)
     placement_tools._sync_and_save(context, root, garment, reset, starting=starting)
 
 
@@ -125,9 +136,12 @@ def edit(context, root, ops):
             changes.append(_apply(context, root, garment, op, reset))
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(f"Edit {index + 1}: {error}") from error
-    if changes:
-        save(context, root, garment, reset)
-    return dict(describe(root), changes=changes)
+    text = document.dumps(garment)
+    result = dict(_describe(garment, text), changes=changes)
+    json.dumps(result, allow_nan=False)
+    factor = math.prod(change["factor"] for change in changes if change["op"] == "scale_garment")
+    _save(context, root, garment, reset, text, factor)
+    return result
 
 
 def replace(context, data):
@@ -135,6 +149,8 @@ def replace(context, data):
     garment = document.loads(text)
     root = state.root(context)
     if root is None:
+        if any(p.state != "off" and p.placement is None for p in garment.pieces):
+            meshing.build(garment, cdt)
         root = store.create(context, garment)
         try:
             shape_object.sync(root, garment)
@@ -150,5 +166,5 @@ def replace(context, data):
         placements = {p.id: p.placement for p in old.pieces}
         reset = {p.id for p in garment.pieces if p.placement != placements.get(p.id)
                  or (p.placement and p.placement.guide and old.guides != garment.guides)}
-        save(context, root, garment, reset)
+        _save(context, root, garment, reset, document.dumps(garment))
     return describe(root)

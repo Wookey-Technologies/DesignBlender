@@ -18,12 +18,23 @@ _UV_MARGIN = 0.01  # keep packed UVs away from 0 and 1
 FACINGS = (
     ("-Y", "-Y", "Garment faces -Y (Blender default); rotate 180 degrees around Z so it faces Sansar +Y"),
     ("+Y", "+Y", "Garment already faces +Y (Sansar); export as is"),
+    ("-X", "-X", "Turn the garment a quarter turn clockwise to face Sansar +Y"),
+    ("+X", "+X", "Turn the garment a quarter turn counterclockwise to face Sansar +Y"),
 )
 DEFAULT_FACING = "-Y"
 
 
 class ExportError(ValueError):
     """The garment cannot be exported to Sansar. The message is for the user."""
+
+
+def facing_axes(facing):
+    """Blender directions that become Sansar's right and front axes."""
+    fronts = {'-Y': (0, -1), '+Y': (0, 1), '-X': (-1, 0), '+X': (1, 0)}
+    if facing not in fronts:
+        raise ExportError('Choose -Y, +Y, -X or +X for facing.')
+    x, y = fronts[facing]
+    return np.array(((y, -x), (x, y)))
 
 
 @dataclass

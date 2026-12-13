@@ -544,6 +544,21 @@ def _check_join(context, root, garment, mesh, positions, surface, findings):
         findings.append(local)
 
 
+def check_surfaces(context, root, positions, frame):
+    """Use the recorded pose and collision shells together during playback."""
+    from . import animation_cache
+    target = context.scene.designblender.body
+    obj = shape_object.find(root)
+    cached = frame is not None and animation_cache.enabled(obj)
+    if cached:
+        positions = animation_cache.positions(obj, frame, clamp=True)
+        # Static repairs can enlarge overlapping parts such as walking legs.
+        surface = _animation_body(context, target, animation_cache.record(obj)['start']) if target else None
+    else:
+        surface = body.read(context, target) if target is not None else None
+    return positions, surface, cached
+
+
 def collect(context, root, *, display=False):
     """Run Check Garment. Only the operator publishes results for drawing."""
     global _findings
@@ -555,18 +570,8 @@ def collect(context, root, *, display=False):
         mesh, positions = _check_shape(root, garment)
     if not mesh.pieces:
         raise placement.PlacementError("Place at least one piece in 3D first")
-    target = context.scene.designblender.body
-    from . import animation_cache
-    obj = shape_object.find(root)
     frame = context.scene.frame_current_final if member is None else None
-    cached = frame is not None and animation_cache.enabled(obj)
-    if cached:
-        # Check the same pose and shells as the recording. A static body
-        # repair can enlarge overlapping parts such as walking legs.
-        positions = animation_cache.positions(obj, frame, clamp=True)
-        b_mesh = _animation_body(context, target, animation_cache.record(obj)['start']) if target else None
-    else:
-        b_mesh = body.read(context, target) if target is not None else None
+    positions, b_mesh, cached = check_surfaces(context, root, positions, frame)
     findings = checks.run_all(garment, mesh, positions,
                               b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
     if len(outfit.choices(context.scene, root)) > 1:

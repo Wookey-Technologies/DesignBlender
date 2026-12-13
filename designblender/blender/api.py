@@ -4,8 +4,10 @@
 from functools import wraps
 import json
 from pathlib import Path
+import tempfile
 
 import bpy
+from mathutils import Vector
 import numpy as np
 
 from ..core import document, fabrics, starters
@@ -62,13 +64,19 @@ def _call(function):
                 context.view_layer.update()
             reply = function(*args, **kwargs)
             # Check the actual wire representation, including non-finite values.
-            return json.loads(json.dumps(dict(reply, stage=stage), allow_nan=False, default=_numpy))
+            return _plain(dict(reply, stage=stage))
         except Exception as error:
             return dict(_reply(problems=[_problem(stage + "_error", str(error))]), stage=stage)
     return call
 
 
-def _numpy(value):
+def _plain(data):
+    return json.loads(json.dumps(data, allow_nan=False, default=_numbers))
+
+
+def _numbers(value):
+    if isinstance(value, Vector):
+        return list(value)
     if isinstance(value, (np.ndarray, np.generic)):
         return value.tolist()
     raise TypeError(f"Cannot serialize {type(value).__name__}")
@@ -101,28 +109,63 @@ def catalog():
                        guides=starters.HUMAN_GUIDE_KINDS, quality_presets=_QUALITY, finding_codes=_FIX))
 
 
+def _import_obj(path, name):
+    if name is None:
+        bpy.ops.wm.obj_import(filepath=str(path))
+        return None
+
+    # Blender can rename Cube to Cube.001 even if the file contains both.
+    # Give each source object its own temporary label before importing.
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder) / path.name
+        labels = []
+        with path.open('rb') as source, copy.open('wb') as out:
+            for line in source:
+                fields = line.partition(b'#')[0].strip().split(None, 1)
+                if fields and fields[0] == b'o':
+                    label = f"{copy.parent.name}_{len(labels)}"
+                    labels.append((fields[1].decode() if len(fields) == 2 else '', label))
+                    line = f"o {label}\n".encode()
+                out.write(line)
+        if not labels and name == path.stem:
+            bpy.ops.wm.obj_import(filepath=str(path))
+            return None
+        matches = [label for original, label in labels if original == name]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one OBJ object named {name!r}, found {len(matches)}")
+        bpy.ops.wm.obj_import(filepath=str(copy))
+        return matches[0]
+
+
 def _load_body(path, name):
     path = Path(path).expanduser().resolve()
     if not path.is_file():
         raise ValueError(f"Body file not found: {path}")
+    label = None
     if path.suffix.lower() == ".blend":
         with bpy.data.libraries.load(str(path)) as (source, loaded):
             loaded.objects = [n for n in source.objects if name is None or n == name]
         objects = [obj for obj in loaded.objects if obj]
     elif path.suffix.lower() == ".obj":
         before = set(bpy.data.objects)
-        bpy.ops.wm.obj_import(filepath=str(path))
+        label = _import_obj(path, name)
         objects = [obj for obj in bpy.data.objects if obj not in before]
     else:
         raise ValueError("Choose a mesh in the scene, a .blend file or a .obj file")
-    meshes = [obj for obj in objects if obj.type == "MESH" and
-              (path.suffix.lower() == ".blend" or name is None or obj.name == name)]
+    meshes = [obj for obj in objects if obj.type == "MESH" and (label is None or obj.name == label)]
     selected = meshes[0] if len(meshes) == 1 else None
+    keep = set()
+    ancestor = selected
+    while ancestor is not None:
+        keep.add(ancestor)
+        ancestor = ancestor.parent
     for obj in objects:
-        if obj != selected:
+        if obj not in keep:
             bpy.data.objects.remove(obj, do_unlink=True)
     if selected is None:
         raise ValueError("Choose a file with one mesh or give its object_name")
+    if label is not None:
+        selected.name = selected.data.name = name
     if selected.name not in bpy.context.scene.objects:
         bpy.context.collection.objects.link(selected)
     return selected
@@ -139,6 +182,8 @@ def use_body(source, object_name=None):
     if imported:
         target = _load_body(source, object_name)
         context.view_layer.update()
+    else:
+        target = target.original
     repairs = []
     try:
         if target.type != "MESH" or store.is_root(target.parent):
@@ -214,7 +259,8 @@ def set_garment_json(data):
 
 @_call
 def edit(ops):
-    return _reply(api_pattern.edit(bpy.context, _root(), ops))
+    # Convert values echoed in the reply before any edit reaches the scene.
+    return _reply(api_pattern.edit(bpy.context, _root(), _plain(list(ops))))
 
 
 @_call
@@ -222,8 +268,15 @@ def simulate(quality="PREVIEW", max_steps=5000, timeout_s=600):
     context = bpy.context
     if quality.upper() not in _QUALITY:
         raise ValueError(f"Choose a quality from {_QUALITY}")
-    context.scene.designblender_simulation.quality = quality.upper()
-    result = simulation.run_to_settled(context, max_steps=max_steps, timeout_s=timeout_s)
+    settings = context.scene.designblender_simulation
+    previous = settings.spacing, settings.substeps, settings.iterations, settings.settle
+    result = None
+    try:
+        settings.quality = quality.upper()
+        result = simulation.run_to_settled(context, max_steps=max_steps, timeout_s=timeout_s)
+    finally:
+        if result is None or result["state"] == "refused":
+            settings.spacing, settings.substeps, settings.iterations, settings.settle = previous
     warnings = result["warnings"].copy()
     if result["hang_warning"]:
         warnings.append(result["hang_warning"])
