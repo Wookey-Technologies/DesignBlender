@@ -379,6 +379,21 @@ class SimulationTest(unittest.TestCase):
                 fall = free_fall("clipped", distance)
                 np.testing.assert_allclose(fall["mean_m"], 0.946937, rtol=0.01)
 
+    def test_fine_spacing_advice_works_with_a_quarter_scale(self):
+        g = new_garment("Patch")
+        panel = add_rectangle(g, "Patch", .1, .1)
+        g.particle_distance = .008
+
+        def start():
+            mesh = meshing.build(g, cdt, spacing_scale=.25)
+            positions = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+            return solver.backend().start(solver.cloth_input(g, mesh, positions)[0])
+
+        with self.assertRaisesRegex(solver.SolverError, r"effective spacing.*piece's own Particle Distance to 4 mm"):
+            start()
+        panel.particle_distance = .004
+        start().close()
+
     def test_cloth_too_fine_for_its_thickness_is_refused(self):
         _, data = self.sheet(0.05, distance=0.002)
         with self.assertRaisesRegex(solver.SolverError, "at least 4 mm"):

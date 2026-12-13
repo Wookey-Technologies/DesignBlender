@@ -122,6 +122,20 @@ class PleatCommandTest(unittest.TestCase):
         self.assertEqual(root[store.PROPERTY], before)
         self.assertEqual(obj.data, data)
 
+    def test_pleating_keeps_preview_spacing_with_an_unplaced_piece(self):
+        from samples import add_rectangle
+        g, _, lid = panel()
+        add_rectangle(g, "Unplaced", .2, .3)
+        root = self.save(g)
+        mesh, points, _ = shape_object.starting_shape(root, g, spacing_scale=1.1)
+        shape_object.show(root, mesh, points)
+        original = copy.deepcopy(g)
+        result = shaping.pleat(g, lid, .015)
+        changed, _ = shape_object.pleat_shape(root, original, g, result['moves'])
+        self.assertEqual(changed.spacing_scale, 1.1)
+        self.assertEqual(changed.pieces, mesh.pieces)
+        np.testing.assert_array_equal(changed.rest, meshing.build(g, cdt, mesh.pieces, spacing_scale=1.1).rest)
+
     def test_old_drape_and_transformed_garment_survive_with_separated_layers(self):
         g, p, lid = panel(band=True)
         root = self.save(g)

@@ -338,6 +338,31 @@ class SurfacePlacementTest(unittest.TestCase):
         start, _ = solver.cloth_input(saved, mesh, x)
         self.assertFalse(checks.check_cloth_crossings(start.positions, start.triangles).count)
 
+    def test_pending_size_keeps_the_displayed_spacing_for_a_sewn_band(self):
+        g = d.new_garment("Band")
+        g.particle_distance = .02
+        panel = add_rectangle(g, "Panel", .3, .24)
+        band = add_rectangle(g, "Band", .3, .08)
+        panel.placement = d.Placement()
+        band.placement = d.Placement(location=(0, .25, 0))
+        g.seams.append(d.Seam(g.new_id("seam"), [d.Span(panel.outline[2].id, 1, 0)],
+                              [d.Span(band.outline[0].id)]))
+        root = self.select(g, band)
+        for spacing in (.9, 1.1):
+            root.scale = (1.,) * 3
+            mesh = meshing.build(g, cdt, spacing_scale=spacing)
+            points = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+            points[mesh.vertex_piece == 1, 1] += .25
+            obj = shape_object.show(root, mesh, points)
+            root.scale = (1.2,) * 3
+            bpy.context.view_layer.update()
+            before = shape_object.local_positions(obj)
+            self.assertEqual(bpy.ops.designblender.place_on_surface(
+                piece_id=band.id, side='BESIDE', offset=.003), {'FINISHED'})
+            self.assertEqual(shape_object.mesh_spacing(obj), spacing)
+            fixed = mesh.vertex_piece == 0
+            np.testing.assert_array_equal(shape_object.local_positions(obj)[fixed], before[fixed])
+
     def test_pending_size_and_applied_size_use_the_same_miniature_gap(self):
         g, _, _ = coupon()
         front, pocket = g.pieces

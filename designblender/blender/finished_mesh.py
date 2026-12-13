@@ -516,6 +516,8 @@ def _create(root, garment, *, refresh_parts=True, edits=None, recording=None):
     data.attributes.new(graphic_look.READY, 'FLOAT', 'FACE').data.foreach_set(
         'value', np.ones(len(result.faces), np.float32))
     data[_PIECES] = piece_ids
+    if shape_object.mesh_spacing(cloth) != 1.:
+        data[shape_object._SPACING] = shape_object.mesh_spacing(cloth)
     finish_edits.remember_prints(data, garment)
     painted = np.zeros(len(local), bool)
     if obj.data != data:

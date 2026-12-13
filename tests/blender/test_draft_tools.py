@@ -60,6 +60,19 @@ class DraftToolsTest(unittest.TestCase):
             self.assertEqual(self.op('distribute', vertical=vertical), {'FINISHED'})
             np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, before)
 
+    def test_flip_keeps_the_other_panels_at_final_spacing(self):
+        g = self.panels()
+        g.particle_distance = .04
+        root = self.save(g)
+        mesh, positions, _ = shape_object.starting_shape(root, g, spacing_scale=.9)
+        obj = shape_object.show(root, mesh, positions)
+        before = shape_object.read(obj)
+        state.selection.add(g.pieces[0].id)
+        self.assertEqual(self.op('flip'), {'FINISHED'})
+        self.assertEqual(shape_object.mesh_spacing(obj), .9)
+        after = shape_object.read(obj)
+        np.testing.assert_array_equal(after.rest[after.vertex_piece == 1], before.rest[before.vertex_piece == 1])
+
     def test_flip_refuses_a_seam_crossing_without_saving_or_moving_the_shape(self):
         g = self.panels()
         a, b = g.pieces[:2]

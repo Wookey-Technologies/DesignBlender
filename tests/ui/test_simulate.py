@@ -113,6 +113,29 @@ def start(ui):
         assert bpy.ops.designblender.simulate("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
 
 
+def test_simulate_quality_is_one_undo_step(ui):
+    from panel_helpers import click_property
+    from test_placement_tools import _setup_3d_view
+    set_up(distance=.06)
+    yield from _setup_3d_view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == 'UI')
+    settings = bpy.context.scene.designblender_simulation
+    settings.quality = 'NORMAL'
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Before quality")
+    yield from click_property(ui, sidebar, 'quality')
+    yield from ui.key('HOME')
+    yield from ui.key('RET')
+    yield
+    assert settings.quality == 'PREVIEW', settings.quality
+    ui.screenshot('quality_preview')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    settings = bpy.context.scene.designblender_simulation
+    assert settings.quality == 'NORMAL', settings.quality
+
+
 def test_simulate_stops_and_names_a_blocked_seam(ui):
     from designblender.core import document, sewing
     from samples import add_rectangle

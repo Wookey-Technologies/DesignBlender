@@ -39,6 +39,30 @@ def add_line(garment, piece, coordinates, closed=False, hole=False):
 
 
 class MeshingTest(unittest.TestCase):
+    def test_spacing_limit_gives_the_garment_field_value(self):
+        garment = new_garment("Large")
+        piece = add_rectangle(garment, "Back", 1., 1.)
+        garment.particle_distance = .005
+        with self.assertRaisesRegex(meshing.MeshError, r"effective spacing.*25%.*at least 8\.945 mm"):
+            meshing.build(garment, cdt, spacing_scale=.25)
+        piece.particle_distance = .001
+        with self.assertRaisesRegex(meshing.MeshError, r"at least 2\.236068 mm"):
+            meshing.build(garment, cdt, spacing_scale=.25)
+
+    def test_simulation_spacing_keeps_piece_overrides(self):
+        garment = two_panels()
+        garment.seams.clear()
+        garment.particle_distance = .04
+        garment.pieces[1].particle_distance = .025
+        original = document.dumps(garment)
+        coarse, normal, fine = [meshing.build(garment, cdt, spacing_scale=scale)
+                                for scale in (1.3, 1., .9)]
+        self.assertLess(len(coarse.rest), len(normal.rest))
+        self.assertLess(len(normal.rest), len(fine.rest))
+        for mesh in (coarse, fine):
+            np.testing.assert_array_equal(mesh.rest[mesh.vertex_piece == 1], normal.rest[normal.vertex_piece == 1])
+        self.assertEqual(document.dumps(garment), original)
+
     def test_saved_document_keeps_particle_order_and_seams(self):
         garment = two_panels()
         for piece in garment.pieces:

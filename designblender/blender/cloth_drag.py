@@ -61,6 +61,10 @@ def patch(mesh, locked, triangle, positions, point):
 
 
 def hit(context, event, obj):
+    from . import simulate
+    member = simulate.member(obj.parent)
+    if member and getattr(member, 'pending', False):
+        return None  # the visible faces still belong to the previous drape
     view = view_at(context, event.mouse_x, event.mouse_y)
     if view is None or not obj.visible_get() or not obj.visible_in_viewport_get(view[0].spaces.active):
         return None

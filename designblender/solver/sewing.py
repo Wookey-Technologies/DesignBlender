@@ -27,6 +27,11 @@ def seam_gaps(data, info, runs):
     return SeamGaps(chains, data.triangles, layers)
 
 
+def cloth_ticks(seconds):
+    """The seam display and the solver both sample at 120 ticks per second."""
+    return int(seconds * 120 + 1e-8)
+
+
 class Progress:
     def __init__(self, data, unit=1.):
         self.limit = MAX_SEAM_GAP * unit
@@ -49,7 +54,7 @@ class Progress:
             self.reset()
             return
         self.seconds += seconds
-        step = int(self.seconds * 120 + 1e-8)
+        step = cloth_ticks(self.seconds)
         if step < self.next_sample:
             return
         self.next_sample = step + self.history.SAMPLE

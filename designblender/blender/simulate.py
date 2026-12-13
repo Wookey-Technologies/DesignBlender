@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
 from .. import solver
@@ -124,7 +124,49 @@ def _stop():
         _timer = None
 
 
+# Spacing as a percentage of the garment default, steps per second of cloth
+# time, passes per step and rest motion as a percentage of the largest piece.
+_PREVIEW = (110, 110, 3, .25)
+_NORMAL = (100, 120, 4, .15)
+_FINAL = (90, 150, 5, .12)
+_PRESETS = (_PREVIEW, _NORMAL, _FINAL)
+_CHOICES = [("PREVIEW", "Preview", "Try the fit quickly with fewer cloth points and passes"),
+            ("NORMAL", "Normal", "Use the garment's own spacing and standard solver settings"),
+            ("FINAL", "Final", "Use finer cloth and let smaller folds settle"),
+            ("CUSTOM", "Custom", "Using the individual settings in Advanced")]
+
+
+def _quality(settings):
+    values = settings.spacing, settings.substeps, settings.iterations, round(settings.settle, 3)
+    return _PRESETS.index(values) if values in _PRESETS else len(_PRESETS)
+
+
+def _set_quality(settings, index):
+    if index < len(_PRESETS):
+        settings.spacing, settings.substeps, settings.iterations, settings.settle = _PRESETS[index]
+
+
+def _quality_choices(settings, context):
+    # Custom describes an edit. It has no values of its own to apply.
+    return _CHOICES if _quality(settings) == len(_PRESETS) else _CHOICES[:-1]
+
+
 class SimulationSettings(PropertyGroup):
+    quality: EnumProperty(
+        name="Quality", items=_quality_choices, get=_quality, set=_set_quality, default=1, options=set())
+    spacing: IntProperty(
+        name="Particle Spacing", subtype="PERCENTAGE", default=_NORMAL[0], min=25, max=400, options=set(),
+        description="Percentage of each garment's Particle Distance. Piece overrides keep their spacing")
+    substeps: IntProperty(
+        name="Substeps per Second", default=_NORMAL[1], min=60, max=240, options=set(),
+        description="Simulation steps per second of cloth motion. More steps resolve faster movement")
+    iterations: IntProperty(
+        name="Contact Iterations", default=_NORMAL[2], min=1, max=16, options=set(),
+        description="Passes over fabric and contacts in each ordinary step")
+    settle: FloatProperty(
+        name="Settle Motion", subtype="PERCENTAGE", default=_NORMAL[3], min=.01, max=1.,
+        step=1, precision=3, options=set(),
+        description="Motion allowed over half a second as a percentage of the largest piece's diagonal")
     start_frame: IntProperty(name='Start Frame', default=1)
     end_frame: IntProperty(name='End Frame', default=250)
     gravity: BoolProperty(
@@ -247,7 +289,9 @@ class DESIGNBLENDER_OT_simulate(Operator):
             backend = cloth_scene.Backend(backend, [name for name, _, _ in entries])
         self.runner = _runner = Runner(backend, combined, bodies, _GRAVITY if settings.gravity else 0.0,
                                        0.0 if settings.floor else None, winds=self.winds,
-                                       stop_when_settled=settings.stop_when_settled, fit=fit)
+                                       stop_when_settled=settings.stop_when_settled, fit=fit,
+                                       substeps=settings.substeps, iterations=settings.iterations,
+                                       still=round(settings.settle, 3) / 100)
         for member in self.members:
             region = ranges[next(i for i, entry in enumerate(entries) if entry[0] == member.root)]
             drape_run.attach(member, self.runner, region)
@@ -471,6 +515,7 @@ class DESIGNBLENDER_PT_simulate(Panel):
         if animation.running():
             animation.panel(layout, context)
             return
+        column.prop(settings, "quality")
         row = layout.row()
         row.scale_y = 1.5
         row.operator(DESIGNBLENDER_OT_simulate.bl_idname,
@@ -496,6 +541,8 @@ class DESIGNBLENDER_PT_simulate(Panel):
                 seam_view.labels(layout, context, f"{action}, step {_runner.steps}")
             else:
                 layout.label(text=f"Draping, step {_runner.steps}")
+            if _runner.steps:
+                layout.label(text=f"{_runner.step_ms:.2f} ms per step")
             if abs(_operator.size - 1) > 1e-6:
                 seam_view.labels(layout, context, f"Pattern resized to {_operator.size:.0%}")
             reached, requested = _runner.shown_scale, _runner.fit_target
@@ -519,6 +566,12 @@ class DESIGNBLENDER_PT_simulate(Panel):
         # Blender popups cannot contain collapsible sections.
         if context.region and context.region.type != 'UI':
             return
+        header, advanced = layout.panel("designblender_quality", default_closed=True)
+        header.label(text="Advanced")
+        if advanced is not None:
+            advanced.enabled = not running()
+            for field in ("spacing", "substeps", "iterations", "settle"):
+                advanced.prop(settings, field)
         root = state.root(context)
         if root is not None and any(other != root for other in store.roots(context.scene)):
             header, extra = layout.panel("designblender_other_garments", default_closed=True)

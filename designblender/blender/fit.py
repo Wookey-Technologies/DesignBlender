@@ -26,7 +26,7 @@ def keep(root, factor):
     for piece in garment.pieces:
         for pin in piece.pins:
             pin.target = targets[pin.id]
-    mesh = meshing.build(garment, cdt, shape.pieces)
+    mesh = meshing.build(garment, cdt, shape.pieces, spacing_scale=shape_object.mesh_spacing(obj))
     if (shape.pieces == mesh.pieces and np.array_equal(shape.triangles, mesh.triangles)
             and np.array_equal(shape.vertex_piece, mesh.vertex_piece)):
         shape_object.remember_size(obj, mesh)

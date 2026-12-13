@@ -64,6 +64,7 @@ struct dbs_session
     double restScale = 1;
     std::vector<double> triangleScales;
     uint32_t animationRefusals = 0, profileSteps = 0;
+    uint32_t iterations = 4;
     bool started = false;
 };
 
@@ -159,7 +160,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 34; }
+DBS_API uint32_t dbs_version() { return 37; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -744,6 +745,14 @@ DBS_API int dbs_animation_holds(dbs_session* s, const double* xyz, uint32_t coun
     });
 }
 
+DBS_API int dbs_set_iterations(dbs_session* s, uint32_t iterations)
+{
+    return guarded(s, [&] {
+        require(iterations >= 1 && iterations <= 16, "Use 1 to 16 contact iterations.");
+        s->iterations = iterations;
+    });
+}
+
 DBS_API int dbs_step(dbs_session* s, double seconds)
 {
     return guarded(s, [&] {
@@ -765,7 +774,7 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
             s->points.apply(s->scene, s->clothMesh, s->held, seconds);
         const bool pullingSurface = !s->held.empty() && std::any_of(s->scene.seams.chains.begin(), s->scene.seams.chains.end(),
             [](const cf::SeamChain& chain) { return chain.permanent; });
-        const unsigned iterations = pullingSurface ? 16 : holding && s->scene.constructionPending() ? 1 : 4;
+        const unsigned iterations = pullingSurface ? 16 : holding && s->scene.constructionPending() ? 1 : s->iterations;
         s->wind.apply(s->scene, seconds);
         const auto animationBefore = s->scene.animatedBody ? s->scene.positions : cf::Soa3{};
         if (s->scene.animatedBody)

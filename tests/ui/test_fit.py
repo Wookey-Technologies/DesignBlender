@@ -26,7 +26,7 @@ def test_fit_panel_bounds_stay_fixed_through_feedback_and_narrow_width(ui):
         yield
     panel = simulate.DESIGNBLENDER_PT_simulate
     original = panel.draw
-    runner = SimpleNamespace(state='starting', steps=12, shown_scale=1., fit_target=1., tight=False, rest_scale=1.)
+    runner = SimpleNamespace(state='starting', steps=12, step_ms=6.7, shown_scale=1., fit_target=1., tight=False, rest_scale=1.)
     operator = SimpleNamespace(size=.75, frozen=False, members=[])
     shown, message, items = None, '', []
 
