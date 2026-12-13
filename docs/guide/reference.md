@@ -16,7 +16,8 @@ Starter** in the 3D View (**Shift A**). Adding a starter makes it the active
 garment in one undo step, with its measurements available in the **Adjust Last
 Operation** redo panel right afterward.
 
-To start without a body mesh, switch to **Object Mode**. In **Starters >
+To start without a body mesh, switch to **Object Mode** and select a local
+collection in the Outliner, such as **Scene Collection**. In **Starters >
 Add Mannequin**, click **Male** or **Female**. With a garment active, use
 **Simulation > Add Mannequin**. You can also use **Shift A > Mannequin** in
 the 3D View. Each click adds a separate rigged Sansar AV2 body, with its feet
@@ -24,7 +25,8 @@ at the 3D cursor and its front facing **-Y**. Move the cursor first to put
 two mannequins side by side. The most recent one becomes **Body**.
 
 To pose a mannequin, select **Male Rig** or **Female Rig** in the Outliner
-and enter **Pose Mode**. Use **Alt Z** to see the bones through the mesh.
+and enter **Pose Mode**. If the rig is locked, allow selection on its
+collection and all parent collections. Use **Alt Z** to see the bones through the mesh.
 Return to **Object Mode** before simulating. To drape on a different mesh,
 choose it in **Body**. Any shape, pose or facing is fine for manual placement.
 Human placement guides are optional.

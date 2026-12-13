@@ -1,7 +1,11 @@
 # DesignBlender user guide
 
-DesignBlender is an Apache-2.0 garment design add-on for Blender. To try a
-shirt in an empty scene, open **3D View > N > DesignBlender > Starters**.
+DesignBlender is an Apache-2.0 garment design add-on for Blender. Before
+trying a shirt, check **Scene Properties > Units > Unit Scale**. Simulation
+needs **1.0** even in an empty scene. If your body uses another scale,
+[convert a copy first](../../README.md#drape-a-t-shirt).
+
+In **Object Mode**, open **3D View > N > DesignBlender > Starters**.
 Under **Add Mannequin**, click **Male** or **Female**. The mannequin stands
 at the 3D cursor and becomes the **Body**. You can also choose your own mesh
 as **Body**. Pick **T-shirt**, click **Add**, then click **Simulate**.

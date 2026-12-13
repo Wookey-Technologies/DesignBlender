@@ -16,9 +16,10 @@ import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 import designblender
+import dressing
 from designblender import solver
 from designblender.blender import (body as collision_body, check_tools, drape_run, finish_checks, graphic_look,
-                                   shape_object, start_clearance, starter_tools, state, store)
+                                   mannequin_tools, shape_object, start_clearance, starter_tools, state, store)
 from designblender.core import checks, document, editing, fabrics, mirroring, placement, starters, trims
 from designblender.core.document import Graphic
 from test_placement_tools import make_remeshed_body, make_standing_body
@@ -79,7 +80,7 @@ def _simulate_short(body_obj, root, close_steps=140, hang_steps=40, particle_dis
     finally:
         sim.close()
     findings = checks.run_all(garment, mesh, final_pos, body_data.positions, body_data.triangles)
-    return closed_at, final_pos, findings
+    return closed_at, final_pos, findings, mesh.triangles
 
 
 class StarterBlenderTest(unittest.TestCase):
@@ -764,6 +765,89 @@ class StarterBlenderTest(unittest.TestCase):
             1.5, delta=0.15,
         )
 
+    def test_mannequin_requires_a_local_collection(self):
+        context = bpy.context
+        layer = context.view_layer
+        bpy.ops.mesh.primitive_cube_add()
+        previous = context.object
+        context.scene.designblender.body = previous
+        path = str(Path(self._tmp.name) / "collections.blend")
+        bpy.data.libraries.write(path, {bpy.data.collections.new("Props")})
+        with bpy.data.libraries.load(path, link=True) as (_, target):
+            target.collections = ["Props"]
+        linked = target.collections[0]
+        context.scene.collection.children.link(linked)
+        layer.update()
+        add = bpy.ops.designblender.add_mannequin
+        for collection in (linked, linked.override_hierarchy_create(context.scene, layer, do_fully_editable=True)):
+            layer.update()
+            layer.active_layer_collection = next(c for c in layer.layer_collection.children if c.collection == collection)
+            self.assertFalse(add.poll())
+            with self.assertRaisesRegex(RuntimeError, "local collection"):
+                add(kind="MALE")
+            self.assertEqual(list(bpy.data.objects), [previous])
+            self.assertEqual(context.selected_objects, [previous])
+            self.assertEqual(context.scene.designblender.body, previous)
+        layer.active_layer_collection = layer.layer_collection
+        self.assertEqual(add(kind="MALE"), {"FINISHED"})
+        self.assertEqual(context.active_object.name, "Male")
+
+    def test_failed_mannequin_link_keeps_previous_body_and_selection(self):
+        context = bpy.context
+        bpy.ops.mesh.primitive_cube_add()
+        previous = context.object
+        context.scene.designblender.body = previous
+        data = (bpy.data.objects, bpy.data.meshes, bpy.data.armatures, bpy.data.materials)
+        before = [set(items) for items in data]
+
+        def link(obj):
+            if obj.type == "MESH":
+                raise RuntimeError("Cannot link mesh")
+            context.collection.objects.link(obj)
+
+        reports = []
+        operator = SimpleNamespace(kind="MALE", report=lambda level, message: reports.append(message))
+        collection = SimpleNamespace(objects=SimpleNamespace(link=link))
+        target = SimpleNamespace(scene=context.scene, collection=collection, selected_objects=context.selected_objects)
+        result = mannequin_tools.DESIGNBLENDER_OT_add_mannequin.execute(operator, target)
+        self.assertEqual(result, {"CANCELLED"})
+        self.assertIn("local collection", reports[0])
+        self.assertEqual([set(items) for items in data], before)
+        self.assertEqual(context.selected_objects, [previous])
+        self.assertEqual(context.active_object, previous)
+        self.assertEqual(context.scene.designblender.body, previous)
+
+    def test_mannequin_warns_when_selection_is_locked_on_collection_or_parent(self):
+        context = bpy.context
+        parent = bpy.data.collections.new("Props")
+        child = bpy.data.collections.new("Models")
+        context.scene.collection.children.link(parent)
+        parent.children.link(child)
+        layer = context.view_layer
+        layer.update()
+        layer.active_layer_collection = layer.layer_collection.children[parent.name].children[child.name]
+        for locked in (child, parent):
+            locked.hide_select = True
+            layer.update()
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(bpy.ops.designblender.add_mannequin(kind="FEMALE"), {"FINISHED"})
+            rig = context.scene.designblender.body.parent
+            self.assertTrue(locked.hide_select)
+            self.assertFalse(rig.select_get())
+            self.assertIn("Outliner", output.getvalue())
+            self.assertIn(rig.name, output.getvalue())
+            locked.hide_select = False
+
+    def test_mannequin_preserves_scene_scale_and_simulation_requires_meters(self):
+        units = bpy.context.scene.unit_settings
+        units.system = "METRIC"
+        units.scale_length = .01
+        self.assertEqual(bpy.ops.designblender.add_mannequin(kind="MALE"), {"FINISHED"})
+        self.assertAlmostEqual(units.scale_length, .01)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind="tshirt"), {"FINISHED"})
+        self.assertIn("Unit Scale to 1.0", dressing.simulate(bpy.context).refused)
+
     def test_mannequins_at_cursor_have_independent_rigs_and_undo(self):
         context = bpy.context
         context.scene.cursor.location = (1, 2, .5)
@@ -774,6 +858,7 @@ class StarterBlenderTest(unittest.TestCase):
             body = context.scene.designblender.body
             bodies.append(body)
             self.assertEqual(body, context.active_object)
+            self.assertEqual(set(context.selected_objects), {body, body.parent})
             self.assertEqual(body.parent.type, "ARMATURE")
             self.assertEqual(body.find_armature(), body.parent)
             self.assertEqual(body.matrix_world.translation, context.scene.cursor.location)
@@ -784,6 +869,24 @@ class StarterBlenderTest(unittest.TestCase):
         bpy.ops.ed.undo()
         self.assertIsNone(context.scene.designblender.body)
         self.assertFalse(context.scene.objects)
+
+    def test_posing_one_mannequin_only_deforms_its_own_collision_surface(self):
+        context = bpy.context
+        for kind in ("MALE", "FEMALE"):
+            with self.subTest(kind=kind):
+                bpy.ops.designblender.add_mannequin(kind=kind)
+                first = context.scene.designblender.body
+                bpy.ops.designblender.add_mannequin(kind=kind)
+                second = context.scene.designblender.body
+                rest = collision_body.read(context, first).positions.copy()
+                before = collision_body.read(context, second).positions.copy()
+                elbow = second.parent.pose.bones["L_elbow"]
+                elbow.rotation_mode = "XYZ"
+                elbow.rotation_euler.z = .5
+                context.view_layer.update()
+                posed = collision_body.read(context, second).positions
+                self.assertGreater(np.linalg.norm(posed - before, axis=1).max(), .1)
+                np.testing.assert_allclose(collision_body.read(context, first).positions, rest, atol=1e-6)
 
     def test_mannequin_rest_symmetry(self):
         def mirror(name):
@@ -810,10 +913,14 @@ class StarterBlenderTest(unittest.TestCase):
                 bpy.ops.designblender.add_mannequin(kind=kind)
                 body = bpy.context.scene.designblender.body
                 self.assertEqual(bpy.ops.designblender.add_starter(kind="tshirt"), {"FINISHED"})
-                closed, positions, findings = _simulate_short(
+                closed, positions, findings, triangles = _simulate_short(
                     body, state.root(bpy.context), particle_distance=.04, hang_steps=15)
                 self.assertIsNotNone(closed)
                 self.assertGreater(positions[:, 2].max(), 1.25)
+                surface = collision_body.read(bpy.context, body)
+                self.assertEqual(dressing.fallen(surface, positions, triangles), "")
+                spine = body.parent.matrix_world @ body.parent.data.bones["spine2"].head_local
+                self.assertTrue(dressing.surrounds(positions, triangles, spine, (0, 0, 1)))
                 for finding in findings:
                     self.assertFalse(finding.skipped or finding.count, finding.message)
 
@@ -939,7 +1046,7 @@ class StarterBlenderTest(unittest.TestCase):
             ease=0.03, start_max_radius=sec.max_radius, end_max_radius=end_max_r,
         )
         root, _ = starter_tools._install_garment(bpy.context, g, root_matrix=starter_tools._frame_matrix(sec.center, drag_dir, sec.radial))
-        closed_at, _, findings = _simulate_short(cone, root, particle_distance=0.025)
+        closed_at, _, findings, _ = _simulate_short(cone, root, particle_distance=0.025)
         self.assertIsNotNone(closed_at)
         for f in findings:
             self.assertEqual(f.count, 0, f"{f.label}: {f.message}")
@@ -950,7 +1057,7 @@ class StarterBlenderTest(unittest.TestCase):
         bpy.context.scene.designblender.body = form
         g = starters.draft_poncho(style="round", neck_girth=0.40, length=0.40, width=0.80, ease=0.04)
         root, _ = starter_tools._install_garment(bpy.context, g, root_matrix=Matrix.Translation((0.0, 0.0, 1.40)))
-        closed_at, final_pos, findings = _simulate_short(form, root, particle_distance=0.04)
+        closed_at, final_pos, findings, _ = _simulate_short(form, root, particle_distance=0.04)
         self.assertIsNotNone(closed_at)
         self.assertGreater(float(final_pos[:, 2].max()), 1.15)
         for f in findings:
@@ -968,7 +1075,7 @@ class StarterBlenderTest(unittest.TestCase):
         bpy.context.scene.designblender.garment = None
         self.assertEqual(bpy.ops.designblender.add_starter(kind="sleeveless_top"), {"FINISHED"})
         top_root = state.root(bpy.context)
-        closed_at, final_pos, findings = _simulate_short(human, top_root, particle_distance=0.032)
+        closed_at, final_pos, findings, _ = _simulate_short(human, top_root, particle_distance=0.032)
         self.assertIsNotNone(closed_at)
         self.assertGreater(float(final_pos[:, 2].max()), 1.25)
         for f in findings:

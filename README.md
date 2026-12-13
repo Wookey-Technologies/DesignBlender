@@ -30,24 +30,20 @@ If macOS blocks it, see the [Mac packaging notes](native/PACKAGING.md#macos-dist
 
 ## Drape a T-shirt
 
-In an empty scene, press **N** in the 3D Viewport and open **DesignBlender >
-Starters**. Under **Add Mannequin**, click **Male** or **Female** and skip
-to step 3. The mannequin stands at the 3D cursor and becomes the **Body**.
-
-For automatic fit on your own mesh, try a standing human figure with the
-arms clear of the torso and the legs apart.
-
-1. Open a scene with a body mesh in **Object Mode**. Check
-   **Scene Properties > Units > Unit Scale**. Simulation needs **1.0**, with
-   one Blender unit per meter. If the scale differs, save a copy first.
+1. In **Object Mode**, check **Scene Properties > Units > Unit Scale**, even
+   in an empty scene. Simulation needs **1.0** (one Blender unit per meter).
+   If your scene already has a body at another scale, save a copy first.
    Changing Unit Scale alone leaves the coordinates unchanged. In the copy,
-   set it to **1.0** and resize the body and rig together. Check that both
-   keep their original dimensions in meters. For example, a 170-unit body
-   at **0.01** should measure **1.70 m** after conversion.
-2. In the **3D Viewport**, press **N** and open **DesignBlender**. Choose
-   the mesh in **Starters > Body**. If a garment is already active, choose
-   **Simulation > Body** instead, then expand **Starters > Add another garment**
-   (**Add garment** in a narrow sidebar).
+   set it to **1.0** and resize the body and rig together to keep their
+   original dimensions in meters. For example, a 170-unit body at **0.01**
+   should measure **1.70 m** after conversion.
+2. In the **3D Viewport**, press **N** and open **DesignBlender > Starters**.
+   Under **Add Mannequin**, click **Male** or **Female**. The mannequin
+   stands at the 3D cursor and becomes the **Body**. To use your own mesh,
+   choose it in **Body** instead. For automatic fit, try a standing human
+   figure with the arms clear of the torso and the legs apart.
+   If a garment is active, find both controls in **Simulation**, then expand
+   **Starters > Add another garment** (**Add garment** in a narrow sidebar).
 3. In **Starters**, choose **T-shirt** and click **Add**. The front, back
    and four sleeve pieces appear around the body.
 4. In **Simulation**, check that **Body** still shows your mesh. Leave

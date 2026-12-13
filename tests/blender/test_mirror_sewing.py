@@ -77,7 +77,7 @@ class MirrorSewingTest(unittest.TestCase):
             for seam in garment.seams:
                 seam.a, seam.b = ([Span(*span) for span in side] for side in seam_key(seam))
             store.save(root, garment)
-            closed_at, positions, findings = _simulate_short(form, root, close_steps=400, particle_distance=.032)
+            closed_at, positions, findings, _ = _simulate_short(form, root, close_steps=400, particle_distance=.032)
             print(f"shirt {len(draped)}: closed at {closed_at}; {[(f.label, f.count, f.message) for f in findings]}", flush=True)
             for finding in findings:
                 if finding.label == "Open seams":
