@@ -146,6 +146,7 @@ def set_fabric(
     bend_warp=_UNSET,
     bend_weft=_UNSET,
     buckling=_UNSET,
+    legacy_bend=None,
     friction=_UNSET,
     thickness=_UNSET,
     color=_UNSET,
@@ -188,7 +189,14 @@ def set_fabric(
         updates["color"] = rgb
 
     if updates.keys() & {"bend_warp", "bend_weft", "buckling"}:
-        fabric.legacy_bend = None
+        updates["legacy_bend"] = None
+    if legacy_bend is not None:
+        if (not isinstance(legacy_bend, (list, tuple)) or len(legacy_bend) != 2
+                or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in legacy_bend)):
+            raise EditError("Invalid saved bend values")
+        updates["legacy_bend"] = tuple(legacy_bend)
+        if not replace(fabric, **updates).original_bend():
+            raise EditError("Saved bend values do not match the fabric")
     for field, val in updates.items():
         setattr(fabric, field, val)
 

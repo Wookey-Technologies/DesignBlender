@@ -215,25 +215,27 @@ uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacy
     return id;
 }
 // Read each side in its own rest chart, even after the seam is welded.
-BendMaterial VbdScene::edgeMaterial(uint32_t e) const {
-    const auto m=topology.edgeMesh[e],a=topology.edgeA[e],b=topology.edgeB[e];
+BendMaterial VbdScene::sideMaterial(HingeSide side) const {
+    auto [f,j]=side;
+    const auto m=topology.faceMesh[f];
     if(!meshSources[m].calibratedFabric)return {meshSources[m].bending,0};
     const auto& fabrics=meshSources[m].triangleFabrics;
-    if(fabrics.empty()&&meshFabric[m].bendWarp==meshFabric[m].bendWeft)
-        return {meshFabric[m].bendWeft,meshFabric[m].buckling};
-    BendMaterial sides[2];
+    const auto& fabric=fabrics.empty()?meshFabric[m]:fabrics[f-topology.meshes[m].faceBegin];
+    const auto& chart=faceCharts[f].metric;
+    return {fabric.rigidityAcross(chart[j]-chart[(j+1)%3]),fabric.buckling};
+}
+static std::array<HingeSide,2> hingeSides(const Topology& topology,uint32_t a,uint32_t b) {
+    std::array<HingeSide,2> sides;
     unsigned count=0;
     for(uint32_t k=topology.faces.offsets[a];k<topology.faces.offsets[a+1];++k) {
         auto f=topology.faces.ids[k];auto tri=topology.face(f);
         for(unsigned j=0;j<3;++j)if(std::minmax(tri[j],tri[(j+1)%3])==std::minmax(a,b)){
-            const auto& fabric=fabrics.empty()?meshFabric[m]:fabrics[f-topology.meshes[m].faceBegin];
             if(count==2)throw std::runtime_error("too many sides at bending hinge");
-            const auto& chart=faceCharts[f].metric;
-            sides[count++]={fabric.rigidityAcross(chart[j]-chart[(j+1)%3]),fabric.buckling};
+            sides[count++]={f,j};
         }
     }
-    if(count!=(topology.edgeOpp1[e]==invalidId?1:2))throw std::runtime_error("missing fabric at bending hinge");
-    return count==1?sides[0]:joinedBend(sides[0],sides[1]);
+    if(count!=2)throw std::runtime_error("missing face at bending hinge");
+    return sides;
 }
 void VbdScene::rebuildMaterial() {
     cookElastics();
@@ -265,11 +267,18 @@ void VbdScene::rebuildMaterial() {
     for(uint32_t e=0;e<topology.edgeA.size();++e) {
         if(topology.edgeOpp1[e]==invalidId||!topology.meshes[topology.edgeMesh[e]].active)continue;
         std::array<uint32_t,4> ids{topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};
-        auto fabric=edgeMaterial(e);
+        const auto m=topology.edgeMesh[e];
         std::array<Vec3,4> x{rest.get(ids[0]),rest.get(ids[1]),rest.get(ids[2]),rest.get(ids[3])};
         // Welded particles mix the rest of unrelated panels, which can make
         // this hinge degenerate, so it is only read where that cannot happen.
-        const bool panels=particleMaps[topology.edgeMesh[e]].weldedPairs||!meshSources[topology.edgeMesh[e]].cornerRest.empty();
+        const bool panels=particleMaps[m].weldedPairs||!meshSources[m].cornerRest.empty();
+        const bool uniform=meshSources[m].triangleFabrics.empty()&&meshFabric[m].bendWarp==meshFabric[m].bendWeft;
+        std::array<HingeSide,2> sides{};
+        if(panels||!uniform)sides=hingeSides(topology,ids[0],ids[1]);
+        BendMaterial fabric{meshSources[m].bending,0};
+        if(meshSources[m].calibratedFabric)
+            fabric=uniform?BendMaterial{meshFabric[m].bendWeft,meshFabric[m].buckling}:
+                           joinedBend(sideMaterial(sides[0]),sideMaterial(sides[1]));
         double creaseLength=panels?0:length(x[1]-x[0]);
         if(std::isfinite(authoredFoldAngles[e]))restAngles[e]=authoredFoldAngles[e];
         else if(!panels||!meshSources[topology.edgeMesh[e]].foldAngles.empty())restAngles[e]=dihedral(x);
@@ -279,20 +288,24 @@ void VbdScene::rebuildMaterial() {
             // Intrinsic edge lengths and dual areas belong to the two panels,
             // just like membrane rest. Quotient-coordinate averaging must not
             // change bending rigidity by shrinking either rest triangle.
-            double area=0,lengthSquared=0;unsigned count=0;
+            double area=0,lengthSquared=0;
             std::array<Vec3,4> panelHinge{};std::array<std::pair<uint32_t,uint32_t>,2> originalEdge{};
             std::array<Vec3,2> secondEdge{};
-            for(uint32_t k=topology.faces.offsets[ids[0]];k<topology.faces.offsets[ids[0]+1];++k){auto f=topology.faces.ids[k];auto tri=topology.face(f);
-                for(unsigned j=0;j<3;++j)if(std::minmax(tri[j],tri[(j+1)%3])==std::minmax(ids[0],ids[1])){
-                    const auto& r=panelRest[f];area+=.5*length(cross(r[1]-r[0],r[2]-r[0]));
-                    if(count<2){auto a=tri[j]==ids[0]?j:(j+1)%3,b=tri[j]==ids[0]?(j+1)%3:j;
-                        if(count==0){panelHinge[0]=r[a];panelHinge[1]=r[b];}else secondEdge={r[a],r[b]};panelHinge[2+count]=r[(j+2)%3];
-                        const auto m=topology.edgeMesh[e];auto original=particleMaps[m].originalTriangles[f-topology.meshes[m].faceBegin];
-                        originalEdge[count]=std::minmax(original[a],original[b]);}
-                    lengthSquared+=dot(r[j]-r[(j+1)%3],r[j]-r[(j+1)%3]);++count;}}
-            if(count!=2||area<=1e-16)throw std::runtime_error("invalid welded hinge panel support");
-            stiffness=fabric.rigidity*(lengthSquared/count)/area;
-            creaseLength=std::sqrt(lengthSquared/count);
+            for(unsigned side=0;side<2;++side) {
+                auto [f,j]=sides[side];
+                const auto tri=topology.face(f);
+                const auto& r=panelRest[f];
+                area+=.5*length(cross(r[1]-r[0],r[2]-r[0]));
+                auto a=tri[j]==ids[0]?j:(j+1)%3,b=tri[j]==ids[0]?(j+1)%3:j;
+                if(side==0){panelHinge[0]=r[a];panelHinge[1]=r[b];}else secondEdge={r[a],r[b]};
+                panelHinge[2+side]=r[(j+2)%3];
+                auto original=particleMaps[m].originalTriangles[f-topology.meshes[m].faceBegin];
+                originalEdge[side]=std::minmax(original[a],original[b]);
+                lengthSquared+=dot(r[j]-r[(j+1)%3],r[j]-r[(j+1)%3]);
+            }
+            if(area<=1e-16)throw std::runtime_error("invalid welded hinge panel support");
+            stiffness=fabric.rigidity*(lengthSquared/2)/area;
+            creaseLength=std::sqrt(lengthSquared/2);
             span=area/creaseLength;
             if(meshSources[topology.edgeMesh[e]].foldAngles.empty())
                 restAngles[e]=originalEdge[0]==originalEdge[1]&&length(panelHinge[0]-secondEdge[0])<1e-7&&length(panelHinge[1]-secondEdge[1])<1e-7?dihedral(panelHinge):0;
@@ -302,9 +315,14 @@ void VbdScene::rebuildMaterial() {
         for(auto v:ids)participation.emplace_back(v,e);
     }
     hinges=makeCsr(uint32_t(positions.size()),std::move(participation));
-    for(auto& h:seams.bends)if(meshSources[topology.edgeMesh[h.edges[0]]].calibratedFabric)
-        h.material=joinedBend(edgeMaterial(h.edges[0]),edgeMaterial(h.edges[1]));
-    if(!seams.stitches.empty())seams.reweight(topology,rest);
+    for(auto& h:seams.bends) {
+        const auto& source=meshSources[topology.faceMesh[h.sides[0].face]];
+        if(source.calibratedFabric)h.material=joinedBend(sideMaterial(h.sides[0]),sideMaterial(h.sides[1]));
+        auto angle=seams.chains[h.chain].restAngle;
+        if(source.cornerRest.empty())h.reweight(rest,angle);
+        else h.reweight(rest,angle,panelRest);
+    }
+    if(!seams.stitches.empty())seams.reweightStitches(topology,rest);
 }
 void VbdScene::cook() {
     pushOutStaticCache.reset();

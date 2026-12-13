@@ -20,8 +20,8 @@ def _text(garment):
         return document.dumps(garment)
     fabrics = []
     for f in garment.fabrics:
-        if f.legacy_bend:
-            warp, weft = f.legacy_bend
+        if pair := f.original_bend():
+            warp, weft = pair
             f = replace(f, bend_warp=warp, bend_weft=weft, legacy_bend=None)
         fabrics.append(f)
     text = document.dumps(replace(garment, fabrics=fabrics))

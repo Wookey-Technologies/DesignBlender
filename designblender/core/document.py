@@ -470,12 +470,25 @@ class Fabric:
     buckling: float = 0.0  # 0 keeps round bends, 1 gives the sharpest creases
     legacy_bend: Optional[Vec2] = None  # pre-23 inputs for interfacing and saved band frames
 
+    def migrate_bend(self):
+        """Keep the original inputs behind the old solver's displayed mean."""
+        if self.bend_warp != self.bend_weft:
+            self.legacy_bend = (self.bend_warp, self.bend_weft)
+            self.bend_warp = self.bend_weft = sum(self.legacy_bend) / 2
+
+    def original_bend(self):
+        """A script may change the bends without clearing the old pair."""
+        if (self.legacy_bend and not self.buckling
+                and self.bend_warp == self.bend_weft == sum(self.legacy_bend) / 2):
+            return self.legacy_bend
+        return None
+
     def scaled_bend(self, factor):
         """Warp and weft after applying interfacing."""
         # Older solvers multiplied before averaging. Rounding the other way
         # can change whether a tight seam closes.
-        if self.legacy_bend and self.bend_warp == self.bend_weft == sum(self.legacy_bend) / 2:
-            warp, weft = self.legacy_bend
+        if pair := self.original_bend():
+            warp, weft = pair
             mean = (warp * factor + weft * factor) / 2
             return mean, mean
         return self.bend_warp * factor, self.bend_weft * factor
@@ -1266,10 +1279,9 @@ def loads(text: str) -> Garment:
     validate(garment, size_geometry=False)
     # The old solver used the mean. Check both values before averaging.
     for i in old_bends:
-        fabric = garment.fabrics[i]
-        if fabric.bend_warp != fabric.bend_weft:
-            fabric.legacy_bend = (fabric.bend_warp, fabric.bend_weft)
-            fabric.bend_warp = fabric.bend_weft = (fabric.bend_warp + fabric.bend_weft) / 2
+        garment.fabrics[i].migrate_bend()
+    for fabric in garment.fabrics:
+        fabric.legacy_bend = fabric.original_bend()
     return garment
 
 

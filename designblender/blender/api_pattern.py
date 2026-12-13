@@ -22,7 +22,8 @@ def _edges(piece):
 
 
 def describe(root):
-    return _describe(store.load(root), root[store.PROPERTY])
+    garment = store.load(root)
+    return _describe(garment, document.dumps(garment))
 
 
 def _describe(garment, text):

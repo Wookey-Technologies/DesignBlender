@@ -41,20 +41,37 @@ static void sample(const std::vector<uint32_t>& ids,const std::vector<double>& t
 // The two sides lie in unrelated rest charts, so lengths and areas are measured
 // on each side and then combined. Averaging rest positions across the seam
 // would depend on how the panels happen to be laid out.
-static BendWeight seamBendingWeight(const SeamHinge& h,const Soa3& rest,double angle) {
-    double rigidity=h.material.rigidity;
+void SeamHinge::reweight(const Soa3& rest,double angle,const std::vector<std::array<Vec3,3>>& panels) {
+    double rigidity=material.rigidity;
+    if(material.buckling>0&&!panels.empty()) {
+        // Match the welded hinge even when the two panels shrank differently.
+        double area=0,lengthSquared=0;
+        for(unsigned side=0;side<2;++side) {
+            auto [f,j]=sides[side];
+            const auto& r=panels[f];
+            const auto edge=(r[j]-r[(j+1)%3])*fractions[side];
+            lengthSquared+=.5*dot(edge,edge);
+            area+=.5*length(cross(r[1]-r[0],r[2]-r[0]))*fractions[side];
+        }
+        if(!(area>0&&lengthSquared>0))throw std::runtime_error("invalid seam panel support");
+        double edge=std::sqrt(lengthSquared);
+        bend=BendWeight::fromRest(rigidity*lengthSquared/area,area/edge,material.buckling,
+                                  angle!=0?creaseStiffness*edge:0);
+        return;
+    }
+    // Keep the original arithmetic for round bends and unresized cloth.
     double lengths=1,area2=0;
     for(unsigned side=0;side<2;++side){std::array<Vec3,2> end{};
         for(unsigned c=0;c<2;++c)for(unsigned k=4*c+2*side;k<4*c+2*side+2;++k)
-            end[c]+=rest.get(h.vertices[k])*(2*h.weights[c][k]); // each side holds half of the weight
+            end[c]+=rest.get(vertices[k])*(2*weights[c][k]); // each side holds half of the weight
         Vec3 edge=end[1]-end[0];
         lengths*=length(edge);
-        area2+=length(cross(edge,rest.get(h.vertices[8+side])-end[0]));}
+        area2+=length(cross(edge,rest.get(vertices[8+side])-end[0]));}
     if(!std::isfinite(area2)||area2<1e-16||!std::isfinite(rigidity)||rigidity<0)
         throw std::runtime_error("invalid seam bending weight");
     double edge=std::sqrt(lengths);
-    return BendWeight::fromRest(rigidity*2*lengths/area2,.5*area2/edge,h.material.buckling,
-                                angle!=0?creaseStiffness*edge:0);
+    bend=BendWeight::fromRest(rigidity*2*lengths/area2,.5*area2/edge,material.buckling,
+                              angle!=0?creaseStiffness*edge:0);
 }
 void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement,bool preclosedFit) {
     auto n=topology.vertexMesh.size();rest.validate(n);arrangement.validate(n);
@@ -65,12 +82,12 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
     if(knotsBudget>reverseEntryBudget/110)throw std::runtime_error("seam scratch budget exceeded");
     std::vector<std::pair<uint32_t,uint32_t>> participationEntries,bendEntries,links;
     std::map<std::pair<uint32_t,uint32_t>,uint32_t> boundary,edges;
-    std::map<std::pair<uint32_t,uint32_t>,std::array<uint32_t,3>> faces;
+    std::map<std::pair<uint32_t,uint32_t>,HingeSide> faces;
     std::map<uint32_t,uint32_t> surfaceEdges;
     for(uint32_t e=0;e<topology.edgeA.size();++e){auto key=std::minmax(topology.edgeA[e],topology.edgeB[e]);
         edges.emplace(key,e);if(topology.edgeOpp1[e]==invalidId)boundary.emplace(key,e);}
     for(uint32_t f=0;f<topology.faceA.size();++f){auto tri=topology.face(f);
-        for(unsigned k=0;k<3;++k){faces.emplace(std::minmax(tri[k],tri[(k+1)%3]),tri);}}
+        for(unsigned k=0;k<3;++k){faces.emplace(std::minmax(tri[k],tri[(k+1)%3]),HingeSide{f,k});}}
     for(uint32_t c=0;c<chains.size();++c){auto& chain=chains[c];
         if(chain.a.empty()||chain.b.empty()||!std::isfinite(chain.gap)||chain.gap<0||chain.gap>1||
            !std::isfinite(chain.stiffness)||chain.stiffness<=0||chain.stiffness>1e10||
@@ -118,7 +135,7 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
             if(std::abs(t[k]-u)<1e-10)e=surfaceEdges.at(ids[k]);
             if(std::abs(t[k+1]-u)<1e-10)e=surfaceEdges.at(ids[k+1]);
             Stitch frame;frame.surface={topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};
-            auto tri=faces.at(std::minmax(frame.surface[0],frame.surface[1]));
+            auto tri=topology.face(faces.at(std::minmax(frame.surface[0],frame.surface[1])).face);
             for(unsigned j=0;j<3;++j)if(tri[j]==frame.surface[0])frame.surfaceSign=tri[(j+1)%3]==frame.surface[1]?1:-1;
             return frame;};
         if(chain.permanent&&chain.side==0){double side=0;
@@ -160,13 +177,15 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
                 for(unsigned k=0;k<4;++k){h.vertices[4*end+k]=point.weights[k]!=0?point.vertices[k]:point.vertices[k-k%2];
                     h.weights[end][4*end+k]=.5*std::abs(point.weights[k]);}}
             double mid=(knots[i-1]+knots[i])*.5;
-            auto boundaryEdge=[&](const auto& ids,const auto& t){
+            auto boundaryEdge=[&](unsigned side,const auto& ids,const auto& t){
                 size_t k=std::min<size_t>(std::upper_bound(t.begin(),t.end(),mid)-t.begin(),t.size()-1)-1;
-                return boundary.at(std::minmax(ids[k],ids[k+1]));};
+                auto key=std::minmax(ids[k],ids[k+1]);
+                h.sides[side]=faces.at(key);
+                h.fractions[side]=(knots[i]-knots[i-1])/(t[k+1]-t[k]);
+                h.vertices[8+side]=topology.edgeOpp0[boundary.at(key)];};
             if(chain.a.size()<2||chain.b.size()<2)continue;
-            h.edges={boundaryEdge(sideA,ta),boundaryEdge(sideB,tb)};
+            boundaryEdge(0,sideA,ta);boundaryEdge(1,sideB,tb);
             h.material.rigidity=chain.bending;
-            h.vertices[8]=topology.edgeOpp0[h.edges[0]];h.vertices[9]=topology.edgeOpp0[h.edges[1]];
             h.weights[2][8]=1;h.weights[3][9]=1;
             auto id=checkedIndex(bends.size());bends.push_back(h);
             std::set<uint32_t> ids(h.vertices.begin(),h.vertices.end());
@@ -180,9 +199,10 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
     bendParticipation=makeCsr(checkedIndex(n),std::move(bendEntries));
     topology.seamNeighbors=makeCsr(checkedIndex(n),std::move(links));topology.cook();
     topology.cookRestContacts();
-    reweight(topology,rest);
+    reweightStitches(topology,rest);
+    for(auto& h:bends)h.reweight(rest,chains[h.chain].restAngle);
 }
-void SeamModel::reweight(const Topology& t,const Soa3& rest) {
+void SeamModel::reweightStitches(const Topology& t,const Soa3& rest) {
     std::vector<double> boundarySupport(rest.size(),0);
     for(uint32_t e=0;e<t.edgeA.size();++e)if(t.edgeOpp1[e]==invalidId){double dual=.25*length(rest.get(t.edgeA[e])-rest.get(t.edgeB[e]));
         boundarySupport[t.edgeA[e]]+=dual;boundarySupport[t.edgeB[e]]+=dual;}
@@ -203,7 +223,6 @@ void SeamModel::reweight(const Topology& t,const Soa3& rest) {
             double k=chain.stiffness*(chain.distributed?dual:1);s.stiffness=1/(1/k+chain.compliance);
         }
     }
-    for(auto& h:bends)h.bend=seamBendingWeight(h,rest,chains[h.chain].restAngle);
 }
 static std::array<Vec3,4> hingePoints(const SeamHinge& h,const Soa3& x){
     std::array<Vec3,4> result{};

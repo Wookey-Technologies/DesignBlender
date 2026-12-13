@@ -201,13 +201,37 @@ class FabricLibraryTest(unittest.TestCase):
         mean = (values["bend_warp"] + values["bend_weft"]) / 2
         self.assertEqual((old["bend_weft"], old["bend_warp"], old["buckling"]), (mean, mean, 0))
 
+    def test_replacing_saved_poplin_keeps_old_interfacing_exactly(self):
+        g = self.garment
+        fabrics.apply_preset(g, g.default_fabric, "Cotton Poplin")
+        g.pieces[0].interfacing = document.Interfacing(bending=10)
+        old = json.loads(document.dumps(g))
+        old["schema_version"] = 22
+        row = old["garment"]["fabrics"][0]
+        del row["buckling"], row["legacy_bend"]
+        self.root[store.PROPERTY] = json.dumps(old)
+        expected = (6e-6 * 10 + 5e-6 * 10) / 2
+        self.assertEqual(self.active.scaled_bend(10), (expected, expected))
+        self.assertEqual(ops.save_fabric(name="Shirt"), {"FINISHED"})
+        path = library.path_for("Shirt")
+        self.assertEqual(ops.apply_fabric_preset(saved=str(path)), {"FINISHED"})
+        self.assertEqual(self.active.scaled_bend(10), (expected, expected))
+        # A fabric saved by the old add-on has only the original pair.
+        saved = json.loads(path.read_text())
+        saved.update(format=1, bend_warp=6e-6, bend_weft=5e-6)
+        del saved["legacy_bend"], saved["buckling"]
+        path.write_text(json.dumps(saved))
+        self.assertEqual(ops.add_fabric(saved=str(path)), {"FINISHED"})
+        self.assertEqual(self.active.scaled_bend(10), (expected, expected))
+
     def test_damaged_files_change_nothing(self):
         ops.save_fabric(name="Good")
         path = Path(self.path("Good"))
         good = json.loads(path.read_text())
         before = self.root[store.PROPERTY]
         for change in ({"density": -1}, {"friction": float("nan")}, {"color": [2, 0, 0]}, {"color": 5},
-                       {"density": "heavy"}, {"format": 99}, {"format": None}, {"shear": None}):
+                       {"density": "heavy"}, {"format": 99}, {"format": None}, {"shear": None},
+                       {"legacy_bend": [1]}, {"legacy_bend": [-1, 1]}, {"legacy_bend": [1, 2]}):
             with self.subTest(change):
                 path.write_text(json.dumps(good | change))
                 self.assertEqual(ops.add_fabric(saved=str(path)), {"CANCELLED"})
@@ -368,6 +392,22 @@ class FabricLibraryTest(unittest.TestCase):
         self.assertEqual(warnings, [])
         self.assertEqual(loaded["marker"], "fabric")
         self.check_flowered(SimpleNamespace(**wanted), loaded)
+
+    def test_failed_refresh_keeps_the_picture_after_a_format_one_import(self):
+        ops.apply_fabric_preset(preset="Cotton Poplin")
+        jpeg = (tools.PICTURES / tools.picture_file("Cotton Poplin")).read_bytes()
+        with patch.object(fabric_swatch, "render", lambda f, m, path: path.write_bytes(jpeg)):
+            self.assertEqual(ops.save_fabric(name="Old"), {"FINISHED"})
+        path = library.path_for("Old")
+        original = library.picture(path)
+        saved = json.loads(path.read_text())
+        saved["format"] = 1
+        del saved["buckling"]
+        path.write_text(json.dumps(saved))
+        self.assertEqual(ops.apply_fabric_preset(saved=str(path)), {"FINISHED"})
+        self.assertEqual(ops.save_fabric(name="Old", replace=True), {"FINISHED"})
+        self.assertEqual(library.picture(path), original)
+        self.assertEqual(original.read_bytes(), jpeg)
 
     def test_failed_refresh_keeps_the_picture_for_matching_fabric_values(self):
         ops.apply_fabric_preset(preset="Organza")
@@ -603,6 +643,28 @@ class SwatchTest(unittest.TestCase):
                 values = [drape(f, start, spacing=.015)[0] for f in samples]
                 self.assertTrue(np.all(np.diff(values) > 0), dict(zip(ORDER, values)))
                 self.assertGreater(values[-1] - values[0], 40)
+
+    def test_denim_picker_hem_matches_the_current_drape(self):
+        def silhouette(path):
+            image = bpy.data.images.load(str(path))
+            try:
+                pixels = np.array(image.pixels[:]).reshape(-1, 4)
+                # Blue denim against the gray plate and floor.
+                return pixels[:, 2] - pixels[:, 0] > .07
+            finally:
+                bpy.data.images.remove(image)
+
+        fabric = fabrics.add_fabric(document.new_garment("Picker"), "Denim")
+        material = look._new(fabric)
+        self.addCleanup(bpy.data.materials.remove, material)
+        look.set_roughness(material, ROUGHNESS["Denim"])
+        shipped = silhouette(tools.PICTURES / tools.picture_file("Denim"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "preview.jpg"
+            fabric_swatch.render(fabric, material, path)
+            current = silhouette(path)
+        # Allow for antialiasing and JPEG differences near the hem.
+        self.assertLess(np.count_nonzero(shipped != current), .05 * current.sum())
 
     def test_picture_leaves_the_open_file_alone(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)

@@ -6,7 +6,7 @@ import numpy as np
 
 from designblender import solver
 from designblender.blender.delaunay import cdt
-from designblender.core import fabrics, meshing
+from designblender.core import editing, fabrics, lines, meshing
 from designblender.core.document import Fabric, Seam, Span, new_garment
 from designblender.solver import sansar_clothfit
 from samples import add_rectangle
@@ -104,6 +104,33 @@ class FabricTest(unittest.TestCase):
         weft, bias, warp = [self._overhang(fabric, angle)[0] for angle in (0, np.pi/4, np.pi/2)]
         self.assertGreater(weft, bias + .015)
         self.assertGreater(bias, warp + .002)
+
+    def test_turning_a_drafted_strip_and_its_grain_together_keeps_the_drape(self):
+        def drop(angle, bias, clamp_line):
+            g = new_garment("Turned cut")
+            g.particle_distance = .004
+            corners = np.array([(0, 0), (.06, 0), (.06, .036), (0, .036)])
+            c, s = np.cos(angle), np.sin(angle)
+            turn = np.array([[c, s], [-s, c]])
+            piece = editing.add_polygon(g, "Strip", corners @ turn)
+            if clamp_line:
+                lines.add_line(g, piece.id, [(piece.outline[0].id, 1/3), (piece.outline[2].id, 2/3)])
+            fabrics.set_fabric(g, g.default_fabric, density=.18, shear=1250,
+                               bend_warp=.00018, bend_weft=3e-6)
+            fabrics.set_piece(g, [piece.id], grain=angle+bias)
+            mesh = meshing.build(g, cdt)
+            xy = mesh.rest @ turn.T
+            xy -= xy.min(axis=0)
+            data, _ = solver.cloth_input(g, mesh, np.column_stack((xy, np.zeros(len(xy)))))
+            data.locked = xy[:, 0] <= .0200001
+            points = solver.backend().settle_swatch(data)
+            return -points[xy[:, 0] > .0599999, 2].mean()
+
+        for bias, clamp_line in ((0, False), (np.pi/4, True)):
+            reference = drop(0, bias, clamp_line)
+            for angle in (np.pi/6, np.pi/2):
+                with self.subTest(bias=bias, angle=angle, clamp_line=clamp_line):
+                    self.assertAlmostEqual(drop(angle, bias, clamp_line), reference, delta=.0001)
 
     def test_crisp_presets_turn_more_sharply_at_the_clamp(self):
         g = new_garment("Samples")

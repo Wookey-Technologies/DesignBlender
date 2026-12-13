@@ -100,6 +100,16 @@ class SteamSolverTest(unittest.TestCase):
         finally:
             live.close()
 
+    def test_main_comparison_uses_the_same_round_bend_after_rebuilding(self):
+        from held_bands import comparison_skirt
+        for distance in (.02, .03):
+            garment, mesh, data, _ = comparison_skirt(distance)
+            rebuilt, _ = solver.cloth_input(garment, mesh, data.positions)
+            for sample in (data, rebuilt):
+                denim, = sample.fabrics
+                self.assertEqual((denim.bend_warp, denim.bend_weft, denim.buckling),
+                                 (37.5e-6, 37.5e-6, 0))
+
     def test_no_steam_call_is_bitwise_identical_and_bad_scales_leave_session_usable(self):
         g, mesh, pos = sheet()
         data = solver.cloth_input(g, mesh, pos)[0]

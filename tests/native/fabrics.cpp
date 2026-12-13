@@ -94,6 +94,40 @@ static void grainAtSeam()
     }
 }
 
+static void shrunkSeamBuckling()
+{
+    // A 20 mm join shrinks to 15 mm. At .6 radians only the shorter
+    // rest shape has passed the buckling threshold.
+    for (double r : {.02, .015}) for (double gap : {.02, 0.})
+    {
+        dbs_session s(1);
+        const double points[] = {-r,0,1, 0,0,1, 0,r,1, gap,0,1, gap+r,0,1, gap,r,1};
+        const double rest[] = {0,0,0, .02,0,0, .02,.02,0, 1.02,0,0, 1.04,0,0, 1.02,.02,0};
+        const double metric[] = {0,0,r,0,r,r, 0,0,r,0,0,r};
+        const uint32_t triangles[] = {0,1,2,3,4,5}, ids[] = {0,0}, a[] = {1,2}, b[] = {3,5};
+        const uint8_t locked[6] = {};
+        const dbs_fabric cloth{3000,3000,25,6e-6,.12,.3,.0004,12e-6,1};
+        check(dbs_set_cloth(&s,points,rest,locked,6,triangles,metric,2,ids,&cloth,1),s);
+        check(dbs_set_metric_rest(&s),s);
+        check(dbs_add_seam(&s,a,b,2,0),s);
+        check(dbs_start(&s,0,-INFINITY,.006),s);
+        const double expected = cf::BendWeight::fromRest(6e-6,r,1,0).energy(.6);
+        if (gap)
+        {
+            const auto bend = s.scene.seams.bends.at(0).bend;
+            near(bend.limit,32*r);
+            near(bend.energy(.6),expected);
+        }
+        else
+        {
+            require(dbs_sewn(&s),"shrunk seam did not weld");
+            const auto before = s.scene.energy();
+            s.scene.positions.set(s.scene.particle(s.clothMesh,4),{r*std::cos(.6),0,1+r*std::sin(.6)});
+            near(s.scene.energy()-before,expected);
+        }
+    }
+}
+
 static void buckling()
 {
     const auto bend = cf::BendWeight::fromRest(.0001,.01,1,0);
@@ -643,6 +677,7 @@ int main(int argc, char** argv)
         near(cf::joinedRigidity(.000006,.0003),2*.000006*.0003/(.000006+.0003));
         near(cf::joinedRigidity(0,.0003),0);
         seamBending();
+        shrunkSeamBuckling();
         grainAtSeam();
         buckling();
         foldedSeam(false);

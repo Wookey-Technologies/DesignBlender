@@ -517,7 +517,7 @@ public:
     bool recoveryBudgetActive_ = false;
     bool recoveryBudgetAvailable(double pendingSeconds = 0);
     bool publish(const Soa3&, CheckPhase);
-    BendMaterial edgeMaterial(uint32_t edge) const;
+    BendMaterial sideMaterial(HingeSide side) const;
     void rebuildMaterial();
     void rebuildPointMasses();
     void validateState() const;

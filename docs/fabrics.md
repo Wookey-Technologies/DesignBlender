@@ -111,8 +111,8 @@ by the flat annulus area. A low coefficient means the cloth hangs close to
 the disk. Bending length uses the mean of warp and weft bending rigidity
 divided by weight per area, raised to the one-third power.
 
-The library pictures use the same sample. The tables below were measured
-with library 42. The built-in pictures predate directional bending.
+The library pictures and the tables below use the same sample and
+solver version 42, with directional bending and buckling.
 The grid follows the yarns at about 10 mm intervals, with a ring of fixed edges around the
 plate. The cloth starts with shallow waves. A second support holds the
 hem at plate height while the cloth settles. Then the support comes away

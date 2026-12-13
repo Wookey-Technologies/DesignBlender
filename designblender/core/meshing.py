@@ -535,6 +535,20 @@ def _sample_piece(piece, edges, counts):
 def _mesh_piece(piece, edges, counts, cdt):
     points, segments, samples, loops, spacing = _sample_piece(piece, edges, counts)
 
+    # Keep the triangular grid and its diagonals tied to a straight cut.
+    # Turning the grain alone must leave the particle layout alone.
+    frame = None
+    if all(curves.is_line(edges.curve[e.id]) for e in piece.outline):
+        first = piece.outline[0]
+        axis = np.subtract(piece.points[first.end], piece.points[first.start])
+        if _signed_area(loops[0]) < 0:
+            axis = -axis  # A mirrored hem still has the cloth above it.
+        if axis[1] != 0 or axis[0] < 0:
+            x, y = axis / np.linalg.norm(axis)
+            frame = np.array([[x, -y], [y, x]])
+            points = np.round(points @ frame, 11)
+            loops = [np.round(loop @ frame, 11) for loop in loops]
+
     fixed = len(points)
     inside = _interior_points(loops, points, segments, spacing)
     smoothing_passes = 2 if len(inside) else 0
@@ -549,6 +563,8 @@ def _mesh_piece(piece, edges, counts, cdt):
         if step < smoothing_passes:
             inside = _smooth(out, faces)[where[fixed:]]
 
+    if frame is not None:
+        out = out @ frame.T
     return _finish_piece(piece, edges, samples, where, out, faces)
 
 
