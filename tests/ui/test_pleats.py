@@ -81,11 +81,11 @@ def test_pleat_menu_kinds_flip_repeats_seams_undo_and_redo(ui):
             with ui.context():
                 bpy.ops.designblender.frame_pattern(everything=True)
             ui.screenshot(f'pleat_{kind}_{"left" if flip else "right"}')
-            yield from ui.key('Z', oskey=True)
+            yield from ui.key('Z', ctrl=True)
             yield
             assert saved() == before
             np.testing.assert_array_equal(shape_object.read(bpy.data.objects[name]).positions, old.positions)
-            yield from ui.key('Z', oskey=True, shift=True)
+            yield from ui.key('Z', ctrl=True, shift=True)
             yield
             assert saved() == after
             np.testing.assert_array_equal(shape_object.read(bpy.data.objects[name]).positions, new.positions)
@@ -115,7 +115,7 @@ def test_pleat_refusals_leave_document_and_cloth_and_undo_unchanged(ui):
         bpy.ops.ed.undo_push(message='Before accepted pleat')
         assert bpy.ops.designblender.pleat('EXEC_DEFAULT', True) == {'FINISHED'}
     yield
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     yield
     assert saved() == before
     # Curved and unattached source lines are refused by the same command.
@@ -150,10 +150,10 @@ def test_pleat_linked_slanted_curved_piece_undo_redo(ui):
     assert len(state.selection) == 4
     assert len(result.pairs[0].match) > len(g.pairs[0].match)
     ui.screenshot('pleat_linked_curved')
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     yield
     assert saved() == before
-    yield from ui.key('Z', oskey=True, shift=True)
+    yield from ui.key('Z', ctrl=True, shift=True)
     yield
     assert saved() == after
     check(ui)
@@ -224,7 +224,7 @@ def test_pleat_panel_button_and_settings(ui):
     check(ui)
     ui.move((.12, .06))
     yield
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     yield
     assert saved() == before
     yield from close_shape_panel(ui, region)

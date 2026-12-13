@@ -38,10 +38,10 @@ def end_drag(ui):
 def undo_redo(ui, before):
     after = saved()
     assert after != before
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert saved() == before
-    yield from ui.key("Z", oskey=True, shift=True)
+    yield from ui.key("Z", ctrl=True, shift=True)
     yield
     assert saved() == after
 

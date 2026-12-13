@@ -87,11 +87,11 @@ def test_mirror_copy_alt_d_linked_edits_undo_redo(ui):
     yield
     ui.screenshot("mirror_copy")
     after = saved()
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert saved() == before
     assert shape_object.read(shape_object.find(state.root(bpy.context))).pieces == [a.id]
-    yield from ui.key("Z", oskey=True, shift=True)
+    yield from ui.key("Z", ctrl=True, shift=True)
     yield
     assert saved() == after
     assert shape_object.read(shape_object.find(state.root(bpy.context))).pieces == [a.id, b.id]
@@ -266,12 +266,12 @@ def test_mirror_pair_panel_and_toggles_undo_redo(ui):
     after = saved()
     ui.move((0, .2))
     yield
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert saved() == before
     restored = shape_object.read(shape_object.find(state.root(bpy.context)))
     np.testing.assert_array_equal(restored.positions, old_shape.positions)
-    yield from ui.key("Z", oskey=True, shift=True)
+    yield from ui.key("Z", ctrl=True, shift=True)
     yield
     assert saved() == after
     before = saved()

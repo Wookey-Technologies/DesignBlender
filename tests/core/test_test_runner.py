@@ -104,6 +104,35 @@ class RunnerTest(unittest.TestCase):
             self.assertTrue(config is None or Path(config).is_relative_to(temp))
             self.assertFalse(Path(temp).exists())
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows UI launcher")
+    def test_windows_ui_launcher_keeps_only_failed_logs(self):
+        cases = (
+            ("print('UI TESTS PASSED')", 0, "UI TESTS PASSED"),
+            ("print('UI TESTS PASSED'); sys.exit(1)", 1, "UI TESTS PASSED"),
+            ("raise RuntimeError('early error')", 1, "RuntimeError: early error"),
+            ("print('no completion marker')", 1, "no completion marker"),
+            ("print('Traceback'); print('UI TESTS PASSED')", 1, "Traceback"),
+        )
+        for code, status, message in cases:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder) / "checkout with spaces"
+                launcher = root / "scripts/test_ui.bat"
+                launcher.parent.mkdir(parents=True)
+                launcher.write_bytes((run_tests.ROOT / "scripts/test_ui.bat").read_bytes())
+                blender = root / "fake blender"
+                blender.write_text("import sys\nprint(' '.join(sys.argv[1:]), flush=True)\n" + code + "\n")
+                env = os.environ | {"BLENDER": str(fake_blender(blender))}
+                result = subprocess.run([str(launcher)], cwd=root, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertIn("--python-exit-code 1 --python tests/ui/run.py", result.stdout)
+                remaining = list((root / "build").iterdir())
+                if status:
+                    log, = remaining
+                    self.assertIn(str(log), result.stdout)
+                    self.assertIn(message, log.read_text())
+                else:
+                    self.assertEqual(remaining, [])
+
     @unittest.skipUnless(os.name == "posix", "Linux install command")
     def test_linux_standalone_command_respects_blender_outside_path(self):
         guide = (run_tests.ROOT / "native/PACKAGING.md").read_text(encoding="utf-8")

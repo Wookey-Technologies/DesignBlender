@@ -42,10 +42,10 @@ def test_pattern_files_round_trip_and_undo(ui):
             assert any(e.start_handle for e in imported.outline)
             assert state.selection == {imported.id}
             # Interactive UNDO operators must produce exactly one undo step.
-            yield from ui.key('Z', oskey=True)
+            yield from ui.key('Z', ctrl=True)
             yield
             assert len(ui.garment().pieces) == (1 if extension == 'svg' else 2)
-            yield from ui.key('Z', oskey=True, shift=True)
+            yield from ui.key('Z', ctrl=True, shift=True)
             yield
             assert len(ui.garment().pieces) == (2 if extension == 'svg' else 3)
         with ui.context():

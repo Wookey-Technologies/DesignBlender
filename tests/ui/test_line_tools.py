@@ -33,7 +33,7 @@ def test_draw_open_internal_line_attach_and_enter(ui):
     assert line.edges[-1].end in outline_pts
     assert state.selection == {line.id}
 
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert ui.garment().pieces[0].lines == []
     assert len(ui.garment().pieces[0].outline) == 4
@@ -118,7 +118,7 @@ def test_internal_rectangle_and_ellipse_tools(ui):
     assert all(line.closed for line in piece.lines)
     assert all(e.start_handle is not None for e in piece.lines[1].edges)
 
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert len(ui.garment().pieces[0].lines) == 1
 
@@ -172,12 +172,12 @@ def test_select_internal_line_panel_and_make_piece(ui):
     # One undo restores Hole (keeping Valley); a second undo restores Mountain.
     ui.move((0.0, 0.0))
     yield
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     line = ui.garment().pieces[0].lines[0]
     assert not line.hole and line.fold.direction == "valley"
     assert math.isclose(line.fold.angle, math.pi / 2, abs_tol=1e-6)
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert ui.garment().pieces[0].lines[0].fold.direction == "mountain"
 
@@ -186,7 +186,7 @@ def test_select_internal_line_panel_and_make_piece(ui):
         bpy.ops.designblender.line_to_piece()
     assert len(ui.garment().pieces) == 2
     assert state.selection == {ui.garment().pieces[1].id}
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert len(ui.garment().pieces) == 1
 
@@ -227,7 +227,7 @@ def test_notch_hover_place_drag_and_delete(ui):
     ui.screenshot("notch_after_drag")
 
     # Undo moves the notch back in one step.
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     notch = next(n for n in ui.garment().pieces[0].notches if n.id == notch_id)
     assert math.isclose(notch.position, 0.25, abs_tol=0.02)
@@ -257,7 +257,7 @@ def test_click_again_selects_piece_under_line_and_drag_uses_piece(ui):
     assert state.selection == {piece.id}, state.selection
     yield from ui.drag((0, .025), (.05, .075), ctrl=True)
     close(ui.garment().pieces[0].layout.position, np.array(piece.layout.position) + (.05, .05), 1e-3)
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     close(ui.garment().pieces[0].layout.position, piece.layout.position)
 
@@ -276,10 +276,10 @@ def test_line_cancel_redo_and_linked_notch_preview_cancel(ui):
     yield from ui.click((.1, .08))
     yield from ui.key("RET")
     saved = state.root(bpy.context)[store.PROPERTY]
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert state.root(bpy.context)[store.PROPERTY] == before
-    yield from ui.key("Z", oskey=True, shift=True)
+    yield from ui.key("Z", ctrl=True, shift=True)
     yield
     assert state.root(bpy.context)[store.PROPERTY] == saved
 
@@ -313,10 +313,10 @@ def test_line_cancel_redo_and_linked_notch_preview_cancel(ui):
     assert state._preview is None
     yield from ui.drag(start, end)
     assert all(abs(p.notches[0].position - .75) < .02 for p in ui.garment().pieces)
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert all(abs(p.notches[0].position - .25) < .02 for p in ui.garment().pieces)
-    yield from ui.key("Z", oskey=True, shift=True)
+    yield from ui.key("Z", ctrl=True, shift=True)
     yield
     assert all(abs(p.notches[0].position - .75) < .02 for p in ui.garment().pieces)
 

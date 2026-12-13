@@ -35,7 +35,7 @@ def test_sew_two_edges(ui):
     yield from ui.click((-0.05, -0.06))
     yield from ui.click((0.05, -0.06))
     assert len(ui.garment().seams) == 1
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert ui.garment().seams == []
 
@@ -115,7 +115,7 @@ def test_sew_part_and_snap_to_first_side_and_undo(ui):
     len_b = sewing.side_length(garment, seam.b)
     assert math.isclose(len_a, len_b, abs_tol=1e-6), (len_a, len_b)
     assert state.selection == {seam.id}
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert ui.garment().seams == []
 
@@ -188,7 +188,7 @@ def test_drag_seam_end_esc_and_undo(ui):
     assert seam.b == [Span(right[3], 1.0, 0.0)], "other side stays unchanged"
     ui.screenshot("seam_after_drag")
     # One undo step restores it.
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     seam, = ui.garment().seams
     assert seam.a == [Span(left[1])] and seam.b == [Span(right[3], 1.0, 0.0)]
@@ -200,7 +200,7 @@ def test_drag_seam_end_esc_and_undo(ui):
     assert len(seam.b) == 1 and seam.b[0].edge == right[3]
     assert math.isclose(seam.b[0].start, 0.6, abs_tol=0.03)
     assert math.isclose(seam.b[0].end, 0.0, abs_tol=1e-6)
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     seam, = ui.garment().seams
     assert seam.b == [Span(right[3], 1.0, 0.0)]

@@ -47,10 +47,10 @@ def test_surface_pattern_sidebar_button_undo_redo_and_shape(ui):
     ui.at = ui.region.x + 100, ui.region.y + 200
     ui.send("MOUSEMOVE", "NOTHING")
     yield
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert not store.roots(bpy.context.scene), "One undo must remove the complete generated garment"
-    yield from ui.key("Z", oskey=True, shift=True)
+    yield from ui.key("Z", ctrl=True, shift=True)
     yield
     root = state.root(bpy.context)
     assert root is not None and root[store.PROPERTY] == text

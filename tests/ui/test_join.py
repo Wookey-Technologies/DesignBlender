@@ -59,13 +59,13 @@ def test_join_seam_menu_kept_line_undo_redo_and_drape(ui):
     joined = shape_object.read(bpy.data.objects[obj_name])
     assert len(joined.positions) < len(old.positions)
     ui.screenshot('join_kept_line')
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     yield
     assert saved() == before
     restored = shape_object.read(bpy.data.objects[obj_name])
     np.testing.assert_array_equal(restored.positions, old.positions)
     assert drape_record.read(bpy.data.objects[obj_name].data) is not None
-    yield from ui.key('Z', oskey=True, shift=True)
+    yield from ui.key('Z', ctrl=True, shift=True)
     yield
     assert saved() == after
     np.testing.assert_array_equal(shape_object.read(bpy.data.objects[obj_name]).positions, joined.positions)
@@ -99,10 +99,10 @@ def test_join_two_outline_edges_after_table_move_and_refusal(ui):
     yield
     ui.screenshot('join_two_edges_result')
     after = saved()
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     yield
     assert saved() == before
-    yield from ui.key('Z', oskey=True, shift=True)
+    yield from ui.key('Z', ctrl=True, shift=True)
     yield
     assert saved() == after
     # An invalid selection is refused without adding an undo step.
@@ -110,6 +110,6 @@ def test_join_two_outline_edges_after_table_move_and_refusal(ui):
     with ui.context():
         assert bpy.ops.designblender.join_pieces() == {'CANCELLED'}
     assert saved() == after
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     yield
     assert saved() == before

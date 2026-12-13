@@ -150,7 +150,7 @@ bool VbdScene::pushOutRecoveryAttempt(bool coherentPanels, bool surfaceRelaxatio
         pushOutMetrics.peakStretch=std::max(pushOutMetrics.peakStretch,maximum);return maximum;};
     try {
         if(!std::isfinite(pushOutWorkSeconds)||pushOutWorkSeconds<=0)return refuse("invalid push-out work cap");
-        bool hasSolid=false,hasCloth=false;for(auto m:t.meshes){hasSolid|=!m.active&&m.solid;hasCloth|=m.active;if(m.active&&m.solid)return refuse("active solid deferred");}
+        bool hasSolid=false,hasCloth=false;for(auto m:t.meshes){hasSolid|=!m.active&&m.solid;hasCloth|=m.active!=0;if(m.active&&m.solid)return refuse("active solid deferred");}
         if(!hasSolid||!hasCloth)return refuse("selected cloth and fixed solid body required");
         // Use the requested exact collider, even when the current scene holds a recovery core.
         if(original.trajectory.target.size()==count)for(uint32_t v=0;v<count;++v)if(!active(v))positions.set(v,original.trajectory.target.get(v));

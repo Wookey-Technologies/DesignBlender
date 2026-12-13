@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
 from pathlib import Path
+import threading
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -468,6 +469,20 @@ class GameAssetTest(unittest.TestCase):
         for obj, used, before in samples:
             np.testing.assert_allclose(world(obj)[used], before @ transform[:3, :3].T + transform[:3, 3], atol=2e-6)
         self.check_clean()
+
+    def test_progress_is_replaced_while_blender_reads_the_old_file(self):
+        # Windows refuses to replace a file that another process has open.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            game_job._write(path, progress=.1, text='First')
+            reader = (path / 'progress.json').open()
+            closing = threading.Timer(.2, reader.close)
+            closing.start()
+            try:
+                game_job._write(path, progress=.2, text='Second')
+            finally:
+                closing.join()
+            self.assertIn('Second', (path / 'progress.json').read_text())
 
     def test_background_copy_preserves_transformed_unattached_geometry(self):
         root, cloth, finished = self.fixture()
