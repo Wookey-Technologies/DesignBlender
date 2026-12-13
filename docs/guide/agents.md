@@ -209,11 +209,12 @@ on PATH. For a direct run use
 `blender -b --python-exit-code 1 -P scripts/designblender_cli.py -- help`.
 Use the launcher for pipelines so even Blender's startup messages go to stderr.
 
-Try `help new`, `help spec`, `search tail` or `search open seam`. Add
+Try `help new`, `help spec`, `search --max-steps` or `search open seam`. Add
 `--json` to help or search for structured output. Method names also work
 as two words. For example, `spec template tshirt` and `spec.template tshirt`
 print the same editable JSON. Use `catalog measurements tshirt` to see
-reference values. Leave out measurements to keep the fitted values. For
+reference values. Leave out measurements to keep the fitted values. Use
+JSON booleans for options such as `{"pockets":false}`. For
 structured arguments like `edit` operations, use JSON or `@edits.json`.
 The help examples use shell quoting. On Windows the file form avoids
 quoting the JSON.
@@ -276,17 +277,33 @@ animal, choose points on its skin and set its front direction.
 scripts/designblender build build/tail.json
 ```
 
-Each job starts fresh and writes `report.json`, five PNGs and `cloth.glb`
-in its output folder. Read `result.measure` for fit and check the pictures.
+Each job starts fresh, even when Blender already has a file open. By default
+it writes `report.json`, five PNGs and `cloth.glb` in its output folder.
+Choose outputs separate from the spec, body and pattern. Read
+`result.measure` for fit and check the pictures.
 A failed job stops at `stage`. Read `problems` and only use files listed in
 `artifacts` from this run. Exit 0 means success, 1 means failed simulation
 or checks, 2 means bad input or usage and 3 means an internal error.
 
 ### Continue a garment
 
-Run `help session` for a sequence of commands. Each successful change
-saves `scene.blend` in the session folder. Once there is a garment,
-`document.json` holds a copy of its pattern. Use `session fit set @copy.json`
-to apply a changed copy. The scene keeps the drape and root transform.
-Run one command at a time per folder. Command paths outside a spec are
-relative to the directory where you run the launcher.
+Run `help session` for a sequence of commands. For a fresh draft, run
+`body.use` and `new` in a new folder. Running `new` a second time keeps
+the earlier garment, which can block simulation even though the pictures
+show only the active garment.
+
+Each successful change saves `scene.blend` with its workspaces, body,
+garment placement and drape. A failed simulation leaves the previous pose
+on disk. Once there is a garment, `document.json` holds a copy of its pattern.
+Use `session fit set @copy.json` to apply a changed copy. Keep exports and
+pictures separate from both session files. Run one command at a time per
+folder. Command paths outside a spec are relative to the directory where
+you run the launcher.
+
+To rebuild a session pattern, replace `starter`, `placement`, `measurements`
+and `fabric` in the spec with `"document":"fit/document.json"`. Keep the
+same body and facing. Remove edits already applied in the session. The
+build reads the garment transform from the matching `scene.blend` beside
+the snapshot and simulates again. A standalone or inline document starts
+at the world origin. For Around Body, keep the two session files together
+so a cuff or tail band stays on the intended part.

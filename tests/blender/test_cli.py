@@ -8,12 +8,15 @@ import shlex
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import bpy
+import numpy as np
 
 from designblender import api
 from designblender.blender import cli
-from designblender.export import sansar_v2_check
+from designblender.export import sansar, sansar_v2_check
+from sansar_file import Cloth
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / ("scripts/designblender.cmd" if os.name == "nt" else "scripts/designblender")
@@ -40,6 +43,39 @@ class CommandTest(unittest.TestCase):
         catalog = cli.run(["catalog", "measurements", "tshirt"])[1]
         self.assertEqual(catalog["result"]["measurements"]["ease"]["unit"], "m")
 
+    def test_two_word_help_after_an_argument(self):
+        status, page = cli.run(["spec", "template", "tube", "--help", "--json"])
+        self.assertEqual(status, 0)
+        self.assertEqual(page, cli.run(["help", "spec.template", "--json"])[1])
+
+    def test_facing_matches_exporter(self):
+        self.assertEqual(cli.run(["spec", "template", "tube"])[1]["facing"], sansar.DEFAULT_FACING)
+        for name in ("render", "export"):
+            command = cli.run(["help", name, "--json"])[1]["commands"][0]
+            facing = next(p for p in command["parameters"] if p["name"] == "facing")
+            self.assertEqual(facing["choices"], [key for key, _, _ in sansar.FACINGS])
+            if name == "render":
+                self.assertEqual(facing["default"], sansar.DEFAULT_FACING)
+
+    def test_search_displayed_flag(self):
+        code, reply = cli.run(["search", "--max-steps", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(reply["matches"][0]["name"], "max_steps")
+
+    def test_measurement_types_checked_before_drafting(self):
+        for starter, key, value in (("shirt", "pockets", "false"), ("tube", "panels", 3.5),
+                                    ("tube", "ease", True), ("poncho", "style", 1)):
+            code, reply = cli.run(["new", starter, "--measurements", json.dumps({key: value})])
+            self.assertEqual(code, 2)
+            self.assertEqual(reply["problems"][0]["code"], "usage")
+            self.assertIn(key, reply["problems"][0]["message"])
+        with tempfile.TemporaryDirectory() as folder:
+            spec = Path(folder) / "job.json"
+            spec.write_text(json.dumps(dict(body="body.blend", starter="shirt", measurements={"pockets": "false"})))
+            code, reply = cli.run(["build", str(spec)])
+            self.assertEqual(code, 2)
+            self.assertIn("boolean", reply["problems"][0]["message"])
+
     def test_search_and_bad_arguments(self):
         for term, kind in [("open seam", "finding"), ("max_steps", "parameter"), ("tube", "starter"),
                            ("Linen", "fabric"), ("chest girth", "measurement"), ("tail band", "guide")]:
@@ -52,6 +88,75 @@ class CommandTest(unittest.TestCase):
             code, reply = cli.run(args)
             self.assertEqual(code, 2)
             self.assertIn("designblender help", reply["problems"][0]["fix"])
+
+
+class FileSafetyTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def refused(self, *words):
+        code, reply = cli.run(list(map(str, words)))
+        self.assertEqual(code, 2)
+        self.assertIn("overwrite", reply["problems"][0]["message"])
+        self.assertFalse(reply["artifacts"])
+
+    def test_failed_build_preserves_spec_under_another_name(self):
+        spec = self.folder / "Report.json"
+        spec.write_text('{"body":"missing.blend","starter":"tube","output":"."}')
+        report = self.folder / "report.json"
+        if not report.exists():  # Also exercise the alias on case-sensitive volumes.
+            report.hardlink_to(spec)
+        before = spec.read_bytes()
+        self.refused("build", spec)
+        self.assertEqual(spec.read_bytes(), before)
+        self.assertEqual(report.read_bytes(), before)
+
+    def test_failure_report_cannot_replace_document(self):
+        spec = self.folder / "job.json"
+        spec.write_text('{"body":"missing.blend","document":"report.json","output":"."}')
+        document = self.folder / "report.json"
+        document.write_text('{"garment":{}}')
+        self.refused("build", spec)
+        self.assertEqual(document.read_text(), '{"garment":{}}')
+
+    def test_build_checks_picture_and_export_before_writing(self):
+        spec = self.folder / "job.json"
+        spec.write_text('{"body":{"source":"body.blend"},"starter":"tube","output":"."}')
+        body = self.folder / "body.blend"
+        body.write_bytes(b"original")
+        for name in ("front.png", "cloth.glb"):
+            output = self.folder / name
+            output.hardlink_to(body)
+            self.refused("build", spec)
+            self.assertFalse((self.folder / "report.json").exists())
+            self.assertEqual(body.read_bytes(), b"original")
+            output.unlink()
+
+    def test_session_guards_scene_and_snapshot_including_aliases(self):
+        for name in ("scene.blend", "document.json"):
+            source = self.folder / name
+            source.write_bytes(b"original")
+            alias = self.folder / (name + ".glb")
+            alias.hardlink_to(source)
+            for target in (source, alias):
+                self.refused("session", self.folder, "export", target, "-Y")
+            self.assertEqual(source.read_bytes(), b"original")
+        (self.folder / "side.png").hardlink_to(source)
+        self.refused("session", self.folder, "render", "--views", "side", "--folder", self.folder)
+
+    def test_blender_save_failure_restores_previous_snapshot(self):
+        scene = self.folder / "scene.blend"
+        document = self.folder / "document.json"
+        document.write_bytes(b"previous")
+        pattern = dict(ok=True, result=dict(document={"garment": {}}))
+        with (patch.object(cli, "bpy") as blender, patch.object(cli.state, "root", return_value=True),
+              patch.object(api, "get_garment_json", return_value=pattern)):
+            blender.ops.wm.save_as_mainfile.return_value = {"CANCELLED"}
+            with self.assertRaisesRegex(cli.UsageError, "Cannot save"):
+                cli._save_session(scene, document, dict(artifacts=[]))
+        self.assertEqual(document.read_bytes(), b"previous")
 
 
 class LauncherTest(unittest.TestCase):
@@ -72,6 +177,17 @@ class LauncherTest(unittest.TestCase):
                               env=dict(os.environ, BLENDER=bpy.app.binary_path))
         self.assertEqual(proc.returncode, status, proc.stderr + proc.stdout[-1000:])
         return json.loads(proc.stdout)
+
+    def draft(self, name, example):
+        job = json.loads((self.folder / f"build/{example}.json").read_text())
+        self.invoke("session", name, "body.use", "build/" + job["body"])
+        placement = job["placement"]
+        if isinstance(placement, dict):
+            (self.folder / "placement.json").write_text(json.dumps(placement))
+            placement = "@placement.json"
+        self.invoke("session", name, "new", job["starter"], "--placement", placement)
+        (self.folder / "operations.json").write_text(json.dumps(job["edits"]))
+        return self.invoke("session", name, "edit", "@operations.json")["result"]["document"]
 
     def test_guide_builds(self):
         self.assertEqual(len(self.examples), 2)
@@ -96,6 +212,76 @@ class LauncherTest(unittest.TestCase):
         self.assertNotIn("check", reply["result"])
         self.assertEqual(reply, json.loads((self.folder / "build/failed/report.json").read_text()))
 
+    def test_rebuild_tail_document_keeps_placement(self):
+        self.draft("band", "tail")
+        job = dict(body="build/animal.blend", document="band/document.json", facing="+X",
+                   render=dict(views="side", size=128))
+        (self.folder / "rebuild.json").write_text(json.dumps(job))
+        reply = self.invoke("build", "rebuild.json")
+        self.assertTrue(reply["result"]["measure"]["girths"][0]["complete"])
+        points = Cloth((self.folder / "rebuild/cloth.glb").read_bytes()).positions
+        self.assertLess(points[:, 1].max(), -.5)
+        self.assertLess(np.abs(points[:, 0]).max(), .1)
+        self.assertAlmostEqual(points[:, 2].mean(), .598, delta=.01)
+        (self.folder / "band/document.json").write_text("{}")
+        rejected = self.invoke("build", "rebuild.json", status=2)
+        self.assertIn("differs", rejected["problems"][0]["message"])
+        self.assertNotIn("export_sansar", rejected["result"] or {})
+
+    def test_direct_build_ignores_loaded_garment(self):
+        self.draft("sloping", "tail")
+        document = self.draft("horizontal", "shirt")
+        spec = dict(body="build/person.blend", document=document, render=dict(views="front", size=64))
+        (self.folder / "direct.json").write_text(json.dumps(spec))
+        result = self.folder / "response.json"
+        base = [bpy.app.binary_path, "-b", "--factory-startup", "--disable-autoexec", "sloping/scene.blend",
+                "--python-exit-code", "3", "-P", ROOT / "scripts/designblender_cli.py", "--"]
+
+        def direct(*args, status=0):
+            proc = subprocess.run([*base, *args], cwd=self.folder,
+                                  env=dict(os.environ, DESIGNBLENDER_CLI_OUTPUT=str(result)))
+            self.assertEqual(proc.returncode, status)
+            return json.loads(result.read_text())
+
+        self.assertEqual(len(direct("get")["result"]["pieces"]), 4)
+        error = direct("export", "sloping/scene.blend", "-Y", status=2)
+        self.assertIn("overwrite", error["problems"][0]["message"])
+        reply = direct("build", "direct.json")
+        self.assertIn("origin", " ".join(reply["warnings"]))
+        girth = reply["result"]["measure"]["girths"][0]
+        self.assertTrue(girth["complete"])
+        self.assertEqual(girth["section"]["normal"], [0, 0, 1])
+
+    def test_edit_preserves_workspace_and_editor(self):
+        self.invoke("session", "layout", "new", "tube")
+        path = str(self.folder / "layout/scene.blend")
+        self.addCleanup(bpy.ops.wm.read_factory_settings, use_empty=True)
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=True, use_scripts=False)
+        bpy.context.workspace.name = "Custom fit"
+        next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D").type = "TEXT_EDITOR"
+        bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
+        (self.folder / "spacing.json").write_text('[{"op":"set_particle_distance","distance":0.059}]')
+        self.invoke("session", "layout", "edit", "@spacing.json")
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=True, use_scripts=False)
+        self.assertEqual(bpy.context.workspace.name, "Custom fit")
+        self.assertIn("TEXT_EDITOR", [area.type for area in bpy.context.screen.areas])
+
+    def test_failed_snapshot_does_not_commit_scale(self):
+        before = self.invoke("session", "scale", "new", "tube")["result"]["document"]
+        document = self.folder / "scale/document.json"
+        document.rename(document.with_suffix(".old"))
+        document.mkdir()
+        (self.folder / "scale.json").write_text('[{"op":"scale_garment","factor":1.1}]')
+        failed = self.invoke("session", "scale", "edit", "@scale.json", status=2)
+        self.assertFalse(failed["artifacts"])
+        self.assertEqual(self.invoke("session", "scale", "get")["result"]["document"], before)
+
+    def test_second_draft_warns_about_collisions(self):
+        self.invoke("session", "layers", "new", "tube")
+        again = self.invoke("session", "layers", "new", "tube")
+        self.assertIn("block simulation", " ".join(again["warnings"]))
+        self.assertIn("new folder", cli.run(["help", "session"])[1])
+
     def test_session_across_processes(self):
         job = json.loads((self.folder / "build/shirt.json").read_text())
         self.invoke("session", "fit", "body.use", "build/person.blend")
@@ -103,8 +289,15 @@ class LauncherTest(unittest.TestCase):
         (self.folder / "edits.json").write_text(json.dumps(job["edits"]))
         edited = self.invoke("session", "fit", "edit", "@edits.json")
         self.assertEqual(edited["result"]["document"], json.loads((self.folder / "fit/document.json").read_text()))
+        scene = self.folder / "fit/scene.blend"
+        before = scene.read_bytes()
+        limit = self.invoke("session", "fit", "simulate", "--max-steps", "1", status=1)
+        self.assertEqual(limit["problems"][0]["code"], "step_limit")
+        self.assertIn("previous pose", limit["problems"][0]["fix"])
+        self.assertEqual(scene.read_bytes(), before)
         self.assertTrue(self.invoke("session", "fit", "simulate")["result"]["settled"])
         self.invoke("session", "fit", "render", "--views", "front", "--size", "128")
         self.assertTrue((self.folder / "front.png").exists())
+        self.invoke("session", "fit", "export", "fit/scene.blend", "-Y", status=2)
         self.invoke("session", "fit", "export", "shirt.glb", "-Y")
         self.assertIn("help", self.invoke("new", "missing", status=2)["problems"][0]["fix"])

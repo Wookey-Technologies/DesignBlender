@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run one CLI request on Blender's main thread."""
 
-import json
 from pathlib import Path
+import shutil
+import sys
+import tempfile
 import traceback
 
 import bpy
 
 from .. import api
-from . import state
-from .cli_commands import CATALOG, COMMANDS, NAMES, UsageError, parse, read_json, validate
+from ..export.sansar import DEFAULT_FACING
+from . import saved_files, state, store
+from .cli_commands import CATALOG, COMMANDS, NAMES, VIEWS, UsageError, parse, read_json, validate
 from .cli_help import help_page, search
 
 
@@ -41,11 +44,16 @@ def _call(method, args):
     reply = getattr(api, method)(**args)
     if _status(reply) == 2:
         reply["problems"][0]["fix"] += f" See designblender help {NAMES[method]}."
+    for problem in reply["problems"]:
+        if problem["code"] in ("step_limit", "timeout"):
+            problem["fix"] = CATALOG["finding_codes"][problem["code"]]
     return reply
 
 
 def _catalog(filters):
     reply = api.catalog()
+    if reply["ok"]:
+        reply["result"]["finding_codes"] = CATALOG["finding_codes"]
     if filters and reply["ok"]:
         data = reply["result"]
         name = filters["list"]
@@ -64,7 +72,8 @@ def _template(starter):
     if starter in CATALOG["around_body"]:
         placement = dict(mode="around_body", start=[.1, 0, .2], end=[.1, 0, 0])
     return dict(body="body.blend", starter=starter, placement=placement, measurements={}, edits=[],
-                simulate=dict(quality="Preview"), render=dict(size=800), facing="-Y", output="build/" + starter)
+                simulate=dict(quality="Preview"), render=dict(size=800), facing=DEFAULT_FACING,
+                output="build/" + starter)
 
 
 def _object(value, name):
@@ -73,21 +82,13 @@ def _object(value, name):
     return value
 
 
-def _stages(spec, parent, folder):
+def _stages(spec, folder):
     """Translate a job into calls with the same parameters as the individual commands."""
     job = spec.copy()
     job.pop("output", None)
-    body = job.pop("body", None)
-    if isinstance(body, str):
-        body = dict(source=body)
-    body = validate(COMMANDS["body.use"], _object(body, "body")).copy()
-    body["source"] = str(parent / Path(body["source"]).expanduser())
-    calls = [("body.use", body)]
+    calls = [("body.use", _object(job.pop("body", None), "body"))]
     if "document" in job:
-        data = job.pop("document")
-        if isinstance(data, str):
-            data = read_json(parent / Path(data).expanduser())
-        calls.append(("garment.set", dict(data=data)))
+        calls.append(("garment.set", dict(data=job.pop("document"))))
     else:
         fields = [p["name"] for p in COMMANDS["garment.new"]["parameters"]]
         calls.append(("garment.new", {key: job.pop(key) for key in fields if key in job}))
@@ -99,7 +100,7 @@ def _stages(spec, parent, folder):
     render = _object(job.pop("render", {}), "render")
     if "folder" in render or "facing" in render:
         raise UsageError("Put output and facing at the top level of the spec")
-    facing = job.pop("facing", "-Y")
+    facing = job.pop("facing", DEFAULT_FACING)
     calls.append(("render", dict(render, folder=str(folder), facing=facing)))
     calls.append(("export.sansar", dict(path=str(folder / "cloth.glb"), facing=facing)))
     if job:
@@ -116,8 +117,71 @@ def _summary(result):
     return summary
 
 
-def _write(path, value):
-    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+def _same_file(a, b):
+    # Resolve links even for a future file. Existing names can also differ
+    # only in case or be hard links to the same file.
+    return a.resolve() == b.resolve() or (a.exists() and b.exists() and a.samefile(b))
+
+
+def _protect(outputs, inputs):
+    for path in outputs:
+        for source in inputs:
+            if _same_file(path, source):
+                raise UsageError(f"{path} would overwrite {source}. Choose a different output.")
+
+
+def _delivery_paths(method, args):
+    if method == "export_sansar":
+        return [Path(args["path"]).expanduser()]
+    if method == "render":
+        folder = Path(args.get("folder", ".")).expanduser()
+        views = args.get("views", VIEWS)
+        if isinstance(views, str):
+            views = [views]
+        return [folder / (name + ".png") for name in views]
+    return []
+
+
+def _build_inputs(spec, path):
+    """Resolve file names before any stage can fail and write a report."""
+    inputs = [path]
+    if bpy.data.filepath:
+        inputs.append(Path(bpy.data.filepath))
+    body = spec.get("body")
+    if isinstance(body, str):
+        body = spec["body"] = dict(source=body)
+    if isinstance(body, dict) and isinstance(body.get("source"), str) and body["source"]:
+        source = path.parent / Path(body["source"]).expanduser()
+        body["source"] = str(source)
+        inputs.append(source)
+    scene = None
+    if isinstance(spec.get("document"), str) and spec["document"]:
+        document = (path.parent / Path(spec["document"]).expanduser()).resolve()
+        spec["document"] = document
+        inputs.append(document)
+        companion = document.parent / "scene.blend"
+        if companion.is_file() and _same_file(document, document.parent / "document.json"):
+            scene = companion
+            inputs.append(scene)
+    return inputs, scene
+
+
+def _open(scene):
+    try:
+        opened = bpy.ops.wm.open_mainfile(filepath=str(scene), load_ui=True, use_scripts=False)
+    except RuntimeError as error:
+        raise UsageError(f"Cannot open {scene}: {error}") from error
+    if "FINISHED" not in opened:
+        raise UsageError(f"Cannot open {scene}")
+
+
+def _build_placement(scene, document):
+    # Around Body stores the frame on the Empty, outside the pattern.
+    _open(scene)
+    pattern = api.get_garment_json()
+    if not pattern["ok"] or pattern["result"]["document"] != document:
+        raise UsageError("document.json differs from scene.blend. Apply a copy with session <folder> set first.")
+    return state.root(bpy.context).matrix_world.copy()
 
 
 def _build(path):
@@ -127,15 +191,20 @@ def _build(path):
     if not isinstance(output, str) or not output:
         raise UsageError("Give output a folder name")
     folder = (path.parent / Path(output).expanduser()).resolve()
-    folder.mkdir(parents=True, exist_ok=True)
     report = folder / "report.json"
-    if report == path:
-        raise UsageError("Choose an output folder that will not overwrite the spec")
+    inputs, scene = _build_inputs(spec, path)
+    _protect([report], inputs)
     try:
-        calls = _stages(spec, path.parent, folder)
+        if isinstance(spec.get("document"), Path):
+            spec["document"] = read_json(spec["document"])
+        calls = _stages(spec, folder)
+        matrix = _build_placement(scene, spec["document"]) if scene else None
     except UsageError as error:
         reply = _usage("build", error)
     else:
+        for method, args in calls:
+            _protect(_delivery_paths(method, args), inputs)
+        bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
         reply = dict(ok=True, stage="build", result={}, warnings=[], problems=[], artifacts=[])
         for method, args in calls:
             stage = _call(method, args)
@@ -145,36 +214,71 @@ def _build(path):
             if not stage["ok"]:
                 reply.update(ok=False, stage=stage["stage"], problems=stage["problems"])
                 break
+            if method == "set_garment_json":
+                if matrix is not None:
+                    state.root(bpy.context).matrix_world = matrix
+                    bpy.context.view_layer.update()
+                else:
+                    reply["warnings"].append("No session placement. The garment root starts at the origin. "
+                                             "For Around Body use document.json beside its scene.blend.")
+    folder.mkdir(parents=True, exist_ok=True)
     reply["artifacts"].append(str(report))
-    _write(report, reply)
+    saved_files.write_json(report, reply, ".report-")
+    return reply
+
+
+def _save_session(scene, document, reply):
+    pattern = None
+    if state.root(bpy.context):
+        pattern = api.get_garment_json()
+        if not pattern["ok"]:
+            return pattern
+    scene.parent.mkdir(parents=True, exist_ok=True)
+    # Publish the snapshot first so a failed write cannot commit an edit.
+    # Keep Blender's normal save and backups, rolling back on a save error.
+    with tempfile.TemporaryDirectory(dir=scene.parent, ignore_cleanup_errors=True) as folder:
+        previous = Path(folder) / document.name
+        if pattern:
+            if document.is_file():
+                shutil.copy2(document, previous)
+            saved_files.write_json(document, pattern["result"]["document"], ".document-")
+        try:
+            if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(scene), check_existing=False):
+                raise OSError(f"Cannot save {scene}")
+        except (OSError, RuntimeError) as error:
+            if previous.exists():
+                previous.replace(document)
+            elif pattern:
+                document.unlink()
+            raise UsageError(f"Cannot save {scene}: {error}") from error
+    reply["artifacts"].append(str(scene))
+    if pattern:
+        reply["artifacts"].append(str(document))
     return reply
 
 
 def _session(folder, cmd, args):
     folder = Path(folder).expanduser().resolve()
     scene = folder / "scene.blend"
+    document = folder / "document.json"
+    method = cmd["method"]
+    _protect(_delivery_paths(method, args), [scene, document])
     if scene.is_file():
-        try:
-            opened = bpy.ops.wm.open_mainfile(filepath=str(scene), load_ui=False, use_scripts=False)
-        except RuntimeError as error:
-            raise UsageError(f"Cannot open {scene}: {error}") from error
-        if "FINISHED" not in opened:
-            raise UsageError(f"Cannot open {scene}")
-    elif cmd["method"] not in ("use_body", "new_garment", "set_garment_json"):
+        _open(scene)
+    elif scene.exists():
+        raise UsageError(f"Expected a Blender file at {scene}")
+    elif method not in ("use_body", "new_garment", "set_garment_json"):
         raise UsageError("Start a session with body.use, new or set")
-    reply = _call(cmd["method"], args)
+    warning = None
+    if method == "new_garment" and store.roots(bpy.context.scene):
+        warning = ("The previous garment stays in the scene and may block simulation. "
+                   "For a fresh draft run body.use and new in a new session folder.")
+        print(warning, file=sys.stderr)
+    reply = _call(method, args)
+    if warning:
+        reply["warnings"].append(warning)
     if reply["ok"] and cmd["saves"]:
-        folder.mkdir(parents=True, exist_ok=True)
-        if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(scene), check_existing=False):
-            raise OSError(f"Cannot save {scene}")
-        reply["artifacts"].append(str(scene))
-        if state.root(bpy.context):
-            pattern = api.get_garment_json()
-            if not pattern["ok"]:
-                return pattern
-            document = folder / "document.json"
-            _write(document, pattern["result"]["document"])
-            reply["artifacts"].append(str(document))
+        return _save_session(scene, document, reply)
     return reply
 
 
@@ -197,7 +301,9 @@ def run(words):
             if words and words[0] == "session":
                 words = words[2:] or ["session"]
             if words and words[0] != "help":
-                words = ["help", _command(words)[0]["name"]] if words[0] in NAMES else ["help", *words]
+                if words[0] in NAMES or " ".join(words[:2]) in NAMES:
+                    words = [_command(words)[0]["name"]]
+                words = ["help", *words]
         cmd, rest = _command(words or ["help"])
         stage = cmd["name"]
         args = parse(cmd, rest)
@@ -218,6 +324,9 @@ def run(words):
             stage = cmd["name"]
             reply = _session(args["folder"], cmd, parse(cmd, rest))
         else:
+            if bpy.data.filepath:
+                scene = Path(bpy.data.filepath)
+                _protect(_delivery_paths(cmd["method"], args), [scene, scene.with_name("document.json")])
             reply = _call(cmd["method"], args)
         return _status(reply), reply
     except (UsageError, OSError) as error:

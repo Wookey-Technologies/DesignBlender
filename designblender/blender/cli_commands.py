@@ -8,8 +8,13 @@ import math
 from pathlib import Path
 
 from .. import api
+from ..export.sansar import FACINGS
 
 CATALOG = api.catalog()["result"]
+for code, limit in (("step_limit", "max_steps"), ("timeout", "timeout_s")):
+    CATALOG["finding_codes"][code] = (
+        "The partial pose was not saved. A session keeps its previous pose. "
+        f"Check placement or retry with a larger {limit}.")
 EXIT_CODES = {0: "success", 1: "simulation or checks failed", 2: "bad input or usage", 3: "internal error"}
 COMMANDS = {}
 
@@ -39,7 +44,8 @@ def command(name, group, summary, parameters, outputs, example, *, method=None, 
 
 
 STARTER = param("starter", "string", "Pattern ID.", choices=CATALOG["starters"])
-FACING = ("-Y", "+Y", "-X", "+X")
+FACING = tuple(key for key, _, _ in FACINGS)
+VIEWS = inspect.signature(api.render).parameters["views"].default
 PATTERN = "Document, pieces with edge IDs and lengths in m, and seams."
 
 command("help", "discover", "List commands or explain a command, group or topic.",
@@ -72,7 +78,7 @@ command("body.use", "pattern", "Import or select the collision body.",
          param("object_name", "string", "Source mesh name for a file with several meshes.")],
         "Bounds in m, closure, repairs, triangle count and collision mesh hash.",
         "session fit body.use model.blend --object-name Skin", method=api.use_body, topic="bodies", saves=True)
-command("garment.new", "pattern", "Draft and place a starter.",
+command("garment.new", "pattern", "Draft a starter. Earlier garments stay in the session and can block simulation.",
         [STARTER.copy(), param("measurements", "object", "Override fitted values. See catalog measurements.", "per key"),
          param("fabric", "string", "Fabric preset. Omit to keep the starter fabric.", choices=CATALOG["fabrics"]),
          param("placement", "placement", "Mode or JSON with mode, start and optional end.", "m",
@@ -107,8 +113,7 @@ command("measure", "fit", "Measure clearance, stretch, seam gaps and girth ease.
         method=api.measure, topic="units")
 
 command("render", "delivery", "Save square review pictures of the cloth and flat pattern.",
-        [param("views", "views", "One view or a JSON array.",
-               choices=inspect.signature(api.render).parameters["views"].default),
+        [param("views", "views", "One view or a JSON array.", choices=VIEWS),
          param("size", "integer", "Side length, at least 4.", "px"),
          param("folder", "path", "Output directory."),
          param("facing", "string", "World direction of the front.", choices=FACING)],
@@ -139,6 +144,17 @@ def read_json(path):
         return _json(Path(path).expanduser().read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise UsageError(f"{path}: {error}") from error
+
+
+def _measurements(starter, values):
+    fields = CATALOG["starters"][starter]["measurements"]
+    types = {"boolean": ((bool,), "a boolean"), "count": ((int,), "an integer"), "choice": ((str,), "a string")}
+    for key, value in values.items():
+        if key not in fields:
+            raise UsageError(f"Unknown {starter} measurement {key!r}")
+        kinds, description = types.get(fields[key]["unit"], ((int, float), "a number"))
+        if type(value) not in kinds:
+            raise UsageError(f"Expected {description} for {key}")
 
 
 def validate(cmd, arguments):
@@ -175,6 +191,8 @@ def validate(cmd, arguments):
                 raise UsageError(f"Invalid {key}. {p['description']}")
         if p["choices"] and value not in p["choices"]:
             raise UsageError(f"Choose {key} from {', '.join(p['choices'])}")
+    if "measurements" in arguments:
+        _measurements(arguments["starter"], arguments["measurements"])
     return arguments
 
 
@@ -197,9 +215,12 @@ def parse(cmd, words):
         if kind in ("number", "integer"):
             options["type"] = float if kind == "number" else int
         parser.add_argument(p["flag"] or p["name"], **options)
+    # A displayed flag is a search term too.
+    if cmd["name"] == "search" and words[:1] != ["--"]:
+        words = ["--", *words]
     # argparse treats negative axes as options, even in positional arguments.
     if any(p["name"] == "facing" for p in cmd["parameters"]):
-        words = [" " + w if w in ("-X", "-Y") else w for w in words]
+        words = [" " + w if w in FACING and w.startswith("-") else w for w in words]
     args = vars(parser.parse_args(words))
     for p in cmd["parameters"]:
         key, kind = p["name"], p["type"]

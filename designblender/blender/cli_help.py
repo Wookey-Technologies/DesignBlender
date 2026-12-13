@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from ..core import document, starters
+from ..export.sansar import DEFAULT_FACING
 from .cli_commands import CATALOG, COMMANDS, EXIT_CODES, NAMES, UsageError
 
 TOPICS = {
@@ -14,16 +15,20 @@ body       Required OBJ or blend path, or {"source":"model.blend","object_name":
 starter    ID from catalog starters. Optional measurements, fabric and placement as in help new.
            Replace any sample start and end points with points on your mesh.
 document   Instead of a starter and its options, give a garment document object or JSON file path.
+           To keep Around Body placement use the session's document.json beside its matching
+           scene.blend. A standalone document starts with the garment root at the origin.
 edits      Optional ordered array of operations. See help edits.
 simulate   Optional object of simulate arguments, e.g. {"quality":"Preview","max_steps":5000}.
 sections   Optional measure planes. See help measure.
 render     Optional object with views and size. See help render.
-facing     Front for pictures and export. Default -Y. See help exporting.
+facing     Front for pictures and export. Default """ + DEFAULT_FACING + """. See help exporting.
 output     Folder for report.json, PNGs and cloth.glb. Defaults to the spec name without .json.
 Build always checks after simulation. Read result by API stage and trust only listed artifacts.
 Pattern stages list piece IDs and names. Use session and get for the full document.
 Example   designblender build shirt.json""",
     "sessions": """Start a new folder or reopen it. Run one command at a time.
+Running new again adds a garment. Earlier garments may block simulation.
+For a fresh draft use body.use and new in a new folder.
 designblender session fit body.use model.blend
 designblender session fit new tshirt --placement guides
 designblender session fit edit '[{"op":"set_particle_distance","distance":0.06}]'
@@ -31,7 +36,8 @@ designblender session fit simulate
 designblender session fit check
 designblender session fit render --folder pictures
 designblender session fit export cloth.glb -Y
-Successful changes save scene.blend. It holds the body, garment transform and drape.
+Successful changes save scene.blend with its workspaces, body, garment transform and drape.
+After a step limit or timeout the previous pose remains on disk.
 Edit a copy of document.json and use session fit set @copy.json to apply it.
 Command paths are relative to the current directory. Without session, changes last one call.""",
     "envelope": """Read ok and stage first. Each problem gives a code, severity, message, where (piece,
@@ -48,7 +54,8 @@ Guides support """ + ", ".join(CATALOG["guides"]) + """.
 For other bodies try cursor and place_piece, or wrap a limb, neck or tail with around_body.
 Give a world start and optional end near the skin. Attach a ring if the cloth slips.
 Around Body supports """ + ", ".join(CATALOG["around_body"]) + """.
-Use catalog measurements <starter> for units. Tube panels range from 2 to 6.
+Use catalog measurements <starter> for units. Use true or false without quotes for pockets.
+Tube panels range from 2 to 6.
 Poncho style is round or square. Leave out overrides to keep fitted measurements.
 Example   designblender session fit new tube --placement '{"mode":"around_body","start":[0.1,0,0.2],"end":[0.1,0,0]}'""",
     "quality": """Preview is coarse for quick trials. Normal uses garment spacing. Final resolves finer folds.
