@@ -5,6 +5,8 @@
 #include "fast_cloth.h"
 #include "moving_frame.h"
 #include "cloth_separation.h"
+#include <algorithm>
+#include <unordered_map>
 #include <numeric>
 
 namespace SansarClothFit {
@@ -114,6 +116,208 @@ static void limitCloth(const VbdScene& scene, Soa3& next, const Bvh& body, const
             next.set(v, scene.positions.get(v) + displacement.get(v) * fractions[v]);
         }
     }
+}
+
+// How many distinct points of the body surface the segment from p to q crosses.
+static unsigned surfaceCrossings(const VbdScene& scene, const Bvh& tree, Vec3 p, Vec3 q)
+{
+    const auto d = q - p;
+    std::vector<double> hits;
+    tree.ray(p, d, [&](uint32_t face) {
+        const auto ids = scene.topology.face(face);
+        const auto a = scene.positions.get(ids[0]), b = scene.positions.get(ids[1]), c = scene.positions.get(ids[2]);
+        const auto e1 = b - a, e2 = c - a, h = cross(d, e2);
+        const double det = dot(e1, h);
+        if (std::abs(det) < 1e-30)
+            return;
+        const auto s = p - a;
+        const double u = dot(s, h) / det;
+        const auto k = cross(s, e1);
+        const double w = dot(d, k) / det, t = dot(e2, k) / det;
+        if (u >= 0 && w >= 0 && u + w <= 1 && t >= 0 && t <= 1)
+            hits.push_back(t);
+    });
+    std::sort(hits.begin(), hits.end());
+    const double same = 1e-7 / std::max(length(d), 1e-12);
+    unsigned count = 0;
+    for (size_t i = 0; i < hits.size(); ++i)
+        count += i == 0 || hits[i] - hits[i-1] > same;
+    return count;
+}
+
+// The closest outward exit from every body shell around p whose clearance point
+// is outside every shell, above the floor, and reached by crossing the body
+// surface once: never through another part. Where the closest surface already
+// faces free space but the gap is too narrow for the cloth's clearance, there
+// is no exit: the cloth stays squeezed there and the relief handles it. Only
+// where that surface lies inside another part does the search go further.
+struct Exit { double distance = std::numeric_limits<double>::infinity(); Vec3 foot{}, normal{}; uint32_t face = invalidId; };
+using ExitCache = std::unordered_map<uint32_t, std::pair<Vec3, Exit>>;
+static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding, uint32_t v, Vec3 p)
+{
+    const auto& mesh = scene.topology.meshes[scene.topology.vertexMesh[v]];
+    const double clearance = mesh.bodySkinOffset + mesh.halfThickness + .000501;
+    const auto usable = [&](const Exit& exit) {
+        const auto target = exit.foot + exit.normal * clearance;
+        // Cheapest first: most candidates fail on crossing more than once.
+        return target.z >= scene.floorZ && surfaceCrossings(scene, tree, p, target) <= 1 && !winding.insideAny(target);
+    };
+    // Every way out of a closed body part crosses its surface, so a point
+    // inside two of them can't leave by crossing the body surface once.
+    unsigned containing = 0;
+    for (uint32_t m = 0; m < scene.topology.meshes.size() && containing < 2; ++m)
+    {
+        const auto& diagnostic = scene.topology.meshDiagnostics[m];
+        containing += scene.topology.meshes[m].solid && !scene.topology.arbitraryCollider(m) && !diagnostic.boundaryEdges
+            && !diagnostic.nonmanifoldEdges && !diagnostic.orientationConflicts && winding.inside(p, m);
+    }
+    if (containing >= 2)
+        return {};
+    const auto search = [&](bool filter) {
+        Exit best;
+        tree.nearest(p, best.distance, [&](uint32_t face) {
+            const auto ids = scene.topology.face(face);
+            const auto a = scene.positions.get(ids[0]), b = scene.positions.get(ids[1]), c = scene.positions.get(ids[2]);
+            const auto q = closestTriangle(p, a, b, c).point;
+            const double distance = length(p - q);
+            if (distance >= best.distance)
+                return;
+            const Exit exit{distance, q, unit(cross(b - a, c - a)), face};
+            if (filter && !usable(exit))
+                return;
+            best = exit;
+        }, 2);
+        return best;
+    };
+    const auto nearest = search(false);
+    if (nearest.face == invalidId || usable(nearest))
+        return nearest;
+    if (!winding.insideAny(nearest.foot + nearest.normal * 1e-6))
+        return {};
+    return search(true);
+}
+
+// The carry follows the closest body triangle, so where body parts overlap it
+// can take cloth from one part into another. Propose a way back out. Each step
+// gains on what the body swept over, so deeper cloth comes out over several steps
+// instead of being carried along. The least motion keeps a pinch open. With
+// `spread`, nearby cloth moves too, fading with distance: a smooth, gentle shift
+// keeps folds and layers in order. Returns whether any cloth was inside.
+static bool clearSweptCloth(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding,
+                            const Soa3& before, const Soa3& moved, Soa3& to,
+                            std::vector<DesignBlender::CarryPlane>& planes, bool spread, ExitCache& exits)
+{
+    const auto& topology = scene.topology;
+    const auto& ids = topology.colors.ids;
+    const auto each = [&](auto&& visit) {
+        if (scene.parallelFor)
+            scene.parallelFor(0, checkedIndex(ids.size()), [&](uint32_t i) { visit(ids[i]); });
+        else
+            for (auto v : ids)
+                visit(v);
+    };
+    struct Push { Vec3 at, path; double radius; };
+    std::vector<uint8_t> inside(scene.positions.size());
+    planes.clear();
+    to = moved;
+    for (unsigned round = 0; round < 6; ++round)
+    {
+        each([&](uint32_t v) {
+            inside[v] = scene.pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(to.get(v));
+        });
+        std::vector<Push> pushes;
+        for (auto v : ids)
+        {
+            if (!inside[v])
+                continue;
+            const auto p = to.get(v);
+            // The body holds still within a substep, so an exit depends only on
+            // the point and where it is: rounds that leave it in place reuse it.
+            auto known = exits.find(v);
+            if (known == exits.end() || !(known->second.first.x == p.x && known->second.first.y == p.y && known->second.first.z == p.z))
+                known = exits.insert_or_assign(v, std::make_pair(p, closestExit(scene, tree, winding, v, p))).first;
+            const auto exit = known->second.second;
+            if (exit.face == invalidId)
+                continue;
+            double sweep = 0;
+            for (auto b : topology.face(exit.face))
+                sweep = std::max(sweep, length(scene.positions.get(b) - before.get(b)));
+            const double limit = .5 * scene.queryRadius + sweep + length(moved.get(v) - before.get(v)) - length(p - moved.get(v));
+            if (limit <= 1e-6)
+                continue;
+            const auto& mesh = topology.meshes[topology.vertexMesh[v]];
+            const double clearance = mesh.bodySkinOffset + mesh.halfThickness + .000501;
+            const auto path = exit.foot + exit.normal * clearance - p;
+            const double distance = length(path), size = std::min(distance, limit);
+            const auto direction = path / distance;
+            planes.push_back({v, direction, dot(direction, p) + size, clearance});
+            double spacing = 0;
+            for (auto j = topology.neighbors.offsets[v]; j < topology.neighbors.offsets[v+1]; ++j)
+                spacing = std::max(spacing, length(to.get(topology.neighbors.ids[j]) - p));
+            pushes.push_back({p, direction * size, std::max(3 * spacing, 8 * size)});
+        }
+        if (pushes.empty())
+            break;
+        if (!spread)
+        {
+            DesignBlender::separateCarry(scene, moved, to, planes);
+            continue;
+        }
+        each([&](uint32_t v) {
+            if (scene.pinFrames[v] == PinFrame::WorldLocked)
+                return;
+            const auto p = to.get(v);
+            Vec3 sum{};
+            double total = 0;
+            for (const auto& push : pushes)
+            {
+                const auto away = p - push.at;
+                const double r = dot(away, away) / (push.radius * push.radius);
+                if (r >= 1)
+                    continue;
+                const double weight = (1 - r) * (1 - r);
+                sum += push.path * weight;
+                total += weight;
+            }
+            if (total > 0)
+                to.set(v, p + sum / std::max(1., total));
+        });
+    }
+    return !planes.empty();
+}
+
+static void keepCarryOutside(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding, const Soa3& before, Soa3& moved)
+{
+    Soa3 to;
+    std::vector<DesignBlender::CarryPlane> planes;
+    const auto accept = [&] {
+        std::string reason;
+        if (!validateSeed(scene.topology, to, reason, 1, scene.parallelFor) || !DesignBlender::validCarryPath(scene, moved, to))
+            return false;
+        moved = std::move(to);
+        return true;
+    };
+    const auto acceptPart = [&] {
+        for (unsigned retry = 0; retry < 3; ++retry)
+        {
+            for (auto v : scene.topology.colors.ids)
+                to.set(v, (moved.get(v) + to.get(v)) * .5);
+            if (accept())
+                return true;
+        }
+        return false;
+    };
+    ExitCache exits;
+    if (!clearSweptCloth(scene, tree, winding, before, moved, to, planes, false, exits) || accept() || acceptPart())
+        return;
+    clearSweptCloth(scene, tree, winding, before, moved, to, planes, true, exits);
+    if (accept())
+        return;
+    // Layers in a tight fold can rest microns apart, closer than straight
+    // triangles follow the shift.
+    DesignBlender::separateCarry(scene, moved, to, planes);
+    if (!accept())
+        acceptPart();
 }
 
 // Carry first; the ordinary solve then applies world-space inertia from a
@@ -341,28 +545,39 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         }
     }
     positions = std::move(moved);
+    tree.refit(topology, positions);
+    BodyWinding winding(topology, positions, tree);
+    std::vector<Relief> relief(positions.size(), Relief::Outside);
+    auto classify = [&](uint32_t v) {
+        relief[v] = pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(positions.get(v)) ? Relief::Inside : Relief::Outside;
+    };
+    const auto classifyAll = [&] {
+        for (const auto& mesh : topology.meshes)
+            if (mesh.active)
+            {
+                if (parallelFor)
+                    parallelFor(mesh.vertexBegin, mesh.vertexEnd, classify);
+                else
+                    for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
+                        classify(v);
+            }
+    };
+    classifyAll();
+    // Most substeps leave no cloth inside; only then is the carry corrected.
+    if (bodyMoved && std::any_of(topology.colors.ids.begin(), topology.colors.ids.end(),
+                                 [&](uint32_t v) { return relief[v] == Relief::Inside; }))
+    {
+        moved = positions;
+        keepCarryOutside(*this, tree, winding, before, moved);
+        positions = std::move(moved);
+        classifyAll();
+    }
     for (auto v : topology.colors.ids)
         animationDisplacement.set(v, positions.get(v) - before.get(v));
     // A prescribed pinch can leave cloth inside. Take bounded outward relief
     // on later steps too, including after the collider stops moving.
-    tree.refit(topology, positions);
-    BodyWinding winding(topology, positions, tree);
     auto relieved = positions;
     // Count all trapped points in each connected garment, even across clear cloth.
-    std::vector<Relief> relief(positions.size(), Relief::Outside);
-    auto classify = [&](uint32_t v) {
-        if (pinFrames[v] != PinFrame::WorldLocked && winding.insideAny(positions.get(v)))
-            relief[v] = Relief::Inside;
-    };
-    for (const auto& mesh : topology.meshes)
-        if (mesh.active)
-        {
-            if (parallelFor)
-                parallelFor(mesh.vertexBegin, mesh.vertexEnd, classify);
-            else
-                for (auto v = mesh.vertexBegin; v < mesh.vertexEnd; ++v)
-                    classify(v);
-        }
     std::vector<uint32_t> enclosed(positions.size()), count(positions.size());
     for (auto v : topology.colors.ids)
     {

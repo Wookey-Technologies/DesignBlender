@@ -88,7 +88,8 @@ def blanket():
     return data, [collider], pose
 
 
-def pinch(distance=.025):
+def pinch(distance=.025, depth=.3):
+    """The arm starts 15 cm from the torso and travels `depth` toward it and back."""
     torso = cylinder()
     arm = ellipsoid((.13, .1, .17), (.42, 0, .95))
     g = document.new_garment('Pinned side panel')
@@ -99,8 +100,8 @@ def pinch(distance=.025):
     positions = np.column_stack((np.full(len(mesh.rest), .155), mesh.rest[:, 0]-.08, .8+mesh.rest[:, 1]))
     data = solver.cloth_input(g, mesh, positions)[0]
     def pose(t):
-        depth = .3 * min(1, max(0, min(t/.3, (1-t)/.3)))
-        return [torso, solver.Body(arm.positions-(depth, 0, 0), arm.triangles)]
+        travel = depth * min(1, max(0, min(t/.3, (1-t)/.3)))
+        return [torso, solver.Body(arm.positions-(travel, 0, 0), arm.triangles)]
     return data, [torso, arm], pose
 
 
@@ -113,7 +114,9 @@ def jerk(distance=.05):
     return data, bodies, pose
 
 
-def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_steps=240, transverse=False):
+def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_steps=240, transverse=False, start=0):
+    """`start` other than 0 moves the draped cloth by up to 0.1 µm, the size of a
+    rounding difference between builds, keeping sewn points together."""
     from dataclasses import replace
     import time
     data, bodies, pose = sample
@@ -124,6 +127,10 @@ def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_s
         data = replace(data, positions=drape.positions())
     finally:
         drape.close()
+    if start:
+        noise = np.random.default_rng(start).uniform(-1e-7, 1e-7, data.positions.shape)
+        _, first = np.unique(data.positions, axis=0, return_inverse=True)
+        data = replace(data, positions=data.positions+noise[first.ravel()])
     sim = solver.backend().start_animation(data, bodies, gravity=gravity)
     reports = []
     try:
@@ -258,6 +265,37 @@ def trot(distance=.04):
 def armature(distance=.04, bend=False, fast=False):
     from rigged_body import bending_body, running_body
     return bending_body(distance) if bend else running_body(distance, fast=fast)
+
+
+def joint(distance=.015, degrees=130, knee=False):
+    """A held sleeve (or, with `knee`, a looser trouser leg) on a tube that bends
+    at 0.85 m and straightens again. A simple weighted bend squashes the inside
+    of the joint, so past about 90 degrees the tube crosses itself."""
+    ease, flare, radius = (.10, .14, .06) if knee else (.04, .05, .05)
+    around, rows, joint_height = 20, 35, .85
+    a = np.arange(around)*2*np.pi/around
+    points = np.concatenate([np.column_stack((radius*np.cos(a), radius*np.sin(a), np.full(around, z)))
+                             for z in np.linspace(.5, 1.2, rows+1)])
+    faces = []
+    for r in range(rows):
+        for j in range(around):
+            p, q = r*around+j, r*around+(j+1) % around
+            faces += [(p, q, q+around), (p, q+around, p+around)]
+    top = rows*around
+    faces += [(0, j+1, j) for j in range(1, around-1)]+[(top, top+j, top+j+1) for j in range(1, around-1)]
+    limb = solver.Body(points, np.array(faces))
+    _, _, data, _ = skirt(distance=distance, ease=ease, flare=flare, height=.38, body=limb, gap=.01,
+                          offset=.008, fabric='Cotton Poplin')
+    weight = np.clip((joint_height+.06-points[:, 2])/.12, 0, 1)
+    weight = (weight*weight*(3-2*weight))[:, None]
+    def pose(t):
+        s = min(1, max(0, min(t/.4, (1-t)/.4)))
+        angle = np.radians(degrees)*s*s*(3-2*s)
+        c, n = np.cos(angle), np.sin(angle)
+        origin = np.array((0, 0, joint_height))
+        bent = (points-origin) @ np.array(((1, 0, 0), (0, c, -n), (0, n, c))).T+origin
+        return [solver.Body(points*(1-weight)+bent*weight, limb.triangles)]
+    return data, [limb], pose
 
 
 def layered(distance=.04):

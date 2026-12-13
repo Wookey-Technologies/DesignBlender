@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Blender -b -t 1 --python tests/measure_moving_body.py -- [--case sway]."""
+"""Blender -b -t 1 --python tests/measure_moving_body.py -- [--case sway] [--start 0 7 8].
+
+A start other than 0 moves the draped cloth by up to 0.1 µm first, like a
+rounding difference between builds. `--case armature --spacing .04 --fps 24
+--start 8` replays a running figure that used to leave cloth inside.
+"""
 
 import argparse
 from dataclasses import replace
@@ -11,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'tests')]
 
 from designblender import solver
-from moving_body import armature, fast_tube, fast_walking, jerk, layered, pinch, run, trot
+from moving_body import armature, fast_tube, fast_walking, jerk, joint, layered, pinch, run, trot
 
 
 def prepared(sample):
@@ -58,7 +63,8 @@ def scenarios(spacing):
               ('trot', lambda: trot(spacing)),
               ('armature', lambda: armature(spacing)),
               ('bend', lambda: armature(spacing, bend=True)),
-              ('layers', lambda: layered(spacing)), ('pinch', lambda: pinch(spacing)), ('jerk', lambda: jerk(spacing))]
+              ('layers', lambda: layered(spacing)), ('pinch', lambda: pinch(spacing)),
+              ('press', lambda: pinch(spacing, .175)), ('jerk', lambda: jerk(spacing))]
     return cases
 
 
@@ -67,27 +73,36 @@ def main():
     parser.add_argument('--case', default='')
     parser.add_argument('--spacing', nargs='+', type=float, default=[.04, .02, .01])
     parser.add_argument('--fps', nargs='+', type=int, default=[24, 60])
+    parser.add_argument('--start', nargs='+', type=int, default=[0])
     parser.add_argument('--output', default='build/moving-body.json')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
     results = {}
     output = ROOT/args.output
     def record(name, sample, fps, frames, seconds=True, recovery=0):
-        result, _ = run(sample, frames=frames, fps=fps, seconds=seconds, gravity=-9.81,
-                        drape_steps=0, recovery=recovery, transverse=True)
-        result['summary'] = summary(result)
-        results[name] = result
-        output.write_text(json.dumps(results, indent=2)+'\n')
-        print(name, json.dumps(result['summary']), flush=True)
+        for start in args.start:
+            result, _ = run(sample, frames=frames, fps=fps, seconds=seconds, gravity=-9.81,
+                            drape_steps=0, recovery=recovery, transverse=True, start=start)
+            result['summary'] = summary(result)
+            key = f'{name}-start{start}' if start else name
+            results[key] = result
+            output.write_text(json.dumps(results, indent=2)+'\n')
+            print(key, json.dumps(result['summary']), flush=True)
     for spacing in args.spacing:
         cases = scenarios(spacing)
         if args.case == 'armature-stress':
             cases = [('armature-stress', lambda: armature(spacing, fast=True))]
+        if args.case in ('elbow', 'knee'):
+            # Slow: a 130-degree bend takes minutes per run.
+            cases = [(f'{args.case}-{d}', lambda d=d: joint(spacing, d, args.case == 'knee')) for d in (90, 130)]
         for name, make in cases:
             if args.case not in name:
                 continue
             sample = prepared(make())
             for fps in args.fps:
-                legacy = name in ('pinch', 'jerk')
+                legacy = name in ('pinch', 'press', 'jerk')
+                if name.startswith(('elbow', 'knee')):
+                    record(f'{name}-{spacing}-{fps}', sample, fps, round(1.25*fps), seconds=False, recovery=round(fps/3))
+                    continue
                 record(f'{name}-{spacing}-{fps}', sample, fps, fps if legacy else round(1.5*fps),
                        seconds=not legacy, recovery=round(.5*fps) if legacy else 0)
     if not args.case or args.case == 'performance':
