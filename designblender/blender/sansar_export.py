@@ -275,6 +275,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING, fabric=sansar.
     atlas = None
     if textured:
         pieces = [garment.piece(pid) for pid in mesh.pieces]
+        mesh = welded.texture_mesh or mesh
         rest = mesh.rest[layers.oriented_triangles(garment, mesh)]
         try:
             atlas = texture_bake.bake_maps(pieces, rest, mesh.triangle_piece, welded.corner_uvs, looks, int(texture_size))

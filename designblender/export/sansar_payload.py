@@ -16,6 +16,7 @@ MAX_PARTICLES = 50000
 MAX_RENDER_VERTICES = 300000
 MAX_TRIANGLES = 100000
 MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
+MIN_REST_CROSS_SQUARED = 1e-15
 HEADER_BYTES = 52
 PARTICLE_BYTES = 28
 RENDER_VERTEX_BYTES = 12
@@ -71,7 +72,7 @@ def is_degenerate_triangle(a, b, c):
     """
     area2 = _area2(a, b, c)
     edge2 = max(_dist2(a, b), _dist2(b, c), _dist2(c, a))
-    return area2 < 1e-15 or area2 < 1e-12 * edge2 * edge2
+    return area2 < MIN_REST_CROSS_SQUARED or area2 < 1e-12 * edge2 * edge2
 
 
 class Garment:
