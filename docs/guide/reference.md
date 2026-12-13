@@ -702,12 +702,13 @@ when the values differ from all three presets. Choosing a preset resets all four
 
 - **Particle Spacing** scales the garment's **Particle Distance** for this run.
   At 20 mm, Preview uses 22 mm and Final uses 18 mm. A piece with its own
-  distance keeps it. Switching quality leaves the pattern and visible cloth
-  alone until you simulate again. Rebuilding a close fit at a new spacing
-  can put a few points inside the body. If you see a warning, inspect the
-  area and use **Check Garment** on the settled cloth.
+  distance keeps it. Changing quality leaves the pattern and visible cloth
+  alone until the first step appears. If you stop or the solver cannot start
+  before then, you keep the previous drape and its body record.
 - **Substeps per Second** sets how many steps advance one second of cloth
   motion. More steps give the cloth less distance to travel at once.
+  They also slow freely moving cloth more quickly. Use **120** to match
+  the damping exported to Sansar v2.
 - **Contact Iterations** sets how many times each step solves the fabric and
   its contacts together. Held bands and pulled surface stitches use special
   counts while sewing.
@@ -715,6 +716,14 @@ when the values differ from all three presets. Choosing a preset resets all four
   The percentage refers to the largest piece's diagonal. At least 95% of the
   moving points on each piece must be under that limit. Smaller values wait
   for more movement to die away.
+
+When a garment has frozen cloth, the whole garment keeps its current spacing
+so the seam points still match. Simulate also keeps the old spacing if new
+triangles would cut across a fold in an otherwise clear drape. A warning
+shows the spacing used. The other quality settings still apply. To start
+fresh at the new spacing, unfreeze the pieces and reset their placement.
+Changing spacing on a close fit can put points inside the body. If you see
+a warning, inspect the area with **Check Garment** after settling.
 
 During sewing and draping, **ms per step** shows the average time spent
 stepping the cloth and reading its positions. Setup and the last hanging pass

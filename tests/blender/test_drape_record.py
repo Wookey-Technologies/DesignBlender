@@ -201,6 +201,46 @@ class DrapeRecordTest(unittest.TestCase):
         self.assertEqual(self.tick(operator), {"FINISHED"})
         self.assertEqual(drape_record.read(self.obj.data), previous)
 
+    def test_quality_change_keeps_the_saved_mesh_and_clearance_until_the_first_pose(self):
+        self.g.seams.clear()
+        self.g.particle_distance = .05
+        store.save(self.root, self.g)
+        mesh = meshing.build(self.g, cdt, spacing_scale=1.1)
+        x, y = mesh.rest.T
+        self.positions = np.column_stack((x - .6 * mesh.vertex_piece, y, 1.25 + .05 * np.cos(30 * x)))
+        self.obj = shape_object.show(self.root, mesh, self.positions)
+        before = shape_object.read(self.obj)
+        self.positions = before.positions
+        previous = self.record()
+        bpy.context.scene.designblender_simulation.quality = 'FINAL'
+        with tempfile.TemporaryDirectory() as folder:
+            for status in ('failed', 'stopped'):
+                operator, runner = self.start()
+                simulate._operator = operator
+                runner.steps = runner.shown_steps = 0
+                runner.take_positions.return_value = None
+                self.assertGreater(len(operator.mesh_data.rest), len(before.rest))
+                np.testing.assert_array_equal(shape_object.read(self.obj).positions, before.positions)
+                path = os.path.join(folder, status + '.blend')
+                if status == 'failed':
+                    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+                runner.state, runner.error = status, "Could not start" if status == 'failed' else ""
+                self.assertEqual(self.tick(operator), {"FINISHED"})
+                self.assertEqual(drape_record.read(self.obj.data), previous)
+                if status == 'stopped':
+                    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+            for status in ('failed', 'stopped'):
+                bpy.ops.wm.open_mainfile(filepath=os.path.join(folder, status + '.blend'), load_ui=False)
+                root = bpy.context.scene.designblender.garment
+                obj = shape_object.find(root)
+                saved = shape_object.read(obj)
+                np.testing.assert_array_equal(saved.positions, before.positions)
+                np.testing.assert_array_equal(saved.triangles, before.triangles)
+                self.assertEqual(shape_object.mesh_spacing(obj), 1.1)
+                record, warnings = sansar_export.read_body_record(root)
+                self.assertEqual((record, warnings), (previous, []))
+                self.assertAlmostEqual(record['clearance'], drape_record.clearance(self.body, saved.positions))
+
     def test_write_without_body_also_clears_a_record(self):
         self.record()
         drape_record.write(self.obj.data, None, self.positions, False)

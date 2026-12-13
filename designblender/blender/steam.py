@@ -47,7 +47,7 @@ def displayed(context):
     if operator:
         return operator.garment, operator.drag.mesh, operator.drag.positions, obj
     garment, shape = store.load(root), shape_object.read(obj)
-    generated = meshing.build(garment, cdt)
+    generated = meshing.build(garment, cdt, spacing_scale=shape_object.mesh_spacing(obj))
     mesh = drape.reuse(shape, generated)
     if mesh is None:
         raise ValueError(_EDITED)

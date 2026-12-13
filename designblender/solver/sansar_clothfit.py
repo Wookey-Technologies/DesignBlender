@@ -193,7 +193,8 @@ def _search_radius(data, low=None, unit=None):
         raise SolverError(
             f"A piece has a typical triangle height of {low * 1000:.4g} mm. Fabric "
             f"{cloth_scale.mm(thickness)} mm thick needs at least {minimum:.9g} mm here. "
-            f"Try a particle distance of at least {suggested:g} mm or use a wider piece.")
+            f"Try an effective spacing of at least {suggested:g} mm. Set the piece's own "
+            f"Particle Distance to {suggested:g} mm or more to bypass Particle Spacing, or use a wider piece.")
     return max(0.6 * low, smallest)
 
 

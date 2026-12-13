@@ -968,7 +968,7 @@ def _sized_surface(garment, mesh, scale):
         editing.scale_garment(sized, scale)
     except editing.EditError as error:
         raise placement.PlacementError(str(error)) from error
-    result = meshing.build(sized, cdt, mesh.pieces)
+    result = meshing.build(sized, cdt, mesh.pieces, spacing_scale=mesh.spacing_scale)
     if (not np.array_equal(result.vertex_piece, mesh.vertex_piece)
             or not np.allclose(result.rest, mesh.rest * scale, rtol=1e-7, atol=sized.particle_distance * 1e-7)):
         raise placement.PlacementError("The mesh changes at this size. Apply Size to Pattern first.")

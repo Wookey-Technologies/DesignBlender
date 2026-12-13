@@ -10,6 +10,7 @@ import numpy as np
 from .. import solver
 from ..core import colorways, layers, starter_shirt, steam
 from ..core.meshing import SeamChain
+from ..solver.sewing import cloth_ticks
 from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
 
 
@@ -65,13 +66,16 @@ def _cloth(run, root, size, *, for_drape):
     matrix = np.array(shape_object.world_matrix(root))
     matrix[:3, :3] /= size
     obj = shape_object.find(root)
-    run.previous_body = drape_record.read(obj.data) if obj else None
     run.draped = drape_record.placement(obj)
     if for_drape and not run.draped and not shape_object.manual_frames(root):
         run.positions = starter_shirt.starting_sleeves(run.garment, run.mesh_data, run.positions)
     run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, matrix,
         hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places,
         draped=run.draped)
+    if for_drape and run.mesh_data.spacing_scale != run.spacing_scale:
+        reason = 'preserve frozen cloth' if run.data.locked.any() else 'avoid crossing a fold'
+        warnings.append(f'Kept {run.mesh_data.spacing_scale:.0%} particle spacing to {reason}. '
+                        'The other quality settings still apply.')
     return warnings
 
 
@@ -151,11 +155,19 @@ def begin(run, bodies):
     apply_inputs(run, root)
     run.saved = root[store.PROPERTY]
     run.root_matrix = shape_object.world_matrix(root)
-    obj = shape_object.show(root, run.mesh_data, run.positions)
-    run.shape, run.mesh, run.count = obj.name, obj.data.session_uid, len(run.positions)
+    # Keep the visible drape and its body and hold records together until
+    # the worker publishes a pose. A save, Stop or refusal can come first.
+    obj = shape_object.find(root)
+    run.pending = obj is not None and (run.draped or shape_object.mesh_spacing(obj) != run.mesh_data.spacing_scale)
+    if not run.pending:
+        obj = shape_object.show(root, run.mesh_data, run.positions)
+    run.shape, run.mesh, run.count = obj.name, obj.data.session_uid, len(obj.data.vertices)
     run.shape_matrix = shape_object.world_matrix(obj)
     run.sewing = seam_view.Display(root, obj, run.garment, run.mesh_data, run.positions)
     run.fit_display = fit_map.Display(root, obj, run.data, run.mesh_data, run.positions, bodies)
+    if run.pending:
+        run.sewing.mesh_uid = None
+        run.fit_display.awaiting_pose = True
     run.steam_start = 1 - steam.triangle_values(run.garment, run.mesh_data) / 100
     run.steam_metric = run.data.metric.copy()
 
@@ -191,7 +203,13 @@ def attach(run, runner, region):
 
 def show(run, positions, runner):
     obj = bpy.data.objects[run.shape]
-    shape_object.move(obj, positions)
+    if run.pending:
+        shape_object.show(obj.parent, run.mesh_data, positions)
+        run.mesh = run.sewing.mesh_uid = obj.data.session_uid
+        run.count = len(positions)
+        run.pending = False
+    else:
+        shape_object.move(obj, positions)
     run.drag.positions = positions
     if runner.shown_steam is not None:
         run.data.metric = run.steam_metric * runner.shown_steam[run.triangle_region, None, None]
@@ -199,8 +217,7 @@ def show(run, positions, runner):
         run.fit_display.revision += 1
         run.fit_display.steaming = True
     run.fit_display.update(obj, positions, runner.shown_scale)
-    # Seam stall history counts 120 ticks per second of cloth time.
-    ticks = runner.shown_steps * 120 // runner.substeps
+    ticks = cloth_ticks(runner.shown_steps / runner.substeps)
     run.sewing.update(obj, positions, ticks, runner.shown_revision,
                        runner.shown_busy or runner.shown_revision != runner.revision)
 
@@ -210,11 +227,13 @@ def keep(run, root, obj, factor, settled):
 
     Returns whether the garment is still the one this run started with.
     """
-    positions = shape_object.read(obj).positions
     unchanged = store.same_cloth(run.saved, root[store.PROPERTY])
     if unchanged and run.pins_changed:
         colorways.copy_looks(run.garment, store.load(root))
         store.save(root, run.garment)
+    if getattr(run, 'pending', False) and factor == 1:
+        return unchanged
+    positions = shape_object.read(obj).positions
     garment, mesh = run.garment, run.mesh_data
     if factor != 1:
         obj, garment, mesh = fit.keep(root, factor)
@@ -226,9 +245,6 @@ def keep(run, root, obj, factor, settled):
     runner = getattr(run, 'runner', None)
     if runner is None or runner.shown_steps:
         drape_record.write(obj.data, run.simulated_body, positions, settled)
-    elif run.draped:
-        # begin replaced the mesh, but no new pose reached the display.
-        drape_record.restore(obj.data, run.previous_body, draped=True)
     hold_record.write(obj.data, run.hold_key, run.data, positions)
     return unchanged
 
@@ -243,8 +259,9 @@ def after_save(run, state):
     text, size, run.saved, run.hold_key = state
     root, obj = bpy.data.objects[run.root], bpy.data.objects[run.shape]
     shape_object.restore_size(obj, size)
-    drape_record.clear(obj.data)
-    hold_record.clear(obj.data)
+    if not run.pending:
+        drape_record.clear(obj.data)
+        hold_record.clear(obj.data)
     if root[store.PROPERTY] != text:
         store.restore(root, text)
 
@@ -276,7 +293,7 @@ def finish(run, context, factor, settled):
     if mode == 'EDIT':
         with context.temp_override(object=obj, active_object=obj):
             bpy.ops.object.mode_set(mode='EDIT')
-    if unchanged and mode == 'OBJECT' and abs(obj.matrix_world.determinant()) > 1e-12:
+    if not run.pending and unchanged and mode == 'OBJECT' and abs(obj.matrix_world.determinant()) > 1e-12:
         run.sewing.freeze(root, obj)
         run.fit_display.freeze(root, obj)
         return True

@@ -29,9 +29,14 @@ class MeshError(ValueError):
     """The pattern cannot be meshed. The message names the piece or seam."""
 
 
-def spacing_message(name, area):
+def spacing_message(name, area, spacing_scale=1.):
     """Minimum spacing for the point budget, rounded up in scene units."""
     minimum = math.ceil(math.sqrt(area / MAX_PIECE_VERTICES) * 1e9) / 1e6
+    if spacing_scale != 1.:
+        distance = math.ceil(minimum / spacing_scale * 1000) / 1000
+        return (f"{name}: effective spacing must be at least {minimum:.9g} mm. "
+                f"At {spacing_scale:.0%} Particle Spacing, set the garment's Particle Distance "
+                f"to at least {distance:g} mm.")
     return f"{name}: use a particle distance of at least {minimum:.9g} mm for a piece this size."
 
 
@@ -237,6 +242,7 @@ class _Edges:
     def __init__(self, garment, pieces, spacing_scale=1.):
         self.curve, self.length, self.cuts, self.spacing, self.ends = {}, {}, {}, {}, {}
         self.piece_spacing, self.owner = {}, {}
+        self.spacing_scale = spacing_scale
         self.unit = garment.particle_distance / 0.01
         self.merge_distance = MERGE_DISTANCE * self.unit
         for piece in pieces:
@@ -520,7 +526,8 @@ def _sample_piece(piece, edges, counts):
     spacing = round(edges.piece_spacing[piece.id] / edges.unit, 12)
     area = abs(_signed_area(loops[0]))
     if area / spacing**2 > MAX_PIECE_VERTICES:
-        raise MeshError(spacing_message(piece.name, area * edges.unit**2))
+        scale = 1. if piece.particle_distance else edges.spacing_scale
+        raise MeshError(spacing_message(piece.name, area * edges.unit**2, scale))
 
     return points, segments, samples, loops, spacing
 
