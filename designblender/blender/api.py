@@ -13,7 +13,7 @@ import numpy as np
 
 from ..core import document, fabrics, starters
 from ..export import body_record, sansar, sansar_v2_check
-from . import (animation, animation_cache, api_pattern, body, check_tools, drape_record,
+from . import (animation, animation_cache, api_pattern, body, check_tools, drape_record, mannequin_tools,
                sansar_export, shape_object, simulate as simulation, starter_build, state, store)
 
 _FIX = {
@@ -94,20 +94,23 @@ def _defaults(kind):
     values = starters.default_measurements(kind)
     if kind in ("shirt", "hooded_jacket"):
         values["pockets"] = False
+    if kind == "shirt":
+        values["shaping"] = 0.
     return values
 
 
 @_call
 def catalog():
-    units = dict(style="choice", panels="count", flare="ratio", sweep="ratio", pockets="boolean")
+    units = dict(style="choice", panels="count", flare="ratio", sweep="ratio", shaping="ratio", pockets="boolean")
     choices = {}
     for kind, name, _ in starters.STARTER_KINDS:
         values = _defaults(kind)
         choices[kind] = dict(name=name, measurements={
             key: dict(default=value, unit=units.get(key, "m")) for key, value in values.items()})
     return _reply(dict(schema_version=document.SCHEMA_VERSION, starters=choices, fabrics=list(fabrics.PRESETS),
-                       placement_modes=_PLACEMENT, around_body=starters.AROUND_BODY_KINDS,
-                       guides=starters.HUMAN_GUIDE_KINDS, quality_presets=_QUALITY, finding_codes=_FIX))
+                       mannequins=mannequin_tools.NAMES, placement_modes=_PLACEMENT,
+                       around_body=starters.AROUND_BODY_KINDS, guides=starters.HUMAN_GUIDE_KINDS,
+                       quality_presets=_QUALITY, finding_codes=_FIX))
 
 
 def _import_obj(path, name):
@@ -185,33 +188,48 @@ def _load_body(path, name):
 
 
 @contextmanager
-def _body_mesh(source, object_name=None):
+def _body_mesh(source, object_name=None, *, mannequin=None):
     context = bpy.context
     if abs(context.scene.unit_settings.scale_length - 1) > 1e-6:
         raise ValueError("Set Unit Scale to 1.0")
+    if (source is None) == (mannequin is None):
+        raise ValueError("Give either a body source or a mannequin")
     target = context.scene.objects.get(source) if isinstance(source, str) else source
+    if target is None and mannequin is None:
+        mannequin = mannequin_tools.source_name(source)
     imported = ()
-    if target is None or isinstance(target, Path):
+    if mannequin is not None:
+        if object_name is not None:
+            raise ValueError("Use object_name only with a file")
+        if mannequin not in mannequin_tools.NAMES:
+            raise ValueError("Choose a mannequin from " + ", ".join(mannequin_tools.NAMES))
+        if message := mannequin_tools.collection_error(context.collection):
+            raise ValueError(message)
+        target = mannequin_tools.append(context, mannequin)
+    elif target is None or isinstance(target, Path):
         target, imported = _load_body(source, object_name)
-        context.view_layer.update()
     else:
         target = target.original
     try:
+        if imported or mannequin is not None:
+            context.view_layer.update()
         if target.type != "MESH" or store.is_root(target.parent):
             raise ValueError("Choose a mesh other than the garment")
         yield target
     except Exception:
+        if mannequin is not None:
+            mannequin_tools.discard(target)
         for obj in imported:
             bpy.data.objects.remove(obj, do_unlink=True)
         raise
 
 
 @_call
-def use_body(source, object_name=None):
-    """Select an evaluated mesh or import a single body from a file."""
+def use_body(source=None, object_name=None, *, mannequin=None):
+    """Use a scene mesh, a file or a shipped body such as mannequin:female."""
     context = bpy.context
     repairs = []
-    with _body_mesh(source, object_name) as target:
+    with _body_mesh(source, object_name, mannequin=mannequin) as target:
         visible = body.read(context, target, require_closed=False)
         collision = body.read(context, target, report=repairs.append, repeat_report=True)
     context.scene.designblender.body = target

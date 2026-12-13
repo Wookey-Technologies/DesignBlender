@@ -14,7 +14,8 @@ Build or install the native solver as described in the [README](../../README.md)
 From the checkout, save this block as `dress.py` and run
 `blender -b --factory-startup --python-exit-code 1 -P dress.py`.
 Each example starts with an empty scene. It writes five pictures, a fit
-report and a GLB under `build`. The examples use the checkout's sample bodies.
+report and a GLB under `build`. The T-shirt uses the shipped Female mannequin.
+The tail band uses a four-legged animal made by the checkout's sample script.
 
 ```python
 from pathlib import Path
@@ -22,10 +23,10 @@ import json
 import sys
 import bpy
 
-sys.path[:0] = [str(Path.cwd()), str(Path.cwd() / "tests")]
+sys.path.insert(0, str(Path.cwd()))
 import designblender
 from designblender import api
-import odd_avatars
+from docs.agents import sample_bodies
 
 def require(reply):
     for warning in reply["warnings"]:
@@ -45,19 +46,18 @@ def finish(folder, facing):
 
 def shirt(folder):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    form = odd_avatars.skin(odd_avatars.person(), voxel=0.025)
-    require(api.use_body(form))
-    pattern = require(api.new_garment("tshirt", placement="guides"))
+    require(api.use_body("mannequin:female"))
+    pattern = require(api.new_garment("tshirt", {"cuff_girth": 0.34}, placement="guides"))
     assert pattern["placement_used"] == "guides"
     require(api.edit([{"op": "set_particle_distance", "distance": 0.060}]))
     return finish(folder, "-Y")
 
 def tail(folder):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    animal = odd_avatars.build("four legs")
-    require(api.use_body(animal.object))
-    start, end = animal.parts["tail"]
-    wrap = {"mode": "around_body", "start": start.tolist(), "end": end.tolist()}
+    animal, parts = sample_bodies.animal()
+    require(api.use_body(animal))
+    start, end = parts["tail"]
+    wrap = {"mode": "around_body", "start": start, "end": end}
     pattern = require(api.new_garment("tube", placement=wrap))
     assert pattern["placement_used"] == "around_body"
     # The first outline edge of each panel runs along the start ring.
@@ -76,6 +76,12 @@ if __name__ == "__main__":
     finally:
         designblender.unregister()
 ```
+
+Use `api.use_body(mannequin="female")` or `api.use_body(mannequin="male")`
+to add a fresh body and rig at the 3D cursor. Both face `-Y`. To reuse a
+posed mannequin, pass its scene object or name. In Python and CLI sessions
+an exact scene name takes priority over a shortcut like `mannequin:female`.
+Use `body.use --mannequin female` for a fresh rig in a session.
 
 For your own scene, open it with `blender -b body.blend --python-exit-code 1 -P job.py`.
 Leave out the factory resets and sample builders. Register once if
@@ -113,7 +119,7 @@ piece IDs and indices in this pose. Discard vertex indices after remeshing.
 
 ## Choose and edit a pattern
 
-- `catalog()` lists starter IDs, reference defaults and units, guide and
+- `catalog()` lists mannequins, starter IDs, reference defaults and units, guide and
   Around Body support, fabric presets, quality levels and finding codes.
 - `new_garment("shirt", {"ease": 0.14}, "Linen", "guides")` fits a button-front
   shirt. Overrides take precedence over measured values. `"auto"` uses the
@@ -249,29 +255,46 @@ Try `help new`, `help spec`, `search --max-steps` or `search open seam`. Add
 `--json` to help or search for structured output. Method names also work
 as two words. For example, `spec template tshirt` and `spec.template tshirt`
 print the same editable JSON. Use `catalog measurements tshirt` to see
-reference values. Leave out measurements to keep the fitted values. Use
+reference values. In `new`, leave out measurements to keep the fitted values. Use
 JSON booleans for options such as `{"pockets":false}`. For
 structured arguments like `edit` operations, use JSON or `@edits.json`.
 The help examples use shell quoting. On Windows the file form avoids
 quoting the JSON.
 
-Build the solver first. To reproduce the Python examples above, run this
-once from the checkout to write two sample bodies under `build`.
+Build the solver first. For a first trial, save the output of
+`scripts/designblender spec template tshirt` as `shirt.json` and run
+`scripts/designblender build shirt.json`. The template uses
+`"body":"mannequin:female"` and needs no body file. Change it to
+`"mannequin:male"` to try the same pattern on the Male mannequin.
+See `catalog mannequins` for the available names.
 
-```sh
-blender -b --factory-startup --python-exit-code 1 -P docs/agents/sample_bodies.py
-```
+For a button-front shirt, use `spec template shirt`. Save it as `button.json`
+and run `scripts/designblender build button.json` to write `build/button-shirt`.
+With no `measurements` field, a shirt job on either shipped mannequin uses
+a straight cut and 14 cm of ease so the shoulders and sides can sew.
+Switch to a body file and the guides choose the fit. To use the guides on
+a mannequin too, add `"measurements": {}`. Any values you give override
+the fit. Shirt `shaping` runs from 0 for straight sides and sleeves to 1
+for a fitted cut. Pockets force 0. Raising the arms limits shaping to
+`1 - arm_lift`.
+
+The scarf, skirt and tube templates wrap the Female mannequin's neck,
+waist and forearm respectively. When changing bodies, replace the
+`start` and `end` points with world points near the new body's skin.
 
 ### T-shirt
 
-Save this as `build/shirt.json`. Paths in the spec are relative to that file.
-This uses human guides and a coarse 60 mm spacing for a quick trial.
+To match the Python example, create `build` and save this as `build/shirt.json`.
+Paths in the spec are relative to that file.
+Use the 34 cm reference sleeve opening and let the guides fit the rest.
+The 60 mm spacing makes this a coarse trial.
 
 ```json
 {
-  "body": "person.blend",
+  "body": "mannequin:female",
   "starter": "tshirt",
   "placement": "guides",
+  "measurements": {"cuff_girth":0.34},
   "edits": [{"op":"set_particle_distance","distance":0.060}],
   "simulate": {"quality":"Preview"},
   "facing": "-Y",
@@ -284,6 +307,12 @@ scripts/designblender build build/shirt.json
 ```
 
 ### Tail band
+
+Run this once from the checkout to write `build/animal.blend`.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P docs/agents/sample_bodies.py
+```
 
 Save this as `build/tail.json`. The two points follow the sample tail.
 The first edge of each panel holds the start ring in place. For your own
@@ -324,9 +353,10 @@ or checks, 2 means bad input or usage and 3 means an internal error.
 ### Continue a garment
 
 Run `help session` for a sequence of commands. For a fresh draft, run
-`body.use` and `new` in a new folder. Running `new` a second time keeps
-the earlier garment, which can block simulation even though the pictures
-show only the active garment.
+`designblender session fit body.use --mannequin female` and then
+`designblender session fit new tshirt` with a new session folder.
+Running `new` a second time keeps the earlier garment, which can block
+simulation even though the pictures show only the active garment.
 
 Each successful change saves `scene.blend` with its workspaces, body,
 garment placement and drape. A failed simulation leaves the previous pose
