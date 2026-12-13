@@ -30,11 +30,16 @@ areas even if **Check Garment** is clear.
    curved guides and folded collar. Move the garment parent to position
    the whole shirt before checking for body intersections.
 2. Press **F9** to adjust the measurements. The fitted shirt samples the
-   upper chest and shoulder slope. If a slice includes the arms, the
-   shirt uses a lower chest measurement. Check **Chest Girth** against
-   the fullest part of the chest. **Ease** adds room around the chest and half
-   as much around the hem. **Length** runs from the neck at the shoulder
-   to the front hem. **Neck Girth** sets the finished neckline.
+   upper chest, waist and shoulder slope. If a slice includes the arms, the
+   shirt uses a lower chest measurement. On a narrow waist the plain shirt
+   curves inward at the sides and tapers closer to the elbows. The starter
+   keeps more room at the waist if the shirt flares out over the hips.
+   The pocket shirt keeps a relaxed cut so the extra layer on one side
+   doesn't pull the button band sideways.
+   Check **Chest Girth** against the fullest part of the chest.
+   **Ease** adds room around the chest and half as much around the hem.
+   **Length** runs from the neck at the shoulder to the front hem.
+   **Neck Girth** sets the finished neckline.
 3. Check that both sleeves surround the arms. As both arms rise toward a
    T-pose, the starter brings the shoulder seams in toward the joints and
    lowers the sleeve caps to give the underarms more length. The cuffs can
@@ -72,8 +77,9 @@ the sleeves.
 To return to the starting arrangement, select all the shirt pieces and
 use **Placement > Reset**.
 
-The fitted sleeve shape is set when you add the shirt. To fit an older
-shirt to a T-pose with the lower caps, add a new **Shirt** on that body.
+The waist and sleeve shapes are set when you add the shirt. Saved shirts
+keep their cut. To use the new fit or the lower caps for a T-pose, add
+a new **Shirt** on that body.
 On an older shirt saved before sewing, **Simulate** can move an untouched
 sleeve and cuff closer to the wrist so the underarm closes. Your saved
 placement stays the same. If you already moved the sleeve or cuff by hand,

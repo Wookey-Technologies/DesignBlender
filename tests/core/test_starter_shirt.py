@@ -4,7 +4,8 @@ import unittest
 
 import numpy as np
 
-from designblender.core import body_guides, buttons, checks, document, placement, sewing, starter_shirt, starters, tacks
+from designblender.core import body_guides, buttons, checks, curves, document, placement, sewing, starter_shirt, starters, tacks
+from designblender.core.editing import edge_curve
 from designblender.core.starters import _edge_lengths
 from test_starters import _check_garment_geometry, _make_cylinder, _merge_meshes
 
@@ -104,6 +105,48 @@ class ShirtDraftTest(unittest.TestCase):
             neck += guide.location
             _, tilt = starter_shirt._collar_seat(guide, .064, .035, .033, facing, neck, faces)
             self.assertAlmostEqual(math.degrees(tilt), degrees)
+
+    def test_waist_shaping_leaves_room_for_wide_hips(self):
+        guides = starters.draft('shirt').guides
+        torso = next(g for g in guides if g.name == 'Torso')
+        v, t = _make_cylinder(.16, torso.length, n_rings=21)
+        level = v[:, 2] / torso.length + .5
+        v[:, 2] += torso.location[2] + torso.length / 2
+
+        def fit():
+            return starters.measurements_from_guides('shirt', guides, v, t)
+
+        self.assertEqual(fit()['shaping'], 0.)
+        v[(level > .20) & (level < .50), :2] *= .8
+        slim = fit()
+        self.assertGreater(slim['shaping'], .9)
+        # Keep the room to reach over wider hips even with a narrow waist.
+        v[level < .2, :2] *= 1.25
+        self.assertGreater(fit()['hem_girth'], slim['hem_girth'])
+        self.assertEqual(fit()['shaping'], 0.)
+
+    def test_fitted_side_and_sleeve_seams_keep_their_ends(self):
+        for scale in (1., .02):
+            measures = starters.default_measurements('shirt', scale)
+            plain = starter_shirt._named(starters.draft('shirt', **measures))
+            fitted = starters.draft('shirt', shaping=1., **measures)
+            self.assertFalse(checks.check_seam_lengths(fitted).count)
+            by = starter_shirt._named(fitted)
+            for name, index in (('Left Front', 2), ('Back', 2), ('Left Sleeve', 1)):
+                a, b = [edge_curve(p, p.outline[index]) for p in (plain[name], by[name])]
+                np.testing.assert_allclose(a[[0, -1]], b[[0, -1]], atol=1e-7 * scale)
+                self.assertLess(curves.evaluate(b, .5)[0], curves.evaluate(a, .5)[0] - .01 * scale)
+
+    def test_shaping_preserves_room_for_raised_arms_pockets_and_wide_cuffs(self):
+        for measures, pieces in ((dict(arm_lift=1.), ('Left Front', 'Left Sleeve')),
+                                 (dict(pockets=True), ('Left Front', 'Back', 'Left Sleeve')),
+                                 (dict(cuff_girth=.48), ('Left Sleeve',))):
+            straight, fitted = [starter_shirt._named(starters.draft('shirt', shaping=s, **measures))
+                                for s in (0., 1.)]
+            for name in pieces:
+                a, b = straight[name], fitted[name]
+                for edge, other in zip(a.outline, b.outline):
+                    np.testing.assert_allclose(edge_curve(a, edge), edge_curve(b, other))
 
     def test_fitted_cuff_measures_the_forearm_clear_of_the_hand(self):
         guides = starters.draft('shirt').guides
@@ -347,7 +390,7 @@ class ShirtDraftTest(unittest.TestCase):
                     starters.place_on_human_guides(g, 'shirt', guides)
 
     def test_shirt_rejects_impossible_measurements(self):
-        for values in ({'neck_girth': 0}, {'ease': -.01}, {'sleeve_length': 0}, {'arm_lift': 1.1},
+        for values in ({'neck_girth': 0}, {'ease': -.01}, {'sleeve_length': 0}, {'arm_lift': 1.1}, {'shaping': 1.1},
                        {'shoulder_width': .03}, {'armhole_depth': .7}, {'length': .08}):
             with self.subTest(values=values):
                 with self.assertRaises(starters.StarterError):

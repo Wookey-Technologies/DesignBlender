@@ -16,7 +16,8 @@ import designblender
 import odd_avatars
 from designblender import solver
 from designblender.blender import body, drape_run, placement_tools, shape_object, simulate, starter_tools, state, store
-from designblender.core import buttons, checks, folding, meshing, placement, starter_shirt, starters
+from designblender.core import buttons, checks, curves, folding, meshing, placement, starter_shirt, starters
+from designblender.core.editing import edge_curve
 from test_placement_tools import make_standing_body
 
 
@@ -317,6 +318,26 @@ class ShirtPlacementTest(unittest.TestCase):
                 self.assertEqual(fit.call_count, 1)
                 self.assertLessEqual(build.call_count, 2)
                 replay.assert_not_called()
+
+    def test_narrow_waist_keeps_its_shape_on_redo(self):
+        form = odd_avatars.skin(odd_avatars.person())
+        for v in form.data.vertices:
+            if abs(v.co.x) < .18 and .85 < v.co.z < 1.18:
+                v.co.xy *= .75
+        form.data.update()
+        g = self._add_clear_shirt(form)
+
+        def side(garment):
+            p = starter_shirt._named(garment)['Left Front']
+            return edge_curve(p, p.outline[2])
+
+        seam = side(g)
+        self.assertLess(curves.evaluate(seam, .5)[0], (seam[0, 0] + seam[-1, 0]) / 2 - .01)
+        guides, _, skin, _ = starter_tools._try_human_guides(bpy.context, 'shirt')
+        fit = starters.measurements_from_guides('shirt', guides, skin.positions, skin.triangles)
+        self.assertEqual(bpy.ops.designblender.add_starter(
+            kind='shirt', initialized=True, use_guides=True, **fit), {'FINISHED'})
+        np.testing.assert_allclose(side(store.load(state.root(bpy.context))), seam)
 
     def test_saved_starter_keeps_turned_collar_and_curved_placements(self):
         with tempfile.TemporaryDirectory() as tmp:

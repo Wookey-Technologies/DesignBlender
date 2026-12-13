@@ -715,6 +715,7 @@ class _MeasurementProps:
     sleeve_length: FloatProperty(name="Sleeve Length", subtype="DISTANCE", default=0.22, min=0.0001, max=25.0)
     shoulder_drop: FloatProperty(options={"HIDDEN", "SKIP_SAVE"}, default=-1)
     arm_lift: FloatProperty(options={"HIDDEN", "SKIP_SAVE"}, min=0, max=1)
+    shaping: FloatProperty(options={"HIDDEN", "SKIP_SAVE"}, min=0, max=1)
     sleeve_difference: FloatProperty(options={"HIDDEN", "SKIP_SAVE"})
     cuff_girth: FloatProperty(name="Cuff Girth", subtype="DISTANCE", default=0.34, min=0.0001, max=25.0)
     outseam: FloatProperty(name="Outseam", subtype="DISTANCE", default=1.00, min=0.0001, max=50.0)
@@ -828,7 +829,8 @@ class _MeasurementProps:
                 "ease": self.ease,
             }
         if k == "shirt":
-            values = {name: getattr(self, name) for name in (*_SHIRT_FIELDS, "arm_lift", "sleeve_difference", "pockets")}
+            fields = (*_SHIRT_FIELDS, "arm_lift", "sleeve_difference", "shaping", "pockets")
+            values = {name: getattr(self, name) for name in fields}
             if self.shoulder_drop >= 0:
                 values["shoulder_drop"] = self.shoulder_drop
             return values

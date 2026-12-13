@@ -53,8 +53,16 @@ def check_fit(garment, mesh, x, vertices, triangles):
     offsets = (holes - torso.location) @ across
     print('Buttonhole offsets across body (mm)', np.round(1000 * offsets, 1))
     assert len(offsets) == 6 and np.ptp(offsets) < .012 * height, 'Button row veers sideways'
+    # A straight row of holes can hide a gap between the two fronts.
+    under = pieces['Right Front']
+    by_hole = {b.hole: b for b in under.buttons if b.fastened}
+    assert all(h.id in by_hole for h in front.buttonholes), 'Front button unfastened'
+    row = [by_hole[h.id] for h in front.buttonholes]
+    distances = np.linalg.norm(placed(under, [b.position for b in row]) - holes, axis=1)
+    print('Button to hole distances (mm)', np.round(1000 * distances, 1))
+    assert all(d < b.diameter for b, d in zip(row, distances)), 'Button pulled away from its hole'
     # Both outlines start at the bottom corner of the button band.
-    left, right = [placed(p, [p.points[p.outline[0].start]])[0] for p in (front, pieces['Right Front'])]
+    left, right = [placed(p, [p.points[p.outline[0].start]])[0] for p in (front, under)]
     assert (right - left) @ np.cross([0., 0., 1.], forward) > 0, 'Fronts part at the hem'
     assert abs(left[2] - right[2]) < .01 * height, 'One front rides up at the hem'
     skin = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist(), all_triangles=True)
@@ -62,6 +70,19 @@ def check_fit(garment, mesh, x, vertices, triangles):
     print('Buttonhole distances (mm)', np.round(1000 * gaps, 1))
     assert gaps[4] < .04 * height, 'Waist hangs too far from the body'
     assert gaps[4] - (gaps[3] + gaps[5]) / 2 < .01 * height, 'Peak at the fifth button'
+
+    if 'Left Pocket' in pieces:
+        pocket = pieces['Left Pocket']
+        opening = pocket.outline[-1]
+        a, b = placed(pocket, [pocket.points[opening.start], pocket.points[opening.end]])
+        width = np.linalg.norm(a - b)
+        rise = abs(a[2] - b[2])
+        panel = mesh.triangle_piece == indices['Left Front']
+        chest = BVHTree.FromPolygons(x.tolist(), mesh.triangles[panel].tolist(), all_triangles=True)
+        gap = max(chest.find_nearest(p)[3] for p in x[mesh.vertex_piece == indices['Left Pocket']])
+        print('Pocket rise and largest gap (mm)', np.round(1000 * np.array([rise, gap]), 1))
+        assert rise < .06 * width, 'Pocket opening tilts'
+        assert gap < .12 * width, 'Pocket lifts off the chest'
 
     for side in ('Left', 'Right'):
         sleeve = pieces[side + ' Sleeve']
