@@ -9,12 +9,12 @@ from unittest.mock import patch
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
-from mathutils.bvhtree import BVHTree
+from mathutils import Matrix
 
 import designblender
+import dressing
 import odd_avatars
-from designblender import solver
+from designblender import api, solver
 from designblender.blender import (
     body, drape_run, placement_tools, shape_object, simulate, start_clearance, starter_tools, state, store,
 )
@@ -30,10 +30,10 @@ class ShirtPlacementTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
         state.selection.clear()
 
-    def _add_clear_shirt(self, form):
+    def _add_clear_shirt(self, form, **measurements):
         bpy.context.view_layer.update()
         bpy.context.scene.designblender.body = form
-        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt', **measurements), {'FINISHED'})
         root = state.root(bpy.context)
         g = store.load(root)
         mesh, x, _ = shape_object.starting_shape(root, g)
@@ -50,26 +50,54 @@ class ShirtPlacementTest(unittest.TestCase):
             height = sleeve.points[cap.end][1] - sleeve.points[cap.start][1]
             self.assertLess(height, arm.start_radius)
 
-    def _preview_shirt(self, form):
-        g = self._add_clear_shirt(form)
+    def _preview_shirt(self, form, **measurements):
+        g = self._add_clear_shirt(form, **measurements)
         root = state.root(bpy.context)
         settings = bpy.context.scene.designblender_simulation
         settings.quality = 'PREVIEW'
         mesh, x, _ = shape_object.starting_shape(root, g, spacing_scale=settings.spacing / 100)
         return g, mesh, x, body.read(bpy.context, form)
 
+    def test_lowered_arms_clear_the_back_at_add_and_preview(self):
+        form = odd_avatars.skin(odd_avatars.person(arm_angle=20))
+        for degrees in (0, 45, 180):
+            with self.subTest(degrees=degrees):
+                form.rotation_euler.z = math.radians(degrees)
+                _, mesh, x, skin = self._preview_shirt(form)
+                self.assertFalse(checks.check_cloth_crossings(x, mesh.triangles).count)
+                self.assertFalse(checks.check_surface_crossings(x, mesh.triangles, skin.positions, skin.triangles).count)
+                self.assertFalse(checks.check_body_penetration(skin.positions, skin.triangles, x).count)
+
+    def test_straight_female_shirt_settles_at_preview_after_replacing_poplin(self):
+        bpy.ops.designblender.add_mannequin(kind='FEMALE')
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt', shaping=0), {'FINISHED'})
+        self.assertEqual(bpy.ops.designblender.apply_fabric_preset(preset='Cotton Poplin'), {'FINISHED'})
+        preview = api.simulate(quality='Preview')
+        self.assertTrue(preview['ok'], preview['problems'])
+        self.assertTrue(preview['result']['settled'])
+        self.assertEqual(preview['result']['open_seams'], 0)
+        checked = api.check()
+        self.assertTrue(checked['ok'], checked['problems'])
+
     def test_preview_stitches_pass_between_the_sleeves_and_the_back(self):
         bpy.ops.designblender.add_mannequin(kind='FEMALE')
-        g, mesh, x, skin = self._preview_shirt(bpy.context.scene.designblender.body)
+        self._check_preview_stitches(bpy.context.scene.designblender.body)
 
+    def test_extra_ease_in_the_mannequin_template_keeps_the_sleeve_stitches_clear(self):
+        for kind in ('FEMALE', 'MALE'):
+            with self.subTest(kind=kind):
+                bpy.ops.designblender.add_mannequin(kind=kind)
+                self._check_preview_stitches(bpy.context.scene.designblender.body, ease=.14, shaping=0.)
+
+    def _check_preview_stitches(self, form, **measurements):
+        g, mesh, x, skin = self._preview_shirt(form, **measurements)
         # The panels can be clear while their stitches run through an arm.
         names = [g.piece(pid).name for pid in mesh.pieces]
         sleeves = np.array([name.endswith(' Sleeve') for name in names])
         sleeve_faces = mesh.triangles[sleeves[mesh.triangle_piece]]
         back_faces = mesh.triangles[mesh.triangle_piece == names.index('Back')]
-        sides = [BVHTree.FromPolygons(p.tolist(), f.tolist(), all_triangles=True)
-                 for p, f in ((x, sleeve_faces), (skin.positions, skin.triangles))]
-        back = BVHTree.FromPolygons(x.tolist(), back_faces.tolist(), all_triangles=True)
+        sides = [dressing.stitch_tree(x, sleeve_faces), dressing.stitch_tree(skin.positions, skin.triangles)]
+        back = dressing.stitch_tree(x, back_faces)
         checked = set()
         for chain in mesh.chains:
             a, b = (names[mesh.vertex_piece[row[0]]] for row in (chain.a, chain.b))
@@ -80,10 +108,7 @@ class ShirtPlacementTest(unittest.TestCase):
             else:
                 continue
             checked.add(a)
-            for start, end in zip(x[chain.a], x[chain.b]):
-                delta = Vector(end - start)
-                for tree in trees:
-                    self.assertIsNone(tree.ray_cast(Vector(start), delta.normalized(), delta.length)[0], a)
+            dressing.assert_stitches_clear(self, x, chain, *trees)
         self.assertEqual(checked, {'Left Front', 'Right Front', 'Left Sleeve', 'Right Sleeve'})
 
     def test_preview_sews_the_shirt_from_a_noisy_start(self):
@@ -132,6 +157,29 @@ class ShirtPlacementTest(unittest.TestCase):
         for arm in store.load(original).guides:
             if arm.name.endswith(' Arm'):
                 np.testing.assert_allclose(guides[arm.name].rotation, arm.rotation)
+
+    def test_reusing_fitted_guides_keeps_both_sleeves_outside_the_mannequin(self):
+        scene = bpy.context.scene
+        scene.designblender_placement.facing = 'NEG_Y'
+        bpy.ops.designblender.add_mannequin(kind='MALE')
+        form = scene.designblender.body
+        self._add_clear_shirt(form)
+        first = state.root(bpy.context)
+        scene.designblender.body = None
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        root = state.root(bpy.context)
+        self.assertNotEqual(first, root)
+        for obj in (first, *first.children_recursive):
+            obj.hide_set(True)
+        scene.designblender.body = form
+        bpy.context.view_layer.update()
+        skin = body.read(bpy.context, form)
+        scene.designblender_simulation.quality = 'PREVIEW'
+        for scale in (1, scene.designblender_simulation.spacing / 100):
+            with self.subTest(scale=scale):
+                mesh, x, _ = shape_object.starting_shape(root, store.load(root), spacing_scale=scale)
+                self.assertFalse(checks.check_body_penetration(skin.positions, skin.triangles, x).count)
+                self.assertFalse(checks.check_surface_crossings(x, mesh.triangles, skin.positions, skin.triangles).count)
 
     def test_add_clears_both_fronts_without_separating_the_buttons(self):
         for spec in (dict(arm_angle=18), dict(arm_angle=60, arm_r=.07)):

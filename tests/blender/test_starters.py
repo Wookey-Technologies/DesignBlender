@@ -371,8 +371,6 @@ class StarterBlenderTest(unittest.TestCase):
                 self.assertNotIn('inside the body', self._start_warnings(root, skin))
 
     def _check_tshirt_stitches(self, form, *, check_skin=True):
-        from mathutils.bvhtree import BVHTree
-
         root = state.root(bpy.context)
         garment = store.load(root)
         mesh, positions, _ = shape_object.starting_shape(root, garment)
@@ -382,17 +380,14 @@ class StarterBlenderTest(unittest.TestCase):
         # the sleeves and caught a fold at the bottom of each armhole.
         sleeves = np.array(['Sleeve' in garment.piece(pid).name for pid in mesh.pieces])
         faces = mesh.triangles[sleeves[mesh.triangle_piece]]
-        trees = [BVHTree.FromPolygons(positions.tolist(), faces.tolist(), all_triangles=True)]
+        trees = [dressing.stitch_tree(positions, faces)]
         if check_skin:
-            trees.append(BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True))
+            trees.append(dressing.stitch_tree(skin.positions, skin.triangles))
         bodice = [chain for chain in mesh.chains
                   if not sleeves[mesh.vertex_piece[[chain.a[0], chain.b[0]]]].any()]
         self.assertEqual(len(bodice), 4)
         for chain in bodice:
-            for a, b in zip(positions[chain.a], positions[chain.b]):
-                delta = Vector(b - a)
-                for tree in trees:
-                    self.assertIsNone(tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0], chain.seam)
+            dressing.assert_stitches_clear(self, positions, chain, *trees)
         return garment, mesh, positions, skin
 
     def test_tshirt_upper_sleeve_clears_the_stitches_even_when_the_cuff_does(self):
@@ -464,13 +459,10 @@ class StarterBlenderTest(unittest.TestCase):
         return root, garment, mesh, points
 
     def _check_trouser_seams(self, mesh, points, skin):
-        from mathutils.bvhtree import BVHTree
-        tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
+        tree = dressing.stitch_tree(skin.positions, skin.triangles)
         self.assertEqual(len(mesh.chains), 6)
         for chain in mesh.chains:
-            for a, b in zip(points[chain.a], points[chain.b]):
-                delta = Vector(b - a)
-                self.assertIsNone(tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0], chain.seam)
+            dressing.assert_stitches_clear(self, points, chain, tree)
 
     def test_trousers_align_even_on_a_small_turn_before_sewing(self):
         form = make_remeshed_body(degrees=6)

@@ -8,11 +8,9 @@ import bpy
 import numpy as np
 
 import designblender
+import dressing
 import odd_avatars
 from designblender.blender import body, fold_tools, shape_object, starter_tools, state, store
-from mathutils import Vector
-from mathutils.bvhtree import BVHTree
-
 from designblender.core import body_guides, checks, colorways, placement, starter_jacket, starters, surface_seams
 from test_fold_tools import make_fold
 from test_placement_tools import make_remeshed_body
@@ -275,17 +273,14 @@ class JacketStarterTest(unittest.TestCase):
         loaded = state.root(bpy.context)
         self.assertEqual(len(fold_tools.folded(loaded)), 1)
         garment, mesh, positions, skin = self._clear(human, loaded)
-        tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
+        tree = dressing.stitch_tree(skin.positions, skin.triangles)
         checked = set()
         for chain in mesh.chains:
             a, b = (garment.piece(mesh.pieces[mesh.vertex_piece[ids[0]]]).name for ids in (chain.a, chain.b))
             if a != b or not a.endswith(('Sleeve', 'Cuff')):
                 continue
             checked.add(a)
-            for start, end in zip(positions[chain.a], positions[chain.b]):
-                delta = Vector(end - start)
-                self.assertLess(delta.length, .02, a)
-                self.assertIsNone(tree.ray_cast(Vector(start), delta.normalized(), delta.length)[0], a)
+            dressing.assert_stitches_clear(self, positions, chain, tree, max_length=.02)
         self.assertEqual(checked, {'Left Sleeve', 'Right Sleeve', 'Left Cuff', 'Right Cuff'})
 
     def test_modest_rotations_start_clear(self):
@@ -375,17 +370,14 @@ class JacketStarterTest(unittest.TestCase):
                     expected += (0.0 if pid in reset_ids else 0.4) * np.array([0, 0, 1])
                     np.testing.assert_allclose(after.positions[own], expected, atol=2e-7)
                 skin = body.read(bpy.context, human, require_closed=True)
-                tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
+                tree = dressing.stitch_tree(skin.positions, skin.triangles)
                 mesh, positions, _ = shape_object.starting_shape(root, garment)
                 for chain in mesh.chains:
                     a, b = (mesh.pieces[mesh.vertex_piece[ids[0]]] for ids in (chain.a, chain.b))
                     if a != b or a not in reset_ids or not garment.piece(a).name.endswith(('Sleeve', 'Cuff')):
                         continue
                     self.assertLess(np.linalg.norm(positions[chain.a] - positions[chain.b], axis=1).max(), 0.02)
-                    for start, end in zip(positions[chain.a], positions[chain.b]):
-                        delta = end - start
-                        length = float(np.linalg.norm(delta))
-                        self.assertIsNone(tree.ray_cast(Vector(start), Vector(delta / length), length)[0])
+                    dressing.assert_stitches_clear(self, positions, chain, tree)
 
     def test_jacket_without_human_guides_uses_the_cursor(self):
         bpy.ops.mesh.primitive_cube_add(size=0.8)

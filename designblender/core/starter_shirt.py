@@ -847,15 +847,18 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
         if vertices is not None:
             axis = rotation[:, 2]
             if close_fit:
-                # Wrap at least two thirds of a turn under the arm. Where
-                # the side reaches past the arm guide, move the narrower
-                # sleeve out and down so its seam misses the back.
+                # Wrap most of the sleeve under the arm. Leave the edges
+                # short of the side seam, even with extra ease.
                 width = np.ptp([p[0] for p in sleeve.points.values()])
-                limit = width / (math.tau * (2 / 3))
+                limit = width / (0.65 * math.tau)
                 if guide.start_radius > limit:
+                    # Move past the back by up to one mesh interval. More
+                    # would pull the cuff too far down the wrist.
                     inset = underarm - abs(guide.location[0] - torso.location[0])
-                    slide = min(guide.start_radius - limit, max(0., inset))
-                    guide.start_radius = limit
+                    slide = min(garment.particle_distance, max(0., inset))
+                    # Other starters measure the arm from its fitted guide.
+                    guide = replace(guide, id=garment.new_id("guide"), name=sleeve.name, start_radius=limit)
+                    garment.guides.append(guide)
             # Split the offset of a bent arm between the elbow and wrist.
             wrist = np.asarray(guide.location) + 0.95 * guide.length * axis
             section = _around((vertices, triangles), wrist, axis, 0.25 * guide.length)
@@ -968,25 +971,34 @@ def folds(garment):
     return [seam.id] if seam is not None else []
 
 
-def _clear_fronts(garment, mesh, positions, skin):
-    """Move the placket as one so clearance keeps the button overlap and pocket."""
-    guide = next((g for g in garment.guides if g.name == 'Placket'), None)
-    if guide is None or skin is None:
-        return
-    fronts = [p for p in garment.pieces if p.placement.guide == guide.id]
-    around = sum(p.placement.around for p in fronts if p.name.endswith(' Front')) / 2
-    step = 0.025 * guide.start_radius * placement.guide_frame(guide, around, 0)[3]
-    ids = [mesh.pieces.index(p.id) for p in fronts]
+def _clear_panels(garment, mesh, positions, skin, guide):
+    """Keep the two fronts and pocket together, and each sleeve with its cuff."""
+    panels = [p for p in garment.pieces if p.placement.guide == guide.id]
+    ids = [mesh.pieces.index(p.id) for p in panels]
     own = np.isin(mesh.vertex_piece, ids)
     moving = np.isin(mesh.triangle_piece, ids)
+    if guide.name == 'Placket':
+        around = sum(p.placement.around for p in panels if p.name.endswith(' Front')) / 2
+        name = 'fronts'
+    else:
+        # A low sleeve can cross the back even after both clear the body.
+        if not checks.check_cloth_crossings(positions, mesh.triangles, moving=moving).count:
+            return
+        around = panels[0].placement.around
+        name = 'sleeve'
+    step = 0.025 * guide.start_radius * placement.guide_frame(guide, around, 0)[3]
     start = positions[own]
     for distance in range(17):
         delta = distance * step
         positions[own] = start + delta
         if not placement_blocked(mesh, positions, moving, skin, 0.008 * guide.length):
-            guide.location = tuple(map(float, guide.location + delta))
+            if guide.name == 'Placket':
+                guide.location = tuple(map(float, guide.location + delta))
+            else:
+                for piece in panels:
+                    piece.placement.location = tuple(map(float, piece.placement.location + delta))
             return
-    raise StarterError("Cannot clear the shirt fronts. " + MANUAL_PLACEMENT)
+    raise StarterError(f"Cannot clear the shirt {name}. " + MANUAL_PLACEMENT)
 
 
 def seat_collar(garment, mesh, vertices=None, triangles=None):
@@ -1002,8 +1014,14 @@ def seat_collar(garment, mesh, vertices=None, triangles=None):
         own = mesh.vertex_piece == i
         positions[own] = placement.positions(garment, piece, mesh.rest[own])
     skin = prepare_body_clearance(vertices, triangles) if vertices is not None else None
-    _clear_fronts(garment, mesh, positions, skin)
     if skin is not None:
+        placket = next((g for g in garment.guides if g.name == 'Placket'), None)
+        if placket is not None:
+            _clear_panels(garment, mesh, positions, skin, placket)
+        sleeves = {p.placement.guide for p in garment.pieces if p.name.endswith(' Sleeve')}
+        for guide in garment.guides:
+            if guide.id in sleeves:
+                _clear_panels(garment, mesh, positions, skin, guide)
         vertices, triangles = skin.verts, skin.tris
     ids = folds(garment)
     angle = folding.signed(garment, ids[0])
