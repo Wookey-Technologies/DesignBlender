@@ -4,12 +4,61 @@ import unittest
 
 import numpy as np
 
-from designblender.core import buttons, checks, document, placement, sewing, starter_shirt, starters, tacks
+from designblender.core import body_guides, buttons, checks, document, placement, sewing, starter_shirt, starters, tacks
 from designblender.core.starters import _edge_lengths
 from test_starters import _check_garment_geometry, _make_cylinder, _merge_meshes
 
 
 class ShirtDraftTest(unittest.TestCase):
+    def test_raised_arms_move_sleeve_length_from_the_cap_to_the_underarm(self):
+        guides = starters.draft('shirt').guides
+        arms = [g for g in guides if g.name.endswith(' Arm')]
+        caps = []
+        for angle in (0, 45, 67.5, 75, 90):
+            for arm in arms:
+                x = math.copysign(math.sin(math.radians(angle)), arm.location[0])
+                arm.rotation = body_guides._limb_rotation((x, 0., -math.cos(math.radians(angle))))
+            fit = starters.measurements_from_guides('shirt', guides)
+            if angle == 67.5:
+                self.assertAlmostEqual(fit['arm_lift'], .5)
+            g = starters.draft('shirt', **fit)
+            by = starter_shirt._named(g)
+            sleeve = by['Left Sleeve']
+            cap = sleeve.outline[2]
+            caps.append(sleeve.points[cap.end][1] - sleeve.points[cap.start][1])
+            self.assertFalse(checks.check_seam_lengths(g).count)
+        self.assertTrue(all(a > b for a, b in zip(caps[1:], caps[2:])))
+        self.assertLess(caps[-1], caps[0] / 3)
+        # With the arm straight out both sides must reach the wrist.
+        underarm = _edge_lengths(sleeve)[1] + _edge_lengths(by['Left Cuff'])[1]
+        self.assertAlmostEqual(underarm, arms[0].length, delta=.04)
+        self.assertAlmostEqual(fit['sleeve_length'], arms[0].length, delta=.04)
+        self.assertAlmostEqual(fit['shoulder_width'], 2 * abs(arms[0].location[0]), delta=.02)
+
+    def test_one_raised_arm_keeps_the_extra_reach_for_a_tall_cap(self):
+        guides = starters.draft('shirt').guides
+        left = next(g for g in guides if g.name == 'Left Arm')
+        # Halfway through the last 30 degrees, avoid giving the raised
+        # sleeve the full allowance for a horizontal arm.
+        angle = math.radians(75)
+        left.rotation = body_guides._limb_rotation((math.sin(angle), 0., -math.cos(angle)))
+        partial = starters.measurements_from_guides('shirt', guides)
+        left.rotation = body_guides._limb_rotation((1., 0., 0.))
+        fit = starters.measurements_from_guides('shirt', guides)
+        self.assertGreater(fit['sleeve_difference'], .02)
+        self.assertGreater(partial['sleeve_difference'], 0.)
+        self.assertLess(partial['sleeve_difference'], .6 * fit['sleeve_difference'])
+        self.assertEqual(fit['arm_lift'], 0.)
+        self.assertFalse(checks.check_seam_lengths(starters.draft('shirt', **fit)).count)
+
+    def test_miniature_shirt_keeps_the_same_cap_proportions(self):
+        widths = []
+        for scale in (1., .02):
+            g = starters.draft('shirt', **starters.default_measurements('shirt', scale), arm_lift=1.)
+            sleeve = starter_shirt._named(g)['Left Sleeve']
+            widths.append(np.ptp([p[0] for p in sleeve.points.values()]) / scale)
+        self.assertAlmostEqual(*widths, delta=1e-5)
+
     def test_stand_meets_at_back_and_overlaps_at_button(self):
         for scale in (.03, 1., 4.):
             g = starters.draft('shirt', **starters.default_measurements('shirt', scale))
@@ -298,7 +347,7 @@ class ShirtDraftTest(unittest.TestCase):
                     starters.place_on_human_guides(g, 'shirt', guides)
 
     def test_shirt_rejects_impossible_measurements(self):
-        for values in ({'neck_girth': 0}, {'ease': -.01}, {'sleeve_length': 0},
+        for values in ({'neck_girth': 0}, {'ease': -.01}, {'sleeve_length': 0}, {'arm_lift': 1.1},
                        {'shoulder_width': .03}, {'armhole_depth': .7}, {'length': .08}):
             with self.subTest(values=values):
                 with self.assertRaises(starters.StarterError):

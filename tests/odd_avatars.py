@@ -44,7 +44,8 @@ class Shape:
 
 
 def person(leg=.80, trunk=.60, wide=.16, deep=.10, neck=.10, neck_r=.05, head=.11, arm=.56,
-           arm_angle=35., arm_r=.04, leg_r=.07, stance=.09, belly=0., lean=0., left=1., left_leg=1.):
+           arm_angle=35., arm_r=.04, leg_r=.07, stance=.09, belly=0., lean=0., left=1., left_leg=1.,
+           right_arm_angle=None):
     """A standing person. `arm_angle` is degrees away from hanging; `left` scales the left arm."""
     s = Shape()
     hip, top = leg, leg + trunk
@@ -63,7 +64,7 @@ def person(leg=.80, trunk=.60, wide=.16, deep=.10, neck=.10, neck_r=.05, head=.1
     s.ball(tip + Vector((0, forward(top) * .2, head * .8)), (head * .85, head * .95, head * 1.1))
     for x in (-1, 1):
         reach = arm * (left if x > 0 else 1.)
-        angle = math.radians(arm_angle)
+        angle = math.radians(right_arm_angle if x < 0 and right_arm_angle is not None else arm_angle)
         start = Vector((x * (wide - .01), forward(top - .08), top - arm_r - .04))
         along = Vector((x * math.sin(angle), 0, -math.cos(angle)))
         s.limb(start, start + along * reach * .5, start + along * reach, radii=(arm_r * 1.15, arm_r, arm_r * .8))
