@@ -191,6 +191,9 @@ def simulation_refusal(context, run, error):
     meshes = {m.root: m.mesh_data for m in run.members}
     local = _locate(context, run.entries, meshes, data, inside or found, blocked is not None)
     _findings = [local]
+    owner = local.detail["root"]
+    source = meshes.get(owner) or shape_object.read(shape_object.find(bpy.data.objects[owner]))
+    run.refusal = _plain_finding(local, source)
     _remember_stamp(context)
     _marks = (local.detail['marks'], np.empty((0, 3)))
     advice = ('Move the marked cloth apart in 3D, or place the pieces again'
@@ -541,6 +544,75 @@ def _check_join(context, root, garment, mesh, positions, surface, findings):
         findings.append(local)
 
 
+def check_surfaces(context, root, positions, frame):
+    """Use the recorded pose and collision shells together during playback."""
+    from . import animation_cache
+    target = context.scene.designblender.body
+    obj = shape_object.find(root)
+    cached = frame is not None and animation_cache.enabled(obj)
+    if cached:
+        positions = animation_cache.positions(obj, frame, clamp=True)
+        # Static repairs can enlarge overlapping parts such as walking legs.
+        surface = _animation_body(context, target, animation_cache.record(obj)['start']) if target else None
+    else:
+        surface = body.read(context, target) if target is not None else None
+    return positions, surface, cached
+
+
+def collect(context, root, *, display=False):
+    """Run Check Garment. Only the operator publishes results for drawing."""
+    global _findings
+    garment = store.load(root)
+    member = simulate.member(root)
+    if member is not None:
+        garment, mesh, positions = member.garment, member.drag.mesh, member.drag.positions
+    else:
+        mesh, positions = _check_shape(root, garment)
+    if not mesh.pieces:
+        raise placement.PlacementError("Place at least one piece in 3D first")
+    frame = context.scene.frame_current_final if member is None else None
+    positions, b_mesh, cached = check_surfaces(context, root, positions, frame)
+    findings = checks.run_all(garment, mesh, positions,
+                              b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
+    if len(outfit.choices(context.scene, root)) > 1:
+        findings.append(outfit.crossings(context.scene, root, mesh, positions, frame=frame))
+    if member is None and not cached:
+        _check_join(context, root, garment, mesh, positions, b_mesh, findings)
+    if member is None:
+        findings.extend(finish_checks.findings(context, root, b_mesh))
+    if display:
+        _findings = findings
+        _mark_findings(mesh, positions)
+        _remember_stamp(context)
+        context.scene.designblender_checks.show_previous = False
+        state.redraw(context)
+    result = []
+    for finding in findings:
+        owner = finding.detail.get("root", root.name)
+        source = mesh if owner == root.name else shape_object.read(shape_object.find(bpy.data.objects[owner]))
+        result.append(_plain_finding(finding, source))
+    return result
+
+
+def _plain_finding(finding, mesh):
+    # Marks are for the viewport. Vertex numbers refer to this exact pose.
+    def plain(value):
+        if isinstance(value, (np.ndarray, np.generic)):
+            return value.tolist()
+        if isinstance(value, (tuple, list)):
+            return [plain(item) for item in value]
+        if isinstance(value, dict):
+            return {key: plain(item) for key, item in value.items()}
+        return value
+
+    detail = {key: plain(value) for key, value in finding.detail.items() if key != 'marks'}
+    indices = finding.vertices
+    pieces = [mesh.pieces[i] for i in np.unique(mesh.vertex_piece[indices])] if len(indices) else []
+    return dict(kind=finding.kind, label=finding.label, message=finding.message,
+                count=int(finding.count), skipped=bool(finding.skipped), pieces=pieces,
+                vertices=indices.tolist(), triangles=finding.triangles.tolist(), detail=detail)
+
+
 class DESIGNBLENDER_OT_check_garment(Operator):
     """Run all geometry and sewing checks on the current garment"""
 
@@ -555,48 +627,11 @@ class DESIGNBLENDER_OT_check_garment(Operator):
         return True
 
     def execute(self, context):
-        global _findings
-        root = state.root(context)
-        garment = store.load(root)
         try:
-            if simulate._operator is not None:
-                member = next((m for m in simulate._operator.members if m.root == root.name), None)
-            else:
-                member = None
-            if member is not None:
-                garment, mesh, positions = member.garment, member.drag.mesh, member.drag.positions
-            else:
-                mesh, positions = _check_shape(root, garment)
-            if not mesh.pieces:
-                raise placement.PlacementError("Place at least one piece in 3D first")
-            target = context.scene.designblender.body
-            from . import animation_cache
-            obj = shape_object.find(root)
-            frame = context.scene.frame_current_final if member is None else None
-            cached = frame is not None and animation_cache.enabled(obj)
-            if cached:
-                # Check the same pose and shells as the recording. A static body
-                # repair can enlarge overlapping parts such as walking legs.
-                positions = animation_cache.positions(obj, frame, clamp=True)
-                b_mesh = _animation_body(context, target, animation_cache.record(obj)['start']) if target else None
-            else:
-                b_mesh = body.read(context, target) if target is not None else None
-            findings = checks.run_all(garment, mesh, positions,
-                                      b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
-            if len(outfit.choices(context.scene, root)) > 1:
-                findings.append(outfit.crossings(context.scene, root, mesh, positions, frame=frame))
-            if member is None and not cached:
-                _check_join(context, root, garment, mesh, positions, b_mesh, findings)
+            collect(context, state.root(context), display=True)
         except (solver.SolverError, meshing.MeshError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        _findings = findings
-        if member is None:
-            _findings.extend(finish_checks.findings(context, root, b_mesh))
-        _mark_findings(mesh, positions)
-        _remember_stamp(context)
-        context.scene.designblender_checks.show_previous = False
-        state.redraw(context)
         return {"FINISHED"}
 
 

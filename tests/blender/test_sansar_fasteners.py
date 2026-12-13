@@ -75,7 +75,7 @@ class FastenerExportTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 path = Path(folder, "keep.glb")
                 path.write_bytes(b'existing')
-                for facing in ('-Y', '+Y'):
+                for facing in ('-Y', '+Y', '-X', '+X'):
                     with self.assertRaisesRegex(sansar_export.ExportError, f'{name}.*crosses the body'):
                         sansar_export.export(bpy.context, root, str(path), facing=facing)
                     self.assertEqual(path.read_bytes(), b'existing')

@@ -42,15 +42,14 @@ class DrapeRecordTest(unittest.TestCase):
         return drape_record.read(self.obj.data)
 
     def start(self):
-        operator = SimpleNamespace(report=Mock())
-        operator._changed = lambda context: simulate.DESIGNBLENDER_OT_simulate._changed(operator, context)
-        operator._finish = lambda *args, **kwargs: simulate.DESIGNBLENDER_OT_simulate._finish(operator, *args, **kwargs)
+        operator = simulate.Run()
+        operator.report = Mock()
         runner = Mock(state="running", steps=3, shown_steps=3, substeps=120,
                       shown_scale=1.0, shown_steam=None, tight=False, fit_target=1.0,
                       hanging=False, stopping=False, hang_warning="")
         runner.take_positions.return_value = self.positions
         with patch.object(simulate, "Runner", return_value=runner), patch.object(simulate.solver, "backend"):
-            simulate.DESIGNBLENDER_OT_simulate._start(operator, bpy.context)
+            operator._start(bpy.context)
         self.obj = shape_object.find(self.root)
         return operator, runner
 

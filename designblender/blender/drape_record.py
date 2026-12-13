@@ -1,14 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 """The body used for a drape, saved beside the cloth's vertex positions."""
 
+import hashlib
+
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
 from ..core import checks, measure
 from ..export import body_record
 
+CLOTH_KEY = "designblender_settled_cloth"
 _PROPERTY = "designblender_drape_body"
 _WITHOUT_BODY = "designblender_draped_without_body"
+
+
+def cloth_key(document, shape):
+    """Detect edits to the pattern, pose or surface after a settled run."""
+    digest = hashlib.sha256(document.encode())
+    digest.update(repr(shape.pieces).encode())
+    for values in (shape.vertex_piece, shape.rest, shape.triangles, shape.positions):
+        digest.update(values.tobytes())
+    return digest.hexdigest()
 
 
 def clearance(body, positions):

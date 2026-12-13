@@ -427,10 +427,11 @@ class SansarExportBlenderTest(unittest.TestCase):
         before = _datablock_counts()
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "op.glb")
-            res = bpy.ops.designblender.export_sansar(filepath=path, facing="-Y")
-            self.assertEqual(res, {"FINISHED"})
-            doc = sansar_v2_check.check(Path(path).read_bytes())
-            self.assertEqual(doc['extensions']['SANSAR_cloth']['schemaVersion'], 2)
+            for facing in ("-Y", "+X", "-X"):
+                res = bpy.ops.designblender.export_sansar(filepath=path, facing=facing)
+                self.assertEqual(res, {"FINISHED"})
+                doc = sansar_v2_check.check(Path(path).read_bytes())
+                self.assertEqual(doc['extensions']['SANSAR_cloth']['schemaVersion'], 2)
         self.assertEqual(_datablock_counts(), before)
 
     def test_selected_object_in_another_scene_does_not_leak(self):

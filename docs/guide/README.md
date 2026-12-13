@@ -27,6 +27,7 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 - [Hooded jacket](hooded-jacket.md) — a zipped starter with a shaped hood and rib bands.
 - [Sew a skirt zipper through the waistband](skirt-zipper.md) — pair the opening across four pieces and make room for a lining.
 - [Dress any body](any-body.md) — a neck tube on a four-legged form, with free placement.
+- [Make clothes in background Blender](agents.md) — script a T-shirt and a tail band, check the fit and export.
 - [Make three colorways](colorways.md) — compare looks on one drape and choose them for export.
 - [Loose Sansar test garments](../../test-garments/README.md) — sample patterns, cloth-only v2 files and rebuild steps for the published reference bodies.
 - [Three sizes of a T-shirt](three-sizes.md) — make and check a set of named sizes.
