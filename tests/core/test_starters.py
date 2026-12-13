@@ -278,6 +278,15 @@ class StarterDraftingTest(unittest.TestCase):
             self.assertEqual(len(tee.seams), 12)
             self.assertEqual(len(tee.pairs), 2)
 
+    def test_free_tshirt_underarms_start_outside_the_bodice(self):
+        for hem in (.98, 1.24):
+            garment = starters.draft_tshirt(hem_girth=hem)
+            panels = [placement.positions(garment, p, list(p.points.values()))[:, 0]
+                      for p in garment.pieces]
+            width = np.abs(np.concatenate(panels[:2])).max()
+            for sleeve in panels[2:]:
+                self.assertTrue((sleeve > width).all() or (sleeve < -width).all())
+
     def test_trousers_ranges_and_linked_pairs(self):
         for waist, hip, outseam, inseam, hem in (
             (0.70, 0.92, 0.96, 0.72, 0.34),

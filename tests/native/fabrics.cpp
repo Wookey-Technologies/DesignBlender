@@ -174,6 +174,103 @@ static void splitAndJunction()
             "Only a change of stitch partner should make a junction");
 }
 
+enum class Run { Straight, Curved, Tapered, MeetsCurve, MeetsAngle };
+
+static void straightSeam(Run run)
+{
+    // Straight strips with a 20 mm opening, widening to 40 mm in the tapered case.
+    dbs_session s(1);
+    auto& cloth = s.cloth;
+    double spacing = run == Run::Tapered ? .06 : .02;
+    for (double x : {0., .02, .04, .06})
+        for (double y : {0., spacing, 2*spacing})
+            cloth.positions.push_back({x,y,0});
+    cloth.rest = cloth.positions;
+    if (run == Run::Curved) cloth.positions[4].z = .005;
+    if (run == Run::Tapered)
+        for (unsigned i = 6; i < 12; ++i) cloth.positions[i].x += .01 * (i % 3);
+    cloth.triangles = {{0,3,1},{1,3,4},{1,4,2},{2,4,5},
+                       {6,9,7},{7,9,10},{7,10,8},{8,10,11}};
+    s.locked.resize(12);
+    const uint32_t a[] = {3,4,5}, b[] = {6,7,8};
+    check(dbs_add_seam(&s,a,b,3,0),s);
+    if (run == Run::MeetsCurve)
+    {
+        const uint32_t left[] = {3,0,1}, right[] = {6,9,10};
+        check(dbs_add_seam(&s,left,right,3,0),s);
+    }
+    if (run == Run::MeetsAngle)
+    {
+        const uint32_t left[] = {3,0}, right[] = {6,9};
+        check(dbs_add_seam(&s,left,right,2,.5),s);
+    }
+    check(dbs_start(&s,0,-INFINITY,.012),s);
+    auto& seams = s.scene.seams;
+    auto pins = s.scene.pinStrength;
+    auto guess = s.scene.positions;
+    seams.progress = .05;
+    seams.balanceGuess(pins,guess);
+    if (run != Run::Straight)
+    {
+        for (auto v : a) near(guess.x[v],.02);
+        for (auto v : b) near(guess.x[v],s.scene.positions.x[v]);
+        return;
+    }
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        near(guess.x[a[i]] + guess.x[b[i]],.06);
+        near(guess.x[b[i]] - guess.x[a[i]],.01901);
+    }
+    pins[4] = 1;
+    guess = s.scene.positions;
+    seams.progress = .5;
+    seams.balanceGuess(pins,guess);
+    near(guess.x[4],.02);
+    near(guess.x[7],.04);
+    near(guess.x[5],.021);
+
+    // A held band spanning the seam at either end guides the whole run.
+    for (auto end : {0,2})
+    {
+        pins = s.scene.pinStrength;
+        pins[a[end]] = pins[b[end]] = .01;
+        guess = s.scene.positions;
+        seams.balanceGuess(pins,guess);
+        for (auto v : a) near(guess.x[v],.02);
+        for (auto v : b) near(guess.x[v],.04);
+    }
+}
+
+static void splitSeam()
+{
+    dbs_session s(1);
+    auto& cloth = s.cloth;
+    for (double x : {0.,.9})
+        for (unsigned j = 0; j < 5; ++j)
+        {
+            auto v = cf::checkedIndex(cloth.positions.size());
+            cloth.positions.push_back({x,.1*j,0});
+            cloth.positions.push_back({x+.1,.1*j,0});
+            if (j)
+            {
+                cloth.triangles.push_back({v-2,v-1,v});
+                cloth.triangles.push_back({v,v-1,v+1});
+            }
+        }
+    cloth.rest = cloth.positions;
+    s.locked.resize(cloth.positions.size());
+    const uint32_t a[] = {1,3,5,7,9}, b[] = {10,12,14,16,18};
+    check(dbs_add_seam(&s,a,b,3,0),s);
+    check(dbs_add_seam(&s,b+2,a+2,3,0),s);
+    check(dbs_start(&s,0,-INFINITY,.03),s);
+    auto guess = s.scene.positions;
+    s.scene.seams.progress = .5;
+    s.scene.seams.balanceGuess(s.scene.pinStrength,guess);
+    // The repeated middle pair gets the same 1 mm as every other pair.
+    for (auto v : a) near(guess.x[v],.101);
+    for (auto v : b) near(guess.x[v],.899);
+}
+
 static void doubledCorner()
 {
     // Both ends of the first edge also belong to other stitches.
@@ -443,6 +540,12 @@ int main(int argc, char** argv)
         foldedSeam(true);
         foldedSeam(false,true);
         splitAndJunction();
+        straightSeam(Run::Straight);
+        straightSeam(Run::Curved);
+        straightSeam(Run::Tapered);
+        straightSeam(Run::MeetsCurve);
+        straightSeam(Run::MeetsAngle);
+        splitSeam();
         doubledCorner();
         closeUnderFold();
         sewUnderFold(true);
