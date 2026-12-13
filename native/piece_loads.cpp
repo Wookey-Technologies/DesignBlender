@@ -8,6 +8,45 @@
 namespace {
 namespace cf = SansarClothFit;
 
+// A stitch pulls its incident triangles as it closes. Stay on that side
+// of the seam and within one mesh edge of a moving stitch endpoint.
+std::vector<uint8_t> sewingVertices(const cf::VbdScene& scene, const std::vector<int32_t>& order)
+{
+    const auto& t = scene.topology;
+    const auto& seams = scene.seams;
+    if (!t.outfit || scene.animatedBody || scene.animatedCloth ||
+        !scene.constructionPending() || seams.progress >= 1)
+        return {};
+    std::vector<uint8_t> sewing(scene.positions.size());
+    for (const auto& stitch : seams.stitches)
+    {
+        // A surface attachment or a stitch already at its final target
+        // does not pull open boundaries together.
+        if (stitch.side != 0 || stitch.targetGap(seams.progress) <= stitch.targetGap(1))
+            continue;
+        cf::Vec3 difference{};
+        for (unsigned i = 0; i < 4; ++i)
+            if (stitch.weights[i] != 0)
+                difference += scene.positions.get(stitch.vertices[i]) * stitch.weights[i];
+        if (cf::length(difference) <= stitch.gap + cf::VbdScene::constructionWeldTolerance)
+            continue;
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            const auto v = stitch.vertices[i];
+            if (stitch.weights[i] == 0 || !t.movingVertex(v) || scene.pinStrength[v] >= .999)
+                continue;
+            sewing[v] = 1;
+            for (auto j = t.neighbors.offsets[v]; j < t.neighbors.offsets[v+1]; ++j)
+            {
+                const auto w = t.neighbors.ids[j];
+                if (order[w] == order[v] && t.movingVertex(w))
+                    sewing[w] = 1;
+            }
+        }
+    }
+    return sewing;
+}
+
 struct LayerSurface {
     const cf::Topology& topology;
     const cf::Soa3& positions;
@@ -35,29 +74,52 @@ struct LayerSurface {
         }
     }
 
+    // The two sides of a finished seam can still have separate particle IDs
+    // while a different seam waits for the common weld.
+    bool stitchedAcross(uint32_t a, uint32_t b) const
+    {
+        const auto& pairs = topology.stitched;
+        const auto close = [&](uint32_t v, uint32_t w) {
+            return cf::length(positions.get(v) - positions.get(w)) <= cf::VbdScene::constructionWeldTolerance;
+        };
+        auto it = std::lower_bound(pairs.begin(), pairs.end(), std::make_pair(a, 0u));
+        for (; it != pairs.end() && it->first == a; ++it)
+        {
+            const auto c = it->second;
+            if (!close(a, c))
+                continue;
+            for (auto j = topology.neighbors.offsets[c]; j < topology.neighbors.offsets[c+1]; ++j)
+            {
+                const auto d = topology.neighbors.ids[j];
+                if (topology.isStitched(b, d) && close(b, d))
+                    return true;
+            }
+        }
+        return false;
+    }
+
     // Whether a corner or edge of a lower triangle is on the cloth's open boundary.
     bool onOpenEdge(const std::vector<uint32_t>& feature) const
     {
         if (feature.size() == 3)
             return false;
-        auto faces = [&](uint32_t a, uint32_t b) {
-            unsigned count = 0;
-            for (auto j = topology.faces.offsets[a]; j < topology.faces.offsets[a+1]; ++j)
-            {
-                const auto face = topology.face(topology.faces.ids[j]);
-                count += std::find(face.begin(), face.end(), b) != face.end();
-            }
-            return count;
-        };
-        if (feature.size() == 2)
-            return faces(feature[0], feature[1]) == 1;
-        for (auto j = topology.neighbors.offsets[feature[0]]; j < topology.neighbors.offsets[feature[0]+1]; ++j)
-            if (faces(feature[0], topology.neighbors.ids[j]) == 1)
+        const auto a = feature[0];
+        for (auto j = topology.vertexEdges.offsets[a]; j < topology.vertexEdges.offsets[a+1]; ++j)
+        {
+            const auto e = topology.vertexEdges.ids[j];
+            if (topology.edgeOpp1[e] != cf::invalidId)
+                continue;
+            const auto b = topology.edgeA[e] == a ? topology.edgeB[e] : topology.edgeA[e];
+            if (feature.size() == 2 && feature[1] != b)
+                continue;
+            if (!topology.outfit || !stitchedAcross(a, b))
                 return true;
+        }
         return false;
     }
 
-    bool target(cf::Vec3 p, int32_t layer, double gap, double threshold, cf::Vec3& goal, bool worn = false, double reach = .25) const
+    bool target(cf::Vec3 p, int32_t layer, double gap, double threshold, cf::Vec3& goal,
+                cf::Vec3* guideNormal = nullptr, bool worn = false, double reach = .25) const
     {
         const auto mask = lowerNodes.find(layer);
         if (mask == lowerNodes.end() || mask->second.empty() || !mask->second[0])
@@ -115,8 +177,11 @@ struct LayerSurface {
             // A closing seam can draw cloth around a fixed armhole and trap
             // it underneath. Keep the starting clearance within one contact
             // search radius of that edge until the panels are sewn.
-            if (distance < sewingRadius && !topology.movingFace(nearest))
+            if (guideNormal && distance < sewingRadius && !topology.movingFace(nearest))
+            {
                 threshold = gap;
+                *guideNormal = normal;
+            }
             else if (cf::length(p - foot - normal * side) > gap)
                 return false; // Cloth past an open hem can hang freely.
         }
@@ -160,7 +225,7 @@ bool layerCornersOrdered(const cf::VbdScene& scene)
         {
             cf::Vec3 goal;
             if (surface.target(scene.positions.get(v), layers[f-range.faceBegin],
-                               2 * range.halfThickness + .0015, 0, goal, true, scene.queryRadius))
+                               2 * range.halfThickness + .0015, 0, goal, nullptr, true, scene.queryRadius))
                 return false;
         }
     return true;
@@ -183,7 +248,7 @@ void arrangeLayers(cf::VbdScene& scene)
         bool ordered = true;
         auto check = [&](cf::Vec3 point, int32_t layer) {
             cf::Vec3 goal;
-            ordered &= !surface.target(point, layer, gap, 0, goal, true, scene.queryRadius);
+            ordered &= !surface.target(point, layer, gap, 0, goal, nullptr, true, scene.queryRadius);
         };
         for (uint32_t f = range.faceBegin; f < range.faceEnd && ordered; ++f)
         {
@@ -306,6 +371,7 @@ void VbdScene::preparePieceLoads()
     pressureForces.resize(positions.size());
     layerTargets = positions;
     layerStiffness.assign(positions.size(), 0);
+    layerGuideNormals.clear();
     for (uint32_t v = 0; v < positions.size(); ++v)
         pressureForces.set(v, {});
     const auto range = topology.meshes[pieceLoadMesh];
@@ -323,14 +389,16 @@ void VbdScene::preparePieceLoads()
         return;
     const auto order = vertexLayers(topology, pieceLoadMesh, triangleLayers);
     LayerSurface surface(topology, positions, pieceLoadMesh, triangleLayers);
-    if (topology.outfit && constructionPending())
-        surface.sewingRadius = queryRadius;
+    const auto sewing = sewingVertices(*this, order);
+    surface.sewingRadius = queryRadius;
+    layerGuideNormals.resize(sewing.size());
     for (uint32_t v = range.vertexBegin; v < range.vertexEnd; ++v)
     {
         if (pinStrength[v] >= .999)
             continue;
         cf::Vec3 goal;
-        if (surface.target(positions.get(v), order[v], 2 * range.halfThickness + .0015, 0, goal))
+        auto* normal = !sewing.empty() && sewing[v] ? &layerGuideNormals[v] : nullptr;
+        if (surface.target(positions.get(v), order[v], 2 * range.halfThickness + .0015, 0, goal, normal))
         {
             const auto move = goal - positions.get(v);
             layerTargets.set(v, positions.get(v) + move * std::min(1., .005 / length(move)));
@@ -345,6 +413,13 @@ void VbdScene::pieceLoadBlock(uint32_t v, Vec3& force, Mat3& hessian) const
         return;
     force += pressureForces.get(v);
     const double stiffness = layerStiffness[v];
+    if (!layerGuideNormals.empty() && !(layerGuideNormals[v] == Vec3{}))
+    {
+        const auto n = layerGuideNormals[v];
+        force += n * (stiffness * dot(layerTargets.get(v) - positions.get(v), n));
+        hessian.addOuter(n, n, stiffness);
+        return;
+    }
     force += (layerTargets.get(v) - positions.get(v)) * stiffness;
     for (unsigned k = 0; k < 3; ++k)
         hessian.a[k][k] += stiffness;
@@ -355,6 +430,11 @@ double VbdScene::pieceLoadEnergy(uint32_t v, Vec3 point) const
     if (pressureForces.size() != positions.size())
         return 0;
     const auto d = point - layerTargets.get(v);
+    if (!layerGuideNormals.empty() && !(layerGuideNormals[v] == Vec3{}))
+    {
+        const double offset = dot(d, layerGuideNormals[v]);
+        return -dot(pressureForces.get(v), d) + .5 * layerStiffness[v] * offset * offset;
+    }
     return -dot(pressureForces.get(v), d) + .5 * layerStiffness[v] * dot(d, d);
 }
 

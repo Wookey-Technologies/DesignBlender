@@ -236,6 +236,7 @@ class VbdScene {
     std::vector<int32_t> triangleLayers;
     std::vector<double> trianglePressures, layerStiffness;
     Soa3 pressureForces, layerTargets;
+    std::vector<Vec3> layerGuideNormals; // Frozen for one step. Zero keeps ordinary layer recovery.
     void preparePieceLoads();
     void pieceLoadBlock(uint32_t, Vec3&, Mat3&) const;
     double pieceLoadEnergy(uint32_t, Vec3) const;

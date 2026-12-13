@@ -33,12 +33,16 @@ ordinary solve and line search. Once a point is on the outside, ordinary
 cloth contact usually keeps it there without a spring.
 
 While sewing an outfit, a closing seam can pull the outer cloth around a
-fixed edge, such as a shirt armhole. If that edge is the closest feature
-within the contact search radius, the spring still aims for the starting
-gap. It acts along the surface normal so the cloth can slide past the edge.
-This extra guidance ends when sewing finishes. All body, frozen cloth, swept
-contact and element checks remain in force. A frozen shirt stays bitwise
-still. Equal layers bypass the entire treatment path.
+fixed opening such as a shirt armhole. The guide covers moving stitch points
+and their immediate mesh neighbors on the same layer. It aims for the starting
+gap only where the closest feature is an open edge within the contact search
+radius. Coincident edges stitched together count as closed even before welding.
+
+The guide freezes the surface normal for one step and acts only along it,
+so the cloth can slide along the edge. It stops when the stitch reaches weld
+tolerance or its target stops shrinking. Frozen seams and prescribed animation
+cannot activate it. All body, frozen cloth, swept contact and element checks
+remain in force. Equal layers bypass the entire treatment path.
 
 ## Pressure work
 
