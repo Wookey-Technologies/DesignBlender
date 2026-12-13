@@ -68,7 +68,8 @@ bool validCarryPath(const cf::VbdScene& scene, const cf::Soa3& from, const cf::S
     return true;
 }
 
-void separateCarry(const cf::VbdScene& scene, const cf::Soa3& from, cf::Soa3& to)
+void separateCarry(const cf::VbdScene& scene, const cf::Soa3& from, cf::Soa3& to,
+                   const std::vector<CarryPlane>& planes)
 {
     const auto& topology = scene.topology;
     cf::Bvh tree;
@@ -188,6 +189,14 @@ void separateCarry(const cf::VbdScene& scene, const cf::Soa3& from, cf::Soa3& to
         for (unsigned sweep = 0; sweep < 200; ++sweep)
         {
             double worst = 0;
+            for (const auto& plane : planes)
+            {
+                const double depth = plane.offset - cf::dot(plane.normal, to.get(plane.vertex));
+                if (depth <= 0)
+                    continue;
+                worst = std::max(worst, depth / plane.clearance);
+                to.set(plane.vertex, to.get(plane.vertex) + plane.normal * depth);
+            }
             for (const auto& c : constraints)
             {
                 double value = -c.gap, scale = 0;

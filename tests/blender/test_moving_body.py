@@ -98,7 +98,11 @@ class MovingBodyTest(unittest.TestCase):
                     if case in (tube, walking):
                         self.assertFalse(any(r['inside'] or r['crossings'] for r in reports))
                     if case == pinch:
-                        self.assertTrue(any(r['inside'] for r in reports))
+                        # The arm is pushed into the torso. Cloth caught between
+                        # them may stay outside both, but the bodies must overlap.
+                        _, arm = case()[2](.5)
+                        x, y = arm.positions[:, 0], arm.positions[:, 1]
+                        self.assertGreater(((x/.14)**2+(y/.12)**2 < .5).sum(), 10)
                     self.assertFalse(any(r['crossing_edges'] for r in reports))
 
     def test_articulated_surfaces_keep_cloth_clear(self):
@@ -118,6 +122,24 @@ class MovingBodyTest(unittest.TestCase):
                 for before, after in zip(reports, reports[1:]):
                     if before['inside']:
                         self.assertEqual(after['inside'], 0, findings)
+                self.assertEqual(reports[-1]['inside'], 0, findings)
+
+    def test_the_running_figure_keeps_cloth_outside_from_slightly_different_starts(self):
+        # Starts that left cloth inside the body before the carry kept it out:
+        # the closest body triangle had carried it into another limb.
+        from moving_body import armature, run
+        for fps, start in ((24, 7), (24, 8), (60, 4), (60, 6)):
+            with self.subTest(fps=fps, start=start):
+                result, _ = run(armature(.04), frames=round(1.5*fps), fps=fps, recovery=1 if fps == 24 else 0,
+                                gravity=-9.81, seconds=True, transverse=True, start=start)
+                reports = result['frames']
+                findings = [(r['frame'], r['inside'], round(r['deepest_mm'], 2)) for r in reports if r['inside']]
+                self.assertFalse(any(r['crossing_edges'] for r in reports), findings)
+                longest = run_length = 0
+                for r in reports:
+                    run_length = run_length+1 if r['inside'] else 0
+                    longest = max(longest, run_length)
+                self.assertLessEqual(longest, 2, findings)
                 self.assertEqual(reports[-1]['inside'], 0, findings)
 
     def test_pinch_relief_clears_the_finer_fold_within_half_a_second(self):
@@ -170,14 +192,37 @@ class MovingBodyTest(unittest.TestCase):
         self.assertEqual(result['frames'][-1]['limited'], 0)
 
     def test_a_loose_hem_keeps_inertia(self):
-        from moving_body import fast_tube, run
-        sample = fast_tube()
-        _, points = run(sample, frames=24, seconds=True, gravity=-9.81)
-        data, _, pose = sample
-        error = points[:, 0]-data.positions[:, 0]-pose(1)[0].positions[:, 0].mean()
+        # The body sways 0.5 m and back twice a second. A loose hem first lags
+        # behind the band, then swings past it both ways. Measured over the whole
+        # motion: one frame can catch the swing at zero. Without inertia the
+        # hem follows the band within 2 mm and never swings back; without the
+        # carried displacement taken out of the velocity it first runs ahead;
+        # taken out twice, it lags 15 mm.
+        from dataclasses import replace
+        from moving_body import fast_tube
+        data, bodies, pose = fast_tube()
+        drape = solver.backend().start(data, bodies, gravity=0)
+        try:
+            for _ in range(240):
+                drape.step(1/120)
+            data = replace(data, positions=drape.positions())
+        finally:
+            drape.close()
         y = data.rest[:, 1]
-        hem, band = error[y < np.quantile(y, .25)], error[y > np.quantile(y, .75)]
-        self.assertGreater(abs(hem.mean()-band.mean()), .0005)
+        hem, band = y < np.quantile(y, .25), y > np.quantile(y, .75)
+        sim = solver.backend().start_animation(data, bodies, gravity=-9.81)
+        try:
+            lag = []
+            for frame in range(1, 25):
+                points = advance(sim, pose(frame/24)) - data.positions
+                lag.append(points[hem, 0].mean()-points[band, 0].mean())
+        finally:
+            sim.close()
+        lag = 1000*np.array(lag)
+        self.assertLess(lag[:4].min(), -8, lag)
+        self.assertGreater(lag.max(), 8, lag)
+        self.assertLess(np.abs(lag).max(), 13.5, lag)
+        self.assertGreater(np.sqrt((lag**2).mean()), 6, lag)
 
     def test_layered_input_keeps_each_layers_authored_seam_information(self):
         from moving_body import layered
