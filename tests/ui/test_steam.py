@@ -200,6 +200,7 @@ def test_steam_kept_outer_cloth_blocks_the_moving_inner_cloth(ui):
 
 def test_steam_says_to_simulate_after_an_edit_before_the_stroke(ui):
     prepare(ui)
+    yield  # Let the new 3D View draw its sidebar before selecting a tab.
     ui.tool('steam')
     bpy.context.scene.designblender_steam.radius = .07
     root = bpy.context.scene.designblender.garment

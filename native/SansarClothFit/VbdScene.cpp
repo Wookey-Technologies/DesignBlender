@@ -1091,7 +1091,7 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited,bool
         auto normal=unit(difference);for(unsigned a=0;a<4;++a){Row row;row.k=s.stiffness*(.01+.99*seams.progress)*seams.stiffnessScale*(a==0?seams.progress:1-seams.progress);row.count=4;
             Vec3 direction=normal;if(a>0){direction={};direction[a-1]=1;}
             for(unsigned c=0;c<4;++c){row.ids[c]=s.weights[c]!=0?s.vertices[c]:s.vertices[0];row.jac[c]=direction*s.weights[c];}add(row);}
-        double gap=s.initialGap*(1-seams.progress)+std::max(s.gap,.0002)*seams.progress;
+        double gap=s.targetGap(seams.progress);
         double tangent=s.stiffness*(.01+.99*seams.progress)*seams.stiffnessScale*seams.progress*
             std::max(0.,1-gap/std::max(length(difference),1e-15));
         for(unsigned a=0;a<3;++a){Row row;row.k=tangent;row.count=4;Vec3 direction{};direction[a]=1;direction=direction-normal*normal[a];
@@ -1862,6 +1862,8 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         // contact planes as soon as a point runs out of room to slide.
         const bool shareBounds=guidedSewing&&(!seams.guidedJunctions.empty()||
                                              (colliders==0&&!std::isfinite(floorZ)));
+        if(constructionPending_&&colliders&&!animatedBody&&seams.progress<1)
+            seams.balanceGuess(pinStrength,guess);
         if(guidedSewing)
             seams.guideGuess(trajectory.seed,positions,pinStrength,guess);
         // Inertial guess is itself a DAT update, including hard tool/pin targets.

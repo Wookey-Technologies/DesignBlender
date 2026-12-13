@@ -3,6 +3,7 @@
 import math
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -12,8 +13,9 @@ import numpy as np
 
 import designblender
 import dressing
-from designblender.blender import (animation_cache, check_tools, finish_animation, finished_mesh,
-                                   seam_view, shape_object, state, store, zipper_mesh)
+from designblender import solver
+from designblender.blender import (animation_cache, body, check_tools, drape_run, finish_animation, finished_mesh,
+                                   seam_view, shape_object, start_clearance, state, store, zipper_mesh)
 from designblender.blender.delaunay import cdt
 from designblender.core import document, editing, lines, meshing, placement, sewing
 
@@ -194,7 +196,7 @@ class BandZipperTest(unittest.TestCase):
         slider = shape_object.local_positions(zipper_mesh.find(root))[-40:-32].mean(axis=0)
         np.testing.assert_allclose(slider[:2], stop[:2], atol=1e-7)
 
-    def test_one_simulate_closes_lined_skirt_around_a_body(self):
+    def _small_skirt(self):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, location=(0, 0, .82))
         target = self.context.object
         target.scale = (.064, .044, .17)
@@ -214,16 +216,23 @@ class BandZipperTest(unittest.TestCase):
         seam = sewing.add_seam(g, [document.Span(p.outline[1].id) for p in (front, a)],
                                [document.Span(p.outline[3].id, 1, 0) for p in (back, b)])
         sewing.set_zipper(g, [seam.id])
+        return self._line(g), seam.id
+
+    def _line(self, g):
         root, _ = self.install(g)
         state.selection.update(p.id for p in g.pieces)
         area = next(a for a in self.context.screen.areas if a.type == 'VIEW_3D')
         with self.context.temp_override(area=area):
             self.assertEqual(bpy.ops.designblender.add_layer_inside(), {'FINISHED'})
+        return root
+
+    def test_one_simulate_closes_lined_skirt_around_a_body(self):
+        root, zipper = self._small_skirt()
         g = store.load(root)
         self.assertEqual(len(g.pieces), 8)
         for match, count in ((False, 3), (True, 2)):
             mesh = meshing.build(g, cdt, match_breaks=match)
-            self.assertEqual(sum(c.seam == seam.id for c in mesh.chains), count)
+            self.assertEqual(sum(c.seam == zipper for c in mesh.chains), count)
         result = dressing.simulate(self.context, close=300, hang=0)
         self.assertFalse(result.refused, result)
         display = seam_view.current(self.context)
@@ -231,3 +240,65 @@ class BandZipperTest(unittest.TestCase):
         dressing.inspect(self.context, root, result, ring=((0, 0, .82), (0, 0, 1)))
         self.assertFalse(result.problems, result)
         self.assertFalse(result.worn, result)
+
+    def _check_weld(self, root):
+        scene = self.context.scene
+        scene.designblender_simulation.gravity = False
+        skin = body.read(self.context, scene.designblender.body)
+        run = SimpleNamespace()
+        drape_run.prepare(run, root, [skin], scene.designblender_simulation)
+        drape_run.resize(run)
+        start_clearance.prepare([(root.name, run.data, False)], [skin])
+        sim = solver.backend().start(run.data, [skin], gravity=0.)
+        try:
+            for _ in range(300):
+                sim.step(1 / 120)
+                if sim.sewn():
+                    break
+            self.assertTrue(sim.sewn())
+            points = sim.positions()
+        finally:
+            sim.close()
+        for a, b in run.data.seams:
+            np.testing.assert_array_equal(points[a], points[b])
+
+    def test_change_spacing_after_lining_then_sew_without_gravity(self):
+        root, _ = self._small_skirt()
+        for spacing in (.021, .040):
+            with self.subTest(spacing=spacing):
+                g = store.load(root)
+                g.particle_distance = spacing
+                store.save(root, g)
+                self._check_weld(root)
+
+    def test_full_length_lined_skirt_welds_without_gravity(self):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, location=(0, 0, .92))
+        target = self.context.object
+        target.scale = (.18, .128, .38)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        self.context.scene.designblender.body = target
+        g = document.new_garment('A-line skirt')
+        g.particle_distance = .028
+        r = math.sqrt(.5)
+        for i, name in enumerate(('Front', 'Back', 'Front band', 'Back band')):
+            sign = 1 if i % 2 else -1
+            x = sign * .4
+            if i < 2:
+                outline = np.array([(-.36, -.27), (.36, -.27), (.225, .27), (-.225, .27)])
+                p = editing.add_polygon(g, name, outline + (x, 0))
+                right, left = p.outline[1].id, p.outline[3].id
+                opening = .183 / math.hypot(.135, .54)
+                editing.split_edge(g, right, 1 - opening)
+                editing.split_edge(g, left, opening)
+            else:
+                p = editing.add_rectangle(g, name, (x - .225, .32), (x + .225, .37))
+            p.placement = document.Placement(location=(0., sign * .17, .8 if i < 2 else 1.115),
+                                             rotation=(0., 0., r, r) if i % 2 else (r, r, 0., 0.))
+        front, back, a, b = g.pieces
+        for p, i, q, j in ((a, 0, front, 3), (b, 0, back, 3), (front, 1, back, 5),
+                           (back, 1, front, 5), (back, 2, front, 4), (b, 1, a, 3)):
+            sewing.add_seam(g, [document.Span(p.outline[i].id)], [document.Span(q.outline[j].id, 1, 0)])
+        seam = sewing.add_seam(g, [document.Span(front.outline[2].id), document.Span(a.outline[1].id)],
+                               [document.Span(back.outline[4].id, 1, 0), document.Span(b.outline[3].id, 1, 0)])
+        sewing.set_zipper(g, [seam.id], width=.007)
+        self._check_weld(self._line(g))

@@ -5,6 +5,7 @@
 #include "Bvh.h"
 #include "Geometry.h"
 #include <map>
+#include <set>
 namespace SansarClothFit {
 // A free return fold can cover a second seam before its panels meet.
 // Only guide it if a stitch actually goes through the flap.
@@ -151,6 +152,73 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
         if(folds[v].anchor!=invalidId)links.emplace_back(folds[v].anchor,v);
     lifted=makeCsr(checkedIndex(folds.size()),std::move(links));
     return true;
+}
+// Paired samples have one nonzero weight on each side.
+static auto pairedEnds(const Stitch& s) {
+    return std::pair{s.vertices[s.weights[0]?0:1],s.vertices[s.weights[2]?2:3]};
+}
+void SeamModel::findStraightStitches(const Soa3& x) {
+    straightStitches.clear();
+    if(stitches.empty())return;
+    auto straightSpacing=[&](const auto& edge){
+        if(edge.size()<2)return 0.;
+        double arc=0;
+        for(size_t i=1;i<edge.size();++i)arc+=length(x.get(edge[i])-x.get(edge[i-1]));
+        // Compare chord and arc in the starting pose, allowing for placement roundoff.
+        if(length(x.get(edge.back())-x.get(edge.front()))<(1-1e-6)*arc)return 0.;
+        return arc/(edge.size()-1);
+    };
+    std::vector<uint8_t> shaped(x.size()),close(x.size()),balance(chains.size());
+    for(size_t i=0;i<chains.size();++i){
+        const auto& c=chains[i];
+        double a=straightSpacing(c.a),b=straightSpacing(c.b);
+        if(!c.pairedSamples||c.permanent||c.closed||c.gap||c.restAngle||a==0||b==0){
+            for(auto* side:{&c.a,&c.b})for(auto v:*side)shaped[v]=1;
+            continue;
+        }
+        // Leave close layers free to slide. Use one rule along the whole
+        // run, even when only the narrow end of a tapered join is close.
+        balance[i]=c.a.size()>=3;
+        for(size_t j=0;j<c.a.size();++j)
+            if(length(x.get(c.a[j])-x.get(c.b[j]))<=.5*std::max(a,b)){
+                close[c.a[j]]=close[c.b[j]]=1;
+                balance[i]=0;
+            }
+    }
+    for(size_t i=0;i<chains.size();++i)if(balance[i]){
+        const auto& c=chains[i];
+        // Leave a run between two close joins free to slide with its lining.
+        if((close[c.a.front()]||close[c.b.front()])&&(close[c.a.back()]||close[c.b.back()]))balance[i]=0;
+        // A shared corner must still follow its shaped seam, as at an armhole.
+        for(auto* side:{&c.a,&c.b})for(auto v:*side)if(shaped[v])balance[i]=0;
+    }
+    // Consecutive spans can share a stitch, even with the sides reversed.
+    std::set<std::pair<uint32_t,uint32_t>> seen;
+    for(uint32_t i=0;i<stitches.size();++i)if(balance[stitches[i].chain]){
+        auto [a,b]=pairedEnds(stitches[i]);
+        if(seen.insert(std::minmax(a,b)).second)straightStitches.push_back(i);
+    }
+}
+// A stiff stitch can take most of its step at whichever end moves first.
+// If the next stitch starts on the other panel, a straight edge can double
+// back over the thread. Share the pull before the individual vertex solves.
+void SeamModel::balanceGuess(const std::vector<double>& pins,Soa3& guess) const {
+    constexpr double limit=.001; // Per end, so a stitch held back by contact can catch up gradually.
+    for(auto id:straightStitches){
+        const auto& s=stitches[id];
+        if(!guidedChains.empty()&&guidedChains[s.chain])continue;
+        // When a band holds both sides at one end, let it steer the run.
+        const auto& c=chains[s.chain];
+        if((pins[c.a.front()]&&pins[c.b.front()])||(pins[c.a.back()]&&pins[c.b.back()]))continue;
+        auto [a,b]=pairedEnds(s);
+        if(pins[a]||pins[b])continue;
+        auto d=guess.get(b)-guess.get(a);
+        auto correction=unit(d)*(length(d)-s.targetGap(progress));
+        double distance=length(correction);
+        auto move=correction*(distance>2*limit ? limit/distance : .5);
+        guess.set(a,guess.get(a)+move);
+        guess.set(b,guess.get(b)-move);
+    }
 }
 void SeamModel::guideGuess(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& guess) const {
     double opening=std::min(1.,3*progress);
