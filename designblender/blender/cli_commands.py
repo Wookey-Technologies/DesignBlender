@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Command descriptions shared by the parser, help and search."""
+
+import argparse
+import inspect
+import json
+import math
+from pathlib import Path
+
+from .. import api
+
+CATALOG = api.catalog()["result"]
+EXIT_CODES = {0: "success", 1: "simulation or checks failed", 2: "bad input or usage", 3: "internal error"}
+COMMANDS = {}
+
+
+def param(name, kind, description, unit=None, choices=(), *, default=inspect.Parameter.empty):
+    return dict(name=name, type=kind, description=description, unit=unit, choices=list(choices), default=default)
+
+
+def command(name, group, summary, parameters, outputs, example, *, method=None, aliases=(), topic=None, saves=False):
+    signature = inspect.signature(method).parameters if method else {}
+    for p in parameters:
+        key = p["name"]
+        if key in signature:
+            p["default"] = signature[key].default
+        p["required"] = p["default"] is inspect.Parameter.empty
+        if p["required"]:
+            p["default"] = None
+        p["flag"] = "--" + key.replace("_", "-") if key in signature and not p["required"] else None
+    aliases = list(aliases)
+    if method and method.__name__ != name:
+        aliases.append(method.__name__)
+    if "." in name:
+        aliases.append(name.replace(".", " "))
+    COMMANDS[name] = dict(name=name, group=group, summary=summary, parameters=parameters, outputs=outputs,
+                          example="designblender " + example, method=method.__name__ if method else None,
+                          aliases=aliases, topic=topic, saves=saves)
+
+
+STARTER = param("starter", "string", "Pattern ID.", choices=CATALOG["starters"])
+FACING = ("-Y", "+Y", "-X", "+X")
+PATTERN = "Document, pieces with edge IDs and lengths in m, and seams."
+
+command("help", "discover", "List commands or explain a command, group or topic.",
+        [param("topic", "words", "Name from help or search.", default=[])],
+        "Text or --json with definitions and exit codes.", "help garment.new --json")
+command("search", "discover", "Find commands, parameters, catalog entries, fixes and guide sections.",
+        [param("words", "words", "Words to find together, in any order.")],
+        "Ranked matches as text or --json.", "search open seam")
+command("catalog", "discover", "List starters, fabrics, measurements, findings and quality presets.",
+        [param("list", "string", "Omit for the full catalog.", default=None,
+               choices=("starters", "fabrics", "measurements", "finding_codes", "quality_presets")),
+         param("starter", "string", "Limit measurements to this starter.", default=None, choices=CATALOG["starters"])],
+        "API catalog or the requested list. Measurements include reference defaults and units.",
+        "catalog measurements tshirt", method=api.catalog)
+
+command("spec.template", "jobs", "Print an editable job for a starter.",
+        [STARTER.copy()], "Bare JSON spec. Change the body and placement before building.",
+        "spec template tshirt > shirt.json", topic="spec")
+command("build", "jobs", "Drape, check, measure, render and export in one process.",
+        [param("spec", "path", "Job JSON file. See help spec.")],
+        "report.json, view PNGs and cloth.glb. Stops at the first failed stage.", "build shirt.json", topic="spec")
+command("session", "jobs", "Continue a garment in a folder across separate calls.",
+        [param("folder", "path", "Workspace to create or reopen."),
+         param("command", "command", "One API command with its arguments.")],
+        "The command reply. Changes save scene.blend and a document.json snapshot when a garment exists.",
+        "session fit new tshirt --placement guides", topic="sessions")
+
+command("body.use", "pattern", "Import or select the collision body.",
+        [param("source", "string", "OBJ or blend file, or mesh name in the scene."),
+         param("object_name", "string", "Source mesh name for a file with several meshes.")],
+        "Bounds in m, closure, repairs, triangle count and collision mesh hash.",
+        "session fit body.use model.blend --object-name Skin", method=api.use_body, topic="bodies", saves=True)
+command("garment.new", "pattern", "Draft and place a starter.",
+        [STARTER.copy(), param("measurements", "object", "Override fitted values. See catalog measurements.", "per key"),
+         param("fabric", "string", "Fabric preset. Omit to keep the starter fabric.", choices=CATALOG["fabrics"]),
+         param("placement", "placement", "Mode or JSON with mode, start and optional end.", "m",
+               CATALOG["placement_modes"])],
+        PATTERN + " Check placement_used.", "session fit new tshirt --measurements '{\"ease\":0.09}'",
+        method=api.new_garment, aliases=("new",), topic="bodies", saves=True)
+command("garment.get", "pattern", "Read the active pattern and IDs.", [], PATTERN,
+        "session fit get", method=api.get_garment_json, aliases=("get",))
+command("garment.set", "pattern", "Create or replace a pattern from a garment document.",
+        [param("data", "object", "Document JSON or @file. Use result.document from get.")],
+        PATTERN, "session fit set @pattern.json", method=api.set_garment_json, aliases=("set",), saves=True)
+command("garment.edit", "pattern", "Apply an ordered batch of pattern edits.",
+        [param("ops", "array", "JSON edit objects. See help edits.", "m for lengths")],
+        "Changes by operation. " + PATTERN,
+        """session fit edit '[{"op":"set_particle_distance","distance":0.06}]'""",
+        method=api.edit, aliases=("edit",), topic="edits", saves=True)
+
+command("simulate", "fit", "Sew and drape until settled or a limit is reached.",
+        [param("quality", "string", "Preset, case insensitive.", choices=CATALOG["quality_presets"]),
+         param("max_steps", "integer", "Positive step limit.", "steps"),
+         param("timeout_s", "number", "Positive time before requesting a stop.", "s")],
+        "State, steps, settled, open seams, warnings and error.", "session fit simulate --quality Preview",
+        method=api.simulate, topic="quality", saves=True)
+command("check", "fit", "Check for crossings, open seams and missing pieces.", [],
+        "Findings with counts, details and skipped flags. Failures include locations and fixes.",
+        "session fit check", method=api.check, topic="envelope")
+command("measure", "fit", "Measure clearance, stretch, seam gaps and girth ease.",
+        [param("sections", "array", "Planes with point, normal and optional seed. Default through cloth center.",
+               "world m")],
+        "Clearance and seam gaps in mm, stretch in percent and girth ease in m. Null ease is inconclusive.",
+        """session fit measure --sections '[{"point":[0,0,1.2],"normal":[0,0,1]}]'""",
+        method=api.measure, topic="units")
+
+command("render", "delivery", "Save square review pictures of the cloth and flat pattern.",
+        [param("views", "views", "One view or a JSON array.",
+               choices=inspect.signature(api.render).parameters["views"].default),
+         param("size", "integer", "Side length, at least 4.", "px"),
+         param("folder", "path", "Output directory."),
+         param("facing", "string", "World direction of the front.", choices=FACING)],
+        "Image paths by view.", "session fit render --views front --folder pictures",
+        method=api.render, topic="exporting")
+command("export.sansar", "delivery", "Write and validate a Sansar V2 garment.",
+        [param("path", "path", "Output GLB file."),
+         param("facing", "string", "World direction of the front.", choices=FACING)],
+        "Schema version, particle count and GLB path.", "session fit export cloth.glb -Y",
+        method=api.export_sansar, aliases=("export",), topic="exporting")
+
+NAMES = {key: name for name, cmd in COMMANDS.items() for key in [name, *cmd["aliases"]]}
+
+
+class UsageError(ValueError):
+    pass
+
+
+def _json(text):
+    data = json.loads(text)
+    # Reject non-finite coordinates before passing them to Blender.
+    json.dumps(data, allow_nan=False)
+    return data
+
+
+def read_json(path):
+    try:
+        return _json(Path(path).expanduser().read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise UsageError(f"{path}: {error}") from error
+
+
+def validate(cmd, arguments):
+    """Check API arguments the same way in a spec and on the command line."""
+    parameters = {p["name"]: p for p in cmd["parameters"]}
+    for key in arguments:
+        if key not in parameters:
+            raise UsageError(f"Unknown {cmd['name']} field {key!r}")
+    for key, p in parameters.items():
+        if key not in arguments:
+            if p["required"]:
+                raise UsageError(f"Missing {key}")
+            continue
+        value = arguments[key]
+        kind = p["type"]
+        if kind == "placement" and isinstance(value, dict):
+            if set(value) - {"mode", "start", "end"} or value.get("mode") != "around_body" or "start" not in value:
+                raise UsageError("Give around_body a start and optional end")
+            value = value["mode"]
+        elif kind == "views":
+            if isinstance(value, str):
+                value = [value]
+            if not isinstance(value, list) or not value or any(v not in p["choices"] for v in value):
+                raise UsageError(f"Choose views from {p['choices']}")
+            continue
+        elif key == "quality" and isinstance(value, str):
+            value = value.upper()
+        expected = {"integer": (int,), "number": (int, float), "object": (dict,), "array": (list,),
+                    "command": (list,), "words": (list,)}.get(kind, (str,))
+        if type(value) not in expected or value == "":
+            raise UsageError(f"Expected {kind} for {key}")
+        if kind in ("integer", "number"):
+            if value <= 0 or (isinstance(value, float) and not math.isfinite(value)) or (key == "size" and value < 4):
+                raise UsageError(f"Invalid {key}. {p['description']}")
+        if p["choices"] and value not in p["choices"]:
+            raise UsageError(f"Choose {key} from {', '.join(p['choices'])}")
+    return arguments
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise UsageError(message)
+
+
+def parse(cmd, words):
+    parser = _Parser(add_help=False, allow_abbrev=False, argument_default=argparse.SUPPRESS)
+    for p in cmd["parameters"]:
+        kind = p["type"]
+        options = {}
+        if kind == "words":
+            options["nargs"] = "+" if p["required"] else "*"
+        elif kind == "command":
+            options["nargs"] = argparse.REMAINDER
+        elif not p["required"] and not p["flag"]:
+            options["nargs"] = "?"
+        if kind in ("number", "integer"):
+            options["type"] = float if kind == "number" else int
+        parser.add_argument(p["flag"] or p["name"], **options)
+    # argparse treats negative axes as options, even in positional arguments.
+    if any(p["name"] == "facing" for p in cmd["parameters"]):
+        words = [" " + w if w in ("-X", "-Y") else w for w in words]
+    args = vars(parser.parse_args(words))
+    for p in cmd["parameters"]:
+        key, kind = p["name"], p["type"]
+        if key not in args:
+            continue
+        value = args[key]
+        if key == "facing":
+            args[key] = value.strip()
+        if kind in ("object", "array", "placement", "views"):
+            if value.startswith("@"):
+                args[key] = read_json(value[1:])
+            elif kind in ("object", "array") or value.lstrip().startswith(("[", "{")):
+                try:
+                    args[key] = _json(value)
+                except ValueError as error:
+                    raise UsageError(f"{key}: {error}. Use JSON or @file.") from error
+    return validate(cmd, args)

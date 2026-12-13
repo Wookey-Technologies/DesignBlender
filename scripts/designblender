@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
+if [ -z "${BLENDER:-}" ]; then
+    for app in /Applications/Blender.app "$HOME/Applications/Blender.app" /Applications/Blender*.app; do
+        if [ -x "$app/Contents/MacOS/Blender" ]; then
+            BLENDER="$app/Contents/MacOS/Blender"
+            break
+        fi
+    done
+fi
+BLENDER=${BLENDER:-blender}
+if ! command -v "$BLENDER" >/dev/null; then
+    echo "Cannot find Blender. Set BLENDER to its executable." >&2
+    exit 3
+fi
+startup=
+if [ -f "$here/../designblender/api.py" ]; then
+    startup=--factory-startup
+fi
+export DESIGNBLENDER_CLI_FD=3
+exec "$BLENDER" -b $startup --disable-autoexec --python-exit-code 3 \
+    -P "$here/designblender_cli.py" -- "$@" 3>&1 1>&2

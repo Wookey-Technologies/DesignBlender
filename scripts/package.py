@@ -86,6 +86,10 @@ def stage(root, folder, eigen=None, platform="macos-arm64"):
         target = folder / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
+    # Keep the same searchable guide sections in the installed CLI.
+    (folder / "guide").mkdir()
+    for page in (root / "docs/guide").glob("*.md"):
+        shutil.copyfile(page, folder / "guide" / page.name)
     (folder / "blender_manifest.toml").write_text(staged, encoding="utf-8")
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(root / name, folder / name)

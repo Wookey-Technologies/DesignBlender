@@ -6,6 +6,8 @@ Run on the main thread in Object Mode with Unit Scale 1. Lengths are meters
 unless the field says otherwise. World Z is up. The body can have any pose,
 size or number of limbs.
 
+For shell commands, searchable help and JSON jobs, see [Command line](#command-line).
+
 ## Two examples to run
 
 Build or install the native solver as described in the [README](../../README.md).
@@ -196,3 +198,95 @@ also need a new drape.
 | `timeout`, `step_limit` | Check progress before increasing the budget. |
 | `stale_drape`, `unsettled` | Simulate the current pattern and body to rest before exporting. |
 | `<stage>_error` | Correct the reported input, scene or file problem and repeat that call. |
+
+## Command line
+
+Start with `designblender help`. From a checkout use `scripts/designblender`
+(or `scripts\designblender.cmd` on Windows). Set `BLENDER` to the executable
+if needed. With the extension installed you can copy both launchers and
+`scripts/designblender_cli.py` together outside the checkout. Put that folder
+on PATH. For a direct run use
+`blender -b --python-exit-code 1 -P scripts/designblender_cli.py -- help`.
+Use the launcher for pipelines so even Blender's startup messages go to stderr.
+
+Try `help new`, `help spec`, `search tail` or `search open seam`. Add
+`--json` to help or search for structured output. Method names also work
+as two words. For example, `spec template tshirt` and `spec.template tshirt`
+print the same editable JSON. Use `catalog measurements tshirt` to see
+reference values. Leave out measurements to keep the fitted values. For
+structured arguments like `edit` operations, use JSON or `@edits.json`.
+The help examples use shell quoting. On Windows the file form avoids
+quoting the JSON.
+
+Build the solver first. To reproduce the Python examples above, run this
+once from the checkout to write two sample bodies under `build`.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P docs/agents/sample_bodies.py
+```
+
+### T-shirt
+
+Save this as `build/shirt.json`. Paths in the spec are relative to that file.
+This uses human guides and a coarse 60 mm spacing for a quick trial.
+
+```json
+{
+  "body": "person.blend",
+  "starter": "tshirt",
+  "placement": "guides",
+  "edits": [{"op":"set_particle_distance","distance":0.060}],
+  "simulate": {"quality":"Preview"},
+  "facing": "-Y",
+  "output": "shirt"
+}
+```
+
+```sh
+scripts/designblender build build/shirt.json
+```
+
+### Tail band
+
+Save this as `build/tail.json`. The two points follow the sample tail.
+The first edge of each panel holds the start ring in place. For your own
+animal, choose points on its skin and set its front direction.
+
+```json
+{
+  "body": "animal.blend",
+  "starter": "tube",
+  "placement": {"mode":"around_body","start":[-0.56,0,0.68],"end":[-0.68,0,0.62]},
+  "edits": [
+    {"op":"attach","region":"other","edges":[
+      {"piece":"Panel 1","edge":"Outline 1"},
+      {"piece":"Panel 2","edge":"Outline 1"},
+      {"piece":"Panel 3","edge":"Outline 1"},
+      {"piece":"Panel 4","edge":"Outline 1"}
+    ]},
+    {"op":"set_particle_distance","distance":0.024}
+  ],
+  "simulate": {"quality":"Preview"},
+  "facing": "+X",
+  "output": "tail"
+}
+```
+
+```sh
+scripts/designblender build build/tail.json
+```
+
+Each job starts fresh and writes `report.json`, five PNGs and `cloth.glb`
+in its output folder. Read `result.measure` for fit and check the pictures.
+A failed job stops at `stage`. Read `problems` and only use files listed in
+`artifacts` from this run. Exit 0 means success, 1 means failed simulation
+or checks, 2 means bad input or usage and 3 means an internal error.
+
+### Continue a garment
+
+Run `help session` for a sequence of commands. Each successful change
+saves `scene.blend` in the session folder. Once there is a garment,
+`document.json` holds a copy of its pattern. Use `session fit set @copy.json`
+to apply a changed copy. The scene keeps the drape and root transform.
+Run one command at a time per folder. Command paths outside a spec are
+relative to the directory where you run the launcher.
