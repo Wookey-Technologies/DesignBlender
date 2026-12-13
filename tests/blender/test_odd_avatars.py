@@ -399,6 +399,8 @@ class OddAvatarTest(unittest.TestCase):
         self.assertEqual(dressing.fallen(body.read(context, other), *surface(finished_mesh.find(root))), '')
 
     def test_turned_snake_can_be_dressed_finished_rebuilt_and_exported(self):
+        from designblender.core.held_points import attachment_points
+        from sansar_file import welded_particle_ids
         avatar = odd_avatars.build('snake')
         matrix = Matrix.Translation((1, -2, .3)) @ Matrix.Rotation(.7, 4, 'Z')
         avatar.object.matrix_world = matrix
@@ -417,7 +419,27 @@ class OddAvatarTest(unittest.TestCase):
         self.assertFalse(result.problems, result.problems)
         self.assertFalse(result.worn, result.worn)
         self.assertEqual(dressing.finish(bpy.context, root), '')
-        self.assertEqual(dressing.export(bpy.context, root), '')
+        garment = store.load(root)
+        mesh, positions, missing = shape_object.starting_shape(root, garment)
+        self.assertFalse(missing)
+        cloth, warnings = dressing.read_export(bpy.context, root)
+        self.assertFalse(warnings, warnings)
+        self.assertEqual([piece['id'] for piece in cloth.extension['pieces']], mesh.pieces)
+        ids = welded_particle_ids(mesh)
+        expected = np.zeros((ids.max() + 1, 3))
+        np.add.at(expected, ids, positions)
+        expected /= np.bincount(ids)[:, None]
+        np.testing.assert_allclose(cloth.positions, expected * (-1., -1., 1.), atol=2e-7, rtol=0)
+        band, = garment.attachments
+        hold, = cloth.extension['attachments']
+        self.assertEqual((hold['kind'], hold['name'], hold['region']), ('body', band.id, band.region))
+        held = attachment_points(garment, mesh)[band.id]
+        rim = set(ids[held])
+        # v2 shares the covered area with the other corners of each triangle.
+        adjacent = mesh.triangles[np.isin(mesh.triangles, held).any(axis=1)]
+        saved = set(cloth.read(hold['particles']))
+        self.assertTrue(rim and rim <= saved <= set(ids[adjacent].ravel()))
+        self.assertTrue((cloth.read(hold['weights']) > 0).all())
         # Another head shape, with the dressed neck unchanged.
         other = avatar.object.copy()
         other.data = avatar.object.data.copy()

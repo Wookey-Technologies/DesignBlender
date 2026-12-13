@@ -11,7 +11,7 @@ import designblender
 from designblender import solver
 from designblender.blender import drape_record, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
-from designblender.core import colorways, document as d, lines, meshing, shaping, sizes, stitches
+from designblender.core import colorways, document as d, elastic, lines, meshing, sewing, shaping, sizes, stitches
 from designblender.export import sansar_glb as glb, sansar_v2, sansar_v2_check
 from designblender.solver.runner import STEP
 from blender.test_sansar_export import _closed_tube_garment, _tube_positions, _datablock_counts
@@ -87,10 +87,35 @@ class BlenderExportTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
 
     def read(self, path):
-        data = path.read_bytes()
-        saved = sansar_v2_check.check(data)
-        _, binary = glb.read_glb(data)
-        return saved, saved['extensions']['SANSAR_cloth'], sansar_v2_check.Accessors(saved, binary)
+        access = sansar_v2_check.read_checked(path.read_bytes())
+        return access.doc, access.doc['extensions']['SANSAR_cloth'], access
+
+    def test_welded_cuff_keeps_the_elastic_rim_and_the_sewn_side(self):
+        g = d.new_garment('Cuff')
+        g.particle_distance = .02
+        panel = add_rectangle(g, 'Wrap', .24, .16)
+        side, rim, other = panel.outline[1:]
+        sewing.add_seam(g, [d.Span(side.id)], [d.Span(other.id, 1, 0)])
+        elastic.set_edges(g, [rim.id, side.id])
+        mesh = meshing.build(g, cdt)
+        angle = mesh.rest[:, 0] * 2 * np.pi / .24
+        points = np.column_stack((.038 * np.cos(angle), .038 * np.sin(angle), mesh.rest[:, 1]))
+        root = store.create(bpy.context, g)
+        shape_object.show(root, mesh, points)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'cuff.glb')
+            sansar_export.export(bpy.context, root, str(path))
+            _, ext, access = self.read(path)
+        self.assertEqual(len(ext['attachments']), 2)
+        loop, run = sorted(ext['attachments'], key=lambda item: not item['closed'])
+        self.assertEqual([item['kind'] for item in (loop, run)], ['elastic', 'elastic'])
+        self.assertTrue(loop['closed'])
+        self.assertFalse(run['closed'])
+        top, down = [access.read(item['particles']) for item in (loop, run)]
+        self.assertEqual(len(top), len(mesh.edge_vertices[rim.id]) - 1)
+        self.assertEqual(len(down), len(mesh.edge_vertices[side.id]))
+        self.assertEqual(set(down), set(access.read(ext['seams'][0]['particles'])))
+        self.assertEqual(len(set(top) & set(down)), 1)
 
     def test_damping_matches_free_cloth(self):
         g = d.new_garment('Free cloth')

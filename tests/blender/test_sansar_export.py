@@ -14,7 +14,7 @@ from designblender.blender.delaunay import cdt
 from designblender.core import meshing
 from designblender.core.document import Attachment, Fabric, Seam, Span, new_garment
 from designblender.export import sansar, sansar_glb, sansar_v2_check
-from sansar_file import Cloth
+from sansar_file import Cloth, welded_particle_ids
 from samples import add_rectangle
 
 
@@ -66,35 +66,9 @@ def _datablock_counts():
     }
 
 
-def _welded_particle_ids(mesh):
-    """Independently compute welded particle IDs from mesh seam chains."""
-    n = len(mesh.rest)
-    parent = list(range(n))
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for chain in mesh.chains:
-        if chain.gap:
-            continue
-        for a, b in zip(chain.a.tolist(), chain.b.tolist()):
-            ra, rb = find(a), find(b)
-            if ra != rb:
-                if ra < rb:
-                    parent[rb] = ra
-                else:
-                    parent[ra] = rb
-    roots = sorted({find(v) for v in range(n)})
-    root_to_pid = {r: pid for pid, r in enumerate(roots)}
-    return np.array([root_to_pid[find(v)] for v in range(n)], dtype=int)
-
-
 def _assert_corner_rest_matches_pattern(case, mesh, pg):
     """Compare decoded corner-rest edge lengths against source pattern edges via particle IDs."""
-    v2p = _welded_particle_ids(mesh)
+    v2p = welded_particle_ids(mesh)
     expected = {}
     for tri in mesh.triangles:
         pids = tuple(int(v2p[v]) for v in tri)
@@ -323,7 +297,7 @@ class SansarExportBlenderTest(unittest.TestCase):
 
         points, triangles = cloth.positions, cloth.triangles
         self.assertEqual(checks.check_cloth_crossings(points, triangles).count, 0)
-        binding = _welded_particle_ids(mesh)
+        binding = welded_particle_ids(mesh)
         edges = {(a, b) for face in triangles for a, b in zip(face, np.roll(face, -1))}
         boundary = {v for a, b in edges if (b, a) not in edges for v in (a, b)}
         for chain in mesh.chains:
@@ -346,6 +320,8 @@ class SansarExportBlenderTest(unittest.TestCase):
 
         pairs = {tuple(sorted(pair)) for seam in cloth.extension['seams'] if seam['kind'] == 'stitched'
                  for pair in cloth.read(seam['pairs'])}
+        self.assertEqual(pairs, {tuple(sorted(pair)) for chain in mesh.chains if chain.gap
+                                 for pair in zip(binding[chain.a], binding[chain.b])})
         found = set()
         for _, patch, panel, _ in surface_seams.supports(g, mesh, pos, mesh.chains):
             index = mesh.vertex_piece[patch[0]]
@@ -361,6 +337,7 @@ class SansarExportBlenderTest(unittest.TestCase):
             self.assertTrue(set(mouth[1:-1]) <= set(np.setdiff1d(pocket, front)))
             self.assertTrue(set(mouth[[0, -1]]) <= set(binding[patch]))
             self.assertTrue(set(mouth[1:-1]).isdisjoint(binding[patch]))
+            self.assertTrue(set(mouth[1:-1]).isdisjoint(v for pair in pairs for v in pair))
 
             # Sample the actual image at the centers of the edge and hem dashes.
             flat = mesh.rest[mesh.vertex_piece == index]

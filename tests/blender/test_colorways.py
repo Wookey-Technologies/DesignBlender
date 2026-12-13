@@ -3,6 +3,7 @@ import copy
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -211,11 +212,11 @@ class ColorwaysTest(unittest.TestCase):
             self.assertEqual(len({p.name.casefold() for _, p in paths}), 3)
             calls = []
             original = sansar_export._write_atomic
-            def fail_halfway(path, data):
+            def fail_halfway(path, data, **options):
                 calls.append(path)
                 if len(calls) == 2:
                     raise sansar.ExportError('Test disk failure')
-                original(path, data)
+                original(path, data, **options)
             with patch.object(sansar_export, '_write_atomic', side_effect=fail_halfway):
                 with self.assertRaisesRegex(sansar.ExportError, 'disk failure'):
                     sansar_export.export_colorways(bpy.context, root, path, 'ALL', texture_size=1024)
@@ -232,6 +233,32 @@ class ColorwaysTest(unittest.TestCase):
         self.assertFalse(finished_mesh.stale(root))
         result, _ = finished_mesh.create(root, g, colorway=third)
         self.assertEqual(result.data.materials[0], colorway_look.material(root, g.default_fabric, third))
+
+    def test_all_colorways_checks_every_name_first_and_reports_only_written_paths(self):
+        root, g, _, _ = fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'batch.glb')
+            outputs = [p for _, p in sansar_export.colorway_paths(g, path)]
+            outputs[-1].write_bytes(b'previous garment')
+            with self.assertRaisesRegex(RuntimeError, 'already exists'):
+                bpy.ops.designblender.export_sansar('EXEC_DEFAULT', filepath=str(path), colorway='ALL',
+                                                  check_existing=True, texture_size='1024')
+            self.assertEqual(list(path.parent.iterdir()), [outputs[-1]])
+            self.assertEqual(outputs[-1].read_bytes(), b'previous garment')
+            outputs[-1].unlink()
+            messages = []
+            operator = SimpleNamespace(filepath=str(path), facing='-Y', colorway='ALL', texture_size='1024',
+                                       report=lambda level, text: messages.append(text))
+            self.assertEqual(sansar_export.DESIGNBLENDER_OT_export_sansar.execute(operator, bpy.context),
+                             {'FINISHED'})
+            self.assertEqual(set(path.parent.iterdir()), set(outputs))
+            self.assertFalse(any(str(path) in message for message in messages))
+            for output in outputs:
+                self.assertTrue(any(str(output) in message for message in messages))
+                sansar_v2_check.check(output.read_bytes())
+            with self.assertRaises(sansar.ExportError):
+                sansar_export._write_atomic(str(outputs[0]), b'new garment', overwrite=False)
+            sansar_v2_check.check(outputs[0].read_bytes())
 
     def test_export_choice_survives_reorder_and_long_unicode_names_stay_safe(self):
         root, g, obj, image = fixture()

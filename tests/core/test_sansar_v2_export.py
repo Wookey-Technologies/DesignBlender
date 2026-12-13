@@ -45,6 +45,37 @@ def listing(prepared, item, field='particles'):
 
 
 class ExportTest(unittest.TestCase):
+    def test_cloth_reader_parses_once_and_keeps_the_exported_coordinates(self):
+        from sansar_file import Cloth
+        prepared = v2.prepare(*garment())
+        data = v2.finish_glb(prepared, *render(prepared))
+        with patch.object(glb, 'read_glb', wraps=glb.read_glb) as read:
+            cloth = Cloth(data)
+        read.assert_called_once_with(data)
+        np.testing.assert_allclose(cloth.positions, prepared.positions, atol=1e-7)
+
+    def test_short_fold_keeps_the_shared_pair_in_either_seam_order(self):
+        g, mesh, pos = garment(.015)
+        front, back = g.pieces
+        g.seams.append(d.Seam('end', [d.Span(front.outline[0].id)],
+                               [d.Span(back.outline[0].id, 1, 0)], fold=d.Fold(.7, 'mountain')))
+        mesh.chains.append(SeamChain('end', np.array([0, 1]), np.array([5, 4])))
+        for _ in range(2):
+            prepared = v2.prepare(g, mesh, pos)
+            seams = {s['id']: s for s in prepared.extension['seams']}
+            self.assertEqual(seams['end']['fold'], dict(angle=.7, direction='mountain'))
+            np.testing.assert_array_equal(listing(prepared, seams['end'], 'pairs'), [[0, 5], [1, 4]])
+            np.testing.assert_array_equal(listing(prepared, seams['seam-1'], 'pairs'), [[2, 7]])
+            self.assertFalse(prepared.warnings)
+            v2.finish_glb(prepared, *render(prepared))
+            g.seams.reverse()
+            mesh.chains.reverse()
+        # Two one-edge folds cannot both use the same corner.
+        g.seams[0].fold = d.Fold(.3, 'valley')
+        prepared = v2.prepare(g, mesh, pos)
+        lost, = [s for s in prepared.extension['seams'] if 'fold' not in s]
+        self.assertTrue(any(lost['id'] in w and 'fold' in w for w in prepared.warnings))
+
     def test_piece_local_rest_shrink_grain_and_steam_are_independent(self):
         g, mesh, pos = garment()
         p = g.pieces[0]

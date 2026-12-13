@@ -264,13 +264,22 @@ class WeldingTest(unittest.TestCase):
         good = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 0.5, 0.0)]
 
         g = new_garment("Sliver")
-        piece = add_rectangle(g, "Sleeve", 1.0, 0.5)
-        rest_2d = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, 5e-7]], dtype=float)
+        front, sleeve = [add_rectangle(g, name, 1.0, 0.5) for name in ('Front', 'Sleeve')]
+        rest = np.array(good)[:, :2]
         mesh = GarmentMesh(
-            [piece.id], rest_2d, np.zeros(3, int), np.array([[0, 1, 2]]), np.zeros(1, int), [], {},
+            [front.id, sleeve.id], np.vstack([rest, rest]), np.repeat([0, 1], 3),
+            np.arange(6).reshape(2, 3), np.arange(2), [], {},
         )
-        pos = np.array(good, dtype=float)
-        with self.assertRaisesRegex(sansar_glb.GlbError, 'rest triangle is too small or flat'):
+        pos = np.vstack([good, np.array(good) + (0, 0, .1)])
+        mesh.rest[-1, 1] = 5e-7
+        with self.assertRaisesRegex(sansar_glb.GlbError, 'Sleeve.*rest triangle is too flat') as caught:
+            sansar_v2.prepare(g, mesh, pos, facing="+Y")
+        self.assertNotIn('mm²', str(caught.exception))
+        mesh.rest[-3:] = rest * .0001
+        with self.assertRaisesRegex(sansar_glb.GlbError, 'Sleeve.*rest triangle is too small.*mm²'):
+            sansar_v2.prepare(g, mesh, pos, facing="+Y")
+        mesh.rest[-3:] = 0
+        with self.assertRaisesRegex(sansar_glb.GlbError, 'Sleeve.*rest triangle is too flat'):
             sansar_v2.prepare(g, mesh, pos, facing="+Y")
 
 

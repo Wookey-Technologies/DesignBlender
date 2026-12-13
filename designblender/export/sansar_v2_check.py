@@ -146,13 +146,17 @@ def _integers(values, high, name):
     return values.astype(np.int64)
 
 
-def _rest_check(corners):
+def _rest_check(corners, owners, names):
     u, v = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
     cross2 = (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])**2
     longest2 = np.maximum.reduce((np.sum(u*u, axis=1), np.sum(v*v, axis=1), np.sum((v-u)**2, axis=1)))
-    require(((cross2 >= 1e-15) & (cross2 >= 1e-12 * longest2**2)).all(),
-            'A rest triangle is too small or flat. Use at least 0.015812 mm² per triangle. '
-            'Adjust the pattern or use a larger particle distance.')
+    flat = (cross2 == 0) | (cross2 < 1e-12 * longest2**2)
+    bad = np.flatnonzero((cross2 < 1e-15) | flat)
+    if len(bad):
+        i = bad[0]
+        reason = ('too flat. Increase its height or shorten its longest edge.' if flat[i] else
+                  'too small. Use at least 0.015812 mm² per triangle.')
+        raise glb.GlbError(f'{names[owners[i]]}: a rest triangle is {reason}')
 
 
 def _mesh(doc, ext, access):
@@ -206,11 +210,12 @@ def _mesh(doc, ext, access):
     corners = particle_pos[tri]
     require((np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1) >= 1e-10).all(),
             'A draped triangle is too small or flat; simulate again or adjust the pattern.')
-    _rest_check(rest)
+    names = [piece['name'] for piece in ext['pieces']]
+    _rest_check(rest, part[:, 0], names)
     if 'triangleRestScale' in ext:
         scales = access.read(ext['triangleRestScale'], 'SCALAR', (5126,), len(tri))
         require(((scales >= .1) & (scales <= 10)).all(), 'triangleRestScale must be from 0.1 to 10.')
-        _rest_check(rest * scales[:, None, None])
+        _rest_check(rest * scales[:, None, None], part[:, 0], names)
     edges = {}
     for face, piece in zip(tri.tolist(), part[:, 0].tolist()):
         for a, b in zip(face, face[1:] + face[:1]):
@@ -290,6 +295,11 @@ def _paths(ext, access, edges):
 
 def check(data):
     """Return the decoded document after checking every v2 rule, or raise GlbError."""
+    return read_checked(data).doc
+
+
+def read_checked(data):
+    """Validate once and keep the document, binary buffer and decoded accessors together."""
     try:
         doc, binary = glb.read_glb(data)
         _container(doc, binary)
@@ -300,7 +310,7 @@ def check(data):
         _paths(ext, access, edges)
         for i in range(len(doc.get('accessors', []))):
             access.read(i)
-        return doc
+        return access
     except glb.GlbError as error:
         raise glb.GlbError(str(error).splitlines()[0]) from error
     except (AttributeError, KeyError, TypeError, ValueError, IndexError, OverflowError) as error:

@@ -10,7 +10,7 @@ from designblender.blender import sansar_export
 from designblender.blender.delaunay import cdt
 from designblender.core import buttons, checks, editing, meshing, sewing, steam, steam_brush
 from designblender.core.document import Span, new_garment
-from designblender.export import sansar_v2
+from designblender.export import sansar, sansar_v2
 from sansar_file import Cloth
 from pockets import coupon, line
 from samples import add_rectangle
@@ -33,6 +33,22 @@ def _flat(mesh):
 
 
 class SansarPocketTest(unittest.TestCase):
+    def test_welding_an_ordinary_seam_cannot_push_the_cloth_through_a_facing(self):
+        g, _, _ = _flap()
+        left, right = [add_rectangle(g, name, .1, .1) for name in ('Left', 'Right')]
+        add_rectangle(g, 'Facing', .07, .1)
+        sewing.add_seam(g, [Span(left.outline[1].id)], [Span(right.outline[3].id, 1, 0)])
+        mesh = meshing.build(g, cdt)
+        pos = _flat(mesh)
+        pos[mesh.vertex_piece == 2] += (1., 0, 0)
+        pos[mesh.vertex_piece == 3] += (1.1, 0, .0018)
+        pos[mesh.vertex_piece == 4] += (1.02, 0, .0002)
+        self.assertFalse([f.message for f in checks.run_all(g, mesh, pos) if f.count])
+        with self.assertRaisesRegex(sansar.ExportError, 'Left and Facing.*cross'):
+            sansar_v2.prepare(g, mesh, pos)
+        pos[mesh.vertex_piece == 4, 2] = .002
+        self._decode(g, mesh, pos)
+
     def _decode(self, g, mesh, pos):
         self.assertEqual(checks.check_cloth_crossings(pos, mesh.triangles).count, 0)
         welded = sansar_v2.prepare(g, mesh, pos, facing="+Y")

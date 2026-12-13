@@ -224,9 +224,8 @@ def attachment_manifest(g,mesh,data,snapshot,positions):
 
 def verify_export(path,g,mesh,positions,body_record):
     raw=path.read_bytes()
-    gltf=sansar_v2_check.check(raw)
-    _,binary=sansar_glb.read_glb(raw)
-    access=sansar_v2_check.Accessors(gltf,binary)
+    access=sansar_v2_check.read_checked(raw)
+    gltf=access.doc
     ext=gltf['extensions'][sansar_glb.EXTENSION]
     ids=welded_ids(mesh)
     count=int(ids.max()+1)

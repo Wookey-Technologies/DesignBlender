@@ -2057,9 +2057,10 @@ the [practice T-shirt](../../README.md#try-it-on-a-simple-form).
 **+Y** keeps the original facing.
 
 Choose **Current Colorway**, a named look, or **All Colorways**. All Colorways
-writes numbered files with safe names beside the chosen path. Completed files
-remain if a later file fails. Export keeps the editing colorway, selection and
-undo history, including on failure.
+writes numbered files beside the chosen path and reports each file it saves.
+If any of those names already exists, choose another base name or folder.
+Completed files remain if a later file fails. Export keeps the editing
+colorway, selection and undo history, including on failure.
 
 The sidebar and file chooser both state **Source: simulated cloth**.
 Export writes a [Sansar v2 GLB](../sansar-cloth-v2.md) using the fabric
@@ -2070,15 +2071,20 @@ adjust the finish later.
 
 Simulate on the intended body and run **Check Garment** first. Closed
 seams weld within the sewing limit, normally **2 mm** and less for
-[very small garments](#very-small-garments). Sewing that is still open
+[very small garments](#very-small-garments). If the welded cloth crosses
+another layer, export stops and names the pieces. Sewing that is still open
 keeps its stitch pairs. [Pockets sewn to internal lines](#pockets-loops-and-linings)
-keep the gap between the layers.
+keep the gap between the layers. Two seams can share a stitch at a corner.
+Export gives a fold priority there and warns if it cannot keep the full fold.
 
 Each fastened button and [zero-length cloth tack](wind-and-tacks.md#export)
-joins the nearest cloth points with one stitch. The placket can still fold
-between buttons. To leave a button open, choose **Unfasten** and simulate
-again before export. Cloth tacks with any thread length are left out with a
-warning. Body tacks become body attachments without slack.
+uses the nearest cloth points for a stitch. The placket can still fold between
+buttons. If two closures need the same stitch, export names the one left out.
+Reduce **Particle Distance** or move the marks apart and simulate again.
+Export stops if a stitch for a button or tack goes through the selected body.
+To leave a button open, choose **Unfasten** and simulate again before export.
+Cloth tacks with any thread length are left out with a warning. Body tacks
+on active cloth become body attachments without slack.
 
 The file keeps grain, shrinkage, layer, pressure, seam folds, internal folds,
 held bands, enabled pins and elastic. Each fabric includes the measured rate

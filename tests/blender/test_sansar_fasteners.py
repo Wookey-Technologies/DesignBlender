@@ -59,6 +59,27 @@ class FastenerExportTest(unittest.TestCase):
         self.assertFalse(checks.check_body_penetration(skin.positions, skin.triangles, points).count)
         return cloth, warnings
 
+    def test_solid_between_clear_panels_blocks_button_and_tack_in_either_facing(self):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(.04, .06, .005))
+        target = bpy.context.object
+        target.dimensions = (.08, .08, .004)
+        bpy.context.scene.designblender.body = target
+        bpy.context.view_layer.update()
+        skin = body.read(bpy.context, target)
+        for thread in (None, 0.):
+            g, mesh, pos = _panels(.020, .010, (.04, .06), thread)
+            self.assertFalse(checks.check_surface_crossings(pos, mesh.triangles, skin.positions, skin.triangles).count)
+            root = store.create(bpy.context, g)
+            shape_object.show(root, mesh, pos)
+            name = g.pieces[0].buttons[0].id if thread is None else g.tacks[0].id
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder, "keep.glb")
+                path.write_bytes(b'existing')
+                for facing in ('-Y', '+Y'):
+                    with self.assertRaisesRegex(sansar_export.ExportError, f'{name}.*crosses the body'):
+                        sansar_export.export(bpy.context, root, str(path), facing=facing)
+                    self.assertEqual(path.read_bytes(), b'existing')
+
     def test_stitched_panels_keep_their_drape_around_a_solid_tip(self):
         bpy.ops.mesh.primitive_cube_add(size=1, location=(-.044, .06, .005))
         target = bpy.context.object
@@ -144,6 +165,9 @@ class FastenerExportTest(unittest.TestCase):
             if g.piece(a).name == "Right Front":
                 front.append((pa, pb))
         self.assertEqual(len(joined), 7)
+        saved = {tuple(sorted(pair)) for seam in cloth.extension['seams'] if seam['kind'] == 'stitched'
+                 for pair in cloth.read(seam['pairs'])}
+        self.assertEqual(saved, {tuple(sorted(pair)) for pair in joined})
         self.assertEqual(len(front), 6)
         ids = {p.name: p.id for p in g.pieces}
         front = np.array(sorted(front, key=lambda pair: pair[0][1]))

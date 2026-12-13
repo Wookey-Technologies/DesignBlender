@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from ..core import cloth_scale
+from ..core import checks, cloth_scale
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 from .sansar_v2_schema import MAX_PARTICLES, MAX_TRIANGLES
 
@@ -176,6 +176,13 @@ def _check_topology(pieces, mesh, welded_pos, triangles):
             f"One piece is inside out where {who} are sewn together. "
             "Mirror one of them, or sew its opposite edge instead."
         )
+
+    if n_particles < len(mesh.rest):
+        crossing = checks.check_cloth_crossings(pos32, triangles)
+        if crossing.count:
+            a, b = crossing.detail["face_pairs"][0]
+            who = _piece_pair_name(pieces, mesh.triangle_piece[a], mesh.triangle_piece[b])
+            raise ExportError(f"{who}: cloth crosses after welding seams. Check the layers and drape again.")
 
 
 def _piece_pair_name(pieces, idx_a, idx_b):

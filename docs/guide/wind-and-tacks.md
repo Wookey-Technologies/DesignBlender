@@ -61,8 +61,10 @@ Sansar export connects the nearest cloth points with a single stitch when
 **Length (mm)** is **0**. It leaves out cloth tacks with any thread length
 and reports them by name. If a tight join suits the garment, set the length
 to **0** and simulate again before exporting. Check that both pieces are
-placed and turned on.
+placed and turned on. Export also names tacks it leaves out because a piece
+is missing, both ends are frozen or the grips overlap. If the stitch crosses
+the selected body, adjust the drape or move the marks before exporting.
 
-Body tacks become body attachments. A body tack with thread loses its slack
+Body tacks on active pieces become body attachments. A body tack with thread loses its slack
 and produces a warning. Export keeps the draped shape and leaves out wind
 with a message. Set up wind again in the destination.

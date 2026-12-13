@@ -12,12 +12,14 @@ import bpy
 from bpy.props import EnumProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ExportHelper
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 import numpy as np
 
-from ..core import colorways, document, layers, meshing, placement
+from ..core import buttons, colorways, document, layers, meshing, placement
 from ..export import sansar, sansar_glb, sansar_v2, texture_bake
 from ..export.sansar import ExportError
-from . import colorway_tools, drape_record, sansar_textures, shape_object, state, store
+from . import body, colorway_tools, drape_record, sansar_textures, shape_object, state, store
 
 
 def read_body_record(root):
@@ -176,14 +178,46 @@ def _export_render_glb(context, welded, tangents=False):
             view_layer.objects.active = None
 
 
-def _write_atomic(filepath, data):
+def _check_fasteners(context, garment, welded, facing):
+    """Check the actual button and tack stitches in the body's world space."""
+    target = context.scene.designblender.body
+    if target is None:
+        return
+    names = {pair[-1] for pair in buttons.fastened_pairs(garment)}
+    names.update(t.id for t in garment.tacks if t.b is not None)
+    stitches = [s for s in welded.extension.get('seams', ()) if s['kind'] == 'stitched' and s['id'] in names]
+    if not stitches:
+        return
+    try:
+        skin = body.read(context, target)
+    except body.BodyError as error:
+        raise ExportError(f"Could not check stitches against {target.name}. {error}") from error
+    tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
+    points = welded.positions.astype(np.float32)
+    if facing == '-Y':
+        points[:, :2] *= -1
+    for stitch in stitches:
+        for i, j in welded.lists[stitch['pairs']][0]:
+            start, end = Vector(points[i]), Vector(points[j])
+            direction = end - start
+            if direction.length and tree.ray_cast(start, direction, direction.length)[0] is not None:
+                raise ExportError(f"{stitch['name']}: the stitch crosses the body {target.name}. "
+                                  "Move the marks or adjust the drape and simulate again.")
+
+
+def _write_atomic(filepath, data, *, overwrite=True):
     folder = os.path.dirname(os.path.abspath(filepath))
     temporary = os.path.join(folder, f".{os.path.basename(filepath)}.{os.getpid()}.tmp")
     try:
         os.makedirs(folder, exist_ok=True)
         with open(temporary, "wb") as stream:  # not mkstemp, which hides the file from other users
             stream.write(data)
-        os.replace(temporary, filepath)
+        if overwrite:
+            os.replace(temporary, filepath)
+        else:
+            # A new file may have appeared since the batch was checked.
+            os.link(temporary, filepath)
+            os.remove(temporary)
     except OSError as error:
         if os.path.exists(temporary):
             os.remove(temporary)
@@ -195,7 +229,7 @@ def _write_atomic(filepath, data):
 
 
 def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
-           texture_size=2048, report=None, colorway=None):
+           texture_size=2048, report=None, colorway=None, *, overwrite=True):
     """Export the garment under `root` to `filepath` as a verified Sansar GLB.
 
     Returns a list of user-facing warnings. Raises ExportError on any failure.
@@ -244,6 +278,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
                                   material_sections=textured, body=record)
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
+    _check_fasteners(context, garment, welded, facing)
     warnings = list(welded.warnings) + warnings
     from . import finish_checks, wind
     for warning in finish_checks.export_warnings(context, root):
@@ -280,7 +315,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         )
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
-    _write_atomic(filepath, data)
+    _write_atomic(filepath, data, overwrite=overwrite)
     if atlas is not None and report is not None:
         detail = texture_bake.pixels_per_cm(rest, welded.corner_uvs, int(texture_size))
         report(f"Texture: {texture_size} × {texture_size} pixels, {detail:.1f} pixels per centimeter.")
@@ -305,9 +340,15 @@ def export_colorways(context, root, filepath, colorway='CURRENT', facing=sansar.
                      texture_size=2048, report=None):
     if colorway != 'ALL':
         return export(context, root, filepath, facing, texture_size, report, colorway)
+    paths = colorway_paths(store.load(root), filepath)
+    for _, path in paths:
+        if os.path.lexists(path):
+            raise ExportError(f"{path} already exists. Choose another name for All Colorways.")
     warnings = []
-    for cid, path in colorway_paths(store.load(root), filepath):
-        warnings.extend(export(context, root, str(path), facing, texture_size, report, cid))
+    for cid, path in paths:
+        warnings.extend(export(context, root, str(path), facing, texture_size, report, cid, overwrite=False))
+        if report is not None:
+            report(f"Exported Sansar garment to {path.absolute()}")
     return warnings
 
 
@@ -399,7 +440,8 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
             return {"CANCELLED"}
         for warning in warnings:
             self.report({"WARNING"}, warning)
-        self.report({"INFO"}, f"Exported Sansar garment to {os.path.abspath(self.filepath)}")
+        if self.colorway != 'ALL':
+            self.report({"INFO"}, f"Exported Sansar garment to {os.path.abspath(self.filepath)}")
         return {"FINISHED"}
 
 

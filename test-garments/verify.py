@@ -32,7 +32,7 @@ def check_private_paths(path):
         assert raw.startswith(b'BLENDER'), f'{path.name}: unreadable Blender file'
     home = str(Path.home()).encode()
     username = re.escape(Path.home().name.encode())
-    patterns = [re.escape(home), rb'/(?:Users|home|private|tmp)/', rb'/var/folders',
+    patterns = [re.escape(home), rb'/(?:Users/|home/|private/|tmp/|var/folders)',
                 rb'(?<![A-Za-z0-9_])[A-Za-z]:[\\/]+(?:[A-Za-z0-9_. \x00\x22\x27-]|$)',
                 rb'[\\/]' + username + rb'(?=[\\/\x00\r\n\x22\x27]|$)']
     assert not any(re.search(p, raw, re.IGNORECASE) for p in patterns), f'{path.name}: private path in file data'

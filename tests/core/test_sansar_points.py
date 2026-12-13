@@ -54,11 +54,45 @@ class PointStitchTest(unittest.TestCase):
     def test_missing_panel_leaves_no_dangling_tack(self):
         g, mesh, pos = panels(('Under',))
         missing = add_rectangle(g, 'Over', .08, .16)
-        tacks.add(g, g.pieces[0].id, (.04, .08), missing.id, (.04, .08))
+        tack = tacks.add(g, g.pieces[0].id, (.04, .08), missing.id, (.04, .08))
         for state in ('off', 'active'):
             missing.state = state
+            tack.length = .004 if state == 'off' else 0
             result = sansar_v2.prepare(g, mesh, pos)
             self.assertNotIn('seams', result.extension)
+            self.assertTrue(any(tack.id in w and 'left out' in w and 'missing' in w for w in result.warnings))
+
+    def test_frozen_body_tack_reports_the_missing_attachment(self):
+        g, mesh, pos = panels(('Tab',))
+        body = document.BodyPoint('body', (0, 1, 2), (1., 0., 0.), (0., 0., 0.))
+        tack = tacks.add(g, g.pieces[0].id, (.04, .08), body=body, length=.005)
+        g.pieces[0].state = 'frozen'
+        result = sansar_v2.prepare(g, mesh, pos)
+        self.assertNotIn('attachments', result.extension)
+        self.assertTrue(any(tack.id in w and 'left out' in w and 'frozen' in w for w in result.warnings))
+        self.assertFalse(any('will hold' in w for w in result.warnings))
+
+    def test_overlapping_tack_grips_do_not_collapse_a_cloth_edge(self):
+        from designblender.solver.tacks import tack_holds
+        g, mesh, pos = panels(('Tab',))
+        piece = g.pieces[0].id
+        tack = tacks.add(g, piece, (.04, .08), piece, (.04, .10))
+        holds, warnings = tack_holds(g, mesh)
+        self.assertFalse(holds)
+        self.assertIn('too close', warnings[0])
+        result = sansar_v2.prepare(g, mesh, pos)
+        self.assertNotIn('seams', result.extension)
+        self.assertTrue(any(tack.id in w and 'overlap' in w and 'particle distance' in w for w in result.warnings))
+
+    def test_nearby_buttons_report_which_stitch_was_lost(self):
+        g, mesh, pos = panels()
+        first, second = [fasten(g, (.04, y)).id for y in (.071, .089)]
+        result = sansar_v2.prepare(g, mesh, pos)
+        self.assertEqual([s['id'] for s in result.extension['seams']], [first])
+        lost = [w for w in result.warnings if 'stitch left out' in w]
+        self.assertEqual(len(lost), 1)
+        self.assertIn(second, lost[0])
+        self.assertIn('smaller particle distance', lost[0])
 
     def test_two_points_on_one_piece_can_be_tacked_without_welding(self):
         g, mesh, pos = panels(('Fold',))
