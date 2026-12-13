@@ -30,7 +30,7 @@ STARTER_KINDS = (
     ("tshirt", "T-shirt", "Top with matched two-piece sleeves"),
     ("trousers", "Trousers", "Four-panel trousers with curved rise and matched leg seams"),
     ("hooded_jacket", "Hooded Jacket", "Zipped jacket with a three-panel hood, sleeves, cuffs and a hem band"),
-    ("shirt", "Shirt", "Experimental button-front shirt with a folded collar, yoke, long sleeves and cuffs"),
+    ("shirt", "Shirt", "Button-front shirt with a folded collar, yoke, long sleeves and cuffs"),
 )
 STARTER_IDS = tuple(item[0] for item in STARTER_KINDS)
 AROUND_BODY_KINDS = ("tube", "scarf", "skirt")

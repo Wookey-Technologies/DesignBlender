@@ -2,7 +2,7 @@
 
 [Guide contents](README.md)
 
-The experimental **Shirt** starter makes a long-sleeved shirt in Cotton
+The **Shirt** starter makes a long-sleeved shirt in Cotton
 Poplin. The wearer's left front overlaps the right at the placket, the
 band that carries the buttons and buttonholes. A yoke joins the shoulders
 across the upper back. The short spread collar turns down over a separate
