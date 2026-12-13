@@ -1937,10 +1937,6 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 for(const auto& mesh:topology.meshes)if(mesh.active)
                     for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v)dx.set(v,guess.get(v)-positions.get(v));
             }
-            // Steer only the first iterate. Moving the inertial target
-            // here would push the whole garment during sewing.
-            if(guidedSewing&&seams.progress<1)
-                seams.guideStand(trajectory.seed,positions,pinStrength,dx);
             DatResult r;
             if(lean){SpeedScope boundProfile(SpeedKernel::Dat);r.fractions.assign(positions.size(),1);
                 for(uint32_t v=0;v<positions.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){

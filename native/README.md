@@ -159,21 +159,22 @@ curved collars keep their original swing.
 The guide measures how far each point lifted from its starting direction
 relative to the hinge. It leads that lift by at most a fifth of the
 point's original distance from the hinge. If contact limits the lift,
-the spring pulls farther out along the flap. The guide lowers the flap
-before easing off so it has time to extend. The guide ends at the join.
+the spring pulls farther out along the flap. The guide ends at the join.
 Contact and gravity can still leave a bend after landing.
 
 Version 46 counts a corner within half the cloth thickness of a hinge
 end when measuring flap depth. This keeps small placement changes from
-making a second row look like an unsewn tab.
+making a second row look like an unsewn tab. The flap draws back in
+the first sixth of sewing so a close incoming edge can pass underneath.
+As the flap comes down, the guide eases its target toward the current
+offset from the hinge. This damps the kick as the crease takes over.
 
-On a narrow stand, one end of the incoming seam can pull the stand
-up into the returning flap. For a plain seam that passes through a
-retracting flap, a stitch on the stand follows its nearest hinge
-neighbor if they share a mesh edge. The first guess keeps their
-starting offset, correcting by at most 1 mm per step while the seam
-shortens. Pins take priority. The inertial target stays unchanged,
-and the usual contact and strain checks apply.
+On a narrow stand, a plain seam with just two stitches can twist
+under the returning flap. If a stitch passes through the flap and a
+seam endpoint shares a triangle with the hinge, temporary springs
+keep each edge and its first row of neighbors moving together.
+They pull on both ends at 0.4% of the stitch stiffness and ease off
+as the seam closes. The solver skips seams with shared endpoints.
 
 For a guided fold in free space or a guided garment with seam junctions,
 reaching the edge of a contact bound schedules a refresh after a full

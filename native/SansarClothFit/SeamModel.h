@@ -79,7 +79,7 @@ class SeamModel {
         Vec3 along,radius,tangent,slide;
         double travel=0;
         bool retract=false;
-        uint32_t standHinge=invalidId;
+        double bandStiffness=0;
     };
     std::vector<FoldGuide> folds;
     Csr lifted;
@@ -97,7 +97,6 @@ class SeamModel {
     void findStraightStitches(const Soa3& arrangement);
     void balanceGuess(const std::vector<double>& pins,Soa3& guess) const;
     void guideGuess(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& guess) const;
-    void guideStand(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& dx) const;
     void guideBlock(uint32_t,const Soa3& seed,const Soa3& previous,Vec3 point,Vec3&,Mat3&) const;
     std::vector<SeamChain> chains;
     std::vector<Stitch> stitches;
