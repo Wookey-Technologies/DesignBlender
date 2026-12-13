@@ -241,7 +241,7 @@ class BandZipperTest(unittest.TestCase):
         self.assertFalse(result.problems, result)
         self.assertFalse(result.worn, result)
 
-    def _check_weld(self, root, *, seed=None):
+    def _check_weld(self, root, *, seed=None, steps=300):
         scene = self.context.scene
         scene.designblender_simulation.gravity = False
         skin = body.read(self.context, scene.designblender.body)
@@ -254,7 +254,7 @@ class BandZipperTest(unittest.TestCase):
         start_clearance.prepare([(root.name, run.data, False)], [skin])
         sim = solver.backend().start(run.data, [skin], gravity=0.)
         try:
-            for _ in range(300):
+            for _ in range(steps):
                 sim.step(1 / 120)
                 if sim.sewn():
                     break
@@ -264,6 +264,7 @@ class BandZipperTest(unittest.TestCase):
             sim.close()
         for a, b in run.data.seams:
             np.testing.assert_array_equal(points[a], points[b])
+        return run.mesh_data, points
 
     def test_change_spacing_after_lining_then_sew_without_gravity(self):
         root, _ = self._small_skirt()
@@ -274,12 +275,47 @@ class BandZipperTest(unittest.TestCase):
                 store.save(root, g)
                 self._check_weld(root)
 
-    def test_lined_skirt_welds_from_a_noisy_start_at_21_mm(self):
+    def test_lined_skirt_welds_from_noisy_starts(self):
         root, _ = self._small_skirt()
+        for spacing, seed in ((.021, 0), (.028, 5), (.040, 4)):
+            with self.subTest(spacing=spacing, seed=seed):
+                g = store.load(root)
+                g.particle_distance = spacing
+                store.save(root, g)
+                self._check_weld(root, seed=seed)
+
+    def test_lined_skirt_welds_with_panels_farther_apart(self):
+        root, _ = self._small_skirt()
+        cloth = shape_object.find(root)
+        points = shape_object.read(cloth).positions.copy()
+        points[:, 1] += np.sign(points[:, 1]) * .05
+        shape_object.move(cloth, points)
+        self._check_weld(root)
+
+    def test_lined_skirt_welds_only_the_closed_part_of_the_zipper(self):
+        root, zipper = self._small_skirt()
+        state.selection.clear()
+        state.selection.add(zipper)
+        self.context.scene.designblender_zipper.closed = .9
+        mesh, points = self._check_weld(root, steps=400)
+        _, band = [c for c in mesh.chains if c.seam == zipper]
+        self.assertEqual(len(band.a), 3)
+        np.testing.assert_array_equal(points[band.a[:2]], points[band.b[:2]])
+        self.assertFalse(np.array_equal(points[band.a[-1]], points[band.b[-1]]))
+
+    def test_raised_lined_band_welds_before_and_after_refining(self):
+        root, _ = self._small_skirt()
+        cloth = shape_object.find(root)
+        shape = shape_object.read(cloth)
+        points = shape.positions.copy()
+        # Raise both halves of the band and their lining by 5 mm.
+        points[np.isin(shape.vertex_piece, [2, 3, 6, 7]), 2] += .005
+        shape_object.move(cloth, points)
+        self._check_weld(root)
         g = store.load(root)
         g.particle_distance = .021
         store.save(root, g)
-        self._check_weld(root, seed=0)
+        self._check_weld(root)
 
     def test_full_length_lined_skirt_welds_without_gravity(self):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, location=(0, 0, .92))

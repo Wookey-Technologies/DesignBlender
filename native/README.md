@@ -101,12 +101,20 @@ Version 36 draws a band and its panel together early when the side seams
 pull them across a lining. Otherwise the free edge of the lining beside
 a zipper can slip through the opening and block the weld.
 
-This applies to straight joins within one layer where every stitch starts
-within half a spacing. At one end, both corners must be pulled by straight
-runs of at least three pairs, each tied to another layer at its far end.
-The short join reaches its usual target gap in the first 5% of sewing.
-The stitches between layers keep their usual timing. The cloth still has
-to pass the same contact, stretch and crossing checks before it can weld.
+The opening must be narrow along the whole straight join, at most a tenth
+of its length. Measuring against the full span keeps this check independent
+of stitch spacing. At one end, straight side seams of at least three pairs
+must pull both corners. Their far ends must reach narrow joins between
+layers. If the side pull exceeds the span of a layer join, the cloth needs
+room to slide and keeps its usual timing.
+
+With both ends of a layer join pulled, the solver counts the combined
+pull up to the length of that join. With one end open, as on a partly
+closed zipper, it counts only the moving edge's half of the pull. The
+band closes over the fraction of sewing time needed to cover its widest
+gap at that pace, taking at least 5% of the time. The stitches between
+layers keep their usual timing. Contact, stretch and crossing checks
+still apply before welding.
 
 ## Sewing under a fold
 

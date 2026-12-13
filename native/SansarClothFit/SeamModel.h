@@ -27,7 +27,7 @@ struct Stitch {
     std::array<uint32_t,4> vertices{invalidId,invalidId,invalidId,invalidId};
     std::array<double,4> weights{};
     uint32_t chain = 0;
-    bool closeEarly = false;
+    double closingRate = 1;
     double gap = 0, initialGap = 0, stiffness = 0;
     Vec3 initialDifference{};
     std::array<uint32_t,4> surface{invalidId,invalidId,invalidId,invalidId};
@@ -35,7 +35,7 @@ struct Stitch {
     // Keep open edges distinct until welding. Checks use the authored gap.
     double targetGap(double progress) const {
         double target=std::max(gap,.0002);
-        if(closeEarly&&initialGap>target)progress=std::min(1.,20*progress);
+        if(initialGap>target)progress=std::min(1.,closingRate*progress);
         return initialGap*(1-progress)+target*progress;
     }
 };
