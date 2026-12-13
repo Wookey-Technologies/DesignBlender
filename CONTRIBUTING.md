@@ -46,15 +46,21 @@ agent's agreement before merging.
 ### Which tests to run
 
 - **For most changes:** run the core tests with
-  `scripts/test.sh tests/core/test_*.py`, plus the Blender and UI test files
-  for what you changed and for the code that uses it.
-- **Run everything once before merging** (`scripts/test.sh` and
-  `scripts/with_blender_profile.sh scripts/test_ui.sh`) when a change touches
-  `native/`, `designblender/solver/`, the garment document or how it is stored.
-  These can break any feature.
-- **Run everything on `main` at milestones:** after a large feature, after
-  about five merges, and before a release. Fix any failure before starting
-  new work. Agent A does this and tells Agent B.
+  `scripts/test.sh tests/core/test_*.py`, plus the Blender test files for what
+  you changed and for the code that uses it. Check how cloth looks from
+  rendered pictures made in background Blender, not by watching the interface.
+- **Run the interface tests only when the interface changes.** That means
+  panels, menus, drawing, modal or mouse tools and their key handling. Then run
+  the interface files for that part (`DESIGNBLENDER_UI_TEST=<name>
+  scripts/with_blender_profile.sh scripts/test_ui.sh`). Features are built and
+  tested headless first. The interface is checked at milestones.
+- **Run all headless tests once before merging** (`scripts/test.sh`) when a
+  change touches `native/`, `designblender/solver/`, the garment document or
+  how it is stored. These can break any feature.
+- **Run everything on `main` at milestones,** including the interface suite
+  (`scripts/with_blender_profile.sh scripts/test_ui.sh`): after a large
+  feature, after about ten merges, and before a release. Fix any failure
+  before starting new work.
 - Don't repeat a full run only because `main` moved. After merging `main`,
   rerun the tests for files that both sides changed.
 - Don't rerun tests that already passed on the same code.
