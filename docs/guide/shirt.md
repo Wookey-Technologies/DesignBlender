@@ -2,7 +2,7 @@
 
 [Guide contents](README.md)
 
-The experimental **Shirt** starter makes a long-sleeved shirt in Cotton
+The **Shirt** starter makes a long-sleeved shirt in Cotton
 Poplin. The wearer's left front overlaps the right at the placket, the
 band that carries the buttons and buttonholes. A yoke joins the shoulders
 across the upper back. The short spread collar turns down over a separate
@@ -33,8 +33,12 @@ areas even if **Check Garment** is clear.
    the fullest part of the chest. **Ease** adds room around the chest and half
    as much around the hem. **Length** runs from the neck at the shoulder
    to the front hem. **Neck Girth** sets the finished neckline.
-3. Check that both sleeves surround the arms. **Sleeve Length** includes
-   the cuff. When the arms differ in length, the field shows the average.
+3. Check that both sleeves surround the arms. As both arms rise toward a
+   T-pose, the starter brings the shoulder seams in toward the joints and
+   lowers the sleeve caps to give the underarms more length. The cuffs can
+   start over the hands and move back as the shoulders sew.
+   **Sleeve Length** includes the cuff. When the arms differ in length,
+   the field shows the average.
    Changing it adjusts both sleeves by the same amount. **Cuff Girth**
    includes room around the larger forearm just above the wrist. The cuffs
    sew closed around the arms and their buttons are decorative. If a cuff
@@ -64,6 +68,8 @@ the sleeves.
 To return to the starting arrangement, select all the shirt pieces and
 use **Placement > Reset**.
 
+The fitted sleeve shape is set when you add the shirt. To fit an older
+shirt to a T-pose with the lower caps, add a new **Shirt** on that body.
 On an older shirt saved before sewing, **Simulate** can move an untouched
 sleeve and cuff closer to the wrist so the underarm closes. Your saved
 placement stays the same. If you already moved the sleeve or cuff by hand,

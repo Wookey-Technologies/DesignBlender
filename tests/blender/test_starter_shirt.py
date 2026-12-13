@@ -27,6 +27,21 @@ class ShirtPlacementTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
         state.selection.clear()
 
+    def test_t_pose_starts_with_low_caps_clear_of_the_shoulders(self):
+        avatar = odd_avatars.build('T pose')
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        root = state.root(bpy.context)
+        g = store.load(root)
+        mesh, x, _ = shape_object.starting_shape(root, g)
+        skin = body.read(bpy.context, avatar.object)
+        self.assertFalse(checks.check_cloth_crossings(x, mesh.triangles).count)
+        self.assertFalse(checks.check_surface_crossings(x, mesh.triangles, skin.positions, skin.triangles).count)
+        for sleeve in (p for p in g.pieces if p.name.endswith(' Sleeve')):
+            arm = next(guide for guide in g.guides if guide.id == sleeve.placement.guide)
+            cap = sleeve.outline[2]
+            height = sleeve.points[cap.end][1] - sleeve.points[cap.start][1]
+            self.assertLess(height, arm.start_radius)
+
     def test_add_clears_both_fronts_without_separating_the_buttons(self):
         for spec in (dict(arm_angle=18), dict(arm_angle=60, arm_r=.07)):
             with self.subTest(**spec):
