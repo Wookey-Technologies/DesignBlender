@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
+from contextlib import chdir
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -14,7 +16,7 @@ import numpy as np
 import designblender
 from designblender import api
 from designblender.blender import (
-    animation_cache, api_render, check_tools, drape_record, shape_object, simulate, starter_build, state, store,
+    animation_cache, api_render, body, check_tools, drape_record, shape_object, simulate, starter_build, state, store,
 )
 from designblender.core import document, editing, mirroring
 from designblender.export import point_cache, sansar_v2_check
@@ -74,7 +76,9 @@ class AuthoringTest(unittest.TestCase):
         return fit
 
     def test_guide_shirt(self):
-        self.example("shirt")
+        fit = self.example("shirt")
+        self.assertTrue(fit["girths"][0]["complete"])
+        self.assertEqual(bpy.context.scene.designblender.body.name, "Female")
 
     def test_guide_tail_and_export_guards(self):
         fit = self.example("tail")
@@ -170,6 +174,56 @@ class AuthoringTest(unittest.TestCase):
         self.assertFalse(simulate.running())
         self.problem(api.export_sansar(path, "-Y"), "unsettled")
         self.assertEqual(path.read_bytes(), b"keep")
+
+    def test_mannequins_keep_their_rigs_and_reject_mixed_sources(self):
+        scene = bpy.context.scene
+        scene.cursor.location = (1, 2, 3)
+        female = self.result(api.use_body("mannequin:female"))
+        first = scene.designblender.body
+        male = self.result(api.use_body(mannequin="male"))
+        second = scene.designblender.body
+        self.assertEqual((female["name"], male["name"]), ("Female", "Male"))
+        self.assertNotEqual(female["mesh_sha256"], male["mesh_sha256"])
+        for obj in (first, second):
+            self.assertEqual(obj.parent.type, "ARMATURE")
+            self.assertIn(obj.parent.name, scene.objects)
+            self.assertEqual(obj.parent.location, scene.cursor.location)
+        before = set(scene.objects)
+        for reply in (api.use_body(), api.use_body("mannequin:missing"), api.use_body("mannequin:male", "Skin"),
+                      api.use_body("Female", mannequin="male"), api.use_body("mannequin:male", mannequin="female")):
+            self.problem(reply, "use_body_error")
+        with patch.object(body, "read", side_effect=body.BodyError("Cannot read body")):
+            self.problem(api.use_body("mannequin:female"), "use_body_error")
+        self.assertEqual(set(scene.objects), before)
+        self.assertEqual(scene.designblender.body, second)
+
+    def test_mannequin_prefix_allows_scene_names_and_relative_files(self):
+        target = _make_cylinder_object()
+        target.name = "mannequin:Animal"
+        expected = self.result(api.use_body(target))
+        self.assertEqual(self.result(api.use_body(target.name)), expected)
+        if os.name != "nt":  # Windows file names cannot contain a colon.
+            path = self.folder / "mannequin:animal.blend"
+            bpy.data.libraries.write(str(path), {target})
+            with chdir(self.folder):
+                loaded = self.result(api.use_body(path.name))
+            self.assertEqual(loaded["mesh_sha256"], expected["mesh_sha256"])
+            self.assertNotEqual(bpy.context.scene.designblender.body, target)
+
+    def test_failed_body_read_removes_imported_dependencies(self):
+        mesh = _make_cylinder_object()
+        self.result(api.use_body(mesh))
+        parent = bpy.data.objects.new("Stand", None)
+        bpy.context.collection.objects.link(parent)
+        mesh.parent = parent
+        path = self.folder / "body.blend"
+        bpy.data.libraries.write(str(path), {mesh, parent})
+        before = set(bpy.data.objects)
+        with patch.object(body, "read", side_effect=body.BodyError("Cannot read body")) as read:
+            self.problem(api.use_body(path), "use_body_error")
+            read.assert_called_once()
+        self.assertEqual(set(bpy.data.objects), before)
+        self.assertEqual(bpy.context.scene.designblender.body, mesh)
 
     def test_body_file_and_repairs_even_after_a_cached_read(self):
         target = _make_cylinder_object(cap_ends=False)

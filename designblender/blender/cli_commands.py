@@ -32,7 +32,9 @@ def command(name, group, summary, parameters, outputs, example, *, method=None, 
         p["required"] = p["default"] is inspect.Parameter.empty
         if p["required"]:
             p["default"] = None
-        p["flag"] = "--" + key.replace("_", "-") if key in signature and not p["required"] else None
+        # The body source stays positional even though --mannequin can replace it.
+        flag = key in signature and not p["required"] and key != "source"
+        p["flag"] = "--" + key.replace("_", "-") if flag else None
     aliases = list(aliases)
     if method and method.__name__ != name:
         aliases.append(method.__name__)
@@ -54,15 +56,15 @@ command("help", "discover", "List commands or explain a command, group or topic.
 command("search", "discover", "Find commands, parameters, catalog entries, fixes and guide sections.",
         [param("words", "words", "Words to find together, in any order.")],
         "Ranked matches as text or --json.", "search open seam")
-command("catalog", "discover", "List starters, fabrics, measurements, findings and quality presets.",
+command("catalog", "discover", "List mannequins, starters, fabrics, measurements, findings and quality presets.",
         [param("list", "string", "Omit for the full catalog.", default=None,
-               choices=("starters", "fabrics", "measurements", "finding_codes", "quality_presets")),
+               choices=("mannequins", "starters", "fabrics", "measurements", "finding_codes", "quality_presets")),
          param("starter", "string", "Limit measurements to this starter.", default=None, choices=CATALOG["starters"])],
         "API catalog or the requested list. Measurements include reference defaults and units.",
         "catalog measurements tshirt", method=api.catalog)
 
-command("spec.template", "jobs", "Print an editable job for a starter.",
-        [STARTER.copy()], "Bare JSON spec. Change the body and placement before building.",
+command("spec.template", "jobs", "Print an editable job on the Female mannequin.",
+        [STARTER.copy()], "Bare JSON spec. The default body needs no file.",
         "spec template tshirt > shirt.json", topic="spec")
 command("build", "jobs", "Drape, check, measure, render and export in one process.",
         [param("spec", "path", "Job JSON file. See help spec.")],
@@ -73,11 +75,12 @@ command("session", "jobs", "Continue a garment in a folder across separate calls
         "The command reply. Changes save scene.blend and a document.json snapshot when a garment exists.",
         "session fit new tshirt --placement guides", topic="sessions")
 
-command("body.use", "pattern", "Import or select the collision body.",
-        [param("source", "string", "OBJ or blend file, or mesh name in the scene."),
-         param("object_name", "string", "Source mesh name for a file with several meshes.")],
+command("body.use", "pattern", "Select a mesh, import a file or add a shipped mannequin.",
+        [param("source", "string", "OBJ or blend file, scene mesh name or mannequin:female or mannequin:male."),
+         param("object_name", "string", "Source mesh name for a file with several meshes."),
+         param("mannequin", "string", "Use this in place of a source and object name.", choices=CATALOG["mannequins"])],
         "Bounds in m, closure, repairs, triangle count and collision mesh hash.",
-        "session fit body.use model.blend --object-name Skin", method=api.use_body, topic="bodies", saves=True)
+        "session fit body.use --mannequin female", method=api.use_body, topic="bodies", saves=True)
 command("garment.new", "pattern", "Draft a starter. Earlier garments stay in the session and can block simulation.",
         [STARTER.copy(), param("measurements", "object", "Override fitted values. See catalog measurements.", "per key"),
          param("fabric", "string", "Fabric preset. Omit to keep the starter fabric.", choices=CATALOG["fabrics"]),
