@@ -523,7 +523,7 @@ def _crossing_z(zs, vals, thresh, ks, default_z):
     return float(default_z)
 
 
-def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
+def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height, *, straight=True):
     """Track central body loops from crotch to head and locate neck and armpits."""
     first = min(slices[crotch_idx][1], key=lambda r: abs(_loop_bounds(r)[0] - x_mid))
     central, prev_xy = {crotch_idx: first}, _loop_bounds(first)[:2]
@@ -606,7 +606,7 @@ def _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height):
 
     centers_y = np.array([_loop_bounds(lp)[1] for lp in pure_loops])
     depth = float(np.median([_loop_bounds(lp)[3] for lp in pure_loops]))
-    if float(np.ptp(centers_y)) > 0.75 * depth:
+    if straight and float(np.ptp(centers_y)) > 0.75 * depth:
         raise GuideError("The torso bends too far for a straight standing guide")
 
     x_torso_min, x_torso_max = float(min(lp[:, 0].min() for lp in pure_loops)), float(max(lp[:, 0].max() for lp in pure_loops))
@@ -921,19 +921,24 @@ def check_starter_fit(vertices, triangles, guides):
                          missed=points[outside])
 
 
+def _sections(vertices, triangles):
+    """Horizontal cuts shared by standing guides and drape transfer."""
+    verts, tris, z_min, height = _validate_mesh(vertices, triangles)
+    slice_z = _region_slicer(
+        verts, tris, np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), height
+    )
+    slices = [(float(z), slice_z(z)) for z in z_min + np.linspace(0.01, 0.99, 100) * height]
+    return verts, tris, z_min, height, slice_z, slices
+
+
 def fit(vertices, triangles):
     """Fit placement guides to a standing body mesh.
 
     Returns a list of (name, location, rotation, length, start_radius, end_radius)
     for Torso, Neck, Left Arm, Right Arm, Left Leg, and Right Leg.
     """
-    verts, tris, z_min, height = _validate_mesh(vertices, triangles)
+    verts, tris, z_min, height, slice_z, slices = _sections(vertices, triangles)
     clearance = CLEARANCE_FRACTION * height
-
-    slice_z = _region_slicer(
-        verts, tris, np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), height
-    )
-    slices = [(float(z), slice_z(z)) for z in z_min + np.linspace(0.01, 0.99, 100) * height]
     crotch_idx, z_crotch, x_mid, left_leg, right_leg, leg_ids = _find_legs_and_crotch(slices, z_min, height)
     info = _analyze_torso_and_neck(slices, crotch_idx, x_mid, z_min, height)
 

@@ -96,6 +96,12 @@ command("garment.edit", "pattern", "Apply an ordered batch of pattern edits.",
         """session fit edit '[{"op":"set_particle_distance","distance":0.06}]'""",
         method=api.edit, aliases=("edit",), topic="edits", saves=True)
 
+command("garment.move-to-body", "fit", "Move the draped garment onto another body before simulating.",
+        [param("target", "string", "Scene mesh name or single-mesh OBJ or blend file."),
+         param("grade", "boolean", "Scale the pattern by the new girth divided by the old girth.")],
+        "Source, target, mapping method, pattern scale and Check Garment findings.",
+        "session fit move-to-body second.blend --grade", method=api.move_to_body,
+        aliases=("move-to-body",), topic="bodies", saves=True)
 command("simulate", "fit", "Sew and drape until settled or a limit is reached.",
         [param("quality", "string", "Preset, case insensitive.", choices=CATALOG["quality_presets"]),
          param("max_steps", "integer", "Positive step limit.", "steps"),
@@ -182,7 +188,7 @@ def validate(cmd, arguments):
             continue
         elif key == "quality" and isinstance(value, str):
             value = value.upper()
-        expected = {"integer": (int,), "number": (int, float), "object": (dict,), "array": (list,),
+        expected = {"boolean": (bool,), "integer": (int,), "number": (int, float), "object": (dict,), "array": (list,),
                     "command": (list,), "words": (list,)}.get(kind, (str,))
         if type(value) not in expected or value == "":
             raise UsageError(f"Expected {kind} for {key}")
@@ -212,6 +218,8 @@ def parse(cmd, words):
             options["nargs"] = argparse.REMAINDER
         elif not p["required"] and not p["flag"]:
             options["nargs"] = "?"
+        if kind == "boolean":
+            options["action"] = "store_true"
         if kind in ("number", "integer"):
             options["type"] = float if kind == "number" else int
         parser.add_argument(p["flag"] or p["name"], **options)

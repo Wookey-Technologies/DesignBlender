@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Headless garment authoring in the current Blender scene. See docs/guide/agents.md."""
 
+from contextlib import contextmanager
 from functools import wraps
 import json
 from pathlib import Path
@@ -142,58 +143,77 @@ def _load_body(path, name):
     if not path.is_file():
         raise ValueError(f"Body file not found: {path}")
     label = None
+    before = set(bpy.data.objects)
     if path.suffix.lower() == ".blend":
         with bpy.data.libraries.load(str(path)) as (source, loaded):
             loaded.objects = [n for n in source.objects if name is None or n == name]
         objects = [obj for obj in loaded.objects if obj]
     elif path.suffix.lower() == ".obj":
-        before = set(bpy.data.objects)
         label = _import_obj(path, name)
         objects = [obj for obj in bpy.data.objects if obj not in before]
     else:
         raise ValueError("Choose a mesh in the scene, a .blend file or a .obj file")
     meshes = [obj for obj in objects if obj.type == "MESH" and (label is None or obj.name == label)]
     selected = meshes[0] if len(meshes) == 1 else None
+    imported = set(bpy.data.objects) - before
+    # Keep the whole evaluation chain, including targets of constraints,
+    # modifiers and drivers on the mesh or its armature.
     keep = set()
-    ancestor = selected
-    while ancestor is not None:
-        keep.add(ancestor)
-        ancestor = ancestor.parent
-    for obj in objects:
-        if obj not in keep:
-            bpy.data.objects.remove(obj, do_unlink=True)
+    if selected is not None:
+        dependencies = {}
+        for data, users in bpy.data.user_map().items():
+            for user in users:
+                dependencies.setdefault(user, []).append(data)
+        pending = [selected]
+        while pending:
+            item = pending.pop()
+            if item not in keep:
+                keep.add(item)
+                pending.extend(dependencies.get(item, ()))
+        keep &= imported
+    for obj in imported - keep:
+        bpy.data.objects.remove(obj, do_unlink=True)
     if selected is None:
         raise ValueError("Choose a file with one mesh or give its object_name")
     if label is not None:
         selected.name = selected.data.name = name
-    if selected.name not in bpy.context.scene.objects:
-        bpy.context.collection.objects.link(selected)
-    return selected
+    # Unlinked objects can disappear when the next command reopens the file.
+    for obj in keep:
+        if obj.name not in bpy.context.scene.objects:
+            bpy.context.collection.objects.link(obj)
+    return selected, keep
+
+
+@contextmanager
+def _body_mesh(source, object_name=None):
+    context = bpy.context
+    if abs(context.scene.unit_settings.scale_length - 1) > 1e-6:
+        raise ValueError("Set Unit Scale to 1.0")
+    target = context.scene.objects.get(source) if isinstance(source, str) else source
+    imported = ()
+    if target is None or isinstance(target, Path):
+        target, imported = _load_body(source, object_name)
+        context.view_layer.update()
+    else:
+        target = target.original
+    try:
+        if target.type != "MESH" or store.is_root(target.parent):
+            raise ValueError("Choose a mesh other than the garment")
+        yield target
+    except Exception:
+        for obj in imported:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        raise
 
 
 @_call
 def use_body(source, object_name=None):
     """Select an evaluated mesh or import a single body from a file."""
     context = bpy.context
-    if abs(context.scene.unit_settings.scale_length - 1) > 1e-6:
-        raise ValueError("Set Unit Scale to 1.0")
-    target = context.scene.objects.get(source) if isinstance(source, str) else source
-    imported = target is None or isinstance(target, Path)
-    if imported:
-        target = _load_body(source, object_name)
-        context.view_layer.update()
-    else:
-        target = target.original
     repairs = []
-    try:
-        if target.type != "MESH" or store.is_root(target.parent):
-            raise ValueError("Choose a mesh other than the garment")
+    with _body_mesh(source, object_name) as target:
         visible = body.read(context, target, require_closed=False)
         collision = body.read(context, target, report=repairs.append, repeat_report=True)
-    except Exception:
-        if imported:
-            bpy.data.objects.remove(target, do_unlink=True)
-        raise
     context.scene.designblender.body = target
     edges = np.sort(visible.triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
     closed = np.all(np.unique(edges, axis=0, return_counts=True)[1] == 2)
@@ -201,6 +221,24 @@ def use_body(source, object_name=None):
     return _reply(dict(name=target.name, bounds_m=[xyz.min(0), xyz.max(0)], closed=closed,
                        collision_closed=True, repairs=repairs, triangles=len(collision.triangles),
                        mesh_sha256=body_record.mesh_sha256(xyz, collision.triangles)), warnings=repairs)
+
+
+@_call
+def move_to_body(target, grade=False):
+    """Place the current cloth on a second mesh and check the starting pose."""
+    from . import retarget_tools
+    context, root = bpy.context, _root()
+    if not isinstance(grade, bool):
+        raise ValueError("Use true or false for grade")
+    with _body_mesh(target) as mesh:
+        source = retarget_tools.source_body(context, root, mesh)
+        result, warnings = retarget_tools.move(context, root, source, mesh, grade)
+    try:
+        findings, problems = _checks(context, root)
+    except Exception as error:
+        # The placement is already in the scene. Keep its details in the reply.
+        findings, problems = [], [_problem("check_error", f"Garment moved. Check Garment failed: {error}")]
+    return _reply(dict(result, findings=findings), problems=problems, warnings=warnings)
 
 
 @_call
@@ -289,9 +327,9 @@ def simulate(quality="PREVIEW", max_steps=5000, timeout_s=600):
     return _reply(result, problems=problems, warnings=warnings)
 
 
-def _checks(context, root):
+def _checks(context, root, *, display=False):
     garment = store.load(root)
-    findings = check_tools.collect(context, root)
+    findings = check_tools.collect(context, root, display=display)
     problems = []
     for row in findings:
         if not row["count"] and not row["skipped"]:
