@@ -20,6 +20,13 @@ class StitchesTest(unittest.TestCase):
     def add(self, indices=(0,), **values):
         return stitches.add_stitch(self.g, [self.p.outline[i].id for i in indices], **values)
 
+    def test_margin_skips_dashes_clipped_to_a_point(self):
+        boundary = np.array([[0., 0.], [1., 0.]])
+        dashes = np.array([[[.3, .001], [.3, .001]], [[.2, .01], [.4, .01]]])
+        with np.errstate(divide='raise', invalid='raise'):
+            trimmed = stitches._trim_margin(dashes, boundary[:1], boundary[1:], .002)
+        np.testing.assert_array_equal(trimmed, dashes[1:])
+
     def test_schema_and_every_old_version(self):
         self.add()
         self.assertEqual(doc.loads(doc.dumps(self.g)), self.g)
