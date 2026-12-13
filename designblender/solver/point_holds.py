@@ -39,8 +39,8 @@ class ButtonHold:
     gap: float
 
 
-def patch(mesh, piece_id, position, radius):
-    """Cover intersected triangles, including all three corners on coarse cloth."""
+def coverage(mesh, piece_id, position, radius):
+    """Faces touched by the grip and the mark's coordinates on the nearest face."""
     faces = mesh.triangles[mesh.triangle_piece == mesh.pieces.index(piece_id)]
     flat = mesh.rest[faces]
     foot, _ = measure.tri_closest_features(np.asarray(position), *flat.transpose(1, 0, 2))
@@ -48,7 +48,17 @@ def patch(mesh, piece_id, position, radius):
     nearest = int(np.argmin(distance))
     if distance[nearest] > 1e-7:
         return None
-    covered = faces[distance <= radius]
+    tri = flat[nearest]
+    uv = np.linalg.solve((tri[1:] - tri[0]).T, foot[nearest] - tri[0])
+    return faces[distance <= radius], faces[nearest], np.r_[1-uv.sum(), uv]
+
+
+def patch(mesh, piece_id, position, radius):
+    """Cover intersected triangles, including all three corners on coarse cloth."""
+    grip = coverage(mesh, piece_id, position, radius)
+    if grip is None:
+        return None
+    covered, triangle, weights = grip
     corners = mesh.rest[covered]
     u, v = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
     thirds = np.abs(u[:, 0]*v[:, 1] - u[:, 1]*v[:, 0]) / 6
@@ -56,9 +66,7 @@ def patch(mesh, piece_id, position, radius):
     area = np.bincount(index.ravel(), weights=np.repeat(thirds, 3))
     # Keep the grip's strength independent of particle distance.
     area *= min(area.sum(), np.pi * radius**2) / area.sum()
-    tri = flat[nearest]
-    uv = np.linalg.solve((tri[1:] - tri[0]).T, foot[nearest] - tri[0])
-    return Patch(vertices, area * STIFFNESS, faces[nearest], np.r_[1-uv.sum(), uv])
+    return Patch(vertices, area * STIFFNESS, triangle, weights)
 
 
 def pin_holds(garment, mesh, positions, matrix=None, *, previous=None):

@@ -1345,8 +1345,9 @@ simulating, with the buttonhole side on the outside.
 Parts retain their physical size when the garment resizes. Parts that leave a
 piece during shape editing are removed. Deleting or turning a piece Off
 unfastens its buttons. Parts of one color share a material. Select the separate
-parts object in the Outliner to replace it in Material Properties. Sansar
-export omits buttons and buttonholes and reports this.
+parts object in the Outliner to replace it in Material Properties.
+[Sansar export](#sansar-export) keeps fastened pairs closed. The visible
+buttons and buttonholes stay in Blender.
 
 ## Hardware
 
@@ -1915,6 +1916,16 @@ Simulate on the intended body first. Version 1 refuses seam gaps over
 2 mm (less for [very small garments](#very-small-garments)), using the same limit as sewing feedback and Check Garment. It welds the
 closed seam edges. For [pockets sewn to internal lines](#pockets-loops-and-linings),
 the limit applies to the distance from the intended stitch position.
+
+Version 1 makes one permanent stitch at each fastened button and its
+buttonhole. The cloth between buttons can still lift and fold. To leave
+a button open, choose **Unfasten** and simulate again before exporting.
+Short [cloth tacks](wind-and-tacks.md#export) also become point stitches.
+These joins can add points and triangles to the simulated cloth.
+If you choose a **Body**, Version 1 checks the new stitch triangles
+against it. If the layers cannot meet safely, export stops at a fastened
+button or leaves out a tack with a warning.
+
 Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
@@ -1931,7 +1942,8 @@ images bake separately when used. Both sides show the front fabric and artwork.
 **Texture Size** offers 1024, 2048 or 4096 for images, stitching and puckering.
 Check the reported pixels per centimeter for small details. Missing images
 are skipped with a message. Unsupported materials use the plain fabric color.
-Separate zipper parts, piping, binding, buttons and buttonholes are omitted.
+Both formats omit the separate meshes for zipper parts, piping, binding,
+buttons and buttonholes.
 
 **Version 2 (draft)** keeps each piece's fabric, grain, shrinkage, layer and
 pressure, sewn seams and fold angles, internal folds, held bands, enabled pins,
