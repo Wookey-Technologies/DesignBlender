@@ -94,6 +94,18 @@ class ShirtDraftTest(unittest.TestCase):
             self.assertGreater(last, hem)
             self.assertLess(last - hem, .12 * length)
 
+    def test_deep_waist_keeps_the_sides_of_the_front_forward(self):
+        g = starters.draft('shirt')
+        torso = next(guide for guide in g.guides if guide.name == 'Torso')
+        v, t = _make_cylinder(.20, torso.length)
+        v[:, 2] += torso.location[2] + torso.length / 2
+        for facing in (1, -1):
+            starter_shirt.place(g, g.guides, facing, v, t)
+            front = starter_shirt._named(g)['Left Front']
+            side = front.points[front.outline[2].start]
+            at_hem, = placement.positions(g, front, [side])
+            self.assertGreater(facing * at_hem[1], .13)
+
     def test_fitted_hem_leaves_room_below_the_last_button(self):
         guides = starters.draft('shirt').guides
         for hem in (.95, 1.20):
@@ -113,6 +125,10 @@ class ShirtDraftTest(unittest.TestCase):
         self.assertLess(high['armhole_depth'], low['armhole_depth'])
         self.assertGreater(high['ease'], low['ease'])
         self.assertEqual(high['chest_girth'], low['chest_girth'])
+        # Raising the armhole must not narrow the hem relative to the chest.
+        high_hem = high['hem_girth'] + high['ease'] / 2
+        low_hem = low['hem_girth'] + low['ease'] / 2
+        self.assertAlmostEqual(high_hem - low_hem, high['ease'] - low['ease'])
 
     def test_pocket_sewing_line_follows_the_shoulder_adjustment(self):
         for drop in (0., .04):
@@ -129,6 +145,15 @@ class ShirtDraftTest(unittest.TestCase):
                 self.assertGreater(rise, 0)
             else:
                 self.assertAlmostEqual(rise, 0)
+
+    def test_tilt_keeps_the_middle_of_a_narrow_pocket_near_the_placket(self):
+        g = starters.draft('shirt', shoulder_width=.36, neck_girth=.38, chest_girth=.86,
+                           shoulder_drop=.04, pockets=True)
+        by = starter_shirt._named(g)
+        pocket = by['Left Pocket']
+        x = [pocket.points[edge.start][0] for edge in pocket.outline]
+        center = (x[0] + x[5] + x[2] + x[3]) / 4  # midpoints of opening and bottom
+        self.assertLess(center - by['Left Front'].buttonholes[0].position[0], _edge_lengths(pocket)[-1])
 
     def test_one_left_chest_pocket_scales_with_the_shirt(self):
         for scale in (1., .03):

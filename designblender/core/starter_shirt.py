@@ -271,9 +271,10 @@ def draft_shirt(
         if width < 0.07 * size:
             raise StarterError("The front is too narrow or short for a chest pocket")
         top = min(0.63 * under, -front_low - 0.025 * size)
-        center = np.array([0.51 * span, top]) - left_shift
         # As the front settles over the shoulder, the armhole side drops.
         tilt = 0.5 * math.atan2(drop, half_shoulder - half_neck)
+        # Center the whole tilted patch, including the part below the opening.
+        center = np.array([0.51 * span - 0.55 * width * math.sin(tilt), top]) - left_shift
         pocket = _patch_pocket(garment, left_front, center, width, tilt=tilt)
         pocket.interfacing = Interfacing(stretch=1.5, bending=8.0)
         last_row.append(pocket)
@@ -469,9 +470,9 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
                     girths.append(section[0])
         if girths:
             forearm = max(girths)
-            cuff = forearm + min(0.20 * forearm, 0.05 * size)
+            cuff = forearm + min(0.30 * forearm, 0.05 * size)
             # A slim arm needs less extra length to go around the elbow.
-            sleeve_ease = min(sleeve_ease, max(0., forearm - 0.15 * size))
+            sleeve_ease = min(sleeve_ease, max(0., forearm - 0.135 * size))
     # Stop at the armholes. A loop wider than the distance between the
     # arm guides runs around the arms too, even if we clip off its ends.
     upper = _max_torso_girth(vertices, triangles, torso.location[2] + 0.65 * torso.length,
@@ -508,8 +509,10 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
     nominal = 0.9 * tshirt["armhole_depth"]
     depth = min(nominal, underarm + 0.25 * raised * nominal)
     depth = max(underarm - drop, nominal - 0.015 * size, depth)
-    # When the armhole comes up, give each quarter extra width at the chest.
-    ease = 0.095 * size + 4 * max(0, nominal - depth)
+    # Carry the extra width for a high armhole down to the last button.
+    # The draft adds all of Ease at the chest and only half at the hem.
+    extra = 4 * max(0, nominal - depth)
+    ease = 0.095 * size + extra
     # On square shoulders the cap spans part of the gap to the arm guide.
     shoulder_z = neck.location[2] - max(drop, 0.30 * run)
     lengths = [a.length + max(0, shoulder_z - a.location[2]) * slope + 0.1 * a.length * _arm_lift(slope)
@@ -517,7 +520,7 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
     return {
         "chest_girth": chest,
         # Leave room over the hips so the bottom button doesn't pull sideways.
-        "hem_girth": max(tshirt["hem_girth"], chest + 0.08 * size),
+        "hem_girth": max(tshirt["hem_girth"], chest + 0.08 * size + 0.5 * extra),
         "length": 1.1 * torso.length,
         "shoulder_width": shoulder,
         "shoulder_drop": float(drop),
@@ -669,7 +672,8 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
         if close.any():
             # Leave space for the tips to swing over the closing neckline.
             depth = max(2.2 * radius, 0.6 * r, np.max((vertices[close] - torso.location) @ front) + 0.09 * r)
-            bend = 1.55 * r
+            # On deep torsos keep the sides of the placket clear of the waist.
+            bend = max(1.55 * r, 2 * depth)
             origin = np.array(torso.location) + (depth - bend) * front
             front_guide = Guide(garment.new_id("guide"), "Placket", tuple(origin), torso.rotation, torso.length, bend, bend)
             garment.guides.append(front_guide)
