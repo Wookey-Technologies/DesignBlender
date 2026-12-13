@@ -790,7 +790,8 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
             for (auto v : s->scene.topology.colors.ids)
                 s->scene.animationDisplacement.set(v, s->scene.animationDisplacement.get(v) / steps);
         bool advanced = true;
-        for (unsigned i = 0; i < steps && advanced; ++i)
+        unsigned attempted = 0;
+        for (; attempted < steps && advanced; ++attempted)
         {
             s->wind.apply(s->scene, dt);
             if (s->scene.animatedBody)
@@ -805,6 +806,8 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         {
             // Timed poses continue after a refused cloth update. The scene
             // restored its finite endpoint; later poses can release the pinch.
+            for (; attempted < steps; ++attempted)
+                s->wind.advance(dt);
             ++s->animationRefusals;
             s->scene.positions = animationBefore;
             s->scene.acceptAnimationPose(s->scene.positions);

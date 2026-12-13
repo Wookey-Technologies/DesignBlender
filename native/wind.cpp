@@ -52,30 +52,39 @@ cf::Vec3 Wind::at(cf::Vec3 point) const
     return result;
 }
 
-unsigned Wind::substeps(double seconds) const
+unsigned Wind::substeps(double seconds)
 {
-    // A long wind step stretches the cloth beside a hold. The strain limit
-    // then cuts back more motion on a finer mesh. At 480 Hz a 3 m/s wind
-    // moves ordinary 150 g/m² cloth 0.19 mm from rest, down from 3.06 mm
-    // at 120 Hz. Keep this step size even as the wind rises and falls.
-    return active() ? unsigned(std::ceil(seconds * 480)) : 1;
+    // Short steps keep the first push beside a hold inside the strain limit
+    // even on fine cloth. Carry the rounding error forward so changing the
+    // caller rate by one doesn't add a whole solve to every step.
+    constexpr double rate = 600;
+    if (!active() || seconds * rate <= 1)
+        return 1;
+    const double wanted = seconds * rate + remainder;
+    const auto steps = unsigned(std::round(wanted));
+    remainder = wanted - steps;
+    return steps;
 }
 
 void Wind::apply(cf::VbdScene& scene, double seconds)
 {
-    scene.windActive = active();
+    const bool blowing = active();
+    if (blowing != scene.windActive)
+        scene.resetDynamicWarmStart();
+    scene.windActive = blowing;
     if (!scene.windActive)
         return;
     const auto& t = scene.topology;
     const auto n = scene.positions.size();
     // Bring the wind in with gravity, while open seams are still closing.
     const double load = scene.constructionPending() ? scene.seams.progress : 1;
-    std::vector<cf::Vec3> impulse(n);
+    std::vector<cf::Vec3> wind(n);
     double change = 0, mass = 0;
     auto kernel = [&](uint32_t v) {
         if (!t.meshes[t.vertexMesh[v]].active)
             return;
-        const auto relative = at(scene.positions.get(v)) - scene.velocity.get(v);
+        wind[v] = at(scene.positions.get(v));
+        const auto relative = wind[v] - scene.velocity.get(v);
         const double speed = cf::length(relative);
         double flow = 0;
         for (auto j = t.faces.offsets[v]; j < t.faces.offsets[v + 1]; ++j)
@@ -93,7 +102,7 @@ void Wind::apply(cf::VbdScene& scene, double seconds)
         }
         const double gain = .5 * air * seconds * flow / scene.masses[v];
         // Very light cloth in a gale reaches the wind's speed, never more.
-        impulse[v] = relative * (load * std::min(1., gain));
+        scene.velocity.set(v, scene.velocity.get(v) + relative * (load * std::min(1., gain)));
     };
     if (scene.parallelFor)
         scene.parallelFor(0, uint32_t(n), kernel);
@@ -104,17 +113,21 @@ void Wind::apply(cf::VbdScene& scene, double seconds)
         steady.assign(n, {});
     for (auto v : t.colors.ids)
     {
-        scene.velocity.set(v, scene.velocity.get(v) + impulse[v]);
-        change += cf::length(impulse[v] - steady[v]) * scene.masses[v];
+        change += cf::length(wind[v] - steady[v]) * scene.masses[v];
         mass += scene.masses[v];
     }
-    // Resting cloth answers slowly. Wake it when the wind's push has changed by
-    // a twentieth of gravity, so a gust is felt but a steady wind can settle.
-    if (change > .05 * 9.81 * seconds * mass)
+    // Wake when the air changes by 5 cm/s. The cloth can then settle as
+    // it swings through steady air, even if the step length changes.
+    if (change > .05 * mass)
     {
-        steady = std::move(impulse);
+        steady = std::move(wind);
         scene.resetDynamicWarmStart();
     }
+    advance(seconds);
+}
+
+void Wind::advance(double seconds)
+{
     time += seconds;
     for (auto& source : sources)
         source.travel += source.velocity * seconds;

@@ -6,7 +6,8 @@ namespace DesignBlender {
 namespace cf = SansarClothFit;
 
 cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
-                         const cf::Soa3& previous, const cf::ContactBatch& contacts, double dt)
+                         const cf::Soa3& previous, const cf::ContactBatch& contacts, double dt,
+                         std::vector<uint8_t>* freeMotion)
 {
     const auto& t = scene.topology;
     const auto n = scene.positions.size();
@@ -42,17 +43,20 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
     std::vector<cf::Vec3> travel(n);
     std::vector<double> mass(n);
     std::vector<cf::Mat3> hessian(n);
-    std::vector<uint8_t> fixed(n), pulled(n), held(n);
+    std::vector<uint8_t> fixed(n), pulled(n), held(n), touching(n);
     for (auto v : t.colors.ids)
     {
         const auto group = parent[v];
         // Wind and a lifting fold can move free cloth even with gravity off.
-        pulled[group] |= scene.gravity != 0 || (isolated && (scene.windActive || scene.seams.balanceLift));
+        pulled[group] |= scene.gravity != 0 || scene.windActive || (isolated && scene.seams.balanceLift);
         pulled[group] |= elastic[group];
         fixed[group] |= scene.pinStrength[v] >= .999 ||
                         (scene.pinStrength[v] > 0 && scene.pinFrames[v] == cf::PinFrame::BodyAttached);
         const double inertia = scene.masses[v] / (dt * dt);
         const auto p = scene.positions.get(v);
+        // The local solve handles floor friction outside the contact batch.
+        if (scene.windActive && p.z - scene.floorZ <= t.meshes[t.vertexMesh[v]].halfThickness + .0005)
+            fixed[group] = 1;
         travel[group] += (p - previous.get(v)) * scene.masses[v];
         mass[group] += scene.masses[v];
         force[group] += (guess.get(v) - p) * inertia;
@@ -91,6 +95,7 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
                     weight += contact.weights[k];
             if (std::abs(weight) < 1e-12)
                 continue;
+            touching[group] = 1;
             for (unsigned k = 0; k < 4; ++k)
                 if (parent[contact.vertices[k]] == group &&
                     std::find(contact.vertices.begin(), contact.vertices.begin() + k, contact.vertices[k]) == contact.vertices.begin() + k)
@@ -101,7 +106,7 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
     std::vector<cf::Vec3> move(n);
     for (uint32_t group = 0; group < n; ++group)
         if (pulled[group] && !fixed[group] &&
-            ((!held[group] && (isolated || elastic[group])) ||
+            ((!held[group] && (elastic[group] || (scene.windActive ? !touching[group] : isolated))) ||
              (held[group] && cf::length(travel[group]) < .00025 * mass[group])))
         {
             move[group] = cf::solvePositive(hessian[group], force[group], true);
@@ -111,8 +116,15 @@ cf::Soa3 clothTranslation(const cf::VbdScene& scene, const cf::Soa3& guess,
         }
     cf::Soa3 result;
     result.resize(n);
+    if (freeMotion)
+        freeMotion->resize(n);
     for (auto v : t.colors.ids)
-        result.set(v, move[parent[v]]);
+    {
+        const auto group = parent[v];
+        result.set(v, move[group]);
+        if (freeMotion)
+            (*freeMotion)[v] = !fixed[group] && !held[group] && !touching[group];
+    }
     return result;
 }
 }

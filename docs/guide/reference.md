@@ -756,8 +756,9 @@ when the values differ from all three presets. Choosing a preset resets all four
 - **Substeps per Second** sets how many steps advance one second of cloth
   motion. More steps give the cloth less distance to travel at once.
   While [wind](wind-and-tacks.md#blow-a-skirt-sideways) blows, the solver
-  divides each step into shorter ones to keep the drape consistent across
-  particle spacings. This takes more time.
+  divides those steps into 600 smaller steps per second at every quality.
+  This takes more time and keeps the drape more consistent when you change
+  particle spacing.
   Air drag on freely moving cloth matches the damping exported to
   Sansar v2 at every substep rate.
 - **Contact Iterations** sets how many times each step solves the fabric and

@@ -1778,6 +1778,9 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 pendingPinMotion=true;}
         const bool settleDamp=dynamicSettleDamping&&wasExact&&!quasiStatic&&!constructionPending_&&
             fitSewnSeams&&!pendingPinMotion&&!hasAdjustableHardPin;
+        // The rest thresholds and filters measure motion over a 120 Hz step.
+        // A short wind solve sees only part of that motion.
+        const double settleStep=windActive?120*dt:1.;
         if(dynamicSettleDamping&&(pendingPinMotion||hasAdjustableHardPin))resetDynamicWarmStart();
         const uint32_t effectiveDetectionStepLimit=(settleDamp&&dynamicWarmStartSteps>0&&dynamicWarmStartScale<=0.05)?1u:detectionStepLimit;
         auto& dynamicBatch=dynamicContactStorage;
@@ -1917,7 +1920,8 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             // so hanging equilibrium is not kicked downward by g*dt^2 every step.
             if(settleDamp) {
                 if(dynamicEmaDisplacement.size()!=positions.size()) {
-                    dynamicEmaDisplacement.assign(positions.size(),Vec3{0,0,gravity*dt*dt});
+                    const double interval=windActive?1./120:dt;
+                    dynamicEmaDisplacement.assign(positions.size(),Vec3{0,0,gravity*interval*interval});
                     dynamicWarmStartScale=1.0;
                     dynamicWarmStartSteps=0;
                 }
@@ -2687,14 +2691,15 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             if(iterationObserver)iterationObserver(iteration,iterationResidual);
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
         }
-        const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&(gravity!=0||windActive||seams.balanceLift);
+        std::vector<uint8_t> freeMotion;
+        const bool freeTranslation=windActive||(colliders==0&&!std::isfinite(floorZ)&&(gravity!=0||seams.balanceLift));
         if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation||!elasticSegments.empty()||!trianglePressures.empty())){
-            auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
+            auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt,windActive?&freeMotion:nullptr);
             bool moving=false;
             for(auto v:topology.colors.ids)moving|=length(dx.get(v))>1e-12;
             if(moving){
                 auto batch=epoch();
-                dx=DesignBlender::clothTranslation(*this,guess,previous,batch,dt);
+                dx=DesignBlender::clothTranslation(*this,guess,previous,batch,dt,windActive?&freeMotion:nullptr);
                 std::vector<double> fractions(positions.size(),1);
                 if(colliders||std::isfinite(floorZ)){
                     PreparedDat guard;guard.prepare(topology,positions,batch,.85,{},nullptr,parallelFor);guard.floorZ=floorZ;
@@ -2782,12 +2787,14 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         double effVelRet = stepVelocityRetention;
         if(settleDamp&&dynamicEmaDisplacement.size()==positions.size()) {
             ++dynamicWarmStartSteps;
+            const double memory=windActive?std::pow(.90,settleStep):.90;
+            const double sample=windActive?(1-memory)/settleStep:.10;
             std::vector<double> emaMags;
             emaMags.reserve(activeVertices);
             for(const auto& mesh:topology.meshes)if(mesh.active)
                 for(uint32_t v=mesh.vertexBegin;v<mesh.vertexEnd;++v) {
                     const Vec3 disp=positions.get(v)-previous.get(v);
-                    dynamicEmaDisplacement[v]=dynamicEmaDisplacement[v]*.90+disp*.10;
+                    dynamicEmaDisplacement[v]=dynamicEmaDisplacement[v]*memory+disp*sample;
                     // Held points cannot settle free cloth; an entirely held panel still damps at contact.
                     if(!(pinStrength[v]>=.999&&pinFrames[v]==PinFrame::WorldLocked)&&
                        (!freeCloth||pinStrength[v]==0||pinFrames[v]==PinFrame::BodyAttached))
@@ -2797,9 +2804,13 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 const size_t idx=size_t((emaMags.size()-1)*.90);
                 std::nth_element(emaMags.begin(),emaMags.begin()+idx,emaMags.end());
                 const double target=std::clamp((emaMags[idx]-.00025)/.00040,0.,1.);
-                dynamicWarmStartScale=target>dynamicWarmStartScale
-                    ?.5*dynamicWarmStartScale+.5*target
-                    :.85*dynamicWarmStartScale+.15*target;
+                const bool rising=target>dynamicWarmStartScale;
+                double keep=rising?.5:.85, blend=rising?.5:.15;
+                if(windActive){
+                    keep=std::pow(keep,settleStep);
+                    blend=1-keep;
+                }
+                dynamicWarmStartScale=keep*dynamicWarmStartScale+blend*target;
                 if(dynamicWarmStartScale<.02)dynamicWarmStartScale=0.;
                 effVelRet=std::min(stepVelocityRetention,.60+(stepVelocityRetention-.60)*dynamicWarmStartScale);
             }
@@ -2808,6 +2819,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         // Sewing and recovery still limit motion per step.
         if ((animatedBody || !recovering) && dt != 1. / 120)
             effVelRet = std::pow(effVelRet, 120 * dt);
+        const double freeRetention=std::pow(stepVelocityRetention,120*dt);
         lastStepMaxDisplacement=0.;
         for (uint32_t v = 0; v < positions.size(); ++v)
             if (topology.meshes[topology.vertexMesh[v]].active) {
@@ -2819,9 +2831,13 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                     speed += carry;
                     // For live and cached layers, settle only motion relative to the carry.
                     kept = (animatedCloth || topology.outfit)
-                        ? kept + carry * std::pow(stepVelocityRetention, 120 * dt)
+                        ? kept + carry * freeRetention
                         : speed * effVelRet;
                 }
+                // A loose panel has no support to settle against. Keep its
+                // world momentum even if a nearby pose carried it first.
+                if(!freeMotion.empty()&&freeMotion[v]&&!recovering)
+                    kept=speed*freeRetention;
                 velocity.set(v, quasiStatic?Vec3{}:kept);
                 metrics.maxSpeed = std::max(metrics.maxSpeed, length(speed));
             }
