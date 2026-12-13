@@ -6,6 +6,7 @@
 #include "moving_frame.h"
 #include "cloth_separation.h"
 #include <algorithm>
+#include <unordered_map>
 #include <numeric>
 
 namespace SansarClothFit {
@@ -151,14 +152,27 @@ static unsigned surfaceCrossings(const VbdScene& scene, const Bvh& tree, Vec3 p,
 // is no exit: the cloth stays squeezed there and the relief handles it. Only
 // where that surface lies inside another part does the search go further.
 struct Exit { double distance = std::numeric_limits<double>::infinity(); Vec3 foot{}, normal{}; uint32_t face = invalidId; };
+using ExitCache = std::unordered_map<uint32_t, std::pair<Vec3, Exit>>;
 static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding, uint32_t v, Vec3 p)
 {
     const auto& mesh = scene.topology.meshes[scene.topology.vertexMesh[v]];
     const double clearance = mesh.bodySkinOffset + mesh.halfThickness + .000501;
     const auto usable = [&](const Exit& exit) {
         const auto target = exit.foot + exit.normal * clearance;
-        return !winding.insideAny(target) && target.z >= scene.floorZ && surfaceCrossings(scene, tree, p, target) <= 1;
+        // Cheapest first: most candidates fail on crossing more than once.
+        return target.z >= scene.floorZ && surfaceCrossings(scene, tree, p, target) <= 1 && !winding.insideAny(target);
     };
+    // Every way out of a closed body part crosses its surface, so a point
+    // inside two of them can't leave by crossing the body surface once.
+    unsigned containing = 0;
+    for (uint32_t m = 0; m < scene.topology.meshes.size() && containing < 2; ++m)
+    {
+        const auto& diagnostic = scene.topology.meshDiagnostics[m];
+        containing += scene.topology.meshes[m].solid && !scene.topology.arbitraryCollider(m) && !diagnostic.boundaryEdges
+            && !diagnostic.nonmanifoldEdges && !diagnostic.orientationConflicts && winding.inside(p, m);
+    }
+    if (containing >= 2)
+        return {};
     const auto search = [&](bool filter) {
         Exit best;
         tree.nearest(p, best.distance, [&](uint32_t face) {
@@ -191,7 +205,7 @@ static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWindin
 // keeps folds and layers in order. Returns whether any cloth was inside.
 static bool clearSweptCloth(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding,
                             const Soa3& before, const Soa3& moved, Soa3& to,
-                            std::vector<DesignBlender::CarryPlane>& planes, bool spread)
+                            std::vector<DesignBlender::CarryPlane>& planes, bool spread, ExitCache& exits)
 {
     const auto& topology = scene.topology;
     const auto& ids = topology.colors.ids;
@@ -217,7 +231,12 @@ static bool clearSweptCloth(const VbdScene& scene, const Bvh& tree, const BodyWi
             if (!inside[v])
                 continue;
             const auto p = to.get(v);
-            const auto exit = closestExit(scene, tree, winding, v, p);
+            // The body holds still within a substep, so an exit depends only on
+            // the point and where it is: rounds that leave it in place reuse it.
+            auto known = exits.find(v);
+            if (known == exits.end() || !(known->second.first.x == p.x && known->second.first.y == p.y && known->second.first.z == p.z))
+                known = exits.insert_or_assign(v, std::make_pair(p, closestExit(scene, tree, winding, v, p))).first;
+            const auto exit = known->second.second;
             if (exit.face == invalidId)
                 continue;
             double sweep = 0;
@@ -288,9 +307,10 @@ static void keepCarryOutside(const VbdScene& scene, const Bvh& tree, const BodyW
         }
         return false;
     };
-    if (!clearSweptCloth(scene, tree, winding, before, moved, to, planes, false) || accept() || acceptPart())
+    ExitCache exits;
+    if (!clearSweptCloth(scene, tree, winding, before, moved, to, planes, false, exits) || accept() || acceptPart())
         return;
-    clearSweptCloth(scene, tree, winding, before, moved, to, planes, true);
+    clearSweptCloth(scene, tree, winding, before, moved, to, planes, true, exits);
     if (accept())
         return;
     // Layers in a tight fold can rest microns apart, closer than straight
