@@ -111,6 +111,12 @@ def test_place_on_surface_from_3d_selection_and_undo(ui):
     saved = root[store.PROPERTY]
     yield from click(ui, (.5, .16, 1.006))
     assert state.selection == {pocket.id}
+    # Start at the top regardless of earlier tests, then scroll past Starters
+    # and part of Simulation so the lower Placement buttons are in view.
+    with bpy.context.temp_override(window=ui.window, area=ui.area, region=sidebar):
+        bpy.ops.view2d.reset()
+        bpy.ops.view2d.pan(deltax=0, deltay=-(sidebar.height // 2))
+    yield
     yield from click_property(ui, sidebar, 'place_on_surface()')
     yield
     ui.screenshot('sewn_surface_options')
