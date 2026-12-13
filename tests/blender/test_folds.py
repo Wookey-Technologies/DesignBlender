@@ -283,9 +283,12 @@ class FoldSimulationTest(unittest.TestCase):
                 reach = np.linalg.norm(end[tip].mean(0) - end[hinge].mean(0))
                 self.assertGreater(reach, .030 * scale)
 
-    def land_band(self, angle, flipped_clearance=None, scale=1):
+    def land_band(self, angle, flipped_clearance=None, scale=1, seed=None):
         data = folded_band(angle, scale=scale)
         box = self.band_box(scale)
+        if seed is not None:
+            noise = np.random.default_rng(seed).uniform(-1e-7, 1e-7, data.positions.shape)
+            data.positions = (data.positions + noise).astype(np.float32).astype(float)
         if flipped_clearance is not None:
             data.positions *= (-1, 1, -1)
             data.positions[:, 2] += flipped_clearance - data.positions[:, 2].min()
@@ -322,6 +325,12 @@ class FoldSimulationTest(unittest.TestCase):
         for angle, scale in ((30, 1), (60, 1), (210, 1), (270, 1), (30, 20)):
             with self.subTest(angle=angle, scale=scale):
                 self.land_band(angle, scale=scale)
+
+    def test_small_placement_changes_keep_the_band_sewn_and_extended(self):
+        # Some starts stopped just short of welding. Others buckled on landing.
+        for angle, seed in ((30, 3), (30, 16), (60, 2), (60, 20)):
+            with self.subTest(angle=angle, seed=seed):
+                self.land_band(angle, seed=seed)
 
     def test_folded_band_sews_across_two_splits_in_a_straight_edge(self):
         data = folded_band(90, split=True)

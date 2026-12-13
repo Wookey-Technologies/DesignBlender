@@ -161,7 +161,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 45; }
+DBS_API uint32_t dbs_version() { return 46; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {

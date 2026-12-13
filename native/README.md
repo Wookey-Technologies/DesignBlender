@@ -163,6 +163,18 @@ the spring pulls farther out along the flap. The guide lowers the flap
 before easing off so it has time to extend. The guide ends at the join.
 Contact and gravity can still leave a bend after landing.
 
+Version 46 counts a corner within half the cloth thickness of a hinge
+end when measuring flap depth. This keeps small placement changes from
+making a second row look like an unsewn tab.
+
+On a narrow stand, one end of the incoming seam can pull the stand
+up into the returning flap. For a plain seam that passes through a
+retracting flap, a stitch on the stand follows its nearest hinge
+neighbor if they share a mesh edge. The first guess keeps their
+starting offset, correcting by at most 1 mm per step while the seam
+shortens. Pins take priority. The inertial target stays unchanged,
+and the usual contact and strain checks apply.
+
 For a guided fold in free space or a guided garment with seam junctions,
 reaching the edge of a contact bound schedules a refresh after a full
 solver sweep. This gives the stitches a turn under the same limits.

@@ -44,7 +44,9 @@ static bool canRetract(const Topology& t,const Soa3& x,const std::vector<uint32_
     }
     // Only measure depth across the sewn span. An unsewn tab can
     // have corners with no hinge neighbor even on a single row.
-    double margin=1e-6*(last-first);
+    // A corner level with the end of the hinge still counts if its
+    // thickness overlaps the span, even when placement moves it just past.
+    double margin=std::max(1e-6*(last-first),t.meshes[t.vertexMesh[panel.front()]].halfThickness);
     for(auto v:panel)if(!hinge[v]){
         double along=dot(axis,x.get(v)-origin);
         if(along<first-margin||along>last+margin)continue;
@@ -82,20 +84,21 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
         grow(panel,seen);
         if(std::any_of(panel.begin(),panel.end(),[&](auto v){return fixed[v]||(!folds.empty()&&folds[v].anchor!=invalidId);}))continue;
         for(auto v:panel)member[v]=1;
-        bool blocked=std::any_of(stitches.begin(),stitches.end(),[&](const auto& s){
-            return !s.side && !folded(chains[s.chain]) && stitchThrough(t,x,faces,s,member);
-        });
+        std::set<uint32_t> blocked,stand;
+        for(const auto& s:stitches)
+            if(!s.side&&!folded(chains[s.chain])&&!blocked.count(s.chain)&&stitchThrough(t,x,faces,s,member))
+                blocked.insert(s.chain);
         bool retract=false;
         auto before=anchors.size();
-        if(blocked)for(const auto& h:bends){
+        if(!blocked.empty())for(const auto& h:bends){
             if(!folded(chains[h.chain]))continue;
             bool first=member[h.vertices[8]];
             if(first==bool(member[h.vertices[9]]))continue;
-            auto endpoint=[&](unsigned end){
-                unsigned i=4*end+(first?0:2);
+            auto endpoint=[&](unsigned end,bool sideA){
+                unsigned i=4*end+(sideA?0:2);
                 return h.vertices[h.weights[end][i]>h.weights[end][i+1]?i:i+1];
             };
-            auto a=endpoint(0),b=endpoint(1);
+            auto a=endpoint(0,first),b=endpoint(1,first);
             if(a==b)continue;
             // Open away from the support face, regardless of seam winding.
             auto axis=unit(x.get(b)-x.get(a));
@@ -106,6 +109,10 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
             if(dot(cross(axis,other),cross(axis,near))<=0)continue;
             if(anchors.size()==before)retract=canRetract(t,x,panel,hinge,x.get(a),axis);
             if(folds.empty())folds.resize(x.size());
+            if(retract){
+                stand.insert(endpoint(0,!first));
+                stand.insert(endpoint(1,!first));
+            }
             anchors.push_back(h.vertices[first?9:8]);
             double side=dot(cross(axis,other),near);
             if(std::abs(side)<=1e-10*length(other)*length(near))
@@ -118,6 +125,20 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
                 if(g.anchor!=invalidId&&length(r)>=length(x.get(v)-x.get(g.anchor)))continue;
                 auto along=axis*dot(axis,r);
                 g={anchor,along,r-along,cross(axis,r),{},0,retract};
+            }
+        }
+        // On a narrow stand the other edge is only one row away. Keep
+        // each stitch with its nearest hinge neighbor as the flap returns.
+        if(retract)for(auto id:blocked){
+            const auto& c=chains[id];
+            if(c.restAngle||c.gap||c.permanent)continue;
+            for(auto* side:{&c.a,&c.b})for(auto v:*side)if(!hinge[v]){
+                auto& anchor=folds[v].standHinge;
+                for(auto k=t.neighbors.offsets[v];k<t.neighbors.offsets[v+1];++k){
+                    auto w=t.neighbors.ids[k];
+                    if(stand.count(w)&&(anchor==invalidId||length(x.get(v)-x.get(w))<length(x.get(v)-x.get(anchor))))
+                        anchor=w;
+                }
             }
         }
         if(anchors.size()==before)watchFolds=true;
@@ -396,6 +417,17 @@ void SeamModel::guideGuess(const Soa3& seed,const Soa3& x,const std::vector<doub
             if(left)guess.set(a,guess.get(a)-move);
             if(right)guess.set(b,guess.get(b)-move);
         }
+    }
+}
+void SeamModel::guideStand(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& dx) const {
+    // Otherwise the first stitch to move can twist the stand up into
+    // the flap. Catch up by at most 1 mm before the contact checks.
+    for(uint32_t v=0;v<folds.size();++v){
+        auto w=folds[v].standHinge;
+        if(w==invalidId||pins[v]||pins[w])continue;
+        auto offset=seed.get(v)-seed.get(w);
+        auto d=offset-((x.get(v)+dx.get(v))-(x.get(w)+dx.get(w)));
+        dx.set(v,dx.get(v)+d*std::min(1.,.001/std::max(1e-10,length(d))));
     }
 }
 void SeamModel::guideBlock(uint32_t v,const Soa3& seed,const Soa3& previous,Vec3 point,Vec3& f,Mat3& h) const {
