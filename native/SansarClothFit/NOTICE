@@ -15,7 +15,7 @@ Own Planar-DAT code guided by Newton VBD division-plane/truncation kernels:
 https://github.com/newton-physics/newton
 1a7c55167183dca71b3ad3b33c3d5ab8354b54b3
 Copyright (c) 2025 The Newton Developers.
-Apache-2.0. Newton reference clone is ignored .tmp/newton; no Warp/CUDA runtime.
+Apache-2.0. No Warp/CUDA runtime.
 
 Library uses unchanged LLCloth/PbdGarment.{h,cpp} v1 codec by source reference.
 No engine, MeshFrame, Embree, CuMatrix, PLY or CUDA library dependency.

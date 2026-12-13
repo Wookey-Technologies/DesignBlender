@@ -93,10 +93,10 @@ tests. The mirror undo UI fixture explicitly captures its completed hand-edited 
 before the placement toggle; document and exact restored-position assertions
 remain in place.
 
-The supplied `.codex-reviews/bystander.py` reports 1.541 m of fall in all 12
-5/10/20 mm, 50/200 mm drop, frozen/loose cases, matching main. The automated
-locality tests additionally compare every far vertex against its no-impact
-control and the analytic air-drag recurrence.
+The bystander check measured 1.541 m of fall in all 12 combinations of
+5/10/20 mm spacing, 50/200 mm drop and frozen/loose cloth, matching main.
+The automated locality tests additionally compare every far vertex against
+its no-impact control and the analytic air-drag recurrence.
 
 These are finite regressions, not a universal collision guarantee. The full
 original height/onset sweep, other platforms, scanned bodies, already

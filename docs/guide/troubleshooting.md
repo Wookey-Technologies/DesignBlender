@@ -45,7 +45,7 @@ or the shape before a simulation run.
 | Message or problem | What to do |
 | --- | --- |
 | **Switch to Object Mode first** | Leave Blender Edit Mode before Simulate or export. |
-| **Set Scene Properties > Units > Unit Scale to 1.0** | Use Unit Scale 1.0. Changing the pattern Unit only changes how flat lengths are entered and shown. Check the body's physical size too. |
+| **Set Scene Properties > Units > Unit Scale to 1.0** | [Convert the body and rig in a copy](../../README.md#drape-a-t-shirt) and verify their size in meters. Unit Scale alone leaves the coordinates unchanged. The pattern Unit controls how flat lengths are entered and shown. |
 | **Place at least one piece in 3D first** | Select pieces and use Placement > Place Free, or a guide's Front/Back button. |
 | **…more than two cloth edges are sewn together in the same place** | Remove one of the named pieces' seams there, or sew one piece to an internal line drawn beside the edge. |
 | **Left out because they are not placed: …** | Place the named pieces. If the omission is intentional, read the resulting garment carefully before export. |
@@ -68,7 +68,7 @@ or the shape before a simulation run.
 | **Stopped because the body changed** | Finish the body move or pose first, check placement, then start another run. Keep the body still during draping. |
 | **Stopped because the garment changed** | A pattern or garment change ended the run. Finish the edit, inspect the starting shape and restart. |
 | Garment scale is uneven, negative or has a scaled parent | Use equal positive Scale values on the garment parent object. Remove scaled parents or shear. Use Apply Size to Pattern for garment resizing. |
-| No cloth solver is available, or a library cannot load | Check that the installed package matches the platform and includes the solver. See [Building and installing](../../README.md#building-and-installing) and the linked packaging notes. |
+| No cloth solver is available, or a library cannot load | Check that the installed zip matches your computer. See [Install from Disk](../../README.md#install-from-disk) and the [packaging notes](../../native/PACKAGING.md). |
 
 ## Fit and appearance
 
@@ -113,6 +113,7 @@ or the shape before a simulation run.
 | Export reports a crossing on a game level | In **Game Asset > Show**, choose the named level, such as **LOD0**. Inspect the area near the reported world coordinates. Check Garment marks the drape and finish only. For glTF, apply any modifier that corrects the fit on the level before exporting again. |
 | Finished mesh reports open seams left unwelded | Fix and close those seams in the simulated garment, then update. Smoothing is not a way to close them. |
 | **…is still open (…mm gap, maximum is …mm)** on Sansar export | Watch Sewing and the colored gap lines. Simulate until all seams close, check it, then export again. The panel, check and exporter share the same limit, normally 2 mm and less for [very small garments](reference.md#very-small-garments). |
+| **Sansar v1 cannot keep sewing to an internal line** | More simulation won't help. Leave **Patch Pockets** and **Chest Pocket** off for Version 1. To keep [these joins](reference.md#pockets-loops-and-linings), use the finished mesh or draft Version 2. |
 | **This garment has no 3D shape yet…** | Place and simulate it before export. |
 | Export reports too many particles or triangles | Increase particle spacing and drape again. Reducing Finished Mesh Density does not reduce the simulated export. |
 | Imported pattern has the wrong size | Check DXF Fallback Unit (m) or SVG Pixel Size (m). Measure the result before sewing. DXF files from other programs are untested. |

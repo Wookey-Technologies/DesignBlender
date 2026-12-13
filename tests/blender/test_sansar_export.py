@@ -292,6 +292,16 @@ class SansarExportBlenderTest(unittest.TestCase):
             np.testing.assert_allclose(colors[0], (0.8, 0.1, 0.1), atol=1e-5)
             np.testing.assert_allclose(colors[1], (0.1, 0.2, 0.85), atol=1e-5)
 
+    def test_v1_refuses_starter_pockets_before_checking_open_seams(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for kind in ("hooded_jacket", "shirt"):
+                with self.subTest(starter=kind):
+                    self.assertEqual(bpy.ops.designblender.add_starter(kind=kind, pockets=True), {"FINISHED"})
+                    path = os.path.join(folder, kind + ".glb")
+                    with self.assertRaisesRegex(sansar.ExportError, "Pocket.*internal line"):
+                        sansar_export.export(bpy.context, state.root(bpy.context), path, format="V1")
+                    self.assertFalse(os.path.exists(path))
+
     def test_open_seam_refused_and_leaves_no_datablocks(self):
         root, _, _, _ = self._create_draped_tube(gap=0.015)
         shape_obj = shape_object.find(root)

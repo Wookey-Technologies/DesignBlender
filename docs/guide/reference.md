@@ -1891,7 +1891,9 @@ message does not appear.
 
 Use **File > Export > Sansar Garment (.glb)**, or **Sansar Export > Sansar
 Garment (.glb)** in the 3D sidebar. Choose **Garment Faces** for the direction
-the garment's front actually faces in Blender. **Format** defaults to
+the garment's front actually faces in Blender. If the front faces sideways,
+align the body and garment with **+Y** or **-Y** first. Choose **+Y** for
+the [practice T-shirt](../../README.md#try-it-on-a-simple-form). **Format** defaults to
 **Version 1 (current Sansar)**, which uses a Sansar **Fabric** preset.
 **-Y** rotates the export to Sansar's +Y forward; **+Y** keeps its facing.
 **Sansar Fabric** offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
@@ -1908,7 +1910,9 @@ or its layers cross each other.
 You can still export the drape and adjust the finish later.
 Simulate on the intended body first. Version 1 refuses seam gaps over
 2 mm (less for [very small garments](#very-small-garments)), using the same limit as sewing feedback and Check Garment. It welds the
-closed seam edges. Both formats check the GLB before writing.
+closed seam edges. It cannot weld [pockets sewn to internal lines](#pockets-loops-and-linings).
+Leave **Patch Pockets** and **Chest Pocket** off for Version 1.
+Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
 spacing if the simulated garment exceeds them.
 
