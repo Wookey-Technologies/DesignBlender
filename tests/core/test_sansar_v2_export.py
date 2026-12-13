@@ -147,6 +147,22 @@ class ExportTest(unittest.TestCase):
         self.assertIn(f.name, limited.warnings[0])
         self.assertGreater(1 - .49**2 * 9000 / 180000, 0)
 
+    def test_buckling_tracks_exported_fabrics_outside_the_closed_v2_schema(self):
+        g, mesh, pos = garment()
+        g.fabrics[0].bend_warp, g.fabrics[0].bend_weft = .001, .002
+        g.pieces[0].interfacing = d.Interfacing(stretch=2, bending=3)
+        g.fabrics.append(d.Fabric('other', 'Crisp', buckling=.95))
+        g.pieces[1].fabric = 'other'
+        prepared = v2.prepare(g, mesh, pos)
+        doc, binary = render(prepared)
+        doc['extras'] = {'author': 'Pattern maker'}
+        saved = sansar_v2_check.check(v2.finish_glb(prepared, doc, binary))
+        a, b = saved['extensions']['SANSAR_cloth']['fabrics']
+        self.assertEqual((a['bendWarp'], a['bendWeft']), (.003, .006))
+        self.assertNotIn('buckling', b)
+        self.assertEqual(saved['extras'], {'author': 'Pattern maker', 'designBlenderBuckling': [0, .95]})
+        self.assertFalse(prepared.warnings)
+
     def test_each_fabric_uses_the_solver_damping_rate(self):
         g, mesh, pos = garment()
         g.pieces[1].interfacing = d.Interfacing(stretch=3, bending=4)

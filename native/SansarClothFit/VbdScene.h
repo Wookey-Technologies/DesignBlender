@@ -480,7 +480,8 @@ public:
     std::vector<Vec3> dynamicEmaDisplacement;
     void prepareTargetTree();
     std::vector<RestTriangle> material;
-    std::vector<double> meshYoung, meshDensity, meshBending, restAngles, bendWeights;
+    std::vector<double> meshYoung, meshDensity, restAngles;
+    std::vector<BendWeight> bendWeights;
     std::vector<double> vertexAreas;
     std::vector<FabricParameters> meshFabric;
     std::vector<TriangleChart> faceCharts;
@@ -516,6 +517,7 @@ public:
     bool recoveryBudgetActive_ = false;
     bool recoveryBudgetAvailable(double pendingSeconds = 0);
     bool publish(const Soa3&, CheckPhase);
+    BendMaterial edgeMaterial(uint32_t edge) const;
     void rebuildMaterial();
     void rebuildPointMasses();
     void validateState() const;

@@ -17,8 +17,8 @@ from ..core import document, fabrics
 from . import fabric_look, fabric_maps, fabric_solid, fabric_swatch, graphic_look, saved_files
 
 VALUES = ("density", "stretch_warp", "stretch_weft", "shear", "bend_warp", "bend_weft",
-          "friction", "thickness", "color")
-_FORMAT = 1
+          "friction", "thickness", "buckling", "color")
+_FORMAT = 2
 _LOOK, _PICTURE, _TEMPORARY = ".fabric.blend", ".jpg", ".tmp-fabric-"
 _LARGEST = 1024 * 1024
 _DIGEST, _NAME = "designblender_saved_image", "designblender_saved_name"
@@ -108,8 +108,12 @@ def values(path):
     data = _read(Path(path))
     name = saved_files.clean_name(data.get("fabric_name"), "fabric", FabricFileError)
     try:
+        if data["format"] < 2:
+            data["buckling"] = 0.0
         wanted = {key: data[key] for key in VALUES}
-        fabrics.add_saved_fabric(document.new_garment("Check"), name, wanted)
+        fabric = fabrics.add_saved_fabric(document.new_garment("Check"), name, wanted)
+        if data["format"] < 2:
+            wanted["bend_warp"] = wanted["bend_weft"] = (fabric.bend_warp + fabric.bend_weft) / 2
     except (KeyError, TypeError, ValueError) as error:
         raise FabricFileError(f"Saved fabric '{name}' is damaged: {error}") from error
     return name, wanted

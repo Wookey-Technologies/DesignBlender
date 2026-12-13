@@ -243,10 +243,11 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
         if piece.interfacing is not None:
             source = fabrics[used.index(assigned[i])]
             facing = piece.interfacing
+            warp, weft = source.scaled_bend(facing.bending)
             triangle_fabric[mesh.triangle_piece == i] = len(fabrics)
             fabrics.append(replace(source, stretch_weft=source.stretch_weft * facing.stretch,
                 stretch_warp=source.stretch_warp * facing.stretch, shear=source.shear * facing.stretch,
-                bend_warp=source.bend_warp * facing.bending, bend_weft=source.bend_weft * facing.bending))
+                bend_warp=warp, bend_weft=weft))
 
     rest, unit = flat_layout(mesh)
     frozen = np.array([p.state == "frozen" for p in pieces])

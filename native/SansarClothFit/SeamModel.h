@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Changed for DesignBlender: see native/README.md.
 #pragma once
-#include "Numeric.h"
+#include "FabricModel.h"
 #include <string>
 namespace SansarClothFit {
 struct Topology;
@@ -51,7 +51,9 @@ struct SeamHinge {
     // Four virtual corners, up to ten physical DoFs (barycentric N:M edges).
     std::array<uint32_t,10> vertices{};
     std::array<std::array<double,10>,4> weights{};
-    double stiffness = 0;
+    std::array<uint32_t,2> edges{};
+    BendMaterial material;
+    BendWeight bend;
     double designedGap = 0;
     uint32_t chain = 0;
 };

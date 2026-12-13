@@ -90,6 +90,19 @@ Thickness is often set lower than measured. Cloth thickness decides how small
 the particle distance can be, and a lab's light press includes loose fuzz that
 gives way in a seam or a fold.
 
+## Bending and buckling
+
+Warp and weft bend values apply along the threads. The buckling settings
+are estimates of how readily tight bends sharpen. Taffeta uses 1, denim
+0.95, jersey knit and silk satin 0. The threshold of 32 m⁻¹ keeps broad
+curves firm while letting a tight fold turn sharply. The
+[solver notes](../native/README.md#mixed-fabrics) give the calculation.
+
+On a 40 mm overhang with 4 mm spacing, the first free row turned 66° for
+taffeta, 50° for denim, 40° for jersey knit and 33° for silk satin. A test
+cloth with identical stretch in both directions and 180 and 3 µN·m warp
+and weft bending dropped 37.5 mm across the grain and 12.1 mm on the bias.
+
 ## Drape and stretch checks
 
 `tests/measure_fabric_drape.py` holds a 30 cm circle flat on an 18 cm disk.
@@ -98,8 +111,9 @@ by the flat annulus area. A low coefficient means the cloth hangs close to
 the disk. Bending length uses the mean of warp and weft bending rigidity
 divided by weight per area, raised to the one-third power.
 
-The pictures and the table use the same sample. The grid follows the
-yarns at about 10 mm intervals, with a ring of fixed edges around the
+The library pictures use the same sample. The tables below were measured
+with library 42. The built-in pictures predate directional bending.
+The grid follows the yarns at about 10 mm intervals, with a ring of fixed edges around the
 plate. The cloth starts with shallow waves. A second support holds the
 hem at plate height while the cloth settles. Then the support comes away
 and the cloth settles again under its own weight. Only the plate stays
@@ -113,35 +127,35 @@ two-second snapshot can show a very different order. See the
 
 | Fabric | Bending length (cm) | Drape (%) | Folds |
 | --- | ---: | ---: | ---: |
-| Cotton Poplin | 1.7 | 53.2 | 6 |
-| Cotton Voile | 1.5 | 48.7 | 8 |
-| Silk Satin | 1.4 | 41.0 | 10 |
-| Crepe de Chine | 1.1 | 30.4 | 8 |
-| Chiffon | 1.4 | 43.2 | 8 |
-| Organza | 2.6 | 83.6 | 4 |
-| Taffeta | 1.8 | 71.0 | 8 |
-| Linen | 1.9 | 63.9 | 10 |
-| Wool Suiting | 1.6 | 52.0 | 10 |
-| Cotton Twill | 2.0 | 67.2 | 8 |
-| Denim | 2.1 | 68.8 | 8 |
-| Corduroy | 1.7 | 57.7 | 10 |
-| Canvas | 2.9 | 88.9 | 6 |
-| Wool Coating | 2.5 | 73.6 | 6 |
-| Jersey Knit | 1.2 | 34.8 | 8 |
-| Rib Knit | 1.1 | 25.8 | 8 |
-| French Terry | 1.2 | 28.1 | 10 |
-| Sweater Knit | 1.4 | 34.8 | 10 |
-| Leather | 2.8 | 89.9 | 8 |
-| Lambskin | 2.5 | 83.2 | 8 |
-| Suede | 2.2 | 74.6 | 6 |
-| Fleece | 1.8 | 56.5 | 8 |
-| Velvet | 1.8 | 61.2 | 8 |
-| Lace | 1.6 | 48.4 | 8 |
-| Tulle | 2.5 | 86.4 | 8 |
-| Ripstop Nylon | 1.8 | 74.0 | 6 |
-| Rain Shell | 2.6 | 86.8 | 6 |
-| Softshell | 2.4 | 79.8 | 6 |
-| Quilted Padding | 4.2 | 96.4 | 4 |
+| Cotton Poplin | 1.7 | 43.5 | 6 |
+| Cotton Voile | 1.5 | 48.8 | 8 |
+| Silk Satin | 1.4 | 43.0 | 6 |
+| Crepe de Chine | 1.1 | 27.7 | 8 |
+| Chiffon | 1.4 | 42.5 | 8 |
+| Organza | 2.6 | 80.8 | 4 |
+| Taffeta | 1.8 | 57.9 | 8 |
+| Linen | 1.9 | 55.4 | 6 |
+| Wool Suiting | 1.6 | 49.9 | 12 |
+| Cotton Twill | 2.0 | 60.5 | 8 |
+| Denim | 2.1 | 54.8 | 8 |
+| Corduroy | 1.7 | 48.7 | 10 |
+| Canvas | 2.9 | 87.1 | 4 |
+| Wool Coating | 2.5 | 72.5 | 6 |
+| Jersey Knit | 1.2 | 29.5 | 8 |
+| Rib Knit | 1.1 | 25.1 | 8 |
+| French Terry | 1.2 | 27.1 | 10 |
+| Sweater Knit | 1.4 | 35.0 | 10 |
+| Leather | 2.8 | 89.5 | 8 |
+| Lambskin | 2.5 | 82.4 | 8 |
+| Suede | 2.2 | 73.6 | 6 |
+| Fleece | 1.8 | 55.6 | 8 |
+| Velvet | 1.8 | 56.8 | 8 |
+| Lace | 1.6 | 47.0 | 10 |
+| Tulle | 2.5 | 85.5 | 8 |
+| Ripstop Nylon | 1.8 | 67.0 | 6 |
+| Rain Shell | 2.6 | 85.8 | 6 |
+| Softshell | 2.4 | 79.1 | 6 |
+| Quilted Padding | 4.2 | 96.5 | 6 |
 | Neoprene | 3.7 | 90.8 | 4 |
 
 ### Starting shape
@@ -154,11 +168,11 @@ percentages.
 
 | Start | Crepe de Chine | Jersey Knit | Cotton Poplin | Denim | Canvas | Leather |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| flat | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
-| waves | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
-| waves 2 | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
-| hanging | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
-| hanging with waves | 30.38 | 34.76 | 53.22 | 68.80 | 88.89 | 89.90 |
+| flat | 27.65 | 29.51 | 43.54 | 54.81 | 87.07 | 89.53 |
+| waves | 27.65 | 29.51 | 43.54 | 54.81 | 87.07 | 89.53 |
+| waves 2 | 27.65 | 29.51 | 43.54 | 54.81 | 87.07 | 89.53 |
+| hanging | 27.65 | 29.51 | 43.54 | 54.81 | 87.07 | 89.53 |
+| hanging with waves | 27.65 | 29.51 | 43.54 | 54.81 | 87.07 | 89.53 |
 
 All five starts agree to two decimal places with this support and release
 procedure. Releasing cloth directly from different folds can leave it in

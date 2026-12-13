@@ -327,6 +327,21 @@ class HeldFrameRecordTest(unittest.TestCase):
         hold_record.read(self.obj, hold_record.key(garment, self.mesh, self.body), continued)
         np.testing.assert_array_equal(continued.holds[0].reference, self.data.holds[0].reference)
 
+    def test_band_key_survives_bend_migration_and_resave_but_not_a_fabric_edit(self):
+        old = json.loads(self.version_19_text())
+        for f in old["garment"]["fabrics"]:
+            del f["buckling"], f["legacy_bend"]
+        saved = json.dumps(old, sort_keys=True, indent=1, ensure_ascii=False)
+        self.root[store.PROPERTY] = saved
+        key = hold_record._key(saved, self.mesh, self.body)
+        garment = store.load(self.root)
+        garment.pieces[0].print_x = .032
+        store.save(self.root, garment)
+        opened = store.load(self.root)
+        self.assertEqual(key, hold_record.key(opened, self.mesh, self.body))
+        opened.fabrics[0].buckling = .5
+        self.assertNotEqual(key, hold_record.key(opened, self.mesh, self.body))
+
     def test_v19_drape_resumes_with_original_band_frames(self):
         saved = self.version_19_text()
         self.root[store.PROPERTY] = saved

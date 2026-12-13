@@ -1253,10 +1253,17 @@ their dialog, even if another window changes the library selection.
 | **Density (kg/m²)** | Weight per area. |
 | **Warp Stretch (N/m)**, **Weft Stretch (N/m)** | Resistance to stretching along and across the grain. Higher values stretch less. Warp means lengthwise threads; weft means crosswise threads. |
 | **Shear (N/m)** | Resistance to the threads skewing diagonally. |
-| **Warp Bend (µN·m)**, **Weft Bend (µN·m)** | Resistance to bending along and across the grain. The solver uses their average for both directions. |
+| **Warp Bend (µN·m)**, **Weft Bend (µN·m)** | Resistance to bending along and across the grain. Increase **Warp Bend** to make the lengthwise threads harder to bend. Turn **Grain** on a piece to cut it on the bias. |
+| **Buckling** | How readily a tight bend forms a sharp crease. Use 0 for round folds like jersey or silk. Move toward 1 for crisp folds like denim or taffeta. |
 | **Friction**, **Thickness (mm)** | Sliding resistance and physical cloth thickness. Used pieces share the highest friction and thickness in the garment for contact. |
 
-Density, stretch, shear, bending, friction and thickness are in the closed
+Older files open with both bend values set to their old average and buckling at
+zero. The **Sleeveless Top** uses equal bend values and round folds for
+layering. The **Skirt** uses **Linen** to hold its flare. To try different
+warp and weft bends on the top, apply **Cotton Poplin**. Buckling acts
+while the cloth bends. To keep a fold in a particular place, draw a fold line.
+
+Density, stretch, shear, bending, buckling, friction and thickness are in the closed
 **Fabric behavior** section in both the Pattern Editor's **Fabric** tab and
 the 3D View's **Selection > Fabric** panel. The print and its width stay above it. Artwork
 and thread controls are in the **Details** tab; the selected graphic's fields
@@ -2098,8 +2105,9 @@ colorway, selection and undo history, including on failure.
 
 The sidebar and file chooser both state **Source: simulated cloth**.
 Export writes a [Sansar v2 GLB](../sansar-cloth-v2.md) using the fabric
-assigned to each piece. Finished Mesh smoothing and thickness stay in
-Blender. If the separate finish crosses the chosen body or its layers
+assigned to each piece. It carries both bend values and the grain direction.
+Buckling is saved as extra information. Sansar v2 ignores it when refitting.
+Finished Mesh smoothing and thickness stay in Blender. If the separate finish crosses the chosen body or its layers
 cross each other, export warns you. You can still export the drape and
 adjust the finish later.
 

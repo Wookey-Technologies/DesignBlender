@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Keep the starting band frames when continuing a finished drape."""
 
+from dataclasses import replace
 import hashlib
 import re
 
@@ -12,8 +13,23 @@ from ..export.body_record import mesh_sha256
 _PROPERTY = "designblender_held_frames"
 
 
+def _text(garment):
+    # A pre-23 band was keyed on the original pair, before the solver
+    # averaged it. Reproduce those bytes even after a print edit and save.
+    if any(f.buckling or f.bend_warp != f.bend_weft for f in garment.fabrics):
+        return document.dumps(garment)
+    fabrics = []
+    for f in garment.fabrics:
+        if f.legacy_bend:
+            warp, weft = f.legacy_bend
+            f = replace(f, bend_warp=warp, bend_weft=weft, legacy_bend=None)
+        fabrics.append(f)
+    text = document.dumps(replace(garment, fabrics=fabrics))
+    return re.sub(r'^ +(?:"buckling": 0\.0|"legacy_bend": null),\n', '', text, flags=re.MULTILINE)
+
+
 def key(garment, mesh, body):
-    return _key(document.dumps(garment), mesh, body)
+    return _key(_text(garment), mesh, body)
 
 
 def _key(text, mesh, body):
@@ -23,7 +39,7 @@ def _key(text, mesh, body):
     text = re.sub(r'^ +"print_(?:x|y|angle)": [^,]+,\n', '', text, flags=re.MULTILINE)
     text = re.sub(r'^ +"(?:area|path)": null,\n', '', text, flags=re.MULTILINE)
     text = re.sub(r'^ +"pucker": (?:null|\{[^{}]*\}),\n', '', text, flags=re.MULTILINE)
-    text = re.sub(r'"schema_version": 2[012]\b', '"schema_version": 19', text)
+    text = re.sub(r'"schema_version": 2[0123]\b', '"schema_version": 19', text)
     digest = hashlib.sha256(text.encode())
     digest.update(np.asarray(mesh.rest, dtype="<f8").tobytes())
     digest.update(np.asarray(mesh.vertex_piece, dtype="<u4").tobytes())
@@ -33,7 +49,7 @@ def _key(text, mesh, body):
 
 def resume(obj, saved, garment, mesh, body, data):
     """An older Blender file hashed the document before its schema upgrade."""
-    current = document.dumps(garment)
+    current = _text(garment)
     signature = _key(current, mesh, body)
     record = obj.data.get(_PROPERTY) if obj is not None else None
     if record is not None and record["key"] != signature and saved != current and document.loads(saved) == garment:

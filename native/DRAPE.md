@@ -5,8 +5,10 @@
 Build with `scripts/build_native.sh` and run
 `build/native/test_fabrics --cantilever`. The normal native test runs a
 short subset. The sweep rotates the grain by 0° (weft along the strip),
-45° and 90° (warp). The adapter still uses the mean of the two bending
-rigidities. Grain changes the membrane response.
+45° and 90° (warp). This control uses equal bending rigidities and zero
+buckling, so grain changes only the membrane response. The directional
+and buckling comparisons in `tests/blender/test_fabrics.py` use the same
+40 mm overhang on a square grid.
 
 Two fixed rows clamp a 40 mm overhang. The small-deflection tip sag under
 weight per area q is qL⁴/(8D), with bending rigidity D. Each root hinge

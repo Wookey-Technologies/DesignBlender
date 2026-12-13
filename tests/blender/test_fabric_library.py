@@ -186,6 +186,21 @@ class FabricLibraryTest(unittest.TestCase):
                                            (.1, .2, .3), atol=1e-6)
                 self.assertEqual(look.node(mat, look.TINT).inputs[0].default_value, 0)
 
+    def test_saved_buckling_and_legacy_bend(self):
+        ops.apply_fabric_preset(preset="Taffeta")
+        ops.save_fabric(name="Crisp")
+        path = Path(self.path("Crisp"))
+        _, values = library.values(path)
+        self.assertEqual(values["buckling"], 1)
+        self.assertNotEqual(values["bend_weft"], values["bend_warp"])
+        data = json.loads(path.read_text())
+        data["format"] = 1
+        del data["buckling"]
+        path.write_text(json.dumps(data))
+        _, old = library.values(path)
+        mean = (values["bend_warp"] + values["bend_weft"]) / 2
+        self.assertEqual((old["bend_weft"], old["bend_warp"], old["buckling"]), (mean, mean, 0))
+
     def test_damaged_files_change_nothing(self):
         ops.save_fabric(name="Good")
         path = Path(self.path("Good"))

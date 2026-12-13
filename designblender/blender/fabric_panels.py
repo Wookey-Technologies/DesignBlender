@@ -375,6 +375,7 @@ _FABRIC_FLOATS = (  # field, label, scale, minimum, soft minimum/maximum, step, 
     ("shear", "Shear (N/m)", 1, 1e-3, 1, 2500, 100, 1),
     ("bend_warp", "Warp Bend (µN·m)", 1e6, 0, 0, 200, 50, 1),
     ("bend_weft", "Weft Bend (µN·m)", 1e6, 0, 0, 200, 50, 1),
+    ("buckling", "Buckling", 1, 0, 0, 1, 1, 2),
     ("friction", "Friction", 1, 0, 0, 1, 1, 2),
     ("thickness", "Thickness (mm)", 1e3, 1e-3, 0.1, 3, 5, 4),
 )
@@ -402,9 +403,12 @@ _properties.update(
                            size=3, min=0, max=1, default=(0.8, 0.8, 0.8)),
 )
 for field, label, scale, minimum, low, high, step, precision in _FABRIC_FLOATS:
+    options = {}
+    if field == "buckling":
+        options = dict(max=1, description="Higher values let tight bends form sharper creases. Zero keeps bends round")
     _properties[f"fabric_{field}"] = _property(
         "fabric", field, FloatProperty, name=label, scale=scale, min=minimum,
-        soft_min=low, soft_max=high, step=step, precision=precision)
+        soft_min=low, soft_max=high, step=step, precision=precision, **options)
 def _point_property(axis, **options):
     def unit(context):
         return state._UNITS[context.scene.designblender.unit]

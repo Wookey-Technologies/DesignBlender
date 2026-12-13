@@ -154,7 +154,7 @@ uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacy
     Diagnostic admitted{FitStatus::Preview,"","mesh admitted; cook required"};
     auto nextTopology=topology;auto nextPositions=positions,nextRest=rest;
     auto nextVelocity=velocity,nextTargets=pinTargets;
-    auto young=meshYoung,density=meshDensity,bending=meshBending,strength=pinStrength;
+    auto young=meshYoung,density=meshDensity,strength=pinStrength;
     auto frames=pinFrames;
     auto buyerHard=pinBuyerHard;
     auto nextSeams=seams;
@@ -195,7 +195,7 @@ uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacy
         if(v>=m.positions.size())throw std::runtime_error("seam vertex outside admitted mesh");v+=nextTopology.meshes[id].vertexBegin;}
         nextSeams.chains.push_back(std::move(chain));}
     young.push_back(m.calibratedFabric?std::sqrt(m.fabric.weft*m.fabric.warp):m.young);
-    density.push_back(m.calibratedFabric?m.fabric.density:m.density);bending.push_back(m.calibratedFabric?m.fabric.bending:m.bending);
+    density.push_back(m.calibratedFabric?m.fabric.density:m.density);
     const auto range=nextTopology.meshes[id];
     for(uint32_t v=range.vertexBegin;v<range.vertexEnd;++v) {
         const auto i=arbitrary?arbitrary->vertexOrdinals[v-range.vertexBegin]:v-range.vertexBegin;
@@ -204,7 +204,7 @@ uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacy
     }
     topology=std::move(nextTopology);positions=std::move(nextPositions);rest=std::move(nextRest);
     velocity=std::move(nextVelocity);pinTargets=std::move(nextTargets);pinStrength=std::move(strength);pinFrames=std::move(frames);pinBuyerHard=std::move(buyerHard);
-    meshYoung=std::move(young);meshDensity=std::move(density);meshBending=std::move(bending);
+    meshYoung=std::move(young);meshDensity=std::move(density);
     seams=std::move(nextSeams);
     meshFabric=std::move(fabrics);faceCharts=std::move(charts);chartPresent=std::move(present);authoredFoldAngles=std::move(folds);
     panelRest=std::move(nextPanelRest);particleMaps=std::move(maps);
@@ -213,6 +213,27 @@ uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacy
     masses.clear();material.clear();trajectory={};captured=false;cooked=false;
     diagnostic=std::move(admitted);
     return id;
+}
+// Read each side in its own rest chart, even after the seam is welded.
+BendMaterial VbdScene::edgeMaterial(uint32_t e) const {
+    const auto m=topology.edgeMesh[e],a=topology.edgeA[e],b=topology.edgeB[e];
+    if(!meshSources[m].calibratedFabric)return {meshSources[m].bending,0};
+    const auto& fabrics=meshSources[m].triangleFabrics;
+    if(fabrics.empty()&&meshFabric[m].bendWarp==meshFabric[m].bendWeft)
+        return {meshFabric[m].bendWeft,meshFabric[m].buckling};
+    BendMaterial sides[2];
+    unsigned count=0;
+    for(uint32_t k=topology.faces.offsets[a];k<topology.faces.offsets[a+1];++k) {
+        auto f=topology.faces.ids[k];auto tri=topology.face(f);
+        for(unsigned j=0;j<3;++j)if(std::minmax(tri[j],tri[(j+1)%3])==std::minmax(a,b)){
+            const auto& fabric=fabrics.empty()?meshFabric[m]:fabrics[f-topology.meshes[m].faceBegin];
+            if(count==2)throw std::runtime_error("too many sides at bending hinge");
+            const auto& chart=faceCharts[f].metric;
+            sides[count++]={fabric.rigidityAcross(chart[j]-chart[(j+1)%3]),fabric.buckling};
+        }
+    }
+    if(count!=(topology.edgeOpp1[e]==invalidId?1:2))throw std::runtime_error("missing fabric at bending hinge");
+    return count==1?sides[0]:joinedBend(sides[0],sides[1]);
 }
 void VbdScene::rebuildMaterial() {
     cookElastics();
@@ -239,23 +260,12 @@ void VbdScene::rebuildMaterial() {
         vertexAreas[v]=masses[v]/meshDensity[topology.vertexMesh[v]];
     rebuildPointMasses();
     for(auto mass:masses)if(!std::isfinite(mass))throw std::runtime_error("nonfinite accumulated mass");
-    restAngles.assign(topology.edgeA.size(),0);bendWeights=restAngles;
+    restAngles.assign(topology.edgeA.size(),0);bendWeights.assign(restAngles.size(),{});
     std::vector<std::pair<uint32_t,uint32_t>> participation;
     for(uint32_t e=0;e<topology.edgeA.size();++e) {
         if(topology.edgeOpp1[e]==invalidId||!topology.meshes[topology.edgeMesh[e]].active)continue;
         std::array<uint32_t,4> ids{topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};
-        double rigidity=meshBending[topology.edgeMesh[e]];
-        const auto& fabrics=meshSources[topology.edgeMesh[e]].triangleFabrics;
-        if(!fabrics.empty()) {
-            double sides[2]{};unsigned count=0;
-            for(uint32_t k=topology.faces.offsets[ids[0]];k<topology.faces.offsets[ids[0]+1];++k) {
-                auto f=topology.faces.ids[k];auto tri=topology.face(f);
-                if(std::find(tri.begin(),tri.end(),ids[1])!=tri.end()&&count<2)
-                    sides[count++]=fabrics[f-topology.meshes[topology.edgeMesh[e]].faceBegin].bending;
-            }
-            if(count!=2)throw std::runtime_error("missing fabric at bending hinge");
-            rigidity=joinedRigidity(sides[0],sides[1]);
-        }
+        auto fabric=edgeMaterial(e);
         std::array<Vec3,4> x{rest.get(ids[0]),rest.get(ids[1]),rest.get(ids[2]),rest.get(ids[3])};
         // Welded particles mix the rest of unrelated panels, which can make
         // this hinge degenerate, so it is only read where that cannot happen.
@@ -263,8 +273,9 @@ void VbdScene::rebuildMaterial() {
         double creaseLength=panels?0:length(x[1]-x[0]);
         if(std::isfinite(authoredFoldAngles[e]))restAngles[e]=authoredFoldAngles[e];
         else if(!panels||!meshSources[topology.edgeMesh[e]].foldAngles.empty())restAngles[e]=dihedral(x);
-        if(!panels)bendWeights[e]=bendingWeight(x,rigidity);
-        if(panels){
+        double span,stiffness;
+        if(!panels)stiffness=bendingWeight(x,fabric.rigidity,span);
+        else {
             // Intrinsic edge lengths and dual areas belong to the two panels,
             // just like membrane rest. Quotient-coordinate averaging must not
             // change bending rigidity by shrinking either rest triangle.
@@ -280,16 +291,19 @@ void VbdScene::rebuildMaterial() {
                         originalEdge[count]=std::minmax(original[a],original[b]);}
                     lengthSquared+=dot(r[j]-r[(j+1)%3],r[j]-r[(j+1)%3]);++count;}}
             if(count!=2||area<=1e-16)throw std::runtime_error("invalid welded hinge panel support");
-            bendWeights[e]=rigidity*(lengthSquared/count)/area;
+            stiffness=fabric.rigidity*(lengthSquared/count)/area;
             creaseLength=std::sqrt(lengthSquared/count);
+            span=area/creaseLength;
             if(meshSources[topology.edgeMesh[e]].foldAngles.empty())
                 restAngles[e]=originalEdge[0]==originalEdge[1]&&length(panelHinge[0]-secondEdge[0])<1e-7&&length(panelHinge[1]-secondEdge[1])<1e-7?dihedral(panelHinge):0;
         }
-        if(std::isfinite(authoredFoldAngles[e])&&authoredFoldAngles[e]!=0)
-            bendWeights[e]+=creaseStiffness*creaseLength;
+        bool pressed=std::isfinite(authoredFoldAngles[e])&&authoredFoldAngles[e]!=0;
+        bendWeights[e]=BendWeight::fromRest(stiffness,span,fabric.buckling,pressed?creaseStiffness*creaseLength:0);
         for(auto v:ids)participation.emplace_back(v,e);
     }
     hinges=makeCsr(uint32_t(positions.size()),std::move(participation));
+    for(auto& h:seams.bends)if(meshSources[topology.edgeMesh[h.edges[0]]].calibratedFabric)
+        h.material=joinedBend(edgeMaterial(h.edges[0]),edgeMaterial(h.edges[1]));
     if(!seams.stitches.empty())seams.reweight(topology,rest);
 }
 void VbdScene::cook() {
@@ -993,8 +1007,8 @@ double VbdScene::objective(const Soa3& x,const ContactBatch& batch,const Soa3& p
     if(!elasticSegments.empty())e+=elasticEnergy(x);
     for(uint32_t face=0;face<material.size();++face)if(topology.meshes[topology.faceMesh[face]].active){auto ids=topology.face(face);
         e+=elasticLoading*membraneEnergy(material[face],{x.get(ids[0]),x.get(ids[1]),x.get(ids[2])});}
-    for(uint32_t edge=0;edge<bendWeights.size();++edge)if(bendWeights[edge]>0)
-        e+=bendingEnergy({x.get(topology.edgeA[edge]),x.get(topology.edgeB[edge]),x.get(topology.edgeOpp0[edge]),x.get(topology.edgeOpp1[edge])},restAngles[edge],bendWeights[edge]*elasticLoading);
+    for(uint32_t edge=0;edge<bendWeights.size();++edge)if(bendWeights[edge].stiffness>0)
+        e+=bendingEnergy({x.get(topology.edgeA[edge]),x.get(topology.edgeB[edge]),x.get(topology.edgeOpp0[edge]),x.get(topology.edgeOpp1[edge])},restAngles[edge],bendWeights[edge].scaled(elasticLoading));
     for(uint32_t v=0;v<x.size();++v)if(topology.meshes[topology.vertexMesh[v]].active){if(!recoveryGuess)e-=masses[v]*gravity*x.get(v).z;
         if(pinStrength[v]>0&&pinStrength[v]<.999){Vec3 target=pinTargets.get(v);
             if(pinFrames[v]==PinFrame::BodyAttached)for(const auto& a:attachments)if(a.vertex==v){
@@ -1080,9 +1094,10 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited,bool
             double stress=std::max(0.,s0*u*u+2*s2*u*w+s1*w*w);
             for(unsigned axis=0;axis<3;++axis){Row row;row.k=r.area*elasticLoading*stress;row.count=3;
                 for(unsigned c=0;c<3;++c){row.ids[c]=ids[c];row.jac[c][axis]=u*r.g0[c]+w*r.g1[c];}add(row);}}}
-    for(uint32_t e=0;e<bendWeights.size();++e)if(bendWeights[e]>0){Row row;row.k=bendWeights[e]*elasticLoading;row.count=4;
+    for(uint32_t e=0;e<bendWeights.size();++e)if(bendWeights[e].stiffness>0){Row row;row.count=4;
         row.ids={topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};std::array<Vec3,4> grad;
-        dihedral({positions.get(row.ids[0]),positions.get(row.ids[1]),positions.get(row.ids[2]),positions.get(row.ids[3])},&grad);
+        double angle=dihedral({positions.get(row.ids[0]),positions.get(row.ids[1]),positions.get(row.ids[2]),positions.get(row.ids[3])},&grad);
+        row.k=bendWeights[e].effective(std::remainder(angle-restAngles[e],2*3.14159265358979323846))*elasticLoading;
         for(unsigned c=0;c<4;++c)row.jac[c]=grad[c];add(row);}
     for(const auto& s:seams.stitches){
         if(s.side!=0){for(const auto& r:surfaceStitchRows(s,positions,seams.progress)){Row row;row.k=s.stiffness*(.01+.99*seams.progress)*seams.stiffnessScale;row.count=8;
@@ -1096,8 +1111,9 @@ bool VbdScene::quasiStaticIteration(double dt,std::vector<uint8_t>& limited,bool
             std::max(0.,1-gap/std::max(length(difference),1e-15));
         for(unsigned a=0;a<3;++a){Row row;row.k=tangent;row.count=4;Vec3 direction{};direction[a]=1;direction=direction-normal*normal[a];
             for(unsigned c=0;c<4;++c){row.ids[c]=s.weights[c]!=0?s.vertices[c]:s.vertices[0];row.jac[c]=direction*s.weights[c];}add(row);}}
-    for(const auto& b:seams.bends){std::array<Vec3,4> x,grad;if(!seamHingeGeometry(b,positions,x))continue;dihedral(x,&grad);
-        Row row;row.k=b.stiffness*seams.progress*seams.stiffnessScale;row.count=10;row.ids=b.vertices;
+    for(const auto& b:seams.bends){std::array<Vec3,4> x,grad;if(!seamHingeGeometry(b,positions,x))continue;
+        double delta=std::remainder(dihedral(x,&grad)-seams.chains[b.chain].restAngle,2*3.14159265358979323846);
+        Row row;row.k=b.bend.effective(delta)*seams.progress*seams.stiffnessScale;row.count=10;row.ids=b.vertices;
         for(unsigned v=0;v<10;++v)for(unsigned c=0;c<4;++c)row.jac[v]+=grad[c]*b.weights[c][v];add(row);}
     for(const auto& c:batch.contacts){Vec3 diff=-c.offset,slip{};for(unsigned j=0;j<4;++j){diff+=positions.get(c.vertices[j])*c.weights[j];slip+=(positions.get(c.vertices[j])-frictionReference.get(c.vertices[j]))*c.weights[j];}
         double d=std::max(dot(diff,c.normal),separationEpsilon),tau=c.gap*.5;
@@ -1304,7 +1320,7 @@ void VbdScene::physicalBlock(uint32_t v,const ContactBatch& batch,const Soa3& pr
         f+=force*elasticLoading;for(unsigned a=0;a<3;++a)for(unsigned b=0;b<3;++b)h.a[a][b]+=block.a[a][b]*elasticLoading;}
     for(uint32_t j=hinges.offsets[v];j<hinges.offsets[v+1];++j){auto e=hinges.ids[j];
         std::array<uint32_t,4> ids{topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};unsigned corner=0;while(ids[corner]!=v)++corner;
-        bendingBlock({positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2]),positions.get(ids[3])},restAngles[e],bendWeights[e]*elasticLoading,corner,f,h);}
+        bendingBlock({positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2]),positions.get(ids[3])},restAngles[e],bendWeights[e].scaled(elasticLoading),corner,f,h);}
     for(uint32_t j=batch.participation.offsets[v];j<batch.participation.offsets[v+1];++j)
         contactBlock(batch.contacts[batch.participation.ids[j]],v,positions,previous,dt,contactStiffness,f,h);
     if(std::isfinite(floorZ)){const auto vm=topology.vertexMesh[v];const auto& mesh=topology.meshes[vm];
@@ -2403,7 +2419,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                         auto e=hinges.ids[j];std::array<uint32_t,4> ids{topology.edgeA[e],topology.edgeB[e],topology.edgeOpp0[e],topology.edgeOpp1[e]};
                         std::array<Vec3,4> x{positions.get(ids[0]),positions.get(ids[1]),positions.get(ids[2]),positions.get(ids[3])};
                         unsigned corner=0;while(ids[corner]!=v)++corner;
-                        bendingBlock(x,restAngles[e],bendWeights[e]*recoveryScale,corner,f,h,false,
+                        bendingBlock(x,restAngles[e],bendWeights[e].scaled(recoveryScale),corner,f,h,false,
                             keepEnergy?&hingeEnergy[j-hinges.offsets[v]]:nullptr);
                     }
                     if(blockObserver)components[5]=f-prior;
@@ -2522,7 +2538,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                                     const std::array<uint32_t,4> lsIds{topology.edgeA[lsEd],topology.edgeB[lsEd],topology.edgeOpp0[lsEd],topology.edgeOpp1[lsEd]};
                                     const std::array<Vec3,4> lsTx{lsIds[0]==v?xv:positions.get(lsIds[0]),lsIds[1]==v?xv:positions.get(lsIds[1]),
                                         lsIds[2]==v?xv:positions.get(lsIds[2]),lsIds[3]==v?xv:positions.get(lsIds[3])};
-                                    e+=bendingEnergy(lsTx,restAngles[lsEd],bendWeights[lsEd]*recoveryScale);
+                                    e+=bendingEnergy(lsTx,restAngles[lsEd],bendWeights[lsEd].scaled(recoveryScale));
                                 }
                                 for(uint32_t lsJ=b.participation.offsets[v];lsJ<b.participation.offsets[v+1];++lsJ) {
                                     const auto& lsCt=b.contacts[b.participation.ids[lsJ]];
@@ -2923,10 +2939,10 @@ double VbdScene::energy() const {
             e += membraneEnergy(material[f],
                                 {positions.get(ids[0]), positions.get(ids[1]), positions.get(ids[2])});
         }
-    for(uint32_t edge=0;edge<bendWeights.size();++edge)if(bendWeights[edge]>0) {
+    for(uint32_t edge=0;edge<bendWeights.size();++edge)if(bendWeights[edge].stiffness>0) {
         double angle=dihedral({positions.get(topology.edgeA[edge]),positions.get(topology.edgeB[edge]),positions.get(topology.edgeOpp0[edge]),positions.get(topology.edgeOpp1[edge])});
         double d=std::remainder(angle-restAngles[edge],2*3.14159265358979323846);
-        e+=.5*bendWeights[edge]*d*d;
+        e+=bendWeights[edge].energy(d);
     }
     if(!elasticSegments.empty())e+=elasticEnergy(positions);
     if(!trianglePressures.empty()||!triangleLayers.empty())e+=pieceLoadEnergy(positions);

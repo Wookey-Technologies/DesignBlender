@@ -218,6 +218,17 @@ Allowed ranges (inclusive unless noted): `density` > 0 and ≤ 10; stretch and
 shear > 0 and ≤ 1e7; bend 0..1; `poisson` 0..0.49; `friction` 0..1;
 `thickness` and `contactDistance` 0.0001..0.05; `damping` 0..100.
 
+#### Buckling in DesignBlender exports
+
+Version 2 has no buckling field. The exporter writes both bend moduli above
+and the grain angle on each piece. When any exported fabric has nonzero
+buckling, it also saves a numeric array in the glTF root at
+`extras.designBlenderBuckling`, outside `SANSAR_cloth`. Values run from 0
+(round bends) to 1 (sharp creases), in the order of `SANSAR_cloth.fabrics`.
+An interfaced fabric repeats the original buckling value. An absent array
+means all zeros. This optional metadata leaves the strict v2 schema unchanged.
+The visible drape includes the effect, but the v2 solver ignores it on refit.
+
 #### Material model and conversion
 
 The sheet model is orthotropic plane stress. Set E_w = `stretchWarp`,
