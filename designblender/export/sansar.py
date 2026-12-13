@@ -13,7 +13,7 @@ import numpy as np
 
 from . import sansar_glb, sansar_payload
 from ..core import checks, cloth_scale, editing, layers, sewing, surface_seams, tacks
-from ..core.meshing import GarmentMesh, MeshError
+from ..core.meshing import MeshError
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 
 MAX_COORDINATE = 100.0  # meters
@@ -70,6 +70,17 @@ class MaterialSection:
 
 
 @dataclass
+class _PatternMesh:
+    """Only the geometry used by the exporter. Sewing paths belong to the original mesh."""
+    pieces: list
+    rest: np.ndarray
+    vertex_piece: np.ndarray
+    triangles: np.ndarray
+    triangle_piece: np.ndarray
+    steam_scale: np.ndarray
+
+
+@dataclass
 class WeldedGarment:
     positions: np.ndarray  # (p, 3) Sansar Z-up, +Y facing, meters
     triangles: np.ndarray  # (m, 3) welded particle indices, CCW from front
@@ -78,7 +89,7 @@ class WeldedGarment:
     materials: list[MaterialSection]
     triangle_material: np.ndarray  # (m,) index into materials
     warnings: list[str]
-    texture_mesh: GarmentMesh | None = field(default=None, kw_only=True)
+    texture_mesh: _PatternMesh | None = field(default=None, kw_only=True)
 
 
 def fabric_items():
@@ -343,8 +354,8 @@ def _edge(a, b):
 def _bisect(mesh, positions, edges):
     """Split both faces of each selected edge in the pattern and the drape."""
     middle = {edge: len(mesh.rest) + i for i, edge in enumerate(edges)}
-    faces, owners = [], []
-    for tri, piece in zip(mesh.triangles, mesh.triangle_piece):
+    faces, parents = [], []
+    for index, tri in enumerate(mesh.triangles):
         a, b, c = tri
         ab, bc, ca = (middle.get(_edge(u, v)) for u, v in ((a, b), (b, c), (c, a)))
         cuts = 3 - (ab, bc, ca).count(None)
@@ -361,77 +372,152 @@ def _bisect(mesh, positions, edges):
                 faces.extend([(a, ab, c), (ab, b, c)])
             else:
                 faces.extend([(ab, b, bc), (a, ab, c), (ab, bc, c)])
-        owners.extend([piece] * (cuts + 1))
+        parents.extend([index] * (cuts + 1))
     ends = np.array(list(middle), int).reshape(-1, 2)
     refined = replace(mesh, rest=np.vstack((mesh.rest, mesh.rest[ends].mean(axis=1))),
                       vertex_piece=np.r_[mesh.vertex_piece, mesh.vertex_piece[ends[:, 0]]],
-                      triangles=np.asarray(faces), triangle_piece=np.asarray(owners))
+                      triangles=np.asarray(faces), triangle_piece=mesh.triangle_piece[parents],
+                      steam_scale=mesh.steam_scale[parents])
     return refined, np.vstack((positions, positions[ends].mean(axis=1))), middle
+
+
+def _span_pairs(a, b):
+    return zip(a, a[1:], b, b[1:])
+
+
+def _stitch_cuts(mesh, pieces, spans, separate):
+    """Skip an optional stitch if any layer would run out of flat triangle area."""
+    a, b, c = mesh.rest[mesh.triangles].transpose(1, 0, 2)
+    u, v = b - a, c - a
+    shrink = np.array([(1 - p.shrink_warp / 100) * (1 - p.shrink_weft / 100) for p in pieces])
+    cross = abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) * shrink[mesh.triangle_piece] * mesh.steam_scale**2
+    # One cut halves a face, two or three can quarter it. Reserve another
+    # factor of four for the separate edges between stitches.
+    skip = set()
+    minimum = math.sqrt(sansar_payload.MIN_REST_CROSS_SQUARED)
+    for i in np.flatnonzero(cross < 16 * minimum):
+        a, b, c = mesh.triangles[i]
+        cuts = [spans[e] for e in (_edge(a, b), _edge(b, c), _edge(c, a)) if e in spans]
+        parts = 2 if len(cuts) == 1 else 4
+        if separate[mesh.triangles[i]].any():
+            parts *= 4
+        if cross[i] < parts * minimum:
+            skip.update(cuts)
+    return {e: span for e, span in spans.items() if span not in skip}
 
 
 def _weld_surfaces(garment, pieces, mesh, positions, chains):
     """Join sewn points without putting three faces on any edge."""
+    from ..core.steam import triangle_values
+
     attached = np.zeros(len(mesh.rest), bool)
-    stitches = {}
+    stitches = []
     try:
         for _, patch, panel, _ in surface_seams.supports(garment, mesh, positions, chains):
             attached[patch] = True
-            for a, b, u, v in zip(patch, patch[1:], panel, panel[1:]):
-                stitches[_edge(a, b)] = _edge(u, v)
+            stitches.extend((_edge(a, b), _edge(u, v)) for a, b, u, v in _span_pairs(patch, panel))
     except MeshError as error:
         raise ExportError(str(error)) from error
+
+    # A flap and its sewn-on side move together, even at a single corner.
+    ordinary = [c for c in chains if not c.gap]
+    roots = checks._vertex_groups(len(positions), ordinary)
+    attached = np.isin(roots, roots[attached])
     binding, welded = _weld(pieces, mesh, positions, chains, attached)
+    # Steam was sampled on the simulated triangles. Both cuts inherit it.
+    mesh = _PatternMesh(mesh.pieces, mesh.rest, mesh.vertex_piece, mesh.triangles,
+                        mesh.triangle_piece, 1 - triangle_values(garment, mesh) / 100)
 
-    # Add a stitch halfway along each segment. Long unsupported spans can
-    # gape at the bottom of the pocket when the client drapes it again.
-    if stitches:
-        panels = dict.fromkeys(stitches.values())
-        mesh, positions, middle = _bisect(mesh, positions, stitches | panels)
-        particles = {edge: len(welded) + i for i, edge in enumerate(panels)}
-        binding = np.r_[binding, [particles[stitches.get(e, e)] for e in middle]]
-        welded = np.vstack((welded, positions[[middle[e] for e in panels]]))
-        attached = np.r_[attached, [e in stitches for e in middle]]
+    # All layers along one sewn span share a stitch, including both halves
+    # of an ordinary join. Two supporting panels also need separate edges.
+    spans, panels = {}, {}
+    for patch, panel in stitches:
+        a, b = panel
+        span = _edge(binding[a], binding[b])
+        spans[patch] = spans[panel] = span
+        panels.setdefault(span, set()).add(panel)
+    separate = attached.copy()
+    for supports in panels.values():
+        if len(supports) > 1:
+            for a, b in supports:
+                separate[a] = separate[b] = True
+    separate = np.isin(roots, roots[separate])
+    pairs = [pair for chain in ordinary for pair in _span_pairs(chain.a, chain.b)]
+    for a, b, u, v in pairs:
+        left, right = _edge(a, b), _edge(u, v)
+        if left in spans or right in spans:
+            spans[left] = spans[right] = _edge(binding[a], binding[b])
 
-    # Give the patch its own midpoint between stitches. Preserve the drape
-    # halfway along edges going into the patch too, especially at corners.
-    ordinary = {_edge(a, b) for c in chains if not c.gap for side in (c.a, c.b)
-                for a, b in zip(side, side[1:])}
-    cuts = {}
-    for a, b, c in mesh.triangles[attached[mesh.triangles].any(axis=1)]:
-        for u, v in ((a, b), (b, c), (c, a)):
-            if (attached[u] or attached[v]) and _edge(u, v) not in ordinary:
-                cuts[_edge(u, v)] = None
-    mesh, positions, middle = _bisect(mesh, positions, cuts)
-    extra = positions[len(attached):].copy()
-    # Taper the gap along the shortened stitch spans to avoid stretching
-    # the border over a full layer of cloth in half the distance.
-    for i, (a, b) in enumerate(middle):
-        if attached[a] and attached[b]:
-            extra[i] = .5 * extra[i] + .25 * (welded[binding[a]] + welded[binding[b]])
-    binding = np.r_[binding, len(welded) + np.arange(len(extra))]
-    welded = np.vstack((welded, extra))
-    _check_surface_weld(pieces, mesh, positions, welded, binding, attached)
+    cuts = _stitch_cuts(mesh, pieces, spans, separate)
+    middle = {}
+    if cuts:
+        mesh, positions, middle = _bisect(mesh, positions, sorted(cuts))
+        spans_to_add = sorted(set(cuts.values()))
+        particles = {span: len(welded) + i for i, span in enumerate(spans_to_add)}
+        binding = np.r_[binding, [particles[cuts[e]] for e in middle]]
+        welded = np.vstack((welded, welded[spans_to_add].mean(axis=1)))
+        separate = np.r_[separate, [separate[a] and separate[b] for a, b in middle]]
+
+    mates = _ordinary_mates(pairs, middle)
+    mesh, positions, binding, welded = _patch_edges(mesh, positions, binding, welded, separate, mates)
+    _check_surface_weld(pieces, mesh, positions, welded, binding)
     return mesh, binding, welded
 
 
-def _check_surface_weld(pieces, mesh, positions, welded, binding, attached):
-    """Check the bent strip around the stitches at file precision."""
+def _ordinary_mates(pairs, middle):
+    """Keep both sides of an ordinary seam paired through the second cut."""
+    mates = {}
+    for a, b, u, v in pairs:
+        left, right = _edge(a, b), _edge(u, v)
+        if left in middle:
+            x, y = middle[left], middle[right]
+            mates[_edge(a, x)] = _edge(u, y)
+            mates[_edge(x, b)] = _edge(y, v)
+        else:
+            mates[left] = right
+    return mates | {v: k for k, v in mates.items()}
+
+
+def _patch_edges(mesh, positions, binding, welded, separate, mates):
+    """Give the patch its own edges between stitches and preserve the drape at corners."""
+    cuts = {}
+    for a, b, c in mesh.triangles[separate[mesh.triangles].any(axis=1)]:
+        for u, v in ((a, b), (b, c), (c, a)):
+            if separate[u] or separate[v]:
+                edge = _edge(u, v)
+                cuts[edge] = min(edge, mates.get(edge, edge))
+    mesh, positions, middle = _bisect(mesh, positions, cuts)
+    particles, extra = {}, []
+    for a, b in dict.fromkeys(cuts.values()):
+        edge = (a, b)
+        particles[edge] = len(welded) + len(extra)
+        point = positions[middle[edge]]
+        if edge in mates:
+            point = (point + positions[middle[mates[edge]]]) / 2
+        # Taper the gap to avoid stretching a full layer over half a span.
+        if separate[a] and separate[b]:
+            point = .5 * point + .25 * (welded[binding[a]] + welded[binding[b]])
+        extra.append(point)
+    binding = np.r_[binding, [particles[key] for key in cuts.values()]]
+    return mesh, positions, binding, np.vstack((welded, extra))
+
+
+def _check_surface_weld(pieces, mesh, positions, welded, binding):
+    """Check every bound face at file precision, including ordinary seams."""
     after = welded.astype(np.float32).astype(float)
     triangles = binding[mesh.triangles]
-    moved = np.r_[attached, np.ones(len(positions) - len(attached), bool)]
-    changed = moved[mesh.triangles].any(axis=1)
 
     def normals(corners):
         a, b, c = corners.transpose(1, 0, 2)
         return np.cross(b - a, c - a)
 
-    before = normals(positions[mesh.triangles[changed]])
-    flipped = np.sum(before * normals(after[triangles[changed]]), axis=1) <= 0
+    before = normals(positions[mesh.triangles])
+    flipped = np.sum(before * normals(after[triangles]), axis=1) <= 0
     if flipped.any():
-        piece = pieces[mesh.triangle_piece[changed][flipped][0]]
+        piece = pieces[mesh.triangle_piece[flipped][0]]
         raise ExportError(f"{piece.name}: welding to an internal line turned a triangle inside out. "
                           "Check the seam and drape again.")
-    crossing = checks.check_cloth_crossings(after, triangles, moving=changed)
+    crossing = checks.check_cloth_crossings(after, triangles)
     if crossing.count:
         a, b = crossing.detail["face_pairs"][0]
         who = _piece_pair_name(pieces, mesh.triangle_piece[a], mesh.triangle_piece[b])
@@ -625,9 +711,9 @@ def _layout_pattern(garment, pieces, mesh):
             corner_rest_2d[own] = grain @ rotation.T + center + offsets[i] - (total_w / 2, total_h / 2)
     if any((p.steam is not None and bool(p.steam.values)) for p in pieces):
         from ..core.steam import triangle_values
-        scales = (1 - triangle_values(garment, mesh) / 100)[:, None, None]
+        scales = mesh.steam_scale if isinstance(mesh, _PatternMesh) else 1 - triangle_values(garment, mesh) / 100
         center = corner_rest_2d.mean(axis=1, keepdims=True)
-        corner_rest_2d = center + (corner_rest_2d - center) * scales
+        corner_rest_2d = center + (corner_rest_2d - center) * scales[:, None, None]
     corner_rest = np.concatenate([corner_rest_2d, np.zeros((len(mesh.triangles), 3, 1))], axis=2)
 
     # Check rest triangle degeneracy in float32 using the shared payload validator check.

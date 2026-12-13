@@ -217,6 +217,16 @@ class InteriorSewingTest(unittest.TestCase):
         topology = drape.topology(mesh)
         self.assertEqual([c['gap'] for c in topology['chains']], [c.gap for c in mesh.chains])
 
+    def test_wrong_side_pocket_needs_a_higher_layer_to_place_outside(self):
+        g, mesh, start = coupon(side=-1)
+        patch = g.pieces[1]
+        for layer, side in ((0, -1), (1, 1)):
+            patch.layer = layer
+            rotation, location = surface_seams.placements(g, mesh, start, [patch.id])[patch.id]
+            flat = mesh.rest[mesh.vertex_piece == 1]
+            placed = np.column_stack((flat, np.zeros(len(flat)))) @ rotation.T + location
+            np.testing.assert_allclose(placed[:, 2], 1 + side * mesh.chains[0].gap)
+
     def test_single_line_placement_keeps_the_lining_upright(self):
         g, mesh, start = coupon('lining')
         own = mesh.vertex_piece == 1
