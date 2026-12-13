@@ -565,7 +565,9 @@ To add a pocket to a draped shirt, sew the sides and bottom to internal lines
 on the front. Leave the top open. You can leave the pocket on the pattern
 table until the shirt is in place.
 
-1. Stop **Simulate**. Select just the pocket in the Pattern Editor or use
+1. Stop **Simulate** or **Simulate Animation**. For a recorded shirt,
+   choose a pose and click **Use Frame as Drape** first.
+   Select just the pocket in the Pattern Editor or use
    **Choose Piece** in **Placement**. If the pocket is already in 3D, you
    can click it with [Select on Cloth](#select-on-cloth).
 2. In **Placement**, click **On Sewn Surface**. Choose **Over**, set
@@ -583,17 +585,26 @@ table until the shirt is in place.
 | **Beside** | Past the sewn outline, continuing the curve of the edge | A cuff below a sleeve or a waistband above a skirt |
 
 The longest stretch of sewing to a placed piece sets the reference.
-**Beside** can follow a seam across both halves of a sleeve. **Offset**
-leaves a gap from the edge for **Beside** or from the surface for **Over**
-and **Under**. Try 3 mm to start. A sharp fold can need more space, while a
-facing next to the body may need less. For internal sewing, check that any
-different **Layer** numbers agree with the side you chose.
+**Over** and **Under** follow that one panel. **Beside** can follow a
+continuous seam across both halves of a tapered sleeve.
 
-Placement checks for crossings with the chosen body and other cloth before
-moving the piece. If it fails, try a different offset or make more room at
-the seam. **Undo** restores the previous shape. The curved start is saved
-with the 3D cloth. **Reset** returns the piece to a flat placement. Use
-**On Sewn Surface** again to fit it to the current drape.
+**Offset** leaves a gap from the edge for **Beside** or from the surface for
+**Over** and **Under**. Start with the suggested gap. It is usually 3 mm
+and smaller for miniatures, including garments scaled in 3D. A sharp fold
+can need more space, while a facing next to the body may need less.
+For internal sewing, check that any different **Layer** numbers agree with
+the chosen side. Leave room for the fabric thickness too. **Simulate** can
+widen a small gap at those stitches.
+
+Placement checks the proposed fit and the gap for sewing against the body
+and other cloth, including the current frame of recorded garments. Adding a
+piece can change the triangles on its support. If that panel hits the body,
+make room under it first. Place new pieces before painting weights or adding
+custom attributes or UV maps. Placement stops if a rebuild would lose them.
+
+**Undo** restores the previous shape. The curved start is saved with the 3D
+cloth. **Reset** starts from a flat placement and reapplies saved folds.
+Use **On Sewn Surface** again to fit the piece to the current drape.
 
 ## Pockets, loops and linings
 
@@ -611,6 +622,9 @@ Simulate to conform it to a curved garment. A loop can use two separate seams
 for its ends. For a pocket across a panel join or a dart, end each internal
 line at the joined outline and sew the corresponding parts of the pocket edge.
 Do not draw a line across the empty opening of an unsewn dart.
+Across a join, **Over** and **Under** extend one panel past its edge.
+Check the stitches on the other panel and adjust the pocket by hand if the
+cloth turns there.
 
 Different piece **Layers** decide the side: the higher layer goes toward the
 supporting cloth's front, and the lower layer toward its back. With equal

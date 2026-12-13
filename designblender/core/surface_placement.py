@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fit one pattern to the cloth at the other end of its stitches."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from . import cloth_lines, drape, starters
@@ -17,7 +19,7 @@ def _left(v):
 
 
 def _length(mesh, run):
-    return np.linalg.norm(np.diff(mesh.rest[run[0]], axis=0), axis=1).sum()
+    return np.linalg.norm(np.diff(mesh.rest[run.a], axis=0), axis=1).sum()
 
 
 def _runs(mesh, chains, index):
@@ -25,11 +27,10 @@ def _runs(mesh, chains, index):
     for chain in chains:
         if len(chain.a) < 2:
             continue
-        a, b = chain.a, chain.b
-        if mesh.vertex_piece[b[0]] == index:
-            a, b = b, a
-        if mesh.vertex_piece[a[0]] == index and mesh.vertex_piece[b[0]] != index:
-            yield a, b, chain.gap
+        if mesh.vertex_piece[chain.b[0]] == index:
+            chain = replace(chain, a=chain.b, b=chain.a)
+        if mesh.vertex_piece[chain.a[0]] == index and mesh.vertex_piece[chain.b[0]] != index:
+            yield chain
 
 
 def _winding(triangles, path):
@@ -43,12 +44,16 @@ def _winding(triangles, path):
 
 def _match(mesh, points, runs):
     """Turn the flat pattern onto its partner. A facing folds back over the edge."""
-    a, b, _ = runs[0]
-    sign = _winding(mesh.triangles, a) * _winding(mesh.triangles, b)
-    ours, base = (mesh.rest[np.concatenate([row[i] for row in runs])] for i in (0, 1))
+    sign = _winding(mesh.triangles, runs[0].a) * _winding(mesh.triangles, runs[0].b)
+    ours = mesh.rest[np.concatenate([r.a for r in runs])]
+    base = mesh.rest[np.concatenate([r.b for r in runs])]
     center, goal = ours.mean(0), base.mean(0)
-    u, _, vt = np.linalg.svd((ours - center).T @ (base - goal))
-    if np.linalg.det(u @ vt) * (sign or 1) < 0:
+    u, values, vt = np.linalg.svd((ours - center).T @ (base - goal))
+    # A bent internal line can turn a pocket over. Only a straight line
+    # leaves the side ambiguous, in which case keep the pattern facing up.
+    if not sign and values[1] <= values[0] * 1e-12:
+        sign = 1
+    if np.linalg.det(u @ vt) * sign < 0:
         u[:, -1] *= -1
     turn = u @ vt
     result = (points - center) @ turn + goal
@@ -63,8 +68,8 @@ def _match(mesh, points, runs):
 
 
 def _cover(mesh, positions, normals, points, runs, distance):
-    owner = mesh.vertex_piece[runs[0][1][0]]
-    runs = [row for row in runs if mesh.vertex_piece[row[1][0]] == owner]
+    owner = mesh.vertex_piece[runs[0].b[0]]
+    runs = [r for r in runs if mesh.vertex_piece[r.b[0]] == owner]
     query = _match(mesh, points, runs)
     triangles = mesh.triangles[mesh.triangle_piece == owner]
     # Use the same map as picking a point on 3D cloth. Carry any overhang
@@ -80,24 +85,45 @@ def _cover(mesh, positions, normals, points, runs, distance):
     return feet + distance * normal
 
 
+def _continuous(rest, runs):
+    """Follow the sewn edge across panel breaks, from either end."""
+    # One seam can turn all the way around a cuff. For separately sewn
+    # spans, compare the tangents at the join to exclude the band ends.
+    ends = {}
+    for index, run in enumerate(runs):
+        if run.gap:
+            continue
+        for i, j in ((0, 1), (-1, -2)):
+            v = run.a[i]
+            tangent = _unit(rest[run.a[j]] - rest[v])
+            ends.setdefault(v, []).append((index, tangent))
+    pending = [0]
+    seen = set()
+    while pending:
+        index = pending.pop()
+        if index in seen:
+            continue
+        seen.add(index)
+        run = runs[index]
+        yield run
+        for v in (run.a[0], run.a[-1]):
+            tangent = next(t for i, t in ends[v] if i == index)
+            pending.extend(i for i, t in ends[v] if runs[i].seam == run.seam or t @ tangent < -.7)
+
+
 def _beside(mesh, positions, normals, points, runs, offset, scale):
     """Unroll the moving pattern from the sewn edge, following its bends in 3D."""
-    a, b, _ = runs[0]
-    if runs[0][2] or not _winding(mesh.triangles, a) or not _winding(mesh.triangles, b):
+    if runs[0].gap:
         raise PlacementError("Beside needs two outline edges. Use Over or Under for an internal line.")
-    # Include consecutive spans on other panels (for example the two halves
-    # of a sleeve), leaving the short closing seams at the ends of a band out.
-    along = _unit(mesh.rest[a[-1]] - mesh.rest[a[0]])
     edges = []
-    for ours, base, gap in runs:
-        delta = mesh.rest[ours[-1]] - mesh.rest[ours[0]]
-        if ours is not a and (gap or abs(along @ _unit(delta)) < .7):
-            continue
+    for run in _continuous(mesh.rest, runs):
+        ours, base = run.a, run.b
         inward = _winding(mesh.triangles, ours)
         outward = -_winding(mesh.triangles, base)
-        if inward and outward:
-            edges.extend((i, j, k, l, inward, outward)
-                         for i, j, k, l in zip(ours, ours[1:], base, base[1:]))
+        if not inward or not outward:
+            raise PlacementError("Beside needs two outline edges. Check the faces along the sewing.")
+        edges.extend((i, j, k, l, inward, outward)
+                     for i, j, k, l in zip(ours, ours[1:], base, base[1:]))
     i, j, k, l, inward, outward = np.array(edges).T
     segment = mesh.rest[j] - mesh.rest[i]
     length = np.linalg.norm(segment, axis=1)

@@ -833,20 +833,100 @@ class DESIGNBLENDER_OT_place_on_sewn_lines(Operator):
         return {'FINISHED'}
 
 
-def _check_surface(context, root, mesh, positions, own, chains, side, rebuild):
-    """Test the proposed Shape before replacing the visible cloth."""
+def _check_rebuild(obj, old):
+    """A fresh cloth mesh can carry the drape, but not hand work on the mesh."""
+    from . import fabric_solid, graphic_look, hidden_pieces
+    data = obj.data
+    generated = {shape_object._REST, shape_object._PIECE, graphic_look.READY, fabric_solid._UV,
+                 hidden_pieces._ATTRIBUTE, "Pattern", "material_index", "sharp_face"}
+    extra = next((a.name for a in data.attributes if not a.is_required and a.name not in generated
+                  and (not a.is_internal or a.name in {'.sculpt_mask', '.sculpt_face_set'})), None)
+    if obj.vertex_groups or data.shape_keys or extra:
+        lost = "vertex groups" if obj.vertex_groups else "shape keys" if data.shape_keys else f"the attribute {extra}"
+        raise placement.PlacementError(
+            f"Placing this piece would rebuild the cloth and lose {lost}. Place it before adding that data.")
+    stamp = data.get(shape_object._TOPOLOGY)
+    if stamp and stamp != shape_object.topology_stamp(old):
+        raise placement.PlacementError("Placing this piece would replace hand-edited faces. Keep a copy first.")
+
+
+def _surface_obstacles(context, root):
+    """Use recorded poses even when the original drapes are far apart."""
+    from . import outfit
+    ignored = {row.garment for row in root.designblender_other_garments if row.mode == 'IGNORE'}
+    for other in store.roots(context.scene):
+        if other == root or other in ignored:
+            continue
+        obj = shape_object.find(other)
+        if obj is None or not outfit.visible(other, obj):
+            continue
+        shape = shape_object.read(obj)
+        if animation_cache.enabled(obj):
+            try:
+                shape.positions = animation_cache.positions(obj, context.scene.frame_current_final, clamp=True)
+            except (OSError, ValueError) as error:
+                raise placement.PlacementError(f"{other.name}: {error}") from error
+        yield other.name, shape
+
+
+def _check_contacts(garment, mesh, positions, own, changed, skin, others, *, separated=False):
+    from ..core import checks
+
+    moving = changed[mesh.triangles].any(axis=1)
+    faces = mesh.triangles[moving]
+    hint = ("Make room for the fabric gap used by Simulate." if separated else
+            "Change the side or offset, or make room first.")
+    cloth = checks.check_cloth_crossings(positions, mesh.triangles, moving=moving)
+    if cloth.count:
+        raise placement.PlacementError(f"The piece crosses cloth. {hint}")
+    if skin:
+        crossing = checks.check_surface_crossings(positions, faces, skin.positions, skin.triangles)
+        inside = checks.check_body_penetration(skin.positions, skin.triangles, positions[changed])
+        hits = np.union1d(crossing.vertices, np.flatnonzero(changed)[inside.vertices])
+        if len(hits):
+            support = hits[~own[hits]]
+            if len(support):
+                pid = mesh.pieces[mesh.vertex_piece[support[0]]]
+                name = garment.piece(pid).name
+                raise placement.PlacementError(
+                    f"{name} meets the body. Make room under {name} first. The selected piece's offset won't clear it.")
+            raise placement.PlacementError(f"The piece meets the body. {hint}")
+    for name, shape in others:
+        if checks.check_surface_crossings(positions, faces, shape.positions, shape.triangles).count:
+            raise placement.PlacementError(f"The piece crosses {name}. {hint}")
+
+
+def _restore_surface_folds(root, garment, piece, mesh, positions, own, skin):
+    """Try the saved creases in order without changing the garment or its neighbours."""
+    from ..core import folding
+    from . import fold_tools
+    lines = {line.id for line in piece.lines}
+    for item, other_side in fold_tools.fold_sides(root).items():
+        if item not in lines:
+            continue
+        folded, _, stopped = folding.refold(garment, mesh, positions, [item], skin, other_side=other_side)
+        if stopped or not np.array_equal(folded[~own], positions[~own]):
+            reason = stopped.get(item, "another piece would move")
+            raise placement.PlacementError(f"Could not restore the fold on {piece.name} ({reason}). Unfold it first.")
+        positions = folded
+    return positions
+
+
+def _check_surface(context, root, garment, piece, mesh, positions, own, chains, side, rebuild):
+    """Check both the stored Shape and the clearance used by Simulate."""
     from ..core import checks, cloth_scale, seam_clearance, surface_placement
-    from . import outfit, starter_tools
+    from . import starter_tools
 
     target = context.scene.designblender.body
     skin = body.read(context, target) if target is not None else None
     obstacles = [(skin.positions, skin.triangles)] if skin else []
-    moving = own[mesh.triangles[:, 0]]
     unit = cloth_scale.mesh_unit(mesh)
+    moving = own[mesh.triangles[:, 0]]
     if (skin and side == 'BESIDE'
             and checks.check_surface_crossings(positions, mesh.triangles[moving], *obstacles[0]).count):
         positions[own] = surface_placement.clear_edge(
             positions[own], starter_tools._clearance_surface(context), unit)
+    positions = _restore_surface_folds(root, garment, piece, mesh, positions, own, obstacles[0] if skin else None)
     # Only the new piece may move to clear a touching stitch.
     proposed = seam_clearance.separate(
         positions, mesh.rest, mesh.triangles, [(c.a, c.b) for c in chains],
@@ -860,24 +940,53 @@ def _check_surface(context, root, mesh, positions, own, chains, side, rebuild):
     if not rebuild:
         positions[~own] = proposed[~own]
     # New stitches can change the supporting panel's triangulation too.
-    faces = mesh.triangles if rebuild else mesh.triangles[moving]
-    if checks.check_cloth_crossings(positions, mesh.triangles, moving=None if rebuild else moving).count:
-        raise placement.PlacementError("The piece crosses cloth. Change the side or offset, or make room first.")
-    if skin and (checks.check_surface_crossings(positions, faces, *obstacles[0]).count
-                 or checks.check_body_penetration(*obstacles[0], positions if rebuild else positions[own]).count):
-        raise placement.PlacementError("Cloth meets the body. Change the offset or make room under the cloth.")
-    # The old bounding box used by the outfit panel can be far from the new piece.
-    ignored = {row.garment for row in root.designblender_other_garments if row.mode == 'IGNORE'}
-    for other in store.roots(context.scene):
-        if other == root or other in ignored:
-            continue
-        obj = shape_object.find(other)
-        if obj is None or not outfit.visible(other, obj):
-            continue
-        shape = shape_object.read(obj)
-        if checks.check_surface_crossings(positions, faces, shape.positions, shape.triangles).count:
-            raise placement.PlacementError(f"The piece crosses {other.name}. Move the garments apart first.")
+    others = list(_surface_obstacles(context, root))
+    _check_contacts(garment, mesh, positions, own, own | rebuild, skin, others)
+    start = surface_seams.separate(garment, mesh, positions, chains)
+    moved = (start != positions).any(axis=1)
+    if moved.any():
+        _check_contacts(garment, mesh, start, own, moved, skin, others, separated=True)
     return proposed
+
+
+def _surface_scale(context, operator):
+    from ..core import cloth_scale
+    scale = shape_object.size_factor(state.root(context))
+    if not operator.properties.is_property_set('offset'):
+        operator.offset *= cloth_scale.pattern_unit(state.garment(context).pieces, scale=scale)
+    return scale
+
+
+def _sized_surface(garment, mesh, scale):
+    """Use the same spacing and fabric gaps as the next simulation."""
+    from ..core import editing
+    from .delaunay import cdt
+    if scale == 1:
+        return mesh
+    sized = copy.deepcopy(garment)
+    try:
+        editing.scale_garment(sized, scale)
+    except editing.EditError as error:
+        raise placement.PlacementError(str(error)) from error
+    result = meshing.build(sized, cdt, mesh.pieces)
+    if (not np.array_equal(result.vertex_piece, mesh.vertex_piece)
+            or not np.allclose(result.rest, mesh.rest * scale, rtol=1e-7, atol=sized.particle_distance * 1e-7)):
+        raise placement.PlacementError("The mesh changes at this size. Apply Size to Pattern first.")
+    return result
+
+
+def _surface_faces(garment, mesh, old, chains, index):
+    """Keep edited faces if the chosen piece and its partners still have surfaces."""
+    owners = old.vertex_piece[old.triangles[:, 0]]
+    involved = {index}
+    for chain in chains:
+        pair = {mesh.vertex_piece[chain.a[0]], mesh.vertex_piece[chain.b[0]]}
+        if index in pair:
+            involved.update(pair)
+    for missing in involved.difference(owners):
+        name = garment.piece(mesh.pieces[missing]).name
+        raise placement.PlacementError(f"{name} has no surface. Restore its faces first.")
+    return replace(mesh, triangles=old.triangles, triangle_piece=owners)
 
 
 class DESIGNBLENDER_OT_place_on_surface(Operator):
@@ -897,22 +1006,29 @@ class DESIGNBLENDER_OT_place_on_surface(Operator):
 
     @classmethod
     def poll(cls, context):
-        from . import simulate
-        return context.mode == 'OBJECT' and state.root(context) is not None and not simulate.running()
+        from . import animation, simulate
+        return (context.mode == 'OBJECT' and state.root(context) is not None
+                and not simulate.running() and not animation.running())
 
     def draw(self, context):
         self.layout.prop(self, 'side', expand=True)
         self.layout.prop(self, 'offset')
 
     def invoke(self, context, event):
-        from ..core import cloth_scale
-        if not self.properties.is_property_set('offset'):
-            self.offset *= cloth_scale.pattern_unit(state.garment(context).pieces)
+        try:
+            _surface_scale(context, self)
+        except placement.PlacementError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
         from ..core import sewing, surface_placement
         root = state.root(context)
+        obj = shape_object.find(root)
+        if animation_cache.enabled(obj):
+            self.report({'ERROR'}, "Use Frame as Drape before placing a piece on a recorded garment")
+            return {'CANCELLED'}
         garment = store.load(root)
         # F9 can run after Blender has cleared the pattern selection.
         if not self.piece_id:
@@ -929,33 +1045,38 @@ class DESIGNBLENDER_OT_place_on_surface(Operator):
             self.report({'ERROR'}, "Turn the selected piece on first")
             return {'CANCELLED'}
         try:
+            scale = _surface_scale(context, self)
             piece.placement = Placement()
-            mesh, positions, _ = shape_object.starting_shape(root, garment, reset=[piece.id])
+            pattern, positions, _ = shape_object.starting_shape(root, garment, reset=[piece.id])
+            mesh = _sized_surface(garment, pattern, scale)
             index = mesh.pieces.index(piece.id)
             own = mesh.vertex_piece == index
             chains = sewing.sewn_runs(garment, mesh)
-            obj = shape_object.find(root)
             old = shape_object.read(obj) if obj else None
-            keep = (old is not None and old.pieces == mesh.pieces
-                    and np.array_equal(old.vertex_piece, mesh.vertex_piece)
-                    and np.array_equal(old.rest, mesh.rest.astype(np.float32)))
+            keep = (old is not None and old.pieces == pattern.pieces
+                    and np.array_equal(old.vertex_piece, pattern.vertex_piece)
+                    and np.array_equal(old.rest, pattern.rest.astype(np.float32)))
             if keep:
                 # Keep hand-edited faces and every other piece's exact coordinates.
-                mesh = replace(mesh, triangles=old.triangles, triangle_piece=old.vertex_piece[old.triangles[:, 0]])
+                mesh = _surface_faces(garment, mesh, old, chains, index)
                 positions = old.positions
-            scale = shape_object.size_factor(root) if self.side == 'BESIDE' else 1.
-            positions[own] = surface_placement.fit(mesh, positions, chains, index, self.side, self.offset, scale=scale)
-            positions = _check_surface(context, root, mesh, positions, own, chains, self.side, not keep)
+            elif old is not None:
+                _check_rebuild(obj, old)
+            positions[own] = surface_placement.fit(mesh, positions, chains, index, self.side, self.offset)
+            # Reset starts with the unfolded placement and restores the creases once.
             inverse = np.linalg.inv(np.array(root.matrix_world))
             local = positions[own] @ inverse[:3, :3].T + inverse[:3, 3]
-            rotation, location = surface_seams.rigid_frame(mesh.rest[own], local)
+            rotation, location = surface_seams.rigid_frame(pattern.rest[own], local)
             piece.placement = Placement(location=tuple(location), rotation=matrix_to_quat(rotation))
+            positions = _check_surface(context, root, garment, piece, mesh, positions, own, chains, self.side, not keep)
             if keep:
+                if obj.data.users > 1:
+                    obj.data = obj.data.copy()
                 shape_object.move(obj, positions, only=own)
                 drape_record.clear(obj.data)
                 store.save(root, garment)
             else:
-                store.save(root, garment, prepared=(mesh, positions))
+                store.save(root, garment, prepared=(pattern, positions))
         except (body.BodyError, placement.PlacementError, meshing.MeshError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}

@@ -57,6 +57,42 @@ def test_place_inside_lining_on_sewn_lines(ui):
     assert checks.check_open_seams(positions, mesh.chains).count == 0
 
 
+def test_place_on_surface_first_placement_is_one_undo_step(ui):
+    g, _, _ = coupon()
+    front, pocket = g.pieces
+    front.placement = document.Placement(location=(0, 0, 1))
+    root = store.create(bpy.context, g)
+    bpy.context.scene.designblender.garment = root
+    state.selection.clear()
+    state.selection.add(pocket.id)
+    ui.area.ui_type = 'VIEW_3D'
+    obj = shape_object.sync(root, g)
+    before = shape_object.read(obj)
+    saved = root[store.PROPERTY]
+    yield
+    with ui.context():
+        bpy.ops.ed.undo_push(message="Before placing the pocket")
+        assert bpy.ops.designblender.place_on_surface('EXEC_DEFAULT', True) == {'FINISHED'}
+    yield
+
+    def shape():
+        return shape_object.read(shape_object.find(state.root(bpy.context)))
+
+    placed = shape()
+    assert placed.pieces == [front.id, pocket.id]
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context)[store.PROPERTY] == saved
+    assert shape().pieces == [front.id]
+    np.testing.assert_array_equal(shape().positions, before.positions)
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    np.testing.assert_array_equal(shape().positions, placed.positions)
+    assert ui.garment().piece(pocket.id).placement is not None
+
+
 def test_place_on_surface_from_3d_selection_and_undo(ui):
     from panel_helpers import click_property
     from test_select_cloth import click, ready, show, view
