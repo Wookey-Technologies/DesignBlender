@@ -68,7 +68,7 @@ def test_body_lines_draw_edit_choose_make_undo_sizes_and_transforms(ui):
     # Cancel a line; nothing is saved and the garment is untouched.
     yield from click(ui, body, (-.6, -.6, 0))
     yield from click(ui, body, (.6, -.6, 0))
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     assert len(next(iter(body_line_view.preview[1].lines.values())).points) == 1
     yield from ui.key('ESC')
     assert not body_lines.load(drawing).lines
@@ -91,10 +91,10 @@ def test_body_lines_draw_edit_choose_make_undo_sizes_and_transforms(ui):
         assert min(rim) < .15, 'Body line control points need a readable dark rim'
     finally:
         bpy.data.images.remove(picture)
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     yield
     assert not body_lines.load(bpy.data.objects[drawing_name]).lines
-    yield from ui.key('Z', oskey=True, shift=True)
+    yield from ui.key('Z', ctrl=True, shift=True)
     yield
     body, root, drawing = bpy.data.objects[name], bpy.data.objects[root_name], bpy.data.objects[drawing_name]
     assert len(body_lines.load(drawing).lines) == 1
@@ -181,11 +181,11 @@ def test_body_lines_draw_edit_choose_make_undo_sizes_and_transforms(ui):
     yield from ui.key('LEFTMOUSE')
     move(ui, body, (0, 0, 0))
     yield
-    yield from ui.key('Z', oskey=True)
+    yield from ui.key('Z', ctrl=True)
     yield
     assert len(store.roots(bpy.context.scene)) == 1
     assert bpy.data.objects[drawing_name][body_lines.PROPERTY]
-    yield from ui.key('Z', oskey=True, shift=True)
+    yield from ui.key('Z', ctrl=True, shift=True)
     yield
     assert len(store.roots(bpy.context.scene)) == 2
     # Plane is visible and uses Blender's ordinary transforms.

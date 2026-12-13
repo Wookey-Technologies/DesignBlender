@@ -80,7 +80,7 @@ def test_rectangle_by_dragging_then_undo(ui):
     close(picking.piece_bounds(ui.garment().pieces[0]), [(-0.1, -0.1), (0.1, 0.05)])
     yield from ui.drag((0.15, -0.1), (0.2, 0.0), ctrl=True)
     assert [p.name for p in ui.garment().pieces] == ["Piece 1", "Piece 2"]
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert len(ui.garment().pieces) == 1
 

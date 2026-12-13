@@ -22,7 +22,7 @@ def test_uistart_duplicate_piece_names(ui):
     yield from ui.key("RET")
     ui.screenshot("uistart_duplicate_names")
     assert [p.name for p in ui.garment().pieces] == ["Piece 1", "Piece 1 Copy"]
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     assert [p.name for p in ui.garment().pieces] == ["Piece 1"]
 
@@ -62,7 +62,7 @@ def test_drag_piece_snaps_and_undoes(ui):
     # Nearly touching the right piece's side, so it lands on it exactly.
     yield from ui.drag((-0.12, 0.05), (-0.021, 0.051))
     close(ui.garment().pieces[0].layout.position, start + (0.1, 0.0), 1e-9)
-    yield from ui.key("Z", oskey=True)
+    yield from ui.key("Z", ctrl=True)
     yield
     close(ui.garment().pieces[0].layout.position, start, 1e-9)
     yield from ui.key("G")

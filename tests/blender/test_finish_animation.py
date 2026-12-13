@@ -838,7 +838,9 @@ class FollowTest(unittest.TestCase):
         bpy.context.scene.frame_set(3)
         self.assertTrue(finish_animation.active(root))
         for item in root.children:
-            self.assertTrue(item.modifiers[animation_cache.MODIFIER].filepath.startswith('//second_cache/'))
+            path = item.modifiers[animation_cache.MODIFIER].filepath
+            self.assertTrue(path.startswith('//'), path)
+            self.assertEqual(Path(path[2:]).parent, Path('second_cache'))
         for name, positions in expected.items():
             np.testing.assert_allclose(visible(root)[name], positions, atol=1e-6)
 
@@ -857,6 +859,8 @@ class FollowTest(unittest.TestCase):
         bpy.ops.wm.usd_export(filepath=usd, export_animation=True,
                               export_custom_properties=False, export_subdivision='TESSELLATE',
                               export_materials=False, export_armatures=False, export_shapekeys=False)
+        # Release imported cache files before TemporaryDirectory removes them on Windows.
+        self.addCleanup(bpy.ops.wm.read_factory_settings, use_empty=True)
         for importer, path in ((bpy.ops.wm.alembic_import, abc), (bpy.ops.wm.usd_import, usd)):
             with self.subTest(path=path):
                 previous = set(bpy.data.objects)

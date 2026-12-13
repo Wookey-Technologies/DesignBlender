@@ -1,34 +1,68 @@
 # Build and test on Windows x64
 
-Use a 64-bit Windows PC with a desktop. These steps still need their first
-run on Windows. People installing a tested zip need only Blender.
+The build, background tests and packaging can run without opening a Blender
+window. Reserve a desktop for the separate interactive checks. People
+installing a tested zip need only Blender.
 
 ## Build PC
 
-1. Install Blender 5.3.1 for Windows x64 with its bundled Python, CMake 3.24
-   or newer (add it to PATH), and Visual Studio 2022 Build Tools. Select
+1. Use Blender 5.3 for Windows x64 with its bundled Python, CMake 3.24 or
+   newer and Visual Studio 2022 Community or Build Tools. Select
    **Desktop development with C++**, including MSVC v143 x64/x86 tools and
    the Windows SDK. Use an English language pack for the build tools.
+   Last tested with Blender 5.3.1, MSVC 14.44 and CMake 4.4.4.
 2. Open **x64 Native Tools Command Prompt for VS 2022**. Change to the root
    of a fresh DesignBlender checkout. Use a short folder name. Close Blender
    instances using this checkout's DLL before rebuilding. The first build
-   downloads Eigen. If Blender is outside its usual folder, set the
-   `BLENDER` environment variable to the full name of `blender.exe`.
-3. Run these commands in order. Stop on a failure. Leave the Blender window
-   alone while the last test sends mouse and keyboard events. Its launcher
-   uses a private temporary folder and profile to protect **Recover Last Session**.
+   downloads Eigen. For portable CMake, prepend its `bin` directory **after**
+   opening the developer prompt, e.g. `set "PATH=C:\tools\cmake\bin;%PATH%"`.
+   Check `where cmake` and `where ctest` in that prompt.
+
+### Private profile
+
+Run these lines in the same x64 developer prompt before the build, or in
+a fresh Command Prompt for the clean-PC check. Stop if `mkdir` fails.
+Adjust `BLENDER` for a custom install.
+This also isolates the initial Python probe and the packaging process. The
+test workers and the zip installation check create their own profiles.
+
+```bat
+set "BLENDER=%ProgramFiles%\Blender Foundation\Blender 5.3\blender.exe"
+set "DB_RUN=%TEMP%\designblender-%RANDOM%-%RANDOM%"
+mkdir "%DB_RUN%"
+set "TMP=%DB_RUN%"
+set "TEMP=%DB_RUN%"
+set "TMPDIR=%DB_RUN%"
+set "BLENDER_USER_CONFIG="
+set "BLENDER_USER_DATAFILES="
+set "BLENDER_USER_SCRIPTS="
+set "BLENDER_USER_EXTENSIONS="
+set "BLENDER_USER_RESOURCES=%DB_RUN%\profile"
+set "XDG_CACHE_HOME=%DB_RUN%\cache"
+```
+
+Once all commands have finished, remove the temporary folder named by
+`%DB_RUN%` and close the prompt to discard the environment changes.
+
+### Build, background tests and package
+
+Run each command separately, in order. Stop on a failure.
 
 ```bat
 scripts\build_native.bat
 ctest --test-dir build/native -C Release --output-on-failure --no-tests=error
+set "DESIGNBLENDER_TEST_JOBS=2"
 scripts\test.bat
-scripts\test_ui.bat
 scripts\package.bat
 ```
 
 Expect `designblender\solver\bin\designblender_solver.dll`, nine passing
-native tests, a `PASSED` summary with zero failed jobs and `UI TESTS PASSED`.
-Check any skipped tests. To repeat a file, run
+native tests and a `PASSED` summary with zero failed jobs. The Windows
+launcher uses Blender's bundled NumPy for core tests. Review every skip.
+Two shell tests require Unix. The optional elastic, layer and steam
+comparisons need separate reference builds and currently look for Mac
+`.dylib` files. A skip for a missing solver or native test is unexpected.
+To repeat a file, run
 `scripts\test.bat tests\blender\test_solver.py`.
 
 Packaging rebuilds, reruns the native tests, checks the x64 DLL with
@@ -38,13 +72,24 @@ zero gap, a second `Add T-shirt` run at the default spacing with gravity on,
 `dist\designblender-0.1.0-windows-x64.zip`. The version comes from the manifest.
 Keep the output for the [Mac comparison](PACKAGING.md#compare-the-drape).
 
+### Interactive tests
+
+Run `scripts\test_ui.bat` separately when the desktop is available. Leave
+the Blender window alone while the tests send mouse and keyboard events.
+The launcher uses a temporary profile to protect **Recover Last Session**.
+An uncaught Python startup error makes Blender exit with code 1. On failure
+the launcher prints the path to the saved `build\ui-*.log`. On success
+expect `UI TESTS PASSED`, a zero exit code and no leftover log. The private
+profile is removed in either case.
+
 ## Clean PC
 
-Install only Blender 5.3.1. Copy the zip and the two Python files below,
-keeping the folder layout. In Command Prompt, from their common parent, run
+Use the same Blender version on a PC without build tools. Copy the zip,
+`scripts\check_package.py` and `tests\package\smoke.py`, keeping the folder
+layout. In Command Prompt, set up the [private profile](#private-profile)
+above and run this command from the common parent folder.
 
 ```bat
-set "BLENDER=%ProgramFiles%\Blender Foundation\Blender 5.3\blender.exe"
 "%BLENDER%" -b --factory-startup --python-exit-code 1 --python scripts\check_package.py -- windows-x64 dist\designblender-0.1.0-windows-x64.zip
 ```
 
