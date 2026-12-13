@@ -199,8 +199,29 @@ A refused run restores the previous quality settings, including custom values.
 Read `state`, `steps`, `settled`, `error` and `hang_warning`. During sewing,
 `open_seams` counts seams along ordinary edges until their points meet exactly.
 `check()` reports seams whose gaps exceed the garment's tolerance.
-A timeout requests a stop and waits for any native call in progress.
-A limit can leave useful partial cloth to inspect.
+
+When a drape stops, read `problems[0].message` for the reason and `fix` for
+what to try. The problem code can be more specific than the run's `state`.
+For example, a `triangle_too_small` problem can occur at startup (`refused`)
+or after many steps (`failed`). `values.min_area_mm2` is the solver's limit.
+When the submitted mesh contains a face below the limit, `area_mm2` gives
+the smallest measured area and `triangle_pieces` maps piece IDs to names.
+A failure inside a step can leave only the previous pose to inspect.
+
+`where` uses pattern IDs. For `seam_stalled` it identifies the blocked
+join and `values.gap_mm` gives the gap reported by the solver. For a
+timeout, `where` covers all open seams. `values.steps`, `sewing_finished`,
+`open_seams` and `max_gap_mm` describe the last complete pose. Each entry
+in `values.seam_gaps` gives the garment, seam ID, piece names, piece and
+edge IDs, largest gap in mm and recent progress, widest gap first.
+
+A timeout reports `elapsed_s` at the stop request and the `timeout_s`
+limit. Setup counts toward the limit. The call waits for any native step
+in progress. Check `closing` on the widest seam before extending the run.
+It is true when the maximum or mean gap has shrunk by more than 2% over
+the last one to two seconds of cloth motion, or since the start on a
+short run. With less progress it is false after one cloth second and
+`null` before then. A short pause alone does not prove a seam is blocked.
 
 Use `measure()` for minimum and fifth-percentile vertex clearance in mm,
 95th-percentile stretch in percent, widest seam gap in mm and girth ease in
@@ -236,8 +257,11 @@ also need a new drape.
 | `finished_crossing`, `finished_layers` | Enable the finished object and check thickness, clearance and layers. |
 | `missing_pieces` | Place all active pieces in 3D. |
 | `unknown_starter` | Pick an ID from the catalog. |
-| `refused`, `failed` | Inspect the message, unit scale, current pose and crossing marks. |
-| `timeout`, `step_limit` | Check progress before increasing the budget. |
+| `triangle_too_small` | Check the named surface for collapsed faces. Try a larger Particle Distance on the cloth. |
+| `seam_stalled` | Check the paired ends and stitch path. Move the pieces closer together. |
+| `refused`, `failed` | Read the reason and inspect unit scale, placement and crossing marks. |
+| `timeout` | Increase `timeout_s` if sewing is progressing or the cloth is settling. Check placement if a gap persists. |
+| `step_limit` | Inspect the open seams before raising `max_steps`. |
 | `stale_drape`, `unsettled` | Simulate the current pattern and body to rest before exporting. |
 | `<stage>_error` | Correct the reported input, scene or file problem and repeat that call. |
 
@@ -250,6 +274,10 @@ if needed. With the extension installed you can copy both launchers and
 on PATH. For a direct run use
 `blender -b --python-exit-code 1 -P scripts/designblender_cli.py -- help`.
 Use the launcher for pipelines so even Blender's startup messages go to stderr.
+For a failed simulation or check, the terminal shows a short report for
+each problem. Use `--json` for the full reply. Redirected output keeps
+the JSON reply on stdout and sends the short report to stderr unless
+you pass `--json`. A build also saves the full reply in `report.json`.
 
 Try `help new`, `help spec`, `search --max-steps` or `search open seam`. Add
 `--json` to help or search for structured output. Method names also work

@@ -31,7 +31,9 @@ _FIX = {
     "unsettled": "Simulate on a body until the cloth settles.",
     "refused": "Check placement, scene units and the collision body before retrying.",
     "failed": "Check the last pose for crossings and blocked seams.",
-    "timeout": "Inspect the pose and increase timeout_s if the cloth is still moving.",
+    "triangle_too_small": "Remove collapsed faces or try a coarser particle spacing on the cloth.",
+    "seam_stalled": "Clear the stitch path and move the pieces closer together.",
+    "timeout": "Increase timeout_s if seams are closing or the cloth is settling. Otherwise check placement.",
     "step_limit": "Inspect the seams and increase max_steps if they are closing.",
     "unknown_starter": "Use a starter ID from catalog().",
 }
@@ -338,10 +340,11 @@ def simulate(quality="PREVIEW", max_steps=5000, timeout_s=600):
         warnings.append(result["hang_warning"])
     problems = []
     if not result["settled"]:
-        message = " ".join(result.get("messages", [])) or result["error"]
-        refusal = result.get("refusal") or {}
-        problems.append(_problem(result["state"], message, pieces=refusal.get("pieces", ()),
-                                 values={"steps": result["steps"]}))
+        details = result.pop("problem", None)
+        if details:
+            problems.append(_problem(**details))
+        else:
+            problems.append(_problem(result["state"], result["error"], values={"steps": result["steps"]}))
     return _reply(result, problems=problems, warnings=warnings)
 
 

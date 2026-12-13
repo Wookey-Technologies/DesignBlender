@@ -16,3 +16,19 @@ Use `search <words>` for tools, measurements and fixes. Add `--json` to either.
    the fix. Inspect the pictures, fit measurements and seam gaps.
 4. Use Preview for trials. Simulate again at the desired spacing and quality
    before delivery. Only deliver a checked GLB listed in `artifacts`.
+
+Use `--json` for full failure details. Read `problems[].message`, the pattern
+IDs in `where` and the suggested `fix`. Failed session commands leave the
+previous pose on disk. A build saves the reply in `report.json`.
+
+| Drape code | What to check |
+| --- | --- |
+| `triangle_too_small` | Check `values.surface` and `min_area_mm2`. Remove collapsed faces or try coarser cloth spacing. |
+| `seam_stalled` | Read `values.gap_mm`. Clear the stitch path and move the named pieces closer. |
+| `timeout` | Compare `elapsed_s` with `timeout_s`. Check `steps`, `sewing_finished` and `open_seams` in `values`. |
+| `step_limit` | Check progress before raising `max_steps`. |
+| `refused`, `failed` | Read the reason and check placement, units and crossings. |
+
+`values.seam_gaps` lists open seams, widest first. If `closing` is true,
+more time may help. If false, inspect the join for obstacles. A value of
+`null` means it is too early to judge.

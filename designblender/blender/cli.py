@@ -40,6 +40,26 @@ def _status(reply):
     return 1
 
 
+def problem_lines(reply):
+    """Short terminal report. The JSON reply keeps every open seam."""
+    for problem in reply["problems"]:
+        code, values = problem["code"], problem["values"]
+        message = " ".join(problem["message"].splitlines())
+        if "steps" in values and code != "timeout":
+            # Keep the measurement. The second line already gives advice.
+            if code in ("seam_stalled", "triangle_too_small"):
+                reason, unit, _ = message.partition(" mm." if code == "seam_stalled" else " mm².")
+                message = reason + unit
+            message = f"Step {values['steps']}. {message}"
+            if gaps := values.get("seam_gaps"):
+                worst = gaps[0]
+                message += f" ({len(gaps)} open)"
+                if code != "seam_stalled":
+                    message += f" Widest gap on {worst['name']} ({worst['seam']}) is {worst['gap_mm']:.4g} mm."
+        yield f"[{code}] {message}"
+        yield "  " + problem["fix"]
+
+
 def _call(method, args):
     reply = getattr(api, method)(**args)
     if _status(reply) == 2:

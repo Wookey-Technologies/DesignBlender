@@ -383,6 +383,25 @@ class LauncherTest(unittest.TestCase):
         self.assertNotIn("check", reply["result"])
         self.assertEqual(reply, json.loads((self.folder / "build/failed/report.json").read_text()))
 
+    def test_timeout_details_reach_the_terminal_and_build_report(self):
+        spec = json.loads((self.folder / "build/shirt.json").read_text())
+        spec.update(output="timeout", simulate=dict(timeout_s=.0001))
+        (self.folder / "build/short-time.json").write_text(json.dumps(spec))
+        args = ["build", "build/short-time.json"]
+        proc = subprocess.run([LAUNCHER, *args], cwd=self.folder, capture_output=True, text=True,
+                              env=dict(os.environ, BLENDER=bpy.app.binary_path))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        reply = json.loads(proc.stdout)
+        row, = reply["problems"]
+        self.assertEqual(row["code"], "timeout")
+        self.assertEqual(row["values"]["steps"], reply["result"]["simulate"]["steps"])
+        self.assertTrue(row["where"]["seams"])
+        self.assertIn(row["values"]["seam_gaps"][0]["seam"], row["message"])
+        self.assertIn(f"[timeout] {row['message']}\n  {row['fix']}", proc.stderr)
+        structured = self.invoke(*args, "--json", status=1)
+        self.assertEqual(structured, json.loads((self.folder / "build/timeout/report.json").read_text()))
+        self.assertEqual(structured["problems"][0]["values"]["timeout_s"], .0001)
+
     def test_rebuild_tail_document_keeps_placement(self):
         self.draft("band", "tail")
         job = dict(body="build/animal.blend", document="band/document.json", facing="+X",
@@ -461,6 +480,8 @@ class LauncherTest(unittest.TestCase):
         limit = self.invoke("session", "fit", "simulate", "--max-steps", "1", status=1)
         self.assertEqual(limit["problems"][0]["code"], "step_limit")
         self.assertIn("previous pose", limit["problems"][0]["fix"])
+        self.assertEqual(limit["problems"][0]["values"]["steps"], 1)
+        self.assertTrue(limit["problems"][0]["where"]["seams"])
         self.assertEqual(scene.read_bytes(), before)
         self.assertTrue(self.invoke("session", "fit", "simulate")["result"]["settled"])
         self.invoke("session", "fit", "render", "--views", "front", "--size", "128")
