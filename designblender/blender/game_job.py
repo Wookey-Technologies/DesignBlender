@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 import bpy
@@ -107,7 +108,15 @@ class Job:
 def _write(path, **values):
     temporary = path / 'progress.new'
     temporary.write_text(json.dumps(values))
-    os.replace(temporary, path / 'progress.json')
+    for attempt in range(100):
+        try:
+            os.replace(temporary, path / 'progress.json')
+            return
+        except PermissionError:
+            # Windows refuses for a moment while Job.progress reads the old file.
+            if attempt == 99:
+                raise
+            time.sleep(.02)
 
 
 def _work(path, package, root_name):

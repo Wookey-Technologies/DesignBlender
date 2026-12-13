@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import bpy
@@ -12,7 +14,7 @@ from mathutils import Matrix
 import designblender
 import odd_avatars
 from designblender import solver
-from designblender.blender import body, placement_tools, shape_object, starter_tools, state, store
+from designblender.blender import body, drape_run, placement_tools, shape_object, simulate, starter_tools, state, store
 from designblender.core import buttons, checks, folding, meshing, placement, starter_shirt
 from test_placement_tools import make_standing_body
 
@@ -61,6 +63,57 @@ class ShirtPlacementTest(unittest.TestCase):
         (short, a), (long, b) = sorted(lengths)
         self.assertGreater(long - short, .19)
         self.assertAlmostEqual(b - a, long - short, delta=.02)
+
+    def test_simulate_refits_only_untouched_old_sleeves_on_its_copy(self):
+        odd_avatars.build('person')
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        root = state.root(bpy.context)
+        g = store.load(root)
+        mesh, fresh, _ = shape_object.starting_shape(root, g)
+        by = {p.name: p for p in g.pieces}
+        old = fresh.copy()
+        for side in ('Left', 'Right'):
+            sleeve, cuff = by[side + ' Sleeve'], by[side + ' Cuff']
+            arm = sleeve.placement
+            guide = next(v for v in g.guides if v.id == arm.guide)
+            turn = placement.rotation_matrix(arm.rotation)
+            sleeve.placement, cuff.placement = starter_shirt._arm(guide, sleeve, cuff, arm.around, turn, old=True)
+            for piece in (sleeve, cuff):
+                own = mesh.vertex_piece == mesh.pieces.index(piece.id)
+                old[own] = placement.positions(g, piece, mesh.rest[own])
+        # An edit to a sleeve must keep that whole arm in place.
+        right = mesh.vertex_piece == mesh.pieces.index(by['Right Sleeve'].id)
+        old[right, 0] += .01
+        store.save(root, g)
+        obj = shape_object.show(root, mesh, old)
+        saved, shown = root[store.PROPERTY], shape_object.read(obj).positions
+        run = SimpleNamespace()
+        drape_run.inputs(run, root, bpy.context)  # Recording starts at the saved shape.
+        np.testing.assert_allclose(run.positions, old, atol=2e-7)
+        drape_run.inputs(run, root, bpy.context, for_drape=True)
+        left = np.isin(mesh.vertex_piece, [mesh.pieces.index(by['Left ' + p].id) for p in ('Sleeve', 'Cuff')])
+        self.assertGreater(np.max(np.abs(old[left] - fresh[left])), .005)
+        np.testing.assert_allclose(run.positions[left], fresh[left], atol=2e-7)
+        np.testing.assert_allclose(run.positions[~left], old[~left], atol=2e-7)
+        self.assertEqual(root[store.PROPERTY], saved)
+        np.testing.assert_array_equal(shape_object.read(obj).positions, shown)
+
+    def test_three_centimeter_shirt_has_a_clear_collar_after_settling(self):
+        from test_outfit import Run
+        odd_avatars.build('3 cm tall')
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        run = Run()
+        run._start(bpy.context)
+        simulate._operator = run
+        self.addCleanup(simulate._stop)
+        while run.runner.state in ('starting', 'running') and run.runner.steps < 1800:
+            time.sleep(.01)
+        self.assertEqual(run.runner.state, 'settled', run.runner.error)
+        event = SimpleNamespace(type='TIMER', value='NOTHING')
+        self.assertEqual(run.modal(bpy.context, event), {'FINISHED'})
+        shape = shape_object.read(shape_object.find(state.root(bpy.context)))
+        self.assertFalse(run.sewing.gaps.open.any())
+        self.assertEqual(checks.check_cloth_crossings(shape.positions, shape.triangles).count, 0)
 
     def test_manual_shirt_follows_parent_and_reuses_cursor_once(self):
         bpy.context.scene.cursor.location = (2, 0, 0)

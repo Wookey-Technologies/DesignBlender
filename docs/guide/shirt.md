@@ -53,6 +53,11 @@ sewing the sleeves.
 To return to the starting arrangement, select all the shirt pieces and
 use **Placement > Reset**.
 
+On an older shirt saved before sewing, **Simulate** can move an untouched
+sleeve and cuff closer to the wrist so the underarm closes. Your saved
+placement stays the same. If you already moved the sleeve or cuff by hand,
+check its position before sewing.
+
 The six front buttons and the neck button start fastened. To open the
 neck, select its button and choose **Unfasten** in **Buttons and Buttonholes**.
 Simulate again to let the fronts move apart. Topstitching marks the placket,
