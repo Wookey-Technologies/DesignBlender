@@ -5,6 +5,7 @@ import time
 
 import bpy
 import numpy as np
+from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from designblender import solver
@@ -124,7 +125,44 @@ def touching_order(lower, triangles, upper):
     # the nearest body part cannot decide which side of a collar is outside.
     separation = np.einsum('ij,ij->i', upper-feet, normal)
     bad = eligible & (separation < -1e-5)
+    # Under the lower garment means lower cloth lies on the point's outer side.
+    # Upper cloth hanging past a curled open edge can face a crease's back
+    # with nothing over it, so look outward for the lower garment.
+    for i in np.flatnonzero(bad):
+        outward = normal[i] / np.linalg.norm(normal[i])
+        bad[i] = cloth.ray_cast(Vector(upper[i]), Vector(outward), .03)[0] is not None
     return int(eligible.sum()), int(bad.sum())
+
+
+def planted_swaps(lower, triangles, upper, gap, count=30, seed=0):
+    """Move touching upper points under the lower garment, anywhere and next to its open edge.
+
+    Returns (name, depth, moved upper points, number moved) for each group and depth.
+    """
+    cloth = BVHTree.FromPolygons(lower.tolist(), triangles.tolist(), all_triangles=True)
+    closest = [cloth.find_nearest(point) for point in upper]
+    face = np.array([hit[2] for hit in closest])
+    a, b, c = (lower[triangles[face, k]] for k in range(3))
+    feet, feature = measure.tri_closest_features(upper, a, b, c)
+    front = checks._body_normals(lower, triangles)[0][face]
+    touching = np.flatnonzero((feature == 6) & (np.array([hit[3] for hit in closest]) < .03))
+    pairs = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
+    edges, uses = np.unique(pairs, axis=0, return_counts=True)
+    start, end = lower[edges[uses == 1, 0]], lower[edges[uses == 1, 1]]
+    along = end - start
+    t = np.clip(np.einsum('pej,ej->pe', feet[touching, None]-start, along)/np.einsum('ej,ej->e', along, along), 0, 1)
+    to_edge = np.linalg.norm(feet[touching, None] - (start + along*t[..., None]), axis=2).min(axis=1)
+    rng = np.random.default_rng(seed)
+    groups = []
+    for name, near in (('anywhere', np.inf), ('within 25 mm of an open edge', .025),
+                       ('within the layer gap of an open edge', gap)):
+        pool = touching[to_edge < near]
+        chosen = rng.choice(pool, min(count, len(pool)), replace=False)
+        for depth in (.0005, .002, .005):
+            moved = upper.copy()
+            moved[chosen] = feet[chosen] - front[chosen]*depth
+            groups.append((name, depth, moved, len(chosen)))
+    return groups
 
 
 def clean(data, collider, positions):
