@@ -113,7 +113,9 @@ def jerk(distance=.05):
     return data, bodies, pose
 
 
-def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_steps=240, transverse=False):
+def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_steps=240, transverse=False, start=0):
+    """`start` other than 0 moves the draped cloth by up to 0.1 µm, the size of a
+    rounding difference between builds, keeping sewn points together."""
     from dataclasses import replace
     import time
     data, bodies, pose = sample
@@ -124,6 +126,10 @@ def run(sample, frames=12, fps=24, recovery=0, gravity=0, seconds=False, drape_s
         data = replace(data, positions=drape.positions())
     finally:
         drape.close()
+    if start:
+        noise = np.random.default_rng(start).uniform(-1e-7, 1e-7, data.positions.shape)
+        _, first = np.unique(data.positions, axis=0, return_inverse=True)
+        data = replace(data, positions=data.positions+noise[first.ravel()])
     sim = solver.backend().start_animation(data, bodies, gravity=gravity)
     reports = []
     try:
