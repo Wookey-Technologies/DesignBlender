@@ -562,6 +562,51 @@ def test_starters_shirt_fold_and_undo(ui):
     ui.area.spaces.active.show_region_ui = False
 
 
+def test_starters_fitted_shirt_pocket_redo_and_undo(ui):
+    import odd_avatars
+    from designblender.core import curves, editing
+
+    def intake(pocket):
+        pieces = {p.name: p for p in ui.garment().pieces}
+        assert ('Left Pocket' in pieces) == pocket
+        front = pieces['Left Front']
+        side = editing.edge_curve(front, front.outline[2])
+        return side[[0, -1], 0].mean() - curves.evaluate(side, .5)[0]
+
+    _clear_extra_objects()
+    yield from _setup_3d_view(ui, target=(0., 0., 1.1), distance=2.1)
+    with ui.context():
+        bpy.context.scene.designblender.body = odd_avatars.narrow_waist(odd_avatars.person())
+        bpy.context.view_layer.update()
+        bpy.ops.ed.undo_push(message='Before fitted shirt')
+        assert bpy.ops.designblender.add_starter('INVOKE_DEFAULT', True, kind='shirt') == {'FINISHED'}
+    yield
+    fitted = intake(False)
+    assert fitted > .01
+    ui.at = (95, 450)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('F9')
+    yield
+    ui.screenshot('starters_shirt_redo')
+    # Toggle Chest Pocket twice on the original Add.
+    ui.at = (120, 402)
+    ui.send('MOUSEMOVE', 'NOTHING')
+    yield
+    yield from ui.key('LEFTMOUSE')
+    yield
+    assert abs(intake(True)) < 1e-6
+    yield from ui.key('LEFTMOUSE')
+    yield
+    assert math.isclose(intake(False), fitted, abs_tol=1e-6)
+    yield from ui.key('ESC')
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert state.root(bpy.context) is None
+    ui.area.spaces.active.show_region_ui = False
+
+
 def test_starters_moved_shirt_guides_and_undo(ui):
     _clear_extra_objects()
     bpy.context.scene.cursor.location = (-.5, 0, 0)

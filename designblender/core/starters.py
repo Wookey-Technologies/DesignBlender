@@ -30,14 +30,14 @@ STARTER_KINDS = (
     ("tshirt", "T-shirt", "Top with matched two-piece sleeves"),
     ("trousers", "Trousers", "Four-panel trousers with curved rise and matched leg seams"),
     ("hooded_jacket", "Hooded Jacket", "Zipped jacket with a three-panel hood, sleeves, cuffs and a hem band"),
-    ("shirt", "Shirt", "Experimental button-front shirt with a folded collar, yoke, long sleeves and cuffs"),
+    ("shirt", "Shirt", "Button-front shirt with a folded collar, yoke, long sleeves and cuffs"),
 )
 STARTER_IDS = tuple(item[0] for item in STARTER_KINDS)
 AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
 HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket", "shirt")
 
 _SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
-_NOT_LENGTHS = ("panels", "style", "flare", "sweep", "pockets", "arm_lift")
+_NOT_LENGTHS = ("panels", "style", "flare", "sweep", "pockets", "arm_lift", "shaping", "forearm_slope")
 _HUMAN_HEIGHT = 1.70  # reference height in meters for proportional defaults
 
 
