@@ -66,12 +66,14 @@ class StagingTest(unittest.TestCase):
         return path
 
     def test_versioned_platform_package_contains_runtime_and_all_notices(self):
+        self.write("docs/guide/agents.md", "# Make clothes")
         name = package.stage(self.root, self.folder, self.eigen)
         self.assertEqual(name, "designblender-1.2.3-macos-arm64.zip")
         self.assertEqual((self.folder / MAC_LIBRARY).read_text(), "native library")
         self.assertEqual((self.folder / "solver/backend.py").read_text(), "# backend")
         self.assertEqual((self.folder / "blender/fabric_pictures/denim.jpg").read_text(), "picture")
         self.assertEqual((self.folder / "blender/mannequins.blend").read_text(), "bodies")
+        self.assertEqual((self.folder / "guide/agents.md").read_text(), "# Make clothes")
         for name in ("LICENSE", "NOTICE"):
             self.assertEqual((self.folder / name).read_text(), "Our " + name)
             self.assertEqual((self.folder / "licenses/SansarClothFit" / name).read_text(), "Solver " + name)
