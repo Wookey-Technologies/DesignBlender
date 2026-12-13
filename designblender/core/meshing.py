@@ -242,6 +242,7 @@ class _Edges:
     def __init__(self, garment, pieces, spacing_scale=1.):
         self.curve, self.length, self.cuts, self.spacing, self.ends = {}, {}, {}, {}, {}
         self.piece_spacing, self.owner = {}, {}
+        self.pleat_axis = {}
         self.spacing_scale = spacing_scale
         self.unit = garment.particle_distance / 0.01
         self.merge_distance = MERGE_DISTANCE * self.unit
@@ -266,6 +267,9 @@ class _Edges:
                     distance = abs(np.cross(b - a, axis))
                     if distance > self.merge_distance:
                         spacing = min(spacing, distance)
+                        # Inserting a pleat can move the first edge to the
+                        # opposite hem. Keep the rows across the first fold.
+                        self.pleat_axis.setdefault(piece.id, (-other[1], other[0]))
             self.piece_spacing[piece.id] = spacing
             for edge in piece_edges(piece):
                 curve = edge_curve(piece, edge)
@@ -535,6 +539,23 @@ def _sample_piece(piece, edges, counts):
 def _mesh_piece(piece, edges, counts, cdt):
     points, segments, samples, loops, spacing = _sample_piece(piece, edges, counts)
 
+    # Align the grid with a straight side, independently of grain edits.
+    # A single segment may just be a facet of a curved hem. Keep the
+    # existing particle layout when there is no sample along that side.
+    frame = None
+    first = piece.outline[0]
+    axis = edges.pleat_axis.get(piece.id)
+    if (axis is None and len(samples[first.id]) > 2
+            and all(curves.is_line(edges.curve[e.id]) for e in piece.outline)):
+        axis = np.subtract(piece.points[first.end], piece.points[first.start])
+        if _signed_area(loops[0]) < 0:
+            axis = -axis  # A mirrored hem still has the cloth above it.
+    if axis is not None and (axis[1] != 0 or axis[0] < 0):
+        x, y = axis / np.linalg.norm(axis)
+        frame = np.array([[x, -y], [y, x]])
+        points = np.round(points @ frame, 11)
+        loops = [np.round(loop @ frame, 11) for loop in loops]
+
     fixed = len(points)
     inside = _interior_points(loops, points, segments, spacing)
     smoothing_passes = 2 if len(inside) else 0
@@ -549,6 +570,8 @@ def _mesh_piece(piece, edges, counts, cdt):
         if step < smoothing_passes:
             inside = _smooth(out, faces)[where[fixed:]]
 
+    if frame is not None:
+        out = out @ frame.T
     return _finish_piece(piece, edges, samples, where, out, faces)
 
 

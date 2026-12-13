@@ -48,6 +48,25 @@ class AuthoringTest(unittest.TestCase):
         self.assertTrue(row["fix"])
         self.assertFalse(reply["artifacts"])
 
+    def test_first_edit_of_an_older_garment_changes_only_warp_bend(self):
+        garment = document.new_garment("Trousers")
+        self.result(api.set_garment_json(document.dumps(garment)))
+        root = state.root(bpy.context)
+        old = json.loads(root[store.PROPERTY])
+        old["schema_version"] = 22
+        fabric = old["garment"]["fabrics"][0]
+        del fabric["buckling"], fabric["legacy_bend"]
+        fabric.update(bend_warp=12e-6, bend_weft=9e-6)
+        root[store.PROPERTY] = json.dumps(old)
+        current = self.result(api.get_garment_json())["document"]
+        self.assertEqual(current["schema_version"], document.SCHEMA_VERSION)
+        self.assertEqual(json.loads(root[store.PROPERTY]), old)
+        current["garment"]["fabrics"][0]["bend_warp"] = 33e-6
+        self.result(api.set_garment_json(current))
+        edited = store.load(root).fabrics[0]
+        self.assertEqual((edited.bend_warp, edited.bend_weft), (33e-6, (12e-6 + 9e-6) / 2))
+        self.assertIsNone(edited.legacy_bend)
+
     def example(self, name):
         guide = Path(__file__).resolve().parents[2] / "docs/guide/agents.md"
         source = guide.read_text().split("```python\n", 1)[1].split("```", 1)[0]

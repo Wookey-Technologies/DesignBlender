@@ -27,7 +27,7 @@ import typing
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Literal, Optional
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 MAX_PRESSURE = 100000.0  # Pa, about one atmosphere of pressure difference
 MAX_STITCH_ROWS = 16
 SYMMETRY_TOLERANCE = 1e-6  # m, between a point of a symmetric piece and its image
@@ -467,6 +467,32 @@ class Fabric:
     friction: float = 0.3
     thickness: float = 0.0006  # m
     color: Vec3 = (0.8, 0.8, 0.8)  # linear RGB
+    buckling: float = 0.0  # 0 keeps round bends, 1 gives the sharpest creases
+    legacy_bend: Optional[Vec2] = None  # original pair for interfacing and saved band frames
+
+    def use_mean_bend(self):
+        """Keep the original inputs when using the old solver's round folds."""
+        self.buckling = 0.0
+        if self.bend_warp != self.bend_weft:
+            self.legacy_bend = (self.bend_warp, self.bend_weft)
+            self.bend_warp = self.bend_weft = sum(self.legacy_bend) / 2
+
+    def original_bend(self):
+        """A script may change the bends without clearing the old pair."""
+        if (self.legacy_bend and not self.buckling
+                and self.bend_warp == self.bend_weft == sum(self.legacy_bend) / 2):
+            return self.legacy_bend
+        return None
+
+    def scaled_bend(self, factor):
+        """Warp and weft after applying interfacing."""
+        # Older solvers multiplied before averaging. Rounding the other way
+        # can change whether a tight seam closes.
+        if pair := self.original_bend():
+            warp, weft = pair
+            mean = (warp * factor + weft * factor) / 2
+            return mean, mean
+        return self.bend_warp * factor, self.bend_weft * factor
 
 
 @dataclass
@@ -579,6 +605,10 @@ def validate(garment: Garment, *, size_geometry=True) -> None:
 
     for fabric in garment.fabrics:
         claim(fabric.id, "a fabric")
+        if fabric.legacy_bend and min(fabric.legacy_bend) < 0:
+            say(f"{fabric.id} legacy bending must not be negative")
+        if not _finite(fabric.buckling) or not 0 <= fabric.buckling <= 1:
+            say(f"{fabric.id} buckling must be between 0 and 1")
         for name in ("density", "stretch_warp", "stretch_weft", "shear", "thickness"):
             if not getattr(fabric, name) > 0:
                 say(f"{fabric.id} {name} must be positive")
@@ -1233,12 +1263,26 @@ def loads(text: str) -> Garment:
                 for edge in path if isinstance(path, list) else []:
                     if isinstance(edge, dict):
                         edge.setdefault('pucker', None)
+    old_bends = []
+    if version < 23 and isinstance(data.get('garment'), dict):
+        fabrics = data['garment'].get('fabrics')
+        for i, fabric in enumerate(fabrics if isinstance(fabrics, list) else []):
+            if isinstance(fabric, dict):
+                if 'buckling' not in fabric:
+                    old_bends.append(i)
+                    fabric['buckling'] = 0.0
+                fabric.setdefault('legacy_bend', None)
     garment = _parse(Garment, data.get("garment"), "garment")
     if version < 16:
         from . import colorways
         colorways.sync(garment)
     # As for single-size files, allow damaged outlines to open for repair.
     validate(garment, size_geometry=False)
+    # The old solver used the mean. Check both values before averaging.
+    for i in old_bends:
+        garment.fabrics[i].use_mean_bend()
+    for fabric in garment.fabrics:
+        fabric.legacy_bend = fabric.original_bend()
     return garment
 
 

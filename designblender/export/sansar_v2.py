@@ -28,6 +28,7 @@ class Garment:
     scales: np.ndarray
     extension: dict
     lists: list
+    buckling: list[float]
 
 
 def _fold(value, turned=False):
@@ -133,7 +134,7 @@ def _dart_tip(garment, mesh, seam, chain):
 
 
 def _fabrics(garment, pieces, warnings):
-    fabrics, assigned, used = [], [], {}
+    fabrics, assigned, used, buckling = [], [], {}, []
     source = {f.id: f for f in garment.fabrics}
     damping = solver.free_motion_damping()
     for piece in pieces:
@@ -151,12 +152,14 @@ def _fabrics(garment, pieces, warnings):
             if limited != poisson:
                 warnings.append(f'{f.name}: Poisson ratio was limited to {limited:g} for Sansar v2.')
             used[key] = len(fabrics)
+            buckling.append(f.buckling)
+            bend_warp, bend_weft = f.scaled_bend(bending)
             fabrics.append(dict(name=f.name + (' (interfacing)' if piece.interfacing else ''),
                 density=f.density, stretchWarp=warp, stretchWeft=weft, shear=f.shear * stretch,
-                bendWarp=f.bend_warp * bending, bendWeft=f.bend_weft * bending,
+                bendWarp=bend_warp, bendWeft=bend_weft,
                 poisson=limited, friction=f.friction, thickness=f.thickness, damping=damping))
         assigned.append(used[key])
-    return fabrics, assigned
+    return fabrics, assigned, buckling
 
 
 def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sections=False, body=None):
@@ -201,7 +204,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
         lists.append((np.asarray(values), shape, component))
         return len(lists) - 1
 
-    fabrics, assigned = _fabrics(garment, pieces, warnings)
+    fabrics, assigned, buckling = _fabrics(garment, pieces, warnings)
     ext = dict(schemaVersion=2, mesh=0, particleCount=len(welded_pos), fabrics=fabrics,
                pieces=[dict(name=p.name, id=p.id, fabric=f, grain=p.grain, layer=p.layer,
                             pressure=-p.pressure if p.id in turned else p.pressure)
@@ -365,7 +368,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
         if seam.zipper:
             warnings.append(f'{seam.id}: Sansar v2 leaves out zipper teeth and slider pulls.')
     return Garment(welded_pos, triangles, corner_rest, uvs, materials, tri_material, warnings,
-                   mesh.triangle_piece, scales, ext, lists)
+                   mesh.triangle_piece, scales, ext, lists, buckling)
 
 
 def _append(doc, binary, values, shape, component=5126, target=None, bounds=False):
@@ -451,6 +454,9 @@ def finish_glb(garment, doc, binary, exporter_version='0.1.0', blender_version='
     ext['exporter'] = dict(name='DesignBlender', version=exporter_version, blender=blender_version)
     doc.setdefault('extensions', {})[glb.EXTENSION] = ext
     doc['extensionsUsed'] = [glb.EXTENSION]
+    # SANSAR_cloth v2 rejects unknown fields, including in fabric records.
+    if any(garment.buckling):
+        doc.setdefault('extras', {})['designBlenderBuckling'] = garment.buckling
     doc['buffers'][0]['byteLength'] = len(binary)
     data = glb.write_glb(doc, binary)
     try:

@@ -155,6 +155,7 @@ class FabricPanelsTest(unittest.TestCase):
         self.assertAlmostEqual(settings.fabric_density, 0.40, places=5)
         self.assertAlmostEqual(settings.fabric_bend_warp, 45.0, places=4)
         self.assertAlmostEqual(settings.fabric_bend_weft, 30.0, places=4)
+        self.assertAlmostEqual(settings.fabric_buckling, .95, places=5)
         self.assertAlmostEqual(settings.fabric_thickness, 1.0, places=4)
 
         # Edit physical properties, name and color through the settings properties.
@@ -166,6 +167,7 @@ class FabricPanelsTest(unittest.TestCase):
         settings.fabric_shear = 90.0
         settings.fabric_bend_warp = 50.0  # uN m -> 5e-5 N m
         settings.fabric_bend_weft = 35.0
+        settings.fabric_buckling = .6
         settings.fabric_friction = 0.42
         settings.fabric_thickness = 1.1  # mm -> 0.0011 m
 
@@ -178,6 +180,7 @@ class FabricPanelsTest(unittest.TestCase):
         self.assertAlmostEqual(fab.shear, 90.0, places=4)
         self.assertAlmostEqual(fab.bend_warp, 5e-5, places=9)
         self.assertAlmostEqual(fab.bend_weft, 3.5e-5, places=9)
+        self.assertAlmostEqual(fab.buckling, .6, places=5)
         self.assertAlmostEqual(fab.friction, 0.42, places=6)
         self.assertAlmostEqual(fab.thickness, 0.0011, places=7)
 
@@ -358,6 +361,7 @@ class FabricPanelsTest(unittest.TestCase):
         # Cancel on scaled fabric property (bend_warp) and color restores exact float64 JSON.
         for prop, changed in (
             ("fabric_bend_warp", 25.0),
+            ("fabric_buckling", .75),
             ("fabric_thickness", 1.5),
             ("fabric_density", 0.33),
             ("fabric_color", (0.1, 0.2, 0.3)),

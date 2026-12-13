@@ -107,6 +107,7 @@ def apply_preset(garment, fabric_id, preset):
     """Overwrite an existing fabric's properties and color from a preset."""
     fabric = find_fabric(garment, fabric_id)
     values = _preset_values(garment, preset)
+    fabric.legacy_bend = None
     for field, value in values.items():
         setattr(fabric, field, value)
 
@@ -144,6 +145,8 @@ def set_fabric(
     shear=_UNSET,
     bend_warp=_UNSET,
     bend_weft=_UNSET,
+    buckling=_UNSET,
+    legacy_bend=None,
     friction=_UNSET,
     thickness=_UNSET,
     color=_UNSET,
@@ -164,11 +167,14 @@ def set_fabric(
         "thickness": thickness,
         "bend_warp": bend_warp,
         "bend_weft": bend_weft,
+        "buckling": buckling,
         "friction": friction,
     }
     for field, val in values.items():
         if val is _UNSET:
             continue
+        if field == "buckling" and (isinstance(val, bool) or not isinstance(val, (int, float)) or not 0 <= val <= 1):
+            raise EditError("Buckling must be between 0 and 1")
         val = float(val)
         positive = field in _POSITIVE_FABRIC_FIELDS
         if not math.isfinite(val) or (val <= 0 if positive else val < 0):
@@ -182,6 +188,15 @@ def set_fabric(
             raise EditError("Color components must be between 0 and 1")
         updates["color"] = rgb
 
+    if updates.keys() & {"bend_warp", "bend_weft", "buckling"}:
+        updates["legacy_bend"] = None
+    if legacy_bend is not None:
+        if (not isinstance(legacy_bend, (list, tuple)) or len(legacy_bend) != 2
+                or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in legacy_bend)):
+            raise EditError("Invalid saved bend values")
+        updates["legacy_bend"] = tuple(legacy_bend)
+        if not replace(fabric, **updates).original_bend():
+            raise EditError("Saved bend values do not match the fabric")
     for field, val in updates.items():
         setattr(fabric, field, val)
 

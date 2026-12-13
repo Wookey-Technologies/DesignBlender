@@ -11,7 +11,7 @@ import numpy as np
 
 import designblender
 from designblender import solver
-from designblender.blender import hold_record, shape_object, store
+from designblender.blender import drape_record, hold_record, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import document, meshing
 from held_bands import rotation, skirt
@@ -60,7 +60,33 @@ class SampleHeldFramesTest(unittest.TestCase):
                 bpy.ops.wm.open_mainfile(filepath=str(base.with_suffix('.blend')))
                 root, = store.roots(bpy.context.scene)
                 holds = json.loads(base.with_suffix('.holds.json').read_text())
-                verify.check_held_frames(shape_object.find(root), garment, mesh, holds)
+                cloth = shape_object.find(root)
+                # A faceted hem must keep the particle rows of the saved drape.
+                saved = shape_object.read(cloth)
+                np.testing.assert_allclose(mesh.rest, saved.rest, atol=1e-7, rtol=0)
+                np.testing.assert_array_equal(mesh.triangles, saved.triangles)
+                verify.check_held_frames(cloth, garment, mesh, holds)
+
+    def test_original_denim_export_keeps_both_bends_of_the_saved_pattern(self):
+        base = SAMPLES / 'midi-skirt-male'
+        garment = document.loads(base.with_suffix('.garment.json').read_text())
+        mesh = meshing.build(garment, cdt)
+        bpy.ops.wm.open_mainfile(filepath=str(base.with_suffix('.blend')))
+        root, = store.roots(bpy.context.scene)
+        cloth = shape_object.find(root)
+
+        def bends(path):
+            export = verify.verify_export(path, garment, mesh, shape_object.read(cloth).positions,
+                                          drape_record.read(cloth.data))
+            denim = export['extension']['fabrics'][0]
+            return denim['bendWarp'], denim['bendWeft']
+
+        self.assertEqual(bends(base.with_suffix('.v2.glb')), (45e-6, 30e-6))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'denim.v2.glb'
+            (Path(folder) / 'denim.garment.json').write_text(document.dumps(garment))
+            sansar_export.export(bpy.context, root, str(path), facing='-Y')
+            self.assertEqual(bends(path), ((45e-6 + 30e-6) / 2,) * 2)
 
     def test_verifier_rejects_missing_changed_or_stale_frames(self):
         base = SAMPLES / 'short-skirt-male'

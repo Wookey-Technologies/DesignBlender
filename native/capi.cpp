@@ -71,7 +71,8 @@ struct dbs_session
 // Fields match _Fabric in designblender/solver/sansar_clothfit.py.
 struct dbs_fabric
 {
-    double weft, warp, shear, bending, density, friction, thickness;
+    double weft, warp, shear, bendWeft, density, friction, thickness;
+    double bendWarp = bendWeft, buckling = 0;
 };
 
 template <class F>
@@ -160,7 +161,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 40; }
+DBS_API uint32_t dbs_version() { return 42; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -223,7 +224,9 @@ DBS_API int dbs_set_cloth(dbs_session* s, const double* xyz, const double* rest,
             material.weft = f.weft;
             material.warp = f.warp;
             material.shear = f.shear;
-            material.bending = f.bending;
+            material.bendWeft = f.bendWeft;
+            material.bendWarp = f.bendWarp;
+            material.buckling = f.buckling;
             material.density = f.density;
             material.friction = f.friction;
             material.validate();
@@ -409,7 +412,8 @@ DBS_API int dbs_add_seam(dbs_session* s, const uint32_t* a, const uint32_t* b, u
         const auto& fb = materials.empty() ? s->cloth.fabric : materials[eb->second.face];
         // 100 times stiffer than the cloth over a 1 mm wide strip.
         chain.stiffness = 100 * std::max(std::sqrt(fa.weft * fa.warp), std::sqrt(fb.weft * fb.warp)) / .001;
-        chain.bending = cf::joinedRigidity(fa.bending, fb.bending);
+        // Initial value for seam validation. Cooking resolves each segment in its own charts.
+        chain.bending = cf::joinedRigidity(fa.bendWeft, fb.bendWeft);
         checkAngle(angle);
         if (angle != 0 && !chain.permanent)
         {

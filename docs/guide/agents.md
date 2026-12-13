@@ -272,6 +272,9 @@ For a button-front shirt, use `spec template shirt`. Save it as `button.json`
 and run `scripts/designblender build button.json` to write `build/button-shirt`.
 With no `measurements` field, a shirt job on either shipped mannequin uses
 a straight cut and 14 cm of ease so the shoulders and sides can sew.
+The straight shirt starts with round folds and the same bend in both
+directions. Choosing `"fabric": "Cotton Poplin"` applies the preset's
+directional bending and sharper folds, which can catch a side seam in Preview.
 Switch to a body file and the guides choose the fit. To use the guides on
 a mannequin too, add `"measurements": {}`. Any values you give override
 the fit. Shirt `shaping` runs from 0 for straight sides and sleeves to 1

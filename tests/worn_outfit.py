@@ -10,12 +10,12 @@ from mathutils.bvhtree import BVHTree
 from designblender import solver
 from designblender.blender import body, store
 from designblender.blender.delaunay import cdt
-from designblender.core import checks, document, editing, measure, meshing, starters
+from designblender.core import checks, document, editing, fabrics, measure, meshing, starters
 from designblender.solver.outfit import combine
 from held_bands import four_legged_body
 
 
-def tops(distance=.025, loose=0.):
+def tops(distance=.025, loose=0., preset=None):
     from test_placement_tools import make_standing_body
     target = make_standing_body('Body with arms')
     bpy.context.view_layer.objects.active = target
@@ -32,6 +32,8 @@ def tops(distance=.025, loose=0.):
             shoulder_width=.40 if index == 0 else .44, neck_width=.14 if index == 0 else .26,
             armhole_depth=.38, ease=.10)
         garment.name, garment.particle_distance = name, distance
+        if preset:
+            fabrics.apply_preset(garment, garment.default_fabric, preset)
         garment.fabrics[0].color = (.8, .53, .14) if index == 0 else (.025, .13, .32)
         mesh = meshing.build(garment, cdt)
         positions = np.empty((len(mesh.rest), 3))

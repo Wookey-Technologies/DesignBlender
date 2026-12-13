@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Changed for DesignBlender: see native/README.md.
 #pragma once
-#include "Numeric.h"
+#include "FabricModel.h"
 #include <string>
 namespace SansarClothFit {
 struct Topology;
@@ -47,13 +47,20 @@ struct SurfaceStitchRow {
 std::array<SurfaceStitchRow,3> surfaceStitchRows(const Stitch&, const Soa3&, double progress,
                                                uint32_t moved = invalidId, Vec3 target = {});
 Vec3 surfaceStitchNormal(const Stitch&, const Soa3&);
+struct HingeSide {
+    uint32_t face, corner; // edge from corner to the following corner
+};
 struct SeamHinge {
     // Four virtual corners, up to ten physical DoFs (barycentric N:M edges).
     std::array<uint32_t,10> vertices{};
     std::array<std::array<double,10>,4> weights{};
-    double stiffness = 0;
+    std::array<HingeSide,2> sides{};
+    std::array<double,2> fractions{}; // part of each boundary edge in this interval
+    BendMaterial material;
+    BendWeight bend;
     double designedGap = 0;
     uint32_t chain = 0;
+    void reweight(const Soa3& rest,double angle,const std::vector<std::array<Vec3,3>>& panels = {});
 };
 struct SeamGap {
     std::string name;
@@ -96,7 +103,7 @@ class SeamModel {
     Csr participation, bendParticipation;
     double progress = 0, duration = 1.5, stiffnessScale = 1;
     void cook(Topology&, const Soa3& rest, const Soa3& arrangement, bool preclosedFit = false);
-    void reweight(const Topology&, const Soa3& rest);
+    void reweightStitches(const Topology&, const Soa3& rest);
     void block(uint32_t, const Soa3&, Vec3&, Mat3&) const;
     double energy(const Soa3&) const;
     double surfaceEnergy(uint32_t, const Soa3&, Vec3) const;

@@ -12,10 +12,11 @@ from designblender.blender import animation, animation_cache, body, outfit as co
 from worn_outfit import blankets, clean, outfit, solve, tops, touching_order
 
 
-def prepare(kind, frames=13, fps=12, spacing=None, travel=.30, cycles=1, stride=1., loose=0., alone=False):
+def prepare(kind, frames=13, fps=12, spacing=None, travel=.30, cycles=1, stride=1., loose=0., alone=False,
+            preset=None):
     """A draped outfit and a walking body. `alone` drapes the top garment over the
     finished lower one, as when trying jackets over a shirt that is already animated."""
-    collider, garments = tops(spacing or .025, loose) if kind == 'tops' else blankets(spacing or .04)
+    collider, garments = tops(spacing or .025, loose, preset) if kind == 'tops' else blankets(spacing or .04)
     ready = []
     for root, garment, mesh, data in garments:
         if root is None:

@@ -17,8 +17,8 @@ from ..core import document, fabrics
 from . import fabric_look, fabric_maps, fabric_solid, fabric_swatch, graphic_look, saved_files
 
 VALUES = ("density", "stretch_warp", "stretch_weft", "shear", "bend_warp", "bend_weft",
-          "friction", "thickness", "color")
-_FORMAT = 1
+          "friction", "thickness", "buckling", "color")
+_FORMAT = 2
 _LOOK, _PICTURE, _TEMPORARY = ".fabric.blend", ".jpg", ".tmp-fabric-"
 _LARGEST = 1024 * 1024
 _DIGEST, _NAME = "designblender_saved_image", "designblender_saved_name"
@@ -96,21 +96,32 @@ def _previous_picture(path, data):
     """Reuse a picture only when the saved values and color still match."""
     try:
         old = _read(path)
+        _, previous = _values(old)
     except FabricFileError:
         return None
-    if all(old.get(key) == data[key] for key in VALUES):
+    if all(previous[key] == data[key] for key in VALUES):
         return _beside(path, old, "picture", _PICTURE)
     return None
 
 
 def values(path):
     """The name, physical values and color of a saved fabric, checked."""
-    data = _read(Path(path))
+    return _values(_read(Path(path)))
+
+
+def _values(data):
     name = saved_files.clean_name(data.get("fabric_name"), "fabric", FabricFileError)
     try:
+        if data["format"] < 2:
+            data = dict(data, buckling=0.0, legacy_bend=None)
         wanted = {key: data[key] for key in VALUES}
-        fabrics.add_saved_fabric(document.new_garment("Check"), name, wanted)
-    except (KeyError, TypeError, ValueError) as error:
+        wanted["legacy_bend"] = data.get("legacy_bend")
+        fabric = fabrics.add_saved_fabric(document.new_garment("Check"), name, wanted)
+        if data["format"] < 2:
+            fabric.use_mean_bend()
+            wanted.update(bend_warp=fabric.bend_warp, bend_weft=fabric.bend_weft,
+                          legacy_bend=fabric.legacy_bend)
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
         raise FabricFileError(f"Saved fabric '{name}' is damaged: {error}") from error
     return name, wanted
 
@@ -129,6 +140,8 @@ def save(root, garment, fabric, name, replace=False):
         raise FileExistsError(f"A fabric named '{display}' is already saved")
     data = {"fabric_name": display, "format": _FORMAT}
     data.update((key, getattr(fabric, key)) for key in VALUES)
+    if pair := fabric.original_bend():
+        data["legacy_bend"] = pair
     data["color"] = list(fabric.color)
     made, warnings = [], []
     try:
@@ -276,8 +289,8 @@ def load(path):
     Damaged looks and missing images leave warnings, never an unusable fabric.
     """
     path = Path(path)
-    name, wanted = values(path)
     data = _read(path)
+    name, wanted = _values(data)
     look = _beside(path, data, "look", _LOOK)
     material = None
     if look:

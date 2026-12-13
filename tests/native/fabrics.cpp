@@ -58,6 +58,97 @@ static void seamBending()
     near(s.scene.energy(),.5*rigidity*angle*angle);
 }
 
+static void grainAtSeam()
+{
+    // The join runs along warp on the left and weft on the right.
+    for (double gap : {.02, 0.})
+    {
+        dbs_session s(1);
+        seamedPanels(s,gap);
+        for (unsigned f = 0; f < 4; ++f)
+        {
+            s.cloth.triangleFabrics[f].bendWarp = .000024;
+            if (f >= 2)
+                for (auto& p : s.cloth.charts[f].metric)
+                    p = {p.y,-p.x,0};
+        }
+        const double rigidity = cf::joinedRigidity(.000006,.000024);
+        check(dbs_start(&s,0,-INFINITY,.012),s);
+        if (gap)
+        {
+            require(!dbs_sewn(&s),"separated seam already joined");
+            near(s.scene.seams.bends.at(0).bend.stiffness,rigidity);
+        }
+        else
+        {
+            require(dbs_sewn(&s),"coincident seam did not weld");
+            for (unsigned v : {5,7})
+            {
+                auto p = s.cloth.positions[v];
+                p.x = .1 + .1 * std::cos(.5);
+                p.z = 1 + .1 * std::sin(.5);
+                s.scene.positions.set(s.scene.particle(s.clothMesh,v),p);
+            }
+            near(s.scene.energy(),.5*rigidity*.5*.5);
+        }
+    }
+}
+
+static void shrunkSeamBuckling()
+{
+    // A 20 mm join shrinks to 15 mm. At .6 radians only the shorter
+    // rest shape has passed the buckling threshold.
+    for (double r : {.02, .015}) for (double gap : {.02, 0.})
+    {
+        dbs_session s(1);
+        const double points[] = {-r,0,1, 0,0,1, 0,r,1, gap,0,1, gap+r,0,1, gap,r,1};
+        const double rest[] = {0,0,0, .02,0,0, .02,.02,0, 1.02,0,0, 1.04,0,0, 1.02,.02,0};
+        const double metric[] = {0,0,r,0,r,r, 0,0,r,0,0,r};
+        const uint32_t triangles[] = {0,1,2,3,4,5}, ids[] = {0,0}, a[] = {1,2}, b[] = {3,5};
+        const uint8_t locked[6] = {};
+        const dbs_fabric cloth{3000,3000,25,6e-6,.12,.3,.0004,12e-6,1};
+        check(dbs_set_cloth(&s,points,rest,locked,6,triangles,metric,2,ids,&cloth,1),s);
+        check(dbs_set_metric_rest(&s),s);
+        check(dbs_add_seam(&s,a,b,2,0),s);
+        check(dbs_start(&s,0,-INFINITY,.006),s);
+        const double expected = cf::BendWeight::fromRest(6e-6,r,1,0).energy(.6);
+        if (gap)
+        {
+            const auto bend = s.scene.seams.bends.at(0).bend;
+            near(bend.limit,32*r);
+            near(bend.energy(.6),expected);
+        }
+        else
+        {
+            require(dbs_sewn(&s),"shrunk seam did not weld");
+            const auto before = s.scene.energy();
+            s.scene.positions.set(s.scene.particle(s.clothMesh,4),{r*std::cos(.6),0,1+r*std::sin(.6)});
+            near(s.scene.energy()-before,expected);
+        }
+    }
+}
+
+static void buckling()
+{
+    const auto bend = cf::BendWeight::fromRest(.0001,.01,1,0);
+    const auto pressed = cf::BendWeight::fromRest(.0001,.01,1,.001);
+    near(bend.effective(.1),.0001);
+    require(bend.effective(1) < .00005,"tight bends did not soften");
+    near(pressed.effective(1)-bend.effective(1),.001);
+    near(cf::BendWeight::fromRest(.0001,.02,1,0).effective(1),bend.effective(.5));
+    double previous = 0;
+    for (double a : {.1, bend.limit, bend.limit+.001, .5, 1., 2.})
+    {
+        const double moment = bend.effective(a)*a;
+        require(moment > previous,"folding moment must keep increasing");
+        previous = moment;
+        near(bend.energy(a),bend.energy(-a));
+        const double h = 1e-6;
+        if (a != bend.limit)
+            near((bend.energy(a+h)-bend.energy(a-h))/(2*h),moment);
+    }
+}
+
 static void foldedSeam(bool blocked, bool floor = false)
 {
     // Two panels and the tip of a nearby fold. The closest corners are
@@ -558,7 +649,7 @@ int main(int argc, char** argv)
             {
                 const auto tri = s.cloth.triangles[f];
                 const auto& p = fabrics[f];
-                const cf::FabricParameters material{p.weft,p.warp,p.shear,.2,p.bending,p.density,p.friction};
+                const cf::FabricParameters material{p.weft,p.warp,p.shear,.2,p.bendWeft,p.density,p.friction};
                 expected += cf::membraneEnergy(cf::restTriangle(s.cloth.charts[f],material),
                                                {points[tri[0]],points[tri[1]],points[tri[2]]});
             }
@@ -586,6 +677,9 @@ int main(int argc, char** argv)
         near(cf::joinedRigidity(.000006,.0003),2*.000006*.0003/(.000006+.0003));
         near(cf::joinedRigidity(0,.0003),0);
         seamBending();
+        shrunkSeamBuckling();
+        grainAtSeam();
+        buckling();
         foldedSeam(false);
         foldedSeam(true);
         foldedSeam(false,true);
@@ -612,6 +706,12 @@ int main(int argc, char** argv)
         invalid.thickness = -1;
         const uint32_t uniform[] = {0,0};
         require(!dbs_set_cloth(&bad,xyz,rest,locked,4,triangles,metric,2,uniform,&invalid,1),"negative thickness accepted");
+        invalid = fabrics[0];
+        invalid.bendWarp = -1;
+        require(!dbs_set_cloth(&bad,xyz,rest,locked,4,triangles,metric,2,uniform,&invalid,1),"negative bend accepted");
+        invalid = fabrics[0];
+        invalid.buckling = 1.01;
+        require(!dbs_set_cloth(&bad,xyz,rest,locked,4,triangles,metric,2,uniform,&invalid,1),"invalid buckling accepted");
         std::cout << "Fabric masses and collision values passed\n";
         return 0;
     }
