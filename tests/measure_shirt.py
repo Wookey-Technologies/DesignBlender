@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import designblender
 from designblender.blender import body, shape_object, state, store
-from designblender.core import buttons, checks, placement
+from designblender.core import buttons, checks, fit_map, placement
 
 
 def check_fit(garment, mesh, x, vertices, triangles):
@@ -34,6 +34,21 @@ def check_fit(garment, mesh, x, vertices, triangles):
         frames, on_cloth = buttons._frames(surface, piece.id, points)
         assert on_cloth.all(), piece.name
         return frames[:, 0]
+
+    # A sleeve can sew closed by stretching over the arm. Check the worn
+    # forearm in the same units as the Stretch map.
+    for side in ('Left', 'Right'):
+        name = side + ' Sleeve'
+        arm = guides[pieces[name].placement.guide]
+        panel = mesh.triangle_piece == indices[name]
+        faces = mesh.triangles[panel]
+        stretch = fit_map.Stretch(mesh.rest[faces], faces, mesh.triangle_piece[panel])
+        along = (x[stretch.vertices] - arm.location) @ placement.rotation_matrix(arm.rotation)[:, 2] / arm.length
+        middle = (along > .45) & (along < .80)
+        assert middle.any(), name + ' misses the forearm'
+        extension = np.median(stretch.measure(x)[middle])
+        print(side, 'median forearm stretch (%)', round(extension, 1))
+        assert extension < 10, name + ' stretches over the forearm'
 
     collar = pieces['Collar']
     a, b, right, back, left = placed(collar, [collar.points[e.start] for e in collar.outline])

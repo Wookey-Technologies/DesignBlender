@@ -150,10 +150,10 @@ def draft_shirt(
         underarm, (-1, 0), max(0.6 * (half_chest - half_shoulder) + 0.06 * depth, 0.24 * depth), tip, -across, 0.45 * depth)
     armhole_back = _cubic_from_tangents(
         underarm, (-1, 0), max(0.5 * (half_chest - half_shoulder), 0.18 * depth), tip, -across, 0.45 * depth)
-    # The front and back share a side seam. At its midpoint the intake
-    # is three quarters of the inset.
+    # Limit the flare below the waist to keep the button band straight.
+    # The shared side seam comes in by 3/4 of the inset at its midpoint.
     height = under - side[1]
-    inset = min(0.032 * size, 0.1 * height, 0.25 * min(half_chest, half_hem)) * shaping
+    inset = min(0.030 * size, 0.1 * height, 0.25 * min(half_chest, half_hem)) * shaping
     side_up = np.array([side, side + [-inset, 0.35 * height], underarm + [-inset, -0.35 * height], underarm])
 
     front_neck, back_neck, yoke_line = _necklines(neck, half_shoulder - half_neck, drop, depth)
