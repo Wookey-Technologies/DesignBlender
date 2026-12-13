@@ -306,7 +306,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
                         relaxed=ratio, strength=elastic.strength, closed=closed_path))
     paired = {tuple(sorted(map(int, pair))) for seam in seams if seam['kind'] == 'stitched'
               for pair in lists[seam['pairs']][0]}
-    joined = list(buttons.fastened_pairs(garment))
+    joined = [(*pair, 0.) for pair in buttons.fastened_pairs(garment)]
     # Use the same grips and overlap test as simulation. Only the cloth end
     # of a body hold goes in the file.
     targets = {t.id: t.body.position for t in garment.tacks if t.body is not None}
@@ -318,8 +318,6 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             warnings.append(f'{tack.id}: tack left out because a piece is missing from the export.')
         elif all(piece.state == 'frozen' for piece, _ in ends):
             warnings.append(f'{tack.id}: tack left out because the cloth is frozen.')
-        elif tack.b is not None and tack.length:
-            warnings.append(f'{tack.id}: Sansar v2 has no thread length. This tack is left out.')
         elif tack.id not in held:
             warnings.append(f'{tack.id}: tack left out. Check that both grips are on cloth and do not overlap. '
                             'Move the marks or use a smaller particle distance.')
@@ -327,11 +325,13 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             ids = np.unique(binding[held[tack.id].a.vertices])
             attachments.append(dict(name=tack.id, kind='body', particles=listing(ids)))
             if tack.length:
-                warnings.append(f'{tack.id}: Sansar v2 has no thread length. This tack will hold the cloth against the body.')
+                warnings.append(f'{tack.id}: Sansar body attachments have no thread length. '
+                                'This tack will hold the cloth against the body.')
         else:
             (piece, point), (other, end) = ends
-            joined.append((piece.id, point.position, other.id, end.position, tack.id))
-    for pa, a, pb, b, name in joined:
+            joined.append((piece.id, point.position, other.id, end.position, tack.id, tack.length))
+    has_threaded_tacks = False
+    for pa, a, pb, b, name, length in joined:
         if pa not in mesh.pieces or pb not in mesh.pieces:
             warnings.append(f'{name}: stitch left out because a piece is missing from the export.')
             continue
@@ -344,8 +344,14 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             warnings.append(f'{name}: stitch left out because the nearest points are already joined. '
                             'Use a smaller particle distance or move the marks apart.')
             continue
-        seams.append(dict(name=name, id=name, kind='stitched', pairs=listing([ids], 'VEC2')))
+        item = dict(name=name, id=name, kind='stitched', pairs=listing([ids], 'VEC2'))
+        if length:
+            item['restLength'] = listing([length], component=5126)
+            has_threaded_tacks = True
+        seams.append(item)
         paired.add(key)
+    if has_threaded_tacks:
+        warnings.append("Sansar's current client closes cloth tacks fully, ignoring thread length.")
     for key, values in (('seams', seams), ('folds', folds), ('attachments', attachments)):
         if values:
             ext[key] = values

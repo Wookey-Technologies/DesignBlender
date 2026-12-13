@@ -94,7 +94,8 @@ hem, yoke, collar and cuffs.
 
 Before [exporting to Sansar](reference.md#sansar-export), check the overlap.
 Each fastened button joins the nearest cloth points with one stitch. The
-placket can still fold between buttons. The collar tacks have 4 mm of
-thread, so export warns and leaves them out. Check the collar again if you
-simulate the exported shirt. The buttons themselves, including the
-decorative cuff buttons, stay in Blender.
+placket can still fold between buttons. The file keeps all four collar
+tacks with 4 mm of thread each. Sansar's current client pulls them fully
+closed, so check the collar again if you simulate the exported shirt.
+The buttons themselves, including the decorative cuff buttons, stay in
+Blender.

@@ -57,14 +57,19 @@ starter does not carry it.
 The finished mesh keeps the simulated shape. You can still pick the tack
 marks. There is no modeled thread.
 
-Sansar export connects the nearest cloth points with a single stitch when
-**Length (mm)** is **0**. It leaves out cloth tacks with any thread length
-and reports them by name. If a tight join suits the garment, set the length
-to **0** and simulate again before exporting. Check that both pieces are
-placed and turned on. Export also names tacks it leaves out because a piece
-is missing, both ends are frozen or the grips overlap. If the stitch crosses
-the selected body, adjust the drape or move the marks before exporting.
+Sansar export joins the cloth points nearest the two marks with one stitch.
+The file keeps the tack's **Length (mm)** as the stitch's rest length.
+Sansar's current client closes the stitch fully even when you leave thread
+between the ends. You get one warning per export if the file includes any
+cloth tacks with thread.
 
-Body tacks on active pieces become body attachments. A body tack with thread loses its slack
-and produces a warning. Export keeps the draped shape and leaves out wind
-with a message. Set up wind again in the destination.
+Check that both pieces are placed and turned on. Export names tacks it
+leaves out because a piece is missing, both ends are frozen, the grips
+overlap or the nearest points are already joined. If a stitch crosses the
+selected body, export stops. Adjust the drape or move the marks and
+simulate again.
+
+Body tacks on active pieces become body attachments. A body tack with
+thread loses its slack and produces a warning. Export keeps the draped
+shape and leaves out wind with a message. Set up wind again in the
+destination.

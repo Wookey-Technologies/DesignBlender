@@ -2077,14 +2077,16 @@ keeps its stitch pairs. [Pockets sewn to internal lines](#pockets-loops-and-lini
 keep the gap between the layers. Two seams can share a stitch at a corner.
 Export gives a fold priority there and warns if it cannot keep the full fold.
 
-Each fastened button and [zero-length cloth tack](wind-and-tacks.md#export)
+Each fastened button and [cloth tack](wind-and-tacks.md#export)
 uses the nearest cloth points for a stitch. The placket can still fold between
 buttons. If two closures need the same stitch, export names the one left out.
 Reduce **Particle Distance** or move the marks apart and simulate again.
 Export stops if a stitch for a button or tack goes through the selected body.
 To leave a button open, choose **Unfasten** and simulate again before export.
-Cloth tacks with any thread length are left out with a warning. Body tacks
-on active cloth become body attachments without slack.
+
+The file keeps each cloth tack's thread length. Sansar's current client
+pulls these stitches fully closed, so export warns once if any have thread.
+Body tacks on active cloth become body attachments without slack.
 
 The file keeps grain, shrinkage, layer, pressure, seam folds, internal folds,
 held bands, enabled pins and elastic. Each fabric includes the measured rate

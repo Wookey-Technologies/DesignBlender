@@ -66,7 +66,7 @@ class FastenerExportTest(unittest.TestCase):
         bpy.context.scene.designblender.body = target
         bpy.context.view_layer.update()
         skin = body.read(bpy.context, target)
-        for thread in (None, 0.):
+        for thread in (None, 0., .004):
             g, mesh, pos = _panels(.020, .010, (.04, .06), thread)
             self.assertFalse(checks.check_surface_crossings(pos, mesh.triangles, skin.positions, skin.triangles).count)
             root = store.create(bpy.context, g)
@@ -99,17 +99,18 @@ class FastenerExportTest(unittest.TestCase):
                 cloth, warnings = self._export(root, skin)
                 self.assertEqual(len(cloth.triangles), len(mesh.triangles))
                 self.assertEqual(len(cloth.positions), len(pos))
+                seam, = cloth.extension['seams']
+                self.assertEqual(seam['kind'], 'stitched')
+                self.assertEqual(seam['name'], g.pieces[0].buttons[0].id if thread is None else g.tacks[0].id)
+                pair, = cloth.read(seam['pairs'])
+                np.testing.assert_array_equal(mesh.vertex_piece[pair], [0, 1])
                 if thread:
-                    self.assertTrue(any(g.tacks[0].id in w and "left out" in w for w in warnings))
-                    self.assertNotIn('seams', cloth.extension)
+                    np.testing.assert_allclose(cloth.read(seam['restLength']), [thread])
                 else:
-                    seam, = cloth.extension['seams']
-                    self.assertEqual(seam['kind'], 'stitched')
-                    self.assertEqual(seam['name'], g.tacks[0].id if thread == 0 else g.pieces[0].buttons[0].id)
-                    pair, = cloth.read(seam['pairs'])
-                    np.testing.assert_array_equal(mesh.vertex_piece[pair], [0, 1])
+                    self.assertNotIn('restLength', seam)
+                    self.assertFalse(any('current client' in w for w in warnings))
 
-    def test_resized_shirt_joins_both_marks_and_keeps_the_placket_free_between_buttons(self):
+    def test_resized_shirt_keeps_collar_tacks_and_the_placket_free_between_buttons(self):
         self.assertEqual(bpy.ops.designblender.add_starter(kind="shirt", use_guides=False), {"FINISHED"})
         root = state.root(bpy.context)
         bpy.ops.mesh.primitive_cylinder_add(radius=.095, depth=.52, location=(0, 0, 1.12))
@@ -129,11 +130,6 @@ class FastenerExportTest(unittest.TestCase):
         cloth, warnings = self._export(root, body.read(bpy.context, target))
         g = store.load(root)
         seams = {s['id']: s for s in cloth.extension['seams']}
-        threaded = [t for t in g.tacks if t.b and t.length]
-        self.assertEqual(len(threaded), 4)
-        for tack in threaded:
-            self.assertNotIn(tack.id, seams)
-            self.assertTrue(any(tack.id in w and 'left out' in w for w in warnings))
 
         def chart(pid):
             index = next(i for i, p in enumerate(cloth.extension['pieces']) if p['id'] == pid)
@@ -165,6 +161,17 @@ class FastenerExportTest(unittest.TestCase):
             if g.piece(a).name == "Right Front":
                 front.append((pa, pb))
         self.assertEqual(len(joined), 7)
+        self.assertEqual(len(g.tacks), 4)
+        for tack in g.tacks:
+            seam = seams[tack.id]
+            self.assertEqual(seam['kind'], 'stitched')
+            pair, = cloth.read(seam['pairs'])
+            for (piece, mark), particle in zip(tacks.ends(g, tack), pair):
+                check_nearest(piece.id, mark.position, particle)
+            np.testing.assert_allclose(cloth.read(seam['restLength']), [.004])
+            joined.add(tuple(pair))
+        self.assertEqual(len(joined), 11)
+        self.assertEqual(sum('current client' in w and 'thread' in w for w in warnings), 1)
         saved = {tuple(sorted(pair)) for seam in cloth.extension['seams'] if seam['kind'] == 'stitched'
                  for pair in cloth.read(seam['pairs'])}
         self.assertEqual(saved, {tuple(sorted(pair)) for pair in joined})

@@ -323,7 +323,7 @@ segments (a_i, a_i+1) and (b_i, b_i+1), require boundary edges, each with one
 incident triangle. The fold is the rest dihedral between those triangles
 when matching endpoints are sewn together; view the first side's triangle
 from its front to choose mountain or valley. Without `fold`, pairs can be
-an unordered set, for example fastened buttons; no edge-path check applies.
+an unordered set and no edge-path check applies.
 
 The first pair, the last pair or both may be (p, p), marking a shared dart
 tip. A diamond dart has a tip at each end. A tip adds no sewing force and has
@@ -332,6 +332,11 @@ join two different particles, so a seam made only of tips is rejected. Reject
 self-pairs anywhere else and duplicate unordered pairs across stitched seams.
 A folded dart still has at least two pairs, and both paths must reach each
 tip along edges.
+
+DesignBlender exports each fastened button or cloth tack as one stitched
+pair without `fold`. For a cloth tack with thread, `restLength` holds the
+thread length in meters (0.004 for a 4 mm tack). The first Sansar client
+reads this value but closes the pair as if it were zero.
 
 ### Folds
 

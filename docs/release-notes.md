@@ -41,9 +41,9 @@ Sansar export keeps the Hooded Jacket's **Patch Pockets** and the Shirt's
 keep the layers separate and leave the opening free.
 
 Each fastened button on the [Shirt](guide/shirt.md) becomes one stitch.
-The cloth can move between buttons. Cloth tacks with zero length also
-become stitches. Export warns and leaves out cloth tacks with thread
-length, including the ones that hold the collar down.
+The cloth can move between buttons. Cloth tacks also become stitches,
+including the four that hold the collar down. The file keeps their thread
+length, though Sansar's current client pulls them fully closed.
 
 You can also [trace a paper pattern](guide/trace-a-picture.md), make
 [several sizes](guide/three-sizes.md), print a full-size PDF or create a

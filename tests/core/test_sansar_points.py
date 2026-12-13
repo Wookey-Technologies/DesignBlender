@@ -80,9 +80,14 @@ class PointStitchTest(unittest.TestCase):
         holds, warnings = tack_holds(g, mesh)
         self.assertFalse(holds)
         self.assertIn('too close', warnings[0])
-        result = sansar_v2.prepare(g, mesh, pos)
-        self.assertNotIn('seams', result.extension)
-        self.assertTrue(any(tack.id in w and 'overlap' in w and 'particle distance' in w for w in result.warnings))
+        for length in (0., .004):
+            tack.length = length
+            result = sansar_v2.prepare(g, mesh, pos)
+            self.assertNotIn('seams', result.extension)
+            warning, = result.warnings
+            self.assertIn(tack.id, warning)
+            self.assertIn('overlap', warning)
+            self.assertIn('particle distance', warning)
 
     def test_nearby_buttons_report_which_stitch_was_lost(self):
         g, mesh, pos = panels()
