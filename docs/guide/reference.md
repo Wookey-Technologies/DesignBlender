@@ -1259,8 +1259,10 @@ their dialog, even if another window changes the library selection.
 
 Older files open with both bend values set to their old average and buckling at
 zero. The **Sleeveless Top** uses equal bend values and round folds for
-layering. The **Skirt** uses **Linen** to hold its flare. To try different
-warp and weft bends on the top, apply **Cotton Poplin**. Buckling acts
+layering. The straight **Shirt** also starts with round folds to help the
+side seams close in Preview. The shaped shirt uses directional bending.
+The **Skirt** uses **Linen** to hold its flare. To try different warp and
+weft bends on either top, apply **Cotton Poplin**. Buckling acts
 while the cloth bends. To keep a fold in a particular place, draw a fold line.
 
 Density, stretch, shear, bending, buckling, friction and thickness are in the closed

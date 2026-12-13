@@ -14,6 +14,12 @@ During sewing a collar point can turn up or catch under the front. The
 button band can also pucker and stand away from the waist. Check these
 areas even if **Check Garment** is clear.
 
+The straight cut starts with equal bending in both directions and
+**Buckling** at zero. This helps the side seams close in Preview.
+For sharper folds, choose **Cotton Poplin** in **Fabric Library** and
+click **Replace**. Check the side seams again after sewing. The shaped
+cut already uses that preset.
+
 ## Fit the shirt
 
 1. Follow the [first two T-shirt steps](../../README.md#drape-a-t-shirt) to check the

@@ -118,7 +118,7 @@ def _values(data):
         wanted["legacy_bend"] = data.get("legacy_bend")
         fabric = fabrics.add_saved_fabric(document.new_garment("Check"), name, wanted)
         if data["format"] < 2:
-            fabric.migrate_bend()
+            fabric.use_mean_bend()
             wanted.update(bend_warp=fabric.bend_warp, bend_weft=fabric.bend_weft,
                           legacy_bend=fabric.legacy_bend)
     except (KeyError, TypeError, ValueError, OverflowError) as error:

@@ -468,10 +468,11 @@ class Fabric:
     thickness: float = 0.0006  # m
     color: Vec3 = (0.8, 0.8, 0.8)  # linear RGB
     buckling: float = 0.0  # 0 keeps round bends, 1 gives the sharpest creases
-    legacy_bend: Optional[Vec2] = None  # pre-23 inputs for interfacing and saved band frames
+    legacy_bend: Optional[Vec2] = None  # original pair for interfacing and saved band frames
 
-    def migrate_bend(self):
-        """Keep the original inputs behind the old solver's displayed mean."""
+    def use_mean_bend(self):
+        """Keep the original inputs when using the old solver's round folds."""
+        self.buckling = 0.0
         if self.bend_warp != self.bend_weft:
             self.legacy_bend = (self.bend_warp, self.bend_weft)
             self.bend_warp = self.bend_weft = sum(self.legacy_bend) / 2
@@ -1279,7 +1280,7 @@ def loads(text: str) -> Garment:
     validate(garment, size_geometry=False)
     # The old solver used the mean. Check both values before averaging.
     for i in old_bends:
-        garment.fabrics[i].migrate_bend()
+        garment.fabrics[i].use_mean_bend()
     for fabric in garment.fabrics:
         fabric.legacy_bend = fabric.original_bend()
     return garment

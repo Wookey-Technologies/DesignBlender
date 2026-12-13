@@ -4,13 +4,30 @@ import unittest
 
 import numpy as np
 
-from designblender.core import body_guides, buttons, checks, curves, document, placement, sewing, starter_shirt, starters, tacks
+from designblender.core import (body_guides, buttons, checks, curves, document, fabrics,
+                                placement, sewing, starter_shirt, starters, tacks)
 from designblender.core.editing import edge_curve
 from designblender.core.starters import _edge_lengths
 from test_starters import _check_garment_geometry, _make_cylinder, _merge_meshes
 
 
 class ShirtDraftTest(unittest.TestCase):
+    def test_straight_shirt_keeps_round_interfacing_until_poplin_is_reapplied(self):
+        g = starters.draft('shirt', ease=.14, shaping=0)
+        cloth = g.fabrics[0]
+        self.assertEqual((cloth.bend_warp, cloth.bend_weft, cloth.buckling), (5.5e-6, 5.5e-6, 0))
+        self.assertEqual(cloth.original_bend(), (6e-6, 5e-6))
+        for piece in g.pieces:
+            if piece.interfacing:
+                factor = piece.interfacing.bending
+                mean = (6e-6 * factor + 5e-6 * factor) / 2
+                self.assertEqual(cloth.scaled_bend(factor), (mean, mean))
+        fabrics.apply_preset(g, cloth.id, 'Cotton Poplin')
+        shaped = starters.draft('shirt', shaping=.5).fabrics[0]
+        for fabric in (cloth, shaped):
+            self.assertEqual((fabric.bend_warp, fabric.bend_weft, fabric.buckling), (6e-6, 5e-6, .5))
+            self.assertIsNone(fabric.legacy_bend)
+
     def test_raised_arms_move_sleeve_length_from_the_cap_to_the_underarm(self):
         guides = starters.draft('shirt').guides
         arms = [g for g in guides if g.name.endswith(' Arm')]
