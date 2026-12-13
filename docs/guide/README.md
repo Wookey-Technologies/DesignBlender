@@ -1,11 +1,17 @@
 # DesignBlender user guide
 
-DesignBlender is an Apache-2.0 garment design add-on for Blender. The quickest
-way to begin is with **Starter garments**: choose a **Body**, pick a garment
-such as a T-shirt, skirt, cape or tube in the **Starters** panel, and click
-**Add** to get a sewn pattern placed in 3D ready to simulate. You can also draw
-flat cloth pieces from scratch, sew their edges, arrange them around a body and
-simulate the cloth so it drapes, or hangs over the body.
+DesignBlender is an Apache-2.0 garment design add-on for Blender. Before
+trying a shirt, check **Scene Properties > Units > Unit Scale**. Simulation
+needs **1.0** even in an empty scene. If your body uses another scale,
+[convert a copy first](../../README.md#drape-a-t-shirt).
+
+In **Object Mode**, open **3D View > N > DesignBlender > Starters**.
+Under **Add Mannequin**, click **Male** or **Female**. The mannequin stands
+at the 3D cursor and becomes the **Body**. You can also choose your own mesh
+as **Body**. Pick **T-shirt**, click **Add**, then click **Simulate**.
+
+To design a pattern from scratch, draw flat cloth pieces, sew their edges,
+arrange them around a body and simulate the cloth so it drapes over the body.
 Then add surface details and make a finished mesh. You can also exchange flat
 patterns, print true-size PDF patterns with fabric cutting layouts, and export
 a garment GLB for Sansar.
@@ -21,8 +27,9 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 - [Hooded jacket](hooded-jacket.md) — a zipped starter with a shaped hood and rib bands.
 - [Sew a skirt zipper through the waistband](skirt-zipper.md) — pair the opening across four pieces and make room for a lining.
 - [Dress any body](any-body.md) — a neck tube on a four-legged form, with free placement.
+- [Make clothes in background Blender](agents.md) — script a T-shirt and a tail band, check the fit and export.
 - [Make three colorways](colorways.md) — compare looks on one drape and choose them for export.
-- [Loose Sansar test garments](../../test-garments/README.md) — sample patterns, cloth-only v1 and v2 files and rebuild steps for the published reference bodies.
+- [Loose Sansar test garments](../../test-garments/README.md) — sample patterns, cloth-only v2 files and rebuild steps for the published reference bodies.
 - [Three sizes of a T-shirt](three-sizes.md) — make and check a set of named sizes.
 - [Wind and tacks](wind-and-tacks.md) — catch a corner, hang a swag and blow a skirt sideways.
 - [Fold cloth in 3D](folding.md) — turn collars, cuffs and hems before draping.
@@ -32,8 +39,8 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 ## Install and find the controls
 
 Follow [Install from Disk](../../README.md#install-from-disk) in the project
-README. Each zip includes the solver for that computer. To try the add-on
-without an avatar, [drape a T-shirt on a simple form](../../README.md#try-it-on-a-simple-form).
+README. Each zip includes both mannequins and the solver for that computer.
+You can also [drape a T-shirt on a simple form](../../README.md#try-it-on-a-simple-form).
 
 For a ready two-view layout, open **3D View > N > DesignBlender > Starters**
 and click **Open Garment Workspace**. The **Garment** workspace opens with the
@@ -77,9 +84,9 @@ Draw and sew in the Pattern Editor, or use **N > Selection** in the 3D View
 to [draw on cloth](reference.md#draw-on-cloth) and
 [sew on the garment](reference.md#sew-on-the-garment).
 
-Keep the **Garment** field set to the garment you are editing. Choose the
-mesh that the cloth should rest on in **Starters > Body** before adding a
-garment. Once a garment is active, the field moves to **Simulation > Body**. The body can have any size, shape, pose
+Keep the **Garment** field set to the garment you are editing. **Add Mannequin**
+and the **Body** picker move from **Starters** to **Simulation** once a
+garment is active. The body can have any size, shape, pose
 or facing. Human guides are optional. **Simulate** is the add-on's drape button;
 Blender's timeline Play button does not start it.
 

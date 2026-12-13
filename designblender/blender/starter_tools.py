@@ -18,13 +18,13 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProp
 from bpy.types import Menu, Operator, Panel, PropertyGroup, SpaceView3D
 from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from gpu_extras.batch import batch_for_shader
-from mathutils import Matrix, Quaternion, Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from ..core import body_guides, checks, colorways, document, drape, folding, meshing, placement, starter_jacket, starter_shirt, starters
+from ..core import body_guides, checks, colorways, document, drape, folding, meshing, placement, starter_jacket, starters
 from ..core.editing import EditError
 from ..core.starters import AROUND_BODY_KINDS, HUMAN_GUIDE_KINDS, STARTER_IDS, STARTER_KINDS, StarterError
-from . import body, finish_checks, fold_tools, graphic_look, saved_files, starter_looks, shape_object, state, store
+from . import body, fold_tools, graphic_look, saved_files, starter_looks, shape_object, state, store
 from .delaunay import cdt
 
 _SAVED_PREFIX = "saved:"
@@ -914,103 +914,18 @@ class _MeasurementProps:
         check_tools.mark_guide_miss(context)
         try:
             fitted = self._init_from_scene(context, respect_set) if initialize else None
-            garment = starters.draft(self.kind, **self._collect_measurements())
-            root_mat = None
-            placed_at_cursor = bool(self.at_cursor)
-            if self.use_guides and self.kind in HUMAN_GUIDE_KINDS:
-                guides, facing_y, surface, rigid = fitted or _try_human_guides(context, self.kind)
-                if guides is not None:
-                    skin = () if surface is None else (surface.positions, surface.triangles)
-                    starters.place_on_human_guides(garment, self.kind, guides, facing_y, *skin)
-                    if rigid is not None:
-                        starters.transform_garment_placement(garment, rigid[0], rigid[1])
-                    placed_at_cursor = False
-                else:
-                    raise StarterError("Choose a body to fit human guides. " + starters.MANUAL_PLACEMENT)
-            elif self.use_frame:
-                root_mat = _frame_matrix(self.frame_center, self.frame_direction, self.frame_radial)
-            else:
-                root_mat = Matrix.Translation(Vector(context.scene.cursor.location))
-                placed_at_cursor = True
-            manual = getattr(self, "manual_placement", False)
-            combined = self.add_to_current and state.root(context) is not None
-            folds = ()
-            arranged = None
-            if self.kind == "shirt":
-                folds = starter_shirt.folds(garment)
-                if root_mat is not None:
-                    starters.move_guides(garment, np.array(root_mat)[:3, 3], np.array(root_mat)[:3, :3])
-                unclear = []
-                skin = _clearance_surface(context) if self.use_guides else None
-                mesh = meshing.build(garment, cdt)
-                if skin is not None:
-                    # The two fronts and pocket clear together on the placket guide.
-                    placket = next((g.id for g in garment.guides if g.name == "Placket"), None)
-                    panels = [p.id for p in garment.pieces if "Collar" not in p.name and p.placement.guide != placket]
-                    unclear, _ = starters.clear_pieces_from_body(garment, mesh, skin, piece_ids=panels)
-                # Manual placement can overlap the selected body until the
-                # user moves it. Never trim the crease to that temporary pose.
-                arranged = mesh, starter_shirt.seat_collar(garment, mesh, skin)
-            else:
-                unclear = [] if manual else _clear_garment_against_body(context, garment, root_matrix=root_mat)
-            if self.use_guides and context.scene.designblender.body is not None:
-                problems = starters.placement_problems(
-                    garment, self.kind, *starters.placement_section(self.kind, garment.guides))
-                if unclear or problems:
-                    why = "Cannot clear the body at " + ", ".join(unclear) if unclear else ". ".join(problems)
-                    raise StarterError(why + ". " + starters.MANUAL_PLACEMENT)
-            if self.use_guides:
-                # Check the real folded collar and rolled sleeves where present.
-                mesh, positions = arranged or _arrange_starter(garment)
-                skin = None
-                if self.kind == "hooded_jacket":
-                    arranged = mesh, positions
-                    target = context.scene.designblender.body
-                    if target is not None:
-                        skin = body.read(context, target)
-                _check_starting_pieces(garment, mesh, positions, skin)
-                if self.kind in ("trousers", "tshirt"):
-                    bent = _wrap_starter(context, garment, mesh, positions, mesh.pieces)
-                    if self.kind == "trousers" or bent is not positions:
-                        arranged = mesh, bent
-                    if self.kind == "trousers" and not combined:
-                        surface = _clearance_surface(context)
-                        if surface is not None:
-                            _check_trouser_stitches(mesh, bent, surface, mesh.pieces)
-                if self.pockets and skin is not None:
-                    surface = _clearance_surface(context)
-                    for group in starter_jacket.shoulder_groups(garment, mesh, mesh.pieces):
-                        positions = starter_jacket.close_shoulders(garment, mesh, positions, surface, group, lift_hood=True)
-                    arranged = mesh, positions
-            warnings = []
-            root, _ = _install_garment(context, garment, root_matrix=root_mat, add_to_current=self.add_to_current,
-                                       arranged=arranged, folds=folds, warnings=warnings, already_folded=bool(folds))
-            for warning in warnings:
-                self.report({"WARNING"}, warning)
+            from . import starter_build
+            frame = (self.frame_center, self.frame_direction, self.frame_radial) if self.use_frame else None
+            _, _, reports = starter_build.build(
+                context, self.kind, self._collect_measurements(), fitted=fitted, use_guides=self.use_guides,
+                frame=frame, at_cursor=self.at_cursor, manual=getattr(self, "manual_placement", False),
+                add_to_current=self.add_to_current)
         except (StarterError, EditError, document.DocumentError, placement.PlacementError, meshing.MeshError,
                 body.BodyError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        level, msg = _placement_report(
-            self.kind,
-            has_body=context.scene.designblender.body is not None,
-            at_cursor=placed_at_cursor,
-            unclear=unclear,
-            combined=combined,
-        )
-        target = context.scene.designblender.body
-        if manual and target is not None:
-            try:
-                skin = body.read(context, target)
-                shape = shape_object.read(shape_object.find(root))
-                warning = finish_checks.placement_warning(store.load(root), shape, shape.positions, skin,
-                                                          pieces=state.selection)
-            except body.BodyError as error:
-                warning = str(error)
-            if warning:
-                level, msg = "WARNING", warning
-        if msg:
-            self.report({level}, msg)
+        for level, message in reports:
+            self.report({level}, message)
         return {"FINISHED"}
 
 
@@ -1089,19 +1004,11 @@ class DESIGNBLENDER_OT_add_starter(_MeasurementProps, Operator):
         self.start_max_radius = 0.0
         self.end_max_radius = 0.0
 
-        fitted = (None, 1, None, None)
-        if not force_free and self.kind in HUMAN_GUIDE_KINDS:
-            fitted = _try_human_guides(context, self.kind)
-        guides, facing, surface, _ = fitted
-        if guides is not None and self.kind in HUMAN_GUIDE_KINDS:
-            verts = surface.positions if surface is not None else None
-            tris = surface.triangles if surface is not None else None
-            defaults = starters.measurements_from_guides(self.kind, guides, verts, tris)
-            if self.kind == "shirt" and facing > 0:
-                defaults["sleeve_difference"] *= -1
+        from . import starter_build
+        defaults, fitted = starter_build.defaults(context, self.kind, force_free)
+        if fitted[0] is not None:
             self.use_guides = True
         else:
-            defaults = starters.default_measurements(self.kind, _body_scale(context))
             if not respect_set or not self.properties.is_property_set("frame_center"):
                 self.frame_center = tuple(float(v) for v in context.scene.cursor.location)
             if not respect_set or not self.properties.is_property_set("frame_direction"):
@@ -1585,7 +1492,7 @@ class DESIGNBLENDER_PT_starters(Panel):
     bl_order = 0
 
     def draw(self, context):
-        from . import check_tools, seam_view, simulate
+        from . import check_tools, mannequin_tools, seam_view, simulate
 
         layout = self.layout
         layout.operator("designblender.open_garment_workspace", icon="WORKSPACE")
@@ -1600,6 +1507,7 @@ class DESIGNBLENDER_PT_starters(Panel):
         is_saved = choice.startswith(_SAVED_PREFIX)
 
         if state.root(context) is None:
+            mannequin_tools.buttons(layout, context)
             body_row = layout.row()
             body_row.enabled = not simulate.running()
             body_row.prop(main, "body")
@@ -1639,6 +1547,7 @@ class DESIGNBLENDER_PT_starters(Panel):
 
 def _add_menu(self, context):
     self.layout.separator()
+    self.layout.operator_menu_enum("designblender.add_mannequin", "kind", text="Mannequin", icon="ARMATURE_DATA")
     self.layout.menu(DESIGNBLENDER_MT_starters.__name__, text="Garment Starter", icon="MOD_CLOTH")
 
 

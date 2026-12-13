@@ -23,7 +23,7 @@ from designblender import solver
 from designblender.blender import body, drape_record, hold_record, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import body_guides, checks, curves, document, editing, measure, meshing, placement, starters
-from designblender.export import sansar, sansar_glb, sansar_v2_check
+from designblender.export import sansar_glb, sansar_v2_check
 from designblender.solver.holds import DEFAULT_STIFFNESS
 import recipes
 import surface_distance
@@ -216,49 +216,16 @@ def attachment_manifest(g,mesh,data,snapshot,positions):
                                across=(across*turn).tolist(),stiffness_N_per_m=float(stiffness)))
         result.append(dict(id=attachment.id,region=attachment.region,width_m=attachment.width,
                            stiffness_N_per_m3=DEFAULT_STIFFNESS if attachment.stiffness is None else attachment.stiffness,points=points))
-    return dict(coordinates='Sansar Z up, +Y forward, meters; zero-based welded particle IDs in the v1 SCLTHP01 payload, not render vertices',
+    return dict(coordinates='Sansar Z up, +Y forward, meters; zero-based welded particle IDs from _SANSAR_PARTICLE',
                 body_triangle_order='DesignBlender prepared collision body, recorded SHA256 in metrics',
                 instructions='Hold each particle at held_position_m on the fitted body. Sum stiffness for duplicate particle IDs. body_anchor_m plus offset_m gives held_position_m.',
                 attachments=result)
 
 
-def verify_export(path,g,mesh,positions,preset,format='V1',body_record=None):
-    if format == 'V2':
-        return verify_export_v2(path,g,mesh,positions,body_record)
+def verify_export(path,g,mesh,positions,body_record):
     raw=path.read_bytes()
-    gltf,pg=sansar_glb.verify_garment_glb(raw)
-    assert len(pg.rest)<5000 and len(pg.rest)>=2500
-    assert len(pg.arranged)==int(welded_ids(mesh).max()+1)
-    assert not pg.seams and not any(pg.pins)
-    assert pg.rest==pg.arranged
-    assert np.max(np.abs(np.asarray(pg.corner_rest)[:,2]))==0
-    assert len(pg.triangles)//3==len(mesh.triangles)
-    assert len(pg.corner_rest)==len(pg.triangles)
-    for key,value in sansar.FABRICS[preset][2].items():
-        assert np.isclose(getattr(pg,key),value,rtol=1e-6)
-    # Match triangles through their welded IDs. Verify every corner-rest edge,
-    # including edges across pieces which cannot share a flat per-point rest.
-    v2p=welded_ids(mesh)
-    lookup={tuple(sorted(v2p[t])):{tuple(sorted((int(v2p[t[k]]),int(v2p[t[(k+1)%3]])))):float(np.linalg.norm(mesh.rest[t[k]]-mesh.rest[t[(k+1)%3]])) for k in range(3)} for t in mesh.triangles}
-    for t,rest in zip(np.asarray(pg.triangles).reshape(-1,3),np.asarray(pg.corner_rest).reshape(-1,3,3)):
-        source=lookup[tuple(sorted(t))]
-        for k in range(3):
-            assert abs(np.linalg.norm(rest[k]-rest[(k+1)%3])-source[tuple(sorted((int(t[k]),int(t[(k+1)%3]))))])<3e-6
-    welded=np.zeros((len(pg.arranged),3)); count=np.bincount(v2p)
-    np.add.at(welded,v2p,positions*np.array((-1,-1,1)))
-    welded/=count[:,None]
-    assert np.max(abs(welded-np.asarray(pg.arranged)))<1e-6
-    assert len(gltf['meshes'])==1 and not gltf.get('skins') and not gltf.get('animations')
-    assert np.allclose(np.ptp(pg.arranged,axis=0),np.ptp(welded,axis=0),atol=1e-6)
-    return dict(particles=len(pg.arranged),triangles=len(pg.triangles)//3,extent_m=np.ptp(pg.arranged,axis=0).tolist(),
-                fabric=pg.fabric(),bytes=len(raw),extension=gltf['extensions'][sansar_glb.EXTENSION])
-
-
-def verify_export_v2(path,g,mesh,positions,body_record):
-    raw=path.read_bytes()
-    gltf=sansar_v2_check.check(raw)
-    _,binary=sansar_glb.read_glb(raw)
-    access=sansar_v2_check.Accessors(gltf,binary)
+    access=sansar_v2_check.read_checked(raw)
+    gltf=access.doc
     ext=gltf['extensions'][sansar_glb.EXTENSION]
     ids=welded_ids(mesh)
     count=int(ids.max()+1)
@@ -542,17 +509,9 @@ def main():
                 balance=metrics[key]
                 if balance['center_seam_max_abs_x_m']>.025 or max(balance['panel_extent_difference_m'])>.025:
                     raise ValueError('The hood is more than 25 mm off balance')
-        for format,suffix,key in (('V1','.glb','export'),('V2','.v2.glb','export_v2')):
-            path=out.with_suffix(suffix)
-            try:
-                metrics['warnings']+=sansar_export.export(bpy.context,root,str(path),facing='-Y',
-                    fabric=recipes.FABRICS[args.garment][1],format=format)
-                metrics[key]=verify_export(path,g,mesh,final,recipes.FABRICS[args.garment][1],
-                                          format,metrics['body_record'])
-            except Exception as error:
-                message=f'{type(error).__name__}: {error}'
-                metrics.setdefault('export_errors',{})[path.name]=message
-                print('EXPORT_REFUSED',path.name,message,flush=True)
+        path=out.with_suffix('.v2.glb')
+        metrics['warnings']+=sansar_export.export(bpy.context,root,str(path),facing='-Y')
+        metrics['export_v2']=verify_export(path,g,mesh,final,metrics['body_record'])
     except Exception as error:
         metrics['export_error']=f'{type(error).__name__}: {error}'
     corners=mesh.rest[mesh.triangles]
@@ -565,8 +524,8 @@ def main():
     (out.with_suffix('.metrics.json')).write_text(json.dumps(metrics,indent=2)+'\n')
     print('RESULT',json.dumps(metrics),flush=True)
     designblender.unregister()
-    if 'export_error' in metrics or 'export_errors' in metrics:
-        raise SystemExit(metrics.get('export_error',metrics.get('export_errors')))
+    if 'export_error' in metrics:
+        raise SystemExit(metrics['export_error'])
 
 
 if __name__=='__main__':

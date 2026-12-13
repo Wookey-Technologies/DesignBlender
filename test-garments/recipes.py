@@ -6,9 +6,9 @@ from designblender.core import attachments, body_guides, curves, document, editi
 from designblender.core.document import Guide, Placement, Span
 
 TAU = math.tau
-FABRICS = {'short-skirt': ('Chiffon', 'SILK'), 'midi-skirt': ('Denim', 'DENIM'),
-           'hoodie': ('Jersey Knit', 'JERSEY'), 'scarf': ('Wool Suiting', 'COTTON'),
-           'tie-top': ('Cotton Poplin', 'COTTON'), 'cape': ('Wool Suiting', 'COTTON')}
+FABRICS = {'short-skirt': 'Chiffon', 'midi-skirt': 'Denim',
+           'hoodie': 'Jersey Knit', 'scarf': 'Wool Suiting',
+           'tie-top': 'Cotton Poplin', 'cape': 'Wool Suiting'}
 
 
 def panel(g, name, corners):
@@ -177,7 +177,7 @@ def cape():
 
 
 def finish(g, kind):
-    fabrics.apply_preset(g,g.default_fabric,FABRICS[kind][0])
+    fabrics.apply_preset(g,g.default_fabric,FABRICS[kind])
     # Lay pieces out in rows without changing their local pattern or placement.
     x=y=0.
     for i,p in enumerate(g.pieces):

@@ -14,7 +14,7 @@ import designblender
 from designblender import solver
 from designblender.blender import (
     animation, animation_cache, cloth_drag, hardware_mesh, drape_record, drape_run, fit_map, outfit, pin_tools,
-    seam_view, shape_object, simulate, state, store, surface_parts,
+    shape_object, simulate, state, store, surface_parts,
 )
 from designblender.core import colorways, document, checks, editing, elastic, fabrics, measure, meshing, pins, sewing, sizes
 from designblender.blender.delaunay import cdt
@@ -26,14 +26,8 @@ from samples import add_rectangle
 from test_layers import clean
 
 
-class Run:
-    _start = simulate.DESIGNBLENDER_OT_simulate._start
-    _changed = simulate.DESIGNBLENDER_OT_simulate._changed
-    _finish = simulate.DESIGNBLENDER_OT_simulate._finish
+class Run(simulate.Run):
     modal = simulate.DESIGNBLENDER_OT_simulate.modal
-
-    def report(self, level, message):
-        pass
 
 
 def wait(predicate, seconds=40):
@@ -165,10 +159,11 @@ class OutfitTest(unittest.TestCase):
         shirt, jacket, coat = garments(3)[0]
         class Layout:
             def __init__(self):
+                self.operator_context = 'INVOKE_DEFAULT'
                 self.labels, self.buttons, self.sections = [], [], []
             def row(self, **options):
                 return self
-            column = box = row
+            column = box = split = row
             def label(self, text, **options):
                 self.labels.append(text)
             def prop(self, *args, **options):
@@ -183,6 +178,8 @@ class OutfitTest(unittest.TestCase):
         layout = Layout()
         with patch.object(simulate, '_message', ''):
             simulate.DESIGNBLENDER_PT_simulate.draw(SimpleNamespace(layout=layout), bpy.context)
+        self.assertEqual([button.kind for button in layout.buttons if button.name == 'designblender.add_mannequin'],
+                         ['MALE', 'FEMALE'])
         self.assertIn(('designblender_other_garments', True), layout.sections)
         self.assertIn('Other Garments · inside to outside', layout.labels)
         self.assertTrue({'Shirt', 'Jacket', 'Coat (active)'}.issubset(layout.labels))

@@ -115,7 +115,7 @@ class AnimationBody:
         return self._prepare(positions)
 
 
-def read(context, obj, require_closed=True, report=None):
+def read(context, obj, require_closed=True, report=None, *, repeat_report=False):
     """World-space collision copy, or the visible surface for measurements.
 
     `require_closed=False` reads the visible surface without adding caps.
@@ -149,7 +149,7 @@ def read(context, obj, require_closed=True, report=None):
         while len(_cache) > 4:
             _cache.popitem(last=False)
         result, message, reported = _cache[key]
-        if report is not None and message and not reported:
+        if report is not None and message and (repeat_report or not reported):
             report(message)
             _cache[key] = result, message, True
         return result

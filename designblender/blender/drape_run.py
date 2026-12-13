@@ -233,7 +233,8 @@ def keep(run, root, obj, factor, settled):
         store.save(root, run.garment)
     if getattr(run, 'pending', False) and factor == 1:
         return unchanged
-    positions = shape_object.read(obj).positions
+    shape = shape_object.read(obj)
+    positions = shape.positions
     garment, mesh = run.garment, run.mesh_data
     if factor != 1:
         obj, garment, mesh = fit.keep(root, factor)
@@ -245,6 +246,10 @@ def keep(run, root, obj, factor, settled):
     runner = getattr(run, 'runner', None)
     if runner is None or runner.shown_steps:
         drape_record.write(obj.data, run.simulated_body, positions, settled)
+        if settled and unchanged and run.simulated_body is not None:
+            if factor != 1:
+                shape = shape_object.read(obj)
+            obj.data[drape_record.CLOTH_KEY] = drape_record.cloth_key(root[store.PROPERTY], shape)
     hold_record.write(obj.data, run.hold_key, run.data, positions)
     return unchanged
 

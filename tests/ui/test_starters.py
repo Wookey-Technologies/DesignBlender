@@ -11,6 +11,7 @@ from mathutils import Euler, Vector
 
 from designblender.blender import shape_object, starter_tools, state, store
 from designblender.core import document
+from panel_helpers import click_property
 
 
 class DESIGNBLENDER_PT_body_picker_test(bpy.types.Panel):
@@ -44,6 +45,20 @@ def test_uistart_choose_body_before_garment(ui):
         assert state.root(bpy.context) is None
     finally:
         bpy.utils.unregister_class(DESIGNBLENDER_PT_body_picker_test)
+
+
+def test_starters_add_mannequin_button(ui):
+    _clear_extra_objects()
+    yield from _setup_3d_view(ui, target=(0, 0, .92), distance=4.5)
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    yield from click_property(ui, sidebar, "add_mannequin()", x_fraction=.82)
+    body = bpy.context.scene.designblender.body
+    ui.screenshot("starters_mannequin")
+    assert body.name == "Female" and body.find_armature() == body.parent, body
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert bpy.context.scene.designblender.body is None
 
 
 def test_starters_body_moves_to_simulation_with_an_active_garment(ui):
@@ -395,10 +410,7 @@ def test_starters_uncovered_body_mark_before_a_garment_exists(ui):
 
     # The Manual at Cursor button must also work with the marks dismissed.
     sidebar = next(r for r in ui.area.regions if r.type == "UI")
-    ui.at = sidebar.x + 110, ui.area.y + ui.area.height - 197
-    ui.send("MOUSEMOVE", "NOTHING")
-    yield
-    yield from ui.key("LEFTMOUSE")
+    yield from click_property(ui, sidebar, lambda path: "manual_placement=True" in path)
     root = state.root(bpy.context)
     assert root is not None and not store.load(root).guides
 
@@ -515,11 +527,8 @@ def test_starters_patch_pockets_and_undo(ui):
     sidebar = next(r for r in ui.area.regions if r.type == 'UI')
     assert not settings.pockets
     ui.screenshot('starters_pockets_before')
-    for down in (118, 143):  # Patch Pockets, then Add
-        ui.at = sidebar.x + 57, sidebar.y + sidebar.height - down
-        ui.send('MOUSEMOVE', 'NOTHING')
-        yield
-        yield from ui.key('LEFTMOUSE')
+    yield from click_property(ui, sidebar, 'pockets', x_fraction=.25)
+    yield from click_property(ui, sidebar, 'add_starter()', x_fraction=.25)
     yield
     g = ui.garment()
     assert {p.name for p in g.pieces if p.name.endswith(' Pocket')} == {'Left Pocket', 'Right Pocket'}

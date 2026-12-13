@@ -39,9 +39,9 @@ saves them with the drape in one undo step. Fit keeps targets in scene space
 when saving the resized pattern. Applying size already preserves them;
 `scale_garment` alone continues to scale targets with placements.
 
-Sansar v1 keeps the draped shape, omits pin forces and warns once. C ABI 10
-adds replacement pin springs and pre-start button springs. With neither,
-the new path changes no solver state.
+Sansar export includes enabled pins on active cloth as space pins or body
+attachments. C ABI 10 adds replacement pin springs and pre-start button
+springs. With neither, the new path changes no solver state.
 
 ## Measurements
 

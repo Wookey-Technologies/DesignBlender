@@ -5,8 +5,6 @@ Run with Blender -b --factory-startup --python-exit-code 1 -P tests/measure_pock
 """
 from pathlib import Path
 import sys
-import time
-from types import SimpleNamespace
 
 import bpy
 from mathutils.bvhtree import BVHTree
@@ -19,28 +17,17 @@ import designblender
 from designblender.blender import check_tools, drape_record, finished_mesh, shape_object, simulate, state, store
 from designblender.core import checks, surface_seams
 from run_blender_tests import solver_threads
-from test_outfit import Run
 from test_placement_tools import make_standing_body
 
 
 def sew(context):
     settings = context.scene.designblender_simulation
     settings.gravity = settings.stop_when_settled = True
-    run = Run()
-    run._start(context)
-    simulate._operator = run
-    event = SimpleNamespace(type='TIMER', value='NOTHING', ctrl=False, oskey=False)
-    try:
-        while 'PASS_THROUGH' in run.modal(context, event):
-            if run.runner.steps >= 6000:
-                raise AssertionError('Jacket still moving after 6000 steps')
-            time.sleep(1 / 30)
-    finally:
-        if simulate._operator is run:
-            run._finish(context, 'Stopped')
-    print(simulate._message, flush=True)
+    result = simulate.run_to_settled(context, max_steps=6000, timeout_s=1800)
+    print(result, flush=True)
+    assert result['settled'], result
     root = state.root(context)
-    assert drape_record.read(shape_object.find(root).data)['settled'], simulate._message
+    assert drape_record.read(shape_object.find(root).data)['settled'], result
     return root
 
 
@@ -91,8 +78,8 @@ def check_finish(context, root):
 
 
 def check_garment():
-    assert bpy.ops.designblender.check_garment() == {'FINISHED'}
-    problems = [f.message for f in check_tools._findings if f.count or f.skipped]
+    rows = check_tools.collect(bpy.context, state.root(bpy.context))
+    problems = [f['message'] for f in rows if f['count'] or f['skipped']]
     assert not problems, problems
 
 

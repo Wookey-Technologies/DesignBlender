@@ -42,8 +42,8 @@ survives rest rebuilding; a changed radius or rest profile refreshes its cache.
 
 Each released stroke saves one undo snapshot. Undo during Simulate stops it
 and restores that stroke. Stopped strokes leave the drape still until Simulate.
-Animation uses the saved field. Sansar exports the changed corner rest lengths,
-keeps pattern UVs, and reports that Steam was included.
+Animation uses the saved field. Sansar records steam as a rest scale for each triangle
+and keeps the original pattern UVs.
 
 `tests/blender/test_steam.py` covers live/saved rest equivalence, Fit and
 Shrinkage, settled intrinsic dimensions, holds, pins, frozen cloth, animation,

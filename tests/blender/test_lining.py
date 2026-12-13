@@ -17,7 +17,7 @@ from designblender import solver
 from designblender.blender import (animation_cache, body, button_mesh, cloth_drag, finish_animation, finished_mesh,
                                    fold_tools, game_mesh, layer_tools, pin_view, shape_object, state, store)
 from designblender.core import buttons, checks, document as d, editing, finish, layers, lines, pins, placement, quads, sewing, starters
-from designblender.export import sansar, sansar_v2
+from designblender.export import sansar_v2
 
 
 class LiningTest(unittest.TestCase):
@@ -162,7 +162,7 @@ class LiningTest(unittest.TestCase):
         g.pieces[1].layer = g.pieces[0].layer
         store.save(self.root, g)
         mesh, x = self.simulate()
-        sansar.prepare(g, mesh, x)
+        sansar_v2.prepare(g, mesh, x)
         with self.assertRaisesRegex(editing.EditError, 'different numbers'):
             layers.add_layer(g, [self.p.id], outside=True)
 
@@ -486,7 +486,7 @@ class LiningTest(unittest.TestCase):
             a, b, c = model.surface.flat[model.surface.triangles].transpose(1, 0, 2)
             self.assertTrue((game_mesh.simplify.cross(b-a, c-a) > 0).all())
 
-    def test_padded_panel_welds_in_both_finishes_and_sansar_formats(self):
+    def test_padded_panel_welds_in_both_finishes_and_sansar(self):
         self.p.pressure = 20.
         self.install()
         self.assertEqual(self.add(False), {'FINISHED'})
@@ -495,9 +495,8 @@ class LiningTest(unittest.TestCase):
         before = mesh.triangles.copy()
         result = finish.build(g, self.shape(), mesh.chains)
         quad = quads.build(g, self.shape(), mesh)
-        v1 = sansar.prepare(g, mesh, x)
         v2 = sansar_v2.prepare(g, mesh, x)
-        for faces in (result.faces, quad.faces, v1.triangles, v2.triangles):
+        for faces in (result.faces, quad.faces, v2.triangles):
             edges = [(int(a), int(b)) for face in faces for a, b in zip(face, np.roll(face, -1))]
             self.assertEqual(len(edges), len(set(edges)))
             self.assertEqual(set(edges), {(b, a) for a, b in edges})

@@ -18,7 +18,7 @@ from designblender.blender import fabric_look, graphic_look, sansar_export, shap
 from designblender.blender.delaunay import cdt
 from designblender.core import graphics, meshing
 from designblender.core.document import Fabric, new_garment
-from designblender.export import sansar_glb, texture_bake
+from designblender.export import sansar_v2_check, texture_bake
 from samples import add_rectangle
 
 
@@ -64,28 +64,28 @@ def main():
     folder = ROOT / 'build'
     folder.mkdir(exist_ok=True)
     metrics = {}
-    original = texture_bake.bake
+    original = texture_bake.bake_maps
 
     def measured(*args):
         start = time.perf_counter()
         atlas = original(*args)
         metrics['bake_seconds'] = time.perf_counter() - start
-        (folder / 'sansar_texture.png').write_bytes(texture_bake.png(atlas))
+        (folder / 'sansar_texture.png').write_bytes(texture_bake.png(atlas['color']))
         return atlas
 
-    texture_bake.bake = measured
+    texture_bake.bake_maps = measured
     try:
         start = time.perf_counter()
         warnings = sansar_export.export(bpy.context, root, str(folder / 'sansar_texture.glb'),
                                         texture_size=4096, report=lambda text: metrics.update(detail=text))
         metrics['export_seconds_including_preview'] = time.perf_counter() - start
     finally:
-        texture_bake.bake = original
+        texture_bake.bake_maps = original
     metrics['peak_memory_mib'] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 ** 2 if sys.platform == 'darwin' else 1024)
     metrics['pieces'] = 10
     metrics['triangles'] = len(mesh.triangles)
     metrics['warnings'] = warnings
-    sansar_glb.verify_garment_glb((folder / 'sansar_texture.glb').read_bytes())
+    sansar_v2_check.check((folder / 'sansar_texture.glb').read_bytes())
     (folder / 'sansar_texture_measurement.json').write_text(json.dumps(metrics, indent=2) + '\n')
     print(json.dumps(metrics, indent=2))
     assert metrics['bake_seconds'] < 20, metrics

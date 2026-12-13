@@ -15,9 +15,12 @@ Each zip includes the cloth solver.
 
 ## Start with a pattern
 
-Follow the [T-shirt setup](../README.md#drape-a-t-shirt) to check the body's
-size. In the 3D Viewport, press **N** and open **DesignBlender**. Choose
-the mesh in **Starters > Body**. With a garment active, use
+In the 3D Viewport, press **N** and open **DesignBlender**. Under **Starters >
+Add Mannequin**, click **Male** or **Female** to place a body at the 3D cursor.
+The Sansar team provides both mannequins made from Sansar's AV2 reference avatars.
+
+To use your own mesh, follow the [T-shirt setup](../README.md#drape-a-t-shirt)
+to check its size and choose it in **Starters > Body**. With a garment active, use
 **Simulation > Body** and expand **Starters > Add another garment**.
 Pick **T-shirt** and click **Add**. Press **Simulate** to sew the pieces
 and let the shirt settle. Click **Open Garment Workspace** to see the flat
@@ -33,15 +36,14 @@ There are ten built-in starters.
   [four-legged form](guide/any-body.md). **Manual at Cursor** lets you
   arrange pieces yourself for other shapes and poses.
 
-Sansar **Version 1** now keeps **Patch Pockets** on the Hooded Jacket
-and **Chest Pocket** on the Shirt. It joins the cloth at each point
-[sewn to an internal line](guide/reference.md#pockets-loops-and-linings)
-and leaves the pocket opening free.
+Sansar export keeps the Hooded Jacket's **Patch Pockets** and the Shirt's
+**Chest Pocket**. The [stitches along the sides and bottom](guide/reference.md#pockets-loops-and-linings)
+keep the layers separate and leave the opening free.
 
-Version 1 also keeps the [Shirt](guide/shirt.md) closed at each fastened
-button. The cloth can move between buttons. Short cloth tacks, including
-the ones that hold the collar down, become single stitches without slack.
-Export reports any tacks it leaves out.
+Each fastened button on the [Shirt](guide/shirt.md) becomes one stitch.
+The cloth can move between buttons. Cloth tacks also become stitches,
+including the four that hold the collar down. The file keeps their thread
+length, though Sansar's current client pulls them fully closed.
 
 You can also [trace a paper pattern](guide/trace-a-picture.md), make
 [several sizes](guide/three-sizes.md), print a full-size PDF or create a
@@ -49,17 +51,16 @@ finished mesh with smooth edges and thickness.
 
 ## Export to Sansar
 
-Check which way the front faces in Blender. If it faces sideways, align the
-body and garment with **+Y** or **-Y** first. Run **Checks > Check Garment**
+Check which way the front faces in Blender. Choose **+X** or **-X** for a
+sideways garment. Run **Checks > Check Garment**
 on the drape, close any open seams and choose **File > Export > Sansar
 Garment (.glb)**. Set **Garment Faces** to the direction you checked.
 Choose **+Y** for the [practice T-shirt](../README.md#try-it-on-a-simple-form).
 The default **-Y** rotates the export half a turn.
 
-Use **Version 1** for Sansar and choose a fabric preset. **Version 2** is
-a draft that keeps pocket stitches, each piece's fabric, folds and held bands.
-
-Both formats use the simulated cloth. Finished Mesh smoothing and thickness
+DesignBlender writes a Sansar v2 GLB using the simulated cloth. The file
+keeps each piece's fabric, folds, layers, pressure, elastic and held bands.
+Finished Mesh smoothing and thickness
 stay in Blender, along with the visible buttons, buttonholes and zipper parts.
 We haven't tested importing or wearing these garments in the Sansar
 client. See the [export guide](guide/reference.md#sansar-export)

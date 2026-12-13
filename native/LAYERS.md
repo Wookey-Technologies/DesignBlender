@@ -93,10 +93,10 @@ every 30 steps. Other tests cover a pocket on a frozen panel without a body,
 pressure signs, follower rotation and area, energy derivatives, pins, held
 bands, elastic, shrinkage, Fit, settling, document operations and UI undo.
 
-The local `SCLTHP01` v1 codec in `sansar_payload.py` has fixed particle,
-triangle, seam and fabric records, with no layer, collision-order or pressure
-field. Export retains the drape and warns once for these two settings. Sansar
-client wear, other operating systems and general knot recovery are untested.
+Sansar export includes each piece's layer and pressure. When the exporter
+reverses a lining's faces, it also reverses the sign of its pressure.
+Sansar client wear, other operating systems and general knot recovery are
+untested.
 
 Build with `scripts/build_native.sh`; run `scripts/test.sh` and
 `scripts/test_ui.sh`. The optional local main comparison uses the archive and
