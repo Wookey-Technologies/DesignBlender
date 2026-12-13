@@ -62,6 +62,11 @@ def _make_draped_tube(radius=0.21, front_h=0.50, back_h=0.50, flip_seam=False, p
             ang = u * math.pi  # 0 .. +pi (back +Y, CCW outward)
         r = radius - (push_in if pi == 0 else 0.0)
         pos[own] = np.column_stack([r * np.cos(ang), r * np.sin(ang), 0.25 + v])
+    # A sewn drape shares each seam point exactly. The two pieces' angles above
+    # can differ by a few nanometres, which float32 storage may or may not merge.
+    for chain in mesh.chains:
+        closed = np.linalg.norm(pos[chain.a] - pos[chain.b], axis=1) < 1e-6
+        pos[chain.b[closed]] = pos[chain.a[closed]]
     obj = shape_object.show(root, mesh, pos)
     return root, obj, mesh
 

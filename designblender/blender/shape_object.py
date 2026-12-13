@@ -321,7 +321,7 @@ def _read(obj, mesh):
     mesh.attributes[_REST].data.foreach_get("vector", rest)
     mesh.attributes[_PIECE].data.foreach_get("value", pieces)
     mesh.loop_triangles.foreach_get("vertices", triangles)
-    world = np.array(world_matrix(obj))
+    world = np.array(world_matrix(obj), dtype=float)
     return drape.Shape(
         list(obj.data[_MARK]), pieces.astype(int), rest.reshape(n, 2).astype(float),
         triangles.reshape(m, 3).astype(int),
@@ -429,7 +429,9 @@ def move(obj, positions, *, only=None):
         placement_tools._report_error(str(error))
         return
     finished_mesh.simulated(obj.parent)
-    world = np.array(world_matrix(obj).inverted())
+    # Blender's matrices are float32. Invert in double precision so that
+    # reading back through the same matrix loses only the float32 storage.
+    world = np.linalg.inv(np.array(world_matrix(obj), dtype=float))
     positions = positions @ world[:3, :3].T + world[:3, 3]
     if only is not None:
         positions[~only] = local_positions(obj)[~only]
