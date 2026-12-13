@@ -330,6 +330,7 @@ class VbdScene {
     double recoveryIncrement = 0; // accepted-step controller, snapshotted for rollback
     bool experimentalCollapseBarrier = false; // set before cook; S1.3c trial did not pass garment gates
     double queryRadius = .03, contactStiffness = 100000, gravity = -9.81, velocityRetention = .985;
+    bool windActive = false;
     double floorZ = -std::numeric_limits<double>::infinity();
     double adjustableAnchorStiffness = 100000;
     bool dynamicStrainLimiting = true; // ordinary exact-target dynamics only
