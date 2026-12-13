@@ -81,6 +81,36 @@ def test_starters_body_moves_to_simulation_with_an_active_garment(ui):
     ui.screenshot("starters_body_in_simulation")
 
 
+def test_starters_move_to_body_and_undo(ui):
+    from designblender import api
+
+    _clear_extra_objects()
+    yield from _setup_3d_view(ui, target=(.22, 0, .45), distance=1.8)
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    source, target = _make_tapered_limb(), _make_tapered_limb()
+    target.location.x = .45
+    with ui.context():
+        assert api.use_body(source)["ok"]
+        placed = api.new_garment("tube", placement={"mode": "around_body", "start": [0, -.1, .55]})
+        assert placed["ok"], placed
+        bpy.context.view_layer.objects.active = target
+        bpy.ops.ed.undo_push(message="Two limbs")
+    yield
+    yield
+    yield from click_property(ui, sidebar, "move_to_body()")
+    yield
+    ui.screenshot("starters_move_to_body")
+    yield from ui.key("RET")
+    yield
+    assert bpy.context.scene.designblender.body == target
+    assert shape_object.read(shape_object.find(state.root(bpy.context))).positions[:, 0].min() > .2
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert bpy.context.scene.designblender.body.name == "Limb"
+    assert shape_object.read(shape_object.find(state.root(bpy.context))).positions[:, 0].max() < .2
+
+
 def test_starters_issue211_measurements_use_garment_units(ui):
     previous_unit = bpy.context.scene.designblender.unit
     try:

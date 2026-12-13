@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Headless garment authoring in the current Blender scene. See docs/guide/agents.md."""
 
+from contextlib import contextmanager
 from functools import wraps
 import json
 from pathlib import Path
@@ -166,34 +167,44 @@ def _load_body(path, name):
         raise ValueError("Choose a file with one mesh or give its object_name")
     if label is not None:
         selected.name = selected.data.name = name
-    if selected.name not in bpy.context.scene.objects:
-        bpy.context.collection.objects.link(selected)
-    return selected
+    # An unlinked parent can disappear when the next session command
+    # reopens the file, leaving the body at the origin.
+    for obj in keep:
+        if obj.name not in bpy.context.scene.objects:
+            bpy.context.collection.objects.link(obj)
+    return selected, keep
+
+
+@contextmanager
+def _body_mesh(source, object_name=None):
+    context = bpy.context
+    if abs(context.scene.unit_settings.scale_length - 1) > 1e-6:
+        raise ValueError("Set Unit Scale to 1.0")
+    target = context.scene.objects.get(source) if isinstance(source, str) else source
+    imported = ()
+    if target is None or isinstance(target, Path):
+        target, imported = _load_body(source, object_name)
+        context.view_layer.update()
+    else:
+        target = target.original
+    try:
+        if target.type != "MESH" or store.is_root(target.parent):
+            raise ValueError("Choose a mesh other than the garment")
+        yield target
+    except Exception:
+        for obj in imported:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        raise
 
 
 @_call
 def use_body(source, object_name=None):
     """Select an evaluated mesh or import a single body from a file."""
     context = bpy.context
-    if abs(context.scene.unit_settings.scale_length - 1) > 1e-6:
-        raise ValueError("Set Unit Scale to 1.0")
-    target = context.scene.objects.get(source) if isinstance(source, str) else source
-    imported = target is None or isinstance(target, Path)
-    if imported:
-        target = _load_body(source, object_name)
-        context.view_layer.update()
-    else:
-        target = target.original
     repairs = []
-    try:
-        if target.type != "MESH" or store.is_root(target.parent):
-            raise ValueError("Choose a mesh other than the garment")
+    with _body_mesh(source, object_name) as target:
         visible = body.read(context, target, require_closed=False)
         collision = body.read(context, target, report=repairs.append, repeat_report=True)
-    except Exception:
-        if imported:
-            bpy.data.objects.remove(target, do_unlink=True)
-        raise
     context.scene.designblender.body = target
     edges = np.sort(visible.triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
     closed = np.all(np.unique(edges, axis=0, return_counts=True)[1] == 2)
@@ -201,6 +212,20 @@ def use_body(source, object_name=None):
     return _reply(dict(name=target.name, bounds_m=[xyz.min(0), xyz.max(0)], closed=closed,
                        collision_closed=True, repairs=repairs, triangles=len(collision.triangles),
                        mesh_sha256=body_record.mesh_sha256(xyz, collision.triangles)), warnings=repairs)
+
+
+@_call
+def move_to_body(target, grade=False):
+    """Place the current cloth on a second mesh and check the starting pose."""
+    from . import retarget_tools
+    context, root = bpy.context, _root()
+    if not isinstance(grade, bool):
+        raise ValueError("Use true or false for grade")
+    with _body_mesh(target) as mesh:
+        source = retarget_tools.source_body(context, root, mesh)
+        result, warnings = retarget_tools.move(context, root, source, mesh, grade)
+    findings, problems = _checks(context, root)
+    return _reply(dict(result, findings=findings), problems=problems, warnings=warnings)
 
 
 @_call

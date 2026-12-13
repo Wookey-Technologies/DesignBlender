@@ -8,6 +8,7 @@ from bpy.props import EnumProperty
 from bpy.types import Operator
 
 from . import animation, seam_view, simulate, state
+from .retarget_tools import DESIGNBLENDER_OT_move_to_body
 
 _KINDS = (("MALE", "Male", ""), ("FEMALE", "Female", ""))
 _LOCAL_COLLECTION = "Select a local collection such as Scene Collection in the Outliner first"
@@ -97,13 +98,16 @@ def buttons(layout, context):
 def _simulation_buttons(self, context):
     if state.root(context) is not None:
         buttons(self.layout, context)
+        self.layout.operator(DESIGNBLENDER_OT_move_to_body.bl_idname, icon="ARROW_LEFTRIGHT")
 
 
 def register():
     bpy.utils.register_class(DESIGNBLENDER_OT_add_mannequin)
+    bpy.utils.register_class(DESIGNBLENDER_OT_move_to_body)
     simulate.DESIGNBLENDER_PT_simulate.prepend(_simulation_buttons)
 
 
 def unregister():
     simulate.DESIGNBLENDER_PT_simulate.remove(_simulation_buttons)
+    bpy.utils.unregister_class(DESIGNBLENDER_OT_move_to_body)
     bpy.utils.unregister_class(DESIGNBLENDER_OT_add_mannequin)

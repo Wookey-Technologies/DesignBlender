@@ -147,6 +147,35 @@ piece IDs and indices in this pose. Discard vertex indices after remeshing.
 | `place_piece` | `piece`, `location: [x,y,z]`, optional `rotation: [w,x,y,z]` | Set a free placement relative to the garment root. Linked placements follow. |
 | `scale_garment` | `factor` | Resize the pattern, spacing, free placements and current cloth about the garment origin. A factor of 1 keeps the exact drape. |
 
+## Move a drape to another body
+
+Keep the source body and the active 3D cloth in the scene. Pass the new mesh,
+its scene name or a single-mesh OBJ or blend path directly to
+`move_to_body(target, grade=False)`. You can use the same `require` helper
+as above.
+
+```python
+move = require(api.move_to_body("Male"))
+print(move["method"], move["scale"])
+require(api.simulate("Preview"))
+require(api.check())
+require(api.render(["front", "side", "back"], folder="build/moved"))
+```
+
+The move sets **Body** and checks the placed cloth. Read `source`, `target`,
+`method`, `scale` and `findings`. The `guides` method matches sections on
+both bodies. The `shape` method starts from local bounds. Both try to keep
+the old gap to the skin. Check the pictures for correct coverage, especially
+when openings and limbs differ. The API leaves a flagged pose available to
+inspect. Read `problems` and the suggested fixes before simulating.
+
+By default the pattern keeps its size. With `grade=True` the scale is the
+ratio of tape girths. With guides the section is taken at the cloth center's
+relative torso height, limited to 15–62% from crotch to neck. For other
+shapes it cuts across the source's longest local axis at the cloth center
+and the corresponding point on the target. It falls back to the body center
+if a cut has no loop. See [Move to Body](reference.md#move-to-body).
+
 ## Decide whether to deliver
 
 Use **Preview** for coarse trials. Restore the desired particle distance and
@@ -299,6 +328,18 @@ Use `session fit set @copy.json` to apply a changed copy. Keep exports and
 pictures separate from both session files. Run one command at a time per
 folder. Command paths outside a spec are relative to the directory where
 you run the launcher.
+
+To move the session's draped garment, leave its original body selected.
+Give the second body to `move-to-body`. Add `--grade` only to resize the
+pattern. Like other changes, a move with failed checks leaves the on-disk
+session unchanged.
+
+```shell
+scripts/designblender session fit move-to-body second.blend
+scripts/designblender session fit simulate
+scripts/designblender session fit check
+scripts/designblender session fit render --folder moved
+```
 
 To rebuild a session pattern, replace `starter`, `placement`, `measurements`
 and `fabric` in the spec with `"document":"fit/document.json"`. Keep the
