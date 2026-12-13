@@ -52,9 +52,19 @@ cf::Vec3 Wind::at(cf::Vec3 point) const
     return result;
 }
 
+unsigned Wind::substeps(double seconds) const
+{
+    // A long wind step stretches the cloth beside a hold. The strain limit
+    // then cuts back more motion on a finer mesh. At 480 Hz a 3 m/s wind
+    // moves ordinary 150 g/m² cloth 0.19 mm from rest, down from 3.06 mm
+    // at 120 Hz. Keep this step size even as the wind rises and falls.
+    return active() ? unsigned(std::ceil(seconds * 480)) : 1;
+}
+
 void Wind::apply(cf::VbdScene& scene, double seconds)
 {
-    if (!active())
+    scene.windActive = active();
+    if (!scene.windActive)
         return;
     const auto& t = scene.topology;
     const auto n = scene.positions.size();
@@ -66,9 +76,8 @@ void Wind::apply(cf::VbdScene& scene, double seconds)
         if (!t.meshes[t.vertexMesh[v]].active)
             return;
         const auto relative = at(scene.positions.get(v)) - scene.velocity.get(v);
-        const double pressure = .5 * air * cf::length(relative);
-        cf::Vec3 force{};
-        double area = 0;
+        const double speed = cf::length(relative);
+        double flow = 0;
         for (auto j = t.faces.offsets[v]; j < t.faces.offsets[v + 1]; ++j)
         {
             const auto ids = t.face(t.faces.ids[j]);
@@ -77,12 +86,14 @@ void Wind::apply(cf::VbdScene& scene, double seconds)
             const double size = cf::length(normal);
             if (size < 1e-16)
                 continue;
-            force += normal * ((across - along) * cf::dot(normal, relative) / (6 * size)) + relative * (along * size / 6);
-            area += size / 6;
+            // Drag follows the relative air flow. Folds change the area
+            // facing the wind without steering the force sideways. The
+            // cross product gives twice the area, shared by three points.
+            flow += (along * size * speed + (across - along) * std::abs(cf::dot(normal, relative))) / 6;
         }
-        const double gain = seconds * pressure / scene.masses[v];
+        const double gain = .5 * air * seconds * flow / scene.masses[v];
         // Very light cloth in a gale reaches the wind's speed, never more.
-        impulse[v] = force * (load * gain / std::max(1., gain * across * area));
+        impulse[v] = relative * (load * std::min(1., gain));
     };
     if (scene.parallelFor)
         scene.parallelFor(0, uint32_t(n), kernel);

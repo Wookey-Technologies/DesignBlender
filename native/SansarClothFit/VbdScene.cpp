@@ -2687,7 +2687,7 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
             if(iterationObserver)iterationObserver(iteration,iterationResidual);
             if(adaptiveRecovery&&iteration>=1&&trajectory.exact()&&iterationResidual<1e-5)break;
         }
-        const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&(gravity!=0||seams.balanceLift);
+        const bool freeTranslation=colliders==0&&!std::isfinite(floorZ)&&(gravity!=0||windActive||seams.balanceLift);
         if(lean&&wasExact&&!quasiStatic&&(pendingSoftPull||freeTranslation||!elasticSegments.empty()||!trianglePressures.empty())){
             auto dx=DesignBlender::clothTranslation(*this,guess,previous,dynamicBatch,dt);
             bool moving=false;

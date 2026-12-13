@@ -45,8 +45,9 @@ simulated. The arrow direction, speed, gusts and seed are read during
 **Simulate**, and can be keyframed for **Simulate Animation**. Position, object
 scale and Falloff do not limit the wind: it blows throughout the scene. The
 body and other cloth do not shelter it. With gusts, press **Stop** when you like
-the shape. The wind uses triangle area and cloth speed, so reducing particle
-distance does not make it stronger.
+the shape. The wind pushes hardest on cloth facing it and slips past cloth
+turned edge-on. It uses the area facing the flow and the speed of the air
+relative to the cloth, so reducing particle distance does not make it stronger.
 
 Save the .blend file to keep the Wind objects, their animation, the Wind
 switch and garment tacks. Wind belongs to the Blender scene, so a pattern-only

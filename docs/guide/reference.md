@@ -755,11 +755,14 @@ when the values differ from all three presets. Choosing a preset resets all four
   before then, you keep the previous drape and its body record.
 - **Substeps per Second** sets how many steps advance one second of cloth
   motion. More steps give the cloth less distance to travel at once.
+  While [wind](wind-and-tacks.md#blow-a-skirt-sideways) blows, the solver
+  divides each step into shorter ones to keep the drape consistent across
+  particle spacings. This takes more time.
   Air drag on freely moving cloth matches the damping exported to
   Sansar v2 at every substep rate.
 - **Contact Iterations** sets how many times each step solves the fabric and
-  its contacts together. Held bands and pulled surface stitches use special
-  counts while sewing.
+  its contacts together. This also applies to each shorter wind step.
+  Held bands and pulled surface stitches use special counts while sewing.
 - **Settle Motion** sets how little the cloth must move over half a second.
   The percentage refers to the largest piece's diagonal. At least 95% of the
   moving points on each piece must be under that limit. Smaller values wait

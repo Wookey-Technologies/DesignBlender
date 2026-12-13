@@ -23,6 +23,7 @@ class Wind
         });
     }
     SansarClothFit::Vec3 at(SansarClothFit::Vec3 point) const;
+    unsigned substeps(double seconds) const;
     // Changes cloth speeds just before a step, so the solver needs no new force.
     void apply(SansarClothFit::VbdScene&, double seconds);
 

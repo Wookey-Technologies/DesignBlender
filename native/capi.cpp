@@ -161,7 +161,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 42; }
+DBS_API uint32_t dbs_version() { return 45; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -762,6 +762,7 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
 {
     return guarded(s, [&] {
         require(s->started, "the simulation has not started");
+        require(seconds > 0 && seconds <= .05, "invalid step configuration");
         // Measured here because the solver's own figure restarts when seams join.
         const auto before = s->scene.expand(s->clothMesh, s->scene.positions);
         s->points.clear(s->scene, s->clothMesh, s->held);
@@ -780,12 +781,23 @@ DBS_API int dbs_step(dbs_session* s, double seconds)
         const bool pullingSurface = !s->held.empty() && std::any_of(s->scene.seams.chains.begin(), s->scene.seams.chains.end(),
             [](const cf::SeamChain& chain) { return chain.permanent; });
         const unsigned iterations = pullingSurface ? 16 : holding && s->scene.constructionPending() ? 1 : s->iterations;
-        s->wind.apply(s->scene, seconds);
         const auto animationBefore = s->scene.animatedBody ? s->scene.positions : cf::Soa3{};
-        if (s->scene.animatedBody)
+        const unsigned steps = s->wind.substeps(seconds);
+        const double dt = seconds / steps;
+        // The pose already carried the cloth for the whole interval. Keep
+        // the same carry speed when solving motion relative to the body.
+        if (s->scene.animatedBody && steps > 1)
             for (auto v : s->scene.topology.colors.ids)
-                s->scene.velocity.set(v, s->scene.velocity.get(v) - s->scene.animationDisplacement.get(v) / seconds);
-        const bool advanced = s->scene.step(seconds, iterations) && !done(s->scene);
+                s->scene.animationDisplacement.set(v, s->scene.animationDisplacement.get(v) / steps);
+        bool advanced = true;
+        for (unsigned i = 0; i < steps && advanced; ++i)
+        {
+            s->wind.apply(s->scene, dt);
+            if (s->scene.animatedBody)
+                for (auto v : s->scene.topology.colors.ids)
+                    s->scene.velocity.set(v, s->scene.velocity.get(v) - s->scene.animationDisplacement.get(v) / dt);
+            advanced = s->scene.step(dt, iterations) && !done(s->scene);
+        }
         std::string reason;
         const bool crossed = advanced && s->scene.animatedBody &&
             !cf::validateSeed(s->scene.topology, s->scene.positions, reason, 1, s->scene.parallelFor);

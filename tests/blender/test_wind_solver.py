@@ -6,6 +6,7 @@ import numpy as np
 from designblender import solver
 from designblender.blender.delaunay import cdt
 from designblender.core import document, meshing
+from designblender.solver.point_holds import patch
 from samples import add_rectangle
 from tangles import crossings
 from test_pin_solver import STEP
@@ -39,17 +40,42 @@ def blow(data, winds, steps, hold=None, gravity=-9.81):
 
 
 class WindTest(unittest.TestCase):
+    def steady_breeze(self, distance, seed):
+        mesh, data = panel(distance)
+        noise = np.random.default_rng(seed).uniform(-1e-7, 1e-7, data.positions.shape)
+        data.positions = (data.positions + noise).astype(np.float32).astype(float)
+        data.locked = mesh.rest[:, 1] > .3 - 1e-6
+        # Follow the same places on the pattern even when a row falls between particles.
+        marks = [patch(mesh, mesh.pieces[0], (x, y), .01)
+                 for y in np.linspace(0, .28, 8) for x in (.02, .1, .18)]
+        samples = []
+        sim = solver.backend().start(data, gravity=-9.81)
+        try:
+            sim.set_wind([BREEZE])
+            for step in range(1, 481):
+                sim.step(STEP)
+                if step >= 240:
+                    points = sim.positions()
+                    samples.append([mark.center(points) for mark in marks])
+        finally:
+            sim.close()
+        self.assertEqual(crossings(points, mesh.triangles), 0)
+        mean = np.mean(samples, axis=0)
+        self.assertGreater(mean[:3, 1].min(), .08)  # the free edge is well downwind
+        # Largest RMS distance of any mark from its mean position.
+        flutter = np.linalg.norm(np.std(samples, axis=0), axis=1).max()
+        self.assertLess(flutter, .01)
+        return mean, flutter
+
     def test_the_same_wind_gives_about_the_same_shape_at_two_particle_sizes(self):
-        shapes = []
-        for distance in (.02, .01):
-            mesh, data = panel(distance)
-            points = blow(data, [BREEZE], 480, mesh.rest[:, 1] > .3 - 1e-6)
-            self.assertEqual(crossings(points, mesh.triangles), 0)
-            rows = np.linspace(0, .28, 8)
-            shapes.append([points[np.argmin(np.linalg.norm(mesh.rest - (.1, y), axis=1))] for y in rows])
-        a, b = np.asarray(shapes)
-        self.assertGreater(a[0, 1], .08)  # the free edge is well downwind
-        self.assertLess(np.linalg.norm(a - b, axis=1).max(), .04)
+        for seed in (1, 2, 3):
+            with self.subTest(seed=seed):
+                fine, motion = self.steady_breeze(.01, seed)
+                for distance in (.015, .02):
+                    with self.subTest(distance=distance):
+                        coarse, flutter = self.steady_breeze(distance, seed)
+                        self.assertLess(np.linalg.norm(coarse - fine, axis=1).max(), .04)
+                        self.assertLess(flutter, motion + .005)
 
     def test_gusts_repeat_exactly_and_the_seed_changes_them(self):
         mesh, data = panel()
@@ -72,6 +98,11 @@ class WindTest(unittest.TestCase):
         self.assertGreater(facing[:, 1].mean(), 8 * along[:, 0].mean())
         self.assertGreater(along[:, 0].mean(), 0)
         np.testing.assert_allclose(facing[:, [0, 2]].mean(axis=0), 0, atol=.003)
+
+        # At an angle, the free panel travels with the air.
+        oblique = blow(data, [((2, 2, 0), 0, 0)], 15, gravity=0) - data.positions
+        self.assertGreater(oblique[:, 1].mean(), .01)
+        self.assertAlmostEqual(oblique[:, 0].mean(), oblique[:, 1].mean(), delta=.001)
 
     def test_light_cloth_in_a_gale_reaches_its_speed_and_no_more(self):
         mesh, data = panel(density=.02)
