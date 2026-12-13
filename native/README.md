@@ -114,12 +114,18 @@ keep the edge from doubling back. Two corners beside the same stitch
 share that correction. Splitting a seam repeats the same pair of points
 and adds no corner correction.
 
-Version 33 draws the free edge of a flexible flap back toward its crease
-before lifting it. Swinging it out in a single arc could catch the tip
-under the approaching panel. The guide lowers the flap again as the
-stitches close so the tip does not double back on landing. This needs
-a straight hinge and at least one point beyond the row next to it.
-Curved collars and single-row flaps keep their original swing.
+Version 34 draws a flexible flap back toward its crease as it opens.
+This helps the incoming panel pass under the free edge. The guide needs
+a straight hinge and a point beyond the first row across the sewn span.
+A tab past the end of the seam adds no depth. Single-row flaps and
+curved collars keep their original swing.
+
+The guide measures how far each point lifted from its starting direction
+relative to the hinge. It leads that lift by at most a fifth of the
+point's original distance from the hinge. If contact limits the lift,
+the spring pulls farther out along the flap. The guide lowers the flap
+before easing off so it has time to extend. The guide ends at the join.
+Contact and gravity can still leave a bend after landing.
 
 For a guided fold in free space or a guided garment with seam junctions,
 reaching the edge of a contact bound schedules a refresh after a full

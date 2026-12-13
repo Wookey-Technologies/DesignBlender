@@ -34,18 +34,25 @@ static bool stitchThrough(const Topology& t, const Soa3& x, const Bvh& faces, co
 // is split. A single row of triangles can only swing about the hinge.
 static bool canRetract(const Topology& t,const Soa3& x,const std::vector<uint32_t>& panel,
                        const std::vector<uint8_t>& hinge,Vec3 origin,Vec3 axis) {
-    bool flexible=false;
-    for(auto v:panel){
-        if(hinge[v]){
-            auto d=x.get(v)-origin;
-            if(std::abs(dot(axis,d))<(1-1e-6)*length(d))return false;
-        }else if(!flexible){
-            auto start=t.neighbors.ids.begin()+t.neighbors.offsets[v];
-            auto end=t.neighbors.ids.begin()+t.neighbors.offsets[v+1];
-            flexible=std::none_of(start,end,[&](auto u){return hinge[u];});
-        }
+    double first=0,last=0;
+    for(auto v:panel)if(hinge[v]){
+        auto d=x.get(v)-origin;
+        double along=dot(axis,d);
+        if(std::abs(along)<(1-1e-6)*length(d))return false;
+        first=std::min(first,along);
+        last=std::max(last,along);
     }
-    return flexible;
+    // Only measure depth across the sewn span. An unsewn tab can
+    // have corners with no hinge neighbor even on a single row.
+    double margin=1e-6*(last-first);
+    for(auto v:panel)if(!hinge[v]){
+        double along=dot(axis,x.get(v)-origin);
+        if(along<first-margin||along>last+margin)continue;
+        auto start=t.neighbors.ids.begin()+t.neighbors.offsets[v];
+        auto end=t.neighbors.ids.begin()+t.neighbors.offsets[v+1];
+        if(std::none_of(start,end,[&](auto u){return hinge[u];}))return true;
+    }
+    return false;
 }
 bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
     auto folded=[](const SeamChain& c){return !c.permanent&&std::abs(c.restAngle)>.5*std::acos(-1.);};
@@ -301,28 +308,34 @@ void SeamModel::guideBlock(uint32_t v,const Soa3& seed,const Soa3& previous,Vec3
     // neighbors in parallel colors. Ease off before the crease takes over.
     if(g.anchor==invalidId&&lifted.offsets[v]==lifted.offsets[v+1])return;
     double release=std::min(1.,3*(1-progress));
-    auto offset=[&](const FoldGuide& fold){
+    auto spring=[&](uint32_t u){
+        const auto& fold=folds[u];
+        Vec3 offset;
+        double stiffness;
         if(!fold.retract){
             double lift=1.25*opening;
-            return fold.along+fold.radius*std::cos(lift)+fold.tangent*std::sin(lift);
+            offset=fold.along+fold.radius*std::cos(lift)+fold.tangent*std::sin(lift);
+            stiffness=150*release*release;
+        }else{
+            // Draw back on a quadratic curve with its control point a
+            // quarter of the way from the hinge to the starting point.
+            double back=1-opening,weight=opening*opening;
+            double lift=1.25*(release*release*release);
+            // Lead the measured lift by at most a fifth of the radius.
+            // If contact stops the tip, turn the remaining pull outward.
+            auto r=previous.get(u)-previous.get(fold.anchor);
+            double up=dot(r,fold.tangent)/std::max(1e-20,dot(fold.radius,fold.radius));
+            double rise=std::min(weight*std::sin(lift),std::max(0.,up)+.2);
+            double out=back*back+.5*back*opening+std::sqrt(weight*weight-rise*rise);
+            offset=fold.along+fold.radius*out+fold.tangent*rise;
+            // Lower the flap while the spring can still extend it.
+            stiffness=150*std::min(1.,4*release);
         }
-        // Swinging the whole flap can trap its tip under the incoming edge.
-        // Draw it back first on a quadratic curve with the hinge as its
-        // control point. Lower it as the springs fade so the tip stays out.
-        double lift=1.25*(release*release*release);
-        double back=1-opening;
-        return fold.along+fold.radius*(back*back+opening*opening*std::cos(lift))+
-               fold.tangent*(opening*opening*std::sin(lift));
-    };
-    double stiffness=150*release*release;
-    auto spring=[&](Vec3 goal){
+        auto goal=v==u?previous.get(fold.anchor)+offset:previous.get(u)-offset;
         f+=(goal-point)*stiffness;
         for(unsigned axis=0;axis<3;++axis)h.a[axis][axis]+=stiffness;
     };
-    if(g.anchor!=invalidId)spring(previous.get(g.anchor)+offset(g));
-    for(auto k=lifted.offsets[v];k<lifted.offsets[v+1];++k){
-        auto u=lifted.ids[k];
-        spring(previous.get(u)-offset(folds[u]));
-    }
+    if(g.anchor!=invalidId)spring(v);
+    for(auto k=lifted.offsets[v];k<lifted.offsets[v+1];++k)spring(lifted.ids[k]);
 }
 } // namespace SansarClothFit

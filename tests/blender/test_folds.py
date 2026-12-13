@@ -8,10 +8,12 @@ from unittest import mock
 import numpy as np
 
 from designblender import solver
+from designblender.blender import start_clearance
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, editing, meshing, sewing
 from designblender.core.document import Edge, Fold, InternalLine, Seam, Span, new_garment
 from designblender.solver import outfit, sansar_clothfit
+from designblender.solver.runner import Runner
 from samples import add_rectangle
 from small_details import pattern
 
@@ -280,6 +282,46 @@ class FoldSimulationTest(unittest.TestCase):
                 hinge = data.seams[1][1]
                 reach = np.linalg.norm(end[tip].mean(0) - end[hinge].mean(0))
                 self.assertGreater(reach, .030 * scale)
+
+    def land_band(self, angle, flipped_clearance=None, scale=1):
+        data = folded_band(angle, scale=scale)
+        box = self.band_box(scale)
+        if flipped_clearance is not None:
+            data.positions *= (-1, 1, -1)
+            data.positions[:, 2] += flipped_clearance - data.positions[:, 2].min()
+            data.positions = data.positions.astype(np.float32).astype(float)
+        start = data.positions.copy()
+        self.assertIsNone(start_clearance.prepare([("Band", data, False)], [box], data))
+        np.testing.assert_array_equal(data.positions, start)
+        # Simulate puts the weight on after sewing and finishes with a hanging pass.
+        runner = Runner(solver.backend(), data, [box], gravity=-9.81, stop_when_settled=True)
+        try:
+            while runner.state in ("starting", "running") and runner.steps < 10000:
+                time.sleep(.005)
+            self.assertEqual(runner.state, "settled", runner.error)
+            end = runner.take_positions()
+        finally:
+            runner.stop()
+        for a, b in data.seams:
+            np.testing.assert_array_equal(end[a], end[b])
+        self.assertEqual(checks.check_cloth_crossings(end, data.triangles).count, 0)
+        self.assertEqual(checks.check_surface_crossings(end, data.triangles, box.positions, box.triangles).count, 0)
+        # The flap must still reach over the stand onto the incoming panel.
+        hinge = end[data.seams[1][1]].mean(0)
+        stand = end[data.seams[0][1]].mean(0) - hinge
+        tip = end[data.rest[:, 0] == data.rest[:, 0].max()].mean(0)
+        self.assertGreater(np.dot(tip - hinge, stand) / np.linalg.norm(stand), .030 * scale)
+
+    def test_band_facing_the_box_welds_with_little_room_to_open(self):
+        self.land_band(120, flipped_clearance=.0016)
+
+    def test_flap_against_the_box_does_not_fold_in_half(self):
+        self.land_band(30, flipped_clearance=.002)
+
+    def test_band_keeps_its_reach_when_simulate_adds_gravity(self):
+        for angle, scale in ((30, 1), (60, 1), (210, 1), (270, 1), (30, 20)):
+            with self.subTest(angle=angle, scale=scale):
+                self.land_band(angle, scale=scale)
 
     def test_folded_band_sews_across_two_splits_in_a_straight_edge(self):
         data = folded_band(90, split=True)
