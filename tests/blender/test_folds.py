@@ -119,7 +119,7 @@ def covered_seam():
                   [40, 40, 68], [([1, 3], [4, 6]), ([5, 7], [8, 10])], -2.9)
 
 
-def folded_band(angle, split=False):
+def folded_band(angle, split=False, scale=1):
     """A raised edge has to pass a return flap on its way to the stand. Sizes in mm."""
     length, flap, spacing, height = (80, 50, 20, 30) if split else (30, 45, 30, 20)
     garment = new_garment("Folded band")
@@ -150,10 +150,11 @@ def folded_band(angle, split=False):
         points[own, 2] = 20 + (height, 0, .6 + 5.4 * x / x.max())[i]
     c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
     placed = (points / 1000) @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
-    data = solver.cloth_input(garment, mesh, placed.astype(np.float32).astype(float))[0]
-    # These bands check full-size sewing. At 45 mm they would be scaled as miniatures.
-    data._pattern_unit = 1.
-    return data
+    if scale != 1:
+        # Keep the same triangles and fabric when enlarging the band.
+        editing.scale_garment(garment, scale)
+        mesh.rest[:] *= scale
+    return solver.cloth_input(garment, mesh, placed.astype(np.float32).astype(float) * scale)[0]
 
 
 def settle(data, gravity=0.0, steps=7200):
@@ -233,14 +234,14 @@ class FoldSimulationTest(unittest.TestCase):
         worker.start()
         cls.addClassCleanup(worker.stop)
 
-    def sew_band(self, data, bodies=(), floor=None):
+    def sew_band(self, data, bodies=(), floor=None, check_at=None):
         self.assertEqual(checks.check_cloth_crossings(data.positions, data.triangles).count, 0)
         sim = solver.backend().start(data, bodies, -9.81, floor)
         try:
             self.assertFalse(sim.sewn())
-            for _ in range(600):
+            for _ in range(check_at or 600):
                 sim.step(STEP)
-                if sim.sewn():
+                if check_at is None and sim.sewn():
                     break
             self.assertTrue(sim.sewn())
             end = sim.positions()
@@ -250,17 +251,35 @@ class FoldSimulationTest(unittest.TestCase):
                                                                body.positions, body.triangles).count, 0)
             if floor is not None:
                 self.assertGreaterEqual(end[:, 2].min(), floor)
+            return end
         finally:
             sim.close()
 
-    def test_folded_band_sews_as_it_lands_on_a_box(self):
+    def band_box(self, scale=1):
         points = np.array([(x, y, z) for z in (-.1, 0) for y in (-.125, .125) for x in (-.125, .125)], np.float32)
         faces = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [4, 1, 5],
                           [1, 3, 5], [5, 3, 7], [2, 6, 3], [6, 7, 3], [0, 4, 2], [2, 4, 6]])
-        box = solver.Body(points.astype(float), faces)
+        return solver.Body(points.astype(float) * scale, faces)
+
+    def test_folded_band_sews_as_it_lands_on_a_box(self):
+        box = self.band_box()
         for angle in (30, 180):
             with self.subTest(angle=angle):
-                self.sew_band(folded_band(angle), [box])
+                data = folded_band(angle)
+                data._pattern_unit = 1.  # Keep the original unscaled comparison.
+                self.sew_band(data, [box])
+
+    def test_flap_clears_the_incoming_edge_on_small_and_large_bands(self):
+        for angle, scale in ((30, 1), (210, 1), (270, 1), (30, 20)):
+            with self.subTest(angle=angle, scale=scale):
+                data = folded_band(angle, scale=scale)
+                self.assertEqual(data.working_unit() < 1, scale == 1)
+                end = self.sew_band(data, [self.band_box(scale)], check_at=210)
+                # A flap released upright can double back after the join.
+                tip = data.rest[:, 0] == data.rest[:, 0].max()
+                hinge = data.seams[1][1]
+                reach = np.linalg.norm(end[tip].mean(0) - end[hinge].mean(0))
+                self.assertGreater(reach, .030 * scale)
 
     def test_folded_band_sews_across_two_splits_in_a_straight_edge(self):
         data = folded_band(90, split=True)
