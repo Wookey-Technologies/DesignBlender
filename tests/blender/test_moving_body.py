@@ -135,8 +135,11 @@ class MovingBodyTest(unittest.TestCase):
                 reports = result['frames']
                 findings = [(r['frame'], r['inside'], round(r['deepest_mm'], 2)) for r in reports if r['inside']]
                 self.assertFalse(any(r['crossing_edges'] for r in reports), findings)
-                inside = [bool(r['inside']) for r in reports]+[False]
-                self.assertLessEqual(max(map(len, ''.join('x' if i else ' ' for i in inside).split())), 2, findings)
+                longest = run_length = 0
+                for r in reports:
+                    run_length = run_length+1 if r['inside'] else 0
+                    longest = max(longest, run_length)
+                self.assertLessEqual(longest, 2, findings)
                 self.assertEqual(reports[-1]['inside'], 0, findings)
 
     def test_pinch_relief_clears_the_finer_fold_within_half_a_second(self):
