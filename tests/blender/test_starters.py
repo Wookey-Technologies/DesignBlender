@@ -764,6 +764,59 @@ class StarterBlenderTest(unittest.TestCase):
             1.5, delta=0.15,
         )
 
+    def test_mannequins_at_cursor_have_independent_rigs_and_undo(self):
+        context = bpy.context
+        context.scene.cursor.location = (1, 2, .5)
+        bpy.ops.ed.undo_push(message="Before mannequins")
+        bodies = []
+        for _ in range(2):
+            self.assertEqual(bpy.ops.designblender.add_mannequin("EXEC_DEFAULT", True, kind="MALE"), {"FINISHED"})
+            body = context.scene.designblender.body
+            bodies.append(body)
+            self.assertEqual(body, context.active_object)
+            self.assertEqual(body.parent.type, "ARMATURE")
+            self.assertEqual(body.find_armature(), body.parent)
+            self.assertEqual(body.matrix_world.translation, context.scene.cursor.location)
+        self.assertNotEqual(bodies[0].parent, bodies[1].parent)
+        self.assertNotEqual(bodies[0].data, bodies[1].data)
+        bpy.ops.ed.undo()
+        self.assertEqual(context.scene.designblender.body.name, "Male")
+        bpy.ops.ed.undo()
+        self.assertIsNone(context.scene.designblender.body)
+        self.assertFalse(context.scene.objects)
+
+    def test_mannequin_rest_symmetry(self):
+        def mirror(name):
+            return {"L_": "R_", "R_": "L_"}.get(name[:2], name[:2]) + name[2:]
+
+        for kind in ("MALE", "FEMALE"):
+            bpy.ops.designblender.add_mannequin(kind=kind)
+            body = bpy.context.scene.designblender.body
+            names = body.vertex_groups.keys()
+            vertices = {tuple(v.co): {names[g.group]: g.weight for g in v.groups} for v in body.data.vertices}
+            self.assertEqual(len(vertices), len(body.data.vertices))
+            for (x, y, z), weights in vertices.items():
+                self.assertEqual(vertices[-x, y, z], {mirror(k): w for k, w in weights.items()})
+            bones = body.parent.data.bones
+            for bone in bones:
+                other = bones[mirror(bone.name)]
+                for attr in ("head_local", "tail_local"):
+                    x, y, z = getattr(bone, attr)
+                    self.assertLess((Vector((-x, y, z)) - getattr(other, attr)).length, .0005)
+
+    def test_tshirt_drapes_on_both_mannequins(self):
+        for kind in ("MALE", "FEMALE"):
+            with self.subTest(kind=kind):
+                bpy.ops.designblender.add_mannequin(kind=kind)
+                body = bpy.context.scene.designblender.body
+                self.assertEqual(bpy.ops.designblender.add_starter(kind="tshirt"), {"FINISHED"})
+                closed, positions, findings = _simulate_short(
+                    body, state.root(bpy.context), particle_distance=.04, hang_steps=15)
+                self.assertIsNotNone(closed)
+                self.assertGreater(positions[:, 2].max(), 1.25)
+                for finding in findings:
+                    self.assertFalse(finding.skipped or finding.count, finding.message)
+
     def test_add_starter_single_undo_and_active(self):
         bpy.ops.ed.undo_push(message="Initial")
         self.assertEqual(bpy.ops.designblender.add_starter("EXEC_DEFAULT", True, kind="skirt"), {"FINISHED"})

@@ -79,7 +79,7 @@ def stage(root, folder, eigen=None, platform="macos-arm64"):
     staged = re.sub(r"^platforms\s*=.*$", f'platforms = ["{platform}"]', template, flags=re.M)
     if tomllib.loads(staged).get("platforms") != [platform]:
         raise ValueError(f"Could not set the package platform to {platform}")
-    for path in [*source.rglob("*.py"), *(source / PICTURES).glob("*.jpg")]:
+    for path in [*source.rglob("*.py"), *(source / PICTURES).glob("*.jpg"), source / "blender/mannequins.blend"]:
         relative = path.relative_to(source)
         if any(part.startswith(".") or part in ("tests", "__pycache__", "bin") for part in relative.parts):
             continue

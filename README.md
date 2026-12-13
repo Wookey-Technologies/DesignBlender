@@ -30,8 +30,12 @@ If macOS blocks it, see the [Mac packaging notes](native/PACKAGING.md#macos-dist
 
 ## Drape a T-shirt
 
-For the automatic fit, try a standing human figure with the arms clear of
-the torso and the legs apart. [No avatar handy?](#try-it-on-a-simple-form)
+In an empty scene, press **N** in the 3D Viewport and open **DesignBlender >
+Starters**. Under **Add Mannequin**, click **Male** or **Female** and skip
+to step 3. The mannequin stands at the 3D cursor and becomes the **Body**.
+
+For automatic fit on your own mesh, try a standing human figure with the
+arms clear of the torso and the legs apart.
 
 1. Open a scene with a body mesh in **Object Mode**. Check
    **Scene Properties > Units > Unit Scale**. Simulation needs **1.0**, with
