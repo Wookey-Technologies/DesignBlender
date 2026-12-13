@@ -9,12 +9,15 @@ from unittest.mock import patch
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 import designblender
 import odd_avatars
 from designblender import solver
-from designblender.blender import body, drape_run, placement_tools, shape_object, simulate, starter_tools, state, store
+from designblender.blender import (
+    body, drape_run, placement_tools, shape_object, simulate, start_clearance, starter_tools, state, store,
+)
 from designblender.core import buttons, checks, curves, folding, meshing, placement, starter_shirt, starters
 from designblender.core.editing import edge_curve
 from test_placement_tools import make_standing_body
@@ -46,6 +49,58 @@ class ShirtPlacementTest(unittest.TestCase):
             cap = sleeve.outline[2]
             height = sleeve.points[cap.end][1] - sleeve.points[cap.start][1]
             self.assertLess(height, arm.start_radius)
+
+    def _preview_shirt(self, form):
+        g = self._add_clear_shirt(form)
+        root = state.root(bpy.context)
+        settings = bpy.context.scene.designblender_simulation
+        settings.quality = 'PREVIEW'
+        mesh, x, _ = shape_object.starting_shape(root, g, spacing_scale=settings.spacing / 100)
+        return g, mesh, x, body.read(bpy.context, form)
+
+    def test_preview_stitches_pass_between_the_sleeves_and_the_back(self):
+        bpy.ops.designblender.add_mannequin(kind='FEMALE')
+        g, mesh, x, skin = self._preview_shirt(bpy.context.scene.designblender.body)
+
+        # The panels can be clear while their stitches run through an arm.
+        names = [g.piece(pid).name for pid in mesh.pieces]
+        sleeves = np.array([name.endswith(' Sleeve') for name in names])
+        sleeve_faces = mesh.triangles[sleeves[mesh.triangle_piece]]
+        back_faces = mesh.triangles[mesh.triangle_piece == names.index('Back')]
+        sides = [BVHTree.FromPolygons(p.tolist(), f.tolist(), all_triangles=True)
+                 for p, f in ((x, sleeve_faces), (skin.positions, skin.triangles))]
+        back = BVHTree.FromPolygons(x.tolist(), back_faces.tolist(), all_triangles=True)
+        checked = set()
+        for chain in mesh.chains:
+            a, b = (names[mesh.vertex_piece[row[0]]] for row in (chain.a, chain.b))
+            if b == 'Back' and a.endswith(' Front'):
+                trees = sides
+            elif a == b and a.endswith(' Sleeve'):
+                trees = [back]
+            else:
+                continue
+            checked.add(a)
+            for start, end in zip(x[chain.a], x[chain.b]):
+                delta = Vector(end - start)
+                for tree in trees:
+                    self.assertIsNone(tree.ray_cast(Vector(start), delta.normalized(), delta.length)[0], a)
+        self.assertEqual(checked, {'Left Front', 'Right Front', 'Left Sleeve', 'Right Sleeve'})
+
+    def test_preview_sews_the_shirt_from_a_noisy_start(self):
+        form = odd_avatars.skin(odd_avatars.person(), voxel=.025)
+        g, mesh, x, skin = self._preview_shirt(form)
+        settings = bpy.context.scene.designblender_simulation
+        x += np.random.default_rng(1).uniform(-3e-8, 3e-8, x.shape)
+        data, _ = solver.cloth_input(g, mesh, x)
+        start_clearance.prepare([(g.name, data, False)], [skin])
+        sim = solver.backend().start(data, [skin], gravity=0.)
+        self.addCleanup(sim.close)
+        sim.set_iterations(settings.iterations)
+        for _ in range(3 * settings.substeps):
+            sim.step(1 / settings.substeps)
+            if sim.sewn():
+                break
+        self.assertTrue(sim.sewn())
 
     def test_thick_arms_in_a_t_pose_start_with_cuffs_at_the_wrists(self):
         form = odd_avatars.skin(odd_avatars.person(arm_angle=90, arm_r=.07))
