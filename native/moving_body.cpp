@@ -485,8 +485,10 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         // Disconnected cloth away from the body keeps exactly its old state.
         if (!nearby)
             continue;
-        // When different shells pull an edge apart, reduce the local
-        // weight by the square of the stretch. Keep closing gaps exact.
+        // Share the pull when an edge spans two separating shells.
+        // Count the contact radius in both lengths so a tiny edge
+        // does not lose contact over a small change in length.
+        const double radius2 = queryRadius * queryRadius;
         for (size_t i = 0; i < group.size(); ++i)
         {
             const auto v = group[i];
@@ -502,7 +504,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
                 const auto edge = before.get(v) - before.get(u), target = local[v] - local[u];
                 const double from = dot(edge, edge), to = dot(target, target);
                 if (to > from)
-                    weight = std::min(weight, from / to);
+                    weight = std::min(weight, (from + radius2) / (to + radius2));
             }
             contact[i] *= weight;
         }

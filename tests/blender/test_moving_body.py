@@ -162,6 +162,27 @@ class MovingBodyTest(unittest.TestCase):
         stretch = stretch_map(sample[0].rest, sample[0].triangles, points)
         self.assertLess(stretch.triangle_stretches[:, 0].max(), 1.5)
 
+    def test_running_skirt_saved_before_directional_bending(self):
+        # Older garments use the mean bend with no buckling. These are
+        # the two starts that trapped a corner or stretched an edge twofold.
+        from designblender.core.measure import stretch_map
+        from moving_body import armature, run
+        for fps, start in ((60, 4), (24, 24)):
+            with self.subTest(fps=fps, start=start):
+                sample = armature(.04)
+                data = sample[0]
+                for fabric in data.fabrics:
+                    fabric.use_mean_bend()
+                result, points = run(sample, frames=round(1.5*fps), fps=fps, recovery=1 if fps == 24 else 0,
+                                     gravity=-9.81, seconds=True, transverse=True, start=start)
+                reports = result['frames']
+                self.assertEqual(reports[-1]['inside'], 0)
+                self.assertFalse(any(r['crossing_edges'] for r in reports))
+                if fps == 24:
+                    self.assertLessEqual(reports[33]['deepest_mm'], 6.1)
+                stretch = stretch_map(data.rest, data.triangles, points)
+                self.assertLess(stretch.triangle_stretches[:, 0].max(), 1.5)
+
     def test_pinch_relief_clears_the_finer_fold_within_half_a_second(self):
         from moving_body import pinch, run
         result, _ = run(pinch(.02), frames=24, fps=24, recovery=12, gravity=-9.81, transverse=True)

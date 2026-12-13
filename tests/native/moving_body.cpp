@@ -83,7 +83,7 @@ int main()
         require(std::abs(overlapCarry(.004, false, true)) < 1e-10, "missed a third shell on a diagonal");
         require(std::abs(overlapCarry(.009, false)) < 1e-10, "second exit beyond half the query radius");
         require(std::abs(overlapCarry(.006, false)) < 1e-10, "clearance beyond half the query radius");
-        for (double travel : {.01, .0001, -.005})
+        const auto shellPull = [](double travel, double radius = .012)
         {
             // Each end of the edge follows a different half of the body.
             // Share the pull but follow a closing gap exactly.
@@ -95,19 +95,20 @@ int main()
             addBox(body, .01, .2, -.2005);
             s.scene.addMesh(body, false);
             prepare(s, .001);
+            s.scene.queryRadius = radius;
             auto pose = s.scene.positions;
             for (auto v = 0u; v < body.positions.size(); ++v)
                 pose.x[v] += pose.x[v] < 0 ? -travel : travel;
             s.scene.acceptAnimationPose(pose);
             const auto& carry = s.scene.animationDisplacement;
-            const double pull = carry.x[s.scene.particle(s.clothMesh, 1)] - carry.x[s.scene.particle(s.clothMesh, 0)];
-            if (travel == .01)
-                require(pull > 0 && pull < .019, "adjacent points took the full motion of opposing shells");
-            else if (travel > 0)
-                require(pull > .99 * 2 * travel, "a slight pull lost too much contact");
-            else
-                require(std::abs(pull - 2 * travel) < 1e-10, "cloth did not follow the closing gap");
-        }
+            return carry.x[s.scene.particle(s.clothMesh, 1)] - carry.x[s.scene.particle(s.clothMesh, 0)];
+        };
+        const double pull = shellPull(.01);
+        require(pull > 0 && pull < .019, "adjacent points took the full motion of opposing shells");
+        require(shellPull(.0001) > .99 * .0002, "a slight pull lost too much contact");
+        require(std::abs(shellPull(-.005) + .01) < 1e-10, "cloth did not follow the closing gap");
+        const double shortEdge = shellPull(.01, .2);
+        require(shortEdge > pull && shortEdge < .02, "an edge shorter than the search radius lost contact");
         // Carry alone must be an exact proper rigid motion, including a
         // distant hem connected to contacting cloth and arbitrary travel.
         for (double angle : {0., .8, 3.141592653589793})

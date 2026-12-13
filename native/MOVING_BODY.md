@@ -27,9 +27,11 @@ Each substep carries cloth before solving. A closest body triangle supplies a
 barycentric surface displacement and rotates the point's offset in its local
 frame. Within the contact band plus a query radius this transfer is exact
 except where different shells of one body would stretch a cloth edge.
-At each end, divide the local weight by the square of the largest such
-stretch ratio (proposed length over current length). The neighbors take
-the remaining weight. A closing gap alone leaves the weight unchanged.
+For each such edge, divide the squared current length by the squared
+proposed length, adding the squared query radius to both first. This
+keeps small changes on very short edges from dominating the transfer.
+At each point, scale the local weight by the smallest of these ratios.
+The neighbors take the rest. Closing a gap alone leaves the weight unchanged.
 A smooth 100 mm transition releases the local constraint; Jacobi diffusion over
 cloth edges and seam links extends its nonrigid part. A weighted proper rigid
 fit supplies the rest of each connected garment's motion. Disconnected cloth
