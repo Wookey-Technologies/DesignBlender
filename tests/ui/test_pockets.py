@@ -101,7 +101,6 @@ def test_place_on_surface_from_3d_selection_and_undo(ui):
     pocket = g.pieces[1]
     positions[mesh.vertex_piece == 1, 0] += .3
     root = show(g, mesh, positions)
-    bpy.context.scene.designblender.body = None
     view(ui, center=(.28, .2, 1), distance=.9)
     ui.area.spaces.active.show_region_ui = True
     yield
