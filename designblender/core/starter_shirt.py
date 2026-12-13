@@ -23,6 +23,7 @@ from .starters import (
 )
 
 _COLLAR_FLARE = 0.11  # extra length at the collar's outer edge
+_NECK_LIMIT = 0.7  # deepest neckline as a fraction of the distance to the underarm
 _FLIP = np.array([-1.0, 1.0])
 
 
@@ -57,6 +58,26 @@ def _cut_at_height(curve, y):
     return curves.split(curve, t)
 
 
+def _necklines(neck, run, drop, depth):
+    """Share the collar seam between the fronts and the yoke."""
+    half_neck = 0.19 * neck
+    across = _unit((-drop, -run))
+
+    def neckline(low):
+        """From the shoulder to the center, square to both."""
+        return _cubic_from_tangents((half_neck, 0.0), across, 0.56 * low, (0.0, -low), (-1, 0), 0.56 * half_neck)
+
+    # On square shoulders share more of the neckline with the yoke.
+    # A deep scoop in front alone pulls the stand down over the placket.
+    yoke_line = -max(drop + 0.3 * depth, 1.6 * drop)
+    level = 0.34 * run - drop
+    back_low = max(0.055 * neck, min(0.115 * neck, level, -0.8 * yoke_line))
+    back_neck = neckline(back_low)
+    wanted = neck / 2 - curves.length(back_neck)
+    front_low = _bisect_scalar(lambda d: curves.length(neckline(d)), wanted, 0.5 * half_neck, 3 * half_neck)
+    return neckline(front_low), back_neck, yoke_line
+
+
 def draft_shirt(
     chest_girth=0.92,
     hem_girth=0.98,
@@ -70,8 +91,12 @@ def draft_shirt(
     sleeve_difference=0.0,
     pockets=False,
     shoulder_drop=None,
+    arm_lift=0.0,
 ):
-    """Draft the shirt on a simple stand-in body. `neck_girth` is the finished collar."""
+    """Draft on a stand-in body. `neck_girth` is the finished collar.
+
+    `arm_lift` runs from the usual sleeve (0) to arms straight out (1).
+    """
     chest = _check_positive(chest_girth, "Chest girth") + _check_nonnegative(ease, "Ease")
     hem = _check_positive(hem_girth, "Hem girth") + 0.5 * ease
     length = _check_positive(length, "Length")
@@ -81,6 +106,8 @@ def draft_shirt(
     sleeve = _check_positive(sleeve_length, "Sleeve length")
     shortest = _check_positive(sleeve - abs(sleeve_difference) / 2, "Shorter sleeve length")
     cuff = _check_positive(cuff_girth, "Cuff girth")
+    if _check_nonnegative(arm_lift, "Arm lift") > 1:
+        raise StarterError("Arm lift must be between 0 and 1")
 
     size = 0.5 * (length / 0.72 + neck / 0.40)  # 1 for an adult
     half_chest, half_hem, half_shoulder = chest / 4, hem / 4, shoulder / 2
@@ -107,20 +134,9 @@ def draft_shirt(
         underarm, (-1, 0), max(0.5 * (half_chest - half_shoulder), 0.18 * depth), tip, -across, 0.45 * depth)
     side_up = _cubic_from_tangents(side, (0, 1), 0.35 * (under - side[1]), underarm, (0, 1), 0.35 * (under - side[1]))
 
-    def neckline(low):
-        """From the shoulder to the center, square to both."""
-        return _cubic_from_tangents(neck_point, across, 0.56 * low, (0.0, -low), (-1, 0), 0.56 * half_neck)
-
-    # On square shoulders share more of the neckline with the yoke.
-    # A deep scoop in front alone pulls the stand down over the placket.
-    yoke_line = -max(drop + 0.3 * depth, 1.6 * drop)
-    level = 0.34 * (half_shoulder - half_neck) - drop
-    back_low = max(0.055 * neck, min(0.115 * neck, level, -0.8 * yoke_line))
-    back_neck = neckline(back_low)
-    wanted = neck / 2 - curves.length(back_neck)
-    front_low = _bisect_scalar(lambda d: curves.length(neckline(d)), wanted, 0.5 * half_neck, 3 * half_neck)
-    front_neck = neckline(front_low)
-    if front_low > 0.7 * -under:
+    front_neck, back_neck, yoke_line = _necklines(neck, half_shoulder - half_neck, drop, depth)
+    front_low = -front_neck[-1, 1]
+    if front_low > _NECK_LIMIT * -under:
         raise StarterError("Neck girth is too large for this armhole depth")
 
     def shirt_tail(bottom, start):
@@ -165,18 +181,22 @@ def draft_shirt(
     cuff_height = min(0.06 * size, 0.2 * shortest)
     half_wrist = cuff / 2
     marks = [(2, 0.47 * lower_fraction), (2, 0.53 * lower_fraction), (3, 0.65)]
+    fullness = 1.01 - 0.01 * arm_lift
+    taper = 0.4 - 0.2 * arm_lift  # less room for a bent elbow on a straight arm
 
     def make_sleeve(name, length, mirror):
         reach = length - cuff_height
-        gap = reach - min(0.6 * depth, 0.4 * reach)
+        # A raised arm needs the length underneath. Flatten the cap and
+        # let the same armhole seam give it more width instead.
+        gap = reach - min((0.60 - 0.45 * arm_lift) * depth, 0.4 * reach)
 
         def cap_side(width):
             return _cubic_from_tangents((-width, gap), (1, 0), 0.42 * width, (0.0, reach), (1, 0), 0.46 * width)
 
         def underarm_up(width):
-            return _cubic_from_tangents((-half_wrist, 0), (-0.4, 1), 0.34 * gap, (-width, gap), (0, 1), 0.34 * gap)
+            return _cubic_from_tangents((-half_wrist, 0), (-taper, 1), 0.34 * gap, (-width, gap), (0, 1), 0.34 * gap)
 
-        front, back = [_bisect_scalar(lambda w: curves.length(cap_side(w)), 1.01 * t, 0.2 * t, 1.2 * t)
+        front, back = [_bisect_scalar(lambda w: curves.length(cap_side(w)), fullness * t, 0.2 * t, 1.2 * t)
                        for t in to_crown]
         outline = [
             np.array([[-half_wrist, 0.0], [half_wrist, 0.0]]),
@@ -437,8 +457,15 @@ def _fit_guides(guides):
 
 
 def _arm_lift(slope):
-    """Blend in the extra underarm reach within 30 degrees of horizontal."""
-    return max(0.0, 1 - 2 * slope)
+    """Blend in a lower cap from 45 degrees out to horizontal."""
+    below_horizontal = math.asin(min(1.0, slope))
+    lift = max(0.0, 1 - below_horizontal / (math.pi / 4))
+    return lift ** 2 * (3 - 2 * lift)
+
+
+def _extra_reach(slope):
+    """Extra length for a tall cap within 30 degrees of horizontal."""
+    return 0.1 * max(0.0, 1 - 2 * slope)
 
 
 def measurements(guides, tshirt, vertices=None, triangles=None):
@@ -482,7 +509,13 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
     upper = _max_torso_girth(vertices, triangles, torso.location[2] + 0.65 * torso.length,
                              torso.location[2] + 0.76 * torso.length, torso.location[0], samples=6, max_width=wide)
     chest = max(tshirt["chest_girth"], upper or 0.)
-    shoulder = min(max(1.1 * wide, 0.42 * chest, 0.38 * collar * 1.35 + 0.1 * size), 0.5 * chest)
+    slopes = [abs(placement.rotation_matrix(a.rotation)[2, 2]) for a in arms]
+    # Both sleeves share the armhole shape. Keep room for the lower arm.
+    raised = _arm_lift(max(slopes))
+    # Bring the seam back to the joint as both arms come up.
+    shoulder = max(1.1 * wide, 0.42 * chest)
+    shoulder += raised * (wide - shoulder)
+    shoulder = min(max(shoulder, 0.38 * collar * 1.35 + 0.1 * size), 0.5 * chest)
     run = shoulder / 2 - 0.19 * collar
     drop = 0.34 * run
     if vertices is not None:
@@ -505,21 +538,28 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
             if tip is not None:
                 outer = min(outer, (inner + tip) / 2)
             drop = min(0.55 * run, max(0.0, inner - outer))
-    slopes = [abs(placement.rotation_matrix(a.rotation)[2, 2]) for a in arms]
-    raised = _arm_lift(max(slopes))
     # Keep the seam just below the arm. A deep armhole can trap a fold
     # between the sleeve and the side when the arms hang close to the body.
     underarm = max(neck.location[2] - a.location[2] + 1.1 * a.start_radius for a in arms)
     nominal = 0.9 * tshirt["armhole_depth"]
-    depth = min(nominal, underarm + 0.25 * raised * nominal)
-    depth = max(underarm - drop, nominal - 0.015 * size, depth)
+    depth = max(underarm - drop, nominal - 0.015 * size, min(nominal, underarm))
     # Carry the extra width for a high armhole down to the last button.
     # The draft adds all of Ease at the chest and only half at the hem.
-    extra = 4 * max(0, nominal - depth)
+    extra = 4 * max(0, nominal - depth) * (1 - raised)
     ease = 0.095 * size + extra
-    # On square shoulders the cap spans part of the gap to the arm guide.
+    # With a low cap the opening wraps the upper arm more directly.
+    depth += raised * (max(underarm - drop, 0.75 * nominal) - depth)
+    if raised:
+        # Leave room for the front scoop, including rounding in the redo fields.
+        front_neck, _, _ = _necklines(collar, run, drop, depth)
+        depth = max(depth, -front_neck[-1, 1] / _NECK_LIMIT - drop + 0.001 * size)
+
+    # Lowering both caps already gives the underarms more length. Only
+    # the higher arm needs extra reach for the part the cap can't cover.
+    sleeve_ease *= 1 - 0.5 * raised
     shoulder_z = neck.location[2] - max(drop, 0.30 * run)
-    lengths = [a.length + max(0, shoulder_z - a.location[2]) * slope + 0.1 * a.length * _arm_lift(slope)
+    shared = _extra_reach(max(slopes))
+    lengths = [a.length + max(0, shoulder_z - a.location[2]) * slope + a.length * (_extra_reach(slope) - shared)
                for a, slope in zip(arms, slopes)]
     return {
         "chest_girth": chest,
@@ -530,6 +570,7 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
         "shoulder_drop": float(drop),
         "neck_girth": collar,
         "armhole_depth": float(depth),
+        "arm_lift": float(raised),
         "sleeve_length": float(np.mean(lengths)) + sleeve_ease,
         "sleeve_difference": float(lengths[0] - lengths[1]) if abs(lengths[0] - lengths[1]) > .005 * size else 0.0,
         "cuff_girth": cuff,
@@ -734,12 +775,20 @@ def _arm(guide, sleeve, cuff, around, turn, *, old=False):
     end = guide.length + gap
     if old:
         gap, end = 0.03 * guide.length, 0.99 * guide.length
-    elif turn is not None:
-        # A long sleeve on an outstretched arm can start inside the yoke.
-        # Let the cuff start over the hand until the shoulder draws it in.
+    at_wrist = end - (crown - wrist + 2 * high_cuff)
+    shoulder = 0.02 * guide.length
+    start = min(shoulder, at_wrist)
+    if turn is not None and not old:
+        # A long sleeve may need to slide clear of the yoke. Stop at
+        # the shoulder unless the sides wrap back underneath the arm.
         slope = abs(placement.rotation_matrix(guide.rotation)[2, 2])
-        end += 0.1 * guide.length * _arm_lift(slope)
-    start = min(0.02 * guide.length, end - (crown - wrist + 2 * high_cuff))
+        close = min(shoulder, at_wrist + guide.length * _extra_reach(slope))
+        # Beyond two thirds of a turn the sleeve edges can catch the
+        # side seam. Limit the extra slide to that much cloth.
+        width = np.ptp([p[0] for p in sleeve.points.values()])
+        under = max(0.0, width - math.tau * guide.start_radius * 2 / 3)
+        slide = min(0.12 * guide.length, 0.7 * guide.start_radius) * _arm_lift(slope)
+        start = max(close, start + min(slide, under))
 
     def wrap(piece, at):
         lo, hi = picking.piece_bounds(piece)

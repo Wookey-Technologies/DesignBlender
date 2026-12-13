@@ -37,7 +37,7 @@ AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
 HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket", "shirt")
 
 _SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
-_NOT_LENGTHS = ("panels", "style", "flare", "sweep", "pockets")
+_NOT_LENGTHS = ("panels", "style", "flare", "sweep", "pockets", "arm_lift")
 _HUMAN_HEIGHT = 1.70  # reference height in meters for proportional defaults
 
 
@@ -2077,18 +2077,23 @@ def draft_tshirt(
     y_sl = np.array([-ca, 0.0, sa])
     n_sf = np.array([0.0, 1.0, 0.0])
     x_sf = np.cross(y_sl, n_sf)
-    sl_gap_x = max(metrics["hc"] - metrics["hs"], 0.0) + max(0.03 * metrics["length"], 0.015)
+    # The tilted underarm can reach inward past the crown. Keep both
+    # sleeve halves clear so their stitches don't pass through the bodice.
+    crown = np.array([0.0, sleeve_length])
+    outline = np.vstack(lsf_c + [c * flip for c in lsb_c])
+    inward = -np.min((outline - crown) @ [x_sf[0], y_sl[0]])
+    side = max(metrics["hs"], metrics["hc"], metrics["hw"])
+    crown_x = side + inward + max(0.03 * length, 0.015)
     sl_gap_y = max(0.02 * metrics["length"], 0.008)
-    # Shift sleeve outward so its inner-most cap point stays strictly outside the bodice.
-    sh_world_l = np.array([metrics["hs"] + sl_gap_x, y_off + sl_gap_y, metrics["y_sh"] - f_shift[1]])
-    local_crown_f = np.array([0.0, sleeve_length]) - lsf_shift
+    sh_world_l = np.array([crown_x, y_off + sl_gap_y, metrics["y_sh"] - f_shift[1]])
+    local_crown_f = crown - lsf_shift
     origin_lsf = sh_world_l - local_crown_f[0] * x_sf - local_crown_f[1] * y_sl
     lsf.placement = _panel_placement(origin_lsf, x_sf, y_sl, n_sf)
 
     n_sb = np.array([0.0, -1.0, 0.0])
     x_sb = np.cross(y_sl, n_sb)
-    sh_world_lb = np.array([metrics["hs"] + sl_gap_x, -(y_off + sl_gap_y), metrics["y_sh"] - b_shift[1]])
-    local_crown_b = np.array([0.0, sleeve_length]) - lsb_shift
+    sh_world_lb = np.array([crown_x, -(y_off + sl_gap_y), metrics["y_sh"] - b_shift[1]])
+    local_crown_b = crown - lsb_shift
     origin_lsb = sh_world_lb - local_crown_b[0] * x_sb - local_crown_b[1] * y_sl
     lsb.placement = _panel_placement(origin_lsb, x_sb, y_sl, n_sb)
 

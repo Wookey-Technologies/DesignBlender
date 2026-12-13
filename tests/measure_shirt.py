@@ -3,7 +3,8 @@
 
 Save the scene after Simulate stops with Stop When Settled enabled. Run with
 Blender -b shirt.blend --python-exit-code 1 --python tests/measure_shirt.py
-on the male (both unturned and turned 90 degrees), female and stocky forms.
+on the male (both unturned and turned 90 degrees), female and stocky forms,
+and a body with its arms straight out.
 Repeat with a pocket on the male and female. Full drapes take minutes.
 """
 from pathlib import Path
@@ -62,7 +63,14 @@ def check_fit(garment, mesh, x, vertices, triangles):
     assert gaps[4] < .04 * height, 'Waist hangs too far from the body'
     assert gaps[4] - (gaps[3] + gaps[5]) / 2 < .01 * height, 'Peak at the fifth button'
 
-    for name in ('Left Cuff', 'Right Cuff'):
+    for side in ('Left', 'Right'):
+        sleeve = pieces[side + ' Sleeve']
+        crown, = placed(sleeve, [max(sleeve.points.values(), key=lambda p: p[1])])
+        gap = skin.find_nearest(crown)[3]
+        print(side, 'sleeve cap above shoulder (mm)', round(1000 * gap, 1))
+        assert gap < .015 * height, side + ' sleeve cap stands up'
+
+        name = side + ' Cuff'
         cuff = pieces[name]
         arm = guides[cuff.placement.guide]
         own = mesh.vertex_piece == indices[name]

@@ -169,6 +169,7 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
             for(auto v:ids){bendEntries.emplace_back(v,id);for(auto w:ids)if(v!=w)links.emplace_back(v,w);}
         }
     }
+    findStraightStitches(arrangement);
     std::sort(topology.stitched.begin(),topology.stitched.end());
     topology.stitched.erase(std::unique(topology.stitched.begin(),topology.stitched.end()),topology.stitched.end());
     participation=makeCsr(checkedIndex(n),std::move(participationEntries));
@@ -217,10 +218,8 @@ void SeamModel::block(uint32_t v,const Soa3& x,Vec3& f,Mat3& h) const {
         if(s.side!=0){double k=s.stiffness*(.01+.99*progress)*stiffnessScale;
             for(const auto& row:surfaceStitchRows(s,x,progress)){Vec3 g{};for(unsigned i=0;i<8;++i)if(row.vertices[i]==v)g+=row.gradient[i];
                 f+=g*(-k*row.residual);h.addOuter(g,g,k);}continue;}
-        // A 0.2 mm numerical sewing reserve keeps distinct open-topology
-        // boundaries separated; quality always measures the authored gap.
         double k=s.stiffness*(.01+.99*progress)*stiffnessScale;
-        double gap=s.initialGap*(1-progress)+std::max(s.gap,.0002)*progress;
+        double gap=s.targetGap(progress);
         stitchBlock(s,v,x,gap,k*progress,f,h);
         double w=0;for(unsigned i=0;i<4;++i)if(s.vertices[i]==v)w+=s.weights[i];
         Vec3 d=difference(s,x)-unit(s.initialDifference)*gap;
@@ -236,7 +235,7 @@ void SeamModel::block(uint32_t v,const Soa3& x,Vec3& f,Mat3& h) const {
 double SeamModel::energy(const Soa3& x) const {
     double e=0;for(const auto& s:stitches){double k=s.stiffness*(.01+.99*progress)*stiffnessScale;
         if(s.side!=0){for(const auto& row:surfaceStitchRows(s,x,progress))e+=.5*k*row.residual*row.residual;continue;}
-        double gap=s.initialGap*(1-progress)+std::max(s.gap,.0002)*progress;
+        double gap=s.targetGap(progress);
         Vec3 d=difference(s,x)-unit(s.initialDifference)*gap;
         e+=stitchEnergy(s,x,gap,k*progress)+.5*k*(1-progress)*dot(d,d);}
     for(const auto& b:bends){std::array<Vec3,4> points;if(seamHingeGeometry(b,x,points)){double a=std::remainder(dihedral(points)-chains[b.chain].restAngle,2*3.14159265358979323846);e+=.5*b.stiffness*progress*stiffnessScale*a*a;}}
