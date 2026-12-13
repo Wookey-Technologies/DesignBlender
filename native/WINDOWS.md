@@ -94,8 +94,9 @@ above and run this command from the common parent folder.
 ```
 
 The checker runs `tests\package\smoke.py` against the installed extension.
-Expect the same garment checks and a clean exit. Then use **Edit > Preferences
-> Get Extensions > menu > Install from Disk** to install the zip normally.
-Enable DesignBlender and try **Starters > T-shirt > Add** and **Simulate**
-on a fitting body. Inspect the sleeves, neckline and seams and run **Checks**.
+Expect the same garment checks and a clean exit. Then follow the README's
+[Install from Disk](../README.md#install-from-disk) steps and
+[drape a T-shirt on the test form](../README.md#try-it-on-a-simple-form).
+Inspect the sleeves, neckline and seams and run **Checks > Check Garment**.
+Use **File > Export > Sansar Garment (.glb)** and check that the file was saved.
 Record the Windows and Blender versions, test output and any install prompts.

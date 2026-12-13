@@ -68,7 +68,7 @@ or the shape before a simulation run.
 | **Stopped because the body changed** | Finish the body move or pose first, check placement, then start another run. Keep the body still during draping. |
 | **Stopped because the garment changed** | A pattern or garment change ended the run. Finish the edit, inspect the starting shape and restart. |
 | Garment scale is uneven, negative or has a scaled parent | Use equal positive Scale values on the garment parent object. Remove scaled parents or shear. Use Apply Size to Pattern for garment resizing. |
-| No cloth solver is available, or a library cannot load | Check that the installed package matches the platform and includes the solver. See [Building and installing](../../README.md#building-and-installing) and the linked packaging notes. |
+| No cloth solver is available, or a library cannot load | Check that the installed zip matches your computer. See [Install from Disk](../../README.md#install-from-disk) and the [packaging notes](../../native/PACKAGING.md). |
 
 ## Fit and appearance
 
