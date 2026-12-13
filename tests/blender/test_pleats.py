@@ -59,6 +59,22 @@ class PleatMeshTest(core_pleats.PleatTest):
         super().check(g)
         check_mesh(self, g)
 
+    def test_starting_the_outline_at_the_other_hem_keeps_the_box_pleat_rows(self):
+        g, piece, lid = review_panel(.01)
+        shaping.pleat(g, lid, .01, 'box', close='both')
+        piece = g.piece(piece.id)
+
+        def points():
+            mesh = check_mesh(self, g)
+            xy = mesh.rest[mesh.vertex_piece == mesh.pieces.index(piece.id)]
+            return sorted(map(tuple, xy.round(9)))
+
+        # The top and bottom edges run in opposite directions. Flipping
+        # the grid here can cross the layers before the first step.
+        original = points()
+        piece.outline = piece.outline[2:] + piece.outline[:2]
+        self.assertEqual(points(), original)
+
 
 class PleatCommandTest(unittest.TestCase):
     def setUp(self):

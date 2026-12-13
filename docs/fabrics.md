@@ -107,7 +107,9 @@ Those measurements use a regular test grid. In a pattern with straight
 sides, the mesh rows follow the first outline edge when it has at least
 one sample between its ends. Drafting the whole cut and its grain at
 another angle turns the rows with it. Changing Grain alone keeps the rows
-in place. Curves and short first segments keep the pattern's local axes.
+in place. For parallel, fully folded pleats, rows run across the folds
+so they stay in place when the first edge moves to the opposite hem.
+Other cuts with curves or short first segments keep the pattern's local axes.
 Different triangle layouts and particle spacings can change a tight fold.
 
 ## Drape and stretch checks
