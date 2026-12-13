@@ -190,7 +190,7 @@ def free_motion_damping():
     """Velocity decay per second, measured on a freely coasting sheet."""
     from .runner import STEP
 
-    # The sheet keeps 98.5% of its speed per step, above the settling range.
+    # The sheet keeps 98.5% of its speed per 1/120 second, above the settling range.
     return -math.log(.985) / STEP
 
 

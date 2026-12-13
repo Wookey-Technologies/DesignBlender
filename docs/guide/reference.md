@@ -707,8 +707,8 @@ when the values differ from all three presets. Choosing a preset resets all four
   before then, you keep the previous drape and its body record.
 - **Substeps per Second** sets how many steps advance one second of cloth
   motion. More steps give the cloth less distance to travel at once.
-  They also slow freely moving cloth more quickly. Use **120** to match
-  the damping exported to Sansar v2.
+  Air drag on freely moving cloth matches the damping exported to
+  Sansar v2 at every substep rate.
 - **Contact Iterations** sets how many times each step solves the fabric and
   its contacts together. Held bands and pulled surface stitches use special
   counts while sewing.

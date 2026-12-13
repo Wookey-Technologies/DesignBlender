@@ -2742,7 +2742,9 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
         if(constructionPending_){seams.progress=std::min(1.,seams.progress+dt/seams.duration);
             ++constructionSteps;constructionSeconds+=dt;}
         else seams.progress=fitSewnSeams?1:std::min(1.,seams.progress+dt/seams.duration);
-        const double stepVelocityRetention=(recovery||!trajectory.exact()||constructionPending_||(!fitSewnSeams&&!seams.stitches.empty()))?recoveryVelocityRetention:velocityRetention;
+        const bool recovering = recovery || !trajectory.exact() || constructionPending_ ||
+                                (!fitSewnSeams && !seams.stitches.empty());
+        const double stepVelocityRetention = recovering ? recoveryVelocityRetention : velocityRetention;
         double effVelRet = stepVelocityRetention;
         if(settleDamp&&dynamicEmaDisplacement.size()==positions.size()) {
             ++dynamicWarmStartSteps;
@@ -2768,7 +2770,10 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 effVelRet=std::min(stepVelocityRetention,.60+(stepVelocityRetention-.60)*dynamicWarmStartScale);
             }
         }
-        if(animatedBody && dt != 1./120)effVelRet=std::pow(effVelRet,120*dt);
+        // Free motion retains the same fraction of speed per second at every quality.
+        // Sewing and recovery still limit motion per step.
+        if ((animatedBody || !recovering) && dt != 1. / 120)
+            effVelRet = std::pow(effVelRet, 120 * dt);
         lastStepMaxDisplacement=0.;
         for (uint32_t v = 0; v < positions.size(); ++v)
             if (topology.meshes[topology.vertexMesh[v]].active) {

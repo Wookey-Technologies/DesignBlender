@@ -114,6 +114,27 @@ class BlenderExportTest(unittest.TestCase):
             damping = self.read(path)[1]['fabrics'][0]['damping']
             self.assertAlmostEqual(np.exp(-damping * STEP), retained)
 
+    def test_free_drag_matches_export_at_each_quality_and_the_substep_limits(self):
+        g = d.new_garment('Free cloth')
+        g.particle_distance = .02
+        add_rectangle(g, 'Sheet', .2, .2)
+        mesh = meshing.build(g, cdt)
+        start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        damping = sansar_v2.prepare(g, mesh, start).extension['fabrics'][0]['damping']
+        for rate in (60, 110, 120, 150, 240):
+            with self.subTest(rate=rate):
+                sim = solver.backend().start(solver.cloth_input(g, mesh, start)[0])
+                self.addCleanup(sim.close)
+                # Coast well above the settling range for half a second.
+                for _ in range(rate // 2):
+                    sim.step(1 / rate)
+                sim.set_gravity(0)
+                sim.step(1 / rate)
+                initial = sim.motion()
+                for _ in range(rate // 2):
+                    sim.step(1 / rate)
+                self.assertAlmostEqual(sim.motion() / initial, np.exp(-damping / 2), delta=1e-4)
+
     def test_complete_garment_exports_checks_and_imports_as_ordinary_glb(self):
         g, look = full_garment()
         root, mesh = show(g)
