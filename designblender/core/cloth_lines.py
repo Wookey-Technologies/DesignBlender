@@ -33,6 +33,7 @@ class ClothLines:
         then stays where it is on this cloth until the garment is meshed again.
         """
         runs, fractions, triangles, weights = [], [], [], []
+        self.corners = {}
         count = 0
         for piece in garment.pieces:
             if piece.id not in pieces:
@@ -41,10 +42,12 @@ class ClothLines:
             if not len(own):
                 continue
             spacing = (piece.particle_distance or garment.particle_distance) / 3
-            paths = [("", piece.outline)] + [(line.id, line.edges) for line in piece.lines]
-            points, first = [], len(runs)
-            for line, edges in paths:
+            paths = [("", piece.outline, True)] + [(line.id, line.edges, line.closed) for line in piece.lines]
+            points = []
+            for line, edges, closed in paths:
+                corners = []
                 for edge in edges:
+                    corners.append((count, (edge.id, 0.0)))
                     curve = _made_curve(piece, edge, made)
                     steps = int(np.clip(np.ceil(curves.length(curve) / spacing), 2, _MAX_SAMPLES))
                     part = np.linspace(0, 1, steps + 1)
@@ -52,6 +55,9 @@ class ClothLines:
                     fractions.append(part)
                     runs.append(Run(edge.id, piece.id, line, count, count + len(part)))
                     count += len(part)
+                if edges and not closed:
+                    corners.append((count - 1, (edges[-1].id, 1.0)))
+                self.corners[piece.id, line] = corners
             found, bary = on_cloth(flat[own], np.concatenate(points))
             triangles.append(own[found])
             weights.append(bary)
@@ -88,42 +94,78 @@ class ClothLines:
             run = self.by_edge[item]
             return [positions[run.start:run.stop]]
         if item in self.sides:
-            return [self._part(positions, self.by_edge[s.edge], *sorted((s.start, s.end)))
-                    for s in self.sides[item] if s.edge in self.by_edge]
+            return [self.part(positions, s) for s in self.sides[item] if s.edge in self.by_edge]
         return [positions[r.start:r.stop] for r in self.runs if r.line == item]
 
-    def _part(self, positions, run, low, high):
+    def position(self, positions, place):
+        """One pattern place (edge, fraction) on the displayed cloth."""
+        edge, fraction = place
+        run = self.by_edge[edge]
+        along = self.fractions[run.start:run.stop]
+        own = positions[run.start:run.stop]
+        return np.array([np.interp(fraction, along, axis) for axis in own.T])
+
+    def part(self, positions, span):
+        """Polyline of a span, in sewing order, including both exact ends."""
+        run = self.by_edge[span.edge]
+        low, high = sorted((span.start, span.end))
         along = self.fractions[run.start:run.stop]
         own = positions[run.start:run.stop]
         inside = (along > low) & (along < high)
-        ends = [[np.interp(f, along, own[:, k]) for k in range(3)] for f in (low, high)]
-        return np.concatenate((ends[:1], own[inside], ends[1:]))
+        ends = [self.position(positions, (span.edge, f)) for f in (low, high)]
+        path = np.concatenate((ends[:1], own[inside], ends[1:]))
+        return path if span.start < span.end else path[::-1]
 
-    def near(self, screen, shown, pointer, radius):
-        """Edges close to the pointer: (distance, run, fraction, sample, weight), nearest first.
-
-        `screen` holds the samples in pixels and `shown` whether each is in front
-        of the viewer. The place on the edge is `weight` of the way from that
-        sample to the next.
-        """
-        a, b = screen[self.segments], screen[self.segments + 1]
+    def near(self, clip, size, pointer, radius):
+        """Keep nearby segments of the same edge until we know which are visible."""
+        rows, pixels, limits, depths = project_segments(clip, self.segments, size)
+        a, b = pixels.transpose(1, 0, 2)
         close = ((np.minimum(a, b) <= pointer + radius) & (np.maximum(a, b) >= pointer - radius)).all(axis=1)
-        close &= shown[self.segments] & shown[self.segments + 1]
-        rows = np.flatnonzero(close)
-        a, step = a[rows], b[rows] - a[rows]
+        a, step = a[close], b[close] - a[close]
         along = np.clip(((pointer - a) * step).sum(axis=1) / np.maximum((step * step).sum(axis=1), 1e-30), 0, 1)
         distance = np.linalg.norm(a + along[:, None] * step - pointer, axis=1)
-        best = {}
-        for i in np.argsort(distance, kind="stable"):
-            if distance[i] > radius:
-                break
-            run = int(self.segment_run[rows[i]])
-            if run not in best:
-                sample = int(self.segments[rows[i]])
+        # Undo the perspective divide, then map back to the unclipped segment.
+        w0, w1 = depths[close].T
+        along = along * w0 / ((1 - along) * w1 + along * w0)
+        first, last = limits[close].T
+        weights = first + along * (last - first)
+        result = []
+        for i, row in enumerate(rows[close]):
+            if distance[i] <= radius:
+                run = self.runs[self.segment_run[row]]
+                sample = int(self.segments[row])
                 low, high = self.fractions[sample:sample + 2]
-                best[run] = (float(distance[i]), self.runs[run], float(low + along[i] * (high - low)),
-                             sample, float(along[i]))
-        return list(best.values())
+                fraction = float(low + weights[i] * (high - low))
+                result.append((float(distance[i]), run, fraction, sample, float(weights[i])))
+        return result
+
+
+def project_segments(clip, segments, size):
+    """Clip segments to the view before dividing by w, for picking and drawing.
+
+    Return the surviving rows, their pixel endpoints, fractions and w values.
+    A segment can cross the view even when neither end is inside it.
+    """
+    a, b = clip[segments], clip[segments + 1]
+    first, last = np.zeros(len(a)), np.ones(len(a))
+    for axis in range(3):
+        for sign in (1, -1):
+            start = a[:, 3] + sign * a[:, axis]
+            end = b[:, 3] + sign * b[:, axis]
+            outside = start < 0
+            last[outside & (end < 0)] = -1
+            cross = outside != (end < 0)
+            if cross.any():
+                t = np.zeros(len(a))
+                t[cross] = start[cross] / (start[cross] - end[cross])
+                np.maximum(first, t, out=first, where=cross & outside)
+                np.minimum(last, t, out=last, where=cross & ~outside)
+    rows = np.flatnonzero(first <= last)
+    limits = np.column_stack((first[rows], last[rows]))
+    points = a[rows, None] + limits[..., None] * (b[rows] - a[rows])[:, None]
+    depths = points[:, :, 3]
+    pixels = (points[:, :, :2] / depths[..., None] + 1) * .5 * size
+    return rows, pixels, limits, depths
 
 
 def _made_curve(piece, edge, made):

@@ -89,55 +89,76 @@ def path_spans(garment, start, end, forward):
     return spans
 
 
-def walk_path(garment, start, distance, forward):
-    """Place `(edge_id, fraction)` reached after walking `distance` meters from `start`.
+class Path:
+    """Measure an outline or internal line once while choosing seam endpoints."""
 
-    Limited by a full turn on a closed path, or by the end of an open line.
-    """
-    piece, edges, closed, i = _find_path(garment, start[0])
-    fraction = _check_fraction(start[1])
-    if not isinstance(distance, (int, float)) or not math.isfinite(distance) or distance < 0.0:
-        raise EditError("Distance must not be negative")
-    distance = float(distance)
-    if distance == 0.0:
-        return edges[i].id, fraction
-    lengths = [curves.length(edge_curve(piece, e)) for e in edges]
-    total = sum(lengths)
-    if total <= 0.0:
-        raise EditError("The path has no length")
-    here = sum(lengths[:i]) + fraction * lengths[i]
-    if closed:
-        if distance >= total - 1e-12:
-            return edges[i].id, fraction
-        target = (here + distance) % total if forward else (here - distance) % total
-    else:
-        if forward:
-            if here + distance >= total - 1e-12:
-                return edges[-1].id, 1.0
-            target = here + distance
-        else:
-            if here - distance <= 1e-12:
-                return edges[0].id, 0.0
-            target = here - distance
-    acc = 0.0
-    for edge, size in zip(edges, lengths):
-        if target <= acc + size + 1e-12:
-            part = min(max((target - acc) / size, 0.0), 1.0) if size > 0 else 0.0
-            return edge.id, float(part)
-        acc += size
-    return edges[-1].id, 1.0
+    def __init__(self, garment, edge_id):
+        piece, self.edges, self.closed, _ = _find_path(garment, edge_id)
+        self.index = {edge.id: i for i, edge in enumerate(self.edges)}
+        self.lengths = [curves.length(edge_curve(piece, e)) for e in self.edges]
+        self.offsets = [0.]
+        for length in self.lengths:
+            self.offsets.append(self.offsets[-1] + length)
+        self.total = self.offsets[-1]
+
+    def _at(self, place):
+        if place[0] not in self.index:
+            raise EditError("Start and end must be on the same outline or internal line")
+        i = self.index[place[0]]
+        return self.offsets[i] + _check_fraction(place[1]) * self.lengths[i]
+
+    def length(self, spans):
+        return sum(self.lengths[self.index[s.edge]] * abs(s.end - s.start) for s in spans)
+
+    def limit(self, start, forward):
+        here = self._at(start)
+        if self.closed:
+            return float(self.total)
+        return float(self.total - here if forward else here)
+
+    def walk(self, start, distance, forward):
+        here = self._at(start)
+        if not isinstance(distance, (int, float)) or not math.isfinite(distance) or distance < 0.0:
+            raise EditError("Distance must not be negative")
+        if distance == 0.0:
+            return start[0], float(start[1])
+        if self.total <= 0.0:
+            raise EditError("The path has no length")
+        target = here + distance if forward else here - distance
+        if self.closed:
+            if distance >= self.total - 1e-12:
+                return start[0], float(start[1])
+            target %= self.total
+        elif forward and target >= self.total - 1e-12:
+            return self.edges[-1].id, 1.0
+        elif not forward and target <= 1e-12:
+            return self.edges[0].id, 0.0
+        for i, size in enumerate(self.lengths):
+            if target <= self.offsets[i + 1] + 1e-12:
+                part = min(max((target - self.offsets[i]) / size, 0.0), 1.0) if size > 0 else 0.0
+                return self.edges[i].id, float(part)
+        return self.edges[-1].id, 1.0
+
+    def distance(self, start, end, forward):
+        delta = self._at(end) - self._at(start)
+        dist = delta if forward else -delta
+        if self.closed:
+            dist %= self.total
+            if dist <= 1e-9 or self.total - dist <= 1e-9:
+                return 0.0
+        elif dist < -1e-9:
+            return None
+        return float(max(0.0, dist))
+
+
+def walk_path(garment, start, distance, forward):
+    """Walk at most one turn on a closed path, or to the end of an open line."""
+    return Path(garment, start[0]).walk(start, distance, forward)
 
 
 def max_walk_distance(garment, start, forward):
     """Maximum distance walkable from `start` in `forward` before a full turn or open end."""
-    piece, edges, closed, i = _find_path(garment, start[0])
-    fraction = _check_fraction(start[1])
-    lengths = [curves.length(edge_curve(piece, e)) for e in edges]
-    total = sum(lengths)
-    if closed:
-        return float(total)
-    here = sum(lengths[:i]) + fraction * lengths[i]
-    return float(total - here if forward else here)
+    return Path(garment, start[0]).limit(start, forward)
 
 
 def path_distance(garment, start, end, forward):
@@ -146,23 +167,8 @@ def path_distance(garment, start, end, forward):
     `distance` is 0 when start and end are the same place, and None when `end`
     lies behind `start` on an open line.
     """
-    piece, edges, closed, i_start = _find_path(garment, start[0])
-    _, end_edges, _, i_end = _find_path(garment, end[0])
-    if edges is not end_edges:
-        raise EditError("Start and end must be on the same outline or internal line")
-    lengths = [curves.length(edge_curve(piece, e)) for e in edges]
-    total = sum(lengths)
-    s_start = sum(lengths[:i_start]) + _check_fraction(start[1]) * lengths[i_start]
-    s_end = sum(lengths[:i_end]) + _check_fraction(end[1]) * lengths[i_end]
-    if closed:
-        dist = (s_end - s_start) % total if forward else (s_start - s_end) % total
-        if dist <= 1e-9 or total - dist <= 1e-9:
-            dist = 0.0
-        return float(dist), float(total), True
-    dist = (s_end - s_start) if forward else (s_start - s_end)
-    if dist < -1e-9:
-        return None, float(total), False
-    return float(max(0.0, dist)), float(total), False
+    path = Path(garment, start[0])
+    return path.distance(start, end, forward), float(path.total), path.closed
 
 
 def place_position(garment, place):

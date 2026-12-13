@@ -76,6 +76,9 @@ class DESIGNBLENDER_PT_selection(Panel):
         layout.operator("wm.tool_set_by_id", text="Select on Cloth", icon="RESTRICT_SELECT_OFF",
                         depress=select_tools._tool_active(context)).name = select_tools.SelectTool.bl_idname
         layout.operator("wm.tool_set_by_id", text="Draw on Cloth", icon="GREASEPENCIL").name = 'designblender.draw_cloth_tool'
+        row = layout.row(align=True)
+        row.operator("wm.tool_set_by_id", text="Sew Edges").name = "designblender.sew_cloth_tool"
+        row.operator("wm.tool_set_by_id", text="Sew Part").name = "designblender.sew_part_cloth_tool"
         names = select_tools.selection_names(garment)
         for name in names[:_MAX_NAMES]:
             layout.label(text=name)

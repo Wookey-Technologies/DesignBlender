@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Tools, commands and a panel for seams in the Pattern Editor."""
+"""Sewing on the pattern and on the 3D cloth."""
 
 import copy
 from functools import partial
@@ -9,7 +9,7 @@ import numpy as np
 from bpy.types import Operator, Panel, WorkSpaceTool
 
 from ..core import editing, picking, sewing
-from . import mirror_sewing, pattern_editor, state, store
+from . import animation, mirror_sewing, pattern_editor, state, store
 from .edit_tools import (
     Command, DESIGNBLENDER_OT_delete, PatternWorkSpaceTool, _EditTool, hover_keymap,
 )
@@ -60,7 +60,82 @@ def _snap_on_path(garment, path_edge_id, pointer, reach, snap, match_place=None)
     return place, pos, False
 
 
-class DESIGNBLENDER_OT_sew(mirror_sewing.SwitchKey, PatternTool, Operator):
+class Preview(pattern_editor.Drawing):
+    """Keep the same ordered spans for the pattern overlay and the 3D preview."""
+
+    def __init__(self, context, sides, point=None, snapped=False, typed="", lengths=None):
+        super().__init__()
+        self.root = state.root(context).session_uid
+        self.sides = [side for side in sides if side]
+        self.point, self.snapped, self.typed = point, snapped, typed
+        garment = state.garment(context)
+        self.lengths = lengths
+        pattern = any(area.ui_type == pattern_editor.TREE_TYPE
+                      for window in context.window_manager.windows for area in window.screen.areas)
+        self.mirror = mirror_sewing.preview(self if pattern else None, garment, *self.sides) if self.sides else ()
+        if not pattern:
+            return
+        owners = garment.edge_owners()
+        if len(self.sides) == 2:
+            pattern_editor.add_seam(self, *self.sides, owners, 5.0, _PREVIEW, partial(state.format_length, context))
+        elif self.sides:
+            (_, middle, _), length = pattern_editor.add_side(self, self.sides[0], owners, 5.0, _PREVIEW)
+            label = typed if typed and len(sides) == 1 else state.format_length(context, length)
+            self.labels.append((middle, label))
+        if point is not None:
+            self.points.append((np.array([sewing.place_position(garment, point)]), 7.0, _PREVIEW))
+
+
+class _Sew(mirror_sewing.SwitchKey, PatternTool):
+    start = None
+
+    @classmethod
+    def poll(cls, context):
+        from . import sew_cloth
+        return (pattern_editor.is_pattern_editor(context) and not animation.running()) or sew_cloth.can_sew(context)
+
+    def _read(self, context, event):
+        if pattern_editor.is_pattern_editor(context):
+            self.cloth = None
+            return super()._read(context, event)
+        from . import sew_cloth
+        self.shift, self.ctrl, self.alt = event.shift, event.ctrl, event.alt
+        self.cloth = sew_cloth.pick(context, event, self.start)
+        if self.cloth.error and event.type == "LEFTMOUSE" and event.value == "PRESS":
+            self.report({"WARNING"}, self.cloth.error)
+
+    def modal(self, context, event):
+        if animation.running():
+            return self.cancelled(context)
+        if self.cloth is not None:
+            root = state.root(context)
+            if root is None or root != self.cloth.root:
+                return self.cancelled(context)
+        return super().modal(context, event)
+
+    def _place(self, garment, snap=False):
+        if self.cloth is not None:
+            return self.cloth.snap()[0] if snap else self.cloth.place
+        return _pick_place(garment, self.pointer, self.reach, snap)
+
+    def _sew(self, context, a, b):
+        if animation.running():
+            return self.cancelled(context)
+        root = state.root(context)
+        garment = store.load(root)
+        try:
+            seam = mirror_sewing.sew(garment, a, b)
+        except editing.EditError as error:
+            self.report({"WARNING"}, str(error))
+            return self.cancelled(context)
+        store.save(root, garment)
+        state.garment(context)
+        state.selection.clear()
+        state.selection.add(seam.id)
+        return self.finish(context)
+
+
+class DESIGNBLENDER_OT_sew(_Sew, Operator):
     """Click an edge, then the edge to sew it to"""
 
     bl_idname = "designblender.sew"
@@ -79,10 +154,10 @@ class DESIGNBLENDER_OT_sew(mirror_sewing.SwitchKey, PatternTool, Operator):
     def edge_under(self, context):
         """The span that a click would add to the current side, or None."""
         garment = state.garment(context)
-        hit = picking.pick(garment, self.pointer, self.reach, kinds=("edge",))
-        if hit is None or any(span.edge == hit.id for side in self.sides for span in side):
+        place = self._place(garment)
+        if place is None or any(span.edge == place[0] for side in self.sides for span in side):
             return None
-        return sewing.continue_side(garment, self.sides[-1], hit.id, hit.fraction)
+        return sewing.continue_side(garment, self.sides[-1], *place)
 
     def press(self, context):
         span = self.edge_under(context)
@@ -97,44 +172,25 @@ class DESIGNBLENDER_OT_sew(mirror_sewing.SwitchKey, PatternTool, Operator):
         if len(self.sides) == 1:
             self.sides.append([])
             return None
-        root = state.root(context)
-        garment = store.load(root)
-        try:
-            seam = mirror_sewing.sew(garment, *self.sides)
-        except editing.EditError as error:
-            self.report({"WARNING"}, str(error))
-            return self.cancelled(context)
-        store.save(root, garment)
-        state.garment(context)
-        state.selection.clear()
-        state.selection.add(seam.id)
-        return self.finish(context)
+        return self._sew(context, *self.sides)
 
     def back(self, context):
+        if not self.sides[0]:
+            return self.cancelled(context)
         if not self.sides[-1]:
             self.sides.pop()
         self.sides[-1].pop()
         return None if self.sides[0] else self.cancelled(context)
 
     def preview(self, context):
-        owners = state.garment(context).edge_owners()
-        drawing = pattern_editor.Drawing()
         span = self.edge_under(context)
         shown = [list(side) for side in self.sides]
         if span is not None:
             shown[-1].append(span)
-        if shown[0]:
-            mirror_sewing.preview(drawing, state.garment(context), *shown)
-        if len(shown) == 2 and shown[1]:
-            pattern_editor.add_seam(
-                drawing, *shown, owners, 5.0, _PREVIEW, partial(state.format_length, context))
-        elif shown[0]:
-            (_, middle, _), length = pattern_editor.add_side(drawing, shown[0], owners, 5.0, _PREVIEW)
-            drawing.labels.append((middle, state.format_length(context, length)))
-        return drawing
+        return Preview(context, shown)
 
 
-class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
+class DESIGNBLENDER_OT_sew_part(_Sew, Operator):
     """Click the start and end of each side along an outline or internal line"""
 
     bl_idname = "designblender.sew_part"
@@ -151,20 +207,27 @@ class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
         self.last_dist = 0.0
         self._first_state = None
         garment = state.garment(context)
-        if garment is None or _pick_place(garment, self.pointer, self.reach, not self.ctrl) is None:
+        if garment is None or self._place(garment, not self.ctrl) is None:
             return self.cancelled(context)
         return None
 
     def _update_direction(self, garment):
         if self.start is None:
             return
-        start_pos = sewing.place_position(garment, self.start)
-        dist_to_start = float(np.hypot(*(self.pointer - start_pos)))
-        proj, _, _ = sewing.nearest_on_path(garment, self.start[0], self.pointer)
-        d_fwd, total, closed = sewing.path_distance(garment, self.start, proj, True)
-        d_bwd, _, _ = sewing.path_distance(garment, self.start, proj, False)
+        if self.cloth is not None:
+            if self.cloth.place is None:
+                return
+            proj = self.cloth.place
+            dist_to_start, reach = self.cloth.distance(self.start), self.cloth.reach
+        else:
+            start_pos = sewing.place_position(garment, self.start)
+            dist_to_start, reach = float(np.hypot(*(self.pointer - start_pos))), self.reach
+            proj, _, _ = sewing.nearest_on_path(garment, self.start[0], self.pointer)
+        d_fwd = self.path.distance(self.start, proj, True)
+        d_bwd = self.path.distance(self.start, proj, False)
+        total = self.path.total
 
-        if not closed:
+        if not self.path.closed:
             if d_fwd is not None and d_fwd > 1e-6:
                 self.forward = True
                 self.last_dist = d_fwd
@@ -173,7 +236,7 @@ class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
                 self.last_dist = d_bwd
             return
 
-        if self.forward is not None and self.last_dist < 0.5 * total and dist_to_start <= self.reach * 0.5:
+        if self.forward is not None and self.last_dist < 0.5 * total and dist_to_start <= reach * 0.5:
             self.forward = None
             self.last_dist = 0.0
             return
@@ -197,12 +260,12 @@ class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
         forward = self.forward
         if forward is None:
             if typed is not None and typed > 0:
-                forward = sewing.max_walk_distance(garment, self.start, True) > 1e-9
+                forward = self.path.limit(self.start, True) > 1e-9
             else:
                 return None, None, False
 
         if typed is not None and typed > 0:
-            end = sewing.walk_path(garment, self.start, typed, forward)
+            end = self.path.walk(self.start, typed, forward)
             try:
                 spans = sewing.path_spans(garment, self.start, end, forward)
             except editing.EditError:
@@ -210,18 +273,25 @@ class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
             return spans, sewing.place_position(garment, end), False
 
         match_place = None
-        _, total, closed = sewing.path_distance(garment, self.start, self.start, forward)
+        total, closed = self.path.total, self.path.closed
         if self.sides and not self.ctrl:
-            target_len = sewing.side_length(garment, self.sides[0])
-            limit = sewing.max_walk_distance(garment, self.start, forward)
+            target_len = self.first_length
+            limit = self.path.limit(self.start, forward)
             if target_len <= limit + 1e-9:
                 is_full = closed and abs(target_len - total) <= 1e-9
                 if not is_full or self.last_dist >= 0.5 * total:
-                    match_place = sewing.walk_path(garment, self.start, target_len, forward)
+                    match_place = self.path.walk(self.start, target_len, forward)
 
-        end, end_pos, snapped = _snap_on_path(
-            garment, self.start[0], self.pointer, self.reach, not self.ctrl, match_place)
-        dist, total, closed = sewing.path_distance(garment, self.start, end, forward)
+        if self.cloth is not None:
+            # Backspace can restore the first path while the mouse is still on the second.
+            if self.cloth.place is None or self.cloth.place[0] not in self.path.index:
+                return None, None, False
+            end, snapped = (self.cloth.place, False) if self.ctrl else self.cloth.snap(match_place)
+            end_pos = sewing.place_position(garment, end)
+        else:
+            end, end_pos, snapped = _snap_on_path(
+                garment, self.start[0], self.pointer, self.reach, not self.ctrl, match_place)
+        dist = self.path.distance(self.start, end, forward)
         if dist is None:
             return None, None, False
         if dist <= 1e-9 and not (closed and self.last_dist >= 0.5 * total):
@@ -238,10 +308,11 @@ class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
     def press(self, context):
         garment = state.garment(context)
         if self.start is None:
-            place = _pick_place(garment, self.pointer, self.reach, not self.ctrl)
+            place = self._place(garment, not self.ctrl)
             if place is None:
                 return None
             self.start = place
+            self.path = sewing.Path(garment, place[0])
             self.forward = None
             self.last_dist = 0.0
             self.typed = ""
@@ -259,25 +330,15 @@ class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
         if not spans:
             return None
         if not self.sides:
-            self._first_state = (self.start, self.forward, self.last_dist)
+            self.first_length = self.path.length(spans)
+            self._first_state = (self.start, self.forward, self.last_dist, self.path)
             self.sides.append(spans)
             self.start = None
             self.forward = None
             self.last_dist = 0.0
             self.typed = ""
             return None
-        root = state.root(context)
-        garment = store.load(root)
-        try:
-            seam = mirror_sewing.sew(garment, self.sides[0], spans)
-        except editing.EditError as error:
-            self.report({"WARNING"}, str(error))
-            return self.cancelled(context)
-        store.save(root, garment)
-        state.garment(context)
-        state.selection.clear()
-        state.selection.add(seam.id)
-        return self.finish(context)
+        return self._sew(context, self.sides[0], spans)
 
     def back(self, context):
         if self.start is not None:
@@ -289,38 +350,24 @@ class DESIGNBLENDER_OT_sew_part(mirror_sewing.SwitchKey, PatternTool, Operator):
             return self.cancelled(context)
         if self.sides:
             self.sides.pop()
-            self.start, self.forward, self.last_dist = self._first_state
+            self.start, self.forward, self.last_dist, self.path = self._first_state
             return None
         return self.cancelled(context)
 
     def preview(self, context):
-        garment = state.garment(context)
-        owners = garment.edge_owners()
-        drawing = pattern_editor.Drawing()
         spans, end_pos, snapped = self._current_spans(context)
-        if self.sides or spans:
-            mirror_sewing.preview(drawing, garment, *self.sides, *([spans] if spans else []))
-        if self.sides:
-            if spans:
-                pattern_editor.add_seam(
-                    drawing, self.sides[0], spans, owners, 5.0, _PREVIEW, partial(state.format_length, context))
-                if self.typed:
-                    drawing.labels.append((end_pos + np.array([0.0, self.reach * 2]), self.typed))
-            else:
-                (_, middle, _), length = pattern_editor.add_side(drawing, self.sides[0], owners, 5.0, _PREVIEW)
-                drawing.labels.append((middle, state.format_length(context, length)))
-        elif spans:
-            (_, middle, _), length = pattern_editor.add_side(drawing, spans, owners, 5.0, _PREVIEW)
-            drawing.labels.append((middle, self.typed or state.format_length(context, length)))
-
-        if self.start is not None:
-            drawing.points.append((np.array([sewing.place_position(garment, self.start)]), 7.0, _PREVIEW))
-            if end_pos is not None:
-                drawing.points.append((np.array([end_pos]), 9.0 if snapped else 7.0, _PREVIEW))
+        if self.start is None and self.cloth is not None and not self.ctrl:
+            point, snapped = self.cloth.snap()
         else:
-            place = _pick_place(garment, self.pointer, self.reach, not self.ctrl)
-            if place is not None:
-                drawing.points.append((np.array([sewing.place_position(garment, place)]), 7.0, _PREVIEW))
+            point = self.start or self._place(state.garment(context), not self.ctrl)
+        lengths = [self.first_length] if self.sides else []
+        if spans:
+            lengths.append(self.path.length(spans))
+        drawing = Preview(context, [*self.sides, spans], point, snapped, self.typed, lengths)
+        if end_pos is not None:
+            drawing.points.append((np.array([end_pos]), 9.0 if snapped else 7.0, _PREVIEW))
+            if self.sides and self.typed and self.cloth is None:
+                drawing.labels.append((end_pos + np.array([0.0, self.reach * 2]), self.typed))
         return drawing
 
 

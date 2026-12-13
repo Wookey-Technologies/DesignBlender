@@ -74,6 +74,33 @@ class SelectClothTest(unittest.TestCase):
         path = shown.lines.paths(shown.samples, g.seams[0].id)[0]
         self.assertAlmostEqual(np.linalg.norm(path[-1] - path[0]), .3, places=4)
 
+    def test_sewing_fractions_and_direction_follow_the_pattern_in_perspective(self):
+        g = document.new_garment("Tilted panel")
+        piece = add_rectangle(g, "Panel", .5, .4)
+        edge = piece.outline[0].id
+        root, obj, mesh = self.show(g)
+        x, y = mesh.rest.T
+        shape_object.move(obj, np.column_stack((x, y, 2 * x)))
+        bpy.context.view_layer.update()
+        area = next(a for a in bpy.context.screen.areas if a.type == "VIEW_3D")
+        region = SimpleNamespace(width=1000, height=1000, x=0, y=0)
+        # A camera at z=2. Screen x depends on depth as well as pattern x.
+        view = SimpleNamespace(is_perspective=True, perspective_matrix=Matrix(
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, -1, 2))))
+        def ray(region, view, x, y):
+            return Vector((0, 0, 2)), Vector((x / 500 - 1, y / 500 - 1, -1)).normalized()
+        fraction = .731
+        event = SimpleNamespace(mouse_x=500 + 500 * .5 * fraction / (2 - fraction), mouse_y=500)
+        with bpy.context.temp_override(area=area), patch.object(cloth_drag, "ray", ray), \
+                patch.object(cloth_drag, "view_at", return_value=(area, region, view)):
+            pick = cloth_view.EdgePick(bpy.context, root, event)
+        self.assertEqual(pick.place[0], edge)
+        self.assertAlmostEqual(pick.place[1], fraction, places=6)
+        shown = lookup(root)
+        part = shown.lines.part(shown.samples, document.Span(edge, fraction, .125))
+        np.testing.assert_allclose(part[[0, -1]], [[.5 * fraction, 0, fraction], [.0625, 0, .125]], atol=1e-6)
+        self.assertTrue((np.diff(part[:, 0]) < 0).all())
+
     def test_lookup_follows_pose_and_new_lines_without_meshing_again(self):
         g = two_panels()
         root, obj, mesh = self.show(g)
