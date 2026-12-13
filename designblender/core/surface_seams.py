@@ -81,6 +81,20 @@ def separate(garment, mesh, positions, chains):
     return positions
 
 
+def rigid_frame(rest, target, normal=None):
+    """Closest free placement. A straight seam needs a front to set the tilt."""
+    flat = np.column_stack((rest, np.zeros(len(rest))))
+    center, goal = flat.mean(0), target.mean(0)
+    covariance = (flat-center).T @ (target-goal)
+    if normal is not None and np.linalg.matrix_rank(covariance, tol=1e-10) < 2:
+        covariance[2] += normal*max(np.sum((flat-center)**2), 1e-6)
+    u, _, vt = np.linalg.svd(covariance)
+    sign = np.eye(3)
+    sign[2, 2] = np.linalg.det(u @ vt)
+    rotation = (u @ sign @ vt).T
+    return rotation, goal-rotation @ center
+
+
 def placements(garment, mesh, positions, selected, world_to_local=None):
     """Fit selected pieces to sewn lines; convert meter gaps to the positions' frame."""
     groups = {}
@@ -98,18 +112,10 @@ def placements(garment, mesh, positions, selected, world_to_local=None):
             groups.setdefault(pid, []).append((mesh.rest[attached], positions[base]+offset, front))
     result = {}
     for pid, rows in groups.items():
-        flat = np.column_stack((np.concatenate([r[0] for r in rows]), np.zeros(sum(len(r[0]) for r in rows))))
+        flat = np.concatenate([r[0] for r in rows])
         target = np.concatenate([r[1] for r in rows])
-        center, goal = flat.mean(0), target.mean(0)
-        covariance = (flat-center).T @ (target-goal)
         normal = np.mean([r[2] for r in rows], axis=0)
-        if np.linalg.matrix_rank(covariance, tol=1e-10) < 2:
-            covariance[2] += normal*max(np.sum((flat-center)**2), 1e-6)
-        u, _, vt = np.linalg.svd(covariance)
-        sign = np.eye(3)
-        sign[2, 2] = np.linalg.det(u @ vt)
-        rotation = (u @ sign @ vt).T
-        result[pid] = rotation, goal-rotation @ center
+        result[pid] = rigid_frame(flat, target, normal)
     if not result:
         raise MeshError("Select a piece sewn to an internal line on another piece first.")
     return result
