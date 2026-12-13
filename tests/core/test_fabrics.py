@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
+import json
 import math
 import unittest
 
@@ -10,17 +11,17 @@ from samples import add_rectangle, pair_up, two_panels
 
 # The fabrics of the first release. Garments and the guide rely on them.
 _FIRST = {
-    "Cotton Poplin": (0.12, 3000, 3000, 25, 6e-6, 5e-6, 0.30, 0.0004, (0.82, 0.80, 0.76)),
-    "Linen": (0.16, 4000, 3500, 25, 1.2e-5, 1e-5, 0.35, 0.0005, (0.64, 0.56, 0.42)),
-    "Silk Satin": (0.09, 2500, 2000, 12, 3e-6, 2e-6, 0.20, 0.0003, (0.76, 0.66, 0.58)),
-    "Chiffon": (0.04, 1500, 1500, 6, 1e-6, 1e-6, 0.25, 0.0003, (0.70, 0.65, 0.78)),
-    "Wool Suiting": (0.26, 3000, 2500, 30, 1.2e-5, 9e-6, 0.35, 0.0006, (0.10, 0.11, 0.13)),
-    "Denim": (0.40, 6000, 4500, 80, 4.5e-5, 3e-5, 0.40, 0.0010, (0.06, 0.11, 0.26)),
-    "Jersey Knit": (0.18, 400, 250, 60, 3e-6, 2.5e-6, 0.35, 0.0006, (0.28, 0.36, 0.42)),
-    "Leather": (0.70, 8000, 8000, 2000, 1.5e-4, 1.5e-4, 0.50, 0.0012, (0.18, 0.08, 0.04)),
+    "Cotton Poplin": (0.12, 3000, 3000, 25, 6e-6, 5e-6, 0.30, 0.0004, (0.82, 0.80, 0.76), 0.50),
+    "Linen": (0.16, 4000, 3500, 25, 1.2e-5, 1e-5, 0.35, 0.0005, (0.64, 0.56, 0.42), 0.60),
+    "Silk Satin": (0.09, 2500, 2000, 12, 3e-6, 2e-6, 0.20, 0.0003, (0.76, 0.66, 0.58), 0.00),
+    "Chiffon": (0.04, 1500, 1500, 6, 1e-6, 1e-6, 0.25, 0.0003, (0.70, 0.65, 0.78), 0.05),
+    "Wool Suiting": (0.26, 3000, 2500, 30, 1.2e-5, 9e-6, 0.35, 0.0006, (0.10, 0.11, 0.13), 0.10),
+    "Denim": (0.40, 6000, 4500, 80, 4.5e-5, 3e-5, 0.40, 0.0010, (0.06, 0.11, 0.26), 0.95),
+    "Jersey Knit": (0.18, 400, 250, 60, 3e-6, 2.5e-6, 0.35, 0.0006, (0.28, 0.36, 0.42), 0.00),
+    "Leather": (0.70, 8000, 8000, 2000, 1.5e-4, 1.5e-4, 0.50, 0.0012, (0.18, 0.08, 0.04), 0.45),
 }
 _FIELDS = ("density", "stretch_warp", "stretch_weft", "shear", "bend_warp", "bend_weft",
-           "friction", "thickness", "color")
+           "friction", "thickness", "color", "buckling")
 
 
 class PresetsTest(unittest.TestCase):
@@ -33,6 +34,42 @@ class PresetsTest(unittest.TestCase):
             self.assertTrue(all(0.0 <= c <= 1.0 for c in fab.color))
         document.validate(g)
         self.assertEqual(document.loads(document.dumps(g)), g)
+
+    def test_older_drapes_keep_the_original_mean_without_buckling(self):
+        g = document.new_garment("Old denim")
+        f = fabrics.add_fabric(g, "Denim")
+        data = json.loads(document.dumps(g))
+        self.assertEqual(data["schema_version"], 23)
+        for row in data["garment"]["fabrics"]:
+            del row["buckling"], row["legacy_bend"]
+        with self.assertRaisesRegex(document.DocumentError, "buckling"):
+            document.loads(json.dumps(data))
+        for version in (1, 21, 22):
+            data["schema_version"] = version
+            opened = document.loads(json.dumps(data))
+            old = opened.fabrics[1]
+            mean = (f.bend_warp + f.bend_weft) / 2
+            self.assertEqual((old.bend_warp, old.bend_weft, old.buckling), (mean, mean, 0))
+            self.assertEqual(document.loads(document.dumps(opened)), opened)
+        data["garment"]["fabrics"][1]["bend_weft"] = -1e-6
+        with self.assertRaisesRegex(document.DocumentError, "bend_weft"):
+            document.loads(json.dumps(data))
+
+    def test_old_interfacing_keeps_the_order_of_operations_after_resaving(self):
+        g = two_panels()
+        fabrics.apply_preset(g, g.default_fabric, "Cotton Poplin")
+        g.pieces[0].interfacing = document.Interfacing(bending=10)
+        data = json.loads(document.dumps(g))
+        data["schema_version"] = 22
+        row = data["garment"]["fabrics"][0]
+        del row["buckling"], row["legacy_bend"]
+        opened = document.loads(document.dumps(document.loads(json.dumps(data))))
+        f = opened.fabrics[0]
+        mean = (6e-6 * 10 + 5e-6 * 10) / 2
+        self.assertEqual(f.scaled_bend(10), (mean, mean))
+        fabrics.set_fabric(opened, f.id, bend_weft=3e-6)
+        self.assertEqual(f.scaled_bend(10), (f.bend_warp * 10, 3e-6 * 10))
+        self.assertIsNone(f.legacy_bend)
 
     def test_first_fabrics_keep_their_values(self):
         for name, values in _FIRST.items():
@@ -133,6 +170,11 @@ class FabricOperationsTest(unittest.TestCase):
             {"thickness": 0.0},
             {"bend_warp": -1e-6},
             {"bend_weft": math.nan},
+            {"buckling": -.01},
+            {"buckling": 1.01},
+            {"buckling": True},
+            {"buckling": None},
+            {"buckling": math.nan},
             {"friction": -0.1},
             {"color": (-0.1, 0.5, 0.5)},
             {"color": (0.5, 1.1, 0.5)},

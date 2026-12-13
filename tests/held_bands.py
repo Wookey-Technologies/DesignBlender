@@ -101,6 +101,16 @@ def skirt(distance=.02, ease=.03, fabric="Denim", body=None, gap=.02, offset=.01
     return garment, mesh, data, body
 
 
+def comparison_skirt(distance, body=None):
+    """The old solver used Denim's mean bend, with no buckling."""
+    garment, mesh, data, body = skirt(distance=distance, body=body)
+    denim = garment.fabrics[0]
+    denim.bend_warp = denim.bend_weft = 37.5e-6
+    denim.buckling = 0.
+    data, _ = solver.cloth_input(garment, mesh, data.positions)
+    return garment, mesh, data, body
+
+
 def advance(sim, steps):
     for _ in range(steps):
         sim.step(STEP)

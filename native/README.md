@@ -269,8 +269,7 @@ topology, detection, recovery, floor contact and the movement certificates.
 The adapter passes a fabric table and one fabric index per triangle (introduced in C ABI 5).
 Every triangle selects its piece's fabric, including the garment default.
 Density, warp and weft stretch, shear, and bending use those local values.
-As before, bending is isotropic: each fabric's warp and weft bending values
-are averaged before use. A vertex shared by sewn pieces carries the sum of
+A vertex shared by sewn pieces carries the sum of
 all incident triangle masses, each density times rest area divided by three.
 When an open seam closes, mixed-cloth velocities are combined by those
 masses. A light piece cannot give a heavy piece an equal share of its speed.
@@ -291,6 +290,26 @@ actual thickness against every piece's spacing; even a small thick piece
 raises the requirement for the garment. Clearance, Poisson contraction
 (`nuWeftWarp = .2`), gravity, air drag and settle damping also remain shared.
 
+Library 42 uses the bend across each edge. For a unit edge (x, y) in the
+triangle's (weft, warp) chart, the bend direction is (−y, x). We use
+`bendWarp x² + bendWeft y²`. Equal moduli use the original scalar directly.
+Each side uses its own chart before and after welding. Fit and Steam
+rebuild the weights from the updated rest lengths and areas.
+
+Buckling reduces the slope of the bending moment beyond 32 m⁻¹. The
+angular threshold t is that curvature times the two rest triangle areas
+summed and divided by hinge length. For signed angle change d from rest,
+cloth angular stiffness K and buckling b in [0, 1], the energy is
+
+```
+K / 2 × (d² − 0.98 b max(0, |d| − t)²).
+```
+
+The moment stays continuous with at least 2% of the original slope. Local
+steps and settling use the same positive secant stiffness. Buckling is
+reversible. It never reduces the extra stiffness of an authored fold.
+At a join, b is the mean of the two sides.
+
 At a boundary between fabrics, physical bending rigidity is the harmonic mean
 `2 Da Db / (Da + Db)`, treating the two half-width supports as springs in
 series. Either zero rigidity makes the join freely bendable. Equal fabrics
@@ -300,7 +319,7 @@ Each sewing chain stays in one piece on each side. Its closing stiffness uses
 the larger of the two fabrics' geometric-mean membrane stiffnesses. Authored
 folds retain their signed angle and existing extra crease stiffness.
 
-One-fabric inputs keep the original material and area arithmetic. A saved
+Equal bend values with zero buckling keep the original arithmetic. A saved
 pre-change reference gave exactly equal positions (maximum difference 0 m)
 for a hanging panel after 240 steps and internal/seam folds after 120 steps.
 

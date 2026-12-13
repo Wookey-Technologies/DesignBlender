@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT), str(ROOT/'tests')]
 from designblender.solver import sansar_clothfit
 from designblender import solver
 from designblender.core import steam
-from held_bands import skirt, STEP
+from held_bands import comparison_skirt, STEP
 from steam_samples import fill
 
 
@@ -30,7 +30,7 @@ def main():
         library.dbs_create = lambda _, create=create: create(1)
     report = {}
     for mode in ('plain', 'saved', 'live'):
-        garment, mesh, data, body = skirt(distance=.03)
+        garment, mesh, data, body = comparison_skirt(distance=.03)
         for piece in garment.pieces:
             fill(piece, 8, lambda p: float(np.clip(1-p[1]/.12, 0, 1)))
         if mode == 'saved':

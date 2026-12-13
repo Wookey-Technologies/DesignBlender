@@ -27,7 +27,7 @@ class PuckeringTest(unittest.TestCase):
         ids = [self.seam.id, line, self.b.outline[0].id]
         puckering.set_puckering(self.g, ids, **settings)
         data = json.loads(d.dumps(self.g))
-        self.assertEqual(data['schema_version'], 22)
+        self.assertEqual(data['schema_version'], 23)
         opened = d.loads(json.dumps(data))
         self.assertEqual(opened, self.g)
         self.assertEqual([i.pucker for i in puckering.targets(opened, ids)], [d.Pucker(**settings)] * 3)

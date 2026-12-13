@@ -112,6 +112,21 @@ class MeshingTest(unittest.TestCase):
         for chain in mesh.chains:
             np.testing.assert_allclose(mesh.rest[chain.a], mesh.rest[chain.b], atol=1e-6)
 
+    def test_mirrored_cuff_keeps_the_original_particle_rows(self):
+        from designblender.core import editing
+        g = new_garment("Cuffs")
+        outline = np.array([(0, 0), (.278, 0), (.278, .056), (0, .056)])
+        for name, sign in (("Left", 1), ("Right", -1)):
+            editing.add_polygon(g, name, outline * (sign, 1))
+        mesh = self.build(g)
+        # The cutter preserves the corner order. The interior grid above
+        # each hem must start from the same end, even on the clockwise cuff.
+        left, right = [mesh.rest[mesh.vertex_piece == i] for i in range(2)]
+        def interior(xy):
+            return xy[(abs(xy[:, 0]) < .138) & (abs(xy[:, 1]) < .027)]
+
+        np.testing.assert_allclose(interior(left), interior(right), atol=1e-7)
+
     def test_curved_edge_with_ease(self):
         g = two_panels()
         edge = g.pieces[1].outline[1]

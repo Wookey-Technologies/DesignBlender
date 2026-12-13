@@ -40,8 +40,26 @@ void FabricParameters::validate() const {
     double reciprocal=nuWeftWarp*warp/weft;
     if(!std::isfinite(nuWeftWarp)||!std::isfinite(reciprocal)||1-nuWeftWarp*reciprocal<1e-6)
         throw std::runtime_error("non-positive orthotropic compliance domain");
-    if(!std::isfinite(bending)||bending<0||bending>1e9||!std::isfinite(density)||density<=0||density>10000||
+    for(double rigidity:{bendWarp,bendWeft})if(!std::isfinite(rigidity)||rigidity<0||rigidity>1e9)
+        throw std::runtime_error("invalid bending stiffness");
+    if(!std::isfinite(buckling)||buckling<0||buckling>1)throw std::runtime_error("buckling outside [0,1]");
+    if(!std::isfinite(density)||density<=0||density>10000||
        !std::isfinite(friction)||friction<0||friction>2)throw std::runtime_error("invalid SI fabric parameters");
+}
+double FabricParameters::rigidityAcross(Vec3 edge) const {
+    if(bendWarp==bendWeft)return bendWeft;
+    // Curvature runs across the hinge. In (weft, warp), its normal is (-y, x).
+    double x2=edge.x*edge.x,y2=edge.y*edge.y;
+    if(!(x2+y2>0))throw std::runtime_error("missing grain direction at bending hinge");
+    return (bendWarp*x2+bendWeft*y2)/(x2+y2);
+}
+BendWeight BendWeight::fromRest(double cloth,double span,double buckling,double crease) {
+    // Span is the two rest areas divided by edge length. Only the cloth
+    // yields. A pressed fold keeps all of its extra angular stiffness.
+    constexpr double yieldCurvature=32; // inverse meters
+    double stiffness=cloth+crease;
+    double reduction=stiffness>0?.98*buckling*(cloth/stiffness):0;
+    return {stiffness,reduction,yieldCurvature*span};
 }
 FabricParameters fabricPreset(const std::string& name) {
     if(name=="COTTON")return {30000,50000,120,.2,2e-5,.2,.3};
@@ -91,27 +109,30 @@ static double angleDifference(double angle,double rest) {
     constexpr double pi=3.14159265358979323846;const double d=angle-rest;
     return std::abs(d)<=pi?d:std::remainder(d,2*pi);
 }
-void bendingBlock(const std::array<Vec3,4>& x,double restAngle,double stiffness,unsigned corner,
+void bendingBlock(const std::array<Vec3,4>& x,double restAngle,BendWeight bend,unsigned corner,
                   Vec3& force,Mat3& h,bool exactHessian,double* energy) {
     SpeedScope profile(SpeedKernel::Bending);
     std::array<Vec3,4> gradient{};double angle=dihedral(x,&gradient,corner);
     double delta=angleDifference(angle,restAngle);
-    if(energy)*energy=.5*stiffness*delta*delta;
+    if(energy)*energy=bend.energy(delta);
+    double stiffness=bend.effective(delta);
     force+=gradient[corner]*(-stiffness*delta);
-    h.addOuter(gradient[corner],gradient[corner],stiffness);
+    double tangent=exactHessian&&std::abs(delta)>bend.limit?bend.stiffness*(1-bend.reduction):stiffness;
+    h.addOuter(gradient[corner],gradient[corner],tangent);
     if(exactHessian&&std::abs(delta)>1e-14) {
         Mat3 curvature=angleCurvature(x,corner);
         for(unsigned j=0;j<3;++j)for(unsigned k=0;k<3;++k)
             h.a[j][k]+=stiffness*delta*.5*(curvature.a[j][k]+curvature.a[k][j]);
     }
 }
-double bendingEnergy(const std::array<Vec3,4>& x,double rest,double k) {
-    double d=angleDifference(dihedral(x),rest);return .5*k*d*d;
+double bendingEnergy(const std::array<Vec3,4>& x,double rest,BendWeight bend) {
+    return bend.energy(angleDifference(dihedral(x),rest));
 }
-double bendingWeight(const std::array<Vec3,4>& x,double rigidity) {
+double bendingWeight(const std::array<Vec3,4>& x,double rigidity,double& span) {
     double area2=length(cross(x[1]-x[0],x[2]-x[0]))+length(cross(x[3]-x[0],x[1]-x[0]));
     if(!std::isfinite(area2)||area2<1e-16||!std::isfinite(rigidity)||rigidity<0)
         throw std::runtime_error("invalid physical bending weight");
+    span=.5*area2/length(x[1]-x[0]);
     return rigidity*2*dot(x[1]-x[0],x[1]-x[0])/area2;
 }
 RestTriangle restTriangle(Vec3 a, Vec3 b, Vec3 c, double young, double nu) {

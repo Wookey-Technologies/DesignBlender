@@ -301,6 +301,10 @@ def draft_shirt(
 
     _set_garment_defaults(garment, "Cotton Poplin", color=(0.55, 0.66, 0.80))
     fabrics.set_fabric(garment, garment.default_fabric, name="Cotton Poplin")
+    if not shaping:
+        # Keep the straight shirt's original drape. A sharp fold in the
+        # extra cloth at the side can trap the seam at Preview spacing.
+        garment.fabrics[0].use_mean_bend()
     garment.particle_distance = round(min(max(0.021 * size, 0.002), 0.25), 4)
     fine = round(min(0.0095 * size, garment.particle_distance), 5)
     for piece in (collar_piece, left_stand, right_stand):

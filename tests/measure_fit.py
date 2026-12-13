@@ -16,7 +16,7 @@ from designblender.blender.delaunay import cdt
 from designblender.core import checks, editing, meshing
 from designblender.solver import sansar_clothfit
 from designblender.solver.runner import STEP, _FIT_RATE
-from held_bands import skirt
+from held_bands import comparison_skirt, skirt
 from measure_held_bands import body_distances, male_body
 from tangles import crossings as transverse_crossings
 
@@ -34,7 +34,7 @@ def unchanged(body):
     spec.loader.exec_module(main)
     main.LIBRARY = str(ROOT / 'build/main-native/designblender_solver.dylib')
     one_thread(main)
-    _, _, data, _ = skirt(distance=.02, body=body)
+    _, _, data, _ = comparison_skirt(distance=.02, body=body)
     a, b = main.start(data, [body]), sansar_clothfit.start(data, [body])
     costs = [[], []]
     try:

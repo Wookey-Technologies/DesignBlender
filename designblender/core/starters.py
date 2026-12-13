@@ -1677,7 +1677,7 @@ def draft_skirt(
     )
 
     _arrange_layout(garment, [[front_band, back_band], [front, back]])
-    _set_garment_defaults(garment, "Cotton Poplin", color=(0.16, 0.34, 0.48))
+    _set_garment_defaults(garment, "Linen", color=(0.16, 0.34, 0.48))
     document.validate(garment)
     return garment
 
@@ -1837,6 +1837,9 @@ def draft_sleeveless_top(
     _place_bodice_free(front, back, metrics, clearance=clearance)
     _arrange_layout(garment, [[front, back]])
     _set_garment_defaults(garment, "Cotton Poplin", color=(0.12, 0.42, 0.44))
+    # Keep the light shell's original round bend so a second top hangs
+    # the same way over a live or previously recorded layer.
+    fabrics.set_fabric(garment, garment.default_fabric, bend_warp=5.5e-6, bend_weft=5.5e-6, buckling=0.0)
     document.validate(garment)
     return garment
 

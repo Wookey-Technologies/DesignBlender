@@ -346,10 +346,12 @@ each step unloads the tightest contacts and lets the upper garment slip.
 
 Settling damping also needed a frame. It judges motion against the carried
 pose but slowed the cloth in the world, so a light garment resting on a moving
-cached one was dragged backward. With cached cloth it now slows only motion
-relative to the carry; the ordinary velocity retention still applies in the
-world. Other animation keeps its earlier damping, bit for bit, and so still has
-some of this drag.
+cached one was dragged backward. The same drag affected layers simulated
+together. With Cotton Poplin on both walking tops, their jacket differed
+from the cached run by a median 13.8 mm in the worst frame. For both live
+and cached layers, settling now slows only motion relative to the carry.
+Ordinary velocity retention still applies in the world. This brought the
+worst frame down to 6.5 mm. Single garments keep their earlier damping.
 
 The small native regressions fail independently without separation and without
 relative settling damping. A rising cached tent must lift a triangle resting

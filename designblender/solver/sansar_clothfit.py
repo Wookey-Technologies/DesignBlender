@@ -12,7 +12,7 @@ from . import SolverError, components
 from ..core import cloth_scale
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 40  # must equal dbs_version() in native/capi.cpp
+_VERSION = 42  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -20,7 +20,7 @@ _library = None
 
 class _Fabric(ct.Structure):
     _fields_ = [(name, ct.c_double) for name in
-                ("weft", "warp", "shear", "bending", "density", "friction", "thickness")]
+                ("weft", "warp", "shear", "bend_weft", "density", "friction", "thickness", "bend_warp", "buckling")]
 
 
 def _load():
@@ -236,10 +236,9 @@ class _Simulation:
             metric /= unit
         self._steam_scales = np.ones(m)
         self._steam_locked = np.all(data.locked[data.triangles], axis=1)
-        # The solver bends equally both ways, so use the average of the two.
         fabrics = (_Fabric * len(data.fabrics))(*[
-            _Fabric(f.stretch_weft, f.stretch_warp, f.shear, (f.bend_warp + f.bend_weft) / 2,
-                    f.density, f.friction, f.thickness / unit) for f in data.fabrics])
+            _Fabric(f.stretch_weft, f.stretch_warp, f.shear, f.bend_weft,
+                    f.density, f.friction, f.thickness / unit, f.bend_warp, f.buckling) for f in data.fabrics])
 
         self._session = self._library.dbs_create(threads)
         if not self._session:

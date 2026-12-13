@@ -160,7 +160,7 @@ def test_fabric_panel_slider_drag_undo_and_esc_restore(ui):
         orig_val = read_value()
         field = {"Garment Particle Distance": "garment_particle_distance", "Piece Grain": "piece_grain",
                  "Piece Particle Distance": "piece_particle_distance", "Fabric Density": "fabric_density",
-                 "Fabric Warp Bend": "fabric_bend_warp"}[name]
+                 "Fabric Warp Bend": "fabric_bend_warp", "Buckling": "fabric_buckling"}[name]
         _, y = yield from find_property(ui, sidebar, field)
         pos = yield from _find_slider(ui, sidebar, read_value, y, y - 1, dx=dx)
         assert pos is not None, f"Could not locate {name} slider"
@@ -216,7 +216,7 @@ def test_fabric_panel_slider_drag_undo_and_esc_restore(ui):
         lambda: ui.garment().piece(p1_id).particle_distance,
         y_grain - 10, max(y_grain - 80, sidebar.y + 40),
     )
-    # 4. Fabric Density and Warp Bend, under the closed behavior section.
+    # 4. Physical fields under the closed behavior section.
     state.selection.clear()
     sidebar.active_panel_category = "Fabric"
     yield
@@ -234,6 +234,11 @@ def test_fabric_panel_slider_drag_undo_and_esc_restore(ui):
     yield from check_slider(
         "Fabric Warp Bend",
         lambda: ui.garment().fabrics[0].bend_warp,
+        y_den - 40, sidebar.y + 40,
+    )
+    yield from check_slider(
+        "Buckling",
+        lambda: ui.garment().fabrics[0].buckling,
         y_den - 40, sidebar.y + 40,
     )
     _, y = yield from find_property(ui, sidebar, 'fabric_texture_width')

@@ -327,6 +327,42 @@ class HeldFrameRecordTest(unittest.TestCase):
         hold_record.read(self.obj, hold_record.key(garment, self.mesh, self.body), continued)
         np.testing.assert_array_equal(continued.holds[0].reference, self.data.holds[0].reference)
 
+    def test_band_key_survives_bend_migration_and_resave_but_not_a_fabric_edit(self):
+        old = json.loads(self.version_19_text())
+        for f in old["garment"]["fabrics"]:
+            del f["buckling"], f["legacy_bend"]
+        saved = json.dumps(old, sort_keys=True, indent=1, ensure_ascii=False)
+        self.root[store.PROPERTY] = saved
+        key = hold_record._key(saved, self.mesh, self.body)
+        garment = store.load(self.root)
+        garment.pieces[0].print_x = .032
+        store.save(self.root, garment)
+        opened = store.load(self.root)
+        self.assertEqual(key, hold_record.key(opened, self.mesh, self.body))
+        opened.fabrics[0].buckling = .5
+        self.assertNotEqual(key, hold_record.key(opened, self.mesh, self.body))
+
+    def test_editing_both_bends_in_json_drops_the_old_band_support(self):
+        old = json.loads(self.version_19_text())
+        fabric = old["garment"]["fabrics"][0]
+        del fabric["buckling"], fabric["legacy_bend"]
+        self.root[store.PROPERTY] = json.dumps(old)
+        garment = store.load(self.root)
+        key = hold_record.key(garment, self.mesh, self.body)
+        final = self.data.positions + (0, 0, .01)
+        hold_record.write(self.obj.data, key, self.data, final)
+        store.save(self.root, garment)
+        saved = json.loads(self.root[store.PROPERTY])
+        saved["garment"]["fabrics"][0].update(bend_warp=40e-6, bend_weft=40e-6)
+        self.root[store.PROPERTY] = json.dumps(saved)
+        edited = store.load(self.root)
+        continued, _ = solver.cloth_input(edited, self.mesh, final)
+        expected = continued.holds[0].reference.copy()
+        signature = hold_record.resume(self.obj, self.root[store.PROPERTY], edited,
+                                       self.mesh, self.body, continued)
+        self.assertNotEqual(signature, key)
+        np.testing.assert_array_equal(continued.holds[0].reference, expected)
+
     def test_v19_drape_resumes_with_original_band_frames(self):
         saved = self.version_19_text()
         self.root[store.PROPERTY] = saved

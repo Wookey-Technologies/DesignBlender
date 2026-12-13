@@ -67,7 +67,7 @@ class WorkflowPanelsTest(unittest.TestCase):
         panel.draw(SimpleNamespace(layout=layout), bpy.context)
         self.assertEqual(set(props), {'fabric_density', 'fabric_stretch_warp', 'fabric_stretch_weft',
                                     'fabric_shear', 'fabric_bend_warp', 'fabric_bend_weft',
-                                    'fabric_friction', 'fabric_thickness'})
+                                    'fabric_buckling', 'fabric_friction', 'fabric_thickness'})
         state.selection.clear()
         self.assertFalse(panel.poll(bpy.context))
 

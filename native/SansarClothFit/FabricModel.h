@@ -12,9 +12,11 @@ constexpr double creaseStiffness = .075;
 // reciprocity derives nuWarpWeft = nuWeftWarp * warp / weft.
 struct FabricParameters {
     double weft = 30000, warp = 50000, shear = 120, nuWeftWarp = .2;
-    double bending = 2e-5; // physical flexural rigidity per unit width, N m
+    double bendWeft = 2e-5; // physical flexural rigidity per unit width, N m
     double density = .2, friction = .3; // kg/m^2, dimensionless
     double bodySkinOffset = .0025; // m; particle/body clearance floor and OGC body-contact target inset
+    double bendWarp = bendWeft, buckling = 0;
+    double rigidityAcross(Vec3 edge) const;
     void validate() const;
 };
 // Two half-width supports bend in series; equal fabrics retain their rigidity.
@@ -22,6 +24,31 @@ inline double joinedRigidity(double a,double b) {
     return a==b?a:(a==0||b==0?0:2*a*b/(a+b));
 }
 FabricParameters fabricPreset(const std::string&);
+struct BendMaterial {
+    double rigidity = 0, buckling = 0;
+};
+inline BendMaterial joinedBend(BendMaterial a,BendMaterial b) {
+    return {joinedRigidity(a.rigidity,b.rigidity),.5*(a.buckling+b.buckling)};
+}
+// A hinge yields past a fixed rest curvature. The moment is continuous
+// and keeps a positive slope, even at maximum buckling.
+struct BendWeight {
+    double stiffness = 0, reduction = 0, limit = 0;
+    static BendWeight fromRest(double stiffness,double span,double buckling,double crease);
+    BendWeight scaled(double scale) const { return {stiffness*scale,reduction,limit}; }
+    // The secant gives the moment divided by angle, a positive weight
+    // for both the local solve and the coupled settling step.
+    double effective(double delta) const {
+        if(reduction==0||std::abs(delta)<=limit)return stiffness;
+        return stiffness*(1-reduction*(1-limit/std::abs(delta)));
+    }
+    double energy(double delta) const {
+        double e=.5*stiffness*delta*delta;
+        if(reduction==0||std::abs(delta)<=limit)return e;
+        double extra=std::abs(delta)-limit;
+        return e-.5*stiffness*reduction*extra*extra;
+    }
+};
 struct TriangleChart {
     std::array<Vec3,3> metric{}; // meters; x=weft, y=warp, z=0
     Vec3 weft{1,0,0}, warp{0,1,0}; // stored world frame for rest-metric resize
@@ -69,9 +96,9 @@ double spendRecoveryGuideBudget(std::vector<RecoveryGuideBudget>&, std::array<ui
 struct RecoveryGuideSpring { double energy = 0, stiffness = 0; };
 RecoveryGuideSpring recoveryGuideSpring(double stiffness, double forceCap, double distance);
 double dihedral(const std::array<Vec3,4>&, std::array<Vec3,4>* gradient = nullptr, unsigned gradientCorner = 4);
-void bendingBlock(const std::array<Vec3,4>&, double restAngle, double stiffness,
+void bendingBlock(const std::array<Vec3,4>&, double restAngle, BendWeight,
                   unsigned corner, Vec3& force, Mat3& hessian, bool exactHessian = false,
                   double* energy = nullptr);
-double bendingEnergy(const std::array<Vec3,4>&, double restAngle, double stiffness);
-double bendingWeight(const std::array<Vec3,4>& rest, double rigidity);
+double bendingEnergy(const std::array<Vec3,4>&, double restAngle, BendWeight);
+double bendingWeight(const std::array<Vec3,4>& rest, double rigidity, double& span);
 } // namespace SansarClothFit

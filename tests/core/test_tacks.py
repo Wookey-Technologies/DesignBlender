@@ -21,7 +21,7 @@ class TacksTest(unittest.TestCase):
     def test_roundtrip_and_older_files_have_no_tacks(self):
         tacks.add(self.g, self.a.id, (0, -.1), body=BODY, length=.02)
         self.assertEqual(doc.loads(doc.dumps(self.g)), self.g)
-        self.assertEqual(doc.SCHEMA_VERSION, 22)
+        self.assertEqual(doc.SCHEMA_VERSION, 23)
         for version in range(1, 19):
             data = json.loads(doc.dumps(self.g))
             data['schema_version'] = version

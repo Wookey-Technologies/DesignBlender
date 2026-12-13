@@ -6,7 +6,7 @@ import numpy as np
 
 from designblender import solver
 from designblender.blender.delaunay import cdt
-from designblender.core import meshing
+from designblender.core import editing, fabrics, lines, meshing
 from designblender.core.document import Fabric, Seam, Span, new_garment
 from designblender.solver import sansar_clothfit
 from samples import add_rectangle
@@ -77,6 +77,69 @@ class FabricTest(unittest.TestCase):
                 self.assertGreater(stretch[0] - 1, 5 * abs(stretch[1] - 1))
                 self.assertGreater(stretch[0], 1.001)
                 self.assertLess(abs(stretch[1] - 1), .0002)
+
+    def _overhang(self, fabric, grain=0):
+        # Clamp 20 mm of a 60 mm strip. Rows at 4 mm give the same
+        # bend lines in every cut, including across the clamp.
+        garment = new_garment("Overhang")
+        garment.fabrics, garment.default_fabric = [fabric], fabric.id
+        piece = add_rectangle(garment, "Strip", .06, .036)
+        piece.grain = grain
+        ids = np.arange(160).reshape(16, 10)
+        rest = np.indices(ids.shape).reshape(2, -1).T * .004
+        faces = []
+        for i, j in np.ndindex(15, 9):
+            a, b, c, d = ids[i, j], ids[i+1, j], ids[i+1, j+1], ids[i, j+1]
+            faces.extend([(a, b, c), (a, c, d)] if (i+j) % 2 else [(a, b, d), (b, c, d)])
+        mesh = meshing.GarmentMesh([piece.id], rest, np.zeros(len(rest), int), np.array(faces),
+                                   np.zeros(len(faces), int), [], {})
+        data, _ = solver.cloth_input(garment, mesh, np.column_stack([rest, np.zeros(len(rest))]))
+        data.locked = rest[:, 0] <= .02
+        points = solver.backend().settle_swatch(data)[ids].mean(axis=1)
+        x, _, z = points[6] - points[5]
+        return -points[-1, 2], np.degrees(np.arctan2(-z, x))
+
+    def test_bias_cut_changes_sag_with_isotropic_stretch(self):
+        fabric = Fabric("strip", "Strip", density=.18, shear=1250, bend_warp=.00018, bend_weft=3e-6)
+        weft, bias, warp = [self._overhang(fabric, angle)[0] for angle in (0, np.pi/4, np.pi/2)]
+        self.assertGreater(weft, bias + .015)
+        self.assertGreater(bias, warp + .002)
+
+    def test_turning_a_drafted_strip_and_its_grain_together_keeps_the_drape(self):
+        def drop(angle, bias, clamp_line):
+            g = new_garment("Turned cut")
+            g.particle_distance = .004
+            corners = np.array([(0, 0), (.06, 0), (.06, .036), (0, .036)])
+            c, s = np.cos(angle), np.sin(angle)
+            turn = np.array([[c, s], [-s, c]])
+            piece = editing.add_polygon(g, "Strip", corners @ turn)
+            if clamp_line:
+                lines.add_line(g, piece.id, [(piece.outline[0].id, 1/3), (piece.outline[2].id, 2/3)])
+            fabrics.set_fabric(g, g.default_fabric, density=.18, shear=1250,
+                               bend_warp=.00018, bend_weft=3e-6)
+            fabrics.set_piece(g, [piece.id], grain=angle+bias)
+            mesh = meshing.build(g, cdt)
+            xy = mesh.rest @ turn.T
+            xy -= xy.min(axis=0)
+            data, _ = solver.cloth_input(g, mesh, np.column_stack((xy, np.zeros(len(xy)))))
+            data.locked = xy[:, 0] <= .0200001
+            points = solver.backend().settle_swatch(data)
+            return -points[xy[:, 0] > .0599999, 2].mean()
+
+        for bias, clamp_line in ((0, False), (np.pi/4, True)):
+            reference = drop(0, bias, clamp_line)
+            for angle in (np.pi/6, np.pi/2):
+                with self.subTest(bias=bias, angle=angle, clamp_line=clamp_line):
+                    self.assertAlmostEqual(drop(angle, bias, clamp_line), reference, delta=.0001)
+
+    def test_crisp_presets_turn_more_sharply_at_the_clamp(self):
+        g = new_garment("Samples")
+        soft = max(self._overhang(fabrics.add_fabric(g, name))[1] for name in ("Jersey Knit", "Silk Satin"))
+        for name in ("Taffeta", "Denim"):
+            fabric = fabrics.add_fabric(g, name)
+            angle = self._overhang(fabric)[1]
+            self.assertGreater(angle, soft + 8, name)
+            self.assertGreater(angle, self._overhang(replace(fabric, buckling=0))[1] + 15, name)
 
     def test_stiff_and_limp_strips_bend_differently(self):
         fabrics = [Fabric("stiff", "Stiff strip", density=.2, bend_warp=.003, bend_weft=.003),
