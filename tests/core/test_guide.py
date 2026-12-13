@@ -4,6 +4,12 @@ import unittest
 
 
 class GuideTest(unittest.TestCase):
+    def test_shirt_renders_omit_blender_source_filename(self):
+        images = Path(__file__).resolve().parents[2] / 'docs' / 'guide' / 'images'
+        for view in ('collar', 'front'):
+            data = (images / f'shirt-{view}.jpg').read_bytes()
+            self.assertFalse(b'Blender:File:' in data, view)
+
     def test_skirt_renders_omit_blender_source_filename(self):
         images = Path(__file__).resolve().parents[2] / 'docs' / 'guide' / 'images'
         for view in ('paths', 'room', 'closed'):

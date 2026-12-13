@@ -256,6 +256,10 @@ def _clip(segments, loops, radius, clearance=0):
 
 def _trim_margin(segments, c, d, margin):
     """Trim centerlines so the thread's radius also stays on the cloth."""
+    # Two cuts at a corner can round to the same point.
+    segments = segments[np.linalg.norm(segments[:, 1] - segments[:, 0], axis=1) > 1e-15]
+    if not len(segments):
+        return segments
     i, j = polylines.candidates(segments[:, 0], segments[:, 1], c, d, margin)
     distance = polylines.segment_distance(segments[i, 0], segments[i, 1], c[j], d[j])
     near = distance < margin - 1e-10
