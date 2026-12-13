@@ -27,34 +27,62 @@ class ShirtPlacementTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
         state.selection.clear()
 
-    def test_t_pose_starts_with_low_caps_clear_of_the_shoulders(self):
-        avatar = odd_avatars.build('T pose')
+    def _add_clear_shirt(self, form):
+        bpy.context.view_layer.update()
+        bpy.context.scene.designblender.body = form
         self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
         root = state.root(bpy.context)
         g = store.load(root)
         mesh, x, _ = shape_object.starting_shape(root, g)
-        skin = body.read(bpy.context, avatar.object)
+        skin = body.read(bpy.context, form)
         self.assertFalse(checks.check_cloth_crossings(x, mesh.triangles).count)
         self.assertFalse(checks.check_surface_crossings(x, mesh.triangles, skin.positions, skin.triangles).count)
+        return g
+
+    def test_t_pose_starts_with_low_caps_clear_of_the_shoulders(self):
+        g = self._add_clear_shirt(odd_avatars.build('T pose').object)
         for sleeve in (p for p in g.pieces if p.name.endswith(' Sleeve')):
             arm = next(guide for guide in g.guides if guide.id == sleeve.placement.guide)
             cap = sleeve.outline[2]
             height = sleeve.points[cap.end][1] - sleeve.points[cap.start][1]
             self.assertLess(height, arm.start_radius)
 
+    def test_thick_arms_in_a_t_pose_start_with_cuffs_at_the_wrists(self):
+        form = odd_avatars.skin(odd_avatars.person(arm_angle=90, arm_r=.07))
+        g = self._add_clear_shirt(form)
+        by = starter_shirt._named(g)
+        for side in ('Left', 'Right'):
+            cuff = by[side + ' Cuff']
+            guide = next(a for a in g.guides if a.id == cuff.placement.guide)
+            height = np.ptp([p[1] for p in cuff.points.values()])
+            self.assertLess(abs(cuff.placement.height - guide.length), height / 2)
+
+    def test_t_pose_armholes_allow_for_a_deep_neckline(self):
+        form = odd_avatars.skin(odd_avatars.person(arm_angle=90, trunk=.50, neck_r=.085))
+        self._add_clear_shirt(form)
+        root = state.root(bpy.context)
+        with self.assertRaisesRegex(RuntimeError, 'Neck girth is too large'):
+            bpy.ops.designblender.add_starter(kind='shirt', armhole_depth=.14)
+        self.assertEqual(state.root(bpy.context), root)
+
+    def test_add_can_reuse_t_pose_guides_without_the_body(self):
+        odd_avatars.build('T pose')
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        original = state.root(bpy.context)
+        bpy.context.scene.designblender.body = None
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
+        root = state.root(bpy.context)
+        self.assertNotEqual(root, original)
+        guides = {g.name: g for g in store.load(root).guides}
+        for arm in store.load(original).guides:
+            if arm.name.endswith(' Arm'):
+                np.testing.assert_allclose(guides[arm.name].rotation, arm.rotation)
+
     def test_add_clears_both_fronts_without_separating_the_buttons(self):
         for spec in (dict(arm_angle=18), dict(arm_angle=60, arm_r=.07)):
             with self.subTest(**spec):
                 form = odd_avatars.skin(odd_avatars.person(**spec))
-                bpy.context.view_layer.update()
-                bpy.context.scene.designblender.body = form
-                self.assertEqual(bpy.ops.designblender.add_starter(kind='shirt'), {'FINISHED'})
-                root = state.root(bpy.context)
-                g = store.load(root)
-                mesh, x, _ = shape_object.starting_shape(root, g)
-                skin = body.read(bpy.context, form)
-                self.assertFalse(checks.check_cloth_crossings(x, mesh.triangles).count)
-                self.assertFalse(checks.check_surface_crossings(x, mesh.triangles, skin.positions, skin.triangles).count)
+                g = self._add_clear_shirt(form)
                 by = starter_shirt._named(g)
                 left, right = by['Left Front'], by['Right Front']
                 holes = placement.positions(g, left, [h.position for h in left.buttonholes])

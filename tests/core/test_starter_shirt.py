@@ -38,9 +38,16 @@ class ShirtDraftTest(unittest.TestCase):
     def test_one_raised_arm_keeps_the_extra_reach_for_a_tall_cap(self):
         guides = starters.draft('shirt').guides
         left = next(g for g in guides if g.name == 'Left Arm')
+        # Halfway through the last 30 degrees, avoid giving the raised
+        # sleeve the full allowance for a horizontal arm.
+        angle = math.radians(75)
+        left.rotation = body_guides._limb_rotation((math.sin(angle), 0., -math.cos(angle)))
+        partial = starters.measurements_from_guides('shirt', guides)
         left.rotation = body_guides._limb_rotation((1., 0., 0.))
         fit = starters.measurements_from_guides('shirt', guides)
         self.assertGreater(fit['sleeve_difference'], .02)
+        self.assertGreater(partial['sleeve_difference'], 0.)
+        self.assertLess(partial['sleeve_difference'], .6 * fit['sleeve_difference'])
         self.assertEqual(fit['arm_lift'], 0.)
         self.assertFalse(checks.check_seam_lengths(starters.draft('shirt', **fit)).count)
 

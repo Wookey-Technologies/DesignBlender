@@ -2,7 +2,7 @@
 
 [Guide contents](README.md)
 
-The **Shirt** starter makes a long-sleeved shirt in Cotton
+The experimental **Shirt** starter makes a long-sleeved shirt in Cotton
 Poplin. The wearer's left front overlaps the right at the placket, the
 band that carries the buttons and buttonholes. A yoke joins the shoulders
 across the upper back. The short spread collar turns down over a separate
@@ -36,7 +36,9 @@ areas even if **Check Garment** is clear.
 3. Check that both sleeves surround the arms. As both arms rise toward a
    T-pose, the starter brings the shoulder seams in toward the joints and
    lowers the sleeve caps to give the underarms more length. The cuffs can
-   start over the hands and move back as the shoulders sew.
+   start over the hands and move back as the shoulders sew. If only one
+   arm is raised, both caps stay taller. Check for folds at the raised
+   shoulder after sewing.
    **Sleeve Length** includes the cuff. When the arms differ in length,
    the field shows the average.
    Changing it adjusts both sleeves by the same amount. **Cuff Girth**
