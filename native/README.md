@@ -97,6 +97,17 @@ gap or angle keeps its own path, as do runs that share its corners,
 even when the angled seam has only two samples.
 The usual contact and strain limits apply to the whole move.
 
+Version 36 draws a band and its panel together early when the side seams
+pull them across a lining. Otherwise the free edge of the lining beside
+a zipper can slip through the opening and block the weld.
+
+This applies to straight joins within one layer where every stitch starts
+within half a spacing. At one end, both corners must be pulled by straight
+runs of at least three pairs, each tied to another layer at its far end.
+The short join reaches its usual target gap in the first 5% of sewing.
+The stitches between layers keep their usual timing. The cloth still has
+to pass the same contact, stretch and crossing checks before it can weld.
+
 ## Sewing under a fold
 
 Version 28 keeps the original construction limits. A visible gap below 2 mm

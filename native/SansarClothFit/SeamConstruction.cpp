@@ -194,7 +194,8 @@ void SeamModel::findStraightStitches(const Soa3& x) {
         if(length(x.get(edge.back())-x.get(edge.front()))<(1-1e-6)*arc)return 0.;
         return arc/(edge.size()-1);
     };
-    std::vector<uint8_t> shaped(x.size()),close(x.size()),balance(chains.size());
+    std::vector<uint8_t> shaped(x.size()),close(x.size()),layer(x.size()),carried(x.size());
+    std::vector<uint8_t> balance(chains.size()),shortRun(chains.size());
     for(size_t i=0;i<chains.size();++i){
         const auto& c=chains[i];
         double a=straightSpacing(c.a),b=straightSpacing(c.b);
@@ -205,18 +206,40 @@ void SeamModel::findStraightStitches(const Soa3& x) {
         // Leave close layers free to slide. Use one rule along the whole
         // run, even when only the narrow end of a tapered join is close.
         balance[i]=c.a.size()>=3;
-        for(size_t j=0;j<c.a.size();++j)
-            if(length(x.get(c.a[j])-x.get(c.b[j]))<=.5*std::max(a,b)){
-                close[c.a[j]]=close[c.b[j]]=1;
-                balance[i]=0;
+        shortRun[i]=!c.joinsLayers;
+        for(size_t j=0;j<c.a.size();++j){
+            auto v=c.a[j],w=c.b[j];
+            if(length(x.get(v)-x.get(w))>.5*std::max(a,b)){
+                shortRun[i]=0;
+                continue;
             }
+            close[v]=close[w]=1;
+            if(c.joinsLayers)layer[v]=layer[w]=1;
+            balance[i]=0;
+        }
     }
-    for(size_t i=0;i<chains.size();++i)if(balance[i]){
+    for(size_t i=0;i<chains.size();++i)if(balance[i]||shortRun[i]){
         const auto& c=chains[i];
-        // Leave a run between two close joins free to slide with its lining.
-        if((close[c.a.front()]||close[c.b.front()])&&(close[c.a.back()]||close[c.b.back()]))balance[i]=0;
         // A shared corner must still follow its shaped seam, as at an armhole.
-        for(auto* side:{&c.a,&c.b})for(auto v:*side)if(shaped[v])balance[i]=0;
+        for(auto* side:{&c.a,&c.b})for(auto v:*side)if(shaped[v]){
+            balance[i]=shortRun[i]=0;
+        }
+        if(!balance[i])continue;
+        // Leave a run between two close joins free to slide with its lining.
+        if((close[c.a.front()]||close[c.b.front()])&&(close[c.a.back()]||close[c.b.back()])){
+            balance[i]=0;
+            for(auto* side:{&c.a,&c.b}){
+                if(layer[side->front()])carried[side->back()]=1;
+                if(layer[side->back()])carried[side->front()]=1;
+            }
+        }
+    }
+    // Draw a band and its panel together in the first 5% of sewing.
+    // Otherwise the side seams can pull the lining through the opening.
+    for(auto& s:stitches)if(shortRun[s.chain]){
+        const auto& c=chains[s.chain];
+        s.closeEarly=(carried[c.a.front()]&&carried[c.b.front()])||
+                     (carried[c.a.back()]&&carried[c.b.back()]);
     }
     // Consecutive spans can share a stitch, even with the sides reversed.
     std::set<std::pair<uint32_t,uint32_t>> seen;

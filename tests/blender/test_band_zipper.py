@@ -241,13 +241,16 @@ class BandZipperTest(unittest.TestCase):
         self.assertFalse(result.problems, result)
         self.assertFalse(result.worn, result)
 
-    def _check_weld(self, root):
+    def _check_weld(self, root, *, seed=None):
         scene = self.context.scene
         scene.designblender_simulation.gravity = False
         skin = body.read(self.context, scene.designblender.body)
         run = SimpleNamespace()
         drape_run.prepare(run, root, [skin], scene.designblender_simulation)
         drape_run.resize(run)
+        if seed is not None:
+            points = run.data.positions
+            run.data.positions = points + np.random.default_rng(seed).normal(0, 1e-7, points.shape)
         start_clearance.prepare([(root.name, run.data, False)], [skin])
         sim = solver.backend().start(run.data, [skin], gravity=0.)
         try:
@@ -270,6 +273,13 @@ class BandZipperTest(unittest.TestCase):
                 g.particle_distance = spacing
                 store.save(root, g)
                 self._check_weld(root)
+
+    def test_lined_skirt_welds_from_a_noisy_start_at_21_mm(self):
+        root, _ = self._small_skirt()
+        g = store.load(root)
+        g.particle_distance = .021
+        store.save(root, g)
+        self._check_weld(root, seed=0)
 
     def test_full_length_lined_skirt_welds_without_gravity(self):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, location=(0, 0, .92))

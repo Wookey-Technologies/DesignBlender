@@ -19,6 +19,7 @@ struct SeamChain {
     bool pairedSamples = false;
     bool closed = false; // periodic boundary; no repeated endpoint particle
     bool permanent = false; // interior joins remain separate sheets
+    bool joinsLayers = false;
     unsigned surfaceSide = 2; // supporting side, chosen from interior edges
     double side = 0; // sign of a-b along the supporting front; zero chooses the starting side
 };
@@ -26,13 +27,16 @@ struct Stitch {
     std::array<uint32_t,4> vertices{invalidId,invalidId,invalidId,invalidId};
     std::array<double,4> weights{};
     uint32_t chain = 0;
+    bool closeEarly = false;
     double gap = 0, initialGap = 0, stiffness = 0;
     Vec3 initialDifference{};
     std::array<uint32_t,4> surface{invalidId,invalidId,invalidId,invalidId};
     double side = 0, surfaceSign = 1;
     // Keep open edges distinct until welding. Checks use the authored gap.
     double targetGap(double progress) const {
-        return initialGap*(1-progress)+std::max(gap,.0002)*progress;
+        double target=std::max(gap,.0002);
+        if(closeEarly&&initialGap>target)progress=std::min(1.,20*progress);
+        return initialGap*(1-progress)+target*progress;
     }
 };
 struct SurfaceStitchRow {
