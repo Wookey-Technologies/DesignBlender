@@ -103,6 +103,12 @@ taffeta, 50° for denim, 40° for jersey knit and 33° for silk satin. A test
 cloth with identical stretch in both directions and 180 and 3 µN·m warp
 and weft bending dropped 37.5 mm across the grain and 12.1 mm on the bias.
 
+Those measurements use a regular test grid. In a pattern with straight
+sides, the mesh rows follow the first outline edge. Drafting the whole cut
+and its grain at another angle turns the rows with it. Changing Grain alone
+keeps the rows in place. Curved outlines still use the pattern's local axes.
+Different triangle layouts and particle spacings can change a tight fold.
+
 ## Drape and stretch checks
 
 `tests/measure_fabric_drape.py` holds a 30 cm circle flat on an 18 cm disk.

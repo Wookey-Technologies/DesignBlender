@@ -2817,8 +2817,10 @@ bool VbdScene::step(double dt, uint32_t iterations, double increment) {
                 if (animatedBody && animationDisplacement.size() == positions.size()) {
                     const Vec3 carry = animationDisplacement.get(v) / dt;
                     speed += carry;
-                    // Over cached cloth, settling stills motion against that cloth only.
-                    kept = animatedCloth ? kept + carry * std::pow(stepVelocityRetention, 120 * dt) : speed * effVelRet;
+                    // For live and cached layers, settle only motion relative to the carry.
+                    kept = (animatedCloth || topology.outfit)
+                        ? kept + carry * std::pow(stepVelocityRetention, 120 * dt)
+                        : speed * effVelRet;
                 }
                 velocity.set(v, quasiStatic?Vec3{}:kept);
                 metrics.maxSpeed = std::max(metrics.maxSpeed, length(speed));
