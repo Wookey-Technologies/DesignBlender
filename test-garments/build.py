@@ -260,12 +260,17 @@ def verify_export(path,g,mesh,positions,body_record):
             assert (pieces[face]==mesh.triangle_piece[source]).all()
     assert len(seen)==len(mesh.triangles)
     fabrics={f.id:f for f in g.fabrics}
+    # Check the GLB against the bends written beside it. Loading an older
+    # pattern averages its two bends, while a rebuilt sample saves that mean.
+    pattern=json.loads(path.with_suffix('').with_suffix('.garment.json').read_text())
+    saved={f['id']:f for f in pattern['garment']['fabrics']}
     for piece,item in zip((g.piece(pid) for pid in mesh.pieces),ext['pieces']):
         fabric=fabrics[piece.fabric or g.default_fabric]
         actual=ext['fabrics'][item['fabric']]
+        values=saved[fabric.id]
         for field,value in dict(density=fabric.density,stretchWarp=fabric.stretch_warp,
                                 stretchWeft=fabric.stretch_weft,shear=fabric.shear,
-                                bendWarp=fabric.bend_warp,bendWeft=fabric.bend_weft,
+                                bendWarp=values['bend_warp'],bendWeft=values['bend_weft'],
                                 friction=fabric.friction,thickness=fabric.thickness).items():
             assert np.isclose(actual[field],value,rtol=1e-6)
         assert math.isclose(math.exp(-actual['damping'] * STEP), .985)

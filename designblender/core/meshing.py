@@ -535,11 +535,12 @@ def _sample_piece(piece, edges, counts):
 def _mesh_piece(piece, edges, counts, cdt):
     points, segments, samples, loops, spacing = _sample_piece(piece, edges, counts)
 
-    # Keep the triangular grid and its diagonals tied to a straight cut.
-    # Turning the grain alone must leave the particle layout alone.
+    # Align the grid with a straight side, independently of grain edits.
+    # A single segment may just be a facet of a curved hem. Keep the
+    # existing particle layout when there is no sample along that side.
     frame = None
-    if all(curves.is_line(edges.curve[e.id]) for e in piece.outline):
-        first = piece.outline[0]
+    first = piece.outline[0]
+    if len(samples[first.id]) > 2 and all(curves.is_line(edges.curve[e.id]) for e in piece.outline):
         axis = np.subtract(piece.points[first.end], piece.points[first.start])
         if _signed_area(loops[0]) < 0:
             axis = -axis  # A mirrored hem still has the cloth above it.
