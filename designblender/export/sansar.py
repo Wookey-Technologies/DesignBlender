@@ -98,8 +98,11 @@ def fabric_items():
     return [(key, label, description) for key, (label, description, _) in FABRICS.items()]
 
 
-def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABRIC, material_sections=False):
-    """Weld seams, check topology and limits, and build corner rest and UVs."""
+def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABRIC, material_sections=False,
+            *, body=None):
+    """Weld seams and build corner rest and UVs. Check point stitches against
+    the optional collision body in the same world coordinates as positions.
+    """
     if facing not in ("-Y", "+Y"):
         raise ExportError(f"Unknown facing {facing!r}; choose '-Y' or '+Y'.")
     if fabric not in FABRICS:
@@ -130,7 +133,7 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
     messages = []
     if garment.tacks or any(p.buttons for p in pieces):
         mesh, vertex_to_particle, welded_pos = _fasten(
-            garment, pieces, mesh, vertex_to_particle, welded_pos, cloth_scale.mesh_unit(original), messages)
+            garment, pieces, mesh, vertex_to_particle, welded_pos, cloth_scale.mesh_unit(original), messages, body)
     texture_mesh = mesh if isinstance(mesh, _PatternMesh) else None
 
     if facing == "-Y":
@@ -420,13 +423,15 @@ def _pattern_mesh(garment, mesh):
                         mesh.triangle_piece, 1 - triangle_values(garment, mesh) / 100)
 
 
-def _fasten(garment, pieces, mesh, binding, welded, unit, messages):
+def _fasten(garment, pieces, mesh, binding, welded, unit, messages, body):
     """A short cloth tack and a fastened button both hold two small patches."""
     radius = tack_hold.RADIUS * unit
     pairs = [(a, pa, b, pb, name, None) for a, pa, b, pb, name in buttons.fastened_pairs(garment)]
     for tack in garment.tacks:
         ends = tacks.ends(garment, tack)
         if any(p.state == 'off' or p.id not in mesh.pieces for p, _ in ends):
+            names = ' and '.join(dict.fromkeys(p.name for p, _ in ends))
+            messages.append(f'{tack.id} ({names}): Sansar v1 left out a tack on cloth that is off or unplaced.')
             continue
         if tack.body is not None:
             messages.append(f'{tack.id}: Sansar v1 leaves out tacks to the body.')
@@ -437,15 +442,19 @@ def _fasten(garment, pieces, mesh, binding, welded, unit, messages):
         (a, first), (b, second) = ends
         pairs.append((a.id, first.position, b.id, second.position, tack.id, tack))
 
-    shrink = _area_scale(pieces)
+    if not pairs:
+        return mesh, binding, welded
+    pattern = mesh if isinstance(mesh, _PatternMesh) else _pattern_mesh(garment, mesh)
+    # Point cuts leave the outlines, and hence the packed charts, in place.
+    _, offsets, width, height, _ = _pack_pattern(pieces, mesh)
+    metric = _rest_metric(pieces, mesh, offsets, width, height)
     joined = short = False
     for a, pa, b, pb, name, tack in pairs:
         if a not in mesh.pieces or b not in mesh.pieces:
             continue
         ends = [(mesh.pieces.index(a), np.asarray(pa)), (mesh.pieces.index(b), np.asarray(pb))]
-        pattern = mesh if isinstance(mesh, _PatternMesh) else _pattern_mesh(garment, mesh)
-        slack = bool(tack and tack.length)
-        result = sansar_points.join(pattern, binding, welded, ends, radius, shrink, slack=slack)
+        result = sansar_points.join(pattern, binding, welded, ends, radius, metric,
+                                    thread=tack.length if tack else None, body=body)
         if result is None:
             who = _piece_pair_name(pieces, ends[0][0], ends[1][0])
             if tack is not None:
@@ -453,11 +462,12 @@ def _fasten(garment, pieces, mesh, binding, welded, unit, messages):
                 continue
             raise ExportError(f'{name} ({who}): cannot close the button safely. '
                               'Check the overlap and simulate again, or unfasten it.')
-        mesh, binding, welded = result
+        pattern, binding, welded = result
         joined = True
-        short |= slack
+        short |= bool(tack and tack.length)
     if not joined:
         return mesh, binding, welded
+    mesh = pattern
     if short:
         messages.append('Sansar v1 joins short cloth tacks at a point without thread length.')
     used, binding = np.unique(binding, return_inverse=True)
@@ -747,6 +757,32 @@ def pattern_uvs(pieces, mesh):
     return (packed_m * ((1.0 - 2.0 * _UV_MARGIN) / span) + _UV_MARGIN)[mesh.triangles]
 
 
+def _rest_metric(pieces, mesh, offsets, width, height):
+    """Use the same packed rest coordinates for trial cuts and the file."""
+    origins = np.array([offsets.get(i, (0., 0.)) for i in range(len(pieces))])
+    middle = np.array([width / 2, height / 2])
+    treatments = {}
+    for i, piece in enumerate(pieces):
+        if i in offsets and (piece.shrink_warp or piece.shrink_weft):
+            flat = mesh.rest[mesh.vertex_piece == i]
+            center = (flat.min(axis=0) + flat.max(axis=0)) / 2
+            shrink = (1 - piece.shrink_weft / 100, 1 - piece.shrink_warp / 100)
+            treatments[i] = center, editing._rotation(piece.grain), shrink
+
+    def metric(corners, owners, steam):
+        rest = corners + origins[owners, None] - middle
+        for i, (center, rotation, shrink) in treatments.items():
+            own = owners == i
+            grain = (corners[own] - center) @ rotation
+            rest[own] = (grain * shrink) @ rotation.T + center + origins[i] - middle
+        if steam is not None and np.any(steam != 1):
+            center = rest.mean(axis=1, keepdims=True)
+            rest = center + (rest - center) * steam[:, None, None]
+        return rest
+
+    return metric
+
+
 def _layout_pattern(garment, pieces, mesh):
     """Build v1's packed rest charts and UVs."""
     packed_m, offsets, total_w, total_h, span = _pack_pattern(pieces, mesh)
@@ -758,23 +794,12 @@ def _layout_pattern(garment, pieces, mesh):
             "Pattern pieces span more than 200 m when laid out. Check the pattern scale before exporting."
         )
 
-    corner_rest_2d = centered_m[mesh.triangles]
-    for i, piece in enumerate(pieces):
-        if piece.shrink_warp or piece.shrink_weft:
-            own = mesh.triangle_piece == i
-            # Keep UVs on the original pattern; only the cloth rest size shrinks.
-            rotation = editing._rotation(piece.grain)
-            center = (mesh.rest[mesh.vertex_piece == i].min(axis=0)
-                      + mesh.rest[mesh.vertex_piece == i].max(axis=0)) / 2
-            local = mesh.rest[mesh.triangles[own]] - center
-            grain = local @ rotation
-            grain *= (1 - piece.shrink_weft / 100, 1 - piece.shrink_warp / 100)
-            corner_rest_2d[own] = grain @ rotation.T + center + offsets[i] - (total_w / 2, total_h / 2)
+    metric = _rest_metric(pieces, mesh, offsets, total_w, total_h)
+    scales = None
     if any((p.steam is not None and bool(p.steam.values)) for p in pieces):
         from ..core.steam import triangle_values
         scales = mesh.steam_scale if isinstance(mesh, _PatternMesh) else 1 - triangle_values(garment, mesh) / 100
-        center = corner_rest_2d.mean(axis=1, keepdims=True)
-        corner_rest_2d = center + (corner_rest_2d - center) * scales[:, None, None]
+    corner_rest_2d = metric(mesh.rest[mesh.triangles], mesh.triangle_piece, scales)
     corner_rest = np.concatenate([corner_rest_2d, np.zeros((len(mesh.triangles), 3, 1))], axis=2)
 
     # Check rest triangle degeneracy in float32 using the shared payload validator check.

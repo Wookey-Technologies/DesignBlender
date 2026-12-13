@@ -1922,6 +1922,9 @@ buttonhole. The cloth between buttons can still lift and fold. To leave
 a button open, choose **Unfasten** and simulate again before exporting.
 Short [cloth tacks](wind-and-tacks.md#export) also become point stitches.
 These joins can add points and triangles to the simulated cloth.
+If you choose a **Body**, Version 1 checks the new stitch triangles
+against it. If the layers cannot meet safely, export stops at a fastened
+button or leaves out a tack with a warning.
 
 Both formats check the GLB before writing.
 The limits are 50,000 simulation points and 100,000 triangles. Increase particle
