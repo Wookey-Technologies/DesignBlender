@@ -78,6 +78,14 @@ def _necklines(neck, run, drop, depth):
     return neckline(front_low), back_neck, yoke_line
 
 
+def _shirt_size(length, neck):
+    return 0.5 * (length / 0.72 + neck / 0.40)  # 1 for an adult
+
+
+def _cuff_height(size, shortest):
+    return min(0.06 * size, 0.2 * shortest)
+
+
 def draft_shirt(
     chest_girth=0.92,
     hem_girth=0.98,
@@ -93,11 +101,13 @@ def draft_shirt(
     shoulder_drop=None,
     arm_lift=0.0,
     shaping=0.0,
+    forearm_slope=0.0,
 ):
     """Draft on a stand-in body. `neck_girth` is the finished collar.
 
     `arm_lift` runs from the usual sleeve (0) to arms straight out (1).
     `shaping` blends from a straight shirt to a fitted waist and sleeves.
+    `forearm_slope` is the room needed on each side per meter above the cuff.
     """
     chest = _check_positive(chest_girth, "Chest girth") + _check_nonnegative(ease, "Ease")
     hem = _check_positive(hem_girth, "Hem girth") + 0.5 * ease
@@ -114,9 +124,10 @@ def draft_shirt(
         raise StarterError("Shaping must be between 0 and 1")
     # Keep the relaxed cut under raised arms and on the pocket shirt.
     # The stiff patch pulls a fitted front sideways below the chest.
-    shaping = 0.0 if pockets else shaping * (1 - arm_lift)
+    shaping = 0.0 if pockets else min(shaping, 1 - arm_lift)
+    forearm_slope = _check_nonnegative(forearm_slope, "Forearm slope")
 
-    size = 0.5 * (length / 0.72 + neck / 0.40)  # 1 for an adult
+    size = _shirt_size(length, neck)
     half_chest, half_hem, half_shoulder = chest / 4, hem / 4, shoulder / 2
     half_neck = 0.19 * neck
     overlap = 0.017 * size  # the button band reaches this far past the center
@@ -189,7 +200,7 @@ def draft_shirt(
 
     # One-piece sleeves. X runs toward the wearer's back on the left arm.
     to_crown = [curves.length(armhole_front), curves.length(armhole_back)]
-    cuff_height = min(0.06 * size, 0.2 * shortest)
+    cuff_height = _cuff_height(size, shortest)
     half_wrist = cuff / 2
     marks = [(2, 0.47 * lower_fraction), (2, 0.53 * lower_fraction), (3, 0.65)]
     fullness = 1.01 - 0.01 * arm_lift
@@ -205,8 +216,12 @@ def draft_shirt(
             return _cubic_from_tangents((-width, gap), (1, 0), 0.42 * width, (0.0, reach), (1, 0), 0.46 * width)
 
         def underarm_up(width):
-            # Straighten the seam at the elbow only as far as the cuff allows.
-            take_in = min(0.2 * shaping, max(0., (width - half_wrist) / gap))
+            # Keep both handles outside the line from the cuff past the
+            # forearm. If even the underarm falls short, keep the full sleeve.
+            slope = (width - half_wrist) / gap
+            take_in = 0.
+            if slope >= forearm_slope:
+                take_in = min(0.2 * shaping, slope, max(0., taper - forearm_slope))
             return _cubic_from_tangents((-half_wrist, 0), (take_in - taper, 1), 0.34 * gap,
                                         (-width, gap), (-take_in, 1), 0.34 * gap)
 
@@ -441,7 +456,7 @@ def _stand_in(half_shoulder, neck, size, sleeve):
     return guides
 
 
-def _body_loop(vertices, triangles, z, near):
+def _neck_loop(vertices, triangles, z, near):
     """The body's outline around `near` (x, y) at height z, or None."""
     loops = _slice_closed_loops(vertices, triangles, np.array([0.0, 0.0, 1.0]), float(z), 1e-9)
     around = [loop for loop in loops if np.linalg.norm((loop.min(axis=0) + loop.max(axis=0))[:2] / 2 - near) < np.ptp(loop, axis=0).max()]
@@ -457,10 +472,44 @@ def _neck_slices(neck, vertices, triangles):
     near = np.array(neck.location[:2])
     result = []
     for z in neck.location[2] + neck.length * np.linspace(-0.2, 0.9, 23):
-        loop = _body_loop(vertices, triangles, z, near)
+        loop = _neck_loop(vertices, triangles, z, near)
         if loop is not None:
             result.append((float(z), loop))
     return result
+
+
+def _waist_girth(torso, vertices, triangles):
+    """Widest waist section, only when the whole band has a clear outline."""
+    widest = 0.
+    for z in torso.location[2] + torso.length * np.linspace(0.28, 0.45, 5):
+        loops = _slice_closed_loops(vertices, triangles, np.array([0., 0., 1.]), z, 1e-9 * torso.length)
+        waist = next((p for p in loops if picking.contains(np.vstack((p, p[0]))[:, :2], torso.location[:2])), None)
+        if waist is None:
+            return None
+        # Ignore arms to either side. Another shell across the torso could
+        # extend beyond the waist, regardless of how finely it was meshed.
+        lo, hi = waist[:, 0].min(), waist[:, 0].max()
+        if any(p is not waist and p[:, 0].max() >= lo and p[:, 0].min() <= hi for p in loops):
+            return None
+        widest = max(widest, _girth(waist))
+    return widest
+
+
+def _forearm_slope(arms, body, cuff, height, size):
+    """Steepest line from the cuff seam that clears both forearms."""
+    slope = 0.
+    for arm in arms:
+        axis = placement.rotation_matrix(arm.rotation)[:, 2]
+        for part in np.linspace(0.25, 0.85, 13):
+            above = (1 - part) * arm.length - height
+            if above <= 0:
+                break
+            at = np.asarray(arm.location) + part * arm.length * axis
+            section = _around(body, at, axis, 0.25 * arm.length)
+            if not section:
+                return 0.4  # Keep the relaxed sleeve if a section is missing.
+            slope = max(slope, (section[0] + 0.003 * size - cuff) / (2 * above))
+    return float(slope)
 
 
 def _fit_guides(guides):
@@ -572,12 +621,13 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
     # before taking in a narrow waist.
     hem = max(tshirt["hem_girth"], chest + 0.08 * size + 0.5 * extra)
     shaping = 0.0
-    if vertices is not None and raised < 1:
-        levels = torso.location[2] + torso.length * np.linspace(0.28, 0.45, 5)
-        loops = (_body_loop(vertices, triangles, z, torso.location[:2]) for z in levels)
-        waist = max((_girth(loop) for loop in loops if loop is not None), default=chest)
-        spare = chest - waist - (hem - chest)
-        shaping = min(1.0, max(0.0, (spare / size - 0.02) / 0.04))
+    # The higher arm needs the room to reach, even with a tall shared cap.
+    lift = _arm_lift(min(slopes))
+    if vertices is not None and lift < 0.99:
+        waist = _waist_girth(torso, vertices, triangles)
+        if waist is not None:
+            spare = chest - waist - (hem - chest)
+            shaping = (1 - lift) * min(1.0, max(0.0, (spare / size - 0.02) / 0.04))
 
     # Lowering both caps already gives the underarms more length. Only
     # the higher arm needs extra reach for the part the cap can't cover.
@@ -586,18 +636,26 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
     shared = _extra_reach(max(slopes))
     lengths = [a.length + max(0, shoulder_z - a.location[2]) * slope + a.length * (_extra_reach(slope) - shared)
                for a, slope in zip(arms, slopes)]
+    length = 1.1 * torso.length
+    sleeve = float(np.mean(lengths)) + sleeve_ease
+    difference = float(lengths[0] - lengths[1]) if abs(lengths[0] - lengths[1]) > .005 * size else 0.0
+    forearm_slope = 0.
+    if shaping:
+        height = _cuff_height(_shirt_size(length, collar), sleeve - abs(difference) / 2)
+        forearm_slope = _forearm_slope(arms, (vertices, triangles), cuff, height, size)
     return {
         "chest_girth": chest,
         "hem_girth": hem,
         "shaping": float(shaping),
-        "length": 1.1 * torso.length,
+        "length": length,
         "shoulder_width": shoulder,
         "shoulder_drop": float(drop),
         "neck_girth": collar,
         "armhole_depth": float(depth),
         "arm_lift": float(raised),
-        "sleeve_length": float(np.mean(lengths)) + sleeve_ease,
-        "sleeve_difference": float(lengths[0] - lengths[1]) if abs(lengths[0] - lengths[1]) > .005 * size else 0.0,
+        "sleeve_length": sleeve,
+        "sleeve_difference": difference,
+        "forearm_slope": forearm_slope,
         "cuff_girth": cuff,
         "ease": float(ease),
     }

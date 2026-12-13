@@ -125,6 +125,51 @@ class ShirtDraftTest(unittest.TestCase):
         self.assertGreater(fit()['hem_girth'], slim['hem_girth'])
         self.assertEqual(fit()['shaping'], 0.)
 
+    def _slim_torso(self, torso):
+        v, t = _make_cylinder(.16, torso.length, n_rings=21)
+        level = v[:, 2] / torso.length + .5
+        v[:, 2] += torso.location[2] + torso.length / 2
+        v[(level > .20) & (level < .50), :2] *= .8
+        return v, t
+
+    def test_waist_shaping_needs_a_single_clear_outline(self):
+        guides = starters.draft('shirt').guides
+        torso = next(g for g in guides if g.name == 'Torso')
+        v, t = self._slim_torso(torso)
+        self.assertGreater(starters.measurements_from_guides('shirt', guides, v, t)['shaping'], .9)
+        # The same flat plate in front of the waist, with coarse and fine faces.
+        for segments in (8, 128):
+            plate, faces = _make_cylinder(1., .19, n_seg=segments, n_rings=2, capped=False)
+            plate[:, :2] /= np.abs(plate[:, :2]).max(axis=1, keepdims=True)
+            plate[:, :2] *= (.115, .006)
+            plate += (0., -.15, torso.location[2] + .36 * torso.length)
+            mesh = _merge_meshes((v, t), (plate, faces))
+            self.assertEqual(starters.measurements_from_guides('shirt', guides, *mesh)['shaping'], 0.)
+
+    def test_sleeve_clears_a_full_forearm_above_a_small_wrist(self):
+        guides = starters.draft('shirt').guides
+        torso = next(g for g in guides if g.name == 'Torso')
+        neck, faces = _make_cylinder(.055, .12)
+        neck[:, 2] += torso.location[2] + torso.length + .06
+        parts = [self._slim_torso(torso), (neck, faces)]
+        for arm in (g for g in guides if g.name.endswith(' Arm')):
+            points, faces = _make_cylinder(.03, arm.length, n_rings=21)
+            points[:, 2] += .5 * arm.length
+            if arm.name == 'Right Arm':
+                points[np.abs(points[:, 2] / arm.length - .70) < .06, :2] *= .049 / .03
+            parts.append((points @ placement.rotation_matrix(arm.rotation).T + arm.location, faces))
+        fit = starters.measurements_from_guides('shirt', guides, *_merge_meshes(*parts))
+        self.assertGreater(fit['shaping'], .9)
+        self.assertLess(fit['cuff_girth'], .25)
+        by = starter_shirt._named(starters.draft('shirt', **fit))
+        arm = next(g for g in guides if g.name == 'Right Arm')
+        sleeve = by['Right Sleeve']
+        height = .30 * arm.length - _edge_lengths(by['Right Cuff'])[1]
+        edges = [edge_curve(sleeve, sleeve.outline[i]) for i in (1, 4)]
+        y = edges[0][0, 1] + height
+        widths = [starter_shirt._cut_at_height(c, y)[0][-1, 0] for c in (edges[0], edges[1][::-1])]
+        self.assertGreater(abs(widths[0] - widths[1]), math.tau * .049)
+
     def test_fitted_side_and_sleeve_seams_keep_their_ends(self):
         for scale in (1., .02):
             measures = starters.default_measurements('shirt', scale)
@@ -391,7 +436,7 @@ class ShirtDraftTest(unittest.TestCase):
 
     def test_shirt_rejects_impossible_measurements(self):
         for values in ({'neck_girth': 0}, {'ease': -.01}, {'sleeve_length': 0}, {'arm_lift': 1.1}, {'shaping': 1.1},
-                       {'shoulder_width': .03}, {'armhole_depth': .7}, {'length': .08}):
+                       {'forearm_slope': -.01}, {'shoulder_width': .03}, {'armhole_depth': .7}, {'length': .08}):
             with self.subTest(values=values):
                 with self.assertRaises(starters.StarterError):
                     starter_shirt.draft_shirt(**values)

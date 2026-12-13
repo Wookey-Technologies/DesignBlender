@@ -32,8 +32,9 @@ areas even if **Check Garment** is clear.
 2. Press **F9** to adjust the measurements. The fitted shirt samples the
    upper chest, waist and shoulder slope. If a slice includes the arms, the
    shirt uses a lower chest measurement. On a narrow waist the plain shirt
-   curves inward at the sides and tapers closer to the elbows. The starter
-   keeps more room at the waist if the shirt flares out over the hips.
+   curves inward at the sides. It keeps more room for wide hips and
+   leaves the sides straight if it can't trace a clear waist.
+   The sleeves taper only where both forearms have room.
    The pocket shirt keeps a relaxed cut so the extra layer on one side
    doesn't pull the button band sideways.
    Check **Chest Girth** against the fullest part of the chest.
@@ -44,7 +45,8 @@ areas even if **Check Garment** is clear.
    T-pose, the starter brings the shoulder seams in toward the joints and
    lowers the sleeve caps to give the underarms more length. The cuffs can
    start over the hands and move back as the shoulders sew. If only one
-   arm is raised, both caps stay taller. Check for folds at the raised
+   arm is raised, both caps stay taller. Raising either arm toward
+   horizontal relaxes the waist and sleeves. Check for folds at the raised
    shoulder after sewing.
    **Sleeve Length** includes the cuff. When the arms differ in length,
    the field shows the average.

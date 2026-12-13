@@ -65,6 +65,13 @@ def check_fit(garment, mesh, x, vertices, triangles):
     left, right = [placed(p, [p.points[p.outline[0].start]])[0] for p in (front, under)]
     assert (right - left) @ np.cross([0., 0., 1.], forward) > 0, 'Fronts part at the hem'
     assert abs(left[2] - right[2]) < .01 * height, 'One front rides up at the hem'
+    # Follow the exposed edge all the way from the last hole to the hem.
+    corner = front.points[front.outline[0].start]
+    last = min(h.position[1] for h in front.buttonholes)
+    edge = placed(front, np.linspace((corner[0], last), corner, 6))
+    shift = np.ptp(edge @ across)
+    print('Band below last button, sideways travel (mm)', round(1000 * shift, 1))
+    assert shift < row[-1].diameter, 'Button band hooks sideways below the last button'
     skin = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist(), all_triangles=True)
     gaps = np.array([skin.find_nearest(p)[3] for p in holes])
     print('Buttonhole distances (mm)', np.round(1000 * gaps, 1))

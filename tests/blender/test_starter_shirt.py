@@ -319,12 +319,19 @@ class ShirtPlacementTest(unittest.TestCase):
                 self.assertLessEqual(build.call_count, 2)
                 replay.assert_not_called()
 
+    def test_narrow_waist_with_one_arm_out_keeps_the_full_sleeve(self):
+        form = odd_avatars.narrow_waist(odd_avatars.person(arm_angle=90, right_arm_angle=40))
+        by = starter_shirt._named(self._add_clear_shirt(form))
+        front = by['Left Front']
+        seam = edge_curve(front, front.outline[2])
+        self.assertAlmostEqual(curves.evaluate(seam, .5)[0], seam[[0, -1], 0].mean(), delta=.0001)
+        sleeve = by['Left Sleeve']
+        sides = [edge_curve(sleeve, sleeve.outline[i]) for i in (1, 4)]
+        a, b = [curves.evaluate(edge, .5) for edge in sides]
+        self.assertGreater(abs(a[0] - b[0]), .34)
+
     def test_narrow_waist_keeps_its_shape_on_redo(self):
-        form = odd_avatars.skin(odd_avatars.person())
-        for v in form.data.vertices:
-            if abs(v.co.x) < .18 and .85 < v.co.z < 1.18:
-                v.co.xy *= .75
-        form.data.update()
+        form = odd_avatars.narrow_waist(odd_avatars.person())
         g = self._add_clear_shirt(form)
 
         def side(garment):

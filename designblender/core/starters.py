@@ -37,7 +37,7 @@ AROUND_BODY_KINDS = ("tube", "scarf", "skirt")
 HUMAN_GUIDE_KINDS = ("sleeveless_top", "tshirt", "trousers", "poncho", "cape", "hooded_jacket", "shirt")
 
 _SMALL = 0.15  # m, a garment whose longest measurement is below this is drafted large and shrunk
-_NOT_LENGTHS = ("panels", "style", "flare", "sweep", "pockets", "arm_lift", "shaping")
+_NOT_LENGTHS = ("panels", "style", "flare", "sweep", "pockets", "arm_lift", "shaping", "forearm_slope")
 _HUMAN_HEIGHT = 1.70  # reference height in meters for proportional defaults
 
 
