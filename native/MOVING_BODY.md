@@ -1,9 +1,9 @@
 # Moving bodies
 
-Animation is an additive Runner mode; ordinary draping follows its original
-code path. Animation adds no garment document fields. The combined native ABI is 22,
-with wind and tacks retained from main and garment schema 19. The
-600-step comparison against the local `main` library remains bitwise equal.
+Animation is a Runner mode. Ordinary draping follows its original code path.
+Animation adds no garment document fields. The initial comparison at native
+ABI 22 and garment schema 19 matched the local `main` library bit for bit
+over 600 steps.
 
 Blender evaluates one mesh per frame on its main thread. `AnimationBody` keeps
 the initial face indices, cap triangulation, winding and sheet extrusion recipe.
@@ -25,7 +25,11 @@ one-completed-frame handoff keep their original behavior.
 
 Each substep carries cloth before solving. A closest body triangle supplies a
 barycentric surface displacement and rotates the point's offset in its local
-frame. Within the contact band plus a query radius this transfer is exact.
+frame. Within the contact band plus a query radius this transfer is exact
+except where different shells of one body would stretch a cloth edge.
+At each end, divide the local weight by the square of the largest such
+stretch ratio (proposed length over current length). The neighbors take
+the remaining weight. A closing gap alone leaves the weight unchanged.
 A smooth 100 mm transition releases the local constraint; Jacobi diffusion over
 cloth edges and seam links extends its nonrigid part. A weighted proper rigid
 fit supplies the rest of each connected garment's motion. Disconnected cloth
@@ -49,11 +53,11 @@ bodies bitwise for 120 steps; a nearby receding body agrees within 1 nm.
 Ordinary static simulation does not enter any of these branches.
 
 Nonrigid carry checks cloth endpoints, swept vertex/face and edge/edge paths,
-and element bounds. On refusal it tries 32 more diffusion passes, up to three
-levels of smaller pose steps, then the nearby body's proper rigid fit for the
-connected garment. A common rigid fit also handles conflicting component
-endpoints. Timed body poses always advance; a refused solve retains the carried
-cloth, rather than the old world pose. Prescribed intersecting shells can
+and element bounds. On refusal it tries 32 more diffusion passes with the same
+contact weights, up to three levels of smaller pose steps, then the nearby
+body's proper rigid fit for the connected garment. A common rigid fit also
+handles conflicting component endpoints. Timed body poses always advance.
+A refused solve retains the carried cloth. Prescribed intersecting shells can
 still enclose cloth. Bounded outward relief remains capped at half a query
 radius per substep. Four passes spread the correction to nearby cloth, subject
 to body clearance and the swept, element and endpoint checks. Count trapped
@@ -63,15 +67,14 @@ points or 2% of the group, whichever is larger, aim for clearance outside
 every shell. Larger totals use local relief. Inertia compensation leaves
 this position correction in place.
 
-Both diffusion attempts keep contact rows exact; extra smoothing extends the
-motion through the rest of the garment.
-
 If the carry puts a point inside the body, it looks for a clear target before
 relief. Two overlapping shells of the same body can enclose a point together.
-The path may then cross two surfaces if both exits are within half a query
-radius and the path never enters a surface. The clearance target can lie
-farther out. The usual limits on carry distance and checks for cloth motion
-still apply. Pinches between separate closed bodies stay with relief.
+The path may cross each shell once on the way back to the point's original
+side. The clearance target must belong to one of the two shells and lie
+within half a query radius. Two folds of one skin do not qualify. Carry and
+relief use the same signed triangle hits, including hits at shared edges.
+After separating layers, the solver checks the floor again before accepting
+the correction. Pinches between separate closed bodies stay with relief.
 
 Held bands and body pin patches bind barycentrically to evaluated triangles,
 with offsets in the triangle's tangent frame. Animated held bands add fabric

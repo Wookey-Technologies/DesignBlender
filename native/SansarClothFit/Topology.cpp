@@ -175,6 +175,7 @@ uint32_t Topology::addInPlace(const MeshInput& m, bool active, Soa3& p, Soa3& r)
         arbitraryColliders[id]=std::move(arbitrary);
     }
     for(uint32_t v=0;v<parent.size();++v)if(used[v]&&root(v)==v)++diagnostic.components;
+    for(uint32_t f=range.faceBegin;f<range.faceEnd;++f)faceComponent.push_back(base+root(faceA[f]-base));
     meshDiagnostics.push_back(diagnostic);
     meshes.push_back(range);
     return id;

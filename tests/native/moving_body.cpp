@@ -32,10 +32,82 @@ static void prepare(dbs_session& s, double distance, double secondWall = 0)
     check(dbs_start_animation(&s, -9.81, -INFINITY, .012), s);
 }
 
+static void addBox(cf::MeshInput& body, double left, double right, double front, bool shareCorner = false)
+{
+    const auto base = cf::checkedIndex(body.positions.size());
+    body.positions.insert(body.positions.end(), {
+        {left,front,.8}, {right,front,.8}, {right,.1,.8}, {left,.1,.8},
+        {left,front,1.2}, {right,front,1.2}, {right,.1,1.2}, {left,.1,1.2}});
+    if (shareCorner)
+        body.positions.pop_back();
+    const cf::Triangle faces[] = {{0,2,1},{0,3,2},{4,5,6},{4,6,7},{0,1,5},{0,5,4},
+                                  {1,2,6},{1,6,5},{2,3,7},{2,7,6},{3,0,4},{3,4,7}};
+    for (auto face : faces)
+    {
+        for (auto& v : face)
+            if (!shareCorner || v != 7)
+                v += base;
+        body.triangles.push_back(face);
+    }
+}
+
+// The panel follows a stationary box while two faces sweep over it.
+// Read the carry alone, before the smaller relief and physics steps.
+static double overlapCarry(double travel, bool joined, bool third = false)
+{
+    dbs_session s(1);
+    cf::MeshInput body;
+    body.solid = true;
+    body.halfThickness = 0;
+    addBox(body, -.25, .15, -.198);
+    addBox(body, -.25, .15, -.1985, joined);
+    if (third)
+        addBox(body, -.25, .15, -.19825);
+    s.scene.addMesh(body, false);
+    prepare(s, .001);
+    auto pose = s.scene.positions;
+    for (auto v = 0u; v < body.positions.size(); ++v)
+        pose.y[v] -= travel;
+    s.scene.acceptAnimationPose(pose);
+    return s.scene.animationDisplacement.y[s.scene.particle(s.clothMesh, 0)];
+}
+
 int main()
 {
     try
     {
+        // The first corner lies on a triangle diagonal. Count each shell
+        // once, even when the two faces of a folded skin overlap.
+        require(overlapCarry(.004, false) < -.0015, "did not leave two nearby shells");
+        require(std::abs(overlapCarry(.004, true)) < 1e-10, "left two folds of one connected skin");
+        require(std::abs(overlapCarry(.004, false, true)) < 1e-10, "missed a third shell on a diagonal");
+        require(std::abs(overlapCarry(.009, false)) < 1e-10, "second exit beyond half the query radius");
+        require(std::abs(overlapCarry(.006, false)) < 1e-10, "clearance beyond half the query radius");
+        for (double travel : {.01, .0001, -.005})
+        {
+            // Each end of the edge follows a different half of the body.
+            // Share the pull but follow a closing gap exactly.
+            dbs_session s(1);
+            cf::MeshInput body;
+            body.solid = true;
+            body.halfThickness = 0;
+            addBox(body, -.2, -.01, -.2005);
+            addBox(body, .01, .2, -.2005);
+            s.scene.addMesh(body, false);
+            prepare(s, .001);
+            auto pose = s.scene.positions;
+            for (auto v = 0u; v < body.positions.size(); ++v)
+                pose.x[v] += pose.x[v] < 0 ? -travel : travel;
+            s.scene.acceptAnimationPose(pose);
+            const auto& carry = s.scene.animationDisplacement;
+            const double pull = carry.x[s.scene.particle(s.clothMesh, 1)] - carry.x[s.scene.particle(s.clothMesh, 0)];
+            if (travel == .01)
+                require(pull > 0 && pull < .019, "adjacent points took the full motion of opposing shells");
+            else if (travel > 0)
+                require(pull > .99 * 2 * travel, "a slight pull lost too much contact");
+            else
+                require(std::abs(pull - 2 * travel) < 1e-10, "cloth did not follow the closing gap");
+        }
         // Carry alone must be an exact proper rigid motion, including a
         // distant hem connected to contacting cloth and arbitrary travel.
         for (double angle : {0., .8, 3.141592653589793})

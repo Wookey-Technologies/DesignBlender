@@ -12,16 +12,13 @@
 namespace SansarClothFit {
 enum class Relief : uint8_t { Outside, Inside, ClearExit };
 
-// A target can be clear on the far side of a thin shell. Stop in the
-// first gap instead, even if both shells belong to the same body mesh.
-static double exitFraction(const VbdScene& scene, const Bvh& body, Vec3 p, Vec3 d)
+// Use the same signed hits for carry and relief. Include triangles on both
+// sides of a shared edge even if the rounded hit lies just off either one.
+struct SurfaceHit { double t; uint32_t face; bool outward; };
+static std::vector<SurfaceHit> surfaceHits(const VbdScene& scene, const Bvh& body, Vec3 p, Vec3 d)
 {
-    Aabb path;
-    path.add(p);
-    path.add(p + d);
-    double entry = std::numeric_limits<double>::infinity();
-    std::vector<double> exits;
-    body.query(path, [&](uint32_t f) {
+    std::vector<SurfaceHit> hits;
+    body.ray(p, d, [&](uint32_t f) {
         if (!scene.topology.meshes[scene.topology.faceMesh[f]].solid)
             return;
         const auto ids = scene.topology.face(f);
@@ -34,20 +31,27 @@ static double exitFraction(const VbdScene& scene, const Bvh& body, Vec3 p, Vec3 
         if (t < 0 || t > 1)
             return;
         const auto hit = p + d * t;
-        if (length(hit - closestTriangle(hit, a, b, c).point) > separationEpsilon)
-            return;
-        if (speed < 0)
-            entry = std::min(entry, t);
-        else
-            exits.push_back(t);
-    });
+        if (length(hit - closestTriangle(hit, a, b, c).point) <= separationEpsilon)
+            hits.push_back({t, f, speed > 0});
+    }, separationEpsilon);
+    return hits;
+}
+
+// A target can be clear on the far side of a thin shell. Stop in the
+// first gap instead, even if both shells belong to the same body mesh.
+static double exitFraction(const VbdScene& scene, const Bvh& body, Vec3 p, Vec3 d)
+{
+    const auto hits = surfaceHits(scene, body, p, d);
+    double entry = std::numeric_limits<double>::infinity();
+    for (const auto& hit : hits)
+        if (!hit.outward)
+            entry = std::min(entry, hit.t);
     if (entry > 1)
         return 1;
-    // Leave all overlapping shells we can before the first inward hit.
     double lastExit = 0;
-    for (double t : exits)
-        if (t < entry)
-            lastExit = std::max(lastExit, t);
+    for (const auto& hit : hits)
+        if (hit.outward && hit.t < entry)
+            lastExit = std::max(lastExit, hit.t);
     return .5 * (lastExit + entry);
 }
 
@@ -118,38 +122,49 @@ static void limitCloth(const VbdScene& scene, Soa3& next, const Bvh& body, const
     }
 }
 
-// Count distinct hits along the path to the clearance point. A shared edge
-// can give two hits at the same place.
-static bool clearExitPath(const VbdScene& scene, const Bvh& tree, Vec3 p, Vec3 q)
+// A double exit must undo a sweep by two different shells of one body.
+// Check the original side of each face so a thin part cannot offer its back.
+static bool clearExitPath(const VbdScene& scene, const Bvh& tree, const Soa3& before,
+                          uint32_t v, Vec3 p, Vec3 d, uint32_t targetFace)
 {
-    const auto d = q - p;
-    std::vector<double> hits;
-    tree.ray(p, d, [&](uint32_t face) {
-        const auto ids = scene.topology.face(face);
-        const auto a = scene.positions.get(ids[0]), b = scene.positions.get(ids[1]), c = scene.positions.get(ids[2]);
-        const auto e1 = b - a, e2 = c - a, h = cross(d, e2);
-        const double det = dot(e1, h);
-        if (std::abs(det) < 1e-30)
-            return;
-        const auto s = p - a;
-        const double u = dot(s, h) / det;
-        const auto k = cross(s, e1);
-        const double w = dot(d, k) / det, t = dot(e2, k) / det;
-        if (u >= 0 && w >= 0 && u + w <= 1 && t >= 0 && t <= 1)
-            hits.push_back(t);
-    });
-    std::sort(hits.begin(), hits.end());
+    const auto& topology = scene.topology;
+    const auto hits = surfaceHits(scene, tree, p, d);
     const double distance = length(d);
-    const double same = 1e-7 / std::max(distance, 1e-12);
-    unsigned count = 0;
-    for (size_t i = 0; i < hits.size(); ++i)
-        count += i == 0 || hits[i] - hits[i-1] > same;
-    if (count <= 1)
+    std::array<uint32_t, 2> shells{invalidId, invalidId};
+    std::array<double, 2> depths{};
+    for (const auto& hit : hits)
+    {
+        if (!hit.outward)
+            return false;
+        const auto shell = topology.faceComponent[hit.face];
+        const int i = shells[0] == invalidId || shells[0] == shell ? 0 : 1;
+        if (shells[i] == invalidId)
+        {
+            shells[i] = shell;
+            depths[i] = hit.t * distance;
+        }
+        else if (shells[i] != shell || std::abs(depths[i] - hit.t * distance) > separationEpsilon)
+            return false;
+    }
+    if (shells[1] == invalidId)
         return true;
-    // Two overlapping shells in one mesh can both enclose the point.
-    // It must leave both within one relief step and never enter another.
-    return count == 2 && hits.back() * distance <= .5 * scene.queryRadius
-        && exitFraction(scene, tree, p, d) == 1;
+    const auto mesh = topology.vertexMesh[shells[0]];
+    if (mesh != topology.vertexMesh[shells[1]] || topology.arbitraryCollider(mesh))
+        return false;
+    const auto& diagnostic = topology.meshDiagnostics[mesh];
+    if (diagnostic.boundaryEdges || diagnostic.nonmanifoldEdges || diagnostic.orientationConflicts)
+        return false;
+    const auto target = topology.faceComponent[targetFace];
+    if ((target != shells[0] && target != shells[1]) || distance > .5 * scene.queryRadius)
+        return false;
+    for (const auto& hit : hits)
+    {
+        const auto ids = topology.face(hit.face);
+        const auto a = before.get(ids[0]), b = before.get(ids[1]), c = before.get(ids[2]);
+        if (dot(before.get(v) - a, cross(b - a, c - a)) < 0)
+            return false;
+    }
+    return true;
 }
 
 // Find a clear target above the floor without passing through another part.
@@ -158,13 +173,15 @@ static bool clearExitPath(const VbdScene& scene, const Bvh& tree, Vec3 p, Vec3 q
 // lies inside another part.
 struct Exit { double distance = std::numeric_limits<double>::infinity(); Vec3 foot{}, normal{}; uint32_t face = invalidId; };
 using ExitCache = std::unordered_map<uint32_t, std::pair<Vec3, Exit>>;
-static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding, uint32_t v, Vec3 p)
+static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding,
+                        const Soa3& before, uint32_t v, Vec3 p)
 {
     const auto& mesh = scene.topology.meshes[scene.topology.vertexMesh[v]];
     const double clearance = mesh.bodySkinOffset + mesh.halfThickness + .000501;
     const auto usable = [&](const Exit& exit) {
         const auto target = exit.foot + exit.normal * clearance;
-        return target.z >= scene.floorZ && clearExitPath(scene, tree, p, target) && !winding.insideAny(target);
+        return target.z >= scene.floorZ && clearExitPath(scene, tree, before, v, p, target - p, exit.face)
+            && !winding.insideAny(target);
     };
     // Leave pinches between separate closed colliders to relief.
     unsigned containing = 0;
@@ -238,7 +255,7 @@ static bool clearSweptCloth(const VbdScene& scene, const Bvh& tree, const BodyWi
             // the point and where it is: rounds that leave it in place reuse it.
             auto known = exits.find(v);
             if (known == exits.end() || !(known->second.first.x == p.x && known->second.first.y == p.y && known->second.first.z == p.z))
-                known = exits.insert_or_assign(v, std::make_pair(p, closestExit(scene, tree, winding, v, p))).first;
+                known = exits.insert_or_assign(v, std::make_pair(p, closestExit(scene, tree, winding, before, v, p))).first;
             const auto exit = known->second.second;
             if (exit.face == invalidId)
                 continue;
@@ -295,6 +312,11 @@ static void keepCarryOutside(const VbdScene& scene, const Bvh& tree, const BodyW
     std::vector<DesignBlender::CarryPlane> planes;
     const auto accept = [&] {
         std::string reason;
+        // Layer separation can push even a neighbor below the floor.
+        if (std::isfinite(scene.floorZ))
+            for (auto v : scene.topology.colors.ids)
+                if (to.z[v] <= scene.floorZ && to.z[v] < moved.z[v])
+                    return false;
         if (!validateSeed(scene.topology, to, reason, 1, scene.parallelFor) || !DesignBlender::validCarryPath(scene, moved, to))
             return false;
         moved = std::move(to);
@@ -387,6 +409,8 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         for (auto v : topology.colors.ids)
             animationDisplacement.set(v, firstCarry.get(v) + animationDisplacement.get(v));
     };
+    std::vector<uint32_t> shell(positions.size(), invalidId);
+    std::vector<Vec3> local(positions.size());
     auto moved = before;
     for (uint32_t v = 0; v < positions.size(); ++v)
         if (prescribed(v))
@@ -421,7 +445,6 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         }
         std::vector<Vec3> a, b;
         std::vector<double> weights;
-        std::vector<Vec3> local(group.size());
         std::vector<double> contact(group.size());
         bool nearby = false;
         for (size_t i = 0; i < group.size(); ++i)
@@ -440,6 +463,8 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
             if (face == invalidId)
                 continue;
             nearby |= distance < .25;
+            if (topology.meshes[topology.faceMesh[face]].solid)
+                shell[v] = topology.faceComponent[face];
             const auto ids = topology.face(face);
             std::array<Vec3, 3> old, target;
             Vec3 q{};
@@ -451,7 +476,7 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
                 q += target[k] * foot.bary[k];
                 a.push_back(old[k]); b.push_back(target[k]); weights.push_back(weight);
             }
-            local[i] = q + DesignBlender::triangleOffset(old, target, p - foot.point);
+            local[v] = q + DesignBlender::triangleOffset(old, target, p - foot.point);
             const auto& mesh = topology.meshes[topology.vertexMesh[v]];
             const double band = mesh.bodySkinOffset + mesh.halfThickness + .000501;
             const double fade = std::clamp((distance - band - queryRadius) / .10, 0., 1.);
@@ -460,11 +485,32 @@ void VbdScene::acceptAnimationPose(const Soa3& next, unsigned subdivision)
         // Disconnected cloth away from the body keeps exactly its old state.
         if (!nearby)
             continue;
+        // When different shells pull an edge apart, reduce the local
+        // weight by the square of the stretch. Keep closing gaps exact.
+        for (size_t i = 0; i < group.size(); ++i)
+        {
+            const auto v = group[i];
+            if (shell[v] == invalidId)
+                continue;
+            double weight = 1;
+            for (auto j = topology.neighbors.offsets[v]; j < topology.neighbors.offsets[v+1]; ++j)
+            {
+                const auto u = topology.neighbors.ids[j];
+                if (shell[u] == invalidId || shell[v] == shell[u] ||
+                    topology.vertexMesh[shell[v]] != topology.vertexMesh[shell[u]])
+                    continue;
+                const auto edge = before.get(v) - before.get(u), target = local[v] - local[u];
+                const double from = dot(edge, edge), to = dot(target, target);
+                if (to > from)
+                    weight = std::min(weight, from / to);
+            }
+            contact[i] *= weight;
+        }
         const auto rigid = DesignBlender::movingFrame(a, b, weights);
         Soa3 residual;
         residual.resize(positions.size());
-        for (size_t i = 0; i < group.size(); ++i)
-            residual.set(group[i], local[i] - rigid.point(before.get(group[i])));
+        for (auto v : group)
+            residual.set(v, local[v] - rigid.point(before.get(v)));
         const auto seed = residual;
         double deformation = 0;
         for (auto v : group)

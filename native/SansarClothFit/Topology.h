@@ -83,6 +83,7 @@ struct Topology {
     bool movingEdge(uint32_t e) const { return movingVertex(edgeA[e]) || movingVertex(edgeB[e]); }
     std::vector<MeshRange> meshes;
     std::vector<MeshTopologyDiagnostic> meshDiagnostics; // reported, not body admission gates
+    std::vector<uint32_t> faceComponent; // one root vertex per connected shell
     std::vector<std::shared_ptr<const ArbitraryCollider>> arbitraryColliders;
     const ArbitraryCollider* arbitraryCollider(uint32_t mesh) const {
         return mesh < arbitraryColliders.size() ? arbitraryColliders[mesh].get() : nullptr;

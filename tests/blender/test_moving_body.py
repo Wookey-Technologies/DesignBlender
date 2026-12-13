@@ -127,11 +127,13 @@ class MovingBodyTest(unittest.TestCase):
     def test_the_running_figure_keeps_cloth_outside_from_slightly_different_starts(self):
         # Starts that left cloth inside the body before the carry kept it out:
         # the closest body triangle had carried it into another limb.
+        from designblender.core.measure import stretch_map
         from moving_body import armature, run
         for fps, start in ((24, 7), (24, 8), (60, 4), (60, 6)):
             with self.subTest(fps=fps, start=start):
-                result, _ = run(armature(.04), frames=round(1.5*fps), fps=fps, recovery=1 if fps == 24 else 0,
-                                gravity=-9.81, seconds=True, transverse=True, start=start)
+                sample = armature(.04)
+                result, points = run(sample, frames=round(1.5*fps), fps=fps, recovery=1 if fps == 24 else 0,
+                                     gravity=-9.81, seconds=True, transverse=True, start=start)
                 reports = result['frames']
                 findings = [(r['frame'], r['inside'], round(r['deepest_mm'], 2)) for r in reports if r['inside']]
                 self.assertFalse(any(r['crossing_edges'] for r in reports), findings)
@@ -141,6 +143,24 @@ class MovingBodyTest(unittest.TestCase):
                     longest = max(longest, run_length)
                 self.assertLessEqual(longest, 2, findings)
                 self.assertEqual(reports[-1]['inside'], 0, findings)
+                if (fps, start) == (60, 4):
+                    # Both ends of a stretched edge can be clear on opposite sides of a leg.
+                    data = sample[0]
+                    stretch = stretch_map(data.rest, data.triangles, points)
+                    self.assertLess(stretch.triangle_stretches[:, 0].max(), 1.5)
+
+    def test_running_skirt_does_not_sink_deeper_before_recovery(self):
+        from designblender.core.measure import stretch_map
+        from moving_body import armature, run
+        sample = armature(.04)
+        result, points = run(sample, frames=36, fps=24, recovery=1, start=24,
+                             gravity=-9.81, seconds=True, transverse=True)
+        reports = result['frames']
+        self.assertLessEqual(reports[33]['deepest_mm'], 6.1)
+        self.assertFalse(any(r['crossing_edges'] for r in reports))
+        self.assertEqual(reports[-1]['inside'], 0)
+        stretch = stretch_map(sample[0].rest, sample[0].triangles, points)
+        self.assertLess(stretch.triangle_stretches[:, 0].max(), 1.5)
 
     def test_pinch_relief_clears_the_finer_fold_within_half_a_second(self):
         from moving_body import pinch, run

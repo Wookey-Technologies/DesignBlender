@@ -44,6 +44,9 @@ class FrameReliefTest(unittest.TestCase):
             # Turn the pinch downwards. The box stops 3 mm above the floor.
             for points in (data.positions, start.positions, end.positions):
                 points[:] = points[:, [0, 2, 1]] * (1, -1, 1) + (0, 0, floor + .003)
+        yield from self.frames(data, start, end, fps, floor)
+
+    def frames(self, data, start, end, fps, floor=None):
         self.assertEqual(check_surface_crossings(data.positions, data.triangles,
                                                  start.positions, start.triangles).count, 0)
         sim = solver.backend().start_animation(data, [start], gravity=0 if floor is None else -9.81, floor=floor)
@@ -72,6 +75,61 @@ class FrameReliefTest(unittest.TestCase):
         points = advance(sim, [end], seconds=1/120)
         self.assertLess(points[0, 1], -.0035)
         self.assertEqual(diagnostics(data, [end], points)['inside'], 0)
+
+    def test_overlapping_plates_cannot_pull_the_corner_through_their_backs(self):
+        def pose(y):
+            return combine([box((-50, y, -46), (50, y+7, 50)),
+                            box((-40, y-.5, -42), (40, y+6.5, 40)),
+                            box((-30, -30, -30), (-12.2, 0, 30)),
+                            box((-18, -5.3, -18), (-6, -4.7, -6))])
+
+        data = panel(40, [-1, -4, -4, -4])
+        data.positions += (.008, 0, .008)
+        for points in self.frames(data, pose(0), pose(-3), 60):
+            self.assertGreater(points[0, 1], -.0047)
+            self.assertLess(points[0, 1], -.0035)
+
+    def test_rotated_plate_gap_is_the_same_with_either_diagonal(self):
+        from mathutils import Euler
+        rotation = np.array(Euler((0, np.radians(18), 0)).to_matrix())
+
+        def pose(y, flip):
+            middle = box((-31.25, y-.25, -55.25), (31.25, y+6.75, 7.25))
+            if flip:
+                middle.triangles[6:8] = [[2, 3, 6], [6, 3, 7]]
+            body = combine([box((-50, y, -46), (50, y+7, 50)),
+                            box((-40, y-.5, -42), (40, y+6.5, 40)), middle,
+                            box((-30, -30, -30), (-12.2, 0, 30)),
+                            box((-18, -6.1, -18), (-6, -5.5, -6))])
+            body.positions[:] = (body.positions + (0, 0, .024)).astype(np.float32) @ rotation.T
+            return body
+
+        for flip in (False, True):
+            with self.subTest(flip=flip):
+                data = panel(40, [-1, -4, -4, -4])
+                data.positions[:] = (data.positions + (.008, 0, .032)) @ rotation.T
+                for points in self.frames(data, pose(0, flip), pose(-3, flip), 120):
+                    self.assertGreater(points[0, 1], -.0055)
+                    self.assertLess(points[0, 1], -.0035)
+
+    def test_separating_layers_after_a_double_exit_keeps_both_above_the_floor(self):
+        def pose(y):
+            return combine([box((-50, y, -46), (50, y+50, 50)),
+                            box((-40, y-.5, -42), (40, y+40, 40)),
+                            box((-30, -4, -30), (-12.2, 0, 30)),
+                            box((28.2, -4, -30), (44, 0, 30))])
+
+        for fps, y in ((120, 0), (60, 3)):
+            with self.subTest(fps=fps):
+                start, end = pose(y), pose(-3)
+                data = panel(40, [-1]*4, folded=True)
+                data.positions[4:] += (-.007, 0, .004)
+                data.positions += (.008, 0, .008)
+                for points in (data.positions, start.positions, end.positions):
+                    points[:] = points[:, [0, 2, 1]] * (1, -1, 1) + (0, 0, .00635)
+                for points in self.frames(data, start, end, fps, floor=0):
+                    self.assertGreater(points[:, 2].min(), 0)
+                self.assertEqual(diagnostics(data, [end], points)['inside'], 0)
 
     def test_corner_stays_in_the_gap_even_when_the_target_is_beyond_the_plate(self):
         plate = box((-44, -3, -44), (-20, -2, -20))
