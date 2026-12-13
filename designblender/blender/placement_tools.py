@@ -3,6 +3,7 @@
 
 import copy
 import math
+from dataclasses import replace
 
 import bpy
 import gpu
@@ -832,6 +833,137 @@ class DESIGNBLENDER_OT_place_on_sewn_lines(Operator):
         return {'FINISHED'}
 
 
+def _check_surface(context, root, mesh, positions, own, chains, side, rebuild):
+    """Test the proposed Shape before replacing the visible cloth."""
+    from ..core import checks, cloth_scale, seam_clearance, surface_placement
+    from . import outfit, starter_tools
+
+    target = context.scene.designblender.body
+    skin = body.read(context, target) if target is not None else None
+    obstacles = [(skin.positions, skin.triangles)] if skin else []
+    moving = own[mesh.triangles[:, 0]]
+    unit = cloth_scale.mesh_unit(mesh)
+    if (skin and side == 'BESIDE'
+            and checks.check_surface_crossings(positions, mesh.triangles[moving], *obstacles[0]).count):
+        positions[own] = surface_placement.clear_edge(
+            positions[own], starter_tools._clearance_surface(context), unit)
+    # Only the new piece may move to clear a touching stitch.
+    proposed = seam_clearance.separate(
+        positions, mesh.rest, mesh.triangles, [(c.a, c.b) for c in chains],
+        gaps=[c.gap for c in chains], locked=~own, unit=unit, obstacles=obstacles)
+    # Test what Blender will actually store. Two different offsets can
+    # become exactly coincident in the object's float coordinates.
+    matrix = shape_object.world_matrix(shape_object.find(root) or root)
+    inverse, world = np.array(matrix.inverted()), np.array(matrix)
+    local = (proposed @ inverse[:3, :3].T + inverse[:3, 3]).astype(np.float32)
+    positions = local @ world[:3, :3].T + world[:3, 3]
+    if not rebuild:
+        positions[~own] = proposed[~own]
+    # New stitches can change the supporting panel's triangulation too.
+    faces = mesh.triangles if rebuild else mesh.triangles[moving]
+    if checks.check_cloth_crossings(positions, mesh.triangles, moving=None if rebuild else moving).count:
+        raise placement.PlacementError("The piece crosses cloth. Change the side or offset, or make room first.")
+    if skin and (checks.check_surface_crossings(positions, faces, *obstacles[0]).count
+                 or checks.check_body_penetration(*obstacles[0], positions if rebuild else positions[own]).count):
+        raise placement.PlacementError("Cloth meets the body. Change the offset or make room under the cloth.")
+    # The old bounding box used by the outfit panel can be far from the new piece.
+    ignored = {row.garment for row in root.designblender_other_garments if row.mode == 'IGNORE'}
+    for other in store.roots(context.scene):
+        if other == root or other in ignored:
+            continue
+        obj = shape_object.find(other)
+        if obj is None or not outfit.visible(other, obj):
+            continue
+        shape = shape_object.read(obj)
+        if checks.check_surface_crossings(positions, faces, shape.positions, shape.triangles).count:
+            raise placement.PlacementError(f"The piece crosses {other.name}. Move the garments apart first.")
+    return proposed
+
+
+class DESIGNBLENDER_OT_place_on_surface(Operator):
+    """Fit one piece to the current shape of its sewn partner"""
+
+    bl_idname = "designblender.place_on_surface"
+    bl_label = "Place on Sewn Surface"
+    bl_options = {"REGISTER", "UNDO"}
+
+    piece_id: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    side: EnumProperty(name="Side", items=(
+        ('OVER', "Over", "Follow the front of the other piece"),
+        ('UNDER', "Under", "Follow the back of the other piece"),
+        ('BESIDE', "Beside", "Continue past the sewn edge of the other piece")))
+    offset: FloatProperty(name="Offset", description="Starting gap from the surface or edge",
+                          subtype='DISTANCE', unit='LENGTH', min=.00001, default=.003, precision=5, step=.1)
+
+    @classmethod
+    def poll(cls, context):
+        from . import simulate
+        return context.mode == 'OBJECT' and state.root(context) is not None and not simulate.running()
+
+    def draw(self, context):
+        self.layout.prop(self, 'side', expand=True)
+        self.layout.prop(self, 'offset')
+
+    def invoke(self, context, event):
+        from ..core import cloth_scale
+        if not self.properties.is_property_set('offset'):
+            self.offset *= cloth_scale.pattern_unit(state.garment(context).pieces)
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        from ..core import sewing, surface_placement
+        root = state.root(context)
+        garment = store.load(root)
+        # F9 can run after Blender has cleared the pattern selection.
+        if not self.piece_id:
+            targets = _target_pieces(context, garment)
+            if len(targets) != 1:
+                self.report({'ERROR'}, "Choose one piece to move")
+                return {'CANCELLED'}
+            self.piece_id = targets[0].id
+        piece = next((p for p in garment.pieces if p.id == self.piece_id), None)
+        if piece is None:
+            self.report({'ERROR'}, "Choose the piece to move again")
+            return {'CANCELLED'}
+        if piece.state == 'off':
+            self.report({'ERROR'}, "Turn the selected piece on first")
+            return {'CANCELLED'}
+        try:
+            piece.placement = Placement()
+            mesh, positions, _ = shape_object.starting_shape(root, garment, reset=[piece.id])
+            index = mesh.pieces.index(piece.id)
+            own = mesh.vertex_piece == index
+            chains = sewing.sewn_runs(garment, mesh)
+            obj = shape_object.find(root)
+            old = shape_object.read(obj) if obj else None
+            keep = (old is not None and old.pieces == mesh.pieces
+                    and np.array_equal(old.vertex_piece, mesh.vertex_piece)
+                    and np.array_equal(old.rest, mesh.rest.astype(np.float32)))
+            if keep:
+                # Keep hand-edited faces and every other piece's exact coordinates.
+                mesh = replace(mesh, triangles=old.triangles, triangle_piece=old.vertex_piece[old.triangles[:, 0]])
+                positions = old.positions
+            scale = shape_object.size_factor(root) if self.side == 'BESIDE' else 1.
+            positions[own] = surface_placement.fit(mesh, positions, chains, index, self.side, self.offset, scale=scale)
+            positions = _check_surface(context, root, mesh, positions, own, chains, self.side, not keep)
+            inverse = np.linalg.inv(np.array(root.matrix_world))
+            local = positions[own] @ inverse[:3, :3].T + inverse[:3, 3]
+            rotation, location = surface_seams.rigid_frame(mesh.rest[own], local)
+            piece.placement = Placement(location=tuple(location), rotation=matrix_to_quat(rotation))
+            if keep:
+                shape_object.move(obj, positions, only=own)
+                drape_record.clear(obj.data)
+                store.save(root, garment)
+            else:
+                store.save(root, garment, prepared=(mesh, positions))
+        except (body.BodyError, placement.PlacementError, meshing.MeshError) as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        state.garment(context)
+        state.redraw(context)
+        return {'FINISHED'}
+
+
 class DESIGNBLENDER_OT_reset_placement(Operator):
     """Return the selected pieces to their placement, dropping any simulated shape"""
 
@@ -1386,6 +1518,7 @@ class DESIGNBLENDER_PT_placement(Panel):
         box.operator(DESIGNBLENDER_OT_place_free.bl_idname, text="Place Free")
         box.operator("wm.tool_set_by_id", text="Place Piece").name = PlacePieceTool.bl_idname
         box.operator(DESIGNBLENDER_OT_place_on_sewn_lines.bl_idname, text="On Sewn Lines")
+        box.operator(DESIGNBLENDER_OT_place_on_surface.bl_idname, text="On Sewn Surface…")
 
         row = layout.column(align=True) if seam_view.narrow(context) else layout.row(align=True)
         row.operator(DESIGNBLENDER_OT_reset_placement.bl_idname, icon="LOOP_BACK")
@@ -1436,6 +1569,7 @@ _CLASSES = (
     DESIGNBLENDER_OT_fit_guides,
     DESIGNBLENDER_OT_place_on_guide,
     DESIGNBLENDER_OT_place_on_sewn_lines,
+    DESIGNBLENDER_OT_place_on_surface,
     DESIGNBLENDER_OT_reset_placement,
     DESIGNBLENDER_OT_place_free,
     DESIGNBLENDER_OT_remove_placement,

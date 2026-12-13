@@ -548,6 +548,7 @@ seam before draping. See [Fold cloth in 3D](folding.md) for steps and keys.
 | **Show Guides** | Show or hide the guide outlines. | Hiding them does not remove the placement. |
 | **Reset** | Return the targeted pieces to their stored starting placement. | Discards those pieces' simulated shapes and restores their 3D folds when the complete sewn fold assembly is reset together. |
 | **On Sewn Lines** | Bring selected pockets, loops or linings to their internal sewing on a placed garment. | Gives one flat starting frame; Simulate conforms it to curved cloth. |
+| **On Sewn Surface** | [Fit one piece to its sewn partner](#place-on-a-sewn-surface) on the current 3D cloth. | Choose **Over**, **Under** or **Beside** and a small starting gap. |
 | **Remove** | Take the targeted pieces out of 3D. | Keeps their flat patterns. Unplaced pieces are left out of simulation. |
 
 The body may face any direction. Choose the mesh object in **Simulation > Body**.
@@ -558,6 +559,42 @@ receive a thin collision shell. This leaves the visible body unchanged. See
 [Dressing any avatar](../any-avatar.md) for how each kind of mesh is prepared. A repair
 message may appear on the first simulation. Keep the body still during the run.
 
+### Place on a sewn surface
+
+To add a pocket to a draped shirt, sew the sides and bottom to internal lines
+on the front. Leave the top open. You can leave the pocket on the pattern
+table until the shirt is in place.
+
+1. Stop **Simulate**. Select just the pocket in the Pattern Editor or use
+   **Choose Piece** in **Placement**. If the pocket is already in 3D, you
+   can click it with [Select on Cloth](#select-on-cloth).
+2. In **Placement**, click **On Sewn Surface**. Choose **Over**, set
+   **Offset** and click **OK**. Press **F9** to change either setting.
+3. Look along the open edge. The pocket should follow the folds with a
+   little space between the two pieces. Click **Simulate** to close the
+   stitches and let the cloth settle, then run **Check Garment**.
+
+![An orange pocket follows the diagonal fold in a blue wrap on a four-legged form before sewing.](images/sewn-surface.jpg)
+
+| Side | Where the piece starts | Example |
+| --- | --- | --- |
+| **Over** | On the front of the supporting cloth | A patch pocket on a curved panel |
+| **Under** | Against its back, with room for the body | A facing turned inside a neckline |
+| **Beside** | Past the sewn outline, continuing the curve of the edge | A cuff below a sleeve or a waistband above a skirt |
+
+The longest stretch of sewing to a placed piece sets the reference.
+**Beside** can follow a seam across both halves of a sleeve. **Offset**
+leaves a gap from the edge for **Beside** or from the surface for **Over**
+and **Under**. Try 3 mm to start. A sharp fold can need more space, while a
+facing next to the body may need less. For internal sewing, check that any
+different **Layer** numbers agree with the side you chose.
+
+Placement checks for crossings with the chosen body and other cloth before
+moving the piece. If it fails, try a different offset or make more room at
+the seam. **Undo** restores the previous shape. The curved start is saved
+with the 3D cloth. **Reset** returns the piece to a flat placement. Use
+**On Sewn Surface** again to fit it to the current drape.
+
 ## Pockets, loops and linings
 
 Sew an outline to an internal line for a patch pocket, flap or belt-loop end.
@@ -566,7 +603,8 @@ The line must follow cloth throughout its length. It may end inside a piece,
 turn corners or close into a loop. For a pocket, sew the sides and bottom and
 leave the top unsewn. Unequal lengths keep their usual ease or gathering.
 
-Place the supporting garment first. Select the pocket and click **Placement >
+Place the supporting garment first. To follow a curve or fold, use
+[On Sewn Surface](#place-on-a-sewn-surface). For a flat start, select the pocket and click **Placement >
 On Sewn Lines** to bring it to its sewing. This also works after fitting
 the garment to a body. It gives the pocket one flat starting placement; use
 Simulate to conform it to a curved garment. A loop can use two separate seams
