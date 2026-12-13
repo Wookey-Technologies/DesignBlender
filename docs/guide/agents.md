@@ -54,8 +54,10 @@ def shirt(folder):
 
 def tail(folder):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    require(api.use_body(sample_bodies.animal()))
-    wrap = {"mode": "around_body", "start": [-0.56, 0, 0.68], "end": [-0.68, 0, 0.62]}
+    animal, parts = sample_bodies.animal()
+    require(api.use_body(animal))
+    start, end = parts["tail"]
+    wrap = {"mode": "around_body", "start": start, "end": end}
     pattern = require(api.new_garment("tube", placement=wrap))
     assert pattern["placement_used"] == "around_body"
     # The first outline edge of each panel runs along the start ring.
@@ -75,9 +77,11 @@ if __name__ == "__main__":
         designblender.unregister()
 ```
 
-Use `api.use_body("mannequin:female")` or `api.use_body("mannequin:male")`
+Use `api.use_body(mannequin="female")` or `api.use_body(mannequin="male")`
 to add a fresh body and rig at the 3D cursor. Both face `-Y`. To reuse a
-posed mannequin, pass its scene object or name.
+posed mannequin, pass its scene object or name. In Python and CLI sessions
+an exact scene name takes priority over a shortcut like `mannequin:female`.
+Use `body.use --mannequin female` for a fresh rig in a session.
 
 For your own scene, open it with `blender -b body.blend --python-exit-code 1 -P job.py`.
 Leave out the factory resets and sample builders. Register once if
@@ -251,7 +255,7 @@ Try `help new`, `help spec`, `search --max-steps` or `search open seam`. Add
 `--json` to help or search for structured output. Method names also work
 as two words. For example, `spec template tshirt` and `spec.template tshirt`
 print the same editable JSON. Use `catalog measurements tshirt` to see
-reference values. Leave out measurements to keep the fitted values. Use
+reference values. In `new`, leave out measurements to keep the fitted values. Use
 JSON booleans for options such as `{"pockets":false}`. For
 structured arguments like `edit` operations, use JSON or `@edits.json`.
 The help examples use shell quoting. On Windows the file form avoids
@@ -264,10 +268,19 @@ Build the solver first. For a first trial, save the output of
 `"mannequin:male"` to try the same pattern on the Male mannequin.
 See `catalog mannequins` for the available names.
 
-For a button-front shirt, use `spec template shirt`. Its straight cut
-(`shaping` set to 0) and 14 cm of ease leave room to sew the sides and
-shoulders on either mannequin. Set `measurements` to `{}` to let the
-guides choose the ease and shaping for a different body.
+For a button-front shirt, use `spec template shirt`. Save it as `button.json`
+and run `scripts/designblender build button.json` to write `build/button-shirt`.
+With no `measurements` field, a shirt job on either shipped mannequin uses
+a straight cut and 14 cm of ease so the shoulders and sides can sew.
+Switch to a body file and the guides choose the fit. To use the guides on
+a mannequin too, add `"measurements": {}`. Any values you give override
+the fit. Shirt `shaping` runs from 0 for straight sides and sleeves to 1
+for a fitted cut. Pockets force 0. Raising the arms limits shaping to
+`1 - arm_lift`.
+
+The scarf, skirt and tube templates wrap the Female mannequin's neck,
+waist and forearm respectively. When changing bodies, replace the
+`start` and `end` points with world points near the new body's skin.
 
 ### T-shirt
 

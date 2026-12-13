@@ -14,9 +14,10 @@ TOPICS = {
 body       Required. Use "mannequin:female" (template default) or "mannequin:male" without a file.
            Or give an OBJ or blend path, or {"source":"model.blend","object_name":"Skin"}.
 starter    ID from catalog starters. Optional measurements, fabric and placement as in help new.
-           Replace any sample start and end points with points on your mesh.
-           The button-front shirt template uses a straight cut and 14 cm of ease.
-           Clear measurements to use the fitted values for your body.
+           The scarf, skirt and tube points fit the Female neck, waist and forearm.
+           Replace both points when changing bodies.
+           With no measurements field, shirt uses a straight cut and 14 cm of ease
+           on shipped mannequins. Files use fitted values. Give {} to fit either.
 document   Instead of a starter and its options, give a garment document object or JSON file path.
            To keep Around Body placement use the session's document.json beside its matching
            scene.blend. A standalone document starts with the garment root at the origin.
@@ -55,6 +56,7 @@ Example   designblender session fit measure --sections '[{"point":[0,0,1],"norma
 Use move-to-body to transfer a drape. Leave the original body selected and give the new mesh
 name or single-mesh file. Add --grade to resize the pattern. Run simulate and check next.
 Use body.use --mannequin female or --mannequin male to add a rigged body at the cursor.
+An exact scene name takes priority over a shortcut such as mannequin:female.
 In a spec use "body":"mannequin:female" or "body":"mannequin:male". See catalog mannequins.
 For your own file try body.use model.blend --object-name Skin.
 auto tries human guides where supported. Inspect placement_used. Use guides to require a fit.
@@ -65,8 +67,10 @@ Around Body supports """ + ", ".join(CATALOG["around_body"]) + """.
 Use catalog measurements <starter> for units. Use true or false without quotes for pockets.
 Tube panels range from 2 to 6.
 For shirt, shaping goes from 0 for straight sides to 1 for a fitted waist and sleeves.
+Pockets force straight sides and sleeves. Raised arms cap shaping at 1 - arm_lift.
 Poncho style is round or square. Leave out overrides to keep fitted measurements.
-Example   designblender session fit new tube --placement '{"mode":"around_body","start":[0.1,0,0.2],"end":[0.1,0,0]}'""",
+For a forearm tube on Female at the origin, try
+designblender session fit new tube --placement '{"mode":"around_body","start":[0.37,-0.05,1.25],"end":[0.45,-0.05,1.12]}'""",
     "quality": """Preview is coarse for quick trials. Normal uses garment spacing. Final resolves finer folds.
 Restore the desired particle distance for delivery. Check settled, steps, open_seams and hang_warning.
 A timeout requests a stop after the current native call.

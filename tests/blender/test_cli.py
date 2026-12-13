@@ -14,9 +14,11 @@ from unittest.mock import patch
 import bpy
 import numpy as np
 
+import designblender
 from designblender import api
-from designblender.blender import cli
+from designblender.blender import cli, mannequin_tools, state
 from designblender.export import sansar, sansar_v2_check
+import odd_avatars
 from sansar_file import Cloth
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +26,10 @@ LAUNCHER = ROOT / ("scripts/designblender.cmd" if os.name == "nt" else "scripts/
 
 
 class CommandTest(unittest.TestCase):
+    def draft_arguments(self, spec):
+        cli._build_inputs(spec, Path("job.json"))
+        return dict(cli._stages(spec, Path("build")))["new_garment"]
+
     def test_registry_and_help(self):
         status, help_page = cli.run(["help", "--json"])
         self.assertEqual(status, 0)
@@ -53,7 +59,8 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(cli.run(["spec.template", "tshirt"])[1]["body"], "mannequin:female")
         shirt = cli.run(["spec.template", "shirt"])[1]
         self.assertEqual(shirt["body"], "mannequin:female")
-        self.assertEqual(shirt["measurements"], {"ease": .14, "shaping": 0})
+        self.assertNotIn("measurements", shirt)
+        self.assertEqual(self.draft_arguments(shirt)["measurements"], {"ease": .14, "shaping": 0})
         self.assertEqual(shirt["simulate"]["quality"], "Preview")
         measurements = cli.run(["catalog", "measurements", "shirt"])[1]["result"]["measurements"]
         self.assertEqual(measurements["shaping"]["unit"], "ratio")
@@ -66,6 +73,23 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(match["name"], source)
             self.assertIn("--mannequin", cli.run(["help", match["topic"]])[1])
         self.assertEqual(cli.run(["body.use", "--mannequin", "unknown"])[0], 2)
+
+    def test_shirt_defaults_follow_the_body_and_respect_explicit_measurements(self):
+        straight = {"ease": .14, "shaping": 0}
+        for body, defaults in (("mannequin:male", straight), ({"mannequin": "female"}, straight),
+                               ("model.blend", None), ({"source": "body.obj"}, None)):
+            job = cli.run(["spec.template", "shirt"])[1]
+            job["body"] = body
+            self.assertEqual(self.draft_arguments(job).get("measurements"), defaults)
+            for values in ({}, {"ease": .014, "shaping": .5}, straight):
+                self.assertEqual(self.draft_arguments(dict(job, measurements=values))["measurements"], values)
+
+    def test_body_help_covers_transfer_shaping_and_the_forearm_example(self):
+        page = cli.run(["help", "bodies"])[1]
+        for text in ("move-to-body", "--grade", "--mannequin", "Pockets force straight", "1 - arm_lift"):
+            self.assertIn(text, page)
+        example = next(line for line in page.splitlines() if "new tube --placement" in line)
+        self.assertEqual(json.loads(shlex.split(example)[-1]), cli.run(["spec.template", "tube"])[1]["placement"])
 
     def test_facing_matches_exporter(self):
         self.assertEqual(cli.run(["spec", "template", "tube"])[1]["facing"], sansar.DEFAULT_FACING)
@@ -132,6 +156,17 @@ class FileSafetyTest(unittest.TestCase):
         self.assertEqual(spec.read_bytes(), before)
         self.assertEqual(report.read_bytes(), before)
 
+    def test_only_shipped_sources_protect_the_mannequin_library(self):
+        spec = self.folder / "job.json"
+        for source in ("mannequin:female", {"mannequin": "male"}):
+            inputs, _ = cli._build_inputs(dict(body=source), spec)
+            self.assertIn(mannequin_tools.LIBRARY, inputs)
+        job = dict(body="mannequin:animal.blend")
+        inputs, _ = cli._build_inputs(job, spec)
+        path = self.folder / "mannequin:animal.blend"
+        self.assertIn(path, inputs)
+        self.assertEqual(job["body"], {"source": str(path)})
+
     def test_failure_report_cannot_replace_document(self):
         spec = self.folder / "job.json"
         spec.write_text('{"body":"missing.blend","document":"report.json","output":"."}')
@@ -176,6 +211,82 @@ class FileSafetyTest(unittest.TestCase):
             with self.assertRaisesRegex(cli.UsageError, "Cannot save"):
                 cli._save_session(scene, document, dict(artifacts=[]))
         self.assertEqual(document.read_bytes(), b"previous")
+
+
+class TemplateTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def test_session_prefers_the_posed_mesh_to_the_shortcut(self):
+        self.assertTrue(api.use_body(mannequin="female")["ok"])
+        mesh = bpy.context.scene.designblender.body
+        mesh.name = name = "mannequin:female"
+        mesh.parent.location.x = 3
+        elbow = mesh.parent.pose.bones["L_elbow"]
+        elbow.rotation_mode = "XYZ"
+        elbow.rotation_euler.z = .5
+        expected = api.use_body(mesh)["result"]
+        scene = str(self.folder / "scene.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=scene)
+        code, reply = cli.run(["session", str(self.folder), "body.use", name])
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(reply["result"], expected)
+        bpy.ops.wm.open_mainfile(filepath=scene, use_scripts=False)
+        self.assertEqual(bpy.context.scene.designblender.body.name, name)
+        self.assertEqual(len(bpy.context.scene.objects), 2)
+        code, fresh = cli.run(["body.use", "--mannequin", "female"])
+        self.assertEqual(code, 0, fresh)
+        self.assertNotEqual(fresh["result"]["mesh_sha256"], expected["mesh_sha256"])
+
+    def test_around_body_templates_start_at_the_neck_waist_and_forearm(self):
+        for starter, center in (("scarf", (0, .04, 1.59)), ("skirt", (0, 0, 1.17)), ("tube", (.36, .02, 1.22))):
+            with self.subTest(starter=starter):
+                bpy.ops.wm.read_factory_settings(use_empty=True)
+                spec = cli.run(["spec.template", starter])[1]
+                self.assertTrue(api.use_body(spec["body"])["ok"])
+                draft = api.new_garment(spec["starter"], spec["measurements"], placement=spec["placement"])
+                self.assertTrue(draft["ok"], draft["problems"])
+                self.assertEqual(draft["result"]["placement_used"], "around_body")
+                root = state.root(bpy.context)
+                np.testing.assert_allclose(root.matrix_world.translation, center, atol=.04)
+
+    def test_shirt_template_drafts_on_a_tiny_body_file(self):
+        tiny = odd_avatars.build("3 cm tall").object
+        bpy.data.libraries.write(str(self.folder / "tiny.blend"), {tiny})
+        spec = cli.run(["spec.template", "shirt"])[1]
+        spec["body"] = "tiny.blend"
+        spec["simulate"]["max_steps"] = 1
+        path = self.folder / "tiny.json"
+        path.write_text(json.dumps(spec))
+        code, reply = cli.run(["build", str(path)])
+        self.assertEqual(code, 1, reply)
+        self.assertEqual(reply["problems"][0]["code"], "step_limit", reply)
+        self.assertEqual(reply["result"]["new_garment"]["placement_used"], "guides")
+
+    def test_button_shirt_template_builds_on_both_mannequins(self):
+        for kind in ("female", "male"):
+            with self.subTest(kind=kind):
+                spec = cli.run(["spec.template", "shirt"])[1]
+                if kind == "male":
+                    spec["body"] = "mannequin:male"
+                path = self.folder / kind / "button.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps(spec))
+                code, reply = cli.run(["build", str(path)])
+                self.assertEqual(code, 0, reply["problems"])
+                result = reply["result"]
+                self.assertEqual(result["use_body"]["name"], kind.title())
+                self.assertEqual(result["new_garment"]["placement_used"], "guides")
+                self.assertTrue(result["simulate"]["settled"])
+                self.assertEqual(result["simulate"]["open_seams"], 0)
+                points = Cloth((path.parent / spec["output"] / "cloth.glb").read_bytes()).positions
+                self.assertGreater(points[:, 2].max(), 1.5)
+                self.assertGreater(points[:, 2].min(), .75)
 
 
 class LauncherTest(unittest.TestCase):
@@ -228,6 +339,8 @@ class LauncherTest(unittest.TestCase):
         return self.invoke("session", name, "edit", "@operations.json")["result"]["document"]
 
     def test_sample_animal_coordinates(self):
+        placement = json.loads((self.folder / "build/tail.json").read_text())["placement"]
+        np.testing.assert_allclose([placement["start"], placement["end"]], odd_avatars.four_legs().parts["tail"])
         with bpy.data.libraries.load(str(self.folder / "build/animal.blend")) as (_, loaded):
             loaded.objects = ["Animal"]
         animal, = loaded.objects
@@ -237,6 +350,12 @@ class LauncherTest(unittest.TestCase):
         rounded = np.rint(points * 1e5).astype("<i4")
         self.assertEqual(hashlib.sha256(rounded.tobytes()).hexdigest(),
                          "26479d994c500fb7c8a1882c4504fbcb51ae4491578f92eac11f214a0c2757e3")
+
+    def test_guide_and_button_shirt_write_to_different_folders(self):
+        path = self.folder / shlex.split(self.examples[0])[-1]
+        guide = json.loads(path.read_text())
+        shirt = cli.run(["spec.template", "shirt"])[1]
+        self.assertNotEqual(path.parent / guide["output"], self.folder / shirt["output"])
 
     def test_guide_builds(self):
         self.assertEqual(len(self.examples), 2)

@@ -11,9 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 import odd_avatars
 
 
-def _field(points):
+def _field(shape, points):
     """Negative inside the round limbs or head. Sample them directly, without Blender's remesh."""
-    shape = odd_avatars.four_legs()
     field = np.full(points.shape[:-1], np.inf)
     for start, end, r, s in shape.limbs:
         a, b = np.round([start, end], 6)
@@ -30,11 +29,12 @@ def _field(points):
 
 
 def animal():
-    """Make one vertex per surface cell and one quad per grid edge crossing the skin."""
+    """Return the animal mesh object and the landmarks from the same shape."""
+    shape = odd_avatars.four_legs()
     step = .016
     # Leave empty space on every side so rolling the grid adds no crossings.
     grid = np.mgrid[-56:60, -13:14, -3:76].transpose(1, 2, 3, 0)
-    field = _field(grid * step)
+    field = _field(shape, grid * step)
     cells, hits = [], []
     for axis, direction in enumerate(np.eye(3, dtype=int)):
         other = np.roll(field, -1, axis)
@@ -58,10 +58,11 @@ def animal():
     mesh.from_pydata(points.tolist(), [], faces.tolist())
     obj = bpy.data.objects.new("Animal", mesh)
     bpy.context.scene.collection.objects.link(obj)
-    return obj
+    return obj, shape.parts
 
 
 if __name__ == "__main__":
     folder = Path("build")
     folder.mkdir(exist_ok=True)
-    bpy.data.libraries.write(str((folder / "animal.blend").resolve()), {animal()})
+    obj, _ = animal()
+    bpy.data.libraries.write(str((folder / "animal.blend").resolve()), {obj})

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
+from contextlib import chdir
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -194,6 +196,34 @@ class AuthoringTest(unittest.TestCase):
             self.problem(api.use_body("mannequin:female"), "use_body_error")
         self.assertEqual(set(scene.objects), before)
         self.assertEqual(scene.designblender.body, second)
+
+    def test_mannequin_prefix_allows_scene_names_and_relative_files(self):
+        target = _make_cylinder_object()
+        target.name = "mannequin:Animal"
+        expected = self.result(api.use_body(target))
+        self.assertEqual(self.result(api.use_body(target.name)), expected)
+        if os.name != "nt":  # Windows file names cannot contain a colon.
+            path = self.folder / "mannequin:animal.blend"
+            bpy.data.libraries.write(str(path), {target})
+            with chdir(self.folder):
+                loaded = self.result(api.use_body(path.name))
+            self.assertEqual(loaded["mesh_sha256"], expected["mesh_sha256"])
+            self.assertNotEqual(bpy.context.scene.designblender.body, target)
+
+    def test_failed_body_read_removes_imported_dependencies(self):
+        mesh = _make_cylinder_object()
+        self.result(api.use_body(mesh))
+        parent = bpy.data.objects.new("Stand", None)
+        bpy.context.collection.objects.link(parent)
+        mesh.parent = parent
+        path = self.folder / "body.blend"
+        bpy.data.libraries.write(str(path), {mesh, parent})
+        before = set(bpy.data.objects)
+        with patch.object(body, "read", side_effect=body.BodyError("Cannot read body")) as read:
+            self.problem(api.use_body(path), "use_body_error")
+            read.assert_called_once()
+        self.assertEqual(set(bpy.data.objects), before)
+        self.assertEqual(bpy.context.scene.designblender.body, mesh)
 
     def test_body_file_and_repairs_even_after_a_cached_read(self):
         target = _make_cylinder_object(cap_ends=False)

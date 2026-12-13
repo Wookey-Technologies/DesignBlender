@@ -69,12 +69,21 @@ def _catalog(filters):
 
 def _template(starter):
     placement = "auto"
-    if starter in CATALOG["around_body"]:
-        placement = dict(mode="around_body", start=[.1, 0, .2], end=[.1, 0, 0])
-    measurements = dict(ease=.14, shaping=0) if starter == "shirt" else {}
-    return dict(body="mannequin:female", starter=starter, placement=placement, measurements=measurements, edits=[],
+    # World points on the shipped Female at the origin.
+    if starter == "scarf":
+        placement = dict(mode="around_body", start=[0, -.01, 1.58], end=[0, -.1, 1.25])
+    elif starter == "skirt":
+        placement = dict(mode="around_body", start=[0, -.07, 1.17], end=[0, -.06, .68])
+    elif starter == "tube":
+        placement = dict(mode="around_body", start=[.37, -.05, 1.25], end=[.45, -.05, 1.12])
+    spec = dict(body="mannequin:female", starter=starter, placement=placement, edits=[],
                 simulate=dict(quality="Preview"), render=dict(size=800), facing=DEFAULT_FACING,
                 output="build/" + starter)
+    if starter == "shirt":
+        spec["output"] = "build/button-shirt"
+    else:
+        spec["measurements"] = dict(flare=1.75) if starter == "skirt" else {}
+    return spec
 
 
 def _object(value, name):
@@ -87,10 +96,14 @@ def _stages(spec, folder):
     """Translate a job into calls with the same parameters as the individual commands."""
     job = spec.copy()
     job.pop("output", None)
-    calls = [("body.use", _object(job.pop("body", None), "body"))]
+    body = _object(job.pop("body", None), "body")
+    calls = [("body.use", body)]
     if "document" in job:
         calls.append(("garment.set", dict(data=job.pop("document"))))
     else:
+        # Leave the guides in charge when the user switches to a file.
+        if job.get("starter") == "shirt" and "mannequin" in body:
+            job.setdefault("measurements", dict(ease=.14, shaping=0))
         fields = [p["name"] for p in COMMANDS["garment.new"]["parameters"]]
         calls.append(("garment.new", {key: job.pop(key) for key in fields if key in job}))
     if "edits" in job:
@@ -154,7 +167,10 @@ def _build_inputs(spec, path):
     if isinstance(body, dict):
         source = body.get("source")
         name = mannequin_tools.source_name(source)
-        if name is not None or "mannequin" in body:
+        if name is not None and "mannequin" not in body:
+            del body["source"]
+            body["mannequin"] = name
+        if "mannequin" in body:
             inputs.append(mannequin_tools.LIBRARY)
         if name is None and isinstance(source, str) and source:
             source = path.parent / Path(source).expanduser()

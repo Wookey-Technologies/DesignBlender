@@ -17,8 +17,9 @@ _LOCAL_COLLECTION = "Select a local collection such as Scene Collection in the O
 
 
 def source_name(source):
-    if isinstance(source, str) and source.startswith("mannequin:"):
-        return source.removeprefix("mannequin:")
+    for name in NAMES:
+        if source == "mannequin:" + name:
+            return name
 
 
 def collection_error(collection):
