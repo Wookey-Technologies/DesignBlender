@@ -67,6 +67,40 @@ def source_body(context, root, target):
     raise ValueError("Restore the original body and pose used for the drape before moving the garment")
 
 
+def _placement(source, target, old, new, shape, points, world, grade):
+    """Map the cloth, anchors and garment frame before writing to the scene."""
+    n = len(shape.positions)
+    frame = world.copy()
+    match = retarget.similarity(old.positions, new.positions)
+    if match is None or (not grade and match[1] != 1):
+        a, first = _frame(source, old)
+        b, second = _frame(target, new)
+        if first[2] and second[2]:
+            # The garment keeps its size. Fit the skin sections for ease.
+            match = None
+    if match is not None:
+        turn, scale, offset = match
+        mapped = scale * points @ turn.T + offset
+        factor = scale if grade else 1.
+        method = 'shape'
+        frame[:3, 3] = scale * turn @ world[:3, 3] + offset
+    else:
+        center = shape.positions.mean(0) @ a
+        mapped, method, factor = retarget.correspondence(first, second, points @ a, grade, center)
+        mapped = mapped @ b.T
+        turn = b @ a.T
+        # A local frame, such as Around Body, follows the cloth center.
+        if not np.allclose(world, np.eye(4)):
+            frame[:3, 3] = mapped[:n].mean(0) + turn @ (world[:3, 3] - shape.positions.mean(0))
+    frame[:3, :3] = turn @ world[:3, :3]
+    positions = mapped[:n]
+    if match is None or match[1] != factor:
+        margin = .003 * min(factor * cloth_scale.mesh_unit(shape), np.ptp(new.positions, axis=0).max())
+        positions = retarget.clearance(shape.positions, shape.triangles, positions,
+                                       _Surface(old), _Surface(new), margin, factor)
+    return mapped, positions, frame, method, factor
+
+
 def move(context, root, source, target, grade):
     obj = shape_object.find(root)
     if obj is None:
@@ -106,37 +140,10 @@ def move(context, root, source, target, grade):
                            world[:3, :3] @ tack.body.position + world[:3, 3])
     points = np.vstack([shape.positions, *anchors])
     n = len(shape.positions)
-    frame = world.copy()
-    match = retarget.similarity(old.positions, new.positions)
-    if match is None or (not grade and match[1] != 1):
-        a, first = _frame(source, old)
-        b, second = _frame(target, new)
-        if first[2] and second[2]:
-            # The garment keeps its size. Fit the skin sections for ease.
-            match = None
-    if match is not None:
-        turn, scale, offset = match
-        mapped = scale * points @ turn.T + offset
-        factor = scale if grade else 1.
-        method = 'shape'
-        frame[:3, 3] = scale * turn @ world[:3, 3] + offset
-    else:
-        center = shape.positions.mean(0) @ a
-        mapped, method, factor = retarget.correspondence(first, second, points @ a, grade, center)
-        if method == 'torso':
-            warnings.append("The arms meet the torso. Cloth wraps both together. "
-                            "Separate the arms from the torso to fit sleeves.")
-        mapped = mapped @ b.T
-        turn = b @ a.T
-        # A local frame, such as Around Body, follows the cloth center.
-        if not np.allclose(world, np.eye(4)):
-            frame[:3, 3] = mapped[:n].mean(0) + turn @ (world[:3, 3] - shape.positions.mean(0))
-    frame[:3, :3] = turn @ world[:3, :3]
-    positions = mapped[:n]
-    if match is None or scale != factor:
-        margin = .003 * min(factor * cloth_scale.mesh_unit(shape), np.ptp(new.positions, axis=0).max())
-        positions = retarget.clearance(shape.positions, shape.triangles, positions,
-                                       _Surface(old), _Surface(new), margin, factor)
+    mapped, positions, frame, method, factor = _placement(source, target, old, new, shape, points, world, grade)
+    if method == 'torso':
+        warnings.append("The arms meet the torso. Cloth wraps both together. "
+                        "Separate the arms from the torso to fit sleeves.")
 
     if factor != 1:
         previous, mesh = shape_object._size_pattern(garment, shape, factor, shape_object.manual_frames(root), obj)

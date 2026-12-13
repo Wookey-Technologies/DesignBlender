@@ -6,11 +6,11 @@ import numpy as np
 from . import body_guides, checks, measure, placement
 
 
-def similarity(source, target):
+def similarity(old_vertices, new_vertices):
     """Recover an applied turn and uniform scale from corresponding vertices."""
-    if source.shape != target.shape:
+    if old_vertices.shape != new_vertices.shape:
         return None
-    a, b = source.astype(float), target.astype(float)
+    a, b = old_vertices.astype(float), new_vertices.astype(float)
     x, y = a - a.mean(0), b - b.mean(0)
     u, _, vt = np.linalg.svd(y.T @ x)
     rotation = u @ vt
@@ -87,12 +87,10 @@ def _shape_girth(body, point, axis):
         return measure.body_girth(vertices, triangles, center, axis, point).tape_length
 
 
-def _posed_sections(vertices, triangles):
+def _posed_sections(vertices, triangles, upper):
     """Keep a measured torso when the full standing guide fit failed."""
-    v, t, bottom, height = body_guides._validate_mesh(vertices, triangles)
-    cut = body_guides._region_slicer(v, t, *np.eye(3)[[2, 0, 1]], height)
-    slices = [(float(z), cut(z)) for z in bottom + np.linspace(.01, .99, 100) * height]
-    i, _, x, left, right, _ = body_guides._find_legs_and_crotch(slices, bottom, height)
+    v, t, bottom, height, cut, slices = body_guides._sections(vertices, triangles)
+    i, _, x, left, right, legs = body_guides._find_legs_and_crotch(slices, bottom, height)
     # A horizontal thigh joins the pelvis in the same slice. Start the
     # torso just above it, where the section no longer reaches the knee.
     bounds = body_guides._loop_bounds
@@ -100,9 +98,17 @@ def _posed_sections(vertices, triangles):
         i += 1
     if i >= len(slices) or not slices[i][1]:
         raise body_guides.GuideError("Cannot find a torso above the legs")
-    info = body_guides._analyze_torso_and_neck(slices, i, x, bottom, height)
+    # We match the skin at each height. The torso can bend between cuts.
+    info = body_guides._analyze_torso_and_neck(slices, i, x, bottom, height, straight=False)
     torso = body_guides._fit_torso(info, 0)
     cx, cy, cz = torso[1]
+    if upper:
+        if info['z_armpit'] - cz < .2 * torso[3]:
+            return [torso], None
+        neck = body_guides._fit_neck(info, cut, 0)
+        arms = [body_guides._fit_arm(name, side, slices, info, v, t, height, 0, legs)
+                for name, side in (("Left Arm", 1.), ("Right Arm", -1.))]
+        return [torso, neck, *arms], None
     ankle = body_guides._find_ankle_z(left, bottom, height)
     shins = [bounds(loop)[:2] for leg in (left, right) for z, loop in leg
              if ankle < z < bottom + .2 * height]
@@ -118,9 +124,7 @@ def _posed_sections(vertices, triangles):
         if thighs[0][:, 0].max() < cx < thighs[1][:, 0].min():
             hip = np.mean([bounds(loop, 0, 2)[1] for loop in thighs])
             if ankle < hip < cz:
-                return torso, (cx, cy, hip, spread, forward, ankle, height)
-    if info['z_armpit'] - cz < .2 * torso[3]:
-        return torso, None
+                return [torso], (cx, cy, hip, spread, forward, ankle, height)
     raise body_guides.GuideError("Cannot follow the limbs from the torso")
 
 
@@ -182,34 +186,29 @@ def correspondence(old_body, new_body, points, grade, center):
     """Map a cloud of cloth points and anchors in the two bodies' local axes."""
     old, _, guides = old_body
     new, _, other = new_body
-    if guides and not other:
+    if guides:
         try:
-            torso, seat = _posed_sections(*new_body[:2])
-            target = (*new_body[:2], [torso])
+            _, base, _, length, *_ = guides[0]
+            seat = None
+            if not other:
+                other, seat = _posed_sections(*new_body[:2], center[2] > base[2])
+                new_body = (*new_body[:2], other)
             if seat:
                 mapped = _seat(points, guides, seat)
+                method = 'seated'
+            elif len(other) == 1:
+                mapped = _joined_arms(points, old_body, new_body)
+                method = 'torso'
             else:
-                mapped = _joined_arms(points, old_body, target)
-            level = np.clip((center[2] - guides[0][1][2]) / guides[0][3], .15, .62)
-            factor = _torso_girth(target, level) / _torso_girth(old_body, level) if grade else 1.
-            return mapped, 'seated' if seat else 'torso', factor
+                # A seated wearer's shirt needs only the torso, head and arms.
+                a = _landmarks(*old_body[:2], guides[:len(other)])
+                mapped = _warp(a, _landmarks(*new_body), points)
+                method = 'guides'
+            level = np.clip((center[2] - base[2]) / length, .15, .62)
+            factor = _torso_girth(new_body, level) / _torso_girth(old_body, level) if grade else 1.
+            return mapped, method, factor
         except (body_guides.GuideError, measure.MeasureError):
-            pass
-    if guides and other:
-        try:
-            a, b = (_landmarks(*body) for body in (old_body, new_body))
-        except measure.MeasureError:
             pass  # A guide crosses a gap. Use the whole shape instead.
-        else:
-            mapped = _warp(a, b, points)
-            factor = 1.
-            if grade:
-                # Measure the same section on both torsos, above the
-                # crotch and below the armpits, even for long trousers.
-                _, base, _, length, *_ = guides[0]
-                level = np.clip((center[2] - base[2]) / length, .15, .62)
-                factor = _torso_girth(new_body, level) / _torso_girth(old_body, level)
-            return mapped, 'guides', factor
 
     # The box gives a first guess even with no corresponding limbs.
     # The surface distances below then restore the cloth's original ease.

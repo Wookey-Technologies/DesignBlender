@@ -16,7 +16,7 @@ import odd_avatars
 from designblender import api
 from designblender.blender import (body, check_tools, cli, drape_record, layer_tools, retarget_tools,
                                    shape_object, state, store, tack_body)
-from designblender.core import attachments, buttons, editing, pins, tacks
+from designblender.core import attachments, buttons, editing, pins, placement, retarget, tacks
 from test_check_tools import _make_cylinder_object, _make_draped_tube
 from test_placement_tools import make_remeshed_body
 
@@ -242,6 +242,21 @@ class MoveToBodyTest(unittest.TestCase):
             self.assertTrue(np.any((leg[:, 1] < -.4) & (leg[:, 2] < .58)))
             self.assertTrue(np.any((abs(leg[:, 1] + .25) < .05) & (leg[:, 2] > .8)))
 
+    def test_upper_body_keeps_arm_guides_on_seated_and_hunched_meshes(self):
+        bpy.ops.designblender.add_mannequin(kind='FEMALE')
+        source = bpy.context.scene.designblender.body
+        _, first = retarget_tools._frame(source, body.read(bpy.context, source))
+        wrists = np.array([origin + length * placement.rotation_matrix(rotation)[:, 2]
+                           for _, origin, rotation, length, *_ in first[2][2:4]])
+        for name in ("seated", "hunched"):
+            with self.subTest(name=name):
+                avatar = odd_avatars.build(name)
+                _, second = retarget_tools._frame(avatar.object, body.read(bpy.context, avatar.object))
+                moved, method, _ = retarget.correspondence(first, second, wrists, False, wrists.mean(0))
+                self.assertEqual(method, "guides")
+                for point, side in zip(moved, ("left arm", "right arm")):
+                    self.assertLess(np.linalg.norm(point - avatar.parts[side][1]), .14)
+
     def test_jacket_follows_baked_diagonal_and_settles_over_wrists(self):
         obj = self.draped("hooded_jacket")
         source = bpy.context.scene.designblender.body
@@ -252,6 +267,9 @@ class MoveToBodyTest(unittest.TestCase):
         target.data.transform(rotation)
         before = shape_object.read(obj).positions
         turn = np.array(rotation)[:3, :3]
+        bpy.context.view_layer.update()
+        axes, _ = retarget_tools._frame(target, body.read(bpy.context, target))
+        np.testing.assert_allclose(axes, turn, atol=.001)
         self.result(api.move_to_body(target))
         np.testing.assert_allclose(shape_object.read(obj).positions, before @ turn.T, atol=1e-6)
         self.result(api.simulate("Preview"))
