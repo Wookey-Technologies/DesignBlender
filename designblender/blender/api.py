@@ -143,32 +143,41 @@ def _load_body(path, name):
     if not path.is_file():
         raise ValueError(f"Body file not found: {path}")
     label = None
+    before = set(bpy.data.objects)
     if path.suffix.lower() == ".blend":
         with bpy.data.libraries.load(str(path)) as (source, loaded):
             loaded.objects = [n for n in source.objects if name is None or n == name]
         objects = [obj for obj in loaded.objects if obj]
     elif path.suffix.lower() == ".obj":
-        before = set(bpy.data.objects)
         label = _import_obj(path, name)
         objects = [obj for obj in bpy.data.objects if obj not in before]
     else:
         raise ValueError("Choose a mesh in the scene, a .blend file or a .obj file")
     meshes = [obj for obj in objects if obj.type == "MESH" and (label is None or obj.name == label)]
     selected = meshes[0] if len(meshes) == 1 else None
+    imported = set(bpy.data.objects) - before
+    # Keep the whole evaluation chain, including targets of constraints,
+    # modifiers and drivers on the mesh or its armature.
     keep = set()
-    ancestor = selected
-    while ancestor is not None:
-        keep.add(ancestor)
-        ancestor = ancestor.parent
-    for obj in objects:
-        if obj not in keep:
-            bpy.data.objects.remove(obj, do_unlink=True)
+    if selected is not None:
+        dependencies = {}
+        for data, users in bpy.data.user_map().items():
+            for user in users:
+                dependencies.setdefault(user, []).append(data)
+        pending = [selected]
+        while pending:
+            item = pending.pop()
+            if item not in keep:
+                keep.add(item)
+                pending.extend(dependencies.get(item, ()))
+        keep &= imported
+    for obj in imported - keep:
+        bpy.data.objects.remove(obj, do_unlink=True)
     if selected is None:
         raise ValueError("Choose a file with one mesh or give its object_name")
     if label is not None:
         selected.name = selected.data.name = name
-    # An unlinked parent can disappear when the next session command
-    # reopens the file, leaving the body at the origin.
+    # Unlinked objects can disappear when the next command reopens the file.
     for obj in keep:
         if obj.name not in bpy.context.scene.objects:
             bpy.context.collection.objects.link(obj)
@@ -224,7 +233,11 @@ def move_to_body(target, grade=False):
     with _body_mesh(target) as mesh:
         source = retarget_tools.source_body(context, root, mesh)
         result, warnings = retarget_tools.move(context, root, source, mesh, grade)
-    findings, problems = _checks(context, root)
+    try:
+        findings, problems = _checks(context, root)
+    except Exception as error:
+        # The placement is already in the scene. Keep its details in the reply.
+        findings, problems = [], [_problem("check_error", f"Garment moved. Check Garment failed: {error}")]
     return _reply(dict(result, findings=findings), problems=problems, warnings=warnings)
 
 
@@ -314,9 +327,9 @@ def simulate(quality="PREVIEW", max_steps=5000, timeout_s=600):
     return _reply(result, problems=problems, warnings=warnings)
 
 
-def _checks(context, root):
+def _checks(context, root, *, display=False):
     garment = store.load(root)
-    findings = check_tools.collect(context, root)
+    findings = check_tools.collect(context, root, display=display)
     problems = []
     for row in findings:
         if not row["count"] and not row["skipped"]:

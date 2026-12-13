@@ -149,7 +149,8 @@ piece IDs and indices in this pose. Discard vertex indices after remeshing.
 
 ## Move a drape to another body
 
-Keep the source body and the active 3D cloth in the scene. Pass the new mesh,
+Keep the source body in its draped pose and position with the active 3D
+cloth in the scene. Apply or remove cloth shape keys first. Pass the new mesh,
 its scene name or a single-mesh OBJ or blend path directly to
 `move_to_body(target, grade=False)`. You can use the same `require` helper
 as above.
@@ -164,13 +165,19 @@ require(api.render(["front", "side", "back"], folder="build/moved"))
 
 The move sets **Body** and checks the placed cloth. Read `source`, `target`,
 `method`, `scale` and `findings`. The `guides` method matches sections on
-both bodies. The `shape` method starts from local bounds. Both try to keep
-the old gap to the skin. Check the pictures for correct coverage, especially
+both bodies. The `seated` method bends cloth at the hips and knees. The
+`torso` method fits a shared section when the arms touch the torso. Check
+`warnings` for sleeves that need an arms-apart pose. The `shape` method uses
+the transform of matching vertices or falls back to local bounds.
+Check the pictures for correct coverage, especially
 when openings and limbs differ. The API leaves a flagged pose available to
-inspect. Read `problems` and the suggested fixes before simulating.
+inspect. If checks fail to run after placement, the reply keeps the move
+details and includes a `check_error` problem. Read `problems` and the
+suggested fixes before simulating.
 
 By default the pattern keeps its size. With `grade=True` the scale is the
-ratio of tape girths. With guides the section is taken at the cloth center's
+ratio of tape girths and the gap to the skin scales with it. A uniform copy
+uses its scale directly. With guides the section is taken at the cloth center's
 relative torso height, limited to 15–62% from crotch to neck. For other
 shapes it cuts across the source's longest local axis at the cloth center
 and the corresponding point on the target. It falls back to the body center
@@ -340,6 +347,12 @@ scripts/designblender session fit simulate
 scripts/designblender session fit check
 scripts/designblender session fit render --folder moved
 ```
+
+**Continue a moved drape with the session commands above.** Only
+`scene.blend` contains the moved cloth and its folds. Rebuilding starts
+from the pattern placements, including any guides fitted to the original
+body. Even with the saved garment frame, a rebuild cannot reproduce a bend
+at the knees or a change of fit.
 
 To rebuild a session pattern, replace `starter`, `placement`, `measurements`
 and `fabric` in the spec with `"document":"fit/document.json"`. Keep the

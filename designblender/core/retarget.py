@@ -3,7 +3,24 @@
 
 import numpy as np
 
-from . import measure, placement
+from . import body_guides, checks, measure, placement
+
+
+def similarity(source, target):
+    """Recover an applied turn and uniform scale from corresponding vertices."""
+    if source.shape != target.shape:
+        return None
+    a, b = source.astype(float), target.astype(float)
+    x, y = a - a.mean(0), b - b.mean(0)
+    u, _, vt = np.linalg.svd(y.T @ x)
+    rotation = u @ vt
+    scale = np.linalg.norm(y) / np.linalg.norm(x)
+    if (np.linalg.det(rotation) < 0 or
+            np.abs(scale * x @ rotation.T - y).max() > 2e-6 * np.ptp(y, axis=0).max()):
+        return None
+    if abs(scale - 1) < 1e-6:
+        scale = 1.
+    return rotation, scale, b.mean(0) - scale * rotation @ a.mean(0)
 
 
 def _landmarks(vertices, triangles, guides):
@@ -70,10 +87,114 @@ def _shape_girth(body, point, axis):
         return measure.body_girth(vertices, triangles, center, axis, point).tape_length
 
 
+def _posed_sections(vertices, triangles):
+    """Keep a measured torso when the full standing guide fit failed."""
+    v, t, bottom, height = body_guides._validate_mesh(vertices, triangles)
+    cut = body_guides._region_slicer(v, t, *np.eye(3)[[2, 0, 1]], height)
+    slices = [(float(z), cut(z)) for z in bottom + np.linspace(.01, .99, 100) * height]
+    i, _, x, left, right, _ = body_guides._find_legs_and_crotch(slices, bottom, height)
+    # A horizontal thigh joins the pelvis in the same slice. Start the
+    # torso just above it, where the section no longer reaches the knee.
+    bounds = body_guides._loop_bounds
+    while i < len(slices) and any(bounds(loop)[3] > .3 * height for loop in slices[i][1]):
+        i += 1
+    if i >= len(slices) or not slices[i][1]:
+        raise body_guides.GuideError("Cannot find a torso above the legs")
+    info = body_guides._analyze_torso_and_neck(slices, i, x, bottom, height)
+    torso = body_guides._fit_torso(info, 0)
+    cx, cy, cz = torso[1]
+    ankle = body_guides._find_ankle_z(left, bottom, height)
+    shins = [bounds(loop)[:2] for leg in (left, right) for z, loop in leg
+             if ankle < z < bottom + .2 * height]
+    if not shins:
+        raise body_guides.GuideError("Cannot find the lower legs")
+    spread, forward = np.median(np.abs(np.array(shins) - [cx, cy]), axis=0)
+    if forward > .14 * height:
+        # Confirm that both thighs cross a vertical cut between waist and shins.
+        cy = bounds(info['central'][info['indices'][5]])[1]
+        middle = [cx, cy - forward / 2, cz]
+        thighs = [measure.body_girth(v, t, middle, [0, 1, 0], [cx + side * spread, middle[1], cz]).loop
+                  for side in (-1, 1)]
+        if thighs[0][:, 0].max() < cx < thighs[1][:, 0].min():
+            hip = np.mean([bounds(loop, 0, 2)[1] for loop in thighs])
+            if ankle < hip < cz:
+                return torso, (cx, cy, hip, spread, forward, ankle, height)
+    if info['z_armpit'] - cz < .2 * torso[3]:
+        return torso, None
+    raise body_guides.GuideError("Cannot follow the limbs from the torso")
+
+
+def _seat(points, guides, seat):
+    """Bend the cloth around two round corners from waist to thigh to shin."""
+    cx, cy, hip, spread, forward, ankle, height = seat
+    _, base, _, length, *_ = guides[0]
+    _, origin, rotation, leg, *_ = guides[4]
+    foot = origin + placement.rotation_matrix(rotation)[:, 2] * leg
+    x, y, z = (points - base).T
+    radius = min(.35 * forward, .1 * height)
+    waist = .35 * length
+    path = hip - ankle + forward + waist + (np.pi - 4) * radius
+    distance = (waist - z) * path / (base[2] + waist - foot[2])
+    start = waist - radius
+    end = start + np.pi / 2 * radius
+    straight = forward - 2 * radius
+    a = np.clip((distance - start) / radius, 0, np.pi / 2)
+    b = np.clip((distance - end - straight) / radius, 0, np.pi / 2)
+    along = np.clip(distance - end, 0, straight)
+    down = np.maximum(distance - end - straight - np.pi / 2 * radius, 0)
+    center_y = cy - radius * (1 - np.cos(a) + np.sin(b)) - along
+    center_z = hip + waist - np.minimum(distance, start) - radius * (np.sin(a) + 1 - np.cos(b)) - down
+    # Rotate each section with the path. Spread the two legs gradually
+    # below the crotch so a shared seam moves as one.
+    depth = y - np.interp(z, [foot[2] - base[2], 0], [foot[1] - base[1], 0])
+    half = origin[0] - base[0]
+    side = np.clip(x / half, -1, 1) * np.clip((-z / leg - .05) / .4, 0, 1)
+    return np.column_stack((cx + x + side * (spread - half),
+                            center_y + depth * np.cos(a - b), center_z - depth * np.sin(a - b)))
+
+
+def _joined_arms(points, source, target):
+    """Fit the outside of a torso whose arms merge into the same skin."""
+    levels = [.1, .23, .45, .62, .72, .9, 1., 1.08]
+    _, base, _, height, *_ = source[2][0]
+    level = (points[:, 2] - base[2]) / height
+
+    def sections(vertices, triangles, guides):
+        _, origin, _, length, *_ = guides[0]
+        rows = []
+        for f in levels:
+            center = np.array(origin) + [0, 0, f * length]
+            loop = measure.body_girth(vertices, triangles, center, [0, 0, 1], center).loop
+            rows.append(body_guides._loop_bounds(loop)[:3])
+        return [np.interp(level, levels, values) for values in np.array(rows).T]
+
+    x, y, width = sections(*source)
+    u, v, span = sections(*target)
+    lateral = points[:, 0] - x
+    inside = np.clip(lateral, -width / 2, width / 2)
+    # Leave the sleeves loose outside the shared section.
+    _, origin, _, length, *_ = target[2][0]
+    return np.column_stack((u + inside * span / width + .6 * (lateral - inside),
+                            points[:, 1] - y + v, origin[2] + level * length))
+
+
 def correspondence(old_body, new_body, points, grade, center):
     """Map a cloud of cloth points and anchors in the two bodies' local axes."""
     old, _, guides = old_body
     new, _, other = new_body
+    if guides and not other:
+        try:
+            torso, seat = _posed_sections(*new_body[:2])
+            target = (*new_body[:2], [torso])
+            if seat:
+                mapped = _seat(points, guides, seat)
+            else:
+                mapped = _joined_arms(points, old_body, target)
+            level = np.clip((center[2] - guides[0][1][2]) / guides[0][3], .15, .62)
+            factor = _torso_girth(target, level) / _torso_girth(old_body, level) if grade else 1.
+            return mapped, 'seated' if seat else 'torso', factor
+        except (body_guides.GuideError, measure.MeasureError):
+            pass
     if guides and other:
         try:
             a, b = (_landmarks(*body) for body in (old_body, new_body))
@@ -121,14 +242,14 @@ def _smooth(points, size):
     return smooth
 
 
-def clearance(points, faces, mapped, before, after, margin):
+def clearance(points, faces, mapped, before, after, margin, factor=1.):
     """Keep the old gap, sharing adjustments across neighboring folds."""
     # Closed seams have separate vertices that must move together.
     xyz, keep, index = np.unique(points, axis=0, return_index=True, return_inverse=True)
     index = index.ravel()
     start = mapped[keep]
     triangles = index[faces]
-    gap = np.maximum(before(xyz)[0], 0)
+    gap = factor * np.maximum(before(xyz)[0], 0)
     moved = _fit(start.copy(), triangles, gap, after, margin)
     hit = after.crossings(moved, triangles)
     if len(hit):
@@ -139,6 +260,21 @@ def clearance(points, faces, mapped, before, after, margin):
             retry = _fit(candidate, triangles, gap, after, margin)
             if not len(after.crossings(retry, triangles)):
                 moved = retry
+
+    def clear(p):
+        return (not len(after.crossings(p, triangles)) and after(p)[0].min() >= 0
+                and not checks.check_cloth_crossings(p, triangles).count)
+
+    # Pulling loose cloth toward the skin can fold a cuff through itself.
+    # Keep a good start, or try restoring less of the original ease.
+    if not clear(moved):
+        if clear(start):
+            return start[index]
+        extra = np.maximum(after(start)[0] - gap, 0)
+        for fraction in (.5, 1.):
+            retry = _fit(start.copy(), triangles, gap + fraction * extra, after, margin)
+            if clear(retry):
+                return retry[index]
     return moved[index]
 
 

@@ -581,23 +581,33 @@ Keep the original body in the scene with the draped garment. In Object Mode,
 select the second mesh and click **Simulation > Move to Body**. Check **From**
 and **To** in the dialog. If you just used **Add Mannequin**, the new mannequin
 is already **Body**. The tool looks up the original body from the last drape.
+Keep that body in its original pose and position. If the cloth itself has
+shape keys, apply or remove them first. A linked duplicate gets its own
+cloth mesh when moved.
 
 Leave **Grade Pattern** off to try the same size. Turn it on to scale the
 whole pattern by the new body girth divided by the old one. This also changes
 lengths and particle spacing. A wider body may still need shorter sleeves.
 
-The tool transfers the active cloth, keeping its distance from the skin where
-possible. Pins, attachments, tacks and buttons go with it. When human guides
-fit both bodies, it matches sections of the head, torso and limbs. Otherwise
-it uses the bodies' local bounds and surfaces. No guides need to be created.
-Keep similar parts along the same local axes for this kind of move.
+Pins, attachments, tacks and buttons go with the cloth. Grading also scales
+the space between cloth and skin. A rotated or uniformly scaled copy with
+matching vertices can carry the drape even after applying the rotation.
+For different meshes the tool matches body sections where possible. It can
+follow bent knees on a seated body. When the arms merge into the torso,
+the cloth wraps the combined surface and the sleeves may hang empty.
+Use a pose with space under each arm to fit sleeves.
+
+No guides need to be created. When sections cannot be matched, the tool
+uses the bodies' local bounds and surfaces. Keep similar parts along the
+same local axes for this kind of move.
 
 Inspect the result, especially openings near a tail or extra limbs. The tool
 runs **Check Garment** and selects the new **Body**. Resolve any crossings,
 then press **Simulate** and check again. A different number of limbs may
 require changing the pattern. **Undo** reverses the move in one step.
-**Reset** still uses the pattern's starting placements. For recorded cloth,
-use **Use Frame as Drape** first.
+**Reset** uses the pattern's starting placements. Free placements follow
+the garment frame. Stored body guides stay where they were fitted. For
+recorded cloth, use **Use Frame as Drape** first.
 
 ### Place on a sewn surface
 
