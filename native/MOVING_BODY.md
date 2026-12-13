@@ -66,6 +66,13 @@ this position correction in place.
 Both diffusion attempts keep contact rows exact; extra smoothing extends the
 motion through the rest of the garment.
 
+If the carry puts a point inside the body, it looks for a clear target before
+relief. Two overlapping shells of the same body can enclose a point together.
+The path may then cross two surfaces if both exits are within half a query
+radius and the path never enters a surface. The clearance target can lie
+farther out. The usual limits on carry distance and checks for cloth motion
+still apply. Pinches between separate closed bodies stay with relief.
+
 Held bands and body pin patches bind barycentrically to evaluated triangles,
 with offsets in the triangle's tangent frame. Animated held bands add fabric
 thickness plus 1.5 mm for each lower layer, so upper waistbands are not pulled

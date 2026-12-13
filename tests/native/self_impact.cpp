@@ -679,7 +679,7 @@ static void retainedBroadMargin()
 
 static void steamOutfitRest()
 {
-    require(dbs_version()==42,"Expected solver library version 42");
+    require(dbs_version()==44,"Expected solver library version 44");
     for(bool still : {false,true})
     {
         dbs_session s(1);

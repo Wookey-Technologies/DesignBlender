@@ -118,8 +118,9 @@ static void limitCloth(const VbdScene& scene, Soa3& next, const Bvh& body, const
     }
 }
 
-// How many distinct points of the body surface the segment from p to q crosses.
-static unsigned surfaceCrossings(const VbdScene& scene, const Bvh& tree, Vec3 p, Vec3 q)
+// Count distinct hits along the path to the clearance point. A shared edge
+// can give two hits at the same place.
+static bool clearExitPath(const VbdScene& scene, const Bvh& tree, Vec3 p, Vec3 q)
 {
     const auto d = q - p;
     std::vector<double> hits;
@@ -138,19 +139,23 @@ static unsigned surfaceCrossings(const VbdScene& scene, const Bvh& tree, Vec3 p,
             hits.push_back(t);
     });
     std::sort(hits.begin(), hits.end());
-    const double same = 1e-7 / std::max(length(d), 1e-12);
+    const double distance = length(d);
+    const double same = 1e-7 / std::max(distance, 1e-12);
     unsigned count = 0;
     for (size_t i = 0; i < hits.size(); ++i)
         count += i == 0 || hits[i] - hits[i-1] > same;
-    return count;
+    if (count <= 1)
+        return true;
+    // Two overlapping shells in one mesh can both enclose the point.
+    // It must leave both within one relief step and never enter another.
+    return count == 2 && hits.back() * distance <= .5 * scene.queryRadius
+        && exitFraction(scene, tree, p, d) == 1;
 }
 
-// The closest outward exit from every body shell around p whose clearance point
-// is outside every shell, above the floor, and reached by crossing the body
-// surface once: never through another part. Where the closest surface already
-// faces free space but the gap is too narrow for the cloth's clearance, there
-// is no exit: the cloth stays squeezed there and the relief handles it. Only
-// where that surface lies inside another part does the search go further.
+// Find a clear target above the floor without passing through another part.
+// If the nearest surface faces free space but the gap is too narrow for the
+// cloth's clearance, leave it to relief. Search farther only if that surface
+// lies inside another part.
 struct Exit { double distance = std::numeric_limits<double>::infinity(); Vec3 foot{}, normal{}; uint32_t face = invalidId; };
 using ExitCache = std::unordered_map<uint32_t, std::pair<Vec3, Exit>>;
 static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding, uint32_t v, Vec3 p)
@@ -159,11 +164,9 @@ static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWindin
     const double clearance = mesh.bodySkinOffset + mesh.halfThickness + .000501;
     const auto usable = [&](const Exit& exit) {
         const auto target = exit.foot + exit.normal * clearance;
-        // Cheapest first: most candidates fail on crossing more than once.
-        return target.z >= scene.floorZ && surfaceCrossings(scene, tree, p, target) <= 1 && !winding.insideAny(target);
+        return target.z >= scene.floorZ && clearExitPath(scene, tree, p, target) && !winding.insideAny(target);
     };
-    // Every way out of a closed body part crosses its surface, so a point
-    // inside two of them can't leave by crossing the body surface once.
+    // Leave pinches between separate closed colliders to relief.
     unsigned containing = 0;
     for (uint32_t m = 0; m < scene.topology.meshes.size() && containing < 2; ++m)
     {

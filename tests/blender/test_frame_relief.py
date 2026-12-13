@@ -56,6 +56,23 @@ class FrameReliefTest(unittest.TestCase):
                              0, frame)
             yield points
 
+    def test_corner_can_leave_two_overlapping_shells_in_one_body(self):
+        # The corner follows the nearer, stationary side wall. Both moving
+        # faces sweep over it, so reaching free space takes two outward hits.
+        wall = box((-30, -30, -30), (-12.2, 0, 30))
+
+        def pose(y):
+            return combine([box((-50, y, -50), (50, y+50, 50)),
+                            box((-40, y-.5, -40), (40, y+40, 40)), wall])
+
+        data = panel(24, [-1, -4, -4, -4])
+        sim = solver.backend().start_animation(data, [pose(0)], gravity=0)
+        self.addCleanup(sim.close)
+        end = pose(-3)
+        points = advance(sim, [end], seconds=1/120)
+        self.assertLess(points[0, 1], -.0035)
+        self.assertEqual(diagnostics(data, [end], points)['inside'], 0)
+
     def test_corner_stays_in_the_gap_even_when_the_target_is_beyond_the_plate(self):
         plate = box((-44, -3, -44), (-20, -2, -20))
         for fps, far in ((60, 2.1), (120, 6.6)):
