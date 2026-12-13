@@ -88,7 +88,8 @@ def blanket():
     return data, [collider], pose
 
 
-def pinch(distance=.025):
+def pinch(distance=.025, depth=.3):
+    """The arm starts 15 cm from the torso and travels `depth` toward it and back."""
     torso = cylinder()
     arm = ellipsoid((.13, .1, .17), (.42, 0, .95))
     g = document.new_garment('Pinned side panel')
@@ -99,8 +100,8 @@ def pinch(distance=.025):
     positions = np.column_stack((np.full(len(mesh.rest), .155), mesh.rest[:, 0]-.08, .8+mesh.rest[:, 1]))
     data = solver.cloth_input(g, mesh, positions)[0]
     def pose(t):
-        depth = .3 * min(1, max(0, min(t/.3, (1-t)/.3)))
-        return [torso, solver.Body(arm.positions-(depth, 0, 0), arm.triangles)]
+        travel = depth * min(1, max(0, min(t/.3, (1-t)/.3)))
+        return [torso, solver.Body(arm.positions-(travel, 0, 0), arm.triangles)]
     return data, [torso, arm], pose
 
 
