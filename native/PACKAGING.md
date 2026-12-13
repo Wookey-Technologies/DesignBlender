@@ -23,8 +23,10 @@ user resource and Python path overrides, and adds the quarantine attribute
 on macOS. Blender's extension installer enables the add-on in a local
 repository. The test checks the installed paths, exercises the Simulate
 button's start function on two panels, checks closure and clearance, exports
-and verifies a Sansar GLB, then drapes the starter T-shirt twice. It disables
-the extension and checks for a clean exit. The profile is removed afterwards.
+and verifies a Sansar GLB, then drapes the starter T-shirt twice. It exports
+the second shirt with **Garment Faces** set to **+Y** and checks that the
+front panel is on the positive Y side in the file. It disables the extension
+and checks for a clean exit. The profile is removed afterwards.
 The checker waits up to three minutes for each install command. During the
 drape it keeps waiting as long as the simulation makes progress.
 
@@ -125,7 +127,7 @@ notarization service; this build does neither.
 ## License contents
 
 DesignBlender source remains Apache-2.0. The zip includes our LICENSE and
-NOTICE, SansarClothFit's unchanged LICENSE and NOTICE, Eigen's MPL-2.0, BSD,
+NOTICE, SansarClothFit's LICENSE and NOTICE, Eigen's MPL-2.0, BSD,
 MINPACK, Apache and licensing README texts, and leading notices from every
 Eigen header in the native compiler's dependency files (including COLAMD).
 Eigen 3.4.0 is unchanged and compiled with `EIGEN_MPL2_ONLY`; NOTICE gives the

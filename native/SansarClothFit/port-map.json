@@ -34,14 +34,14 @@
       "source_license": "Apache-2.0"
     },
     {
-      "path": ".tmp/newton/newton/_src/solvers/vbd/particle_vbd_kernels.py",
+      "path": "newton/_src/solvers/vbd/particle_vbd_kernels.py",
       "sha256": "7ef9e5bf696775e7fea9ef2be978923195513cc24caec77a52eaf2bb6f1d754e",
       "upstream_url": "https://github.com/newton-physics/newton/blob/1a7c55167183dca71b3ad3b33c3d5ab8354b54b3/newton/_src/solvers/vbd/particle_vbd_kernels.py",
       "upstream_sha256_lf": "79a5075c62d53b2888858c3380bdae4a1b4f5c9a284a09206c88e37918c1241e",
       "source_license": "Apache-2.0"
     },
     {
-      "path": ".tmp/newton/newton/_src/solvers/vbd/rigid_vbd_kernels.py",
+      "path": "newton/_src/solvers/vbd/rigid_vbd_kernels.py",
       "sha256": "8423db7a550ebcd30b3a22105938ddb7b0be636855cf3951be76a423d08f15fc",
       "upstream_url": "https://github.com/newton-physics/newton/blob/1a7c55167183dca71b3ad3b33c3d5ab8354b54b3/newton/_src/solvers/vbd/rigid_vbd_kernels.py",
       "upstream_sha256_lf": "8f0dc0fd50477025f461a9398f4a51f7dd8a499ae806230be82bc7e00fd1a412",

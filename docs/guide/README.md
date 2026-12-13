@@ -31,10 +31,9 @@ the sewing terms as you meet them. They use bodies made from Blender primitives.
 
 ## Install and find the controls
 
-Follow [Building and installing](../../README.md#building-and-installing) in the
-project README. Choose the zip for your operating system and processor.
-Each zip contains one cloth solver. Enable DesignBlender before starting
-a tutorial.
+Follow [Install from Disk](../../README.md#install-from-disk) in the project
+README. Each zip includes the solver for that computer. To try the add-on
+without an avatar, [drape a T-shirt on a simple form](../../README.md#try-it-on-a-simple-form).
 
 For a ready two-view layout, open **3D View > N > DesignBlender > Starters**
 and click **Open Garment Workspace**. The **Garment** workspace opens with the

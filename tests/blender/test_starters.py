@@ -301,6 +301,29 @@ class StarterBlenderTest(unittest.TestCase):
         cloth, _ = solver.cloth_input(garment, mesh, noisy, pin_matrix=np.array(root.matrix_world))
         self._weld_without_gravity(cloth, skin)
 
+    def test_tshirt_after_converting_a_rigged_body_from_centimeters(self):
+        units = bpy.context.scene.unit_settings
+        units.system = 'METRIC'
+        units.scale_length = .01
+        form = make_remeshed_body(location=(0, 0, 0))
+        bpy.ops.object.armature_add()
+        rig = bpy.context.object
+        form.parent = rig
+        rig.scale = (100,) * 3
+        bpy.context.view_layer.update()
+        meters = np.array(form.dimensions) * units.scale_length
+
+        # Unit Scale alone leaves the starter measuring a hundred times too large.
+        units.scale_length = 1.
+        surface = collision_body.read(bpy.context, form, require_closed=False)
+        np.testing.assert_allclose(np.ptp(surface.positions, axis=0), meters * 100, rtol=1e-5)
+        rig.scale *= .01
+        bpy.context.view_layer.update()
+        surface = collision_body.read(bpy.context, form, require_closed=False)
+        np.testing.assert_allclose(np.ptp(surface.positions, axis=0), meters, rtol=1e-5)
+        self.assertEqual(bpy.ops.designblender.add_starter(kind='tshirt'), {'FINISHED'})
+        self.assertEqual(len(state.garment(bpy.context).pieces), 6)
+
     def test_automatic_tshirt_aligns_to_turned_body_and_can_start_sewing(self):
         form = make_remeshed_body(degrees=25, location=(0., 0., 0.))
         bpy.context.scene.designblender_placement.facing = 'AUTO'

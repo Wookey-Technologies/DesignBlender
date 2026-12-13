@@ -46,6 +46,26 @@ def test_uistart_choose_body_before_garment(ui):
         bpy.utils.unregister_class(DESIGNBLENDER_PT_body_picker_test)
 
 
+def test_starters_body_moves_to_simulation_with_an_active_garment(ui):
+    from panel_helpers import find_property
+
+    _clear_extra_objects()
+    yield from _setup_3d_view(ui)
+    sidebar = next(r for r in ui.area.regions if r.type == "UI")
+    _, body_y = yield from find_property(ui, sidebar, "body")
+    _, starter_y = yield from find_property(ui, sidebar, "starter")
+    assert body_y > starter_y
+    with ui.context():
+        assert bpy.ops.designblender.add_starter(kind="tshirt") == {"FINISHED"}
+    yield
+    yield
+    _, garment_y = yield from find_property(ui, sidebar, "garment")
+    _, body_y = yield from find_property(ui, sidebar, "body")
+    _, simulate_y = yield from find_property(ui, sidebar, "simulate()")
+    assert garment_y > body_y > simulate_y
+    ui.screenshot("starters_body_in_simulation")
+
+
 def test_starters_issue211_measurements_use_garment_units(ui):
     previous_unit = bpy.context.scene.designblender.unit
     try:
