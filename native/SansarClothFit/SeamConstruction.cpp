@@ -30,6 +30,30 @@ static bool stitchThrough(const Topology& t, const Soa3& x, const Bvh& faces, co
     },true);
     return hit;
 }
+// The flap needs a common axis to draw back toward, even if its seam
+// is split. A single row of triangles can only swing about the hinge.
+static bool canRetract(const Topology& t,const Soa3& x,const std::vector<uint32_t>& panel,
+                       const std::vector<uint8_t>& hinge,Vec3 origin,Vec3 axis) {
+    double first=0,last=0;
+    for(auto v:panel)if(hinge[v]){
+        auto d=x.get(v)-origin;
+        double along=dot(axis,d);
+        if(std::abs(along)<(1-1e-6)*length(d))return false;
+        first=std::min(first,along);
+        last=std::max(last,along);
+    }
+    // Only measure depth across the sewn span. An unsewn tab can
+    // have corners with no hinge neighbor even on a single row.
+    double margin=1e-6*(last-first);
+    for(auto v:panel)if(!hinge[v]){
+        double along=dot(axis,x.get(v)-origin);
+        if(along<first-margin||along>last+margin)continue;
+        auto start=t.neighbors.ids.begin()+t.neighbors.offsets[v];
+        auto end=t.neighbors.ids.begin()+t.neighbors.offsets[v+1];
+        if(std::none_of(start,end,[&](auto u){return hinge[u];}))return true;
+    }
+    return false;
+}
 bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
     auto folded=[](const SeamChain& c){return !c.permanent&&std::abs(c.restAngle)>.5*std::acos(-1.);};
     watchFolds=false;
@@ -61,6 +85,7 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
         bool blocked=std::any_of(stitches.begin(),stitches.end(),[&](const auto& s){
             return !s.side && !folded(chains[s.chain]) && stitchThrough(t,x,faces,s,member);
         });
+        bool retract=false;
         auto before=anchors.size();
         if(blocked)for(const auto& h:bends){
             if(!folded(chains[h.chain]))continue;
@@ -79,6 +104,7 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
             // An extended flap needs no opening. Leave its direction
             // to the signed crease, including when both spans reverse.
             if(dot(cross(axis,other),cross(axis,near))<=0)continue;
+            if(anchors.size()==before)retract=canRetract(t,x,panel,hinge,x.get(a),axis);
             if(folds.empty())folds.resize(x.size());
             anchors.push_back(h.vertices[first?9:8]);
             double side=dot(cross(axis,other),near);
@@ -91,7 +117,7 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
                 auto r=x.get(v)-x.get(anchor);
                 if(g.anchor!=invalidId&&length(r)>=length(x.get(v)-x.get(g.anchor)))continue;
                 auto along=axis*dot(axis,r);
-                g={anchor,along,r-along,cross(axis,r),{},0};
+                g={anchor,along,r-along,cross(axis,r),{},0,retract};
             }
         }
         if(anchors.size()==before)watchFolds=true;
@@ -281,20 +307,35 @@ void SeamModel::guideBlock(uint32_t v,const Soa3& seed,const Soa3& previous,Vec3
     // Pull the flap and its hinge together. Use the same snapshot for
     // neighbors in parallel colors. Ease off before the crease takes over.
     if(g.anchor==invalidId&&lifted.offsets[v]==lifted.offsets[v+1])return;
-    double lift=1.25*opening;
-    auto offset=[&](const FoldGuide& fold){
-        return fold.along+fold.radius*std::cos(lift)+fold.tangent*std::sin(lift);
-    };
     double release=std::min(1.,3*(1-progress));
-    double stiffness=150*release*release;
-    auto spring=[&](Vec3 goal){
+    auto spring=[&](uint32_t u){
+        const auto& fold=folds[u];
+        Vec3 offset;
+        double stiffness;
+        if(!fold.retract){
+            double lift=1.25*opening;
+            offset=fold.along+fold.radius*std::cos(lift)+fold.tangent*std::sin(lift);
+            stiffness=150*release*release;
+        }else{
+            // Draw back on a quadratic curve with its control point a
+            // quarter of the way from the hinge to the starting point.
+            double back=1-opening,weight=opening*opening;
+            double lift=1.25*(release*release*release);
+            // Lead the measured lift by at most a fifth of the radius.
+            // If contact stops the tip, turn the remaining pull outward.
+            auto r=previous.get(u)-previous.get(fold.anchor);
+            double up=dot(r,fold.tangent)/std::max(1e-20,dot(fold.radius,fold.radius));
+            double rise=std::min(weight*std::sin(lift),std::max(0.,up)+.2);
+            double out=back*back+.5*back*opening+std::sqrt(weight*weight-rise*rise);
+            offset=fold.along+fold.radius*out+fold.tangent*rise;
+            // Lower the flap while the spring can still extend it.
+            stiffness=150*std::min(1.,4*release);
+        }
+        auto goal=v==u?previous.get(fold.anchor)+offset:previous.get(u)-offset;
         f+=(goal-point)*stiffness;
         for(unsigned axis=0;axis<3;++axis)h.a[axis][axis]+=stiffness;
     };
-    if(g.anchor!=invalidId)spring(previous.get(g.anchor)+offset(g));
-    for(auto k=lifted.offsets[v];k<lifted.offsets[v+1];++k){
-        auto u=lifted.ids[k];
-        spring(previous.get(u)-offset(folds[u]));
-    }
+    if(g.anchor!=invalidId)spring(v);
+    for(auto k=lifted.offsets[v];k<lifted.offsets[v+1];++k)spring(lifted.ids[k]);
 }
 } // namespace SansarClothFit
