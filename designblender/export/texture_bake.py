@@ -245,12 +245,12 @@ def _fill_gaps(atlas, covered):
     for dy in (0, 1):
         for dx in (0, 1):
             mask = covered[dy::2, dx::2]
-            color[mask] += atlas[dy::2, dx::2][mask]
+            np.add(color, atlas[dy::2, dx::2], out=color, where=mask[..., None])
             weight += mask
     found = weight > 0
     if not found.any():
         return
-    color[found] /= weight[found][:, None]
+    np.divide(color, weight[..., None], out=color, where=found[..., None])
     if not found.all():
         _fill_gaps(color, found)
     for dy in (0, 1):

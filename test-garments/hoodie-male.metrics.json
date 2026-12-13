@@ -210,45 +210,6 @@
     "settled": true
   },
   "body_file_sha256": "4d7d939b9c3ec5feafe8a26b9b8a65683ee76f86b2dc30e202c70db3d3ee3363",
-  "export": {
-    "particles": 3389,
-    "triangles": 6650,
-    "extent_m": [
-      0.9771282076835632,
-      0.4507046937942505,
-      0.6756415963172913
-    ],
-    "fabric": {
-      "density": 0.18000000715255737,
-      "stretch": 3000.0,
-      "bend": 0.009999999776482582,
-      "damping": 1.0,
-      "thickness": 0.003000000026077032,
-      "friction": 0.3499999940395355
-    },
-    "bytes": 711000,
-    "extension": {
-      "schemaVersion": 1,
-      "payloadBufferView": 5,
-      "mesh": 0,
-      "particleCount": 3389,
-      "renderVertexCount": 3649,
-      "triangleCount": 6650,
-      "seamCount": 0,
-      "restMetricSource": "designblender_pattern",
-      "payloadVersion": 2,
-      "particleAttribute": "_SANSAR_PARTICLE",
-      "fabricPreset": "jersey",
-      "restSource": "arranged",
-      "arrangedSource": "designblender_shape",
-      "pinSource": "none",
-      "exporter": {
-        "name": "DesignBlender",
-        "version": "0.1.0",
-        "blender": "5.3.1"
-      }
-    }
-  },
   "export_v2": {
     "particles": 3389,
     "triangles": 6650,

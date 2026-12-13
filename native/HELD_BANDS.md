@@ -53,5 +53,7 @@ sufficient. Unmarked 10,071-point fall and contact runs were bitwise identical
 to main. Measurement output stays in `build/`.
 
 Only static bodies on macOS arm64 are exercised. Moving bodies, other platforms
-and long-term wear remain untested. Sansar v1 export still omits attachments,
-keeps zero pin weights and warns for enabled exported bands.
+and long-term wear remain untested. Sansar export records enabled bands
+as body attachments with particle weights based on covered rest area. An
+explicit stiffness travels with the band. If unset, the [v2 format](../docs/sansar-cloth-v2.md)
+defaults to 500,000 N/m³.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
 import os
-import struct
+from pathlib import Path
 import tempfile
 import unittest
 
@@ -9,11 +9,12 @@ import bpy
 import numpy as np
 
 import designblender
-from designblender.blender import body, drape_record, sansar_export, shape_object, state, store
+from designblender.blender import body, sansar_export, shape_object, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
-from designblender.core.document import Attachment, Fabric, Placement, Seam, Span, new_garment
-from designblender.export import sansar, sansar_glb, sansar_payload
+from designblender.core.document import Attachment, Fabric, Seam, Span, new_garment
+from designblender.export import sansar, sansar_glb, sansar_v2_check
+from sansar_file import Cloth, welded_particle_ids
 from samples import add_rectangle
 
 
@@ -65,39 +66,9 @@ def _datablock_counts():
     }
 
 
-def _payload_version(gltf, binary):
-    view = gltf["extensions"][sansar_glb.EXTENSION]["payloadBufferView"]
-    raw = sansar_glb.buffer_view_bytes(gltf, binary, view)
-    return struct.unpack_from("<I", raw, 8)[0]
-
-
-def _welded_particle_ids(mesh):
-    """Independently compute welded particle IDs from mesh seam chains."""
-    n = len(mesh.rest)
-    parent = list(range(n))
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for chain in mesh.chains:
-        for a, b in zip(chain.a.tolist(), chain.b.tolist()):
-            ra, rb = find(a), find(b)
-            if ra != rb:
-                if ra < rb:
-                    parent[rb] = ra
-                else:
-                    parent[ra] = rb
-    roots = sorted({find(v) for v in range(n)})
-    root_to_pid = {r: pid for pid, r in enumerate(roots)}
-    return np.array([root_to_pid[find(v)] for v in range(n)], dtype=int)
-
-
 def _assert_corner_rest_matches_pattern(case, mesh, pg):
     """Compare decoded corner-rest edge lengths against source pattern edges via particle IDs."""
-    v2p = _welded_particle_ids(mesh)
+    v2p = welded_particle_ids(mesh)
     expected = {}
     for tri in mesh.triangles:
         pids = tuple(int(v2p[v]) for v in tri)
@@ -111,11 +82,7 @@ def _assert_corner_rest_matches_pattern(case, mesh, pg):
 
     seen = set()
     case.assertEqual(len(pg.corner_rest), len(pg.triangles))
-    for i in range(0, len(pg.triangles), 3):
-        pids = (pg.triangles[i], pg.triangles[i + 1], pg.triangles[i + 2])
-        corners = [np.array(pg.corner_rest[i + k], dtype=float) for k in range(3)]
-        for c in corners:
-            case.assertAlmostEqual(c[2], 0.0, places=6)
+    for pids, corners in zip(pg.triangles, pg.corner_rest):
         key = tuple(sorted(pids))
         case.assertIn(key, expected)
         seen.add(key)
@@ -127,16 +94,15 @@ def _assert_corner_rest_matches_pattern(case, mesh, pg):
 
 
 class SansarExportBlenderTest(unittest.TestCase):
-    def test_wind_is_left_out_with_a_plain_message_in_both_formats(self):
+    def test_wind_is_left_out_with_a_plain_message(self):
         root, _, _, _ = self._create_draped_tube()
         bpy.ops.designblender.add_wind()
         bpy.context.view_layer.update()
         with tempfile.TemporaryDirectory(dir='.') as folder:
-            for format in ('V1', 'V2'):
-                warnings = sansar_export.export(bpy.context, root, os.path.join(folder, f'{format}.glb'), format=format)
-                self.assertTrue(any('leaves out wind' in warning for warning in warnings))
+            warnings = sansar_export.export(bpy.context, root, os.path.join(folder, 'wind.glb'))
+            self.assertTrue(any('leaves out wind' in warning for warning in warnings))
 
-    def test_v1_reader_accepts_a_garment_with_held_bands_and_no_added_pin_weights(self):
+    def test_held_band_is_one_body_attachment_across_both_pieces(self):
         garment = _closed_tube_garment()
         garment.attachments.append(Attachment(garment.new_id("attachment"), "waist",
                                              [Span(p.outline[2].id) for p in garment.pieces]))
@@ -144,17 +110,15 @@ class SansarExportBlenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "held.glb")
             warnings = sansar_export.export(bpy.context, root, path)
-            self.assertEqual(len(warnings), 1)
-            self.assertIn("held bands", warnings[0])
-            with open(path, "rb") as stream:
-                data = stream.read()
-            sansar_glb.verify_garment_glb(data)
-            gltf, binary = sansar_glb.read_glb(data)
-            info = gltf["extensions"][sansar_glb.EXTENSION]
-            self.assertEqual(info["schemaVersion"], 1)
-            self.assertNotIn("attachments", info)
-            payload = sansar_payload.decode(sansar_glb.buffer_view_bytes(gltf, binary, info["payloadBufferView"]))
-            self.assertFalse(any(payload.pins))
+            self.assertEqual(warnings, [])
+            cloth = Cloth(Path(path).read_bytes())
+            band, = cloth.extension['attachments']
+            self.assertEqual((band['kind'], band['region']), ('body', 'waist'))
+            ids = cloth.read(band['particles'])
+            self.assertEqual(len(ids), len(set(ids)))
+            self.assertTrue((cloth.read(band['weights']) > 0).all())
+            self.assertLess(cloth.positions[ids, 0].min(), 0)
+            self.assertGreater(cloth.positions[ids, 0].max(), 0)
 
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -171,21 +135,6 @@ class SansarExportBlenderTest(unittest.TestCase):
         shape_object.show(root, mesh, pos)
         bpy.context.scene.designblender.garment = root
         return root, garment, mesh, pos
-
-    def test_v1_bytes_are_identical_with_or_without_a_drape_record(self):
-        root, _, _, positions = self._create_draped_tube()
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "tube.glb")
-            warnings = sansar_export.export(bpy.context, root, path)
-            with open(path, "rb") as stream:
-                before = stream.read()
-            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.1)
-            snapshot = body.read(bpy.context, bpy.context.object)
-            drape_record.write(shape_object.find(root).data, snapshot, positions, True)
-            self.assertIsNotNone(sansar_export.read_body_record(root)[0])
-            self.assertEqual(sansar_export.export(bpy.context, root, path), warnings)
-            with open(path, "rb") as stream:
-                self.assertEqual(stream.read(), before)
 
     def test_full_export_single_color_welded_v2_and_orientations(self):
         root, garment, mesh, _ = self._create_draped_tube()
@@ -204,65 +153,53 @@ class SansarExportBlenderTest(unittest.TestCase):
             path_neg = os.path.join(folder, "tube_neg_y.glb")
             path_pos = os.path.join(folder, "tube_pos_y.glb")
 
-            warnings = sansar_export.export(bpy.context, root, path_neg, facing="-Y", fabric="COTTON")
+            warnings = sansar_export.export(bpy.context, root, path_neg, facing="-Y")
             self.assertEqual(warnings, [])
             self.assertEqual(_datablock_counts(), before)
             self.assertTrue(cube.select_get())
             self.assertIs(bpy.context.view_layer.objects.active, cube)
 
-            raw_neg = open(path_neg, "rb").read()
-            gltf_neg, payload_neg = sansar_glb.verify_garment_glb(raw_neg)
-            _, bin_neg = sansar_glb.read_glb(raw_neg)
-
-            self.assertEqual(_payload_version(gltf_neg, bin_neg), 2)
-            self.assertEqual(len(payload_neg.rest), expected_particles)
-            self.assertEqual(len(payload_neg.triangles) // 3, len(mesh.triangles))
-            self.assertEqual(len(payload_neg.seams), 0)
-            self.assertEqual(payload_neg.section_index_counts, [])
-            self.assertEqual(len(payload_neg.corner_rest), len(payload_neg.triangles))
-            _assert_corner_rest_matches_pattern(self, mesh, payload_neg)
-            # Cotton preset values carried through.
-            for field_name, val in sansar.FABRICS["COTTON"][2].items():
-                self.assertAlmostEqual(getattr(payload_neg, field_name), sansar_payload.f32(val), places=6)
+            neg = Cloth(Path(path_neg).read_bytes())
+            self.assertEqual(len(neg.positions), expected_particles)
+            self.assertEqual(len(neg.triangles), len(mesh.triangles))
+            self.assertEqual([s['kind'] for s in neg.extension['seams']], ['welded'] * 2)
+            self.assertEqual(len(neg.doc['meshes'][0]['primitives']), 1)
+            self.assertEqual(neg.extension['fabrics'][0]['density'], garment.fabrics[0].density)
+            _assert_corner_rest_matches_pattern(self, mesh, neg)
 
             # Front bulge (-Y in Blender) rotated 180 deg around Z -> now protrudes toward +Y!
-            ys_neg = [p[1] for p in payload_neg.arranged]
+            ys_neg = [p[1] for p in neg.positions]
             self.assertGreater(max(ys_neg), abs(min(ys_neg)) + 0.02)
 
-            # Export with facing="+Y" (no rotation) and Denim fabric.
-            warnings = sansar_export.export(bpy.context, root, path_pos, facing="+Y", fabric="DENIM")
+            # Export with facing="+Y" (no rotation).
+            warnings = sansar_export.export(bpy.context, root, path_pos, facing="+Y")
             self.assertEqual(warnings, [])
             self.assertEqual(_datablock_counts(), before)
 
-            raw_pos = open(path_pos, "rb").read()
-            gltf_pos, payload_pos = sansar_glb.verify_garment_glb(raw_pos)
-            self.assertEqual(len(payload_pos.rest), expected_particles)
-            _assert_corner_rest_matches_pattern(self, mesh, payload_pos)
-            for field_name, val in sansar.FABRICS["DENIM"][2].items():
-                self.assertAlmostEqual(getattr(payload_pos, field_name), sansar_payload.f32(val), places=6)
+            pos = Cloth(Path(path_pos).read_bytes())
+            self.assertEqual(len(pos.positions), expected_particles)
+            _assert_corner_rest_matches_pattern(self, mesh, pos)
+            self.assertEqual(pos.extension['fabrics'], neg.extension['fabrics'])
 
             # Front bulge stays toward -Y when facing="+Y".
-            ys_pos = [p[1] for p in payload_pos.arranged]
+            ys_pos = [p[1] for p in pos.positions]
             self.assertGreater(abs(min(ys_pos)), max(ys_pos) + 0.02)
 
             # Exact 180-degree Z rotation relationship between -Y and +Y exports.
-            arr_neg = np.array(payload_neg.arranged)
-            arr_pos = np.array(payload_pos.arranged)
+            arr_neg, arr_pos = neg.positions, pos.positions
             np.testing.assert_allclose(arr_neg[:, 0], -arr_pos[:, 0], atol=1e-5)
             np.testing.assert_allclose(arr_neg[:, 1], -arr_pos[:, 1], atol=1e-5)
             np.testing.assert_allclose(arr_neg[:, 2], arr_pos[:, 2], atol=1e-5)
 
             # Outward normals check on both exports: every triangle faces away from the Z axis.
-            for label, pg in (("-Y", payload_neg), ("+Y", payload_pos)):
-                pts = np.array(pg.arranged)
-                tris = np.array(pg.triangles).reshape(-1, 3)
-                a, b, c = pts[tris[:, 0]], pts[tris[:, 1]], pts[tris[:, 2]]
+            for label, pg in (("-Y", neg), ("+Y", pos)):
+                a, b, c = pg.positions[pg.triangles].transpose(1, 0, 2)
                 normals = np.cross(b - a, c - a)
                 centers = (a + b + c) / 3.0
                 radial = centers[:, 0] * normals[:, 0] + centers[:, 1] * normals[:, 1]
                 self.assertTrue((radial > 0.0).all(), f"Found inward triangle for facing={label}")
 
-    def test_two_fabric_colors_produce_v4_sections_and_warning(self):
+    def test_two_fabric_colors_keep_both_materials_and_fabrics(self):
         garment = _closed_tube_garment()
         red = Fabric(garment.new_id("fabric"), "Red", color=(0.8, 0.1, 0.1))
         blue = Fabric(garment.new_id("fabric"), "Blue", color=(0.1, 0.2, 0.85))
@@ -276,33 +213,26 @@ class SansarExportBlenderTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "two_colors.glb")
-            warnings = sansar_export.export(bpy.context, root, path, facing="-Y", fabric="SILK")
-            self.assertEqual(len(warnings), 1)
-            self.assertIn("Silk", warnings[0])
-
-            raw = open(path, "rb").read()
-            gltf, pg = sansar_glb.verify_garment_glb(raw)
-            _, binary = sansar_glb.read_glb(raw)
-
-            self.assertEqual(_payload_version(gltf, binary), 4)
-            self.assertEqual(pg.section_index_counts, [3 * front_tris, 3 * back_tris])
+            warnings = sansar_export.export(bpy.context, root, path, facing="-Y")
+            self.assertEqual(warnings, [])
+            pg = Cloth(Path(path).read_bytes())
+            gltf = pg.doc
+            self.assertEqual([f['name'] for f in pg.extension['fabrics']], ['Red', 'Blue'])
+            self.assertEqual([len(pg.read(p['indices'])) for p in gltf['meshes'][0]['primitives']],
+                             [3 * front_tris, 3 * back_tris])
             _assert_corner_rest_matches_pattern(self, mesh, pg)
             self.assertEqual(len(gltf["meshes"][0]["primitives"]), 2)
             colors = [m["pbrMetallicRoughness"]["baseColorFactor"][:3] for m in gltf["materials"]]
             np.testing.assert_allclose(colors[0], (0.8, 0.1, 0.1), atol=1e-5)
             np.testing.assert_allclose(colors[1], (0.1, 0.2, 0.85), atol=1e-5)
 
-    def test_v1_checks_open_seams_and_exports_the_sewn_starter_pockets(self):
+    def test_starter_pockets_keep_the_stitches_and_gap(self):
         with tempfile.TemporaryDirectory() as folder:
             for kind in ("hooded_jacket", "shirt"):
                 with self.subTest(starter=kind):
                     self.assertEqual(bpy.ops.designblender.add_starter(kind=kind, pockets=True), {"FINISHED"})
                     path = os.path.join(folder, kind + ".glb")
                     root = state.root(bpy.context)
-                    with self.assertRaisesRegex(sansar.ExportError, "still open"):
-                        sansar_export.export(bpy.context, root, path, format="V1")
-                    self.assertFalse(os.path.exists(path))
-
                     # Use just the flat left front and patch to exercise the real
                     # pocket corners and baked thread without a full drape.
                     g = store.load(root)
@@ -315,20 +245,14 @@ class SansarExportBlenderTest(unittest.TestCase):
                     front = store.create(bpy.context, g)
                     shape_object.show(front, mesh, pos)
                     sansar_export.export(bpy.context, front, path, texture_size=1024)
-                    with open(path, "rb") as stream:
-                        doc, payload = sansar_glb.verify_garment_glb(stream.read())
-                    self.assertTrue(doc["images"])
-                    self.assertEqual(payload.seams, [])
-                    # At a stitch, two pattern charts share the same particle.
-                    charts = {}
-                    for vertex, rest in zip(payload.triangles, payload.corner_rest):
-                        charts.setdefault(vertex, set()).add(rest)
-                    joined = [v for v, points in charts.items() if len(points) > 1]
-                    self.assertEqual(len(joined), 2 * len(seam.a) - 1)
-                    np.testing.assert_array_equal(np.array(payload.arranged)[joined, 2], 0)
+                    cloth = Cloth(Path(path).read_bytes())
+                    self.assertTrue(cloth.doc["images"])
+                    stitch, = cloth.extension['seams']
+                    self.assertEqual(stitch['kind'], 'stitched')
+                    np.testing.assert_array_equal(cloth.read(stitch['pairs']), np.column_stack((seam.a, seam.b)))
+                    np.testing.assert_allclose(cloth.read(stitch['restLength']), seam.gap)
 
-    def test_v1_draped_jacket_keeps_both_pockets_ordinary_seams_and_thread(self):
-        from pathlib import Path
+    def test_draped_jacket_keeps_both_pockets_ordinary_seams_and_thread(self):
         from designblender import solver
         from designblender.blender import start_clearance
         from designblender.core import checks, stitches, surface_seams
@@ -360,8 +284,8 @@ class SansarExportBlenderTest(unittest.TestCase):
             path = Path(folder, "jacket.glb")
             sansar_export.export(bpy.context, root, str(path), facing="+Y", texture_size=2048)
             raw = path.read_bytes()
-            doc, payload = sansar_glb.verify_garment_glb(raw)
-            _, binary = sansar_glb.read_glb(raw)
+            cloth = Cloth(raw)
+            doc, binary = cloth.doc, cloth.binary
             png = Path(folder, "thread.png")
             png.write_bytes(sansar_glb.buffer_view_bytes(doc, binary, doc["images"][0]["bufferView"]))
             image = bpy.data.images.load(str(png))
@@ -371,10 +295,9 @@ class SansarExportBlenderTest(unittest.TestCase):
             finally:
                 bpy.data.images.remove(image)
 
-        points = np.array(payload.arranged)
-        triangles = np.array(payload.triangles).reshape(-1, 3)
+        points, triangles = cloth.positions, cloth.triangles
         self.assertEqual(checks.check_cloth_crossings(points, triangles).count, 0)
-        binding = _welded_particle_ids(mesh)
+        binding = welded_particle_ids(mesh)
         edges = {(a, b) for face in triangles for a, b in zip(face, np.roll(face, -1))}
         boundary = {v for a, b in edges if (b, a) not in edges for v in (a, b)}
         for chain in mesh.chains:
@@ -387,7 +310,7 @@ class SansarExportBlenderTest(unittest.TestCase):
         # Identify the exported pieces by their UV charts, even if glTF reordered the faces.
         pieces = [g.piece(pid) for pid in mesh.pieces]
         original = sansar.pattern_uvs(pieces, mesh)
-        uv = np.array(payload.uvs).reshape(-1, 2)[payload.render_triangles].reshape(-1, 3, 2)
+        uv = cloth.corner_uvs
 
         def chart(index):
             pattern = original[mesh.triangle_piece == index].reshape(-1, 2)
@@ -395,6 +318,10 @@ class SansarExportBlenderTest(unittest.TestCase):
             own = ((uv >= low - 1e-6) & (uv <= high + 1e-6)).all(axis=(1, 2))
             return triangles[own], low, high
 
+        pairs = {tuple(sorted(pair)) for seam in cloth.extension['seams'] if seam['kind'] == 'stitched'
+                 for pair in cloth.read(seam['pairs'])}
+        self.assertEqual(pairs, {tuple(sorted(pair)) for chain in mesh.chains if chain.gap
+                                 for pair in zip(binding[chain.a], binding[chain.b])})
         found = set()
         for _, patch, panel, _ in surface_seams.supports(g, mesh, pos, mesh.chains):
             index = mesh.vertex_piece[patch[0]]
@@ -402,17 +329,15 @@ class SansarExportBlenderTest(unittest.TestCase):
             found.add(piece.name)
             pocket, low, high = chart(index)
             front, _, _ = chart(mesh.vertex_piece[panel[0]])
-            shared = np.intersect1d(pocket, front)
-            self.assertEqual(len(shared), 2 * len(patch) - 1)
-            self.assertTrue(set(binding[patch]) <= set(shared))
-            for a, b in zip(panel, panel[1:]):
-                midpoint = (pos[a] + pos[b]) / 2
-                self.assertLess(np.linalg.norm(points[shared] - midpoint, axis=1).min(), 1e-6)
+            self.assertFalse(np.intersect1d(pocket, front).size)
+            self.assertTrue(all(tuple(sorted(pair)) in pairs for pair in zip(binding[patch], binding[panel])))
             mouth = binding[mesh.edge_vertices[piece.outline[-1].id]]
             self.assertGreater(len(mouth), 2)
             self.assertTrue(set(mouth) <= boundary)
             self.assertTrue(set(mouth[1:-1]) <= set(np.setdiff1d(pocket, front)))
-            self.assertTrue(set(mouth[[0, -1]]) <= set(shared))
+            self.assertTrue(set(mouth[[0, -1]]) <= set(binding[patch]))
+            self.assertTrue(set(mouth[1:-1]).isdisjoint(binding[patch]))
+            self.assertTrue(set(mouth[1:-1]).isdisjoint(v for pair in pairs for v in pair))
 
             # Sample the actual image at the centers of the edge and hem dashes.
             flat = mesh.rest[mesh.vertex_piece == index]
@@ -427,7 +352,7 @@ class SansarExportBlenderTest(unittest.TestCase):
 
         self.assertEqual(found, {"Left Pocket", "Right Pocket"})
 
-    def test_open_seam_refused_and_leaves_no_datablocks(self):
+    def test_open_seams_stay_stitched_and_leave_no_datablocks(self):
         root, _, _, _ = self._create_draped_tube(gap=0.015)
         shape_obj = shape_object.find(root)
         shape_obj.select_set(True)
@@ -435,14 +360,13 @@ class SansarExportBlenderTest(unittest.TestCase):
         before = _datablock_counts()
 
         with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "should_not_exist.glb")
-            with self.assertRaises(sansar_export.ExportError) as ctx:
-                sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
-            msg = str(ctx.exception)
-            self.assertIn("Front", msg)
-            self.assertIn("Back", msg)
-            self.assertIn("15.0 mm", msg)
-            self.assertFalse(os.path.exists(path))
+            path = Path(folder, "open.glb")
+            sansar_export.export(bpy.context, root, str(path))
+            cloth = Cloth(path.read_bytes())
+            self.assertEqual([s['kind'] for s in cloth.extension['seams']], ['stitched'] * 2)
+            for seam in cloth.extension['seams']:
+                a, b = cloth.read(seam['pairs']).T
+                np.testing.assert_allclose(np.linalg.norm(cloth.positions[a] - cloth.positions[b], axis=1), .015, atol=1e-8)
 
         self.assertEqual(_datablock_counts(), before)
         self.assertTrue(shape_obj.select_get())
@@ -460,7 +384,7 @@ class SansarExportBlenderTest(unittest.TestCase):
                     raise sansar_export.ExportError("forced glTF failure")
                 sansar_export._run_gltf_export = boom
                 with self.assertRaisesRegex(sansar_export.ExportError, "forced glTF failure"):
-                    sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
+                    sansar_export.export(bpy.context, root, path, facing="-Y")
                 self.assertFalse(os.path.exists(path))
             finally:
                 sansar_export._run_gltf_export = orig
@@ -473,7 +397,7 @@ class SansarExportBlenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "out.glb")
             with self.assertRaisesRegex(sansar_export.ExportError, "Simulate"):
-                sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
+                sansar_export.export(bpy.context, root, path, facing="-Y")
 
         # Add 3D shape, then change scene unit scale to something other than 1.0.
         mesh = meshing.build(garment, cdt)
@@ -482,7 +406,7 @@ class SansarExportBlenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "out.glb")
             with self.assertRaisesRegex(sansar_export.ExportError, "Unit Scale"):
-                sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
+                sansar_export.export(bpy.context, root, path, facing="-Y")
 
     def test_left_out_piece_reported_as_warning_and_pattern_edit_transfers(self):
         root, garment, _, _ = self._create_draped_tube()
@@ -494,20 +418,19 @@ class SansarExportBlenderTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "edited.glb")
-            warnings = sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
+            warnings = sansar_export.export(bpy.context, root, path, facing="-Y")
             self.assertTrue(any("Collar" in w for w in warnings), warnings)
-            sansar_glb.verify_garment_glb(open(path, "rb").read())
+            sansar_v2_check.check(Path(path).read_bytes())
 
     def test_operator_exports_current_garment(self):
         root, _, _, _ = self._create_draped_tube()
         before = _datablock_counts()
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "op.glb")
-            res = bpy.ops.designblender.export_sansar(filepath=path, facing="-Y", fabric="JERSEY")
+            res = bpy.ops.designblender.export_sansar(filepath=path, facing="-Y")
             self.assertEqual(res, {"FINISHED"})
-            _, pg = sansar_glb.verify_garment_glb(open(path, "rb").read())
-            for field_name, val in sansar.FABRICS["JERSEY"][2].items():
-                self.assertAlmostEqual(getattr(pg, field_name), sansar_payload.f32(val), places=6)
+            doc = sansar_v2_check.check(Path(path).read_bytes())
+            self.assertEqual(doc['extensions']['SANSAR_cloth']['schemaVersion'], 2)
         self.assertEqual(_datablock_counts(), before)
 
     def test_selected_object_in_another_scene_does_not_leak(self):
@@ -522,15 +445,15 @@ class SansarExportBlenderTest(unittest.TestCase):
         before = _datablock_counts()
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "active_scene_only.glb")
-            sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
+            sansar_export.export(bpy.context, root, path, facing="-Y")
             raw = open(path, "rb").read()
-            gltf, _ = sansar_glb.verify_garment_glb(raw)
+            gltf = sansar_v2_check.check(raw)
             self.assertEqual(len(gltf["meshes"]), 1)
             names = [n.get("name", "") for n in gltf.get("nodes", [])]
             self.assertNotIn("OtherSceneObject", names)
         self.assertEqual(_datablock_counts(), before)
 
-    def test_mirrored_world_transform_refused(self):
+    def test_mirrored_world_transform_preserves_outward_faces(self):
         root, _, _, _ = self._create_draped_tube()
         shape_obj = shape_object.find(root)
         before = _datablock_counts()
@@ -538,21 +461,14 @@ class SansarExportBlenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "mirrored.glb")
 
-            # Negative scale on the 3D shape object itself.
-            shape_obj.scale = (-1.0, 1.0, 1.0)
-            with self.assertRaises(sansar_export.ExportError) as ctx:
-                sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
-            self.assertIn("mirrored", str(ctx.exception).lower())
-            self.assertIn("scale", str(ctx.exception).lower())
-            self.assertFalse(os.path.exists(path))
-
-            # Negative scale inherited from the garment root object.
-            shape_obj.scale = (1.0, 1.0, 1.0)
-            root.scale = (-1.0, 1.0, 1.0)
-            with self.assertRaises(sansar_export.ExportError) as ctx:
-                sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
-            self.assertIn("mirrored", str(ctx.exception).lower())
-            self.assertFalse(os.path.exists(path))
+            for obj in (shape_obj, root):
+                obj.scale = (-1, 1, 1)
+                sansar_export.export(bpy.context, root, path)
+                cloth = Cloth(Path(path).read_bytes())
+                a, b, c = cloth.positions[cloth.triangles].transpose(1, 0, 2)
+                normals = np.cross(b - a, c - a)
+                self.assertTrue((np.sum((a + b + c)[:, :2] * normals[:, :2], axis=1) > 0).all())
+                obj.scale = (1, 1, 1)
 
         self.assertEqual(_datablock_counts(), before)
 
@@ -570,7 +486,7 @@ class SansarExportBlenderTest(unittest.TestCase):
                 with self.assertRaisesRegex(
                     sansar_export.ExportError, "Switch to Object Mode before exporting"
                 ):
-                    sansar_export.export(bpy.context, root, path, facing="-Y", fabric="COTTON")
+                    sansar_export.export(bpy.context, root, path, facing="-Y")
                 self.assertFalse(os.path.exists(path))
             self.assertEqual(_datablock_counts(), before)
         finally:
@@ -601,6 +517,6 @@ class SansarExportBlenderTest(unittest.TestCase):
         self.assertTrue(layout.use_property_split)
         self.assertFalse(layout.use_property_decorate)
         self.assertIn(("garment", False), layout.props)
-        self.assertIn(("format", True), layout.props)
+        self.assertIn(("colorway", True), layout.props)
         self.assertIn(("facing", True), layout.props)
-        self.assertIn(("fabric", True), layout.props)
+        self.assertTrue({"fabric", "format"}.isdisjoint(name for name, _ in layout.props))

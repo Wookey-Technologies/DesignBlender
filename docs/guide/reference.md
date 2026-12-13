@@ -672,11 +672,9 @@ opening from above. **Check Garment** measures closure from the simulated
 stitch gap and checks for crossings between finished layers.
 Topstitching, buttons and transferred armature weights follow their own piece.
 
-Sansar **Version 1** joins the two surfaces at each sewn point. A pocket
-stays attached along its sides and bottom. The top stays open. The export
-adds cloth points near the sewing and loses the small gap between layers at
-each stitch, so the folds can change when you simulate in Sansar.
-**Version 2 (draft)** keeps the separate surfaces and their stitch lengths.
+[Sansar export](#sansar-export) keeps the two surfaces separate and records
+the stitch pairs and the gap between layers. A pocket sewn along its sides
+and bottom stays open at the top.
 
 You can simulate garments with pockets together with other garments. If a
 moving garment has these joins, the thickest fabric used by each garment must be
@@ -1175,8 +1173,8 @@ it again.
 Pins are saved with the garment. Pins added or moved while simulating are saved
 when you stop or save the Blender file, and one Undo removes them with that
 drape. Frozen cloth ignores pins. A pin cannot pull cloth through the body.
-Sansar v1 keeps the draped shape but leaves out pins. Version 2 includes
-enabled pins on active cloth.
+Sansar export includes enabled pins on active cloth. Pins in space and
+pins on the body keep their respective types of support.
 
 ## Fabric and graphics
 
@@ -1502,8 +1500,8 @@ Parts retain their physical size when the garment resizes. Parts that leave a
 piece during shape editing are removed. Deleting or turning a piece Off
 unfastens its buttons. Parts of one color share a material. Select the separate
 parts object in the Outliner to replace it in Material Properties.
-[Sansar export](#sansar-export) keeps fastened pairs closed. The visible
-buttons and buttonholes stay in Blender.
+[Sansar export](#sansar-export) stitches each fastened pair at the nearest
+cloth points. The visible buttons and buttonholes stay in Blender.
 
 ## Hardware
 
@@ -1584,9 +1582,9 @@ cloth or hardware keeps the weight in grams; change it explicitly when needed.
 Mirror pairs and symmetry reflect the mesh and its placement. Cuts transfer
 each anchor to its remaining cloth; joins keep it. Cutting a hole under an
 anchor removes it and reports its ID. Printed PDF patterns mark each fastening
-with a small cross and its name, including on-fold patterns. DXF and SVG omit hardware, and Sansar's
-current cloth format omits it and lists each name in the export report. If any
-part has weight, that report also warns once that Sansar v1 cannot carry it.
+with a small cross and its name, including on-fold patterns. DXF and SVG omit
+hardware. Sansar export leaves out hardware and reports each part's name
+and weight.
 
 ## Seam allowance
 
@@ -1621,8 +1619,10 @@ Turn on **Interfacing** to stiffen selected pieces using their current fabric.
 10. Mirror-linked pieces follow these edits. Copies and cuts keep treatments;
 joining different treatments keeps the first piece's settings with a message.
 
-Sansar export keeps the draped shape and shrunk rest size, and warns once that
-elastic pull and per-piece stiffness will differ when simulated there.
+Sansar export keeps the drape and the shrunk pattern dimensions. It includes
+the effect of interfacing in the fabric's stretch and bending values. Elastic
+keeps its strength and relaxed length down to 50%. Shorter lengths export at
+50% with a warning.
 
 ## Layers and pressure
 
@@ -1645,8 +1645,7 @@ area; sew panels around their edges to make a cushion or puffer chamber.
 Pins, held bands and Fit still work. Frozen pieces ignore pressure. Values
 outside −100,000 to 100,000 Pa are refused. Ordinary duplicates, cuts and
 mirror-linked edits keep both settings. Joining different settings keeps the first piece's
-values with a message. Sansar v1 keeps the draped shape and warns once that
-it has no layer or pressure settings.
+values with a message. Sansar export includes each piece's layer and pressure.
 
 ### Sew a lining or a padded panel
 
@@ -1689,7 +1688,7 @@ layer in turn, set equal and opposite pressures and simulate again.
 While separate panels come together, layer numbers help keep the lining
 inside. Once the panels meet, sewing and cloth contact keep the layers apart.
 You can save the drape and resume with different pressure. **Finished Mesh**
-and both Sansar formats turn the lining faces inward to weld the closed edges.
+and Sansar export turn the lining faces inward to weld the closed edges.
 
 ## Checks and measuring
 
@@ -2053,43 +2052,51 @@ Use **File > Export > Sansar Garment (.glb)**, or **Sansar Export > Sansar
 Garment (.glb)** in the 3D sidebar. Choose **Garment Faces** for the direction
 the garment's front actually faces in Blender. If the front faces sideways,
 align the body and garment with **+Y** or **-Y** first. Choose **+Y** for
-the [practice T-shirt](../../README.md#try-it-on-a-simple-form). **Format** defaults to
-**Version 1 (current Sansar)**, which uses a Sansar **Fabric** preset.
-**-Y** rotates the export to Sansar's +Y forward; **+Y** keeps its facing.
-**Sansar Fabric** offers **Cotton**, **Silk**, **Jersey knit**, **Denim** and **Leather**.
-This export preset does not change the simulation fabric assignment in Blender.
+the [practice T-shirt](../../README.md#try-it-on-a-simple-form).
+**-Y** turns the export half a turn around Z to face Sansar's +Y.
+**+Y** keeps the original facing.
+
 Choose **Current Colorway**, a named look, or **All Colorways**. All Colorways
-writes numbered files with safe names beside the chosen path. Completed files
-remain if a later file fails. Export keeps the editing colorway, selection and
-undo history, including on failure.
+writes numbered files beside the chosen path and reports each file it saves.
+If any of those names already exists, choose another base name or folder.
+Completed files remain if a later file fails. Export keeps the editing
+colorway, selection and undo history, including on failure.
 
 The sidebar and file chooser both state **Source: simulated cloth**.
-Finished Mesh smoothing/thickness are not included in the export.
-Both versions warn if the separate finished mesh crosses the chosen body
-or its layers cross each other.
-You can still export the drape and adjust the finish later.
-Simulate on the intended body first. Version 1 refuses seam gaps over
-2 mm (less for [very small garments](#very-small-garments)), using the same limit as sewing feedback and Check Garment. It welds the
-closed seam edges. For [pockets sewn to internal lines](#pockets-loops-and-linings),
-the limit applies to the distance from the intended stitch position.
+Export writes a [Sansar v2 GLB](../sansar-cloth-v2.md) using the fabric
+assigned to each piece. Finished Mesh smoothing and thickness stay in
+Blender. If the separate finish crosses the chosen body or its layers
+cross each other, export warns you. You can still export the drape and
+adjust the finish later.
 
-Version 1 makes one permanent stitch at each fastened button and its
-buttonhole. The cloth between buttons can still lift and fold. To leave
-a button open, choose **Unfasten** and simulate again before exporting.
-Short [cloth tacks](wind-and-tacks.md#export) also become point stitches.
-These joins can add points and triangles to the simulated cloth.
-If you choose a **Body**, Version 1 checks the new stitch triangles
-against it. If the layers cannot meet safely, export stops at a fastened
-button or leaves out a tack with a warning.
+Simulate on the intended body and run **Check Garment** first. Closed
+seams weld within the sewing limit, normally **2 mm** and less for
+[very small garments](#very-small-garments). If the welded cloth crosses
+another layer, export stops and names the pieces. Sewing that is still open
+keeps its stitch pairs. [Pockets sewn to internal lines](#pockets-loops-and-linings)
+keep the gap between the layers. Two seams can share a stitch at a corner.
+Export gives a fold priority there and warns if it cannot keep the full fold.
 
-Both formats check the GLB before writing.
-The limits are 50,000 simulation points and 100,000 triangles. Increase particle
-spacing if the simulated garment exceeds them.
+Each fastened button and [cloth tack](wind-and-tacks.md#export)
+uses the nearest cloth points for a stitch. The placket can still fold between
+buttons. If two closures need the same stitch, export names the one left out.
+Reduce **Particle Distance** or move the marks apart and simulate again.
+Export stops if a stitch for a button or tack goes through the selected body.
+To leave a button open, choose **Unfasten** and simulate again before export.
 
-Both formats need at least 0.015812 mm² per flat triangle. Version 2
-also needs fabric at least 0.1 mm thick. For a smaller character, keep the
-Finished Mesh or try Version 1 with a Sansar fabric preset if the triangles
-are large enough.
+The file keeps each cloth tack's thread length. Sansar's current client
+pulls these stitches fully closed, so export warns once if any have thread.
+Body tacks on active cloth become body attachments without slack.
+
+The file keeps grain, shrinkage, layer, pressure, seam folds, internal folds,
+held bands, enabled pins and elastic. Each fabric includes the measured rate
+at which freely moving cloth slows down in Blender. Steam changes local rest
+size separately from the flat pattern. Held bands keep their covered area
+and use the receiving program's default stiffness unless you set one.
+Frozen pieces do not become pins. The recorded drape body, when available,
+is a starting hint. You can also export without it. Mirrored 3D objects
+keep their front faces. Object scale changes the drape while the pattern
+keeps its own rest size.
 
 Fabric tint, prints, graphics and topstitching bake to one color image.
 Opacity goes into its alpha channel. Sansar clips at 50%, so fine lace can
@@ -2098,28 +2105,20 @@ images bake separately when used. Both sides show the front fabric and artwork.
 **Texture Size** offers 1024, 2048 or 4096 for images, stitching and puckering.
 Check the reported pixels per centimeter for small details. Missing images
 are skipped with a message. Unsupported materials use the plain fabric color.
-Both formats omit the separate meshes for zipper parts, piping, binding,
-buttons and buttonholes.
 
-**Version 2 (draft)** keeps each piece's fabric, grain, shrinkage, layer and
-pressure, sewn seams and fold angles, internal folds, held bands, enabled pins,
-elastic and fastened button pairs. Closed sewing is welded; sewing that is
-still open keeps its pairs. Each fabric includes the measured rate at which
-freely moving cloth slows down in Blender.
-Steam changes local rest size separately from the flat pattern. Held bands
-keep their covered area and use the receiving program's default stiffness
-unless you set one. Frozen pieces do not become pins. The recorded drape body,
-when available, is a starting hint; exporting also works without it. Mirrored
-3D objects keep their front faces in version 2; object scale changes the drape
-while the pattern keeps its own rest size.
+Export reports omitted hardware and its weight, button and buttonhole
+geometry, piping, binding and zipper parts by name. It also reports any
+adjustments to elastic below 50% relaxed length or to fabric Poisson ratios
+outside the format's limits.
 
-Version 2 reports omitted hardware and its weight, button and buttonhole
-geometry, piping, binding and zipper parts by name. Elastic below 50% relaxed
-length and Poisson ratios outside the format's limits are limited with a
-message. Both formats share the render materials, texture controls and content
-checks. An invalid export leaves the existing target file alone.
+DesignBlender checks the GLB before writing. An invalid export leaves an
+existing file alone. The limits are **50,000 simulation points** and
+**100,000 triangles**. Increase particle spacing if the garment exceeds
+them. Each flat triangle needs at least **0.015812 mm²** and each fabric
+must be at least **0.1 mm** thick. For a smaller character, check the
+pattern and fabric thickness or keep the Finished Mesh.
 
-**Use version 1 for Sansar.** The Sansar reader accepted the three valid
-version 2 [test files](../../tests/fixtures/sansar_v2/README.md) and rejected
-the four invalid ones as expected. We haven't tested importing or wearing
-garments from either version in the Sansar client.
+The Sansar reader accepted the three valid
+[test files](../../tests/fixtures/sansar_v2/README.md) and rejected the
+four invalid ones as expected. We haven't tested importing or wearing
+garments in the Sansar client.

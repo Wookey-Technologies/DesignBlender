@@ -13,7 +13,7 @@ from designblender import solver
 from designblender.blender import finished_mesh, pattern_editor, sansar_export, shape_object, simulate, state, store, zipper_mesh
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document as doc, drape, editing, finish, meshing, sewing, zippers
-from designblender.export import sansar, sansar_glb
+from designblender.export import sansar_v2, sansar_v2_check
 from samples import add_rectangle
 
 
@@ -122,7 +122,7 @@ class ZipperMeshTest(unittest.TestCase):
                 store.save(root, g)
                 obj, _ = finished_mesh.create(root, g)
                 self.assert_shell(obj)
-                welded = sansar.prepare(g, mesh, positions)
+                welded = sansar_v2.prepare(g, mesh, positions)
                 self.assertEqual(len(welded.positions), len(result.positions))
                 again = meshing.build(g, cdt)
                 np.testing.assert_array_equal(again.rest, mesh.rest)
@@ -146,7 +146,7 @@ class ZipperMeshTest(unittest.TestCase):
             runs = sewing.sewn_runs(g, mesh)
             result = finish.build(g, shape(mesh, positions), runs)
             self.assertEqual(finish._invalid(result.faces), set())
-            welded = sansar.prepare(g, mesh, positions)
+            welded = sansar_v2.prepare(g, mesh, positions)
             self.assertEqual(len(welded.positions), len(result.positions))
             self.assertTrue(all(len(c.a) > 1 for c in runs))
             # Keep the two unsewn panel hems apart in the solver's starting shape.
@@ -232,7 +232,7 @@ class ZipperMeshTest(unittest.TestCase):
             sewing.set_zipper(g, [g.seams[0].id, g.seams[1].id], closed=float(closed))
             result = finish.build(g, shape(mesh, positions), sewing.sewn_runs(g, mesh))
             self.assertEqual(finish._invalid(result.faces), set())
-            self.assertEqual(len(sansar.prepare(g, mesh, positions).positions), len(result.positions))
+            self.assertEqual(len(sansar_v2.prepare(g, mesh, positions).positions), len(result.positions))
 
     def test_flip_keeps_all_pairings_and_moves_closed_start(self):
         g = panels(length=.1, closed=.3)
@@ -407,9 +407,8 @@ class ZipperMeshTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 path = Path(folder, 'zipper.glb')
                 warnings = sansar_export.export(bpy.context, root, str(path))
-                self.assertIn('Sansar export leaves out zipper teeth and slider pulls.', warnings)
-                gltf, binary = sansar_glb.read_glb(path.read_bytes())
-                sansar_glb.verify_garment_glb(path.read_bytes())
+                self.assertTrue(any('leaves out zipper teeth and slider pulls' in w for w in warnings))
+                gltf = sansar_v2_check.check(path.read_bytes())
                 self.assertEqual(len(gltf['meshes']), 1)
                 self.assertNotIn('Zippers', str(gltf))
             self.assertTrue(obj.select_get())

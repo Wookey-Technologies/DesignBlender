@@ -16,7 +16,7 @@ from designblender.blender import check_tools, drape_record, fabric_look, finish
 from designblender.blender.delaunay import cdt
 from designblender.core import document as doc, editing, meshing, mirroring, placement
 from resize_samples import FACTORS, garment
-from designblender.export import sansar_glb
+from sansar_file import Cloth
 from samples import add_rectangle
 
 
@@ -123,8 +123,8 @@ class ResizeBlenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'moved.glb')
             sansar_export.export(bpy.context, self.root, str(path), facing='+Y')
-            _, payload = sansar_glb.verify_garment_glb(path.read_bytes())
-            np.testing.assert_allclose(payload.arranged, before, atol=3e-7)
+            cloth = Cloth(path.read_bytes())
+            np.testing.assert_allclose(cloth.positions, before, atol=3e-7)
             self.root.scale = (0,) * 3
             bpy.context.view_layer.update()
             with self.assertRaisesRegex(sansar_export.ExportError, 'zero scale'):
@@ -383,11 +383,11 @@ class ResizeBlenderTest(unittest.TestCase):
                 np.testing.assert_allclose(metric_lengths, expected_lengths, atol=1e-12)
                 path = Path(folder, 'unapplied.glb')
                 sansar_export.export(bpy.context, self.root, str(path), facing='+Y')
-                _, payload = sansar_glb.verify_garment_glb(path.read_bytes())
-                corners = np.array(payload.corner_rest).reshape(-1, 3, 3)
+                cloth = Cloth(path.read_bytes())
+                corners = cloth.corner_rest
                 lengths = np.sort(np.linalg.norm(np.roll(corners, -1, axis=1) - corners, axis=2).ravel())
                 np.testing.assert_allclose(lengths, expected_lengths, atol=1e-7)
-                np.testing.assert_allclose(np.ptp(payload.arranged, axis=0), np.ptp(positions, axis=0), atol=2e-7)
+                np.testing.assert_allclose(np.ptp(cloth.positions, axis=0), np.ptp(positions, axis=0), atol=2e-7)
 
     def test_applied_sizes_simulate_with_scaled_rest_lengths(self):
         for factor in (.3, 3):

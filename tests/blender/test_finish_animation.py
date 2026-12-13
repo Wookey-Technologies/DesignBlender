@@ -881,13 +881,12 @@ class FollowTest(unittest.TestCase):
         root, _ = show(_closed_tube_garment(.1))
         path = self.folder / 'tube.glb'
 
-        def exported(version):
-            sansar_export.export(bpy.context, root, str(path), format=version)
+        def exported():
+            sansar_export.export(bpy.context, root, str(path))
             return path.read_bytes()
 
-        before = {version: exported(version) for version in ('V1', 'V2')}
+        before = exported()
         playback(root, shape_object.find(root))
         finish_animation.follow(root)
         self.scene.frame_set(3)
-        for version in before:
-            self.assertEqual(exported(version), before[version])
+        self.assertEqual(exported(), before)

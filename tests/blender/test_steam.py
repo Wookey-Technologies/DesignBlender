@@ -14,7 +14,7 @@ from designblender.blender import fit_map, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import document, drape, editing, fit_map as measure, meshing, pins, steam
 from designblender.core.steam_brush import Surface
-from designblender.export import sansar
+from designblender.export import sansar_v2
 from held_bands import skirt, cuff
 from samples import add_rectangle
 from steam_samples import fill
@@ -202,16 +202,16 @@ class SteamSolverTest(unittest.TestCase):
         finally:
             sim.close()
 
-    def test_export_uses_steamed_rest_size_and_reports_it(self):
+    def test_export_uses_triangle_scales_for_steamed_rest_size(self):
         g, mesh, pos = sheet()
-        plain = sansar.prepare(g, mesh, pos)
+        plain = sansar_v2.prepare(g, mesh, pos)
         fill(g.pieces[0], 20)
-        steamed = sansar.prepare(g, mesh, pos)
+        steamed = sansar_v2.prepare(g, mesh, pos)
         a = np.linalg.norm(plain.corner_rest[:, 1]-plain.corner_rest[:, 0], axis=1)
         b = np.linalg.norm(steamed.corner_rest[:, 1]-steamed.corner_rest[:, 0], axis=1)
-        np.testing.assert_allclose(b, a*.8, atol=1e-12)
+        np.testing.assert_array_equal(b, a)
+        np.testing.assert_array_equal(steamed.scales, np.full(len(b), .8, dtype=np.float32))
         np.testing.assert_array_equal(plain.corner_uvs, steamed.corner_uvs)
-        self.assertTrue(any('Steam' in message for message in steamed.warnings))
 
     def test_flared_hem_curls_in_and_loose_neckline_pulls_in(self):
         from steam_shapes import hem, neckline

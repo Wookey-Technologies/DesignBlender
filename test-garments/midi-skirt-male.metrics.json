@@ -101,9 +101,7 @@
       0.26
     ]
   },
-  "warnings": [
-    "Sansar v1 leaves out held bands. The garment will need support when simulated there."
-  ],
+  "warnings": [],
   "sewing_events": [
     {
       "step": 325,
@@ -118,45 +116,6 @@
     "settled": true
   },
   "body_file_sha256": "4d7d939b9c3ec5feafe8a26b9b8a65683ee76f86b2dc30e202c70db3d3ee3363",
-  "export": {
-    "particles": 3392,
-    "triangles": 6644,
-    "extent_m": [
-      0.3882467597723007,
-      0.40053947269916534,
-      0.721654087305069
-    ],
-    "fabric": {
-      "density": 0.4000000059604645,
-      "stretch": 40000.0,
-      "bend": 0.10000000149011612,
-      "damping": 1.5,
-      "thickness": 0.004000000189989805,
-      "friction": 0.4000000059604645
-    },
-    "bytes": 711216,
-    "extension": {
-      "schemaVersion": 1,
-      "payloadBufferView": 5,
-      "mesh": 0,
-      "particleCount": 3392,
-      "renderVertexCount": 3660,
-      "triangleCount": 6644,
-      "seamCount": 0,
-      "restMetricSource": "designblender_pattern",
-      "payloadVersion": 2,
-      "particleAttribute": "_SANSAR_PARTICLE",
-      "fabricPreset": "denim",
-      "restSource": "arranged",
-      "arrangedSource": "designblender_shape",
-      "pinSource": "none",
-      "exporter": {
-        "name": "DesignBlender",
-        "version": "0.1.0",
-        "blender": "5.3.1"
-      }
-    }
-  },
   "export_v2": {
     "particles": 3392,
     "triangles": 6644,
