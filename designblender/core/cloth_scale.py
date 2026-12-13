@@ -47,12 +47,13 @@ def _width(outline):
     return np.ptp(corners, axis=0).max()
 
 
-def pattern_unit(pieces):
+def pattern_unit(pieces, *, scale=1.):
     """Use placed pieces, or the whole draft before its first placement."""
     active = [p for p in pieces if p.state != 'off' and p.outline]
     placed = [p for p in active if p.placement is not None]
-    return _unit(max((_width(editing.edge_curve(p, e) for e in p.outline)
-                      for p in placed or active), default=0.))
+    width = max((_width(editing.edge_curve(p, e) for e in p.outline)
+                 for p in placed or active), default=0.)
+    return _unit(width * scale)
 
 
 def _unit(span):

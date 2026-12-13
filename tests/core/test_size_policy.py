@@ -52,7 +52,7 @@ _READERS = {
     'surface_mesh': 'coarsen even',
     'surface_pattern': 'build',
     'body_lines': 'add_point remove_point clean',
-    'surface_seams': 'supports separate placements',
+    'surface_seams': 'supports separate placements rigid_frame',
     'symmetry': 'require_asymmetric image_fraction snap_axis',
     'tacks': 'point_problems link_problems find ends',
     'trims': 'problems find check_seam paths geometry_problem pick on_surface',
