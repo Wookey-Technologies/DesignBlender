@@ -575,6 +575,40 @@ receive a thin collision shell. This leaves the visible body unchanged. See
 [Dressing any avatar](../any-avatar.md) for how each kind of mesh is prepared. A repair
 message may appear on the first simulation. Keep the body still during the run.
 
+### Move to Body
+
+Keep the original body in the scene with the draped garment. In Object Mode,
+select the second mesh and click **Simulation > Move to Body**. Check **From**
+and **To** in the dialog. If you just used **Add Mannequin**, the new mannequin
+is already **Body**. The tool looks up the original body from the last drape.
+Keep that body in its original pose and position. If the cloth itself has
+shape keys, apply or remove them first. A linked duplicate gets its own
+cloth mesh when moved.
+
+Leave **Grade Pattern** off to try the same size. Turn it on to scale the
+whole pattern by the new body girth divided by the old one. This also changes
+lengths and particle spacing. A wider body may still need shorter sleeves.
+
+Pins, attachments, tacks and buttons go with the cloth. Grading also scales
+the space between cloth and skin. A rotated or uniformly scaled copy with
+matching vertices can carry the drape even after applying the rotation.
+For different meshes the tool matches body sections where possible. It can
+follow bent knees on a seated body. When the arms merge into the torso,
+the cloth wraps the combined surface and the sleeves may hang empty.
+Use a pose with space under each arm to fit sleeves.
+
+No guides need to be created. When sections cannot be matched, the tool
+uses the bodies' local bounds and surfaces. Keep similar parts along the
+same local axes for this kind of move.
+
+Inspect the result, especially openings near a tail or extra limbs. The tool
+runs **Check Garment** and selects the new **Body**. Resolve any crossings,
+then press **Simulate** and check again. A different number of limbs may
+require changing the pattern. **Undo** reverses the move in one step.
+**Reset** uses the pattern's starting placements. Free placements follow
+the garment frame. Stored body guides stay where they were fitted. For
+recorded cloth, use **Use Frame as Drape** first.
+
 ### Place on a sewn surface
 
 To add a pocket to a draped shirt, sew the sides and bottom to internal lines
@@ -687,7 +721,7 @@ to **Keep Still** do not move, so they set no limit.
 
 ## Simulating and fitting
 
-**Simulation** contains **Garment**, **Body**, **Quality**, **Simulate**, **Fit**, **Gravity**,
+**Simulation** contains **Garment**, **Body**, [**Move to Body**](#move-to-body), **Quality**, **Simulate**, **Fit**, **Gravity**,
 **Floor** and **Stop When Settled**. Use Object Mode. Place pieces before starting.
 
 Click **Simulate** to sew and drape. The same **Simulate/Stop** action is at the

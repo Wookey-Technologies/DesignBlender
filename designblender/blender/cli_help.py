@@ -49,6 +49,8 @@ Use [x,y,z] for world points, [x,y] for pattern points and [w,x,y,z] for rotatio
 A measurement plane uses a point and normal. Add a seed near the loop to measure.
 Example   designblender session fit measure --sections '[{"point":[0,0,1],"normal":[1,0,0]}]'""",
     "bodies": """Choose a mesh in any pose, size or direction. Check bounds_m and collision repairs.
+Use move-to-body to transfer a drape. Leave the original body selected and give the new mesh
+name or single-mesh file. Add --grade to resize the pattern. Run simulate and check next.
 auto tries human guides where supported. Inspect placement_used. Use guides to require a fit.
 Guides support """ + ", ".join(CATALOG["guides"]) + """.
 For other bodies try cursor and place_piece, or wrap a limb, neck or tail with around_body.

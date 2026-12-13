@@ -190,6 +190,19 @@ def _size_pattern(garment, shape, factor, frames, obj):
     return old_mesh, mesh
 
 
+def write_size(data, shape, old_mesh, mesh):
+    """Resize edited rest points, keeping the stamp of the generated faces."""
+    data.attributes[_REST].data.foreach_set("vector", shape.rest.ravel().astype(np.float32))
+    if data.get(_TOPOLOGY) == topology_stamp(old_mesh):
+        data[_TOPOLOGY] = topology_stamp(mesh)
+    if mesh.pattern is not None:
+        data[_PATTERN] = json.dumps(mesh.pattern)
+        if shape.topology is not None:
+            data[_CONNECTIVITY] = json.dumps(shape.topology)
+        elif _CONNECTIVITY in data:
+            del data[_CONNECTIVITY]
+
+
 def apply_size(root):
     """Bake the Empty's size into the pattern without changing visible geometry."""
     from . import store, finished_mesh
@@ -208,17 +221,8 @@ def apply_size(root):
     shape = read(obj) if obj is not None else None
     old_mesh, mesh = _size_pattern(garment, shape, factor, manual_frames(root), obj)
     if obj is not None:
-        rest = shape.rest
         data = obj.data.copy()
-        data.attributes[_REST].data.foreach_set("vector", rest.ravel().astype(np.float32))
-        if data.get(_TOPOLOGY) == topology_stamp(old_mesh):
-            data[_TOPOLOGY] = topology_stamp(mesh)
-        if mesh.pattern is not None:
-            data[_PATTERN] = json.dumps(mesh.pattern)
-            if shape.topology is not None:
-                data[_CONNECTIVITY] = json.dumps(shape.topology)
-            elif _CONNECTIVITY in data:
-                del data[_CONNECTIVITY]
+        write_size(data, shape, old_mesh, mesh)
         _replace_mesh(obj, data)
     old_world = root.matrix_world.copy()
     inverses = [child.matrix_parent_inverse.copy() for child in children]

@@ -38,9 +38,14 @@ def surface(context, obj):
 def make(root, fingerprint, triangle, weights, point):
     """The BodyPoint for a place on one of the body's triangles."""
     inverse = np.linalg.inv(np.array(shape_object.world_matrix(root)))
+    return make_local(fingerprint, triangle, weights, inverse[:3, :3] @ point + inverse[:3, 3])
+
+
+def make_local(fingerprint, triangle, weights, point):
+    """Bind a point already measured in the garment frame."""
     weights = np.asarray(weights, float)
     return BodyPoint(fingerprint, tuple(int(v) for v in triangle), tuple(float(w) for w in weights / weights.sum()),
-                     tuple(float(v) for v in inverse[:3, :3] @ point + inverse[:3, 3]))
+                     tuple(float(v) for v in point))
 
 
 def flip_places(context, garment, piece_ids):
