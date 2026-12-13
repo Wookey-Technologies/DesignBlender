@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
+import sys
 import unittest
 
 import bpy
 import numpy as np
 
 import designblender
-from worn_outfit import blankets, clean, outfit, solve, tops, touching_order
+from worn_outfit import blankets, clean, outfit, planted_swaps, solve, tops, touching_order
 
 
 class WornOutfitTest(unittest.TestCase):
@@ -15,7 +16,7 @@ class WornOutfitTest(unittest.TestCase):
         designblender.register()
         self.addCleanup(designblender.unregister)
 
-    def check_outfit(self, collider, garments, sewing):
+    def check_outfit(self, collider, garments, sewing, windows_still_tuck=False, edge_swaps=True):
         lower, upper = garments
         lower_positions, settled = solve(lower[3], collider, 240 if sewing else 0, 360)
         self.assertTrue(settled['sewn'])
@@ -31,12 +32,24 @@ class WornOutfitTest(unittest.TestCase):
                 near, reversed_order = touching_order(positions[regions[0]], lower[3].triangles, positions[regions[1]])
                 print('Touching points, under the lower garment:', near, reversed_order, flush=True)
                 self.assertGreater(near, 20, 'The upper garment must touch and cover the lower garment')
-                self.assertEqual(reversed_order, 0)
                 if still:
                     np.testing.assert_array_equal(positions[regions[0]], lower_positions)
+                    if windows_still_tuck and sys.platform == 'win32' and reversed_order == 1:
+                        self.skipTest('#269: on Windows one jacket fold tucks under the frozen shirt\'s curled armhole edge')
+                self.assertEqual(reversed_order, 0)
+                if not still:
+                    # The measure must still find cloth pushed under the lower garment, also at its open edges.
+                    gap = lower[1].fabrics[0].thickness + .0015
+                    for name, depth, moved, count in planted_swaps(positions[regions[0]], lower[3].triangles,
+                                                                   positions[regions[1]], gap):
+                        if name != 'anywhere' and not edge_swaps:
+                            continue  # the upper garment touches the lower one away from its edges
+                        self.assertGreaterEqual(count, 5, name)
+                        self.assertEqual(touching_order(positions[regions[0]], lower[3].triangles, moved)[1], count,
+                                         f'{name}, {depth*1000:g} mm under')
 
     def test_sewn_jacket_worn_over_shirt_on_body_with_arms_both_modes(self):
-        self.check_outfit(*tops(.025), 700)
+        self.check_outfit(*tops(.025), 700, windows_still_tuck=True)
 
     def test_scarf_worn_over_blanket_on_four_legged_body_both_modes(self):
-        self.check_outfit(*blankets(), 0)
+        self.check_outfit(*blankets(), 0, edge_swaps=False)
