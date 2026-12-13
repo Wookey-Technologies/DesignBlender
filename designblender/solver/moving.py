@@ -185,6 +185,100 @@ class Motion:
         return ids, stiffness, np.asarray(positions).reshape(-1, 3), frozen
 
 
+def _local_frames(before, after, triangles, vertices):
+    """Rigid fit of each listed vertex's one-ring from before to after: rotation, centers."""
+    pairs = np.concatenate([triangles[:, [i, j]] for i in range(3) for j in range(3)])
+    order = np.argsort(pairs[:, 0], kind='stable')
+    pairs = pairs[order]
+    wanted = np.zeros(len(before), bool)
+    wanted[vertices] = True
+    pairs = pairs[wanted[pairs[:, 0]]]
+    slot = np.full(len(before), -1)
+    slot[vertices] = np.arange(len(vertices))
+    owner = slot[pairs[:, 0]]
+    count = np.bincount(owner, minlength=len(vertices))[:, None]
+    center_a = np.zeros((len(vertices), 3))
+    center_b = np.zeros((len(vertices), 3))
+    np.add.at(center_a, owner, before[pairs[:, 1]])
+    np.add.at(center_b, owner, after[pairs[:, 1]])
+    center_a /= np.maximum(count, 1)
+    center_b /= np.maximum(count, 1)
+    da = before[pairs[:, 1]] - center_a[owner]
+    db = after[pairs[:, 1]] - center_b[owner]
+    covariance = np.zeros((len(vertices), 3, 3))
+    np.add.at(covariance, owner, da[:, :, None] * db[:, None, :])
+    u, _, vt = np.linalg.svd(covariance)
+    sign = np.ones((len(vertices), 3))
+    sign[:, 2] = np.sign(np.linalg.det(np.transpose(vt, (0, 2, 1)) @ np.transpose(u, (0, 2, 1))))
+    sign[sign == 0] = 1
+    rotation = np.transpose(vt, (0, 2, 1)) @ (sign[:, :, None] * np.transpose(u, (0, 2, 1)))
+    return rotation, center_a, center_b
+
+
+def reachable_travel(before, after, near, cloth, motion, contact, ignore):
+    """Largest approach this frame, relative to the body carrying the cloth, of a face that can reach it.
+
+    Cloth rides on its closest body part, so a limb swinging past does not
+    need small steps unless it can come within `contact` of the cloth, and
+    neither does the part the cloth rests on. Each cloth point is followed in
+    the local frame of its nearest body point, with its own expected `motion`,
+    against every body face as it was at the start of the frame. Travel at or
+    below `ignore` is already covered and is not searched for.
+    """
+    ids = np.flatnonzero(near)
+    if not len(ids) or not len(cloth):
+        return 0.
+    a, b = before.positions, after.positions
+    triangles = before.triangles[np.any(near[before.triangles], axis=1)]
+    # Nearest near body point for each cloth point, in blocks.
+    carrier = np.empty(len(cloth), int)
+    for start in range(0, len(cloth), 256):
+        block = cloth[start:start+256]
+        d2 = ((block[:, None, :] - a[ids][None]) ** 2).sum(axis=2)
+        carrier[start:start+256] = ids[np.argmin(d2, axis=1)]
+    carriers, group = np.unique(carrier, return_inverse=True)
+    group = group.ravel()
+    rotation, center_a, center_b = _local_frames(a, b, before.triangles, carriers)
+    corners = a[triangles]
+    middle = corners.mean(axis=1)
+    normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normal /= np.maximum(np.linalg.norm(normal, axis=1)[:, None], 1e-30)
+    size = np.linalg.norm(corners - middle[:, None], axis=2).max(axis=1)
+    worst = float(ignore)
+    for k in range(len(carriers)):
+        own = np.flatnonzero(group == k)
+        points = cloth[own]
+        carried = (points - center_a[k]) @ rotation[k].T + center_b[k]
+        drift = points + motion[own] - carried  # cloth motion relative to its carrier
+        moved = (b[triangles] - ((corners - center_a[k]) @ rotation[k].T + center_b[k])).mean(axis=1)
+        # The largest relative travel any pair from this group can have.
+        bound = np.linalg.norm(moved, axis=1) + np.linalg.norm(drift, axis=1).max()
+        spread = np.linalg.norm(points - points.mean(axis=0), axis=1).max()
+        reach = np.linalg.norm(middle - points.mean(axis=0), axis=1) - size - spread
+        faces = np.flatnonzero((bound > worst) & (reach < bound + contact))
+        if not len(faces):
+            continue
+        relative = drift[:, None, :] - moved[None, faces, :]  # cloth path against each face
+        # Only motion toward a face can carry cloth through it; sliding along
+        # the surface the cloth rests on keeps its contact.
+        side = np.einsum('pfj,fj->pf', points[:, None, :] - middle[None, faces], normal[faces])
+        travel = -np.einsum('pfj,fj->pf', relative, normal[faces]) * np.where(side < 0, -1, 1)
+        pi, fi = np.nonzero(travel > worst)
+        if not len(pi):
+            continue
+        samples = np.maximum(2, np.ceil(np.linalg.norm(relative[pi, fi], axis=1) / (.5 * contact)).astype(int) + 1)
+        repeat = np.repeat(np.arange(len(pi)), samples)
+        first = np.cumsum(samples) - samples
+        fraction = (np.arange(len(repeat)) - first[repeat]) / (samples[repeat] - 1)
+        path = points[pi[repeat]] + relative[pi[repeat], fi[repeat]] * fraction[:, None]
+        tri = corners[faces[fi[repeat]]]
+        foot, _ = measure.tri_closest_features(path, tri[:, 0], tri[:, 1], tri[:, 2])
+        close = np.linalg.norm(path - foot, axis=1) < contact
+        if close.any():
+            worst = max(worst, float(travel[pi, fi][np.unique(repeat[close])].max()))
+    return worst if worst > ignore else 0.
+
+
 class PosePath:
     """Interpolate the rigid part without shrinking a turning body."""
     def __init__(self, before, after):
@@ -209,6 +303,11 @@ class PosePath:
         self.axis = axis / max(np.linalg.norm(axis), 1e-30)
 
     def deformation(self, near, radius):
+        relative_travel = np.linalg.norm(self.residual[near], axis=1).max(initial=0)
+        return float(max(self.shape_change(near, radius), relative_travel))
+
+    def shape_change(self, near, radius):
+        """Stretch and local turning of the body near the cloth, as a distance."""
         triangles = self.before.triangles
         selected = np.any(near[triangles], axis=1)
         ids = triangles[selected]
@@ -223,8 +322,7 @@ class PosePath:
         frames_a, frames_b = basis(a), basis(b)
         turning = np.linalg.norm(frames_b-frames_a, axis=1).max(initial=0)
         # About one degree of local turning per step, independent of travel.
-        relative_travel = np.linalg.norm(self.residual[near], axis=1).max(initial=0)
-        return float(max(strain + 12.5*radius*turning, relative_travel))
+        return float(strain + 12.5*radius*turning)
 
     def rotation_at(self, fraction):
         angle, axis = self.angle*fraction, self.axis
