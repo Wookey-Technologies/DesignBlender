@@ -277,6 +277,10 @@ def draft_shirt(
         center = np.array([0.51 * span - 0.55 * width * math.sin(tilt), top]) - left_shift
         pocket = _patch_pocket(garment, left_front, center, width, tilt=tilt)
         pocket.interfacing = Interfacing(stretch=1.5, bending=8.0)
+        # A flared front bends below the pocket. Give the patch a finer mesh
+        # when the side seam flares by more than one mesh spacing.
+        if half_hem - half_chest > garment.particle_distance:
+            fabrics.set_piece(garment, [pocket.id], particle_distance=left_cuff.particle_distance)
         last_row.append(pocket)
     _arrange_layout(garment, [[right_front, back_piece, left_front], [yoke_piece, right_sleeve, left_sleeve],
                               [collar_piece, right_cuff, left_cuff], last_row])

@@ -155,6 +155,18 @@ class ShirtDraftTest(unittest.TestCase):
         center = (x[0] + x[5] + x[2] + x[3]) / 4  # midpoints of opening and bottom
         self.assertLess(center - by['Left Front'].buttonholes[0].position[0], _edge_lengths(pocket)[-1])
 
+    def test_pocket_mesh_follows_the_flare_of_the_front(self):
+        for scale in (1., .03):
+            measurements = starters.default_measurements('shirt', scale)
+            straight = starters.draft('shirt', **measurements, pockets=True)
+            self.assertIsNone(starter_shirt._named(straight)['Left Pocket'].particle_distance)
+            measurements['hem_girth'] += .10 * scale
+            g = starters.draft('shirt', **measurements, pockets=True)
+            by = starter_shirt._named(g)
+            pocket, cuff = by['Left Pocket'], by['Left Cuff']
+            self.assertEqual(pocket.particle_distance, cuff.particle_distance)
+            self.assertLess(pocket.particle_distance, g.particle_distance)
+
     def test_one_left_chest_pocket_scales_with_the_shirt(self):
         for scale in (1., .03):
             g = starters.draft('shirt', **starters.default_measurements('shirt', scale), pockets=True)
