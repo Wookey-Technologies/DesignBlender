@@ -247,7 +247,10 @@ class _Simulation:
         try:
             for body in bodies:
                 b, t = len(body.positions), len(body.triangles)
-                xyz, ids = self._points(body.positions, b), _array(body.triangles, np.uint32, t, 3)
+                faces = body.triangles
+                if body.collision_order is not None:
+                    faces = faces[body.collision_order]
+                xyz, ids = self._points(body.positions, b), _array(faces, np.uint32, t, 3)
                 self._call("add_body", xyz.ctypes.data, b, ids.ctypes.data, t)
             self._call("set_cloth", positions.ctypes.data, rest.ctypes.data, locked.ctypes.data, n,
                        triangles.ctypes.data, metric.ctypes.data, m, fabric_ids.ctypes.data,

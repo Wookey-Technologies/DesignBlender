@@ -80,6 +80,12 @@ class SeamModel {
     bool watchFolds=false, balanceLift=false;
     bool guideFolds(const Topology&,const Soa3&,const Bvh&);
     std::vector<uint32_t> straightStitches;
+    struct LiningGuide {
+        uint32_t vertex, anchor, chain;
+        Vec3 start, direction;
+        double travel;
+    };
+    std::vector<LiningGuide> liningGuides;
     void findStraightStitches(const Soa3& arrangement);
     void balanceGuess(const std::vector<double>& pins,Soa3& guess) const;
     void guideGuess(const Soa3& seed,const Soa3& x,const std::vector<double>& pins,Soa3& guess) const;

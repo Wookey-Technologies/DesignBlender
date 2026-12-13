@@ -241,7 +241,7 @@ class BandZipperTest(unittest.TestCase):
         self.assertFalse(result.problems, result)
         self.assertFalse(result.worn, result)
 
-    def _check_weld(self, root, *, seed=None, steps=300):
+    def _prepare_skirt(self, root, seed=None):
         scene = self.context.scene
         scene.designblender_simulation.gravity = False
         skin = body.read(self.context, scene.designblender.body)
@@ -252,6 +252,10 @@ class BandZipperTest(unittest.TestCase):
             points = run.data.positions
             run.data.positions = points + np.random.default_rng(seed).normal(0, 1e-7, points.shape)
         start_clearance.prepare([(root.name, run.data, False)], [skin])
+        return run, skin
+
+    def _check_weld(self, root, *, seed=None, steps=300):
+        run, skin = self._prepare_skirt(root, seed)
         sim = solver.backend().start(run.data, [skin], gravity=0.)
         try:
             for _ in range(steps):
@@ -265,6 +269,37 @@ class BandZipperTest(unittest.TestCase):
         for a, b in run.data.seams:
             np.testing.assert_array_equal(points[a], points[b])
         return run.mesh_data, points
+
+    def test_refined_skirt_repeats_when_body_faces_are_reordered(self):
+        root, _ = self._small_skirt()
+        g = store.load(root)
+        g.particle_distance = .021
+        store.save(root, g)
+        run, skin = self._prepare_skirt(root)
+
+        def simulate(surface):
+            sim = solver.backend().start(run.data, [surface], gravity=0.)
+            try:
+                for _ in range(50):
+                    sim.step(1 / 120)
+                return sim.positions().view(np.uint64)
+            finally:
+                sim.close()
+
+        # Blender can enumerate the same sphere's polygons in a different order.
+        target = self.context.scene.designblender.body
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(target.data)
+            bm.faces.index_update()
+            bm.faces.sort(key=lambda f: -f.index)
+            bm.to_mesh(target.data)
+        finally:
+            bm.free()
+        self.context.view_layer.update()
+        reordered = body.read(self.context, target)
+        self.assertFalse(np.array_equal(skin.triangles, reordered.triangles))
+        np.testing.assert_array_equal(simulate(skin), simulate(reordered))
 
     def test_change_spacing_after_lining_then_sew_without_gravity(self):
         root, _ = self._small_skirt()
@@ -297,11 +332,13 @@ class BandZipperTest(unittest.TestCase):
         state.selection.clear()
         state.selection.add(zipper)
         self.context.scene.designblender_zipper.closed = .9
-        mesh, points = self._check_weld(root, steps=400)
-        _, band = [c for c in mesh.chains if c.seam == zipper]
-        self.assertEqual(len(band.a), 3)
-        np.testing.assert_array_equal(points[band.a[:2]], points[band.b[:2]])
-        self.assertFalse(np.array_equal(points[band.a[-1]], points[band.b[-1]]))
+        for seed in (None, 5):
+            with self.subTest(seed=seed):
+                mesh, points = self._check_weld(root, seed=seed, steps=400)
+                _, band = [c for c in mesh.chains if c.seam == zipper]
+                self.assertEqual(len(band.a), 3)
+                np.testing.assert_array_equal(points[band.a[:2]], points[band.b[:2]])
+                self.assertFalse(np.array_equal(points[band.a[-1]], points[band.b[-1]]))
 
     def test_raised_lined_band_welds_before_and_after_refining(self):
         root, _ = self._small_skirt()
@@ -316,6 +353,7 @@ class BandZipperTest(unittest.TestCase):
         g.particle_distance = .021
         store.save(root, g)
         self._check_weld(root)
+        self._check_weld(root, seed=7)
 
     def test_full_length_lined_skirt_welds_without_gravity(self):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, location=(0, 0, .92))
