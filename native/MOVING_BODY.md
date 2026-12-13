@@ -482,3 +482,50 @@ cloth motion so a fold or an element check can only shorten the path.
 All 37 sampled poses of that run now keep the cloth points outside, with a
 minimum gap of 0.0365 mm after float32 conversion. This checks points only.
 The leg still shows through the interiors of coarse triangles at the hem.
+
+## Layer order at 10 mm (#261)
+
+The reversals recorded for #141 (0.251 mm at 24 fps, 4.306 mm at 60 fps)
+came from the measure, not from cloth changing order. On main 1be7442,
+`--case layers --spacing .01` over starts 0–7 reached -0.17 to -0.62 mm at
+24 fps and -0.003 to -0.30 mm at 60 fps, plus -6.52 mm on start 4 at 60 fps.
+A ray from the body axis through each reversed outer point, at its height,
+met the inner layer an odd number of times before reaching the point in
+every case. The outer point was outside each time: no real swaps in 16 runs.
+
+Two faults in `layer_sides` in `tests/moving_body.py` produced the readings:
+
+- It turned each inner face's normal away from the body, one face at a
+  time. On the flank of a fold the face can be almost side-on to the body.
+  On start 4 at 60 fps, the nearest inner face had normal (-0.13, 0.98, 0.17)
+  with the body 46 mm away along -x. The sign came out wrong, so a point
+  6.5 mm outside read 6.5 mm inside. The inner layer is now oriented per
+  consistently wound patch, by an area-weighted vote of which way the patch
+  faces relative to the body.
+- The other readings were outer hem points just past the inner hem. The
+  inner hem flares out and stops about 2 mm above the outer one. The outer
+  hem curls in beneath it, up to 0.6 mm inside the inner hem's line
+  continued past its edge. Nothing shows through, and the solver already
+  lets cloth past an open hem hang freely. Such a point is now left out
+  when all three hold: its nearest inner feature is an open edge or corner;
+  it lies farther past that edge, in the edge's face plane, than it lies
+  behind the layer; and a line through it along the inner normal meets no
+  inner cloth within 5 mm. A point under the layer next to its edge still
+  counts. Reports give the number left out as `layer_past_edge`.
+
+With the corrected measure, all 16 runs keep their order in every frame. The
+smallest separation is 0.003 to 0.010 mm at 24 fps and 0.002 to 0.011 mm at
+60 fps. At most 8 to 19 of about 3,020 outer points are left out in any frame.
+At 40 and 20 mm, starts 0 and 4 at both frame rates stay positive too,
+from 0.007 to 0.076 mm, with at most 4 to 12 points left out.
+
+The measure still catches swaps. Outer points moved 0.5, 2 and 5 mm under
+their inner neighbors, anywhere, at the top edge, in the hem row and in the
+rows just above the hem, read -0.50, -2.0 and -5.0 mm, to within 0.08 mm, in
+every case, with none left out. A Blender test checks this at 40 mm, along
+with a hem point past the edge that is left out.
+
+The solver's layer guide, `LayerSurface::target` in `native/piece_loads.cpp`,
+orients faces the same way, so it can tug a point the wrong way at a fold
+flank. That affects about one point per frame and doesn't show, so it is
+recorded on #269 and the solver is unchanged.
