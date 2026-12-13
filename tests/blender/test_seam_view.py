@@ -17,12 +17,13 @@ from samples import two_panels
 
 class Layout:
     def __init__(self):
+        self.operator_context = 'INVOKE_DEFAULT'
         self.text = []
 
     def column(self, **kwargs):
         return self
 
-    row = column
+    row = split = column
 
     def label(self, text):
         self.text.append(text)
@@ -30,7 +31,8 @@ class Layout:
     def prop(self, *args, **kwargs):
         pass
 
-    operator = prop
+    def operator(self, *args, **kwargs):
+        return SimpleNamespace()
 
     def panel(self, *_args, **_kwargs):
         return self, None
@@ -57,7 +59,8 @@ class SeamViewTest(unittest.TestCase):
         self.obj = shape_object.show(self.root, self.mesh, self.positions)
         seam_view.begin(self.root, self.obj, self.garment, self.mesh, self.positions)
         self.display = seam_view._display
-        self.context = SimpleNamespace(scene=bpy.context.scene, region=SimpleNamespace(type='UI', width=280),
+        self.context = SimpleNamespace(scene=bpy.context.scene, workspace=bpy.context.workspace,
+                                       region=SimpleNamespace(type='UI', width=280),
                                        preferences=bpy.context.preferences, window_manager=bpy.context.window_manager)
 
     def tearDown(self):
@@ -120,6 +123,7 @@ class SeamViewTest(unittest.TestCase):
         operator = SimpleNamespace(size=1, frozen=False, members=[None])
         with patch.object(simulate, '_runner', runner), patch.object(simulate, '_operator', operator):
             text = self.panel_text()
+            self.assertIn('Add Mannequin', text)
             self.assertIn('Sewing before gravity, step 601', ' '.join(text))
             self.assertIn('12.35 ms per step', text)
             self.assertIn('Fit: at 97%, going to 104%', text)

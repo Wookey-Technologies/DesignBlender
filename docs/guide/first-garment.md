@@ -11,6 +11,9 @@ for the first pass: another body needs its own pattern size and placement.
 Keep **Scene Properties > Units > Unit Scale** at **1.0**. Blender coordinates
 below are in meters. Pattern lengths are in centimeters unless a field says mm.
 
+For a quick drape with a ready-made body, open **Starters > Add Mannequin**
+and click **Male** or **Female**. Then add a **T-shirt** and click **Simulate**.
+
 ## Make the body in an empty scene
 
 Delete the starting objects. Add UV spheres with Radius **1 m**, **32** segments

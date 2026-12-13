@@ -8,6 +8,9 @@ DesignBlender files in the zip
   covered by the root LICENSE. The Sansar export code derives from the
   Sansar cloth exporter, relicensed to Apache-2.0 by its owner.
 
+  The Sansar team provides the Male and Female mannequins made from
+  Sansar's AV2 reference avatars.
+
   The 30 JPEGs in blender/fabric_pictures are DesignBlender renders
   (Apache-2.0), made with scripts/make_fabric_pictures.py in the source
   tree. Each image retains the CC0 mark in its embedded sRGB color profile.

@@ -16,6 +16,21 @@ Starter** in the 3D View (**Shift A**). Adding a starter makes it the active
 garment in one undo step, with its measurements available in the **Adjust Last
 Operation** redo panel right afterward.
 
+To start without a body mesh, switch to **Object Mode** and select a local
+collection in the Outliner, such as **Scene Collection**. In **Starters >
+Add Mannequin**, click **Male** or **Female**. With a garment active, use
+**Simulation > Add Mannequin**. You can also use **Shift A > Mannequin** in
+the 3D View. Each click adds a separate rigged Sansar AV2 body, with its feet
+at the 3D cursor and its front facing **-Y**. Move the cursor first to put
+two mannequins side by side. The most recent one becomes **Body**.
+
+To pose a mannequin, select **Male Rig** or **Female Rig** in the Outliner
+and enter **Pose Mode**. If the rig is locked, allow selection on its
+collection and all parent collections. Use **Alt Z** to see the bones through the mesh.
+Return to **Object Mode** before simulating. To drape on a different mesh,
+choose it in **Body**. Any shape, pose or facing is fine for manual placement.
+Human placement guides are optional.
+
 Built-in starters: **Tube** (2 to 6 panels, straight or tapered, for a neck,
 leg, arm, tail or trunk), **Scarf**, **Poncho** (round or square with a neck
 opening), **Cape**, **Skirt** (flared with a waistband), **Sleeveless Top**,
@@ -53,6 +68,7 @@ placement or pairing first.
 
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
+| **Add Mannequin** | Click **Male** or **Female** to add a poseable body at the 3D cursor. | **Shift A > Mannequin**. Undo removes the new mesh and rig and restores the previous **Body**. |
 | **Body** | Choose a body mesh in **Starters** before adding a garment. | With a garment active, use **Simulation > Body** and expand **Add another garment** in Starters. |
 | **Patch Pockets** or **Chest Pocket** | Add a mirrored pair on the **Hooded Jacket** or one left chest pocket on the **Shirt**. | Choose before **Add** or in **Adjust Last Operation** (F9). The printed fronts include the [sewing lines](#pockets-loops-and-linings). |
 | **Add** | Creates the chosen starter with seams, notches, grain, symmetry or mirror links, fabric and 3D placement ready to simulate. | For **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape**, **Shirt** and **Hooded Jacket**, measurements and placements are fitted afresh to the chosen **Body** when human guides fit (**Sleeveless Top** and **T-shirt** use **Hem Girth** sized to clear the widest lower torso girth plus ease). If guides, openings or starting coverage are unsuitable, Add refuses without changing the garment. After automatic placement (and redo-panel tweaks), overlapping pieces are nudged outward; a starter that cannot clear the body or surround its intended section is refused. |
