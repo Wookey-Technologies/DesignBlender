@@ -17,8 +17,9 @@ from .document import Guide, Interfacing, Placement, Span
 from .editing import edge_curve
 from .starter_jacket import _around
 from .starters import (
-    StarterError, _arc_curves, _arrange_layout, _bisect_scalar, _build_piece, _check_nonnegative, _check_positive,
-    _cubic_from_tangents, _edge_lengths, _patch_pocket, _place_pockets, _set_garment_defaults, _slice_closed_loops, _unit,
+    MANUAL_PLACEMENT, StarterError, _arc_curves, _arrange_layout, _bisect_scalar, _build_piece, _check_nonnegative,
+    _check_positive, _cubic_from_tangents, _edge_lengths, _max_torso_girth, _patch_pocket, _place_pockets, _set_garment_defaults,
+    _slice_closed_loops, _unit, placement_blocked, prepare_body_clearance,
 )
 
 _COLLAR_FLARE = 0.11  # extra length at the collar's outer edge
@@ -346,7 +347,8 @@ def _add_buttons(garment, size, front_low, length, left_shift, right_shift,
     by = _named(garment)
     wide, slit = 0.0115 * size, 0.0145 * size
     paired = []
-    first, last = -front_low - 0.075 * length, -0.82 * length
+    # Fasten down to the start of the curved tail so the fronts hang together.
+    first, last = -front_low - 0.075 * length, -0.90 * length
     for y in np.linspace(first, last, 6):
         button = buttons.add(garment, by["Right Front"].id, tuple(np.array([0.0, y]) - right_shift), diameter=wide)
         hole = buttons.add(garment, by["Left Front"].id, tuple(np.array([0.0, y]) - left_shift), buttonhole=True,
@@ -454,6 +456,7 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
     wide = max(abs(a.location[0] - torso.location[0]) for a in arms) * 2
     wrist = math.tau * float(np.mean([max(a.end_radius - clear, 0.4 * a.end_radius) for a in arms]))
     cuff = min(wrist, 0.22 * size) + 0.03 * size
+    sleeve_ease = 0.028 * size
     if vertices is not None:
         # Measure the last few centimeters of forearm under the closed cuff.
         girths = []
@@ -465,28 +468,31 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
                 if section:
                     girths.append(section[0])
         if girths:
-            cuff = max(0.22 * size, max(girths) + 0.05 * size)
-    chest = tshirt["chest_girth"]
-    if vertices is not None:
-        # Measure up to the armholes. A level tape below the bust misses its fullest part.
-        for part in np.linspace(0.65, 0.76, 6):
-            z = torso.location[2] + part * torso.length
-            loop = _neck_loop(vertices, triangles, z, torso.location[:2])
-            if loop is not None and np.ptp(loop[:, 0]) < 1.2 * wide:
-                chest = max(chest, _girth(loop))
+            forearm = max(girths)
+            cuff = forearm + min(0.20 * forearm, 0.05 * size)
+            # A slim arm needs less extra length to go around the elbow.
+            sleeve_ease = min(sleeve_ease, max(0., forearm - 0.15 * size))
+    # Stop at the armholes. A loop wider than the distance between the
+    # arm guides runs around the arms too, even if we clip off its ends.
+    upper = _max_torso_girth(vertices, triangles, torso.location[2] + 0.65 * torso.length,
+                             torso.location[2] + 0.76 * torso.length, torso.location[0], samples=6, max_width=wide)
+    chest = max(tshirt["chest_girth"], upper or 0.)
     shoulder = min(max(1.1 * wide, 0.42 * chest, 0.38 * collar * 1.35 + 0.1 * size), 0.5 * chest)
     run = shoulder / 2 - 0.19 * collar
     drop = 0.34 * run
     if vertices is not None:
-        # Sample inside the shoulder seam to miss the neck and the rounded arm.
+        # Cut through the surface so a broad face counts even without a vertex here.
         points = vertices - neck.location
 
         def height(x):
-            near = np.abs(np.abs(points[:, 0]) - x) < 0.012 * size
-            z = points[near & (points[:, 2] < 0.45 * neck.length), 2]
-            return z.max() if len(z) else None
+            normal = np.array([1., 0., 0.])
+            tops = (loop[:, 2].max() for at in (-x, x)
+                    for loop in _slice_closed_loops(points, triangles, normal, at, 1e-9 * size))
+            return max((z for z in tops if z < 0.45 * neck.length), default=None)
 
         inner, outer = height(0.19 * collar + 0.08 * run), height(shoulder / 2 - 0.23 * run)
+        if outer is None:  # The seam can reach beyond the edge of a narrow form.
+            outer = height(shoulder / 2 - 0.5 * run)
         if inner is not None and outer is not None:
             # On a square shoulder the seam may extend beyond the flat top.
             # Share that drop between the shoulder and the sleeve cap.
@@ -510,13 +516,14 @@ def measurements(guides, tshirt, vertices=None, triangles=None):
                for a, slope in zip(arms, slopes)]
     return {
         "chest_girth": chest,
-        "hem_girth": tshirt["hem_girth"],
+        # Leave room over the hips so the bottom button doesn't pull sideways.
+        "hem_girth": max(tshirt["hem_girth"], chest + 0.08 * size),
         "length": 1.1 * torso.length,
         "shoulder_width": shoulder,
         "shoulder_drop": float(drop),
         "neck_girth": collar,
         "armhole_depth": float(depth),
-        "sleeve_length": float(np.mean(lengths)) + 0.028 * size,
+        "sleeve_length": float(np.mean(lengths)) + sleeve_ease,
         "sleeve_difference": float(lengths[0] - lengths[1]) if abs(lengths[0] - lengths[1]) > .005 * size else 0.0,
         "cuff_girth": cuff,
         "ease": float(ease),
@@ -697,7 +704,9 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
                 loop = section[1]
                 delta = (loop.min(0) + loop.max(0)) / 2 - wrist
                 guide.location = tuple(guide.location + 0.5 * delta)
-            guide.end_radius = min(guide.end_radius, 1.32 * _edge_lengths(cuff)[0] / math.tau)
+            # Leave room for the bend at the wrist, even with a close-fitting cuff.
+            opening = max(_edge_lengths(cuff)[0], 0.50 * guide.length)
+            guide.end_radius = min(guide.end_radius, 1.32 * opening / math.tau)
             # Swing the cap clear of the shoulder about the wrist. Translating
             # the whole sleeve would leave its seam across the forearm.
             across = _unit(np.cross(axis, outward))
@@ -790,29 +799,31 @@ def folds(garment):
     return [seam.id] if seam is not None else []
 
 
-def _clear_armholes(garment, mesh, positions):
-    """On narrow chests a sleeve can poke through its front. Move both fronts together."""
+def _clear_fronts(garment, mesh, positions, skin):
+    """Move the placket as one so clearance keeps the button overlap and pocket."""
     guide = next((g for g in garment.guides if g.name == 'Placket'), None)
-    if guide is None:
+    if guide is None or skin is None:
         return
     fronts = [p for p in garment.pieces if p.placement.guide == guide.id]
-    around = sum(p.placement.around for p in fronts) / len(fronts)
+    around = sum(p.placement.around for p in fronts if p.name.endswith(' Front')) / 2
     step = 0.025 * guide.start_radius * placement.guide_frame(guide, around, 0)[3]
     ids = [mesh.pieces.index(p.id) for p in fronts]
     own = np.isin(mesh.vertex_piece, ids)
-    faces = mesh.triangles[np.isin(mesh.triangle_piece, ids)]
-    sleeves = [mesh.pieces.index(p.id) for p in garment.pieces if p.name.endswith(' Sleeve')]
-    arms = mesh.triangles[np.isin(mesh.triangle_piece, sleeves)]
-    for _ in range(8):
-        if not checks.check_surface_crossings(positions, faces, positions, arms).count:
-            break
-        guide.location = tuple(guide.location + step)
-        positions[own] += step
+    moving = np.isin(mesh.triangle_piece, ids)
+    start = positions[own]
+    for distance in range(17):
+        delta = distance * step
+        positions[own] = start + delta
+        if not placement_blocked(mesh, positions, moving, skin, 0.008 * guide.length):
+            guide.location = tuple(map(float, guide.location + delta))
+            return
+    raise StarterError("Cannot clear the shirt fronts. " + MANUAL_PLACEMENT)
 
 
 def seat_collar(garment, mesh, vertices=None, triangles=None):
     """Return the folded start, raising the collar just enough to clear.
 
+    Accept either a prepared clearance surface or its vertices and triangles.
     The upright collar can meet a chin even when the turned-down collar fits.
     Test the folded shape, keeping the stand and collar together.
     """
@@ -821,7 +832,10 @@ def seat_collar(garment, mesh, vertices=None, triangles=None):
         piece = garment.piece(pid)
         own = mesh.vertex_piece == i
         positions[own] = placement.positions(garment, piece, mesh.rest[own])
-    _clear_armholes(garment, mesh, positions)
+    skin = prepare_body_clearance(vertices, triangles) if vertices is not None else None
+    _clear_fronts(garment, mesh, positions, skin)
+    if skin is not None:
+        vertices, triangles = skin.verts, skin.tris
     ids = folds(garment)
     angle = folding.signed(garment, ids[0])
     collar = {p.id for p in garment.pieces if 'Collar' in p.name}

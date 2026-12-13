@@ -200,8 +200,7 @@ def _patch_pocket(garment, front, top_center, width, *, tilt=0.0):
     corners = np.array([(a, top), (a, bottom + clip), (a + clip, bottom),
                         (b - clip, bottom), (b, bottom + clip), (b, top)])
     if tilt:
-        c, s = math.cos(tilt), math.sin(tilt)
-        corners = (corners - top_center) @ [[c, s], [-s, c]] + top_center
+        corners = (corners - top_center) @ editing._rotation(tilt).T + top_center
     try:
         lines.add_line(garment, front.id, editing.to_table(front, corners))
     except EditError as error:
@@ -2369,7 +2368,7 @@ def _guide_by_name(guides):
     return {g.name: g for g in guides}
 
 
-def _slice_girth_z(verts, tris, z, cx=None, half_x=None):
+def _slice_girth_z(verts, tris, z, cx=None, half_x=None, *, max_width=None):
     """Perimeter of the central horizontal slice of a standing body at height z."""
     if verts is None or tris is None:
         return None
@@ -2381,6 +2380,8 @@ def _slice_girth_z(verts, tris, z, cx=None, half_x=None):
         lp = min(loops, key=lambda arr: abs(float(arr[:, 0].mean()) - cx))
     else:
         lp = max(loops, key=lambda arr: len(arr))
+    if max_width is not None and np.ptp(lp[:, 0]) > max_width:
+        return None
     if half_x is not None:
         # Exclude arms attached to upper torso when measuring chest.
         pts = lp[np.abs(lp[:, 0] - (cx or 0.0)) <= half_x]
@@ -2390,13 +2391,13 @@ def _slice_girth_z(verts, tris, z, cx=None, half_x=None):
     return float(np.linalg.norm(nxt - lp, axis=1).sum())
 
 
-def _max_torso_girth(verts, tris, z_lo, z_hi, cx, half_x, samples=7):
+def _max_torso_girth(verts, tris, z_lo, z_hi, cx, half_x=None, samples=7, *, max_width=None):
     """Widest horizontal torso girth across [z_lo, z_hi], ignoring separate limbs."""
     if verts is None or tris is None:
         return None
     best = None
     for z in np.linspace(float(z_lo), float(z_hi), max(int(samples), 2)):
-        g = _slice_girth_z(verts, tris, float(z), cx=cx, half_x=half_x)
+        g = _slice_girth_z(verts, tris, float(z), cx=cx, half_x=half_x, max_width=max_width)
         if g is not None and (best is None or g > best):
             best = g
     return best

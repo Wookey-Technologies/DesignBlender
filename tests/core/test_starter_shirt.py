@@ -69,6 +69,39 @@ class ShirtDraftTest(unittest.TestCase):
         self.assertGreater(fit['cuff_girth'], math.tau * .028)
         self.assertLess(fit['cuff_girth'], .235)
 
+    def test_slim_forearm_gets_a_smaller_cuff_and_less_sleeve_ease(self):
+        guides = starters.draft('shirt').guides
+
+        def fit(radius):
+            arms = []
+            for guide in guides:
+                if guide.name.endswith(' Arm'):
+                    v, t = _make_cylinder(radius, .20)
+                    v[:, 2] += guide.length
+                    arms.append((v @ placement.rotation_matrix(guide.rotation).T + guide.location, t))
+            return starters.measurements_from_guides('shirt', guides, *_merge_meshes(*arms))
+
+        slim, broad = fit(.024), fit(.034)
+        self.assertGreater(slim['cuff_girth'], math.tau * .024)
+        self.assertLess(slim['cuff_girth'], .20)
+        self.assertLess(slim['sleeve_length'], broad['sleeve_length'] - .01)
+
+    def test_bottom_button_holds_the_fronts_together_to_the_tail(self):
+        for length in (.55, .80):
+            front = starter_shirt._named(starters.draft('shirt', length=length))['Left Front']
+            hem = front.points[front.outline[0].start][1]
+            last = min(h.position[1] for h in front.buttonholes)
+            self.assertGreater(last, hem)
+            self.assertLess(last - hem, .12 * length)
+
+    def test_fitted_hem_leaves_room_below_the_last_button(self):
+        guides = starters.draft('shirt').guides
+        for hem in (.95, 1.20):
+            base = dict(starters.default_measurements('tshirt'), hem_girth=hem)
+            fit = starter_shirt.measurements(guides, base)
+            self.assertGreaterEqual(fit['hem_girth'], hem)
+            self.assertGreater(fit['hem_girth'] + fit['ease'] / 2, fit['chest_girth'] + fit['ease'])
+
     def test_higher_armholes_leave_more_room_across_the_chest(self):
         guides = starters.draft('shirt').guides
         base = starters.default_measurements('tshirt')

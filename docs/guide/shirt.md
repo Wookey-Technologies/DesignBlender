@@ -28,19 +28,22 @@ areas even if **Check Garment** is clear.
    curved guides and folded collar. Move the garment parent to position
    the whole shirt before checking for body intersections.
 2. Press **F9** to adjust the measurements. The fitted shirt samples the
-   upper chest and shoulder slope. Check **Chest Girth** against the
-   fullest part of the chest. **Ease** adds room around the chest and half
+   upper chest and shoulder slope. If a slice includes the arms, the
+   shirt uses a lower chest measurement. Check **Chest Girth** against
+   the fullest part of the chest. **Ease** adds room around the chest and half
    as much around the hem. **Length** runs from the neck at the shoulder
    to the front hem. **Neck Girth** sets the finished neckline.
 3. Check that both sleeves surround the arms. **Sleeve Length** includes
    the cuff. When the arms differ in length, the field shows the average.
    Changing it adjusts both sleeves by the same amount. **Cuff Girth**
-   includes room around the forearm just above the wrist. The cuffs sew
-   closed around the arms and their buttons are decorative. If the cuffs
-   need to slip over the hands, increase **Cuff Girth** to clear them.
+   includes room around the larger forearm just above the wrist. The cuffs
+   sew closed around the arms and their buttons are decorative. If a cuff
+   hangs over the hand, shorten **Sleeve Length**. If the cuffs need to
+   slip over the hands, increase **Cuff Girth** to clear them.
 4. Keep **Gravity** and **Stop When Settled** on and press **Simulate**.
    Once the shirt settles, orbit around it. Check that both collar points
-   lie outside the fronts and the button row hangs straight. Run
+   lie outside the fronts, the button row hangs straight and the two
+   fronts still overlap at the hem. Run
    **Checks > Check Garment** before **Create Finished Mesh**.
 
 ![Finished shirt on a broad form, with topstitching and buttons.](images/shirt-front.jpg)

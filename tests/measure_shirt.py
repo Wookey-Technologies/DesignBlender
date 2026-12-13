@@ -3,7 +3,8 @@
 
 Save the scene after Simulate stops with Stop When Settled enabled. Run with
 Blender -b shirt.blend --python-exit-code 1 --python tests/measure_shirt.py
-on each of the male, female and stocky forms. Full drapes take minutes.
+on the male (both unturned and turned 90 degrees), female and stocky forms.
+Repeat with a pocket on the male and female. Full drapes take minutes.
 """
 from pathlib import Path
 import sys
@@ -46,6 +47,15 @@ def check_fit(garment, mesh, x, vertices, triangles):
 
     front = pieces['Left Front']
     holes = placed(front, [h.position for h in front.buttonholes])
+    torso = next(g for g in garment.guides if g.name == 'Torso')
+    across = placement.rotation_matrix(torso.rotation)[:, 0]
+    offsets = (holes - torso.location) @ across
+    print('Buttonhole offsets across body (mm)', np.round(1000 * offsets, 1))
+    assert len(offsets) == 6 and np.ptp(offsets) < .012 * height, 'Button row veers sideways'
+    # Both outlines start at the bottom corner of the button band.
+    left, right = [placed(p, [p.points[p.outline[0].start]])[0] for p in (front, pieces['Right Front'])]
+    assert (right - left) @ np.cross([0., 0., 1.], forward) > 0, 'Fronts part at the hem'
+    assert abs(left[2] - right[2]) < .01 * height, 'One front rides up at the hem'
     skin = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist(), all_triangles=True)
     gaps = np.array([skin.find_nearest(p)[3] for p in holes])
     print('Buttonhole distances (mm)', np.round(1000 * gaps, 1))
@@ -55,10 +65,19 @@ def check_fit(garment, mesh, x, vertices, triangles):
     for name in ('Left Cuff', 'Right Cuff'):
         cuff = pieces[name]
         arm = guides[cuff.placement.guide]
-        distance = (x[mesh.vertex_piece == indices[name]] - arm.location) @ placement.rotation_matrix(arm.rotation)[:, 2]
+        own = mesh.vertex_piece == indices[name]
+        distance = (x[own] - arm.location) @ placement.rotation_matrix(arm.rotation)[:, 2]
         shortfall = arm.length - distance.max()
         print(name, 'short of wrist (mm)', round(1000 * shortfall, 1))
         assert shortfall < .015 * height, name + ' stops short of wrist'
+        # Use the whole free edge, including the part farthest from the skin.
+        bottom = min(p[1] for p in cuff.points.values())
+        edge = np.abs(mesh.rest[own, 1] - bottom) < 1e-6 * height
+        reach = np.median(distance[edge]) - arm.length
+        gap = max(skin.find_nearest(p)[3] for p in x[own][edge])
+        print(name, 'median reach and largest gap (mm)', np.round(1000 * np.array([reach, gap]), 1))
+        assert reach < .009 * height, name + ' hangs over the hand'
+        assert gap < .022 * height, name + ' flares away from the wrist'
 
 
 if __name__ == '__main__':

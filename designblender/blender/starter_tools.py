@@ -940,12 +940,13 @@ class _MeasurementProps:
                 skin = _clearance_surface(context) if self.use_guides else None
                 mesh = meshing.build(garment, cdt)
                 if skin is not None:
-                    panels = [p.id for p in garment.pieces if "Collar" not in p.name]
+                    # The two fronts and pocket clear together on the placket guide.
+                    placket = next((g.id for g in garment.guides if g.name == "Placket"), None)
+                    panels = [p.id for p in garment.pieces if "Collar" not in p.name and p.placement.guide != placket]
                     unclear, _ = starters.clear_pieces_from_body(garment, mesh, skin, piece_ids=panels)
                 # Manual placement can overlap the selected body until the
                 # user moves it. Never trim the crease to that temporary pose.
-                surface = () if skin is None else (skin.verts, skin.tris)
-                arranged = mesh, starter_shirt.seat_collar(garment, mesh, *surface)
+                arranged = mesh, starter_shirt.seat_collar(garment, mesh, skin)
             else:
                 unclear = [] if manual else _clear_garment_against_body(context, garment, root_matrix=root_mat)
             if self.use_guides and context.scene.designblender.body is not None:
