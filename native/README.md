@@ -107,7 +107,7 @@ gap or angle keeps its own path, as do runs that share its corners,
 even when the angled seam has only two samples.
 The usual contact and strain limits apply to the whole move.
 
-Version 36 draws a band and its panel together early when the side seams
+Version 39 draws a band and its panel together early when the side seams
 pull them across a lining. Otherwise the free edge of the lining beside
 a zipper can slip through the opening and block the weld.
 
