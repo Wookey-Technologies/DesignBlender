@@ -15,9 +15,12 @@ Each zip includes the cloth solver.
 
 ## Start with a pattern
 
-Follow the [T-shirt setup](../README.md#drape-a-t-shirt) to check the body's
-size. In the 3D Viewport, press **N** and open **DesignBlender**. Choose
-the mesh in **Starters > Body**. With a garment active, use
+In the 3D Viewport, press **N** and open **DesignBlender**. Under **Starters >
+Add Mannequin**, click **Male** or **Female** to place a body at the 3D cursor.
+The Sansar team provides both mannequins made from Sansar's AV2 reference avatars.
+
+To use your own mesh, follow the [T-shirt setup](../README.md#drape-a-t-shirt)
+to check its size and choose it in **Starters > Body**. With a garment active, use
 **Simulation > Body** and expand **Starters > Add another garment**.
 Pick **T-shirt** and click **Add**. Press **Simulate** to sew the pieces
 and let the shirt settle. Click **Open Garment Workspace** to see the flat

@@ -1585,7 +1585,7 @@ class DESIGNBLENDER_PT_starters(Panel):
     bl_order = 0
 
     def draw(self, context):
-        from . import check_tools, seam_view, simulate
+        from . import check_tools, mannequin_tools, seam_view, simulate
 
         layout = self.layout
         layout.operator("designblender.open_garment_workspace", icon="WORKSPACE")
@@ -1600,6 +1600,7 @@ class DESIGNBLENDER_PT_starters(Panel):
         is_saved = choice.startswith(_SAVED_PREFIX)
 
         if state.root(context) is None:
+            mannequin_tools.buttons(layout, context)
             body_row = layout.row()
             body_row.enabled = not simulate.running()
             body_row.prop(main, "body")
@@ -1639,6 +1640,7 @@ class DESIGNBLENDER_PT_starters(Panel):
 
 def _add_menu(self, context):
     self.layout.separator()
+    self.layout.operator_menu_enum("designblender.add_mannequin", "kind", text="Mannequin", icon="ARMATURE_DATA")
     self.layout.menu(DESIGNBLENDER_MT_starters.__name__, text="Garment Starter", icon="MOD_CLOTH")
 
 

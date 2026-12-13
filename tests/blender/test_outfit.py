@@ -165,10 +165,11 @@ class OutfitTest(unittest.TestCase):
         shirt, jacket, coat = garments(3)[0]
         class Layout:
             def __init__(self):
+                self.operator_context = 'INVOKE_DEFAULT'
                 self.labels, self.buttons, self.sections = [], [], []
             def row(self, **options):
                 return self
-            column = box = row
+            column = box = split = row
             def label(self, text, **options):
                 self.labels.append(text)
             def prop(self, *args, **options):
@@ -183,6 +184,8 @@ class OutfitTest(unittest.TestCase):
         layout = Layout()
         with patch.object(simulate, '_message', ''):
             simulate.DESIGNBLENDER_PT_simulate.draw(SimpleNamespace(layout=layout), bpy.context)
+        self.assertEqual([button.kind for button in layout.buttons if button.name == 'designblender.add_mannequin'],
+                         ['MALE', 'FEMALE'])
         self.assertIn(('designblender_other_garments', True), layout.sections)
         self.assertIn('Other Garments · inside to outside', layout.labels)
         self.assertTrue({'Shirt', 'Jacket', 'Coat (active)'}.issubset(layout.labels))
