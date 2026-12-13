@@ -51,26 +51,19 @@ If you change their Placement controls, Reset follows those settings instead.
 ![The separate panels start clear of the body, with cuffs at the wrists and the crown strip above the head.](images/jacket-start.jpg)
 
 With **Patch Pockets**, the shoulders start closer together when there is
-room. This helps them sew before the jacket drops. To restore this bend,
-keep the body selected in **Body** and reset the jacket pieces together.
-Leave **Gravity** and
-**Stop When Settled** on and **Floor** off. Press **Simulate** once. When
-it settles, check that both pockets lie flat outside the fronts and that
-the tops stay open.
+room. To restore this bend, keep the body selected in **Body** and reset
+the jacket pieces together.
 
-For the base jacket, turn **Gravity** off, leave **Floor** off, and enable
-**Stop When Settled**. Click **Simulate** and let this first run stop by itself.
-The panels sew together while staying near their starting height. This can
-take several minutes on a detailed body. Wait for **Settled** even if the
-gap lines have disappeared. Gravity can pull a nearly closed seam against
-the body before the sewing finishes.
+Leave **Gravity** and **Stop When Settled** on and **Floor** off. Press
+**Simulate** once. The panel says **Sewing before gravity** while the pieces
+join. The jacket then hangs from the shoulders. Wait for **Settled** even if
+the gap lines have disappeared. This can take several minutes on a detailed
+body. If you added pockets, check that they lie flat outside the fronts and
+that the tops stay open.
 
-If the run stops and names a blocked seam, keep **Gravity** off. Inspect
+If the run stops and names a blocked seam, inspect
 the paired ends, placement and clearance at that seam. Correct the problem
 before trying again. See [Troubleshooting](troubleshooting.md).
-
-Once the base jacket says **Settled**, turn **Gravity** on and click **Simulate**
-again. Let the sewn jacket hang and settle.
 
 Run **Checks > Check Garment** with **Show > Simulated**. Require no body
 penetrations, crossing cloth, open seams, flipped seams or seam length errors.

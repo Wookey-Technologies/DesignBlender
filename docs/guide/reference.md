@@ -37,18 +37,14 @@ on a straight-sided mannequin. To restore the starting fit, select all four
 panels and use **Reset** with the same body selected. Panels you moved with
 the guided controls return to your edited placement.
 
-When adding trousers under a top with **Add to Current Garment**, sew with
-**Gravity** off. Turn it on once the seams close. If the simulation has
-stopped, press **Simulate** again. This gives the top time to close before
-its weight pulls on the trousers. If the waist cannot fit under the top,
-move the top out a little and try again.
-
-For the [Hooded Jacket](hooded-jacket.md) with **Patch Pockets**, leave
+When adding trousers under a top with **Add to Current Garment**, leave
 **Gravity** and **Stop When Settled** on and press **Simulate** once.
-For the plain jacket, sew with **Gravity** off and
-**Stop When Settled** on. Once the panel says **Settled**, enable Gravity
-and simulate again to hang the sewn jacket. If it names a blocked seam,
-correct the placement or pairing first.
+The pieces sew together before the top's weight pulls on the trousers.
+If the waist cannot fit under the top, move the top out a little and try again.
+
+Use the same settings for the [Hooded Jacket](hooded-jacket.md), with or
+without **Patch Pockets**. If the run names a blocked seam, correct the
+placement or pairing first.
 
 | Control | Use and steps | Keys and limits |
 | --- | --- | --- |
@@ -583,9 +579,18 @@ to **Keep Still** do not move, so they set no limit.
 
 Click **Simulate** to sew and drape. The same **Simulate/Stop** action is at the
 start of the 3D View header, including when the sidebar is scrolled. This is separate from Blender's timeline
-Play button. **Gravity** can be changed while running: turn it off to close
-seams before letting the garment hang. **Floor** stops cloth at world height 0;
-its change takes effect at the next start.
+Play button. Leave **Gravity** on. During **Sewing before gravity**, the pieces
+join without falling or blowing away. Then **Draping** begins and the fabric
+gradually takes its weight. Cloth with no open seams hangs right away,
+including when you continue a sewn drape after **Stop**.
+
+Garments set to **Simulate Too** sew and drape together. **Keep Still** cloth
+stays fixed. An open seam on fixed cloth can still stop the run, but it
+does not delay gravity on already sewn cloth. You can pull cloth, adjust
+**Fit** or change pins while the seams close. Change **Gravity** or **Wind**
+at any time. If you change either during
+sewing, the latest setting applies when draping begins. **Floor** stops
+cloth at world height 0 and takes effect at the next start.
 
 With **Stop When Settled** on, once the seams close and the cloth rests, the
 panel says **Letting the fabric hang**. Watch the folds and hem as the fabric
@@ -612,7 +617,7 @@ The panel separates seams **waiting to join** from gaps **too wide to weld**.
 **Gaps within finish limit** means each directly sewn pair is within **5 mm**
 of its target distance for **Create Finished Mesh**. Internal seams keep their
 intended gap. The sewing overlay also checks the distance across several
-layers and sideways slip at internal seams. Let sewing finish before adding gravity.
+layers and sideways slip at internal seams.
 Both the finish and sewing distances shrink for [very small garments](#very-small-garments).
 **All seams are closed** means ordinary edges have joined. A gap even smaller
 than **2 mm** can still be waiting for a safe join. Sewing onto an internal
@@ -635,8 +640,13 @@ stops and keeps the current shape. Its message identifies a seam by its piece
 names and seam ID, and includes its pattern lengths if they differ by more
 than 5%. An open seam with different lengths is named first. Check those
 lengths or any intended gathering before trying again.
-Progress is checked separately for each seam; tiny residual changes do not
-keep a blocked join running. If a seam on another garment stops the run,
+Progress is checked separately for each seam. After five seconds of cloth
+time without handling, gravity and wind can help finish a slow join if every
+moving seam is within the **5 mm** welding limit, less on very small garments.
+Pulling on the cloth pauses this help until you let go and sewing has had
+time to resume. The panel keeps showing the gaps. The cloth cannot settle
+until the joins finish.
+If a seam on another garment stops the run,
 the **Garment** picker switches to that garment. Check its piece names and
 seam ID in the message. **Check Current Cloth** checks that same garment.
 It can also stop when the gaps are already within 2 mm but contact or a fold
@@ -1506,8 +1516,8 @@ topstitching, elastic, held bands, pins and tacks.
 For padding, close the whole perimeter. With cloth fronts facing out, set
 **Pressure** to **10 Pa** before **Add Layer Inside**, or **−10 Pa** before
 **Add Layer Outside**. Reverse the signs if the fronts face in. The copy gets
-the opposite pressure so the two faces inflate apart. Start with **Gravity**
-off to let the seams close, then turn it on to let the garment settle. If
+the opposite pressure so the two faces inflate apart. Leave **Gravity**
+on and press **Simulate** once. If
 pressure keeps a seam open, sew at zero pressure first. Then select each
 layer in turn, set equal and opposite pressures and simulate again.
 

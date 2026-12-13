@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 
 from .. import solver
-from ..core import colorways, layers, steam
+from ..core import colorways, layers, starter_shirt, steam
 from ..core.meshing import SeamChain
 from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
 
@@ -45,17 +45,18 @@ def obstacle_changed(run, scene):
     return changed(run, scene) is not None
 
 
-def inputs(run, root, context, *, sized=True):
+def inputs(run, root, context, *, for_drape=False):
     """Read a moving member without writing to its Blender objects."""
     run.size = shape_object.size_factor(root)
     if root.mode != "OBJECT" or any(child.mode != "OBJECT" for child in root.children):
         raise solver.SolverError("Leave Edit Mode before applying the garment size")
     run.garment = store.load(root)
     run.tack_places, run.tacks_moved, lost = tack_body.resolve(context, root, run.garment, context.scene.designblender.body)
-    return _cloth(run, root, run.size if sized else 1.), lost
+    # Simulate applies pending sizes later, once it has checked the outfit.
+    return _cloth(run, root, 1. if for_drape else run.size, for_drape=for_drape), lost
 
 
-def _cloth(run, root, size):
+def _cloth(run, root, size, *, for_drape):
     run.mesh_data, run.positions, run.left_out = shape_object.starting_shape(root, run.garment, size=size)
     if not run.mesh_data.pieces:
         raise solver.SolverError(f'{root.name}: Place at least one piece in 3D first')
@@ -64,6 +65,8 @@ def _cloth(run, root, size):
     obj = shape_object.find(root)
     run.previous_body = drape_record.read(obj.data) if obj else None
     run.draped = drape_record.placement(obj)
+    if for_drape and not run.draped and not shape_object.manual_frames(root):
+        run.positions = starter_shirt.starting_sleeves(run.garment, run.mesh_data, run.positions)
     run.data, warnings = solver.cloth_input(run.garment, run.mesh_data, run.positions, matrix,
         hardware_footprints=hardware_mesh.footprints(root, run.garment), body_points=run.tack_places,
         draped=run.draped)
@@ -79,7 +82,7 @@ def apply_inputs(run, root):
 
 
 def prepare(run, root, bodies, settings):
-    warnings, lost = inputs(run, root, bpy.context, sized=False)
+    warnings, lost = inputs(run, root, bpy.context, for_drape=True)
     run.input_warning_count = len(warnings)
     run.hold_key = None
     run.simulated_body = bodies[0] if bodies else None
@@ -108,7 +111,7 @@ def resize(run):
     """Rebuild the cloth and hardware on a sized copy before combining."""
     root = bpy.data.objects[run.root]
     if run.size != 1:
-        run.warnings[:run.input_warning_count] = _cloth(run, root, run.size)
+        run.warnings[:run.input_warning_count] = _cloth(run, root, run.size, for_drape=True)
     if run.simulated_body is not None and run.data.holds:
         run.hold_key = hold_record.resume(shape_object.find(root), root[store.PROPERTY], run.garment,
                                           run.mesh_data, run.simulated_body, run.data)

@@ -18,6 +18,15 @@ def details(data):
                           for side in (a, b))) for i, (a, b) in enumerate(data.seams)]
 
 
+def seam_gaps(data, info, runs):
+    """Measure just these sewing runs, including the clearance of surface stitches."""
+    chains = [SeamChain(info[i].id, *data.seams[i], gap=info[i].gap) for i in runs]
+    layers = np.zeros(len(data.rest), int)
+    if len(data.layers):
+        layers[data.triangles.ravel()] = np.repeat(data.layers, 3)
+    return SeamGaps(chains, data.triangles, layers)
+
+
 class Progress:
     def __init__(self, data, unit=1.):
         self.limit = MAX_SEAM_GAP * unit
@@ -25,11 +34,7 @@ class Progress:
         self.info = {s.id: s for s in info}
         self.unequal = {s.id for s in info if abs(s.lengths[0] - s.lengths[1])
                         > .05 * max(min(s.lengths), 1e-12)}
-        chains = [SeamChain(s.id, a, b, gap=s.gap) for (a, b), s in zip(data.seams, info)]
-        layers = np.zeros(len(data.rest), int)
-        if len(data.layers):
-            layers[data.triangles.ravel()] = np.repeat(data.layers, 3)
-        self.measure = SeamGaps(chains, data.triangles, layers)
+        self.measure = seam_gaps(data, info, range(len(info)))
         self.history = StallHistory()
         self.held = False
         self.reset()

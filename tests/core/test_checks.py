@@ -147,6 +147,16 @@ class BodyPenetrationTest(unittest.TestCase):
 
 
 class ClothCrossingTest(unittest.TestCase):
+    def test_edge_just_outside_a_miniature_face_is_clear(self):
+        triangles = np.arange(6).reshape(2, 3)
+        for size in (.01, .0001):
+            for offset, count in ((-2e-5, 0), (0., 2), (2e-5, 2)):
+                with self.subTest(size=size, offset=offset):
+                    # One upright edge passes the middle of the horizontal border.
+                    points = size * np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0),
+                                              (.5, offset, -1), (.5, offset, 1), (.5, -1, 0)])
+                    self.assertEqual(checks.check_cloth_crossings(points, triangles).count, count)
+
     def test_shallow_crossings_survive_float32_and_arbitrary_facing(self):
         a = np.array([(-.3, -.3, 0), (.3, -.3, 0), (0, .3, 0)])
         triangles = np.array([(0, 1, 2), (3, 4, 5)])

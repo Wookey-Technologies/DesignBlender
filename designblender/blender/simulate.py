@@ -129,14 +129,13 @@ class SimulationSettings(PropertyGroup):
     end_frame: IntProperty(name='End Frame', default=250)
     gravity: BoolProperty(
         name="Gravity", default=True,
-        description="Let the cloth hang. Turn it off to close the seams first. "
-                    "Can be changed during a simulation")
+        description="Let the cloth hang after the seams close. Can be changed during a simulation")
     floor: BoolProperty(
         name="Floor", default=False,
         description="Stop the cloth at height 0. Takes effect at the next start")
     wind: BoolProperty(
         name="Wind", default=False,
-        description="Blow on the cloth with the scene's visible Wind force fields, along their arrows. "
+        description="After sewing, blow on the cloth along the arrows of visible Wind force fields. "
                     "Can be changed during a simulation")
     stop_when_settled: BoolProperty(
         name="Stop When Settled", default=True,
@@ -488,8 +487,15 @@ class DESIGNBLENDER_PT_simulate(Panel):
         if running():
             if _runner.hanging:
                 seam_view.labels(layout, context, "Letting the fabric hang")
+            elif _runner.state == "starting":
+                layout.label(text="Preparing...")
+            elif _runner.sewing:
+                waiting = " and ".join(name for name, enabled in
+                                       (("gravity", settings.gravity), ("wind", settings.wind)) if enabled)
+                action = f"Sewing before {waiting}" if waiting else "Sewing"
+                seam_view.labels(layout, context, f"{action}, step {_runner.steps}")
             else:
-                layout.label(text="Preparing..." if _runner.state == "starting" else f"Running, step {_runner.steps}")
+                layout.label(text=f"Draping, step {_runner.steps}")
             if abs(_operator.size - 1) > 1e-6:
                 seam_view.labels(layout, context, f"Pattern resized to {_operator.size:.0%}")
             reached, requested = _runner.shown_scale, _runner.fit_target
