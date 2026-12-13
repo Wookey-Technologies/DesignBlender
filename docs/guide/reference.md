@@ -28,6 +28,11 @@ sides can sew together. For a narrow neck opening, Add turns the cloth over
 the shoulders if there is room. To repeat this placement, select the whole
 shirt and use **Reset** with the same body selected.
 
+With **Manual at Cursor**, the **T-shirt** starts with a gap between each
+sleeve and the bodice. If an older saved placement catches at the underarm,
+move both halves of that sleeve outward together until the stitches between
+them clear the bodice, then press **Simulate**.
+
 For fitted **Trousers**, choose **Body**, add the trousers and press **Simulate**
 with **Gravity** on. The four panels wrap around the legs and meet at the waist.
 The hem fits over the calf and ends at the ankle. **Hem Girth** measures one

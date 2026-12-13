@@ -268,6 +268,11 @@ class StarterBlenderTest(unittest.TestCase):
         skin = collision_body.read(bpy.context, form)
         data, _ = solver.cloth_input(garment, mesh, start)
         start_clearance.prepare([(root.name, data, False)], [skin])
+        sewn = self._weld_without_gravity(data, skin)
+        for finding in checks.run_all(garment, mesh, sewn, skin.positions, skin.triangles):
+            self.assertFalse(finding.count, finding.message)
+
+    def _weld_without_gravity(self, data, skin):
         sim = solver.backend().start(data, [skin], gravity=0.)
         try:
             for _ in range(240):
@@ -280,8 +285,21 @@ class StarterBlenderTest(unittest.TestCase):
             sim.close()
         for a, b in data.seams:
             np.testing.assert_array_equal(sewn[a], sewn[b])
-        for finding in checks.run_all(garment, mesh, sewn, skin.positions, skin.triangles):
-            self.assertFalse(finding.count, finding.message)
+        return sewn
+
+    def test_free_tshirt_welds_from_a_noisy_start_without_gravity(self):
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, location=(0, 0, -.1))
+        form = bpy.context.object
+        form.scale = (.191, .093, .382)
+        bpy.context.view_layer.update()
+        skin = collision_body.read(bpy.context, form, require_closed=True)
+        garment = starters.draft('tshirt')
+        garment.particle_distance = .035
+        root = store.create(bpy.context, garment)
+        mesh, start, _ = shape_object.starting_shape(root, garment)
+        noisy = start + np.random.default_rng(0).normal(0, 1e-7, start.shape)
+        cloth, _ = solver.cloth_input(garment, mesh, noisy, pin_matrix=np.array(root.matrix_world))
+        self._weld_without_gravity(cloth, skin)
 
     def test_automatic_tshirt_aligns_to_turned_body_and_can_start_sewing(self):
         form = make_remeshed_body(degrees=25, location=(0., 0., 0.))
