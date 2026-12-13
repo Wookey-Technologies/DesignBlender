@@ -292,15 +292,40 @@ class SansarExportBlenderTest(unittest.TestCase):
             np.testing.assert_allclose(colors[0], (0.8, 0.1, 0.1), atol=1e-5)
             np.testing.assert_allclose(colors[1], (0.1, 0.2, 0.85), atol=1e-5)
 
-    def test_v1_refuses_starter_pockets_before_checking_open_seams(self):
+    def test_v1_checks_open_seams_and_exports_the_sewn_starter_pockets(self):
         with tempfile.TemporaryDirectory() as folder:
             for kind in ("hooded_jacket", "shirt"):
                 with self.subTest(starter=kind):
                     self.assertEqual(bpy.ops.designblender.add_starter(kind=kind, pockets=True), {"FINISHED"})
                     path = os.path.join(folder, kind + ".glb")
-                    with self.assertRaisesRegex(sansar.ExportError, "Pocket.*internal line"):
-                        sansar_export.export(bpy.context, state.root(bpy.context), path, format="V1")
+                    root = state.root(bpy.context)
+                    with self.assertRaisesRegex(sansar.ExportError, "still open"):
+                        sansar_export.export(bpy.context, root, path, format="V1")
                     self.assertFalse(os.path.exists(path))
+
+                    # Use just the flat left front and patch to exercise the real
+                    # pocket corners and baked thread without a full drape.
+                    g = store.load(root)
+                    for p in g.pieces:
+                        if p.name not in ("Left Front", "Left Pocket"):
+                            p.placement = None
+                    mesh = meshing.build(g, cdt, [p.id for p in g.pieces if p.placement])
+                    seam, = mesh.chains
+                    pos = np.column_stack((mesh.rest, mesh.vertex_piece * seam.gap))
+                    front = store.create(bpy.context, g)
+                    shape_object.show(front, mesh, pos)
+                    sansar_export.export(bpy.context, front, path, texture_size=1024)
+                    with open(path, "rb") as stream:
+                        doc, payload = sansar_glb.verify_garment_glb(stream.read())
+                    self.assertTrue(doc["images"])
+                    self.assertEqual(payload.seams, [])
+                    # At a stitch, two pattern charts share the same particle.
+                    charts = {}
+                    for vertex, rest in zip(payload.triangles, payload.corner_rest):
+                        charts.setdefault(vertex, set()).add(rest)
+                    joined = [v for v, points in charts.items() if len(points) > 1]
+                    self.assertEqual(len(joined), 2 * len(seam.a) - 1)
+                    np.testing.assert_array_equal(np.array(payload.arranged)[joined, 2], 0)
 
     def test_open_seam_refused_and_leaves_no_datablocks(self):
         root, _, _, _ = self._create_draped_tube(gap=0.015)

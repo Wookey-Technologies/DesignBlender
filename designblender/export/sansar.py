@@ -6,13 +6,14 @@ this module welds seam pairs, packs pattern coordinates for corner rest and UVs,
 checks Sansar's format limits, and embeds + verifies the SCLTHP01 payload.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import math
 
 import numpy as np
 
 from . import sansar_glb, sansar_payload
-from ..core import cloth_scale, editing, layers, sewing, tacks
+from ..core import checks, cloth_scale, editing, layers, sewing, surface_seams, tacks
+from ..core.meshing import GarmentMesh, MeshError
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 
 MAX_COORDINATE = 100.0  # meters
@@ -77,6 +78,7 @@ class WeldedGarment:
     materials: list[MaterialSection]
     triangle_material: np.ndarray  # (m,) index into materials
     warnings: list[str]
+    texture_mesh: GarmentMesh | None = field(default=None, kw_only=True)
 
 
 def fabric_items():
@@ -107,12 +109,12 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     pieces = [garment.piece(pid) for pid in mesh.pieces]
     chains = sewing.sewn_runs(garment, mesh)
-    for chain in chains:
-        if chain.gap:
-            names = [pieces[i].name for i in sorted(set(mesh.vertex_piece[np.r_[chain.a, chain.b]]))]
-            raise ExportError(f"{' and '.join(names)}: Sansar v1 cannot keep sewing to an internal line. "
-                              "Keep the finished mesh or use an export that supports separate stitched surfaces.")
-    vertex_to_particle, welded_pos = _weld(pieces, mesh, positions, chains)
+    texture_mesh = None
+    if any(c.gap for c in chains):
+        mesh, vertex_to_particle, welded_pos = _weld_surfaces(garment, pieces, mesh, positions, chains)
+        texture_mesh = mesh
+    else:
+        vertex_to_particle, welded_pos = _weld(pieces, mesh, positions, chains)
 
     if facing == "-Y":
         # Rotate 180 degrees around world Z (proper rotation, det = +1, preserves winding).
@@ -169,6 +171,7 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
         materials=materials,
         triangle_material=triangle_material,
         warnings=warnings,
+        texture_mesh=texture_mesh,
     )
 
 
@@ -268,7 +271,7 @@ def finish_glb(welded, gltf, binary, fabric=DEFAULT_FABRIC, exporter_version="0.
 # --- Welding & validation -----------------------------------------------------
 
 
-def _weld(pieces, mesh, positions, chains):
+def _weld(pieces, mesh, positions, chains, attached=None):
     """Union-find all seam pairs, check seam closure, return welded positions."""
     n = len(mesh.rest)
     parent = list(range(n))
@@ -295,7 +298,11 @@ def _weld(pieces, mesh, positions, chains):
     for v in range(n):
         groups.setdefault(find(v), []).append(v)
 
-    measure = SeamGaps(chains)
+    if attached is None:
+        measure = SeamGaps(chains)
+    else:
+        levels = np.array([p.layer for p in pieces])[mesh.vertex_piece]
+        measure = SeamGaps(chains, mesh.triangles, levels)
     limit = MAX_SEAM_GAP * cloth_scale.mesh_unit(mesh)
     gaps = measure.measure(positions, limit)
     if gaps.open.any():
@@ -321,8 +328,115 @@ def _weld(pieces, mesh, positions, chains):
     for pid, root in enumerate(roots):
         members = groups[root]
         vertex_to_particle[members] = pid
+        # Pull the stitches down to the panel. Lifting the panel can push it
+        # through the pocket on a curved drape.
+        if attached is not None and len(members) > 1:
+            members = [v for v in members if not attached[v]] or members
         welded_pos[pid] = positions[members].mean(axis=0)
     return vertex_to_particle, welded_pos
+
+
+def _edge(a, b):
+    return (min(a, b), max(a, b))
+
+
+def _bisect(mesh, positions, edges):
+    """Split both faces of each selected edge in the pattern and the drape."""
+    middle = {edge: len(mesh.rest) + i for i, edge in enumerate(edges)}
+    faces, owners = [], []
+    for tri, piece in zip(mesh.triangles, mesh.triangle_piece):
+        a, b, c = tri
+        ab, bc, ca = (middle.get(_edge(u, v)) for u, v in ((a, b), (b, c), (c, a)))
+        cuts = 3 - (ab, bc, ca).count(None)
+        if cuts == 0:
+            faces.append(tri)
+        elif cuts == 3:
+            faces.extend([(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)])
+        else:
+            # Rotate so AB is split and CA is whole. Keep the front winding.
+            while ab is None or ca is not None:
+                a, b, c = b, c, a
+                ab, bc, ca = bc, ca, ab
+            if bc is None:
+                faces.extend([(a, ab, c), (ab, b, c)])
+            else:
+                faces.extend([(ab, b, bc), (a, ab, c), (ab, bc, c)])
+        owners.extend([piece] * (cuts + 1))
+    ends = np.array(list(middle), int).reshape(-1, 2)
+    refined = replace(mesh, rest=np.vstack((mesh.rest, mesh.rest[ends].mean(axis=1))),
+                      vertex_piece=np.r_[mesh.vertex_piece, mesh.vertex_piece[ends[:, 0]]],
+                      triangles=np.asarray(faces), triangle_piece=np.asarray(owners))
+    return refined, np.vstack((positions, positions[ends].mean(axis=1))), middle
+
+
+def _weld_surfaces(garment, pieces, mesh, positions, chains):
+    """Join sewn points without putting three faces on any edge."""
+    attached = np.zeros(len(mesh.rest), bool)
+    stitches = {}
+    try:
+        for _, patch, panel, _ in surface_seams.supports(garment, mesh, positions, chains):
+            attached[patch] = True
+            for a, b, u, v in zip(patch, patch[1:], panel, panel[1:]):
+                stitches[_edge(a, b)] = _edge(u, v)
+    except MeshError as error:
+        raise ExportError(str(error)) from error
+    binding, welded = _weld(pieces, mesh, positions, chains, attached)
+
+    # Add a stitch halfway along each segment. Long unsupported spans can
+    # gape at the bottom of the pocket when the client drapes it again.
+    if stitches:
+        panels = dict.fromkeys(stitches.values())
+        mesh, positions, middle = _bisect(mesh, positions, stitches | panels)
+        particles = {edge: len(welded) + i for i, edge in enumerate(panels)}
+        binding = np.r_[binding, [particles[stitches.get(e, e)] for e in middle]]
+        welded = np.vstack((welded, positions[[middle[e] for e in panels]]))
+        attached = np.r_[attached, [e in stitches for e in middle]]
+
+    # Give the patch its own midpoint between stitches. Preserve the drape
+    # halfway along edges going into the patch too, especially at corners.
+    ordinary = {_edge(a, b) for c in chains if not c.gap for side in (c.a, c.b)
+                for a, b in zip(side, side[1:])}
+    cuts = {}
+    for a, b, c in mesh.triangles[attached[mesh.triangles].any(axis=1)]:
+        for u, v in ((a, b), (b, c), (c, a)):
+            if (attached[u] or attached[v]) and _edge(u, v) not in ordinary:
+                cuts[_edge(u, v)] = None
+    mesh, positions, middle = _bisect(mesh, positions, cuts)
+    extra = positions[len(attached):].copy()
+    # Taper the gap along the shortened stitch spans to avoid stretching
+    # the border over a full layer of cloth in half the distance.
+    for i, (a, b) in enumerate(middle):
+        if attached[a] and attached[b]:
+            extra[i] = .5 * extra[i] + .25 * (welded[binding[a]] + welded[binding[b]])
+    binding = np.r_[binding, len(welded) + np.arange(len(extra))]
+    welded = np.vstack((welded, extra))
+    _check_surface_weld(pieces, mesh, positions, welded, binding, attached)
+    return mesh, binding, welded
+
+
+def _check_surface_weld(pieces, mesh, positions, welded, binding, attached):
+    """Check the bent strip around the stitches at file precision."""
+    after = welded.astype(np.float32).astype(float)
+    triangles = binding[mesh.triangles]
+    moved = np.r_[attached, np.ones(len(positions) - len(attached), bool)]
+    changed = moved[mesh.triangles].any(axis=1)
+
+    def normals(corners):
+        a, b, c = corners.transpose(1, 0, 2)
+        return np.cross(b - a, c - a)
+
+    before = normals(positions[mesh.triangles[changed]])
+    flipped = np.sum(before * normals(after[triangles[changed]]), axis=1) <= 0
+    if flipped.any():
+        piece = pieces[mesh.triangle_piece[changed][flipped][0]]
+        raise ExportError(f"{piece.name}: welding to an internal line turned a triangle inside out. "
+                          "Check the seam and drape again.")
+    crossing = checks.check_cloth_crossings(after, triangles, moving=changed)
+    if crossing.count:
+        a, b = crossing.detail["face_pairs"][0]
+        who = _piece_pair_name(pieces, mesh.triangle_piece[a], mesh.triangle_piece[b])
+        raise ExportError(f"{who}: cloth crosses at a welded internal line. "
+                          "Check the seam and drape again.")
 
 
 def _check_topology(pieces, mesh, welded_pos, triangles):

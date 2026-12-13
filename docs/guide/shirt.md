@@ -19,10 +19,9 @@ areas even if **Check Garment** is clear.
 1. Follow the [first two T-shirt steps](../../README.md#drape-a-t-shirt) to check the
    size and choose a **Body** with a neck and two arms held away from its
    sides. Choose **Shirt** in **Starters**. For a topstitched patch pocket
-   on the wearer's left, turn on **Chest Pocket**. Leave this off for
-   [Sansar Version 1](reference.md#pockets-loops-and-linings), which cannot
-   save the pocket stitches. Click **Add**. You can also change the pocket
-   setting in **Adjust Last Operation** (F9).
+   on the wearer's left, turn on **Chest Pocket**. Click **Add**. You can
+   also change the pocket setting in **Adjust Last Operation** (F9).
+   [Sansar Version 1](reference.md#pockets-loops-and-linings) keeps the pocket.
    The pocket's outer corner starts a little higher on sloping shoulders to help
    the opening hang level.
    The body can face any direction around the vertical axis. For a different

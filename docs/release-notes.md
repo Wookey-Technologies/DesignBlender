@@ -33,10 +33,10 @@ There are ten built-in starters.
   [four-legged form](guide/any-body.md). **Manual at Cursor** lets you
   arrange pieces yourself for other shapes and poses.
 
-For Sansar **Version 1**, leave **Patch Pockets** (Hooded Jacket) and
-**Chest Pocket** (Shirt) off before you click **Add**. Version 1
-cannot save [stitches to internal lines](guide/reference.md#pockets-loops-and-linings),
-even when all seams are closed and **Check Garment** passes.
+Sansar **Version 1** now keeps **Patch Pockets** on the Hooded Jacket
+and **Chest Pocket** on the Shirt. It joins the cloth at each point
+[sewn to an internal line](guide/reference.md#pockets-loops-and-linings)
+and leaves the pocket opening free.
 
 You can also [trace a paper pattern](guide/trace-a-picture.md), make
 [several sizes](guide/three-sizes.md), print a full-size PDF or create a
