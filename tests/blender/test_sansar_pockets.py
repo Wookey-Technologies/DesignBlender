@@ -8,7 +8,7 @@ import numpy as np
 
 from designblender.blender import sansar_export
 from designblender.blender.delaunay import cdt
-from designblender.core import checks, editing, meshing, sewing, steam, steam_brush
+from designblender.core import buttons, checks, editing, meshing, sewing, steam, steam_brush
 from designblender.core.document import Span, new_garment
 from designblender.export import sansar, sansar_glb
 from pockets import coupon, line
@@ -44,6 +44,20 @@ class SansarPocketTest(unittest.TestCase):
         owners = {tuple(sorted(t)): i for t, i in zip(welded.triangles, welded.texture_mesh.triangle_piece)}
         labels = np.array([owners[tuple(sorted(t))] for t in triangles])
         return points, [triangles[labels == i] for i in range(len(mesh.pieces))]
+
+    def test_buttoning_the_panel_keeps_the_flap_separate_from_the_underlap(self):
+        g, panel, _ = _flap()
+        under = add_rectangle(g, "Under", .4, .4)
+        for y in (.08, .16, .24):
+            hole = buttons.add(g, panel.id, (.08, y), buttonhole=True)
+            buttons.add(g, under.id, (.08, y), hole=hole.id, fastened=True)
+        mesh = meshing.build(g, cdt)
+        pos = _flat(mesh)
+        pos[mesh.vertex_piece == 2, 2] = -.003
+        _, (front, flap, back) = self._decode(g, mesh, pos)
+        self.assertEqual(len(np.intersect1d(front, back)), 3)
+        self.assertEqual(len(np.intersect1d(flap, back)), 0)
+        self.assertEqual(len(np.intersect1d(front, flap)), 2 * len(mesh.chains[0].a) - 1)
 
     def test_side_seam_at_a_stitch_does_not_lift_panel_through_lower_flap(self):
         g, panel, flap = _flap()
