@@ -51,6 +51,7 @@ def summary(result):
                 steps=sum(r['steps'] for r in active)/len(active))
     if 'layer_minimum_mm' in frames[0]:
         finding['layer_minimum_mm'] = min(r['layer_minimum_mm'] for r in frames)
+        finding['layer_past_edge'] = max(r['layer_past_edge'] for r in frames)
     return finding
 
 

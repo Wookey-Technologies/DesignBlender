@@ -265,6 +265,46 @@ class MovingBodyTest(unittest.TestCase):
         finally:
             sim.close()
 
+    def test_layer_order_counts_cloth_under_an_edge_and_skips_cloth_past_it(self):
+        from moving_body import layered, layer_sides
+        data, bodies, _ = layered()
+        points = data.positions.copy()
+        half = len(points)//2
+        height = np.asarray(data.rest)[:, 1]
+        outer = np.unique(data.triangles[np.asarray(data.layers) == 1])
+        center = bodies[0].positions.mean(axis=0)
+
+        def inward(i):
+            radial = points[i]-center
+            radial[2] = 0
+            return -radial/np.linalg.norm(radial)
+
+        report = {}
+        self.assertGreater(layer_sides(data, points, bodies, report).min(), .007)
+        self.assertEqual(report['past_edge'], 0)
+        # Points half a millimeter under the lower layer, at its top edge,
+        # its hem and the rows just above the hem, all count as reversed.
+        rows = [outer[height[outer] == value][::7] for value in (height.max(), height.min())]
+        rows.append(outer[(height[outer] > height.min()+.01) & (height[outer] < height.min()+.06)][::7])
+        moved = np.concatenate(rows)
+        under = points.copy()
+        for i in moved:
+            under[i] = points[i-half]+inward(i)*.0005
+        report = {}
+        sides = layer_sides(data, under, bodies, report)
+        self.assertEqual(report['past_edge'], 0)
+        self.assertEqual((sides < 0).sum(), len(moved))
+        self.assertLess(abs(sides.min()+.0005), .00005)
+        # A hem point hanging past the lower hem, slightly inside the line of
+        # that hem, is not under the layer.
+        hem = rows[1][0]
+        past = points.copy()
+        past[hem] = points[hem-half]-(0, 0, .0015)+inward(hem)*.0005
+        report = {}
+        sides = layer_sides(data, past, bodies, report)
+        self.assertEqual(report['past_edge'], 1)
+        self.assertGreater(sides.min(), .007)
+
     def test_surface_binding_follows_deformation_and_rotation_without_an_axis(self):
         _, _, _, collider = skirt(distance=.06)
         points = collider.positions[:8] + (0, 0, .03)
