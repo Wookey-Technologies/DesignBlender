@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import unittest
+from unittest.mock import patch
 
 from designblender.core import document as doc, editing, sewing
 from designblender.core.document import Edge, InternalLine, Span
@@ -211,6 +212,20 @@ class PathTest(unittest.TestCase):
         reached = sewing.walk_path(self.g, (self.e0, 0.25), 0.85, True)
         spans = sewing.path_spans(self.g, (self.e0, 0.25), reached, True)
         self.assertAlmostEqual(sewing.side_length(self.g, spans), 0.85, places=6)
+
+    def test_moving_the_endpoint_reuses_curve_lengths(self):
+        editing.bend_edge(self.g, self.e1, .5, (.1, 0))
+        start = self.e0, .25
+        path = sewing.Path(self.g, start[0])
+        with patch.object(sewing.curves, "length", wraps=sewing.curves.length) as measure:
+            for forward in (True, False):
+                for length in (.5, .8, 1.25):
+                    self.assertLess(length, path.limit(start, forward))
+                    end = path.walk(start, length, forward)
+                    self.assertAlmostEqual(path.distance(start, end, forward), length)
+                    spans = sewing.path_spans(self.g, start, end, forward)
+                    self.assertAlmostEqual(path.length(spans), length)
+            measure.assert_not_called()
 
     def test_internal_lines(self):
         open_edges = self._add_internal_line([(-0.1, -0.1), (0.0, -0.1), (0.0, 0.1)], closed=False)

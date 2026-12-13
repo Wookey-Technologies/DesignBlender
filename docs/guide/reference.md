@@ -374,7 +374,7 @@ internal joins leave room for cloth thickness. Use Topstitching to add a visible
 | **Selected Item: Seam** | Shows **First side**, **Second side** and **Difference** for one seam. | **Reverse Seam** changes which ends meet. **Turn Off** excludes selected seams from sewing; **Turn On** enables them again. **Delete** removes them. |
 | **Selected Item > Fold Angle**, **Fold Direction** | Set the crease on every selected seam, from 0° (flat) to 180° (pressed flat). | **Fold in 3D** folds the placed cloth now and matches its simulation angle. Both sides of the seam must be placed and the seam must be on. |
 
-**Mirror Sewing** in the Pattern Editor header is on by default. Sew one side
+**Mirror Sewing** in the Pattern Editor header and the 3D sewing tools is on by default. Sew one side
 of linked mirror pairs or symmetric pieces and its image is sewn too, including
 partial paths, gathers and sewing onto internal lines. Both paths highlight
 while you choose them. Press **M** during Sew Edges or Sew Part to switch it.
@@ -401,6 +401,45 @@ creases toward the front of the cloth; **Valley** creases away from it.
 Different flat lengths make the longer side gather, or the shorter side stretch.
 A gather is extra cloth drawn into a shorter seam. Check the length difference
 before assuming a lumpy seam is a simulation failure.
+
+### Sew on the garment
+
+Stop simulation or animation recording. Choose **Sew Edges** in the 3D View toolbar or
+**N > Selection**. Work in Object Mode on the active garment. You can sew
+placed pieces or use the shape left by a drape.
+
+1. On an open armhole, click the front edge near the underarm.
+2. Hover over the front of the sleeve cap near its underarm. The green line
+   pairs the starts and the orange line pairs the ends. Both white arrows
+   should run toward the shoulder. To reverse the sleeve arrow, hover near
+   the other end of the sleeve edge. To reverse the first arrow, press
+   **Backspace** and click the armhole edge again near the intended start.
+   Check the flat lengths at the bottom of the view.
+3. Click to sew. Orbit to the back to join the rest of the cap. If the
+   armhole runs across the back and a yoke, **Shift-click** the back edge,
+   click the yoke edge, then click the matching sleeve edge.
+
+![Preview of a sleeve on a synthetic form. Both arrows run from the underarm toward the shoulder.](images/sew-on-cloth.png)
+
+For a collar, collect the neckline in order from the front opening to the
+center back. **Shift-click** each edge and press **Enter** to finish that
+side. Repeat along the bottom of the collar stand, starting at the same
+opening. A plain click on the last edge also finishes a side.
+
+Only visible edges and internal lines can be picked. Where two edges touch,
+zoom in and aim just inside the piece you want. Orbit to see around the body
+or use [Select on Cloth](#select-on-cloth) and **H** to hide a covering layer.
+**Show All** brings it back.
+
+Use **Sew Part** for a shorter run. Click the start, move along the edge in
+the sewing direction, then click the end or type a length and press **Enter**.
+Repeat for the other side. Endpoints snap to corners and the second side
+can snap to the first side's flat length. Hold **Ctrl** to skip snapping.
+
+**M** switches Mirror Sewing during a seam. **Backspace** steps back and
+**Esc** cancels. The new seam is selected in both views whichever one you
+used to sew it. **Undo** removes the seam and its mirror together. Run
+**Simulate** to pull the sewn edges together.
 
 ## Attaching to the body
 

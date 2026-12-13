@@ -120,6 +120,21 @@ def test_sew_part_and_snap_to_first_side_and_undo(ui):
     assert ui.garment().seams == []
 
 
+def test_sew_part_typing_second_length_keeps_the_first_label(ui):
+    edges(ui)
+    ui.tool("sew_part")
+    yield
+    yield from ui.click((-.05, -.05))
+    yield from ui.click((-.05, .05))
+    first = state.overlay.labels[0][1]
+    assert first == state.format_length(bpy.context, sewing.side_length(ui.garment(), state.overlay.sides[0]))
+    yield from ui.click((.05, -.1))
+    for digit in "0.5":
+        yield from ui.type(digit)
+        assert state.overlay.labels[0][1] == first, state.overlay.labels
+    yield from ui.key("ESC")
+
+
 def test_sew_part_past_halfway_typed_length_ctrl_back_and_esc(ui):
     left, right = edges(ui)
     ui.tool("sew_part")
