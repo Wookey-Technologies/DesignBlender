@@ -38,6 +38,11 @@ and **Chest Pocket** on the Shirt. It joins the cloth at each point
 [sewn to an internal line](guide/reference.md#pockets-loops-and-linings)
 and leaves the pocket opening free.
 
+Version 1 also keeps the [Shirt](guide/shirt.md) closed at each fastened
+button. The cloth can move between buttons. Short cloth tacks, including
+the ones that hold the collar down, become single stitches without slack.
+Export reports any tacks it leaves out.
+
 You can also [trace a paper pattern](guide/trace-a-picture.md), make
 [several sizes](guide/three-sizes.md), print a full-size PDF or create a
 finished mesh with smooth edges and thickness.
@@ -54,9 +59,10 @@ The default **-Y** rotates the export half a turn.
 Use **Version 1** for Sansar and choose a fabric preset. **Version 2** is
 a draft that keeps pocket stitches, each piece's fabric, folds and held bands.
 
-Both formats use the simulated cloth. Finished Mesh smoothing and thickness,
-buttons and zipper parts stay in Blender. We haven't tested either format in
-the Sansar client. See the [export guide](guide/reference.md#sansar-export)
+Both formats use the simulated cloth. Finished Mesh smoothing and thickness
+stay in Blender, along with the visible buttons, buttonholes and zipper parts.
+We haven't tested importing or wearing these garments in the Sansar
+client. See the [export guide](guide/reference.md#sansar-export)
 for limits and [sample garments](../test-garments/README.md) for examples.
 
 ## Known limits

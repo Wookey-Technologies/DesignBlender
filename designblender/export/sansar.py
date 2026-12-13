@@ -11,10 +11,11 @@ import math
 
 import numpy as np
 
-from . import sansar_glb, sansar_payload
-from ..core import checks, cloth_scale, editing, layers, sewing, surface_seams, tacks
+from . import sansar_glb, sansar_payload, sansar_points
+from ..core import buttons, checks, cloth_scale, editing, layers, sewing, surface_seams, tacks
 from ..core.meshing import MeshError
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
+from ..solver import tacks as tack_hold
 
 MAX_COORDINATE = 100.0  # meters
 MAX_MATERIALS = 256
@@ -120,12 +121,17 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
 
     pieces = [garment.piece(pid) for pid in mesh.pieces]
     chains = sewing.sewn_runs(garment, mesh)
-    texture_mesh = None
+    original = mesh
     if any(c.gap for c in chains):
         mesh, vertex_to_particle, welded_pos = _weld_surfaces(garment, pieces, mesh, positions, chains)
-        texture_mesh = mesh
     else:
         vertex_to_particle, welded_pos = _weld(pieces, mesh, positions, chains)
+
+    messages = []
+    if garment.tacks or any(p.buttons for p in pieces):
+        mesh, vertex_to_particle, welded_pos = _fasten(
+            garment, pieces, mesh, vertex_to_particle, welded_pos, cloth_scale.mesh_unit(original), messages)
+    texture_mesh = mesh if isinstance(mesh, _PatternMesh) else None
 
     if facing == "-Y":
         # Rotate 180 degrees around world Z (proper rotation, det = +1, preserves winding).
@@ -153,12 +159,10 @@ def prepare(garment, mesh, positions, facing=DEFAULT_FACING, fabric=DEFAULT_FABR
         warnings.append('Sansar has no elastic, piece shrinkage or interfacing settings. '
                         'The draped shape and shrunk rest size are kept; the pull and stiffness will differ there.')
     if any(p.buttons or p.buttonholes for p in garment.pieces):
-        warnings.append('Sansar export leaves out buttons and buttonholes.')
+        warnings.append('Sansar export leaves out button and buttonhole geometry.')
+    warnings.extend(messages)
     if any(pin.enabled for piece in pieces if piece.state != 'off' for pin in piece.pins):
         warnings.append('Sansar v1 leaves out pins. The draped shape is kept; it will need support when simulated there.')
-    if any(piece.state != 'off' for tack in garment.tacks for piece, _ in tacks.ends(garment, tack)[:1]):
-        warnings.append('Sansar v1 leaves out tacks. The draped shape is kept; '
-                        'tacked cloth will come loose when simulated there.')
     if any(item.weight for piece in garment.pieces for item in piece.hardware):
         warnings.append('Sansar v1 has no hardware weight setting. The draped shape is kept; '
                         'the cloth will carry no hardware weight when simulated there.')
@@ -385,11 +389,15 @@ def _span_pairs(a, b):
     return zip(a, a[1:], b, b[1:])
 
 
+def _area_scale(pieces):
+    return np.array([(1 - p.shrink_warp / 100) * (1 - p.shrink_weft / 100) for p in pieces])
+
+
 def _stitch_cuts(mesh, pieces, spans, separate):
     """Skip an optional stitch if any layer would run out of flat triangle area."""
     a, b, c = mesh.rest[mesh.triangles].transpose(1, 0, 2)
     u, v = b - a, c - a
-    shrink = np.array([(1 - p.shrink_warp / 100) * (1 - p.shrink_weft / 100) for p in pieces])
+    shrink = _area_scale(pieces)
     cross = abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) * shrink[mesh.triangle_piece] * mesh.steam_scale**2
     # One cut halves a face, two or three can quarter it. Reserve another
     # factor of four for the separate edges between stitches.
@@ -406,9 +414,63 @@ def _stitch_cuts(mesh, pieces, spans, separate):
     return {e: span for e, span in spans.items() if span not in skip}
 
 
+def _pattern_mesh(garment, mesh):
+    from ..core.steam import triangle_values
+    return _PatternMesh(mesh.pieces, mesh.rest, mesh.vertex_piece, mesh.triangles,
+                        mesh.triangle_piece, 1 - triangle_values(garment, mesh) / 100)
+
+
+def _fasten(garment, pieces, mesh, binding, welded, unit, messages):
+    """A short cloth tack and a fastened button both hold two small patches."""
+    radius = tack_hold.RADIUS * unit
+    pairs = [(a, pa, b, pb, name, None) for a, pa, b, pb, name in buttons.fastened_pairs(garment)]
+    for tack in garment.tacks:
+        ends = tacks.ends(garment, tack)
+        if any(p.state == 'off' or p.id not in mesh.pieces for p, _ in ends):
+            continue
+        if tack.body is not None:
+            messages.append(f'{tack.id}: Sansar v1 leaves out tacks to the body.')
+            continue
+        if tack.length > radius:
+            messages.append(f'{tack.id}: Sansar v1 leaves out cloth tacks longer than {cloth_scale.mm(radius)} mm.')
+            continue
+        (a, first), (b, second) = ends
+        pairs.append((a.id, first.position, b.id, second.position, tack.id, tack))
+
+    shrink = _area_scale(pieces)
+    joined = short = False
+    for a, pa, b, pb, name, tack in pairs:
+        if a not in mesh.pieces or b not in mesh.pieces:
+            continue
+        ends = [(mesh.pieces.index(a), np.asarray(pa)), (mesh.pieces.index(b), np.asarray(pb))]
+        pattern = mesh if isinstance(mesh, _PatternMesh) else _pattern_mesh(garment, mesh)
+        slack = bool(tack and tack.length)
+        result = sansar_points.join(pattern, binding, welded, ends, radius, shrink, slack=slack)
+        if result is None:
+            who = _piece_pair_name(pieces, ends[0][0], ends[1][0])
+            if tack is not None:
+                messages.append(f'{name} ({who}): Sansar v1 left out a tack that could not close safely.')
+                continue
+            raise ExportError(f'{name} ({who}): cannot close the button safely. '
+                              'Check the overlap and simulate again, or unfasten it.')
+        mesh, binding, welded = result
+        joined = True
+        short |= slack
+    if not joined:
+        return mesh, binding, welded
+    if short:
+        messages.append('Sansar v1 joins short cloth tacks at a point without thread length.')
+    used, binding = np.unique(binding, return_inverse=True)
+    crossing = checks.check_cloth_crossings(welded[used].astype(np.float32).astype(float), binding[mesh.triangles])
+    if crossing.count:
+        a, b = crossing.detail["face_pairs"][0]
+        who = _piece_pair_name(pieces, mesh.triangle_piece[a], mesh.triangle_piece[b])
+        raise ExportError(f'{who}: cloth crosses after fastening. Check the overlap and simulate again.')
+    return mesh, binding, welded[used]
+
+
 def _weld_surfaces(garment, pieces, mesh, positions, chains):
     """Join sewn points without putting three faces on any edge."""
-    from ..core.steam import triangle_values
 
     attached = np.zeros(len(mesh.rest), bool)
     stitches = []
@@ -425,8 +487,7 @@ def _weld_surfaces(garment, pieces, mesh, positions, chains):
     attached = np.isin(roots, roots[attached])
     binding, welded = _weld(pieces, mesh, positions, chains, attached)
     # Steam was sampled on the simulated triangles. Both cuts inherit it.
-    mesh = _PatternMesh(mesh.pieces, mesh.rest, mesh.vertex_piece, mesh.triangles,
-                        mesh.triangle_piece, 1 - triangle_values(garment, mesh) / 100)
+    mesh = _pattern_mesh(garment, mesh)
 
     # All layers along one sewn span share a stitch, including both halves
     # of an ordinary join. Two supporting panels also need separate edges.

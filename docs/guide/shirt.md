@@ -91,3 +91,9 @@ The six front buttons and the neck button start fastened. To open the
 neck, select its button and choose **Unfasten** in **Buttons and Buttonholes**.
 Simulate again to let the fronts move apart. Topstitching marks the placket,
 hem, yoke, collar and cuffs.
+
+For [Sansar Version 1](reference.md#sansar-export), check the overlap
+before exporting. Each fastened button holds the layers together at one
+point. The placket can still fold between buttons. The short collar tacks
+also hold without any slack. The buttons themselves, including the
+decorative cuff buttons, stay in Blender.

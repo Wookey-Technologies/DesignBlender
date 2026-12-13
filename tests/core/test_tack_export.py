@@ -10,16 +10,16 @@ from core.test_sansar_v2_export import garment
 
 
 class TackExportTest(unittest.TestCase):
-    def test_v1_keeps_shape_and_says_that_tacks_come_loose(self):
+    def test_v1_keeps_shape_and_reports_a_tack_too_far_apart_to_close(self):
         g, mesh, points = garment()
         before = sansar.prepare(g, mesh, points)
         a, b = g.pieces
-        tacks.add(g, a.id, (.05, .05), b.id, (.1, .4))
+        tack = tacks.add(g, a.id, (.05, .05), b.id, (.1, .4))
         result = sansar.prepare(g, mesh, points)
         np.testing.assert_array_equal(result.positions, before.positions)
         np.testing.assert_array_equal(result.triangles, before.triangles)
-        self.assertEqual([w for w in result.warnings if 'tacks' in w], [
-            'Sansar v1 leaves out tacks. The draped shape is kept; tacked cloth will come loose when simulated there.'])
+        self.assertEqual(result.warnings, [
+            f'{tack.id} (Front and Back): Sansar v1 left out a tack that could not close safely.'])
 
     def test_v2_short_tacks_become_stitches_and_thread_length_is_reported(self):
         g, mesh, points = garment()
