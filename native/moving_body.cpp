@@ -5,6 +5,8 @@
 #include "fast_cloth.h"
 #include "moving_frame.h"
 #include "cloth_separation.h"
+#include <algorithm>
+#include <atomic>
 #include <numeric>
 
 namespace SansarClothFit {
@@ -116,8 +118,36 @@ static void limitCloth(const VbdScene& scene, Soa3& next, const Bvh& body, const
     }
 }
 
-// The closest outward exit from every body shell around p. With `clear`, skip
-// exits that end inside another shell.
+// How many distinct points of the body surface the segment from p to q crosses.
+static unsigned surfaceCrossings(const VbdScene& scene, const Bvh& tree, Vec3 p, Vec3 q)
+{
+    const auto d = q - p;
+    std::vector<double> hits;
+    tree.ray(p, d, [&](uint32_t face) {
+        const auto ids = scene.topology.face(face);
+        const auto a = scene.positions.get(ids[0]), b = scene.positions.get(ids[1]), c = scene.positions.get(ids[2]);
+        const auto e1 = b - a, e2 = c - a, h = cross(d, e2);
+        const double det = dot(e1, h);
+        if (std::abs(det) < 1e-30)
+            return;
+        const auto s = p - a;
+        const double u = dot(s, h) / det;
+        const auto k = cross(s, e1);
+        const double w = dot(d, k) / det, t = dot(e2, k) / det;
+        if (u >= 0 && w >= 0 && u + w <= 1 && t >= 0 && t <= 1)
+            hits.push_back(t);
+    });
+    std::sort(hits.begin(), hits.end());
+    const double same = 1e-7 / std::max(length(d), 1e-12);
+    unsigned count = 0;
+    for (size_t i = 0; i < hits.size(); ++i)
+        count += i == 0 || hits[i] - hits[i-1] > same;
+    return count;
+}
+
+// The closest outward exit from every body shell around p whose clearance point
+// is outside every shell and is reached by crossing the body surface once:
+// never through another part or across a gap too narrow for the cloth.
 struct Exit { double distance = std::numeric_limits<double>::infinity(); Vec3 foot{}, normal{}; uint32_t face = invalidId; };
 static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWinding& winding, uint32_t v, Vec3 p, bool clear)
 {
@@ -131,7 +161,8 @@ static Exit closestExit(const VbdScene& scene, const Bvh& tree, const BodyWindin
         if (distance < best.distance)
         {
             const auto n = unit(cross(b - a, c - a));
-            if (clear && winding.insideAny(q + n * (mesh.bodySkinOffset + mesh.halfThickness + .000501)))
+            const auto target = q + n * (mesh.bodySkinOffset + mesh.halfThickness + .000501);
+            if (clear && (winding.insideAny(target) || target.z < scene.floorZ || surfaceCrossings(scene, tree, p, target) > 1))
                 return;
             best = {distance, q, n, face};
         }
@@ -227,9 +258,61 @@ static void keepCarryOutside(const VbdScene& scene, const Bvh& tree, const BodyW
 {
     Soa3 to;
     std::vector<DesignBlender::CarryPlane> planes;
+    const auto& ids = scene.topology.colors.ids;
+    std::vector<uint8_t> wasInside(scene.positions.size()), nowInside(scene.positions.size());
+    // How far the body moved this substep, to find its faces where they were.
+    double bodySweep = 0;
+    for (uint32_t v = 0; v < scene.positions.size(); ++v)
+        if (!scene.topology.movingVertex(v))
+            bodySweep = std::max(bodySweep, length(scene.positions.get(v) - before.get(v)));
+    for (auto v : ids)
+        wasInside[v] = winding.insideAny(moved.get(v));
     const auto accept = [&] {
+        // Cloth that was clear of the body and the floor stays clear of them.
+        std::atomic<bool> entered{false};
+        const auto check = [&](uint32_t i) {
+            const auto v = ids[i];
+            const auto p = to.get(v);
+            nowInside[v] = p == moved.get(v) ? wasInside[v] : winding.insideAny(p);
+            if (!wasInside[v] && ((p.z < scene.floorZ && p.z < moved.get(v).z) || nowInside[v]))
+                entered = true;
+        };
+        if (scene.parallelFor)
+            scene.parallelFor(0, checkedIndex(ids.size()), check);
+        else
+            for (uint32_t i = 0; i < ids.size(); ++i)
+                check(i);
+        // Nor may a moved cloth triangle with every corner outside cut through
+        // the body, as at the edge of a thin part, unless it already did at the
+        // start of the substep. A corner still inside crosses the surface anyway.
+        const auto& topology = scene.topology;
+        for (uint32_t f = 0; f < topology.faceA.size() && !entered; ++f)
+        {
+            if (!topology.movingFace(f))
+                continue;
+            const auto v = topology.face(f);
+            const std::array<Vec3, 3> now{to.get(v[0]), to.get(v[1]), to.get(v[2])},
+                                      was{moved.get(v[0]), moved.get(v[1]), moved.get(v[2])};
+            if (now == was || nowInside[v[0]] || nowInside[v[1]] || nowInside[v[2]])
+                continue;
+            const auto cuts = [&](const std::array<Vec3, 3>& cloth, const Soa3& at, double margin) {
+                Aabb box;
+                for (const auto& p : cloth)
+                    box.add(p);
+                bool cut = false;
+                tree.query(box.expanded(margin), [&](uint32_t g) {
+                    if (cut || topology.movingFace(g))
+                        return;
+                    const auto w = topology.face(g);
+                    cut = exactBodyCrossing(cloth, {at.get(w[0]), at.get(w[1]), at.get(w[2])});
+                });
+                return cut;
+            };
+            if (cuts(now, scene.positions, 0) && !cuts({before.get(v[0]), before.get(v[1]), before.get(v[2])}, before, bodySweep))
+                entered = true;
+        }
         std::string reason;
-        if (!validateSeed(scene.topology, to, reason, 1, scene.parallelFor) || !DesignBlender::validCarryPath(scene, moved, to))
+        if (entered || !validateSeed(scene.topology, to, reason, 1, scene.parallelFor) || !DesignBlender::validCarryPath(scene, moved, to))
             return false;
         moved = std::move(to);
         return true;
