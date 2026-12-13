@@ -76,6 +76,16 @@ class ExportTest(unittest.TestCase):
         lost, = [s for s in prepared.extension['seams'] if 'fold' not in s]
         self.assertTrue(any(lost['id'] in w and 'fold' in w for w in prepared.warnings))
 
+    def test_facing_turns_only_the_drape_to_positive_y(self):
+        g, mesh, pos = garment()
+        kept = v2.prepare(g, mesh, pos, facing='+Y')
+        x, y, z = kept.positions.T
+        for facing, axes in [('+X', (-y, x, z)), ('-X', (y, -x, z)), ('-Y', (-x, -y, z))]:
+            with self.subTest(facing=facing):
+                turned = v2.prepare(g, mesh, pos, facing=facing)
+                np.testing.assert_allclose(turned.positions, np.column_stack(axes))
+                np.testing.assert_array_equal(turned.corner_rest, kept.corner_rest)
+
     def test_piece_local_rest_shrink_grain_and_steam_are_independent(self):
         g, mesh, pos = garment()
         p = g.pieces[0]

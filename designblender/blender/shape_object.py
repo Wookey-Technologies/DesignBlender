@@ -146,15 +146,22 @@ def mesh_spacing(obj):
     return obj.data.get(_SPACING, 1.) if obj else 1.
 
 
-def _size_pattern(garment, shape, factor, frames, obj):
-    """Resize local copies, preserving the mapping from edited vertices."""
+def scale_pattern(garment, factor, frames):
+    """Resize the pattern and its stand-in guides together."""
     from ..core import starters
-    if shape is not None:
-        generated = meshing.build(garment, cdt, shape.pieces, spacing_scale=mesh_spacing(obj))
-        old_mesh = saved_layout(garment, generated, obj.data.get(_TOPOLOGY))
+    if type(factor) in (int, float) and factor == 1:
+        return
     editing.scale_garment(garment, factor)
     if frames:
         starters.scale_manual_guides(garment, factor, frames)
+
+
+def _size_pattern(garment, shape, factor, frames, obj):
+    """Resize local copies, preserving the mapping from edited vertices."""
+    if shape is not None:
+        generated = meshing.build(garment, cdt, shape.pieces, spacing_scale=mesh_spacing(obj))
+        old_mesh = saved_layout(garment, generated, obj.data.get(_TOPOLOGY))
+    scale_pattern(garment, factor, frames)
     if shape is None:
         return None, None
     mesh = meshing.build(garment, cdt, shape.pieces, match_breaks=old_mesh is generated,
@@ -531,7 +538,7 @@ def _coincident_seams(mesh, positions):
     return result
 
 
-def starting_shape(root, garment, reset=(), *, size=1., spacing_scale=None):
+def starting_shape(root, garment, reset=(), *, size=1., spacing_scale=None, saved_scale=1.):
     """Mesh the garment and find where it starts in 3D.
 
     Pieces that already have a 3D shape keep it, adapted to pattern edits,
@@ -539,6 +546,8 @@ def starting_shape(root, garment, reset=(), *, size=1., spacing_scale=None):
     left out if they have none). Returns (GarmentMesh, positions, pieces left
     out because they are not placed). A pending size resizes only the supplied
     garment copy and its local shape until the whole outfit is accepted.
+    When the pattern was already resized, saved_scale brings the old cloth
+    to the same size before transferring the rest of the edits.
     """
     bpy.context.view_layer.update()
     check_transform(root)
@@ -549,6 +558,11 @@ def starting_shape(root, garment, reset=(), *, size=1., spacing_scale=None):
     shape = read(obj) if obj is not None else None
     world = np.array(root.matrix_world)
     frames = manual_frames(root)
+    if saved_scale != 1 and shape is not None:
+        from . import store
+        _size_pattern(store.load(root), shape, saved_scale, frames, obj)
+        origin = world[:3, 3]
+        shape.positions = origin + (shape.positions - origin) * saved_scale
     if size != 1:
         try:
             _size_pattern(garment, shape, size, frames, obj)

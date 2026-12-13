@@ -51,8 +51,8 @@ finished mesh with smooth edges and thickness.
 
 ## Export to Sansar
 
-Check which way the front faces in Blender. If it faces sideways, align the
-body and garment with **+Y** or **-Y** first. Run **Checks > Check Garment**
+Check which way the front faces in Blender. Choose **+X** or **-X** for a
+sideways garment. Run **Checks > Check Garment**
 on the drape, close any open seams and choose **File > Export > Sansar
 Garment (.glb)**. Set **Garment Faces** to the direction you checked.
 Choose **+Y** for the [practice T-shirt](../README.md#try-it-on-a-simple-form).

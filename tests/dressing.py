@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Dress an avatar the way a person does: start, place, simulate, Fit, finish, export.
 
-Uses the add-on's own operators. Simulate is an event loop that background
-Blender does not run, so `simulate` feeds that operator its timer events.
+Uses the same simulation service as the interactive tools.
 """
 from dataclasses import dataclass, field
 import contextlib
@@ -10,14 +9,13 @@ import io
 from pathlib import Path
 import tempfile
 import time
-from types import SimpleNamespace
 
 import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from designblender.blender import body, finish_rebuild, finished_mesh, shape_object, starter_tools, state, store
+from designblender.blender import body, finish_rebuild, finished_mesh, shape_object, starter_build, starter_tools, state, store
 from designblender.blender import simulate as simulation
 from designblender.core import attachments, checks, starters
 
@@ -73,12 +71,7 @@ def around(context, avatar, kind, part):
     """Use the interactive click and drag, including its refusal for other starters."""
     if kind not in starters.AROUND_BODY_KINDS:
         return starters.around_body_properties(kind, None)
-    mesh, tree = starter_tools._around_body_mesh(context, avatar.object)
-    (point, normal, _, _), (end, _, _, _) = (tree.find_nearest(Vector(p)) for p in avatar.parts[part])
-    section = mesh.find_cross_section(point, normal)
-    travel = float((np.array(end) - section.point) @ section.direction)
-    props, _, _ = starter_tools._measure_drag(mesh, kind, section, travel)
-    return props
+    return starter_build.around(context, kind, *avatar.parts[part], target=avatar.object)
 
 
 def starting_placement_problems(context, avatar, root, kind, part=None):
@@ -123,11 +116,8 @@ def hold_top(root, region="other"):
 def simulate(context, close=150, hang=180, fit=None):
     """Close the seams without gravity, then hang and Fit. Returns a Result."""
     result = Result()
-    operator = type("Simulate", (), dict(vars(simulation.DESIGNBLENDER_OT_simulate)))
-    press = {k: v for k, v in vars(operator).items() if callable(v) and not k.startswith('__')}
-    me = SimpleNamespace(report=lambda level, text: result.messages.append(text))
-    for name, function in press.items():
-        setattr(me, name, function.__get__(me))
+    me = simulation.Run()
+    me.report = lambda level, text: result.messages.append(text)
     settings = context.scene.designblender_simulation
     settings.gravity, settings.stop_when_settled = False, False
     initial = drape(state.root(context))[2]
@@ -138,11 +128,10 @@ def simulate(context, close=150, hang=180, fit=None):
         result.refused = str(error)
         return result
     simulation._operator = me
-    timer = SimpleNamespace(type='TIMER', value='NOTHING', ctrl=False, oskey=False)
     runner, hung = me.runner, None
     try:
         while True:
-            ended = me.modal(context, timer)
+            ended = me.advance(context, timer=True)
             if 'FINISHED' in ended or 'CANCELLED' in ended:
                 break
             if hung is None and (runner.steps >= close or me.sewing.gaps is not None and runner.steps > 60 and runner.state == 'settled'):

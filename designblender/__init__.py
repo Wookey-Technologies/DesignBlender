@@ -6,6 +6,13 @@ code can be tested outside Blender.
 """
 
 
+def __getattr__(name):
+    if name == "api":
+        from importlib import import_module
+        return import_module(".api", __name__)
+    raise AttributeError(name)
+
+
 def register():
     from . import blender
 

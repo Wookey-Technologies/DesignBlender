@@ -2050,10 +2050,10 @@ message does not appear.
 
 Use **File > Export > Sansar Garment (.glb)**, or **Sansar Export > Sansar
 Garment (.glb)** in the 3D sidebar. Choose **Garment Faces** for the direction
-the garment's front actually faces in Blender. If the front faces sideways,
-align the body and garment with **+Y** or **-Y** first. Choose **+Y** for
+the garment's front actually faces in Blender. Choose **+Y** for
 the [practice T-shirt](../../README.md#try-it-on-a-simple-form).
 **-Y** turns the export half a turn around Z to face Sansar's +Y.
+**-X** and **+X** turn it a quarter turn to face +Y.
 **+Y** keeps the original facing.
 
 Choose **Current Colorway**, a named look, or **All Colorways**. All Colorways
