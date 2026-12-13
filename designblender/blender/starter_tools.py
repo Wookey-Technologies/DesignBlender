@@ -713,6 +713,7 @@ class _MeasurementProps:
     neck_width: FloatProperty(name="Neck Width", subtype="DISTANCE", default=0.17, min=0.0001, max=25.0)
     armhole_depth: FloatProperty(name="Armhole Depth", subtype="DISTANCE", default=0.22, min=0.0001, max=25.0)
     sleeve_length: FloatProperty(name="Sleeve Length", subtype="DISTANCE", default=0.22, min=0.0001, max=25.0)
+    shoulder_drop: FloatProperty(options={"HIDDEN", "SKIP_SAVE"}, default=-1)
     sleeve_difference: FloatProperty(options={"HIDDEN", "SKIP_SAVE"})
     cuff_girth: FloatProperty(name="Cuff Girth", subtype="DISTANCE", default=0.34, min=0.0001, max=25.0)
     outseam: FloatProperty(name="Outseam", subtype="DISTANCE", default=1.00, min=0.0001, max=50.0)
@@ -826,7 +827,10 @@ class _MeasurementProps:
                 "ease": self.ease,
             }
         if k == "shirt":
-            return {name: getattr(self, name) for name in (*_SHIRT_FIELDS, "sleeve_difference", "pockets")}
+            values = {name: getattr(self, name) for name in (*_SHIRT_FIELDS, "sleeve_difference", "pockets")}
+            if self.shoulder_drop >= 0:
+                values["shoulder_drop"] = self.shoulder_drop
+            return values
         if k == "hooded_jacket":
             return {name: getattr(self, name) for name in (*_JACKET_FIELDS, "pockets")}
         raise StarterError(f"Unknown starter kind {k!r}")

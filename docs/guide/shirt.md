@@ -3,9 +3,10 @@
 [Guide contents](README.md)
 
 The experimental **Shirt** starter makes a long-sleeved shirt in Cotton
-Poplin. The fronts overlap at the placket, the band that carries the buttons
-and buttonholes. A yoke joins the shoulders across the upper back. The
-collar turns down over a separate band around the neck called the stand.
+Poplin. The wearer's left front overlaps the right at the placket, the
+band that carries the buttons and buttonholes. A yoke joins the shoulders
+across the upper back. The short spread collar turns down over a separate
+band around the neck called the stand.
 
 ![The collar is already folded over the stand before the shoulders join.](images/shirt-collar.jpg)
 
@@ -19,20 +20,24 @@ areas even if **Check Garment** is clear.
    arms held away from its sides. Choose **Shirt** and click **Add**.
    For a topstitched patch pocket on the wearer's left, turn on **Chest Pocket**
    before adding the shirt or in **Adjust Last Operation** (F9).
+   The outer corner starts a little higher on sloping shoulders to help
+   the opening hang level.
    The body can face any direction around the vertical axis. For a different
    shape or pose, use **Manual at Cursor** and
    [place the pieces yourself](any-body.md). The manual shirt keeps its
    curved guides and folded collar. Move the garment parent to position
    the whole shirt before checking for body intersections.
-2. Press **F9** to adjust the measurements. **Length** runs from the neck at
-   the shoulder to the front hem. **Ease** adds room around the chest and
-   half as much around the hem. Increase **Hem Girth** for more room over
-   the stomach. **Neck Girth** sets the finished neckline.
+2. Press **F9** to adjust the measurements. The fitted shirt samples the
+   upper chest and shoulder slope. Check **Chest Girth** against the
+   fullest part of the chest. **Ease** adds room around the chest and half
+   as much around the hem. **Length** runs from the neck at the shoulder
+   to the front hem. **Neck Girth** sets the finished neckline.
 3. Check that both sleeves surround the arms. **Sleeve Length** includes
    the cuff. When the arms differ in length, the field shows the average.
-   Changing it adjusts both sleeves by the same amount. The cuffs are
-   closed bands with decorative buttons, so leave enough **Cuff Girth**
-   to pass the hands.
+   Changing it adjusts both sleeves by the same amount. **Cuff Girth**
+   includes room around the forearm just above the wrist. The cuffs sew
+   closed around the arms and their buttons are decorative. If the cuffs
+   need to slip over the hands, increase **Cuff Girth** to clear them.
 4. Keep **Gravity** and **Stop When Settled** on and press **Simulate**.
    Once the shirt settles, orbit around it. Check that both collar points
    lie outside the fronts and the button row hangs straight. Run
@@ -40,16 +45,19 @@ areas even if **Check Garment** is clear.
 
 ![Finished shirt on a broad form, with topstitching and buttons.](images/shirt-front.jpg)
 
-On this form the button band puckers near the waist. Check the fit from
-the side and increase **Hem Girth** if the front pulls tight.
+On this form the collar sits high and the top of the button band
+bends. Check the fit from both sides. Increase **Hem Girth** if the front
+pulls tight at the waist.
 
 ## Edit the details
 
 The seam between the collar and its stand carries a [3D fold](folding.md).
 Four short tacks attach the underside of the collar to the stand near
-the front and back. The collar, stand and cuffs have interfacing to help
-hold their shape. Match the single front and double back notches when
-sewing the sleeves.
+the front and back. The collar, stand and cuffs have firm interfacing.
+Lighter interfacing helps the fronts, yoke, back and optional pocket hold
+their shape. Match the single front and double back notches when sewing
+the sleeves.
+
 To return to the starting arrangement, select all the shirt pieces and
 use **Placement > Reset**.
 

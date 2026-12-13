@@ -189,7 +189,7 @@ def _build_piece(garment, name, outline_curves, notches=(), symmetric=False, cen
     return piece, shift
 
 
-def _patch_pocket(garment, front, top_center, width):
+def _patch_pocket(garment, front, top_center, width, *, tilt=0.0):
     """Sew a patch with clipped lower corners, leaving the hemmed mouth free."""
     from . import lines, stitches
 
@@ -199,6 +199,9 @@ def _patch_pocket(garment, front, top_center, width):
     bottom, clip = top - 1.1 * width, 0.14 * width
     corners = np.array([(a, top), (a, bottom + clip), (a + clip, bottom),
                         (b - clip, bottom), (b, bottom + clip), (b, top)])
+    if tilt:
+        c, s = math.cos(tilt), math.sin(tilt)
+        corners = (corners - top_center) @ [[c, s], [-s, c]] + top_center
     try:
         lines.add_line(garment, front.id, editing.to_table(front, corners))
     except EditError as error:

@@ -6,10 +6,97 @@ import numpy as np
 
 from designblender.core import buttons, checks, document, placement, sewing, starter_shirt, starters, tacks
 from designblender.core.starters import _edge_lengths
-from test_starters import _check_garment_geometry
+from test_starters import _check_garment_geometry, _make_cylinder, _merge_meshes
 
 
 class ShirtDraftTest(unittest.TestCase):
+    def test_stand_meets_at_back_and_overlaps_at_button(self):
+        for scale in (.03, 1., 4.):
+            g = starters.draft('shirt', **starters.default_measurements('shirt', scale))
+            by = {p.name: p for p in g.pieces}
+            left, right = by['Left Collar Stand'], by['Right Collar Stand']
+
+            def back(piece):
+                seam = piece.outline[2]
+                return placement.positions(g, piece, [piece.points[seam.start], piece.points[seam.end]])
+
+            np.testing.assert_allclose(back(left), back(right)[::-1], atol=1e-8 * scale)
+            button = placement.positions(g, right, [right.buttons[0].position])[0]
+            hole = placement.positions(g, left, [left.buttonholes[0].position])[0]
+            self.assertGreater(hole[1], button[1])
+            self.assertLess(np.linalg.norm(hole - button), .004 * scale)
+
+    def test_measures_high_chest_and_level_shoulders(self):
+        guides = starters.draft('shirt').guides
+        torso = next(g for g in guides if g.name == 'Torso')
+        v, t = _make_cylinder(.16, torso.length, n_rings=21)
+        v[v[:, 2] > .30, 0] *= 1.25
+        v[:, 2] += torso.location[2] + torso.length / 2
+        level = (v[:, 2] - torso.location[2]) / torso.length
+        v[(level > .69) & (level < .79), 1] *= 1.3
+        neck, faces = _make_cylinder(.055, .12)
+        neck[:, 2] += torso.location[2] + torso.length + .06
+        fit = starters.measurements_from_guides('shirt', guides, *_merge_meshes((v, t), (neck, faces)))
+        self.assertGreater(fit['chest_girth'], 1.13)
+        g = starters.draft('shirt', **fit)
+        for piece in g.pieces:
+            if piece.name in ('Left Front', 'Yoke'):
+                edge = piece.outline[4 if piece.name == 'Left Front' else 2]
+                self.assertAlmostEqual(piece.points[edge.start][1], piece.points[edge.end][1])
+        _check_garment_geometry(self, g)
+
+    def test_stand_follows_the_neck_in_both_facings(self):
+        guides = starters.draft('shirt').guides
+        guide = next(g for g in guides if g.name == 'Neck')
+        for facing, degrees in ((1, 0), (1, 10), (-1, 10)):
+            neck, faces = _make_cylinder(.046, .14)
+            neck[:, 2] += .07
+            neck[:, 1] += facing * neck[:, 2] * math.tan(math.radians(degrees))
+            neck += guide.location
+            _, tilt = starter_shirt._collar_seat(guide, .064, .035, .033, facing, neck, faces)
+            self.assertAlmostEqual(math.degrees(tilt), degrees)
+
+    def test_fitted_cuff_measures_the_forearm_clear_of_the_hand(self):
+        guides = starters.draft('shirt').guides
+        arms = []
+        for guide in guides:
+            if guide.name.endswith(' Arm'):
+                v, t = _make_cylinder(.028, .30, n_rings=16)
+                v[v[:, 2] > .04, :2] *= 2
+                v[:, 2] += guide.length
+                arms.append((v @ placement.rotation_matrix(guide.rotation).T + guide.location, t))
+        fit = starters.measurements_from_guides('shirt', guides, *_merge_meshes(*arms))
+        self.assertGreater(fit['cuff_girth'], math.tau * .028)
+        self.assertLess(fit['cuff_girth'], .235)
+
+    def test_higher_armholes_leave_more_room_across_the_chest(self):
+        guides = starters.draft('shirt').guides
+        base = starters.default_measurements('tshirt')
+        high = starter_shirt.measurements(guides, base)
+        for guide in guides:
+            if guide.name.endswith(' Arm'):
+                guide.location = tuple(np.subtract(guide.location, (0., 0., .07)))
+        low = starter_shirt.measurements(guides, base)
+        self.assertLess(high['armhole_depth'], low['armhole_depth'])
+        self.assertGreater(high['ease'], low['ease'])
+        self.assertEqual(high['chest_girth'], low['chest_girth'])
+
+    def test_pocket_sewing_line_follows_the_shoulder_adjustment(self):
+        for drop in (0., .04):
+            g = starters.draft('shirt', shoulder_drop=drop, pockets=True)
+            by = {p.name: p for p in g.pieces}
+            front, pocket = by['Left Front'], by['Left Pocket']
+            line, = front.lines
+            for sewn, marked in zip(pocket.outline[:-1], line.edges, strict=True):
+                np.testing.assert_allclose(pocket.points[sewn.start], front.points[marked.start])
+                np.testing.assert_allclose(pocket.points[sewn.end], front.points[marked.end])
+            opening = pocket.outline[-1]
+            rise = pocket.points[opening.start][1] - pocket.points[opening.end][1]
+            if drop:
+                self.assertGreater(rise, 0)
+            else:
+                self.assertAlmostEqual(rise, 0)
+
     def test_one_left_chest_pocket_scales_with_the_shirt(self):
         for scale in (1., .03):
             g = starters.draft('shirt', **starters.default_measurements('shirt', scale), pockets=True)
