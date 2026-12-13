@@ -14,7 +14,7 @@ from designblender import solver
 from designblender.blender import fit, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import document, editing, lines, meshing
-from designblender.export import sansar_glb
+from sansar_file import Cloth
 from held_bands import cuff, cylinder, skirt
 from samples import add_rectangle
 from small_details import pattern
@@ -261,8 +261,8 @@ class KeepFitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'fit.glb')
             sansar_export.export(bpy.context, root, str(path), facing='+Y')
-            _, payload = sansar_glb.verify_garment_glb(path.read_bytes())
-        rest = np.asarray(payload.corner_rest).reshape(-1, 3, 3)
+            cloth = Cloth(path.read_bytes())
+        rest = cloth.corner_rest
         lengths = np.linalg.norm(np.roll(rest, -1, axis=1) - rest, axis=2)
         expected = mesh.rest[mesh.triangles]
         expected = np.linalg.norm(np.roll(expected, -1, axis=1) - expected, axis=2)

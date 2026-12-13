@@ -316,7 +316,7 @@ def top(ui):
     yield from ui.view((0, -.08, 1.44), .36, rotation=(1.25, 0, .25))
     yield from photo(ui, 'top-neck-detail')
     result = ui.op('export_sansar', filepath=str(SCRATCH/'sleeveless-top.glb'),
-                   facing='-Y', fabric='COTTON', texture_size='2048')
+                   facing='-Y', texture_size='2048')
     assert result == {'FINISHED'}, result
     bpy.ops.wm.save_as_mainfile(filepath=str(SCRATCH/'sleeveless-top.blend'))
     print('TOP COMPLETE', flush=True)

@@ -518,7 +518,7 @@ class FabricLibraryTest(unittest.TestCase):
                 ops.apply_fabric_preset(preset="Velvet")
                 ops.save_fabric(name="Same")
             path = self.temporary / f"{saved}.glb"
-            sansar_export.export(bpy.context, root, str(path), facing="-Y", fabric="COTTON")
+            sansar_export.export(bpy.context, root, str(path), facing="-Y")
             for obj in list(bpy.data.objects):
                 bpy.data.objects.remove(obj)
             return path.read_bytes()

@@ -111,7 +111,7 @@ def dress(name, kind, part, folder, *, start_only=False):
             dressing.inspect(context, root, result, ring)
             row.update(problems=result.problems, worn=result.worn)
             row["finish"] = dressing.finish(context, root)
-            row["v1"], row["v2"] = (dressing.export(context, root, f) for f in ("V1", "V2"))
+            row["v2"] = dressing.export(context, root)
             stage("render")
             stem = f"{name}-{kind}-{part or 'add'}".replace(" ", "_")
             row["images"] = picture(folder / stem, avatar.object, root)

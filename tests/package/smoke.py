@@ -82,13 +82,21 @@ def check_shirt(label, garment, mesh, body, start, end, steps):
 def export_shirt(garment, mesh, end):
     """The practice shirt already faces +Y. A valid GLB can still be backward."""
     path = PROFILE / "tshirt.glb"
-    assert bpy.ops.designblender.export_sansar(filepath=str(path), format="V1", facing="+Y") == {"FINISHED"}
-    _, payload = installed("export.sansar_glb").verify_garment_glb(path.read_bytes())
+    assert bpy.ops.designblender.export_sansar(filepath=str(path), facing="+Y") == {"FINISHED"}
+    data = path.read_bytes()
+    check = installed("export.sansar_v2_check")
+    doc = check.check(data)
+    _, binary = installed("export.sansar_glb").read_glb(data)
+    read = check.Accessors(doc, binary).read
+    y = np.empty(doc["extensions"]["SANSAR_cloth"]["particleCount"])
+    for prim in doc["meshes"][0]["primitives"]:
+        attrs = prim["attributes"]
+        y[read(attrs["_SANSAR_PARTICLE"]).astype(int)] = -read(attrs["POSITION"])[:, 2]
     pieces = [garment.piece(pid) for pid in mesh.pieces]
     front = next(i for i, piece in enumerate(pieces) if piece.name == "Front")
     particle, _ = installed("export.sansar")._weld(pieces, mesh, end, mesh.chains)
     vertices = mesh.vertex_piece == front
-    front_y = np.asarray(payload.arranged)[particle[vertices], 1].mean()
+    front_y = y[particle[vertices]].mean()
     assert front_y > 0, f"Backward T-shirt: mean front Y {front_y:.4f} m"
     np.testing.assert_allclose(front_y, end[vertices, 1].mean(), atol=1e-6)
     print(f"Exported T-shirt: mean front Y {front_y:+.4f} m", flush=True)
@@ -189,11 +197,12 @@ def main():
     shape.move(shape.find(root), end)
 
     path = PROFILE / "two-panel.glb"
-    assert bpy.ops.designblender.export_sansar(filepath=str(path), facing="-Y", fabric="COTTON") == {"FINISHED"}
-    _, payload = installed("export.sansar_glb").verify_garment_glb(path.read_bytes())
-    assert len(payload.rest) == len(mesh.rest) - sum(len(c.a) for c in mesh.chains)
-    assert len(payload.triangles) == 3 * len(mesh.triangles)
-    assert not payload.seams
+    assert bpy.ops.designblender.export_sansar(filepath=str(path), facing="-Y") == {"FINISHED"}
+    doc = installed("export.sansar_v2_check").check(path.read_bytes())
+    cloth = doc["extensions"]["SANSAR_cloth"]
+    assert cloth["particleCount"] == len(mesh.rest) - sum(len(c.a) for c in mesh.chains)
+    assert sum(doc["accessors"][p["indices"]]["count"] for p in doc["meshes"][0]["primitives"]) == 3 * len(mesh.triangles)
+    assert [s["kind"] for s in cloth["seams"]] == ["welded"] * len(mesh.chains)
     drape_starter()
     addon_utils.disable(MODULE, default_set=True)
     assert addon_utils.check(MODULE) == (False, False)

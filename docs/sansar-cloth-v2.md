@@ -8,21 +8,6 @@ This document is the single source of truth for the format. The exporter, the
 importer and their tests follow it. When code and this document disagree, fix
 one of them in the same change.
 
-## Why v2
-
-Version 1 carries enough for one solver to start from a finished drape. It
-drops most of what DesignBlender knows about a garment, and what a fitting
-solver needs to redo the drape on another body:
-
-| Missing in v1 | Effect |
-|---|---|
-| Which body the garment was draped on | An optional starting-state hint is lost. Clothes must still work without it, on any avatar. |
-| Seams and folds | Seams are welded and forgotten. Fold angles on seams and internal lines are lost, so every crease rests flat. |
-| Fabric in physical units, per piece | One preset name for the whole garment, with solver-specific numbers (`stretch 15000` has no stated unit). Warp/weft, shear and grain are lost. |
-| How the garment is held up | Only 0..1 pin weights. A waistband can be held softly to the body instead of pinned in space. |
-| Layering | No piece or garment order, or separate physical thickness and contact distance. |
-| The rest shape | Stored as an opaque binary block that only two hand-matched decoders understand. |
-
 ## Overview
 
 A v2 garment is an ordinary glTF 2.0 binary (`.glb`). Any glTF viewer shows it.
@@ -113,7 +98,7 @@ Rules:
    A particle triangle must have three distinct particles. No two triangles
    may use the same three particles, regardless of order. No two triangles
    may use the same particle edge in the same direction: overlapping or
-   inconsistently wound faces are rejected, as in v1.
+   inconsistently wound faces are rejected.
 4. The rest triangle of each face is its three decoded float32 `_SANSAR_REST`
    corners. Let C be the squared cross product of its two edge vectors, in
    m⁴, and L its longest edge length in meters. Reject when C < 1e-15 m⁴ or
@@ -338,7 +323,7 @@ segments (a_i, a_i+1) and (b_i, b_i+1), require boundary edges, each with one
 incident triangle. The fold is the rest dihedral between those triangles
 when matching endpoints are sewn together; view the first side's triangle
 from its front to choose mountain or valley. Without `fold`, pairs can be
-an unordered set, for example fastened buttons; no edge-path check applies.
+an unordered set and no edge-path check applies.
 
 The first pair, the last pair or both may be (p, p), marking a shared dart
 tip. A diamond dart has a tip at each end. A tip adds no sewing force and has
@@ -347,6 +332,11 @@ join two different particles, so a seam made only of tips is rejected. Reject
 self-pairs anywhere else and duplicate unordered pairs across stitched seams.
 A folded dart still has at least two pairs, and both paths must reach each
 tip along edges.
+
+DesignBlender exports each fastened button or cloth tack as one stitched
+pair without `fold`. For a cloth tack with thread, `restLength` holds the
+thread length in meters (0.004 for a 4 mm tack). The first Sansar client
+reads this value but closes the pair as if it were zero.
 
 ### Folds
 
@@ -439,7 +429,7 @@ All three fields are required when `layer` is present.
 | Seams, folds, attachments | 4,096 objects each |
 | Seam, fold and attachment entries combined | 1,000,000, counting repeats: one per particle-list element or stitched pair, including dart tips and repeated accessor references. Weights and rest lengths do not count a second time. |
 
-## Container rules (unchanged from v1)
+## Container rules
 
 - One buffer, held in the GLB binary chunk, with no URIs anywhere.
 - Images are embedded through bufferViews.
@@ -459,7 +449,7 @@ current messages.
 
 A reader rejects the file, naming the first problem, when:
 
-- The container breaks a rule in [Container rules](#container-rules-unchanged-from-v1)
+- The container breaks a rule in [Container rules](#container-rules)
   or [Limits](#limits).
 - `schemaVersion` is not 2, a required field is missing, or an unknown field
   is present anywhere inside `SANSAR_cloth`.
@@ -485,30 +475,13 @@ A reader rejects the file, naming the first problem, when:
 - A piece layer or garment order is fractional or outside −1000..1000,
   a pressure is non-finite, or a garment collision offset is outside 0..0.05.
 
-## Changes from v1
-
-| v1 | v2 |
-|---|---|
-| `SCLTHP01` binary payload in `payloadBufferView` | Removed. Particles, rest and topology are vertex attributes on the garment mesh. |
-| Payload positions in Sansar Z-up | `POSITION` in the glTF frame; rest coordinates stay in piece-local 2D frames. |
-| Rest: per-particle `rest` plus optional per-corner `corner_rest` (VEC3, z = 0) | Per-corner `_SANSAR_REST` (VEC2), `_SANSAR_PIECE` and optional `triangleRestScale`. |
-| One `fabricPreset` name; six solver numbers | Physical `fabrics[]` per piece, with stated material semantics, warp/weft, shear and grain. |
-| Pin weights per particle | `attachments[]`: body areas, user pins, elastic paths; all optional. |
-| Welded seams disappear; stitched seams are bare pairs | `seams[]` keep welded and stitched seams, folds and dart tips. `folds[]` keeps internal lines. |
-| No body information | Optional `body`, used only as a starting-state hint. |
-| No layering | Garment `layer` and `pieces[].layer`. |
-| Separate render and simulation triangle lists, kept parallel | One triangle list; simulation triangles are derived through `_SANSAR_PARTICLE`. |
-
-There is no compatibility path. v1 was never shipped, so readers implement v2
-only and v1 test files are re-exported.
-
 ## How Sansar uses each part
 
-The first-version column describes what the current neural solver can
+The neural solver column describes what the current solver can
 represent and the planned conversion. The Lookbook and in-world columns
 describe intended use. Reader tests alone do not establish client support.
 
-| Part | Lookbook fitting | In-world cloth | First version (neural) |
+| Part | Lookbook fitting | In-world cloth | Neural solver |
 |---|---|---|---|
 | `POSITION`, indices, `_SANSAR_PARTICLE` | Starting drape and welded simulation topology. | Fitted shape and topology for skinning and simulation. | Used. Particle IDs preserve authored welding; no proximity weld is needed. |
 | `body` | Optional hint for a starting drape on another wearer. | Provenance. | Read but ignored; Sansar refits on the wearer anyway. Body matching is not an import requirement. |
@@ -533,10 +506,9 @@ describe intended use. Reader tests alone do not establish client support.
 | `pieces[].pressure` | Pressure loads. | Same. | Read but ignored. |
 | Names, IDs, `preset`, `exporter` | Labels and diagnostics. | Same. | Read as metadata; no solver force. |
 
-Per-corner rest metrics have been tested on one welded garment, in v1 form.
-That did not test v2, an importer for arbitrary avatars or the new fabric
-conversion. The current prepared fitting path uses selected body profiles;
-the avatar-independent import workflow specified here still needs work.
+Reader tests do not establish how the fabric conversion will behave in a fit.
+The current fitting path uses selected body profiles. Importing for an
+arbitrary avatar still needs work.
 
 ## Example files and validation status
 

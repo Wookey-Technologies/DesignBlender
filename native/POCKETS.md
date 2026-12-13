@@ -102,8 +102,7 @@ for this 641-point mesh on the 14-core Mac. Across the original measurements
 and this machine, the observed transient range is 1.8782–2.793433 mm. The test
 allows less than 3 mm only while the hard hand target is held; after release
 it still requires less than 1 mm, zero body penetrations, zero crossings and
-the pocket on the chosen side. The 2 mm open-seam check and export limit are
-unchanged.
+the pocket on the chosen side. The 2 mm open-seam check is unchanged.
 
 The coupon starts its generated IDs at 1000 so sorting equal-width point IDs
 when reading a saved document keeps the original mesh. Sorting mixed-width
@@ -126,9 +125,8 @@ library with its own Python wrapper and uses one solver thread.
 
 ## Limits
 
-Sansar v1 [joins the layers at individual stitches](../docs/guide/reference.md#pockets-loops-and-linings).
-Each surface keeps its own edges between stitches so no edge has three faces.
-Sansar v2 keeps the two surfaces separate and
+[Sansar export](../docs/guide/reference.md#pockets-loops-and-linings) keeps
+the two surfaces separate and
 writes each join as stitched pairs without a fold, with the designed gap as each
 pair's rest length. A corner shared by two seams is listed once.
 A path must stay on cloth: split sewing at a panel join or dart opening

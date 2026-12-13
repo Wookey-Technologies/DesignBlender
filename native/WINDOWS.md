@@ -100,7 +100,7 @@ Expect the same garment checks and a clean exit. Then follow the README's
 [drape a T-shirt on the test form](../README.md#try-it-on-a-simple-form).
 Inspect the sleeves, neckline and seams and run **Checks > Check Garment**.
 Save the drape and note the folds as seen from **+Y** (**Ctrl+Numpad 1**).
-Use **File > Export > Sansar Garment (.glb)**. Choose **Version 1** and set
+Use **File > Export > Sansar Garment (.glb)**. Set
 **Garment Faces** to **+Y** for this form. The default **-Y** turns the
 shirt backward. In an empty scene, use **File > Import > glTF 2.0** to
 open the saved GLB. From **+Y**, check that the neckline and folds match

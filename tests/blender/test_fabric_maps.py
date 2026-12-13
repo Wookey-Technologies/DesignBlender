@@ -350,28 +350,27 @@ class FabricMapsTest(unittest.TestCase):
         self.assertIsNone(maps.image(mat, 'normal'))
         self.assertFalse(maps.different_back(mat))
 
-    def test_sansar_both_versions_clip_only_the_masked_fabric(self):
+    def test_sansar_clips_only_the_masked_fabric(self):
         self.settings.fabric_different_back = True
         for slot in maps.CHANNELS:
             maps.set_image(self.mat, slot, self.image())
         self.assertTrue(sansar_textures.matters(self.root, self.g))
         with tempfile.TemporaryDirectory() as folder:
-            for version in ('V1', 'V2'):
-                path = Path(folder, version + '.glb')
-                warnings = sansar_export.export(bpy.context, self.root, str(path), format=version, texture_size=1024)
-                self.assertTrue(any('front fabric' in item for item in warnings))
-                gltf, binary = sansar_glb.read_glb(path.read_bytes())
-                self.assertEqual(len(gltf['images']), 3)
-                self.assertIn('TANGENT', gltf['meshes'][0]['primitives'][0]['attributes'])
-                masked, plain = gltf['materials']
-                self.assertEqual(masked['alphaMode'], 'MASK')
-                self.assertEqual(plain['alphaMode'], 'OPAQUE')
-                self.assertIn('normalTexture', masked)
-                self.assertNotIn('normalTexture', plain)
-                self.assertIn('metallicRoughnessTexture', masked['pbrMetallicRoughness'])
-                self.assertNotIn('metallicRoughnessTexture', plain['pbrMetallicRoughness'])
-                data = sansar_glb.buffer_view_bytes(gltf, binary, gltf['images'][0]['bufferView'])
-                self.assertEqual(data[25], 6)
+            path = Path(folder, 'garment.glb')
+            warnings = sansar_export.export(bpy.context, self.root, str(path), texture_size=1024)
+            self.assertTrue(any('front fabric' in item for item in warnings))
+            gltf, binary = sansar_glb.read_glb(path.read_bytes())
+            self.assertEqual(len(gltf['images']), 3)
+            self.assertIn('TANGENT', gltf['meshes'][0]['primitives'][0]['attributes'])
+            masked, plain = gltf['materials']
+            self.assertEqual(masked['alphaMode'], 'MASK')
+            self.assertEqual(plain['alphaMode'], 'OPAQUE')
+            self.assertIn('normalTexture', masked)
+            self.assertNotIn('normalTexture', plain)
+            self.assertIn('metallicRoughnessTexture', masked['pbrMetallicRoughness'])
+            self.assertNotIn('metallicRoughnessTexture', plain['pbrMetallicRoughness'])
+            data = sansar_glb.buffer_view_bytes(gltf, binary, gltf['images'][0]['bufferView'])
+            self.assertEqual(data[25], 6)
 
     def test_background_bake_skips_orphan_left_by_converting_a_painted_map(self):
         painted = self.image(data=False)

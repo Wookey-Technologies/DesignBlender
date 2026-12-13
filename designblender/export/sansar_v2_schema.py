@@ -6,6 +6,9 @@ import re
 
 from .sansar_glb import GlbError
 
+MAX_PARTICLES = 50_000
+MAX_TRIANGLES = 100_000
+
 FIELDS = {
     'root': ('schemaVersion mesh particleCount fabrics pieces',
              'body triangleRestScale seams folds attachments layer exporter'),
@@ -62,7 +65,7 @@ def metadata(ext):
     require(type(ext['schemaVersion']) is int and ext['schemaVersion'] == 2,
             'SANSAR_cloth: schemaVersion must be 2.')
     require(type(ext['mesh']) is int and ext['mesh'] == 0, 'SANSAR_cloth: mesh must be 0.')
-    number(ext['particleCount'], 1, 50000, 'particleCount; increase particle distance', integer=True)
+    number(ext['particleCount'], 1, MAX_PARTICLES, 'particleCount; increase particle distance', integer=True)
     for key in ('fabrics', 'pieces', 'seams', 'folds', 'attachments'):
         items = ext.get(key, [])
         require(isinstance(items, list), f'{key}: expected a list.')

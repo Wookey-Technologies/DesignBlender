@@ -11,7 +11,7 @@ import designblender
 from designblender import solver
 from designblender.blender import drape_record, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
-from designblender.core import colorways, document as d, lines, meshing, shaping, sizes, stitches
+from designblender.core import colorways, document as d, elastic, lines, meshing, sewing, shaping, sizes, stitches
 from designblender.export import sansar_glb as glb, sansar_v2, sansar_v2_check
 from designblender.solver.runner import STEP
 from blender.test_sansar_export import _closed_tube_garment, _tube_positions, _datablock_counts
@@ -87,10 +87,35 @@ class BlenderExportTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
 
     def read(self, path):
-        data = path.read_bytes()
-        saved = sansar_v2_check.check(data)
-        _, binary = glb.read_glb(data)
-        return saved, saved['extensions']['SANSAR_cloth'], sansar_v2_check.Accessors(saved, binary)
+        access = sansar_v2_check.read_checked(path.read_bytes())
+        return access.doc, access.doc['extensions']['SANSAR_cloth'], access
+
+    def test_welded_cuff_keeps_the_elastic_rim_and_the_sewn_side(self):
+        g = d.new_garment('Cuff')
+        g.particle_distance = .02
+        panel = add_rectangle(g, 'Wrap', .24, .16)
+        side, rim, other = panel.outline[1:]
+        sewing.add_seam(g, [d.Span(side.id)], [d.Span(other.id, 1, 0)])
+        elastic.set_edges(g, [rim.id, side.id])
+        mesh = meshing.build(g, cdt)
+        angle = mesh.rest[:, 0] * 2 * np.pi / .24
+        points = np.column_stack((.038 * np.cos(angle), .038 * np.sin(angle), mesh.rest[:, 1]))
+        root = store.create(bpy.context, g)
+        shape_object.show(root, mesh, points)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'cuff.glb')
+            sansar_export.export(bpy.context, root, str(path))
+            _, ext, access = self.read(path)
+        self.assertEqual(len(ext['attachments']), 2)
+        loop, run = sorted(ext['attachments'], key=lambda item: not item['closed'])
+        self.assertEqual([item['kind'] for item in (loop, run)], ['elastic', 'elastic'])
+        self.assertTrue(loop['closed'])
+        self.assertFalse(run['closed'])
+        top, down = [access.read(item['particles']) for item in (loop, run)]
+        self.assertEqual(len(top), len(mesh.edge_vertices[rim.id]) - 1)
+        self.assertEqual(len(down), len(mesh.edge_vertices[side.id]))
+        self.assertEqual(set(down), set(access.read(ext['seams'][0]['particles'])))
+        self.assertEqual(len(set(top) & set(down)), 1)
 
     def test_damping_matches_free_cloth(self):
         g = d.new_garment('Free cloth')
@@ -110,7 +135,7 @@ class BlenderExportTest(unittest.TestCase):
         shape_object.show(root, mesh, sim.positions())
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'sheet.glb')
-            sansar_export.export(bpy.context, root, str(path), format='V2')
+            sansar_export.export(bpy.context, root, str(path))
             damping = self.read(path)[1]['fabrics'][0]['damping']
             self.assertAlmostEqual(np.exp(-damping * STEP), retained)
 
@@ -141,7 +166,7 @@ class BlenderExportTest(unittest.TestCase):
         before = _datablock_counts()
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'all.glb')
-            warnings = sansar_export.export(bpy.context, root, str(path), format='V2', texture_size=1024)
+            warnings = sansar_export.export(bpy.context, root, str(path), texture_size=1024)
             self.assertEqual(_datablock_counts(), before)
             saved, ext, access = self.read(path)
             self.assertEqual(ext['schemaVersion'], 2)
@@ -192,13 +217,13 @@ class BlenderExportTest(unittest.TestCase):
                 g = sizes.at_size(original, size)
                 root, mesh = show(g)
                 path = Path(folder, size + '.glb')
-                sansar_export.export(bpy.context, root, str(path), format='V2', texture_size=1024)
+                sansar_export.export(bpy.context, root, str(path), texture_size=1024)
                 saved, ext, access = self.read(path)
                 base_rest = access.read(saved['meshes'][0]['primitives'][0]['attributes']['_SANSAR_REST'])
                 rest_widths.append(np.ptp(base_rest[:, 0]))
                 shape_object.find(root).scale = (-1.5, 1.5, 1.5)
                 mirror_path = path.with_stem(size + '-mirror')
-                sansar_export.export(bpy.context, root, str(mirror_path), format='V2', texture_size=1024, colorway=look)
+                sansar_export.export(bpy.context, root, str(mirror_path), texture_size=1024, colorway=look)
                 mirrored, changed, read = self.read(mirror_path)
                 self.assertEqual(changed['pieces'], ext['pieces'])
                 self.assertNotEqual(glb.buffer_view_bytes(saved, access.binary, saved['images'][0]['bufferView']),
@@ -225,12 +250,12 @@ class BlenderExportTest(unittest.TestCase):
             path.write_bytes(b'existing garment')
             with patch.object(sansar_v2_check, 'check', side_effect=glb.GlbError('forced final check')) as validate:
                 with self.assertRaisesRegex(sansar_export.ExportError, 'forced final check'):
-                    sansar_export.export(bpy.context, root, str(path), format='V2')
+                    sansar_export.export(bpy.context, root, str(path))
                 validate.assert_called_once()
             self.assertEqual(path.read_bytes(), b'existing garment')
             shape_object.find(root).location = (101, 0, 0)
             with self.assertRaisesRegex(sansar_export.ExportError, '100 m'):
-                sansar_export.export(bpy.context, root, str(path), format='V2')
+                sansar_export.export(bpy.context, root, str(path))
             self.assertEqual(path.read_bytes(), b'existing garment')
             self.assertEqual(list(Path(folder).iterdir()), [path])
 
@@ -255,41 +280,25 @@ class BlenderExportTest(unittest.TestCase):
                     return result
                 with self.subTest(message=message), patch.object(sansar_v2, 'prepare', side_effect=changed):
                     with self.assertRaisesRegex(sansar_export.ExportError, message):
-                        sansar_export.export(bpy.context, root, str(path), format='V2')
+                        sansar_export.export(bpy.context, root, str(path))
                 self.assertEqual(path.read_bytes(), b'original')
 
-    def test_v1_default_bytes_survive_v2_export_and_body_is_optional(self):
-        g = _closed_tube_garment(.1)
-        root, _ = show(g)
-        with tempfile.TemporaryDirectory() as folder:
-            first, second = Path(folder, 'v1.glb'), Path(folder, 'v2.glb')
-            sansar_export.export(bpy.context, root, str(first))
-            before = first.read_bytes()
-            sansar_export.export(bpy.context, root, str(second), format='V2')
-            drape_record.clear(shape_object.find(root).data)
-            sansar_export.export(bpy.context, root, str(second), format='V2')
-            self.assertNotIn('body', self.read(second)[1])
-            sansar_export.export(bpy.context, root, str(first), format='V1')
-            self.assertEqual(first.read_bytes(), before)
-            glb.verify_garment_glb(before)
-
-    def test_format_choice_in_panel_and_operator(self):
-        settings = bpy.context.scene.designblender_sansar
-        self.assertEqual(settings.format, 'V1')
-        prop = settings.bl_rna.properties['format']
-        self.assertEqual([i.name for i in prop.enum_items], ['Version 1 (current Sansar)', 'Version 2 (draft)'])
-        dialog = bpy.ops.designblender.export_sansar.get_rna_type().properties['format']
-        for choice in (prop, dialog):
-            for text in (choice.description, choice.enum_items['V2'].description):
-                self.assertIn('Use version 1 for Sansar', text)
-                self.assertIn('Version 2 passed the reader tests', text)
-                self.assertIn('Client support is unverified', text)
-        from blender.test_sansar_export import SansarExportBlenderTest
-        # The existing panel layout check exercises the default controls.
-        SansarExportBlenderTest.test_sansar_panel_uses_property_split(self)
+    def test_operator_ignores_old_scene_settings_and_body_is_optional(self):
         root, _ = show(_closed_tube_garment(.1))
+        settings = bpy.context.scene.designblender_sansar
+        # Blender stores enum items by number in saved scenes.
+        settings['format'] = 0
+        settings['fabric'] = 3
+        for props in (settings.bl_rna.properties, bpy.ops.designblender.export_sansar.get_rna_type().properties):
+            self.assertNotIn('format', props)
+            self.assertNotIn('fabric', props)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'operator.glb')
-            self.assertEqual(bpy.ops.designblender.export_sansar(filepath=str(path), format='V2'), {'FINISHED'})
-            self.assertEqual(self.read(path)[1]['schemaVersion'], 2)
-            self.assertEqual(settings.format, 'V2')
+            self.assertEqual(bpy.ops.designblender.export_sansar(filepath=str(path)), {'FINISHED'})
+            ext = self.read(path)[1]
+            self.assertEqual(ext['schemaVersion'], 2)
+            self.assertEqual(ext['fabrics'][0]['density'], store.load(root).fabrics[0].density)
+            self.assertIn('body', ext)
+            drape_record.clear(shape_object.find(root).data)
+            sansar_export.export(bpy.context, root, str(path))
+            self.assertNotIn('body', self.read(path)[1])

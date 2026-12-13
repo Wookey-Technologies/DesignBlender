@@ -219,11 +219,10 @@ class CheckToolsTest(unittest.TestCase):
         finished_mesh.show(root, False)
         check_tools.clear_state()
         with tempfile.TemporaryDirectory() as folder:
-            for version in ('V1', 'V2'):
-                path = os.path.join(folder, version + '.glb')
-                warnings = sansar_export.export(bpy.context, root, path, format=version)
-                self.assertTrue(any(finding.message in warning for warning in warnings), warnings)
-                self.assertTrue(obj.hide_viewport)
+            path = os.path.join(folder, 'garment.glb')
+            warnings = sansar_export.export(bpy.context, root, path)
+            self.assertTrue(any(finding.message in warning for warning in warnings), warnings)
+            self.assertTrue(obj.hide_viewport)
         np.testing.assert_array_equal(shape_object.read(cloth).positions, drape)
         np.testing.assert_allclose(finish_clearance.shape(obj.data), hand, atol=1e-7)
 
