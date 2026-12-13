@@ -79,6 +79,16 @@ connected group; held groups must have a stalled center of mass. Fresh contacts,
 local swept limits and the element path check guard these corrections. No timestep,
 gravity, air drag or user speed setting changes.
 
+## Collision body order
+
+Blender can enumerate the same polygons in a different order each time it
+creates a mesh. Face IDs break ties in the bounding volume hierarchy, and
+vertex normals accumulate contributions in face order. The Blender reader
+records a permutation by the three vertex indices of each triangle, sorted
+from lowest to highest. The adapter applies it to the rows sent to the
+solver. Winding, vertex indices and the mesh used for saved fingerprints
+stay unchanged.
+
 ## Sewing straight edges
 
 Version 31 shares the pull when sewing straight edges around a stationary
@@ -96,6 +106,32 @@ The correction skips pinned pairs and guided folds. A seam with a curve, designe
 gap or angle keeps its own path, as do runs that share its corners,
 even when the angled seam has only two samples.
 The usual contact and strain limits apply to the whole move.
+
+Version 39 draws a band and its panel together early when the side seams
+pull them across a lining. Otherwise the free edge of the lining beside
+a zipper can slip through the opening and block the weld.
+
+The opening must be narrow along the whole straight join, at most a tenth
+of its length. Measuring against the full span keeps this check independent
+of stitch spacing. At one end, straight side seams of at least three pairs
+must pull both corners. Their far ends must reach narrow joins between
+layers. If the side pull exceeds the span of a layer join, the cloth needs
+room to slide and keeps its usual timing.
+
+With both ends of a layer join pulled, the solver counts the combined
+pull up to the length of that join. With one end open, as on a partly
+closed zipper, it counts only the moving edge's half of the pull. The
+band closes over the fraction of sewing time needed to cover its widest
+gap at that pace, taking at least 5% of the time. The stitches between
+layers keep their usual timing.
+
+On a side pulling such a join, the interior stitches share the pull even
+when both corners slide with the lining. If both corners at the other end
+of the join have no side stitches, the solver guides each along the pull
+from its attached end. It takes up half the lag behind that end's share
+of the motion, leaving sideways motion free. The per-step limit falls
+from 1 mm to zero as sewing finishes. Contact, stretch and crossing checks
+still apply before welding.
 
 ## Sewing under a fold
 

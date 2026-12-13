@@ -12,7 +12,7 @@ from . import SolverError, components
 from ..core import cloth_scale
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 37  # must equal dbs_version() in native/capi.cpp
+_VERSION = 39  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -247,7 +247,10 @@ class _Simulation:
         try:
             for body in bodies:
                 b, t = len(body.positions), len(body.triangles)
-                xyz, ids = self._points(body.positions, b), _array(body.triangles, np.uint32, t, 3)
+                faces = body.triangles
+                if body.collision_order is not None:
+                    faces = faces[body.collision_order]
+                xyz, ids = self._points(body.positions, b), _array(faces, np.uint32, t, 3)
                 self._call("add_body", xyz.ctypes.data, b, ids.ctypes.data, t)
             self._call("set_cloth", positions.ctypes.data, rest.ctypes.data, locked.ctypes.data, n,
                        triangles.ctypes.data, metric.ctypes.data, m, fabric_ids.ctypes.data,

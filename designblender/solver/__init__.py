@@ -36,6 +36,7 @@ class Body:
 
     positions: np.ndarray  # (n, 3)
     triangles: np.ndarray  # (m, 3)
+    collision_order: np.ndarray | None = None  # stable face indices when the source enumerates faces arbitrarily
 
 
 @dataclass(frozen=True)

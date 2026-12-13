@@ -169,10 +169,10 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
             for(auto v:ids){bendEntries.emplace_back(v,id);for(auto w:ids)if(v!=w)links.emplace_back(v,w);}
         }
     }
-    findStraightStitches(arrangement);
     std::sort(topology.stitched.begin(),topology.stitched.end());
     topology.stitched.erase(std::unique(topology.stitched.begin(),topology.stitched.end()),topology.stitched.end());
     participation=makeCsr(checkedIndex(n),std::move(participationEntries));
+    findStraightStitches(arrangement);
     bendParticipation=makeCsr(checkedIndex(n),std::move(bendEntries));
     topology.seamNeighbors=makeCsr(checkedIndex(n),std::move(links));topology.cook();
     topology.cookRestContacts();
