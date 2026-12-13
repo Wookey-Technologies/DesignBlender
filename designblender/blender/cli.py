@@ -11,7 +11,7 @@ import bpy
 
 from .. import api
 from ..export.sansar import DEFAULT_FACING
-from . import saved_files, state, store
+from . import mannequin_tools, saved_files, state, store
 from .cli_commands import CATALOG, COMMANDS, NAMES, VIEWS, UsageError, parse, read_json, validate
 from .cli_help import help_page, search
 
@@ -71,7 +71,8 @@ def _template(starter):
     placement = "auto"
     if starter in CATALOG["around_body"]:
         placement = dict(mode="around_body", start=[.1, 0, .2], end=[.1, 0, 0])
-    return dict(body="body.blend", starter=starter, placement=placement, measurements={}, edits=[],
+    measurements = dict(ease=.14, shaping=0) if starter == "shirt" else {}
+    return dict(body="mannequin:female", starter=starter, placement=placement, measurements=measurements, edits=[],
                 simulate=dict(quality="Preview"), render=dict(size=800), facing=DEFAULT_FACING,
                 output="build/" + starter)
 
@@ -150,10 +151,15 @@ def _build_inputs(spec, path):
     body = spec.get("body")
     if isinstance(body, str):
         body = spec["body"] = dict(source=body)
-    if isinstance(body, dict) and isinstance(body.get("source"), str) and body["source"]:
-        source = path.parent / Path(body["source"]).expanduser()
-        body["source"] = str(source)
-        inputs.append(source)
+    if isinstance(body, dict):
+        source = body.get("source")
+        name = mannequin_tools.source_name(source)
+        if name is not None or "mannequin" in body:
+            inputs.append(mannequin_tools.LIBRARY)
+        if name is None and isinstance(source, str) and source:
+            source = path.parent / Path(source).expanduser()
+            body["source"] = str(source)
+            inputs.append(source)
     scene = None
     if isinstance(spec.get("document"), str) and spec["document"]:
         document = (path.parent / Path(spec["document"]).expanduser()).resolve()

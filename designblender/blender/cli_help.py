@@ -11,9 +11,12 @@ from .cli_commands import CATALOG, COMMANDS, EXIT_CODES, NAMES, UsageError
 
 TOPICS = {
     "spec": """Save 'designblender spec template tshirt' to a JSON file. Paths are relative to that file.
-body       Required OBJ or blend path, or {"source":"model.blend","object_name":"Skin"}.
+body       Required. Use "mannequin:female" (template default) or "mannequin:male" without a file.
+           Or give an OBJ or blend path, or {"source":"model.blend","object_name":"Skin"}.
 starter    ID from catalog starters. Optional measurements, fabric and placement as in help new.
            Replace any sample start and end points with points on your mesh.
+           The button-front shirt template uses a straight cut and 14 cm of ease.
+           Clear measurements to use the fitted values for your body.
 document   Instead of a starter and its options, give a garment document object or JSON file path.
            To keep Around Body placement use the session's document.json beside its matching
            scene.blend. A standalone document starts with the garment root at the origin.
@@ -29,7 +32,7 @@ Example   designblender build shirt.json""",
     "sessions": """Start a new folder or reopen it. Run one command at a time.
 Running new again adds a garment. Earlier garments may block simulation.
 For a fresh draft use body.use and new in a new folder.
-designblender session fit body.use model.blend
+designblender session fit body.use --mannequin female
 designblender session fit new tshirt --placement guides
 designblender session fit edit '[{"op":"set_particle_distance","distance":0.06}]'
 designblender session fit simulate
@@ -51,6 +54,9 @@ Example   designblender session fit measure --sections '[{"point":[0,0,1],"norma
     "bodies": """Choose a mesh in any pose, size or direction. Check bounds_m and collision repairs.
 Use move-to-body to transfer a drape. Leave the original body selected and give the new mesh
 name or single-mesh file. Add --grade to resize the pattern. Run simulate and check next.
+Use body.use --mannequin female or --mannequin male to add a rigged body at the cursor.
+In a spec use "body":"mannequin:female" or "body":"mannequin:male". See catalog mannequins.
+For your own file try body.use model.blend --object-name Skin.
 auto tries human guides where supported. Inspect placement_used. Use guides to require a fit.
 Guides support """ + ", ".join(CATALOG["guides"]) + """.
 For other bodies try cursor and place_piece, or wrap a limb, neck or tail with around_body.
@@ -58,6 +64,7 @@ Give a world start and optional end near the skin. Attach a ring if the cloth sl
 Around Body supports """ + ", ".join(CATALOG["around_body"]) + """.
 Use catalog measurements <starter> for units. Use true or false without quotes for pockets.
 Tube panels range from 2 to 6.
+For shirt, shaping goes from 0 for straight sides to 1 for a fitted waist and sleeves.
 Poncho style is round or square. Leave out overrides to keep fitted measurements.
 Example   designblender session fit new tube --placement '{"mode":"around_body","start":[0.1,0,0.2],"end":[0.1,0,0]}'""",
     "quality": """Preview is coarse for quick trials. Normal uses garment spacing. Final resolves finer folds.
@@ -165,6 +172,8 @@ def _entries():
         yield "starter", key, description, "new", label
         for field, info in CATALOG["starters"][key]["measurements"].items():
             yield "measurement", field, f"{key} default {info['default']} {info['unit']}", "catalog", ""
+    for name in CATALOG["mannequins"]:
+        yield "mannequin", "mannequin:" + name, "body.use --mannequin " + name, "bodies", ""
     for name in CATALOG["fabrics"]:
         yield "fabric", name, "Fabric preset", "new", ""
     for key, fix in CATALOG["finding_codes"].items():

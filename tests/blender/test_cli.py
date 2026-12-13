@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import hashlib
 import inspect
 import json
 import os
@@ -47,6 +48,24 @@ class CommandTest(unittest.TestCase):
         status, page = cli.run(["spec", "template", "tube", "--help", "--json"])
         self.assertEqual(status, 0)
         self.assertEqual(page, cli.run(["help", "spec.template", "--json"])[1])
+
+    def test_mannequins_in_template_catalog_and_help(self):
+        self.assertEqual(cli.run(["spec.template", "tshirt"])[1]["body"], "mannequin:female")
+        shirt = cli.run(["spec.template", "shirt"])[1]
+        self.assertEqual(shirt["body"], "mannequin:female")
+        self.assertEqual(shirt["measurements"], {"ease": .14, "shaping": 0})
+        self.assertEqual(shirt["simulate"]["quality"], "Preview")
+        measurements = cli.run(["catalog", "measurements", "shirt"])[1]["result"]["measurements"]
+        self.assertEqual(measurements["shaping"]["unit"], "ratio")
+        self.assertCountEqual(cli.run(["catalog", "mannequins"])[1]["result"]["mannequins"], ["female", "male"])
+        self.assertIn("--mannequin", cli.run(["help", "body.use"])[1])
+        for kind in ("female", "male"):
+            source = "mannequin:" + kind
+            self.assertIn(source, cli.run(["help", "spec"])[1])
+            match = cli.run(["search", source, "--json"])[1]["matches"][0]
+            self.assertEqual(match["name"], source)
+            self.assertIn("--mannequin", cli.run(["help", match["topic"]])[1])
+        self.assertEqual(cli.run(["body.use", "--mannequin", "unknown"])[0], 2)
 
     def test_facing_matches_exporter(self):
         self.assertEqual(cli.run(["spec", "template", "tube"])[1]["facing"], sansar.DEFAULT_FACING)
@@ -166,7 +185,8 @@ class LauncherTest(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.folder = Path(folder.name)
         guide = (ROOT / "docs/guide/agents.md").read_text(encoding="utf-8").split("## Command line")[1]
-        setup, *cls.examples = re.findall(r"```sh\n(.*?)```", guide, re.S)
+        shirt, setup, tail = re.findall(r"```sh\n(.*?)```", guide, re.S)
+        cls.examples = [shirt, tail]
         args = shlex.split(setup)[1:]
         subprocess.run([bpy.app.binary_path, *args[:-1], ROOT / args[-1]], cwd=cls.folder, check=True)
         for line, data in zip(cls.examples, re.findall(r"```json\n(.*?)```", guide, re.S), strict=True):
@@ -189,14 +209,34 @@ class LauncherTest(unittest.TestCase):
 
     def draft(self, name, example):
         job = json.loads((self.folder / f"build/{example}.json").read_text())
-        self.invoke("session", name, "body.use", "build/" + job["body"])
+        source = job["body"]
+        if source.startswith("mannequin:"):
+            body = self.invoke("session", name, "body.use", "--mannequin", source.removeprefix("mannequin:"))
+            self.assertEqual(body["result"]["name"], "Female")
+        else:
+            self.invoke("session", name, "body.use", "build/" + source)
         placement = job["placement"]
         if isinstance(placement, dict):
             (self.folder / "placement.json").write_text(json.dumps(placement))
             placement = "@placement.json"
-        self.invoke("session", name, "new", job["starter"], "--placement", placement)
+        args = ["--placement", placement]
+        if "measurements" in job:
+            (self.folder / "measurements.json").write_text(json.dumps(job["measurements"]))
+            args.extend(["--measurements", "@measurements.json"])
+        self.invoke("session", name, "new", job["starter"], *args)
         (self.folder / "operations.json").write_text(json.dumps(job["edits"]))
         return self.invoke("session", name, "edit", "@operations.json")["result"]["document"]
+
+    def test_sample_animal_coordinates(self):
+        with bpy.data.libraries.load(str(self.folder / "build/animal.blend")) as (_, loaded):
+            loaded.objects = ["Animal"]
+        animal, = loaded.objects
+        self.addCleanup(bpy.data.batch_remove, [animal, animal.data])
+        points = np.array([v.co[:] for v in animal.data.vertices])
+        self.assertEqual(len(points), 11888)
+        rounded = np.rint(points * 1e5).astype("<i4")
+        self.assertEqual(hashlib.sha256(rounded.tobytes()).hexdigest(),
+                         "26479d994c500fb7c8a1882c4504fbcb51ae4491578f92eac11f214a0c2757e3")
 
     def test_guide_builds(self):
         self.assertEqual(len(self.examples), 2)
@@ -205,7 +245,10 @@ class LauncherTest(unittest.TestCase):
             report = self.invoke(command, path)
             folder = (self.folder / path).with_suffix("")
             self.assertEqual(json.loads((folder / "report.json").read_text()), report)
+            self.assertTrue(report["result"]["use_body"]["closed"])
+            self.assertFalse(report["result"]["use_body"]["repairs"])
             self.assertTrue(report["result"]["simulate"]["settled"])
+            self.assertTrue(report["result"]["measure"]["girths"][0]["complete"])
             for view in ("front", "side", "back", "three_quarter", "pattern"):
                 self.assertTrue((folder / (view + ".png")).read_bytes().startswith(b"\x89PNG"))
             cloth = sansar_v2_check.check((folder / "cloth.glb").read_bytes())["extensions"]["SANSAR_cloth"]
@@ -240,7 +283,7 @@ class LauncherTest(unittest.TestCase):
     def test_direct_build_ignores_loaded_garment(self):
         self.draft("sloping", "tail")
         document = self.draft("horizontal", "shirt")
-        spec = dict(body="build/person.blend", document=document, render=dict(views="front", size=64))
+        spec = dict(body="mannequin:female", document=document, render=dict(views="front", size=64))
         (self.folder / "direct.json").write_text(json.dumps(spec))
         result = self.folder / "response.json"
         base = [bpy.app.binary_path, "-b", "--factory-startup", "--disable-autoexec", "sloping/scene.blend",
@@ -292,12 +335,8 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("new folder", cli.run(["help", "session"])[1])
 
     def test_session_across_processes(self):
-        job = json.loads((self.folder / "build/shirt.json").read_text())
-        self.invoke("session", "fit", "body.use", "build/person.blend")
-        self.invoke("session", "fit", "new", job["starter"], "--placement", job["placement"])
-        (self.folder / "edits.json").write_text(json.dumps(job["edits"]))
-        edited = self.invoke("session", "fit", "edit", "@edits.json")
-        self.assertEqual(edited["result"]["document"], json.loads((self.folder / "fit/document.json").read_text()))
+        document = self.draft("fit", "shirt")
+        self.assertEqual(document, json.loads((self.folder / "fit/document.json").read_text()))
         scene = self.folder / "fit/scene.blend"
         before = scene.read_bytes()
         limit = self.invoke("session", "fit", "simulate", "--max-steps", "1", status=1)
