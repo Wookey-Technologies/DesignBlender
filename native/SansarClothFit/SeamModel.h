@@ -79,6 +79,7 @@ class SeamModel {
         Vec3 along,radius,tangent,slide;
         double travel=0;
         bool retract=false;
+        double bandStiffness=0;
     };
     std::vector<FoldGuide> folds;
     Csr lifted;

@@ -44,7 +44,9 @@ static bool canRetract(const Topology& t,const Soa3& x,const std::vector<uint32_
     }
     // Only measure depth across the sewn span. An unsewn tab can
     // have corners with no hinge neighbor even on a single row.
-    double margin=1e-6*(last-first);
+    // A corner level with the end of the hinge still counts if its
+    // thickness overlaps the span, even when placement moves it just past.
+    double margin=std::max(1e-6*(last-first),t.meshes[t.vertexMesh[panel.front()]].halfThickness);
     for(auto v:panel)if(!hinge[v]){
         double along=dot(axis,x.get(v)-origin);
         if(along<first-margin||along>last+margin)continue;
@@ -82,12 +84,13 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
         grow(panel,seen);
         if(std::any_of(panel.begin(),panel.end(),[&](auto v){return fixed[v]||(!folds.empty()&&folds[v].anchor!=invalidId);}))continue;
         for(auto v:panel)member[v]=1;
-        bool blocked=std::any_of(stitches.begin(),stitches.end(),[&](const auto& s){
-            return !s.side && !folded(chains[s.chain]) && stitchThrough(t,x,faces,s,member);
-        });
+        std::set<uint32_t> blocked;
+        for(const auto& s:stitches)
+            if(!s.side&&!folded(chains[s.chain])&&!blocked.count(s.chain)&&stitchThrough(t,x,faces,s,member))
+                blocked.insert(s.chain);
         bool retract=false;
         auto before=anchors.size();
-        if(blocked)for(const auto& h:bends){
+        if(!blocked.empty())for(const auto& h:bends){
             if(!folded(chains[h.chain]))continue;
             bool first=member[h.vertices[8]];
             if(first==bool(member[h.vertices[9]]))continue;
@@ -118,6 +121,33 @@ bool SeamModel::guideFolds(const Topology& t,const Soa3& x,const Bvh& faces) {
                 if(g.anchor!=invalidId&&length(r)>=length(x.get(v)-x.get(g.anchor)))continue;
                 auto along=axis*dot(axis,r);
                 g={anchor,along,r-along,cross(axis,r),{},0,retract};
+            }
+        }
+        // A short seam one row from the hinge can twist the stand into
+        // the returning flap. Carry the cloth on both sides of that seam.
+        if(retract)for(auto i=before;i<anchors.size();++i){
+            auto alone=[&](auto v){return participation.offsets[v+1]-participation.offsets[v]==1;};
+            auto v=anchors[i];
+            if(!alone(v))continue;
+            const auto& stitch=stitches[participation.ids[participation.offsets[v]]];
+            if(!blocked.erase(stitch.chain))continue;
+            const auto& c=chains[stitch.chain];
+            if(c.restAngle||c.gap||c.permanent||c.closed||c.a.size()!=2||c.b.size()!=2)continue;
+            if(!alone(c.a[0])||!alone(c.a[1])||!alone(c.b[0])||!alone(c.b[1]))continue;
+            // Use a fraction of the stitch stiffness so longer spans get
+            // the same help. Each spring pulls equally on its two ends.
+            auto carry=[&](auto a,auto b){
+                auto& g=folds[b];
+                auto offset=x.get(b)-x.get(a);
+                if(g.anchor==invalidId||length(offset)<length(g.along))
+                    g={a,offset,{},{},{},0,false,.004*stitch.stiffness};
+            };
+            for(auto* edge:{&c.a,&c.b}){
+                carry(edge->front(),edge->back());
+                for(auto a:*edge)for(auto k=t.neighbors.offsets[a];k<t.neighbors.offsets[a+1];++k){
+                    auto b=t.neighbors.ids[k];
+                    if(!fixed[b])carry(a,b);
+                }
             }
         }
         if(anchors.size()==before)watchFolds=true;
@@ -417,24 +447,31 @@ void SeamModel::guideBlock(uint32_t v,const Soa3& seed,const Soa3& previous,Vec3
         const auto& fold=folds[u];
         Vec3 offset;
         double stiffness;
-        if(!fold.retract){
+        if(fold.bandStiffness){
+            offset=fold.along;
+            stiffness=fold.bandStiffness*std::min(1.,4*release);
+        }else if(!fold.retract){
             double lift=1.25*opening;
             offset=fold.along+fold.radius*std::cos(lift)+fold.tangent*std::sin(lift);
             stiffness=150*release*release;
         }else{
-            // Draw back on a quadratic curve with its control point a
-            // quarter of the way from the hinge to the starting point.
-            double back=1-opening,weight=opening*opening;
+            // Draw back twice as fast as a single row swings so the
+            // incoming panel has room before its stitches shorten.
+            double retract=std::min(1.,6*progress);
+            double back=1-retract,weight=retract*retract;
             double lift=1.25*(release*release*release);
             // Lead the measured lift by at most a fifth of the radius.
             // If contact stops the tip, turn the remaining pull outward.
             auto r=previous.get(u)-previous.get(fold.anchor);
             double up=dot(r,fold.tangent)/std::max(1e-20,dot(fold.radius,fold.radius));
             double rise=std::min(weight*std::sin(lift),std::max(0.,up)+.2);
-            double out=back*back+.5*back*opening+std::sqrt(weight*weight-rise*rise);
+            double out=back*back+.5*back*retract+std::sqrt(weight*weight-rise*rise);
             offset=fold.along+fold.radius*out+fold.tangent*rise;
-            // Lower the flap while the spring can still extend it.
-            stiffness=150*std::min(1.,4*release);
+            // Ease the target back to the current offset. The spring
+            // damps motion at the join without pulling the flap upright.
+            double hold=std::min(1.,4*release);
+            offset=offset*hold+r*(1-hold);
+            stiffness=150;
         }
         auto goal=v==u?previous.get(fold.anchor)+offset:previous.get(u)-offset;
         f+=(goal-point)*stiffness;
