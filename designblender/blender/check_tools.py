@@ -2,6 +2,7 @@
 """3D View Measure tool and garment Checks panel."""
 
 from dataclasses import replace
+import re
 
 import blf
 import bmesh
@@ -246,6 +247,9 @@ def simulation_failure(context):
     """Check the saved cloth, whose vertex numbers may differ from the solver's."""
     global _failure
     root = state.root(context)
+    # Keep native face indices in the log and API, off the recovery panel.
+    simulate._message = re.sub(r'seed (coplanar overlap|clearance) faces \d+ / \d+',
+                               r'\1', simulate._message)
     _failure = (root.session_uid, simulate._message)
     # The run has finished, including any Fit resize. Check Garment reads that result.
     try:

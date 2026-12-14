@@ -46,16 +46,24 @@ def problem_lines(reply):
         code, values = problem["code"], problem["values"]
         message = " ".join(problem["message"].splitlines())
         if "steps" in values and code != "timeout":
-            # Keep the measurement. The second line already gives advice.
-            if code in ("seam_stalled", "triangle_too_small"):
-                reason, unit, _ = message.partition(" mm." if code == "seam_stalled" else " mm².")
-                message = reason + unit
+            if code == "triangle_too_small":
+                names = [f"{p['garment']}, {p['name']} ({p['piece']})" for p in values.get("triangle_pieces", ())]
+                location = values.get("body") or ", ".join(names)
+                message = f"A {values['surface']} triangle is too small."
+                if location:
+                    message += f" Check {location}."
+                if "area_mm2" in values:
+                    message += f" Smallest area {values['area_mm2']:.4g} mm²."
+                message += f" Minimum {values['min_area_mm2']:.9g} mm²."
+            elif code == "seam_stalled":
+                message = message.removesuffix(" Move the pieces or pull the cloth, then Simulate again.")
             message = f"Step {values['steps']}. {message}"
-            if gaps := values.get("seam_gaps"):
+            if code != "triangle_too_small" and (gaps := values.get("seam_gaps")):
                 worst = gaps[0]
                 message += f" ({len(gaps)} open)"
                 if code != "seam_stalled":
-                    message += f" Widest gap on {worst['name']} ({worst['seam']}) is {worst['gap_mm']:.4g} mm."
+                    message += (f" Widest gap on {worst['garment']}, {worst['name']} ({worst['seam']}) "
+                                f"is {worst['gap_mm']:.4g} mm.")
         yield f"[{code}] {message}"
         yield "  " + problem["fix"]
 

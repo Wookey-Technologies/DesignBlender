@@ -5,8 +5,8 @@ import re
 
 import numpy as np
 
-from ..core import document
 from ..core.seam_gaps import MAX_SEAM_GAP, StallHistory
+from ..core.sewing import seam_locations
 from ..solver import sewing
 
 # The runner carries solver errors as text. Read the reported numbers in
@@ -19,27 +19,25 @@ def _measurements(run):
     for member in run.members:
         display = member.sewing
         before = display.measure.measure(run.limit.before[member.region])
-        yield member.root, member.garment, display.measure.seams, before, display.gaps
+        yield member.root, display.locations, display.measure.seams, before, display.gaps
     # A Keep Still seam can block the whole outfit, but has no live display.
     for obstacle in run.obstacles:
         data = obstacle.data
         if data.seams:
             measure = sewing.seam_gaps(data, data.seam_info, range(len(data.seams)))
             gaps = measure.measure(data.positions, MAX_SEAM_GAP * data.working_unit(), sewing=True)
-            yield obstacle.root, document.loads(obstacle.saved), measure.seams, gaps, gaps
+            locations = seam_locations(obstacle.garment, obstacle.chains)
+            yield obstacle.root, locations, measure.seams, gaps, gaps
 
 
 def _seams(run):
     rows, locations = [], {}
-    for root, garment, ids, before, gaps in _measurements(run):
-        owners = garment.edge_owners()
-        seams = {s.id: s for s in garment.seams}
+    # Setup can join the edges before the first pose reaches the display.
+    if not run.runner.steps and run.limit.joined:
+        return rows, locations
+    for root, joins, ids, before, gaps in _measurements(run):
         for i, sid in enumerate(ids):
-            seam = seams[sid]
-            edges = [s.edge for s in seam.a + seam.b]
-            pieces = {owners[e][0].id: owners[e][0].name for e in edges}
-            location = dict(garment=root, seam=sid, name=' and '.join(pieces.values()),
-                            pieces=list(pieces), edges=edges)
+            location = dict(joins[sid], garment=root, seam=sid)
             locations[root, sid] = location
             if not gaps.open[i]:
                 continue
@@ -55,33 +53,45 @@ def _seams(run):
     return sorted(rows, key=lambda row: -row['gap_mm']), locations
 
 
+def _areas(data, surface):
+    if surface == 'pattern':
+        a, b, c = data.metric.transpose(1, 0, 2)
+        twice = np.abs(np.linalg.det(np.stack((b - a, c - a), axis=1)))
+    else:
+        a, b, c = data.positions[data.triangles].transpose(1, 0, 2)
+        twice = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    return twice * 5e5  # twice the area in m² to area in mm²
+
+
 def _small_faces(run, values):
     """Only a refused start still has the exact mesh the solver rejected."""
-    pieces = {}
-    for member in run.members:
+    surface = values['surface']
+    if surface == 'body':
+        if run.bodies:
+            values['body'] = run.body[0]
+            values['area_mm2'] = float(_areas(run.bodies[0], surface).min())
+        return []
+    pieces = []
+    for member in [*run.members, *run.obstacles]:
         data, mesh = member.data, member.mesh_data
-        if values['surface'] == 'cloth':
-            a, b, c = data.positions[data.triangles].transpose(1, 0, 2)
-            areas = np.linalg.norm(np.cross(b - a, c - a), axis=1)
-        else:
-            a, b, c = data.metric.transpose(1, 0, 2)
-            areas = np.abs(np.linalg.det(np.stack((b - a, c - a), axis=1)))
-        areas *= 5e5  # twice the area in m² to area in mm²
+        areas = _areas(data, surface)
         small = areas < values['min_area_mm2']
         if small.any():
             values['area_mm2'] = min(float(areas.min()), values.get('area_mm2', np.inf))
             for index in np.unique(mesh.vertex_piece[data.triangles[small, 0]]):
                 pid = mesh.pieces[index]
-                pieces[pid] = member.garment.piece(pid).name
+                pieces.append(dict(garment=member.root, piece=pid, name=member.garment.piece(pid).name))
     if pieces:
         values['triangle_pieces'] = pieces
-    return list(pieces)
+    return pieces
 
 
 def _timeout(values):
     message = (f"Simulation timed out at step {values['steps']} "
                f"({values['elapsed_s']:.4g} s elapsed, limit {values['timeout_s']:g} s). ")
     if values['sewing_finished']:
+        if not values['steps']:
+            return message + "Sewing finished during setup. Kept the input pose."
         return message + "Sewing finished."
     count = values['open_seams']
     if not count:
@@ -99,7 +109,7 @@ def problem(run, status, error, elapsed, timeout_s):
                   sewing_finished=not rows and run.limit.joined is not False,
                   max_gap_mm=rows[0]['gap_mm'] if rows else 0.)
     code, message = status, error
-    located, pieces = rows, []
+    located, pieces = rows, None
     if status == 'timeout':
         values.update(elapsed_s=elapsed, timeout_s=timeout_s)
         message = _timeout(values)
@@ -110,8 +120,15 @@ def problem(run, status, error, elapsed, timeout_s):
     elif small := _SMALL.search(error):
         code = 'triangle_too_small'
         values.update(surface=small[1], min_area_mm2=float(small[2]))
-        if status == 'refused' and values['surface'] != 'body':
-            pieces = _small_faces(run, values)
+        # Open seams describe progress. They don't identify a bad face.
+        pieces = []
+        if status == 'refused':
+            found = _small_faces(run, values)
+            affected = {(p['garment'], p['piece']) for p in found}
+            pieces = list(dict.fromkeys(p['piece'] for p in found))
+            located = [row for row in rows if any((row['garment'], p) in affected for p in row['pieces'])]
+        elif values['surface'] == 'body':
+            located = []
     else:
         for info in run.combined.seam_info:
             if not error.startswith(info.stop_prefix):
@@ -126,7 +143,7 @@ def problem(run, status, error, elapsed, timeout_s):
             if gap := re.match(_NUMBER, error.removeprefix(info.stop_prefix)):
                 values['gap_mm'] = float(gap[0])
             break
-    if not pieces:
+    if pieces is None:
         pieces = list(dict.fromkeys(p for row in located for p in row['pieces']))
     return dict(code=code, message=message, values=values,
                 seams=[row['seam'] for row in located],

@@ -31,7 +31,7 @@ _FIX = {
     "unsettled": "Simulate on a body until the cloth settles.",
     "refused": "Check placement, scene units and the collision body before retrying.",
     "failed": "Check the last pose for crossings and blocked seams.",
-    "triangle_too_small": "Remove collapsed faces or try a coarser particle spacing on the cloth.",
+    "triangle_too_small": "Repair tiny faces on the named surface. For cloth, try coarser particle spacing.",
     "seam_stalled": "Clear the stitch path and move the pieces closer together.",
     "timeout": "Increase timeout_s if seams are closing or the cloth is settling. Otherwise check placement.",
     "step_limit": "Inspect the seams and increase max_steps if they are closing.",
@@ -42,9 +42,13 @@ _QUALITY = tuple(name for name, _, _ in simulation._CHOICES if name != "CUSTOM")
 
 
 def _problem(code, message, *, pieces=(), seams=(), edges=(), values=None):
+    values = values or {}
+    fix = _FIX.get(code, "Check the arguments and correct the reported problem.")
+    if code == "triangle_too_small" and values.get("surface") == "body":
+        fix = "Remove tiny faces or simplify the body's collision mesh, then choose the repaired body."
     return dict(code=code, severity="error", message=message,
                 where=dict(pieces=list(pieces), seams=list(seams), edges=list(edges)),
-                values=values or {}, fix=_FIX.get(code, "Check the arguments and correct the reported problem."))
+                values=values, fix=fix)
 
 
 def _reply(result=None, *, problems=(), warnings=(), artifacts=()):

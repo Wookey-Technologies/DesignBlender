@@ -23,7 +23,7 @@ previous pose on disk. A build saves the reply in `report.json`.
 
 | Drape code | What to check |
 | --- | --- |
-| `triangle_too_small` | Check `values.surface` and `min_area_mm2`. Remove collapsed faces or try coarser cloth spacing. |
+| `triangle_too_small` | Compare `area_mm2` with `min_area_mm2` when available. For `values.surface` of `body`, repair the collision mesh. For cloth, check each garment and piece in `triangle_pieces` and try coarser spacing. |
 | `seam_stalled` | Read `values.gap_mm`. Clear the stitch path and move the named pieces closer. |
 | `timeout` | Compare `elapsed_s` with `timeout_s`. Check `steps`, `sewing_finished` and `open_seams` in `values`. |
 | `step_limit` | Check progress before raising `max_steps`. |

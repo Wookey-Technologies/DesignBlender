@@ -205,7 +205,10 @@ what to try. The problem code can be more specific than the run's `state`.
 For example, a `triangle_too_small` problem can occur at startup (`refused`)
 or after many steps (`failed`). `values.min_area_mm2` is the solver's limit.
 When the submitted mesh contains a face below the limit, `area_mm2` gives
-the smallest measured area and `triangle_pieces` maps piece IDs to names.
+the smallest measured area. For a `body` surface, repair the collision mesh
+named in `values.body`. For cloth or pattern faces, each entry in
+`values.triangle_pieces` gives the garment, piece ID (`piece`) and name.
+This includes Keep Still garments. Piece IDs can repeat across garments.
 A failure inside a step can leave only the previous pose to inspect.
 
 `where` uses pattern IDs. For `seam_stalled` it identifies the blocked
@@ -213,11 +216,15 @@ join and `values.gap_mm` gives the gap reported by the solver. For a
 timeout, `where` covers all open seams. `values.steps`, `sewing_finished`,
 `open_seams` and `max_gap_mm` describe the last complete pose. Each entry
 in `values.seam_gaps` gives the garment, seam ID, piece names, piece and
-edge IDs, largest gap in mm and recent progress, widest gap first.
+edge IDs, largest gap in mm and recent progress, widest gap first. Only
+the closed part of a zipper is sewn. A gap alone does not locate a bad face.
 
 A timeout reports `elapsed_s` at the stop request and the `timeout_s`
 limit. Setup counts toward the limit. The call waits for any native step
-in progress. Check `closing` on the widest seam before extending the run.
+in progress. At step zero the input pose stays visible. If the solver
+already joined the seams during setup, `sewing_finished` is true and
+those starting gaps are omitted. Check `closing` on the widest seam before
+extending the run.
 It is true when the maximum or mean gap has shrunk by more than 2% over
 the last one to two seconds of cloth motion, or since the start on a
 short run. With less progress it is false after one cloth second and
@@ -257,7 +264,7 @@ also need a new drape.
 | `finished_crossing`, `finished_layers` | Enable the finished object and check thickness, clearance and layers. |
 | `missing_pieces` | Place all active pieces in 3D. |
 | `unknown_starter` | Pick an ID from the catalog. |
-| `triangle_too_small` | Check the named surface for collapsed faces. Try a larger Particle Distance on the cloth. |
+| `triangle_too_small` | For a body, repair tiny faces on the collision mesh. For cloth, check the named pieces and try a larger Particle Distance. |
 | `seam_stalled` | Check the paired ends and stitch path. Move the pieces closer together. |
 | `refused`, `failed` | Read the reason and inspect unit scale, placement and crossing marks. |
 | `timeout` | Increase `timeout_s` if sewing is progressing or the cloth is settling. Check placement if a gap persists. |

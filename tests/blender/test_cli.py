@@ -105,6 +105,12 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(reply["matches"][0]["name"], "max_steps")
 
+    def test_drape_code_search_links_to_an_explanation(self):
+        for code in ("triangle_too_small", "seam_stalled"):
+            match = cli.run(["search", code, "--json"])[1]["matches"][0]
+            self.assertEqual(match["name"], code)
+            self.assertIn(code, cli.run(["help", match["topic"]])[1])
+
     def test_measurement_types_checked_before_drafting(self):
         for starter, key, value in (("shirt", "pockets", "false"), ("tube", "panels", 3.5),
                                     ("tube", "ease", True), ("poncho", "style", 1)):
@@ -317,6 +323,38 @@ class LauncherTest(unittest.TestCase):
         for (out, err), status in replies:
             self.assertEqual(status, 0, err)
             self.assertIn("commands", json.loads(out))
+
+    @unittest.skipUnless(hasattr(os, "openpty"), "Needs a pseudo-terminal")
+    def test_terminal_failure_shows_only_the_short_report(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        # On macOS closing the last slave can discard unread output.
+        self.addCleanup(os.close, slave)
+        os.set_blocking(master, False)
+        proc = subprocess.run([LAUNCHER, "simulate"], cwd=self.folder, stdout=slave, stderr=subprocess.PIPE,
+                              text=True, env=dict(os.environ, BLENDER=bpy.app.binary_path))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        text = os.read(master, 4096).decode()
+        self.assertTrue(text.startswith("[refused]"), text)
+        self.assertEqual(len(text.splitlines()), 2)
+        self.assertNotIn("[refused]", proc.stderr)
+
+    def test_reply_file_preserves_console_and_redirected_output_modes(self):
+        output = self.folder / "console.txt"
+        command = [bpy.app.binary_path, "-b", "--factory-startup", "--python-exit-code", "3",
+                   "-P", ROOT / "scripts/designblender_cli.py", "--", "simulate"]
+        for console, args in (("1", []), ("1", ["--json"]), ("", [])):
+            with self.subTest(console=console, args=args):
+                env = dict(os.environ, DESIGNBLENDER_CLI_OUTPUT=str(output), DESIGNBLENDER_CLI_TTY=console)
+                proc = subprocess.run([*command, *args], cwd=self.folder, capture_output=True, text=True, env=env)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                text = output.read_text(encoding="utf-8")
+                if console and not args:
+                    self.assertTrue(text.startswith("[refused]"), text)
+                    self.assertEqual(len(text.splitlines()), 2)
+                else:
+                    self.assertEqual(json.loads(text)["problems"][0]["code"], "refused")
+                self.assertEqual("[refused]" in proc.stderr, not console and not args)
 
     def draft(self, name, example):
         job = json.loads((self.folder / f"build/{example}.json").read_text())
