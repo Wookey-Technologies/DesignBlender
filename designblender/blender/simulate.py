@@ -193,21 +193,36 @@ class _StepLimit:
     """
     MESSAGE = 'Reached the simulation step limit'
 
-    def __init__(self, backend, steps):
-        self.backend, self.remaining = backend, steps
+    def __init__(self, backend, steps, substeps):
+        self.backend, self.max_steps, self.substeps = backend, steps, substeps
+        self.steps = 0
+        self.joined = None
 
-    def start(self, *args):
-        self.simulation = self.backend.start(*args)
+    def start(self, data, *args):
+        self.before = self.sample = data.positions
+        self.simulation = self.backend.start(data, *args)
         return self
 
     def __getattr__(self, name):
         return getattr(self.simulation, name)
 
     def step(self, dt):
-        if not self.remaining:
+        if self.steps == self.max_steps:
             raise solver.SolverError(self.MESSAGE)
-        self.remaining -= 1
         self.simulation.step(dt)
+        self.steps += 1
+
+    def positions(self):
+        # Keep a pose one to two cloth seconds back. Polling can miss many
+        # steps, and the starting gap alone can hide a seam that stopped.
+        positions = self.simulation.positions()
+        if self.steps and self.steps % self.substeps == 0:
+            self.before, self.sample = self.sample, positions
+        return positions
+
+    def sewn(self):
+        self.joined = self.simulation.sewn()
+        return self.joined
 
 
 class Run:
@@ -283,7 +298,7 @@ class Run:
         if len(entries) > 1:
             backend = cloth_scene.Backend(backend, [name for name, _, _ in entries])
         if max_steps is not None:
-            backend = _StepLimit(backend, max_steps)
+            self.limit = backend = _StepLimit(backend, max_steps, settings.substeps)
         self.runner = _runner = Runner(backend, combined, bodies, _GRAVITY if settings.gravity else 0.0,
                                        0.0 if settings.floor else None, winds=self.winds,
                                        stop_when_settled=settings.stop_when_settled, fit=fit,
@@ -362,14 +377,12 @@ class Run:
                 error = check_tools.simulation_refusal(context, self, error)
                 self.report({"ERROR"}, error)
                 return self._finish(context, "Failed: " + error)
-            # Only authored seam messages are ready to show in place of solver details.
-            if any(error.startswith(seam.stop_prefix) for seam in self.combined.seam_info):
-                error = error.rstrip(".")
-            else:
+            # Solver face numbers don't identify faces on the saved cloth.
+            if "seed crossing faces" in error:
                 names = ', '.join(m.root for m in self.members)
-                error = f"{names}: simulation could not continue"
+                error = f"{names}: the solver found a crossing"
             self.report({"ERROR"}, error)
-            result = self._finish(context, f"Failed: {error}. Stopped")
+            result = self._finish(context, f"Failed: {error.rstrip('.')}. Stopped")
             from . import check_tools
             check_tools.simulation_failure(context)
             return result
@@ -413,7 +426,7 @@ def run_to_settled(context, *, max_steps=5000, timeout_s=600):
     return before its surfaces can be released.
     """
     global _operator, _message, _message_owner
-    from . import animation
+    from . import animation, drape_report
     run = Run()
     run.messages, run.notices = [], []
     settings = context.scene.designblender_simulation
@@ -427,7 +440,7 @@ def run_to_settled(context, *, max_steps=5000, timeout_s=600):
     if (type(max_steps) is not int or max_steps < 1 or type(timeout_s) not in (float, int)
             or not np.isfinite(timeout_s) or timeout_s <= 0):
         return dict(result, error='Use a positive step limit and timeout')
-    deadline = time.monotonic() + timeout_s
+    start = time.monotonic()
     try:
         settings.stop_when_settled = True
         try:
@@ -438,21 +451,30 @@ def run_to_settled(context, *, max_steps=5000, timeout_s=600):
         _message = ''
         _message_owner = context.scene.session_uid, state.root(context).session_uid
         runner = run.runner
+        elapsed = 0.
         while runner.state in ('starting', 'running'):
-            if time.monotonic() >= deadline:
+            elapsed = time.monotonic() - start
+            if elapsed >= timeout_s:
                 runner.stop()
                 break
             time.sleep(.005)
         status, error = runner.state, runner.error
         if status == 'stopped':
-            status, error = 'timeout', 'Reached the simulation timeout'
+            status = 'timeout'
         elif status == 'failed' and error == _StepLimit.MESSAGE:
             status = 'step_limit'
         elif status == 'failed' and not runner.steps:
             status = 'refused'
         run.advance(context)
+        if run.settled:
+            open_seams = sum(int(member.sewing.gaps.open.sum()) for member in run.members)
+        else:
+            result['problem'] = drape_report.problem(run, status, error, elapsed, timeout_s)
+            open_seams = result['problem']['values']['open_seams']
+            if status == 'timeout':
+                error = result['problem']['message']
         return dict(result, state=status, settled=run.settled, steps=runner.steps,
-                    open_seams=int(run.sewing.gaps.open.sum()),
+                    open_seams=open_seams,
                     refusal=getattr(run, "refusal", None),
                     error=error, hang_warning=runner.hang_warning)
     finally:

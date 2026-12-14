@@ -43,6 +43,13 @@ def main():
         cli = import_module(addon.__name__ + ".blender.cli")
         status, result = cli.run(words)
         text = result if isinstance(result, str) else json.dumps(result, indent=2, allow_nan=False)
+        if status == 1 and "--json" not in words:
+            summary = "\n".join(cli.problem_lines(result))
+            if output.isatty() or (path and os.environ.get("DESIGNBLENDER_CLI_TTY") == "1"):
+                text = summary
+            else:
+                # Pipelines already read JSON from stdout without --json.
+                print(summary, file=sys.stderr)
     except Exception as error:
         traceback.print_exc()
         status = 3

@@ -300,15 +300,14 @@ def cloth_input(garment, mesh, positions, pin_matrix=None, *, hardware_footprint
 
 def seam_information(garment, chains):
     """Keep authored names and lengths for the seam runs in a cloth input."""
-    from ..core.sewing import side_length
+    from ..core.sewing import seam_locations, side_length
 
     seams = {s.id: s for s in garment.seams}
-    owners = garment.edge_owners()
+    locations = seam_locations(garment, chains)
     result = []
     for chain in chains:
         seam = seams[chain.seam]
-        names = dict.fromkeys(owners[s.edge][0].name for s in seam.a + seam.b)
-        result.append(SeamInfo(seam.id, ' and '.join(names),
+        result.append(SeamInfo(seam.id, locations[seam.id]['name'],
             (side_length(garment, seam.a), side_length(garment, seam.b)), chain.gap))
     return result
 

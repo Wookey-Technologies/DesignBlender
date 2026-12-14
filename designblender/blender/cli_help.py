@@ -41,7 +41,7 @@ designblender session fit check
 designblender session fit render --folder pictures
 designblender session fit export cloth.glb -Y
 Successful changes save scene.blend with its workspaces, body, garment transform and drape.
-After a step limit or timeout the previous pose remains on disk.
+After a failed drape the previous pose remains on disk.
 Edit a copy of document.json and use session fit set @copy.json to apply it.
 Command paths are relative to the current directory. Without session, changes last one call.""",
     "envelope": """Read ok and stage first. Each problem gives a code, severity, message, where (piece,
@@ -73,7 +73,13 @@ For a forearm tube on Female at the origin, try
 designblender session fit new tube --placement '{"mode":"around_body","start":[0.37,-0.05,1.25],"end":[0.45,-0.05,1.12]}'""",
     "quality": """Preview is coarse for quick trials. Normal uses garment spacing. Final resolves finer folds.
 Restore the desired particle distance for delivery. Check settled, steps, open_seams and hang_warning.
-A timeout requests a stop after the current native call.
+A timeout stops after the current native call. Look at elapsed_s, timeout_s and steps.
+At a step_limit check progress before raising max_steps.
+seam_gaps lists open seams, widest first. closing is true for recent progress,
+false for little or none, and null when it is too early to tell.
+For seam_stalled check the stitch path and the two edge lengths.
+For triangle_too_small compare area_mm2 with min_area_mm2 on the named surface.
+Repair the collision mesh for a body error. For cloth, check triangle_pieces.
 Example   designblender session fit simulate --quality Normal""",
     "exporting": """Use the same front for render and export. Sansar turns that axis toward +Y.
 Check coverage, folds, openings and seams in the pictures. Even passing cloth can slip off.
@@ -99,7 +105,7 @@ Example   designblender session fit edit '[{"op":"set_fabric","preset":"Linen"}]
 USAGE = """designblender help [command | group | topic] [--json]
 designblender search <words> [--json]
 designblender build <spec.json>   or   designblender session <folder> <command> ...
-Use JSON or @file for structured arguments. Commands return JSON. See help envelope."""
+Use JSON or @file for structured arguments. For full failure details use --json. See help envelope."""
 
 
 def _guide():
@@ -181,7 +187,8 @@ def _entries():
     for name in CATALOG["fabrics"]:
         yield "fabric", name, "Fabric preset", "new", ""
     for key, fix in CATALOG["finding_codes"].items():
-        yield "finding", key, fix, "check", ""
+        topic = "quality" if key in ("triangle_too_small", "seam_stalled", "step_limit", "timeout") else "check"
+        yield "finding", key, fix, topic, ""
     for name in CATALOG["quality_presets"]:
         yield "quality", name, "Simulation preset", "quality", ""
     for topic, body in TOPICS.items():
