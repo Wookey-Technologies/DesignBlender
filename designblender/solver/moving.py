@@ -264,6 +264,13 @@ def reachable_travel(before, after, near, cloth, motion, contact, ignore):
         side = np.einsum('pfj,fj->pf', points[:, None, :] - middle[None, faces], normal[faces])
         travel = -np.einsum('pfj,fj->pf', relative, normal[faces]) * np.where(side < 0, -1, 1)
         pi, fi = np.nonzero(travel > worst)
+        if len(pi):
+            # A path that stays farther than `contact` from the face's bounding sphere cannot reach it.
+            offset = middle[faces[fi]] - points[pi]
+            path = relative[pi, fi]
+            along = np.clip(np.einsum('ij,ij->i', offset, path) / np.maximum(np.einsum('ij,ij->i', path, path), 1e-30), 0, 1)
+            keep = np.linalg.norm(offset - path * along[:, None], axis=1) - size[faces[fi]] < contact
+            pi, fi = pi[keep], fi[keep]
         if not len(pi):
             continue
         samples = np.maximum(2, np.ceil(np.linalg.norm(relative[pi, fi], axis=1) / (.5 * contact)).astype(int) + 1)
