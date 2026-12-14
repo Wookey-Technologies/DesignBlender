@@ -9,9 +9,8 @@ shorter than the openings they join, so they draw the sleeve ends and hem in.
 ## Add the starter
 
 1. Start with a standing body with its arms away from its sides. The body
-   can face any direction about the vertical axis. Follow the
-   [first two T-shirt steps](../../README.md#drape-a-t-shirt) to check the size at
-   **Unit Scale 1.0** and choose the body mesh.
+   can face any direction about the vertical axis.
+   [Check the scale and choose the body mesh](../../README.md#use-your-own-body).
 2. In **Starters**, choose **Hooded Jacket**. For two lower front pockets,
    turn on **Patch Pockets**. Click **Add**. Human guides measure and place
    the jacket on the chosen body. If the guides or openings do not fit, Add

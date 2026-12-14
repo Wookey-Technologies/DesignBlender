@@ -1,89 +1,87 @@
-# DesignBlender 0.1.0 (draft)
+# DesignBlender 0.1.0
 
-Make clothes in Blender, from the first flat pattern to a fitted mesh.
-Draw pieces in the Pattern Editor, sew their edges and watch the cloth
-drape in the 3D Viewport. Try one of 30 fabrics, check where the cloth
-stretches and adjust the pattern. Save your work in the `.blend` file so
-you can return to the seams, sizes and fabrics later.
+DesignBlender's first release lets you draw a flat pattern, sew it and
+try it on an avatar in Blender. Save the `.blend` file to keep the pattern,
+seams, fabrics and drape editable.
 
 ## Install
 
-The first release targets **Apple Silicon Macs running macOS 13 or later**
-and **Windows x64**. Use Blender **5.3.0 or newer**. We tested with **5.3.1**.
-Choose the zip for your computer and follow [Install from Disk](../README.md#install-from-disk).
-Each zip includes the cloth solver.
+Use **Blender 5.3 or newer** on an **Apple Silicon Mac** (macOS 13 or later)
+or **Windows x64**. Each zip includes the cloth solver for that platform.
 
-## Start with a pattern
+Follow [Install from Disk](../README.md#install-from-disk), then
+[drape your first T-shirt](../README.md#drape-a-t-shirt).
 
-In the 3D Viewport, press **N** and open **DesignBlender**. Under **Starters >
-Add Mannequin**, click **Male** or **Female** to place a body at the 3D cursor.
-The Sansar team provides both mannequins made from Sansar's AV2 reference avatars.
+## Make a pattern
 
-To use your own mesh, follow the [T-shirt setup](../README.md#drape-a-t-shirt)
-to check its size and choose it in **Starters > Body**. With a garment active, use
-**Simulation > Body** and expand **Starters > Add another garment**.
-Pick **T-shirt** and click **Add**. Press **Simulate** to sew the pieces
-and let the shirt settle. Click **Open Garment Workspace** to see the flat
-pieces beside the drape.
+- Choose from ten built-in starters, including a T-shirt, trousers, a
+  [button-front shirt](guide/shirt.md) and a [hooded jacket](guide/hooded-jacket.md).
+- Click **Open Garment Workspace** to see the **Pattern Editor** beside
+  the 3D view. Draw your own pieces or [trace a paper pattern](guide/trace-a-picture.md).
+  Shape the pieces with darts and pleats, then pair the edges you want to sew.
+- Make [several sizes](guide/three-sizes.md), print a full-size pattern
+  or turn the drape into a finished mesh with smooth edges and thickness.
 
-There are ten built-in starters.
+## Sew and try it on
 
-- Try **Sleeveless Top**, **T-shirt**, **Trousers**, **Poncho**, **Cape**,
-  [**Hooded Jacket**](guide/hooded-jacket.md) or the
-  [**Shirt**](guide/shirt.md) for an automatic fit on a human figure.
-- Use **Around Body** with **Tube**, **Scarf** or **Skirt** to measure a
-  section of a mesh by dragging along it. Try a tube on a
-  [four-legged form](guide/any-body.md). **Manual at Cursor** lets you
-  arrange pieces yourself for other shapes and poses.
+The Sansar team provided the poseable **Male** and **Female** mannequins.
+You can also [dress your own avatar](guide/any-body.md), human or otherwise.
+Try **Around Body** to wrap a band around a tail, or place pieces by hand.
 
-Sansar export keeps the Hooded Jacket's **Patch Pockets** and the Shirt's
-**Chest Pocket**. The [stitches along the sides and bottom](guide/reference.md#pockets-loops-and-linings)
-keep the layers separate and leave the opening free.
+Click **Simulate** to sew the edges together and let the cloth settle under
+gravity. Use **Fit Map** to see where the fabric stretches. To try the
+garment on another mesh, select it and use [Move to Body](guide/reference.md#move-to-body).
+You can keep the same size or scale the pattern to the new body. Check the
+placement and simulate again.
 
-Each fastened button on the [Shirt](guide/shirt.md) becomes one stitch.
-The cloth can move between buttons. Cloth tacks also become stitches,
-including the four that hold the collar down. The file keeps their thread
-length, though Sansar's current client pulls them fully closed.
+Choose from [30 fabrics](guide/reference.md#fabric-and-graphics). Change
+**Grain** on a piece to control which way the fabric stretches and
+bends. Adjust **Buckling** for round folds like jersey or crisp creases
+like denim.
 
-You can also [trace a paper pattern](guide/trace-a-picture.md), make
-[several sizes](guide/three-sizes.md), print a full-size PDF or create a
-finished mesh with smooth edges and thickness.
+Add [wind](guide/wind-and-tacks.md) to see a skirt blow sideways. For a
+[moving body](guide/reference.md#moving-bodies), drape the garment first,
+then use **Simulate Animation**. Scrub the timeline to inspect each pose.
+Keep the cache folder beside your `.blend` file when you move the project.
 
-## Export to Sansar
+## Check and export
 
-Check which way the front faces in Blender. Choose **+X** or **-X** for a
-sideways garment. Run **Checks > Check Garment**
-on the drape, close any open seams and choose **File > Export > Sansar
-Garment (.glb)**. Set **Garment Faces** to the direction you checked.
-Choose **+Y** for the [practice T-shirt](../README.md#try-it-on-a-simple-form).
-The default **-Y** rotates the export half a turn.
+Run **Check Garment** to find open or twisted seams and places where cloth
+passes through itself or the body. Inspect the orange marks in the 3D view,
+fix the pattern or placement and simulate again.
 
-DesignBlender writes a Sansar v2 GLB using the simulated cloth. The file
-keeps each piece's fabric, folds, layers, pressure, elastic and held bands.
-Finished Mesh smoothing and thickness
-stay in Blender, along with the visible buttons, buttonholes and zipper parts.
-We haven't tested importing or wearing these garments in the Sansar
-client. See the [export guide](guide/reference.md#sansar-export)
-for limits and [sample garments](../test-garments/README.md) for examples.
+[Sansar V2 export](guide/reference.md#sansar-export) writes the simulated
+cloth to a `.glb` file. It keeps fabrics, grain, folds, layers and elastic.
+Fastened buttons become stitches. The visible buttons, zipper parts and
+finished mesh stay in Blender. We haven't tested importing or wearing
+these garments in the Sansar client.
+
+The [agent CLI and Python API](guide/agents.md) can build, fit, check and
+export garments in background Blender. The zip includes the API. The
+command-line launchers are in the repository's `scripts` folder.
 
 ## Known limits
 
-- **Fit.** On the Shirt, check the collar and button band even after the
-  seams close. Raising just one arm can lift the hem on that side
-  ([#269](https://github.com/Wookey-Technologies/DesignBlender/issues/269)).
-  Folded bands on very small garments can fail to sew
-  ([#230](https://github.com/Wookey-Technologies/DesignBlender/issues/230)).
-- **Motion.** Drape can vary between computers, especially with layers or
-  moving bodies ([#258](https://github.com/Wookey-Technologies/DesignBlender/issues/258)).
-  Watch for a lining flashing through the outer cloth
-  ([#261](https://github.com/Wookey-Technologies/DesignBlender/issues/261))
-  and cloth caught inside a knee or elbow after a deep bend
-  ([#270](https://github.com/Wookey-Technologies/DesignBlender/issues/270)).
-  Detailed clothes can be slow to animate. Try a larger **Particle Distance**
-  for a first pass ([#260](https://github.com/Wookey-Technologies/DesignBlender/issues/260)).
-- **Installation.** macOS may block the [unnotarized solver](../native/PACKAGING.md#macos-distribution-check).
-  Installation on a Windows PC without build tools still needs verification
-  ([#149](https://github.com/Wookey-Technologies/DesignBlender/issues/149)).
-  Linux support ([#262](https://github.com/Wookey-Technologies/DesignBlender/issues/262))
-  and a Blender extensions site listing ([#35](https://github.com/Wookey-Technologies/DesignBlender/issues/35))
-  are outside this release.
+- Detailed clothing on moving bodies can take seconds per frame. Try
+  **Preview** or increase **Particle Distance** while testing the motion.
+- Deep knee or elbow bends can trap cloth inside a limb, even after it
+  straightens. Check the frames after a crouch as well as the bend itself.
+- In rare poses, raising just one arm can lift the **Shirt** hem on that
+  side. On Windows, a jacket fold can slip under a shirt's armhole when
+  the shirt is set to **Keep Still**.
+- With gravity off, a full lined skirt can stop sewing with a small gap at
+  32 mm particle distance. Try the default spacing or 28 mm and check again.
+- Arms touching the torso can block a side seam. Leave space under the
+  arms and place the pieces outside the body before starting again.
+- macOS may block the [unnotarized solver](../native/PACKAGING.md#macos-distribution-check).
+- There is no Linux build for 0.1.0.
+
+## Report a problem
+
+Check [Troubleshooting](guide/troubleshooting.md) for the message you saw.
+If you're still stuck, open **Issues > New issue** in the DesignBlender
+repository on GitHub. Include your operating system, Blender and DesignBlender
+versions, the starter or pattern, steps to repeat the problem, what you
+expected and what happened. Include the exact message or a screenshot.
+For animation, give the frame number. A small `.blend` file you can share
+publicly helps us try the same steps.
