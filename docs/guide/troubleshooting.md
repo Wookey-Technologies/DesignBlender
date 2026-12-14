@@ -45,7 +45,7 @@ or the shape before a simulation run.
 | Message or problem | What to do |
 | --- | --- |
 | **Switch to Object Mode first** | Leave Blender Edit Mode before Simulate or export. |
-| **Set Scene Properties > Units > Unit Scale to 1.0** | [Convert the body and rig in a copy](../../README.md#drape-a-t-shirt) and verify their size in meters. Unit Scale alone leaves the coordinates unchanged. The pattern Unit controls how flat lengths are entered and shown. |
+| **Set Scene Properties > Units > Unit Scale to 1.0** | [Convert the body and rig in a copy](../../README.md#use-your-own-body) and verify their size in meters. Unit Scale alone leaves the coordinates unchanged. The pattern Unit controls how flat lengths are entered and shown. |
 | **Place at least one piece in 3D first** | Select pieces and use Placement > Place Free, or a guide's Front/Back button. |
 | **…more than two cloth edges are sewn together in the same place** | Remove one of the named pieces' seams there, or sew one piece to an internal line drawn beside the edge. |
 | **Left out because they are not placed: …** | Place the named pieces. If the omission is intentional, read the resulting garment carefully before export. |
