@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Feature request
+description: Suggest a change to DesignBlender.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe the garment or task and where you get stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: What change would help?
+      description: Explain how you would use it in Blender.
+    validations:
+      required: true

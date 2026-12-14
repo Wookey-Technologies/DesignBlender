@@ -165,7 +165,7 @@ bool VbdScene::recover() {
         for (uint32_t v = 0; v < pinStrength.size(); ++v)
             if (pinStrength[v] > 0 && pinFrames[v] == PinFrame::BodyAttached)
                 if(std::none_of(attachments.begin(),attachments.end(),[&](const auto& a){return a.vertex==v;}))return fail(FitStatus::SeedFailed,
-                            "body-attached correspondence/ramp not registered for this S1.1 scene", v);
+                            "pinned vertex has no body attachment", v);
         validateElements(topology, positions,trajectory.analytic());
         auto cloth = validator(topology, positions, positions, CheckPhase::Transformed);
         fitCheckpoint();

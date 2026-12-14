@@ -5,29 +5,29 @@
   "license": "Apache-2.0",
   "reference_files": [
     {
-      "path": "Gaia/Modules/VBDCloth/VBDTriMeshStVK.cpp",
+      "path": "Simulator/Modules/VBDCloth/VBDTriMeshStVK.cpp",
       "sha256": "5a7e7197b86812798754073fc8c911cc0900777c814b90fa31cba6f150368d3f",
       "upstream_url": "https://github.com/AnkaChan/Gaia/blob/c229692045465a76233f9fba9197fb22bbfb3694/Simulator/Modules/VBDCloth/VBDTriMeshStVK.cpp",
       "upstream_sha256_lf": "7215fd6870a0e88c8678465410f3ba45f6bfdd46a63fdf2b7a39eb01330edf4b",
       "source_license": "Apache-2.0"
     },
     {
-      "path": "Gaia/Modules/VBDCloth/VBDClothPhysics.cpp",
+      "path": "Simulator/Modules/VBDCloth/VBDClothPhysics.cpp",
       "sha256": "14dc1402f39f8b82b66a75cb9ddf3b05f6ce6ce0bf35b8051af3b1a847fdc8ae",
       "upstream_url": "https://github.com/AnkaChan/Gaia/blob/c229692045465a76233f9fba9197fb22bbfb3694/Simulator/Modules/VBDCloth/VBDClothPhysics.cpp",
       "upstream_sha256_lf": "18468e8fc51b8a1cd8796dd6e50de6506d2993e8f2bb6af9b1175b4b51b6dad0",
       "source_license": "Apache-2.0"
     },
     {
-      "path": "Gaia/Modules/CollisionDetector/ClothContactDetector.cpp",
+      "path": "Simulator/Modules/CollisionDetector/ClothContactDetector.cpp",
       "sha256": "2a4c625a5743f2ee2c4d2fa0658f2a4bd00d59d1e8502c5de9828110158c5ec7",
       "upstream_url": "https://github.com/AnkaChan/Gaia/blob/c229692045465a76233f9fba9197fb22bbfb3694/Simulator/Modules/CollisionDetector/ClothContactDetector.cpp",
       "upstream_sha256_lf": "b97649f39d87827b5aaba037b90011e56dab46d635f8e78a1d8882617ceb3600",
       "source_license": "Apache-2.0",
-      "snapshot_changes": "Research reverse-contact overflow counting, documented in Gaia/README.md; numerical equations unchanged."
+      "snapshot_changes": "Added a reverse-contact overflow counter. The numerical equations were unchanged."
     },
     {
-      "path": "Gaia/Modules/CollisionDetector/TriMeshCollisionGeometry.cpp",
+      "path": "Simulator/Modules/CollisionDetector/TriMeshCollisionGeometry.cpp",
       "sha256": "1e4483a10481b4094fcea3c8a8a39fed965444c7bb17c8e1a2d9d67018437cd8",
       "upstream_url": "https://github.com/AnkaChan/Gaia/blob/c229692045465a76233f9fba9197fb22bbfb3694/Simulator/Modules/CollisionDetector/TriMeshCollisionGeometry.cpp",
       "upstream_sha256_lf": "2098764e39f31b0d89ddd717f8d97c8eeb9bbb90a683183cf76d1a2e626db543",
@@ -70,5 +70,5 @@
       "adaptation": "owned topology/storage/scheduling/recovery/scene"
     }
   ],
-  "hash_note": "sha256 records the original Windows CRLF research snapshot; upstream_sha256_lf hashes the immutable upstream file after LF normalization. Upstream URLs do not require retaining the Gaia framework or ignored Newton clone."
+  "hash_note": "sha256 records the original research snapshot with CRLF line endings. upstream_sha256_lf hashes the file at upstream_url with LF line endings."
 }

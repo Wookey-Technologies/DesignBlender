@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Bug report
+description: Report a problem with DesignBlender.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a security problem, use [Report a vulnerability](https://github.com/Wookey-Technologies/DesignBlender/security/advisories/new) instead.
+  - type: input
+    id: blender
+    attributes:
+      label: Blender version
+      placeholder: "5.3.1"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: Windows 11 or macOS 15.3
+    validations:
+      required: true
+  - type: input
+    id: designblender
+    attributes:
+      label: DesignBlender version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Which starter or pattern did you use? Include the frame number for animation.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Include the exact error message if you saw one.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Sample file or screenshot
+      description: Attach a screenshot or a small zipped .blend file you can share publicly.
+    validations:
+      required: false

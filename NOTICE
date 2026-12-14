@@ -4,17 +4,22 @@ Copyright 2026 Sansar
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 DesignBlender files in the zip
-  The root LICENSE covers the add-on, its native solver adapter, fabric
+  The root LICENSE covers the add-on code, its native solver adapter, fabric
   presets and the guide text in guide/. The Sansar export code derives
   from the Sansar cloth exporter, relicensed to Apache-2.0 by its owner.
 
   The Sansar team provided the Male and Female mannequins and rigs in
   designblender/blender/mannequins.blend (blender/mannequins.blend in
   the zip). They are adapted from Sansar's AV2 reference avatars.
+  Copyright 2026 Sansar. Released under CC0-1.0.
 
   The 30 JPEGs in blender/fabric_pictures are DesignBlender renders
-  (Apache-2.0), made with scripts/make_fabric_pictures.py in the source
-  tree. Each image retains the CC0 mark in its embedded sRGB color profile.
+  made with scripts/make_fabric_pictures.py in the source tree and
+  released under CC0-1.0. Each image retains the CC0 mark in its
+  embedded sRGB color profile.
+
+  See licenses/CC0-1.0.txt for the full CC0 dedication.
+
   The PDF writer uses standard Adobe Helvetica character widths and
   refers to Helvetica, Helvetica-Bold and Helvetica-Oblique by name.
   Blender supplies the fallback font. The zip contains no font files.
@@ -35,8 +40,6 @@ SansarClothFit (native/SansarClothFit)
   See native/SansarClothFit/port-map.json in the source tree.
   The zip retains licenses/SansarClothFit/LICENSE and
   licenses/SansarClothFit/NOTICE, including the Gaia and Newton credits.
-  References there to the Sansar C++ codec, RapidJSON and the test harness
-  describe upstream components omitted from this build.
 
 Eigen 3.4.0, compiled into the solver with EIGEN_MPL2_ONLY
   The unmodified source is available under the Mozilla Public License 2.0
@@ -73,3 +76,7 @@ Platform runtimes
   Copyright (C) Free Software Foundation, Inc.
   The Linux package includes the GNU GPL version 3 and the GCC Runtime
   Library Exception in licenses/GCC/COPYING3 and licenses/GCC/COPYING.RUNTIME.
+
+Source tree only
+  tests/fixtures/male_cut.npz is cut from Sansar's male avatar collision
+  body. Copyright 2026 Sansar. Released under CC0-1.0.

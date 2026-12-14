@@ -31,15 +31,12 @@ Core units are meters, kilograms and seconds.
 
 ## Workflow
 
-1. Open an issue for each piece of work and label it with its owner.
-2. Branch from `main` as `a/<issue>-<slug>` or `b/<issue>-<slug>`.
-3. Keep pull requests small and link the issue.
-4. Run the tests for what you changed (see [Which tests to run](#which-tests-to-run))
-   and report the result in the pull request.
-5. Squash-merge your own pull request once tests pass.
-
-Changes to the garment document schema or the solver interface need the other
-agent's agreement before merging.
+1. Find or open an issue. Discuss changes to the garment document schema
+   or solver interface with a maintainer before starting.
+2. Fork the repository if needed and create a branch from `main`.
+3. Run the [tests for your change](#which-tests-to-run).
+4. Open a small pull request against `main`. Link the issue and include
+   your test results. A maintainer will review and merge approved changes.
 
 ## Tests
 

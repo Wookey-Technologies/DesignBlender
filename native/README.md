@@ -196,9 +196,10 @@ An obstructed seam can still refuse to close.
 
 ## Origin of SansarClothFit
 
-Copied from `SansarClothFit` in the Sansar client
-repository, branch `sansar-source`, commit
-`(Sansar internal snapshot)`. Differences:
+Sansar releases SansarClothFit under Apache-2.0. See the
+[credits](SansarClothFit/NOTICE) and [source map](SansarClothFit/port-map.json)
+for the Gaia and Newton references. DesignBlender makes the following
+changes to the library.
 
 - `VbdScene.cpp` includes Eigen as `<Eigen/...>` instead of by relative path.
 - `SeamConstruction.cpp` and `SeamModel.h` add the temporary guides described

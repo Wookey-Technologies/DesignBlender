@@ -1,6 +1,7 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+.vscode/
 *.blend[0-9]*
 /build/
 /dist/

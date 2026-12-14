@@ -16,18 +16,12 @@ from designblender.blender import drape_record
 from designblender.solver import sansar_clothfit
 from designblender.core import checks, measure as geometry
 from mathutils.bvhtree import BVHTree
+from collision_obj import parse_obj
 from held_bands import STEP, advance, skirt
 
 
 def male_body():
-    positions, faces = [], []
-    for line in (ROOT / "build/male_body_collision.obj").read_text().splitlines():
-        parts = line.split()
-        if parts and parts[0] == "v":
-            positions.append(list(map(float, parts[1:4])))
-        elif parts and parts[0] == "f":
-            ids = [int(p.split("/")[0]) - 1 for p in parts[1:]]
-            faces.extend((ids[0], ids[i], ids[i+1]) for i in range(1, len(ids)-1))
+    positions, faces = parse_obj((ROOT / "build/male_body_collision.obj").read_text(encoding="utf-8"))
     return solver.Body(np.array(positions), np.array(faces))
 
 
