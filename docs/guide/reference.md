@@ -1033,6 +1033,12 @@ particle distance for coarse cloth on fast limbs or a released pinch. Inspect
 close layers too: at 10 mm, layers can briefly reverse order even without a
 cloth crossing warning.
 
+A smaller **Particle Distance (mm)** makes each frame take much longer. Try the
+motion at 20 mm, which runs about 8 times faster than 10 mm, or block it out at
+40 mm. Set 10 mm and click **Simulate** again only for the final run. A scene at
+60 fps costs about the same per second of animation as one at 24 fps, because
+each frame needs fewer steps.
+
 Detailed parts can slow playback of the simulated cloth. On a 10,000-point
 garment with one of each treatment, measured frame updates took the times
 below on an Apple M4 Max with Blender 5.3.1. These include cloth evaluation
