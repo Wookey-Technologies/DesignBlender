@@ -7,50 +7,61 @@ garment for Sansar.
 
 ## Install from Disk
 
-Use **Blender 5.3.0 or newer**. We tested with **5.3.1**. The
-[first release](docs/release-notes.md) is in preparation. When available,
-download the zip for your computer from [Releases](https://github.com/Wookey-Technologies/DesignBlender/releases).
-Choose the platform file under **Assets**. Keep it zipped. It includes the
-cloth solver, so you can install it without a compiler.
+Use **Blender 5.3 or newer**. In this repository on GitHub, open
+**Releases > 0.1.0 > Assets** and download the zip for your computer.
+Keep it zipped. Both downloads include the cloth solver and two mannequins.
+Skip GitHub's **Source code** archives.
 
 | Computer | Download |
 | --- | --- |
 | Apple Silicon Mac, macOS 13 or later | `designblender-0.1.0-macos-arm64.zip` |
 | Windows x64 | `designblender-0.1.0-windows-x64.zip` |
 
-1. In Blender, open **Edit > Preferences > Get Extensions**.
+1. In Blender, open **Edit > Preferences > Get Extensions**. If prompted,
+   you can choose **Continue Offline**.
 2. Open the down-arrow menu to the right of **Repositories** and choose
-   **Install from Disk**. You can choose **Continue Offline** if prompted.
+   **Install from Disk**.
 3. Select the zip, leave **Enable on Install** checked and confirm.
-4. In **Preferences > Add-ons**, search for **DesignBlender** and make sure
-   its box is checked. Close Preferences.
+   Close Preferences.
+4. In the **3D Viewport**, press **N** to open the sidebar. Click the
+   **DesignBlender** tab to find the panels. If the tab is missing, enable
+   **DesignBlender** in **Edit > Preferences > Add-ons**.
 
-The Mac solver has an ad hoc signature and lacks Apple notarization.
-If macOS blocks it, see the [Mac packaging notes](native/PACKAGING.md#macos-distribution-check).
+See the [0.1.0 release notes](docs/release-notes.md) for features and limits.
+Apple hasn't notarized the Mac solver. If macOS blocks it, see the
+[Mac packaging notes](native/PACKAGING.md#macos-distribution-check).
 
 ## Drape a T-shirt
 
-1. In **Object Mode**, check **Scene Properties > Units > Unit Scale**, even
-   in an empty scene. Simulation needs **1.0** (one Blender unit per meter).
-   If your scene already has a body at another scale, save a copy first.
-   Changing Unit Scale alone leaves the coordinates unchanged. In the copy,
-   set it to **1.0** and resize the body and rig together to keep their
-   original dimensions in meters. For example, a 170-unit body at **0.01**
-   should measure **1.70 m** after conversion.
-2. In the **3D Viewport**, press **N** and open **DesignBlender > Starters**.
-   Under **Add Mannequin**, click **Male** or **Female**. The mannequin
-   stands at the 3D cursor and becomes the **Body**. To use your own mesh,
-   choose it in **Body** instead. For automatic fit, try a standing human
-   figure with the arms clear of the torso and the legs apart.
-   If a garment is active, find both controls in **Simulation**, then expand
-   **Starters > Add another garment** (**Add garment** in a narrow sidebar).
-3. In **Starters**, choose **T-shirt** and click **Add**. The front, back
-   and four sleeve pieces appear around the body.
-4. In **Simulation**, check that **Body** still shows your mesh. Leave
-   **Gravity** and **Stop When Settled** on. Click **Simulate** in this panel.
-   The timeline Play button is for animation.
-5. Wait for **Settled** and **All seams are closed**. Orbit around the shirt,
-   run **Checks > Check Garment** and save the `.blend` file.
+Start in **Object Mode** in a new scene. Delete the default cube so you can
+see the shirt. Check that **Scene Properties > Units > Unit Scale** is
+**1.0**. Open **DesignBlender** in the 3D View sidebar.
+
+1. In **Starters > Add Mannequin**, click **Female** or **Male**. The
+   mannequin stands at the 3D cursor and becomes the **Body**.
+2. In **Starters**, choose **T-shirt** and click **Add**. The front,
+   back and four sleeve pieces appear around the body.
+3. In **Simulation**, leave **Gravity** and **Stop When Settled** on.
+   Click **Simulate**. Wait for **Settled** and **All seams are closed**.
+4. Run **Checks > Check Garment**. Orbit around the shirt, inspect any
+   [reported problems](docs/guide/troubleshooting.md) and save the editable
+   garment in your `.blend` file.
+5. Once the seams are closed and any crossings fixed, choose
+   **File > Export > Sansar Garment (.glb)**. Set **Garment Faces** to
+   **-Y** for either mannequin in its starting pose. Choose a filename
+   and click **Export Sansar Garment**.
+
+### Use your own body
+
+If your scene uses a different **Unit Scale**, save a copy first. In the
+copy, set it to **1.0** and resize the body and rig together to keep their
+original dimensions in meters. Changing Unit Scale alone leaves the coordinates
+unchanged. A 170-unit body at **0.01** should measure **1.70 m** after conversion.
+
+Choose your mesh in **Starters > Body**. For automatic fit, try a standing
+figure with the arms clear of the torso and the legs apart. With a garment
+active, choose **Simulation > Body**, then expand **Starters > Add another
+garment** (**Add garment** in a narrow sidebar).
 
 For a different shape or pose, use **Manual at Cursor** and
 [place the pieces yourself](docs/guide/any-body.md). The simulation accepts
@@ -86,41 +97,21 @@ placement, simulation, Fit, fabrics, graphics, closures, cutting patterns,
 finished meshes and Sansar export. See [troubleshooting](docs/guide/troubleshooting.md)
 when a tool refuses an edit or a garment does not drape as expected.
 
+Automate draping and export with the [agent CLI and Python API](docs/guide/agents.md).
+
 Sansar export has not been tried in the Sansar client. DXF files from other
 programs are untested.
 
 ## Development
 
-To build a zip from source, use Blender 5.3.1, CMake 3.24+ and a C++ compiler.
-The first build downloads Eigen. The builder tests the zip in a temporary
-Blender profile before saving it in `dist/`.
-
-| Platform | Build from source |
-| --- | --- |
-| Apple Silicon Mac | `scripts/package.sh` with Apple's C++ tools |
-| Windows x64 | [Windows build and test](native/WINDOWS.md) |
-
-See [packaging notes](native/PACKAGING.md) for the checks on each zip.
-On macOS, set `BLENDER` to the Blender executable if it is outside the default
-Mac location. Build the [native solver](native/README.md) before running the
-core and Blender tests.
-
-```sh
-scripts/build_native.sh
-scripts/test.sh
-```
-
-The interactive tests open a Blender window and send it simulated mouse and
-key events. Use a private profile and temporary folder to protect **Recover
-Last Session**.
-
-```sh
-scripts/with_blender_profile.sh scripts/test_ui.sh
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, workflow and clean-room rule.
+To build a zip from source, use Blender 5.3.1, CMake 3.24+ and a C++17
+compiler. On Apple Silicon, run `scripts/package.sh` from the repository root.
+On Windows x64, follow the [Windows build notes](native/WINDOWS.md) to run
+`scripts\package.bat`. The first build downloads Eigen. The scripts test the
+zip before saving it in `dist/`. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+the workflow and tests.
 
 ## License
 
 DesignBlender is licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE)
-for the solver, third-party licenses and fabric picture credits.
+for solver, mannequin and fabric picture credits and third-party licenses.
