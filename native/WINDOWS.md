@@ -7,11 +7,19 @@ installing a tested zip need only Blender.
 ## Build PC
 
 1. Use Blender 5.3 for Windows x64 with its bundled Python, CMake 3.24 or
-   newer and Visual Studio 2022 Community or Build Tools. Select
-   **Desktop development with C++**, including MSVC v143 x64/x86 tools and
+   newer and Visual Studio 2022 or later, Community or Build Tools. Select
+   **Desktop development with C++**, including the MSVC x64/x86 tools and
    the Windows SDK. Use an English language pack for the build tools.
-   Last tested with Blender 5.3.1, MSVC 14.44 and CMake 4.4.4.
-2. Open **x64 Native Tools Command Prompt for VS 2022**. Change to the root
+   `scripts\build_native.bat` finds the newest installed Visual Studio with
+   these tools through `vswhere` and uses the CMake generator for it. Visual
+   Studio 2026 needs CMake 4.2 or newer. If the script cannot find a
+   suitable Visual Studio, or CMake is too old for it, it says so and stops.
+   After installing a newer Visual Studio, delete `build\native` once so
+   CMake can switch generators.
+   Last tested with Blender 5.3.1, MSVC 14.44 and CMake 4.4.4 (VS 2022), and
+   with Blender 5.3.0, MSVC 14.51 and CMake 4.4.4 (VS 2026).
+2. Open the **x64 Native Tools Command Prompt** for that Visual Studio
+   version. Packaging uses its `dumpbin`. Change to the root
    of a fresh DesignBlender checkout. Use a short folder name. Close Blender
    instances using this checkout's DLL before rebuilding. The first build
    downloads Eigen. For portable CMake, prepend its `bin` directory **after**
