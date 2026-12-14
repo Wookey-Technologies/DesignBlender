@@ -21,20 +21,27 @@ EIGEN_LICENSES = {"COPYING.MPL2", "COPYING.BSD", "COPYING.MINPACK", "COPYING.APA
 
 
 class AttributionTest(unittest.TestCase):
-    def test_gaia_and_newton_references_use_upstream_paths(self):
+    def setUp(self):
         folder = Path(__file__).resolve().parents[2] / "native" / "SansarClothFit"
         sources = json.loads((folder / "port-map.json").read_text())
-        notice = (folder / "NOTICE").read_text()
-        self.assertNotIn(".tmp", notice)
-        for repo, sha in (("AnkaChan/Gaia", sources["gaia_sha"]),
-                          ("newton-physics/newton", sources["newton_sha"])):
+        self.references = sources["reference_files"]
+        self.notice = (folder / "NOTICE").read_text()
+        self.pins = {"AnkaChan/Gaia": sources["gaia_sha"], "newton-physics/newton": sources["newton_sha"]}
+
+    def test_gaia_and_newton_commits_are_credited_and_used(self):
+        self.assertNotIn(".tmp", self.notice)
+        for repo, sha in self.pins.items():
             with self.subTest(repo=repo):
-                self.assertIn(sha, notice)
+                self.assertRegex(sha, r"^[0-9a-f]{40}$")
+                self.assertIn(sha, self.notice)
                 prefix = f"https://github.com/{repo}/blob/{sha}/"
-                paths = [entry for entry in sources["reference_files"] if entry["upstream_url"].startswith(prefix)]
-                self.assertTrue(paths)
-                for entry in paths:
-                    self.assertEqual(entry["path"], entry["upstream_url"].removeprefix(prefix))
+                self.assertTrue(any(entry["upstream_url"].startswith(prefix) for entry in self.references))
+
+    def test_every_reference_uses_a_pinned_upstream_path(self):
+        prefixes = [f"https://github.com/{repo}/blob/{sha}/" for repo, sha in self.pins.items()]
+        for entry in self.references:
+            with self.subTest(path=entry["path"]):
+                self.assertIn(entry["upstream_url"], [prefix + entry["path"] for prefix in prefixes])
 
 
 class StagingTest(unittest.TestCase):
