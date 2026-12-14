@@ -20,6 +20,21 @@ from designblender.blender import simulate as simulation
 from designblender.core import attachments, checks, starters
 
 
+def stitch_tree(points, triangles):
+    return BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
+
+
+def assert_stitches_clear(test, positions, chain, *trees, max_length=None):
+    """Check only the segment between the two sewing points."""
+    for i, (a, b) in enumerate(zip(positions[chain.a], positions[chain.b])):
+        delta = Vector(b - a)
+        label = f"{chain.seam}, stitch {i}"
+        if max_length is not None:
+            test.assertLess(delta.length, max_length, label)
+        for tree in trees:
+            test.assertIsNone(tree.ray_cast(Vector(a), delta.normalized(), delta.length)[0], label)
+
+
 @dataclass
 class Result:
     messages: list = field(default_factory=list)
