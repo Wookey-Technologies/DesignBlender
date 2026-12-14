@@ -11,10 +11,8 @@ from .. import api
 from ..export.sansar import FACINGS
 
 CATALOG = api.catalog()["result"]
-for code, limit in (("step_limit", "max_steps"), ("timeout", "timeout_s")):
-    CATALOG["finding_codes"][code] = (
-        "The partial pose was not saved. A session keeps its previous pose. "
-        f"Check placement or retry with a larger {limit}.")
+for code in ("step_limit", "timeout"):
+    CATALOG["finding_codes"][code] += " A session keeps its previous pose."
 EXIT_CODES = {0: "success", 1: "simulation or checks failed", 2: "bad input or usage", 3: "internal error"}
 COMMANDS = {}
 

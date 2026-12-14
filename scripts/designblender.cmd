@@ -29,6 +29,9 @@ echo Cannot make a folder in %TEMP%.>&2
 exit /b 3
 :run
 set "DESIGNBLENDER_CLI_OUTPUT=%reply%\result.txt"
+rem Detect the caller's console before sending Blender's startup log to stderr.
+set "DESIGNBLENDER_CLI_TTY="
+powershell.exe -NoProfile -NonInteractive -Command "if ([Console]::IsOutputRedirected) { exit 1 }" 2>nul && set "DESIGNBLENDER_CLI_TTY=1"
 "%BLENDER%" -b %startup% --disable-autoexec --python-exit-code 3 -P "%~dp0designblender_cli.py" -- %* 1>&2
 set "status=%errorlevel%"
 if not exist "%DESIGNBLENDER_CLI_OUTPUT%" (

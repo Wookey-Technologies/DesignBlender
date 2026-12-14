@@ -39,14 +39,13 @@ class Display:
             self._gap = np.repeat([c.gap for c in runs], counts)
             self._a = np.concatenate([c.a for c in runs])
             self._b = np.concatenate([c.b for c in runs])
-        owners = garment.edge_owners()
+        self.locations = sewing.seam_locations(garment, runs)
         seams = {s.id: s for s in garment.seams}
         self.names = []
         colors = []
         for sid in self.measure.seams:
             seam = seams[sid]
-            names = list(dict.fromkeys(owners[s.edge][0].name for s in seam.a + seam.b))
-            self.names.append(' and '.join(names))
+            self.names.append(self.locations[sid]['name'])
             colors.append(pattern_editor.seam_color(seam))
         self.colors = np.array(colors, np.float32).reshape(-1, 4)
         self.pair_colors = self.colors[self.measure.drawing]

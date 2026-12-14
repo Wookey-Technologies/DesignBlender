@@ -105,6 +105,12 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(reply["matches"][0]["name"], "max_steps")
 
+    def test_drape_code_search_links_to_an_explanation(self):
+        for code in ("triangle_too_small", "seam_stalled"):
+            match = cli.run(["search", code, "--json"])[1]["matches"][0]
+            self.assertEqual(match["name"], code)
+            self.assertIn(code, cli.run(["help", match["topic"]])[1])
+
     def test_measurement_types_checked_before_drafting(self):
         for starter, key, value in (("shirt", "pockets", "false"), ("tube", "panels", 3.5),
                                     ("tube", "ease", True), ("poncho", "style", 1)):
@@ -318,6 +324,38 @@ class LauncherTest(unittest.TestCase):
             self.assertEqual(status, 0, err)
             self.assertIn("commands", json.loads(out))
 
+    @unittest.skipUnless(hasattr(os, "openpty"), "Needs a pseudo-terminal")
+    def test_terminal_failure_shows_only_the_short_report(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        # On macOS closing the last slave can discard unread output.
+        self.addCleanup(os.close, slave)
+        os.set_blocking(master, False)
+        proc = subprocess.run([LAUNCHER, "simulate"], cwd=self.folder, stdout=slave, stderr=subprocess.PIPE,
+                              text=True, env=dict(os.environ, BLENDER=bpy.app.binary_path))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        text = os.read(master, 4096).decode()
+        self.assertTrue(text.startswith("[refused]"), text)
+        self.assertEqual(len(text.splitlines()), 2)
+        self.assertNotIn("[refused]", proc.stderr)
+
+    def test_reply_file_preserves_console_and_redirected_output_modes(self):
+        output = self.folder / "console.txt"
+        command = [bpy.app.binary_path, "-b", "--factory-startup", "--python-exit-code", "3",
+                   "-P", ROOT / "scripts/designblender_cli.py", "--", "simulate"]
+        for console, args in (("1", []), ("1", ["--json"]), ("", [])):
+            with self.subTest(console=console, args=args):
+                env = dict(os.environ, DESIGNBLENDER_CLI_OUTPUT=str(output), DESIGNBLENDER_CLI_TTY=console)
+                proc = subprocess.run([*command, *args], cwd=self.folder, capture_output=True, text=True, env=env)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                text = output.read_text(encoding="utf-8")
+                if console and not args:
+                    self.assertTrue(text.startswith("[refused]"), text)
+                    self.assertEqual(len(text.splitlines()), 2)
+                else:
+                    self.assertEqual(json.loads(text)["problems"][0]["code"], "refused")
+                self.assertEqual("[refused]" in proc.stderr, not console and not args)
+
     def draft(self, name, example):
         job = json.loads((self.folder / f"build/{example}.json").read_text())
         source = job["body"]
@@ -382,6 +420,25 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(reply["problems"][0]["code"], "step_limit")
         self.assertNotIn("check", reply["result"])
         self.assertEqual(reply, json.loads((self.folder / "build/failed/report.json").read_text()))
+
+    def test_timeout_details_reach_the_terminal_and_build_report(self):
+        spec = json.loads((self.folder / "build/shirt.json").read_text())
+        spec.update(output="timeout", simulate=dict(timeout_s=.0001))
+        (self.folder / "build/short-time.json").write_text(json.dumps(spec))
+        args = ["build", "build/short-time.json"]
+        proc = subprocess.run([LAUNCHER, *args], cwd=self.folder, capture_output=True, text=True,
+                              env=dict(os.environ, BLENDER=bpy.app.binary_path))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        reply = json.loads(proc.stdout)
+        row, = reply["problems"]
+        self.assertEqual(row["code"], "timeout")
+        self.assertEqual(row["values"]["steps"], reply["result"]["simulate"]["steps"])
+        self.assertTrue(row["where"]["seams"])
+        self.assertIn(row["values"]["seam_gaps"][0]["seam"], row["message"])
+        self.assertIn(f"[timeout] {row['message']}\n  {row['fix']}", proc.stderr)
+        structured = self.invoke(*args, "--json", status=1)
+        self.assertEqual(structured, json.loads((self.folder / "build/timeout/report.json").read_text()))
+        self.assertEqual(structured["problems"][0]["values"]["timeout_s"], .0001)
 
     def test_rebuild_tail_document_keeps_placement(self):
         self.draft("band", "tail")
@@ -461,6 +518,8 @@ class LauncherTest(unittest.TestCase):
         limit = self.invoke("session", "fit", "simulate", "--max-steps", "1", status=1)
         self.assertEqual(limit["problems"][0]["code"], "step_limit")
         self.assertIn("previous pose", limit["problems"][0]["fix"])
+        self.assertEqual(limit["problems"][0]["values"]["steps"], 1)
+        self.assertTrue(limit["problems"][0]["where"]["seams"])
         self.assertEqual(scene.read_bytes(), before)
         self.assertTrue(self.invoke("session", "fit", "simulate")["result"]["settled"])
         self.invoke("session", "fit", "render", "--views", "front", "--size", "128")

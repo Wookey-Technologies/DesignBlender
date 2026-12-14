@@ -413,6 +413,34 @@ def sewn_runs(garment, mesh):
     return result
 
 
+def seam_locations(garment, runs):
+    """Name the pieces and edges actually joined, up to the zipper slider."""
+    owners = garment.edge_owners()
+    seams = {s.id: s for s in garment.seams}
+    by_seam = {}
+    for run in runs:
+        by_seam.setdefault(run.seam, []).append(run)
+
+    def edges(side, intervals):
+        if not intervals or len(side) == 1:
+            return [s.edge for s in side]
+        lengths = [span_length(owners, s) for s in side]
+        ends = np.cumsum(lengths) / sum(lengths)
+        return [s.edge for s, start, end in zip(side, [0., *ends[:-1]], ends)
+                if any(start < high - 1e-12 and end > low + 1e-12 for low, high in intervals)]
+
+    result = {}
+    for sid, chains in by_seam.items():
+        seam = seams[sid]
+        intervals = []
+        if seam.zipper:
+            intervals = [(c.fractions[0], c.fractions[-1]) for c in chains if c.fractions is not None and len(c.a)]
+        joined = edges(seam.a, intervals) + edges(seam.b, intervals)
+        pieces = {owners[e][0].id: owners[e][0].name for e in joined}
+        result[sid] = dict(name=' and '.join(dict.fromkeys(pieces.values())), pieces=list(pieces), edges=joined)
+    return result
+
+
 def check_cut(garment, edges, sew):
     """Raise EditError if pieces sewn to these internal edges prevent a cut along them.
 
