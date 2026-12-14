@@ -60,7 +60,7 @@ def problem_lines(reply):
             message = f"Step {values['steps']}. {message}"
             if code != "triangle_too_small" and (gaps := values.get("seam_gaps")):
                 worst = gaps[0]
-                message += f" ({len(gaps)} open)"
+                message = message.rstrip(".") + f" ({len(gaps)} open)."
                 if code != "seam_stalled":
                     message += (f" Widest gap on {worst['garment']}, {worst['name']} ({worst['seam']}) "
                                 f"is {worst['gap_mm']:.4g} mm.")
