@@ -54,10 +54,12 @@ def _world(mesh, positions, span):
     return np.array([np.interp(fraction, along, axis) for axis in path.T])
 
 
-def _turn(ui, front):
+def _turn(ui, front, stand):
     with ui.context():
         region = bpy.context.region_data
-        region.view_rotation = Vector((0, -1 if front else 1, .1)).to_track_quat("Z", "Y")
+        # Look over the left front to pick the lower edge of the stand.
+        eye = Vector((0, -1 if front else 1, .2 if stand else .1))
+        region.view_rotation = eye.to_track_quat("Z", "Y")
         region.update()
     yield
 
@@ -72,7 +74,7 @@ def _sew_shirt(ui, joins, mesh, positions):
         for side in (seam.a, seam.b):
             for span in side:
                 behind = name == "sleeve_back" or (name == "collar" and span is seam.a[-1])
-                yield from _turn(ui, not behind)
+                yield from _turn(ui, not behind, name == "collar" and side is seam.b)
                 point = _world(mesh, positions, span)
                 move(ui, point)
                 yield
