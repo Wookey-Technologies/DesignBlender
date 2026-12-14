@@ -113,9 +113,17 @@ class ShirtPlacementTest(unittest.TestCase):
 
     def test_preview_sews_the_shirt_from_a_noisy_start(self):
         form = odd_avatars.skin(odd_avatars.person(), voxel=.025)
-        g, mesh, x, skin = self._preview_shirt(form)
+        self._check_noisy_sewing(form, seed=1, amplitude=3e-8)
+
+    def test_preview_sews_the_male_button_shirt_template_from_a_noisy_start(self):
+        bpy.ops.designblender.add_mannequin(kind='MALE')
+        form = bpy.context.scene.designblender.body
+        self._check_noisy_sewing(form, seed=0, amplitude=1e-7, ease=.14, shaping=0.)
+
+    def _check_noisy_sewing(self, form, seed, amplitude, **measurements):
+        g, mesh, x, skin = self._preview_shirt(form, **measurements)
         settings = bpy.context.scene.designblender_simulation
-        x += np.random.default_rng(1).uniform(-3e-8, 3e-8, x.shape)
+        x += np.random.default_rng(seed).uniform(-amplitude, amplitude, x.shape)
         data, _ = solver.cloth_input(g, mesh, x)
         start_clearance.prepare([(g.name, data, False)], [skin])
         sim = solver.backend().start(data, [skin], gravity=0.)

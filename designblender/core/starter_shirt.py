@@ -782,8 +782,6 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
     stand.placement = Placement(guide=stand_guide.id, around=ahead + math.pi, wrap=radius / (radius + gap / 2))
     on_cone(collar, collar_guide, ahead + math.pi, np.array([0.0, -_neck_height(collar)]))
 
-    # Lower both fronts together when the stand tips forward. Their stitches
-    # should pass below the points as the shoulders and neckline come in.
     def highest(piece):
         return max(p[1] for p in piece.points.values())
 
@@ -820,17 +818,24 @@ def place(garment, guides, facing_y=1, vertices=None, triangles=None):
             origin = np.array(torso.location) + (depth - bend) * front
             front_guide = Guide(garment.new_id("guide"), "Placket", tuple(origin), torso.rotation, torso.length, bend, bend)
             garment.guides.append(front_guide)
+    # Lower the fronts to clear the tilted stand. On a shared cylinder a
+    # drop of more than one mesh interval pulls the short side stitches
+    # uphill and can pinch the sleeve. Start the sides level in that case.
+    yoke_gap = 0.1 * radius
+    drop = 0.5 * math.tan(tilt) * depth
+    if close_fit and depth == r and drop > garment.particle_distance:
+        drop = yoke_gap
     for name, sign in (("Left Front", 1), ("Right Front", -1)):
         piece = by[name]
         line = max(sign * -p[0] for p in piece.points.values()) - overlap
         offset = 0.05 * radius * front if sign > 0 else np.zeros(3)
         piece.placement = Placement(guide=front_guide.id, around=front_angle + sign * line / front_guide.start_radius,
-                                    height=shoulder - highest(piece) - 0.5 * math.tan(tilt) * depth, location=tuple(offset))
+                                    height=shoulder - highest(piece) - drop, location=tuple(offset))
     _place_pockets(garment, by)
     for piece in (yoke, back):
         piece.placement = Placement(guide=barrel.id, around=front_angle + math.pi,
                                     height=shoulder - highest(piece), wrap=wrap)
-        shoulder -= np.ptp([p[1] for p in piece.points.values()]) + 0.1 * radius
+        shoulder -= np.ptp([p[1] for p in piece.points.values()]) + yoke_gap
 
     if close_fit:
         # The side seam ends at the bottom of the armhole on the back.
