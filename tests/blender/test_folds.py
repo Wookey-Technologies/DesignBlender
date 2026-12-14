@@ -283,8 +283,7 @@ class FoldSimulationTest(unittest.TestCase):
                 reach = np.linalg.norm(end[tip].mean(0) - end[hinge].mean(0))
                 self.assertGreater(reach, .030 * scale)
 
-    def land_band(self, angle, flipped_clearance=None, scale=1):
-        data = folded_band(angle, scale=scale)
+    def land_band(self, data, flipped_clearance=None, scale=1):
         box = self.band_box(scale)
         if flipped_clearance is not None:
             data.positions *= (-1, 1, -1)
@@ -307,21 +306,49 @@ class FoldSimulationTest(unittest.TestCase):
         self.assertEqual(checks.check_cloth_crossings(end, data.triangles).count, 0)
         self.assertEqual(checks.check_surface_crossings(end, data.triangles, box.positions, box.triangles).count, 0)
         # The flap must still reach over the stand onto the incoming panel.
-        hinge = end[data.seams[1][1]].mean(0)
-        stand = end[data.seams[0][1]].mean(0) - hinge
-        tip = end[data.rest[:, 0] == data.rest[:, 0].max()].mean(0)
-        self.assertGreater(np.dot(tip - hinge, stand) / np.linalg.norm(stand), .030 * scale)
+        hinge = end[data.seams[1][1]]
+        seam = end[data.seams[0][1]]
+        tip = end[data.rest[:, 0] == data.rest[:, 0].max()]
+        stand = (seam - hinge).mean(0)
+        self.assertGreater(np.dot((tip - hinge).mean(0), stand) / np.linalg.norm(stand), .030 * scale)
+        # The midpoint can pass even when one corner turns back over the seam.
+        for h, s, t in zip(hinge, seam, tip, strict=True):
+            self.assertGreater(np.dot(t - s, s - h), 0)
 
     def test_band_facing_the_box_welds_with_little_room_to_open(self):
-        self.land_band(120, flipped_clearance=.0016)
+        self.land_band(folded_band(120), flipped_clearance=.0016)
 
     def test_flap_against_the_box_does_not_fold_in_half(self):
-        self.land_band(30, flipped_clearance=.002)
+        self.land_band(folded_band(30), flipped_clearance=.002)
 
     def test_band_keeps_its_reach_when_simulate_adds_gravity(self):
-        for angle, scale in ((30, 1), (60, 1), (210, 1), (270, 1), (30, 20)):
+        for angle, scale in ((30, 1), (60, 1), (210, 1), (270, 1), (30, 20),
+                             (90, 1.25), (210, .5), (120, 1.5), (30, .5)):
             with self.subTest(angle=angle, scale=scale):
-                self.land_band(angle, scale=scale)
+                self.land_band(folded_band(angle, scale=scale), scale=scale)
+
+    def test_band_sews_with_incoming_panel_closer_to_stand(self):
+        data = folded_band(60)
+        edge = data.positions[:4]
+        width = edge[1] - edge[0]
+        edge += .005 * width / np.linalg.norm(width)
+        data.positions = data.positions.astype(np.float32).astype(float)
+        self.land_band(data)
+
+    def test_band_covers_a_lower_incoming_panel(self):
+        data = folded_band(30)
+        data.positions[:4, 2] -= .005
+        data.positions = data.positions.astype(np.float32).astype(float)
+        self.land_band(data)
+
+    def test_small_placement_changes_keep_the_band_sewn_and_extended(self):
+        # Some starts stopped just short of welding. Others buckled on landing.
+        for angle, seed in ((30, 3), (30, 16), (60, 2), (60, 20)):
+            with self.subTest(angle=angle, seed=seed):
+                data = folded_band(angle)
+                noise = np.random.default_rng(seed).uniform(-1e-7, 1e-7, data.positions.shape)
+                data.positions = (data.positions + noise).astype(np.float32).astype(float)
+                self.land_band(data)
 
     def test_folded_band_sews_across_two_splits_in_a_straight_edge(self):
         data = folded_band(90, split=True)
@@ -374,7 +401,14 @@ class FoldSimulationTest(unittest.TestCase):
                     self.assertAlmostEqual(math.atan2(front[0], front[2]), angle, delta=.02)
 
     def test_released_fold_keeps_free_garment_in_place(self):
-        data = covered_seam()
+        self.check_free_fold(covered_seam())
+
+    def test_retracting_band_keeps_free_garment_in_place(self):
+        for scale in (3, 20):
+            with self.subTest(scale=scale):
+                self.check_free_fold(folded_band(60, scale=scale))
+
+    def check_free_fold(self, data):
         a, b, c = data.metric.transpose(1, 0, 2)
         areas = np.abs(np.linalg.det(np.stack((b - a, c - a), axis=1)))
 
