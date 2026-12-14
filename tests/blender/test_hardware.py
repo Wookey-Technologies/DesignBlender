@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
 from pathlib import Path
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -53,6 +54,12 @@ def world_vertices(obj):
     points = np.empty(len(obj.data.vertices)*3, np.float32)
     obj.data.vertices.foreach_get('co', points)
     return points.reshape(-1, 3) @ world[:3, :3].T+world[:3, 3]
+
+
+# Windows counts processor time in whole 15.6 ms ticks, so a 4 ms refresh reads
+# as 0 or 15.6 ms, one tick away from failing the 20 ms limit. There the limit
+# is checked against the precise wall clock instead.
+refresh_clock = time.perf_counter if sys.platform == 'win32' else time.process_time
 
 
 class HardwareBlenderTest(unittest.TestCase):
@@ -503,12 +510,12 @@ class HardwareBlenderTest(unittest.TestCase):
             current = positions.copy()
             current[:, 2] += .001*math.sin(frame*.1)
             shape_object.move(self.cloth, current)
-            start = time.process_time()
+            start = refresh_clock()
             bpy.context.view_layer.update()
             surface_parts.refresh(self.root, live=True)
             bpy.context.view_layer.update()
             if frame >= 5:
-                times.append((time.process_time()-start)*1000)
+                times.append((refresh_clock()-start)*1000)
         objects = hardware_mesh.instances(self.root)
         self.assertEqual(len(objects), 100)
         self.assertTrue(all(obj.data == stud.data for obj in objects))
