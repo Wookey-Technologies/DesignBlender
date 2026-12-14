@@ -96,6 +96,7 @@ def stage(root, folder, eigen=None, platform="macos-arm64"):
         target = folder / "licenses/SansarClothFit" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / "native/SansarClothFit" / name, target)
+    shutil.copyfile(root / "licenses/CC0-1.0.txt", folder / "licenses/CC0-1.0.txt")
     target = folder / "licenses/Eigen"
     target.mkdir(parents=True)
     for name in EIGEN_LICENSES:

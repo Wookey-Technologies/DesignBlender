@@ -37,10 +37,10 @@ regressions cover 0/30/60/90 degrees with gravity off, a horizontal cuff and
 neck with real gravity, curved necklines, continuation and a heavy skirt.
 Run `scripts/test.sh` and `scripts/test_ui.sh` for the regular and GUI suites.
 
-`tests/measure_held_bands.py` checks six-second fits against the read-only
-`build/male_body_collision.obj` fixture from Sansar's `origin/codex/blender-clothing`,
-`Plans/BlenderClothing/fixtures/any-avatar/`. All 18 reference skirts closed;
-worst final mean sag was **2.143 mm**. Denim at 6/4 mm also completed, with
+`tests/measure_held_bands.py` checks six-second fits against Sansar's full
+[male collision body](../tests/fixtures/README.md). It reads the original
+OBJ from `build/male_body_collision.obj`. All 18 reference skirts closed.
+The worst final mean sag was **2.143 mm**. Denim at 6/4 mm also completed, with
 mean sag **2.231/2.463 mm** and worst points **6.631/7.683 mm**. All 260 sampled
 poses had no inside points. Limits are 5 mm final mean sag and 10 mm at an
 individual point for fine meshes.

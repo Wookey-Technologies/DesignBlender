@@ -1,16 +1,21 @@
 # Any-avatar reference
 
-`male_cut.npz` contains only positions and triangle indices from the male
-collision OBJ in `sansar`, branch `origin/codex/blender-clothing`, at
-`Plans/BlenderClothing/fixtures/any-avatar/male_body_collision.obj`.
-The source SHA-256 is
+`male_cut.npz` was cut from Sansar's male avatar collision body and released
+by Sansar under [CC0-1.0](../../licenses/CC0-1.0.txt). It contains only
+positions and triangle indices for 18,859 vertices and 37,630 triangles.
+Tests use this fixture directly.
+
+To measure body preparation, run this from the repository root. Replace
+`body.obj` after `--` with the path to a triangulated OBJ in meters, Z up.
+
+```sh
+Blender --background -t 1 --python tests/measure_any_avatar.py -- body.obj
+```
+
+The script times the full mesh and a generated sphere. It also cuts off the
+head and hands of the reference T-pose by removing vertices above Z = 1.53 m
+or beyond X = ±0.70 m. It writes `build/any-avatar-times.json` and
+`build/male_cut.npz`, leaving the checked-in fixture untouched.
+
+The original OBJ is not included. Its SHA-256 is
 `1804c423bab4a4acb168e93b34fb0d585becac2a2a67358e09e1b051711652df`.
-
-`tests/measure_any_avatar.py` reads that Git object without changing the Sansar
-checkout, deletes vertices above Z = 1.53 m or beyond X = ±0.70 m (head and
-hands), and writes this compressed fixture. It has 18,859 vertices and 37,630
-triangles. Tests need no access to the Sansar checkout.
-
-The branch's other tracked any-avatar fixtures are a case manifest and two
-waist measurement JSON files. Its referenced long-neck and gorilla GLBs are
-not tracked there; the tests construct a four-legged, long-necked mesh.

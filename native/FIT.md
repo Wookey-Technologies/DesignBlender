@@ -49,8 +49,8 @@ types and drags the actual control and checks one-step undo/redo and stop paths.
 ## Reference measurement
 
 Run `tests/measure_fit.py` with background Blender and one solver thread. It
-reads `build/male_body_collision.obj`, extracted read-only from the Sansar
-fixture named in issue #77. For the unchanged comparison it loads the native
+reads the full [male collision body](../tests/fixtures/README.md) from
+`build/male_body_collision.obj`. For the unchanged comparison it loads the native
 library built from local `main` in `build/main-native/` and its Python backend
 in `build/main_clothfit.py`. All generated files stay in this worktree.
 

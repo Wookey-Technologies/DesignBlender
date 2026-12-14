@@ -63,7 +63,6 @@ These times include evaluated-mesh extraction and hashing. Open reference
 wrists and necks are covered by a checked-in fixture. Generated tests cover
 0.3 m and 5 m bodies, trousers, a skirt, a neck loop, overlapping parts, sheets,
 and a turned four-legged body with a long neck. They check inside points and
-triangle crossings during draping. Timings can be repeated with
-`Blender --background --python tests/measure_any_avatar.py`, with `SANSAR_REPO`
-set to a Sansar checkout. Moving avatars during draping and
-other operating systems are not covered.
+triangle crossings during draping. See the [reference mesh notes](../tests/fixtures/README.md)
+for the input OBJ and timing command.
+These measurements cover static bodies on macOS only.

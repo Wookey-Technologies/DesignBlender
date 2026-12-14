@@ -113,5 +113,7 @@ the workflow and tests.
 
 ## License
 
-DesignBlender is licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE)
-for solver, mannequin and fabric picture credits and third-party licenses.
+DesignBlender code is licensed under [Apache-2.0](LICENSE). The mannequins,
+fabric pictures and male collision test mesh are released under
+[CC0-1.0](licenses/CC0-1.0.txt). See [NOTICE](NOTICE) for credits and
+third-party licenses.

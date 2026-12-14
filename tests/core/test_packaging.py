@@ -21,17 +21,20 @@ EIGEN_LICENSES = {"COPYING.MPL2", "COPYING.BSD", "COPYING.MINPACK", "COPYING.APA
 
 
 class AttributionTest(unittest.TestCase):
-    def test_newton_references_use_upstream_paths(self):
+    def test_gaia_and_newton_references_use_upstream_paths(self):
         folder = Path(__file__).resolve().parents[2] / "native" / "SansarClothFit"
         sources = json.loads((folder / "port-map.json").read_text())
         notice = (folder / "NOTICE").read_text()
-        self.assertIn(sources["newton_sha"], notice)
         self.assertNotIn(".tmp", notice)
-        prefix = "https://github.com/newton-physics/newton/blob/" + sources["newton_sha"] + "/"
-        paths = [entry for entry in sources["reference_files"] if entry["upstream_url"].startswith(prefix)]
-        self.assertTrue(paths)
-        for entry in paths:
-            self.assertEqual(entry["path"], entry["upstream_url"].removeprefix(prefix))
+        for repo, sha in (("AnkaChan/Gaia", sources["gaia_sha"]),
+                          ("newton-physics/newton", sources["newton_sha"])):
+            with self.subTest(repo=repo):
+                self.assertIn(sha, notice)
+                prefix = f"https://github.com/{repo}/blob/{sha}/"
+                paths = [entry for entry in sources["reference_files"] if entry["upstream_url"].startswith(prefix)]
+                self.assertTrue(paths)
+                for entry in paths:
+                    self.assertEqual(entry["path"], entry["upstream_url"].removeprefix(prefix))
 
 
 class StagingTest(unittest.TestCase):
@@ -47,6 +50,7 @@ class StagingTest(unittest.TestCase):
         for name in ("LICENSE", "NOTICE"):
             self.write(name, "Our " + name)
             self.write("native/SansarClothFit/" + name, "Solver " + name)
+        self.write("licenses/CC0-1.0.txt", "CC0 dedication")
         for name in EIGEN_LICENSES:
             self.write("build/native/_deps/eigen-src/" + name, "Eigen " + name)
         self.header = self.write("build/native/_deps/eigen-src/Eigen/Core",
@@ -105,6 +109,7 @@ class StagingTest(unittest.TestCase):
                 self.assertEqual(name, f"designblender-1.2.3-{platform}.zip")
                 self.assertEqual(list((folder / "solver/bin").iterdir()), [folder / library])
                 self.assertEqual((folder / library).read_text(), platform)
+                self.assertEqual((folder / "licenses/CC0-1.0.txt").read_text(), "CC0 dedication")
                 for notice in ("COPYING3", "COPYING.RUNTIME"):
                     staged = folder / "licenses/GCC" / notice
                     self.assertEqual(staged.exists(), platform == "linux-x64")
@@ -177,7 +182,7 @@ class StagingTest(unittest.TestCase):
         files = {p.relative_to(self.folder).as_posix() for p in self.folder.rglob("*") if p.is_file()}
         self.assertEqual(files, {"__init__.py", "solver/backend.py", MAC_LIBRARY.as_posix(),
                                  "blender/fabric_pictures/denim.jpg", "blender/mannequins.blend",
-                                 "blender_manifest.toml", "LICENSE", "NOTICE",
+                                 "blender_manifest.toml", "LICENSE", "NOTICE", "licenses/CC0-1.0.txt",
                                  "licenses/SansarClothFit/LICENSE", "licenses/SansarClothFit/NOTICE",
                                  "licenses/Eigen/NOTICE"}
                          | {"licenses/Eigen/" + name for name in EIGEN_LICENSES})
@@ -190,7 +195,8 @@ class StagingTest(unittest.TestCase):
                     package.stage(self.root, self.folder, self.eigen)
 
     def test_missing_required_library_or_license_fails(self):
-        for path in (self.eigen / "COPYING.MPL2", self.root / "designblender" / MAC_LIBRARY):
+        for path in (self.eigen / "COPYING.MPL2", self.root / "licenses/CC0-1.0.txt",
+                     self.root / "designblender" / MAC_LIBRARY):
             with self.subTest(path=path):
                 saved = path.read_bytes()
                 path.unlink()

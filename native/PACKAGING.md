@@ -126,8 +126,9 @@ notarization service; this build does neither.
 
 ## License contents
 
-DesignBlender source remains Apache-2.0. The zip includes our LICENSE and
-NOTICE, SansarClothFit's LICENSE and NOTICE, Eigen's MPL-2.0, BSD,
+DesignBlender code remains Apache-2.0. The mannequins and fabric pictures
+are released under CC0-1.0. The zip includes `licenses/CC0-1.0.txt`, our
+LICENSE and NOTICE, SansarClothFit's LICENSE and NOTICE, Eigen's MPL-2.0, BSD,
 MINPACK, Apache and licensing README texts, and leading notices from every
 Eigen header in the native compiler's dependency files (including COLAMD).
 Eigen 3.4.0 is unchanged and compiled with `EIGEN_MPL2_ONLY`; NOTICE gives the

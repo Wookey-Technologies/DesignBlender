@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run with SANSAR_REPO=<Sansar checkout> Blender --background --python tests/measure_any_avatar.py."""
+"""Measure body preparation and cut the reference mesh at the neck and wrists."""
 
-from pathlib import Path
+import argparse
 import hashlib
 import json
-import os
-import subprocess
+from pathlib import Path
 import sys
 import time
 
@@ -19,10 +18,8 @@ from designblender.blender import body
 from test_any_avatar import avatar, closed
 
 
-def reference():
-    source = "Plans/BlenderClothing/fixtures/any-avatar/male_body_collision.obj"
-    raw = subprocess.check_output(["git", "-C", os.environ["SANSAR_REPO"], "show",
-                                   "origin/codex/blender-clothing:" + source])
+def reference(path):
+    raw = path.read_bytes()
     positions, triangles = [], []
     for line in raw.decode().splitlines():
         if line.startswith("v "):
@@ -49,26 +46,32 @@ def timing(label, target):
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        prog="Blender --background --python tests/measure_any_avatar.py --", description=__doc__)
+    parser.add_argument("obj", type=Path, help="Triangulated collision OBJ in meters, Z up")
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    if not args.obj.is_file():
+        parser.error(f"Cannot find the input OBJ: {args.obj}")
+
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bm = reference()
+    bm = reference(args.obj)
     obj = avatar(bm.copy(), "Male reference")
-    timings = [timing("26k", obj)]
+    timings = [timing("reference", obj)]
     # Cut the head above the neck and the hands beyond the wrists in the T pose.
     cut = [v for v in bm.verts if v.co.z > 1.53 or abs(v.co.x) > .70]
     bmesh.ops.delete(bm, geom=cut, context="VERTS")
     cut_obj = avatar(bm, "Male cut neck and wrists")
     prepared = body.read(bpy.context, cut_obj, report=print)
     print("Cut reference", len(cut_obj.data.vertices), len(cut_obj.data.polygons), bool(closed(prepared)))
-    fixture = ROOT / "tests/fixtures/male_cut.npz"
-    fixture.parent.mkdir(exist_ok=True)
+    output = ROOT / "build"
+    output.mkdir(exist_ok=True)
     positions = np.array([v.co for v in cut_obj.data.vertices])
     triangles = np.array([p.vertices[:] for p in cut_obj.data.polygons])
-    np.savez_compressed(fixture, positions=positions, triangles=triangles)
+    np.savez_compressed(output / "male_cut.npz", positions=positions, triangles=triangles)
     bpy.ops.mesh.primitive_uv_sphere_add(segments=500, ring_count=401, radius=1)
     timings.append(timing("200k", bpy.context.object))
     print(json.dumps(timings, indent=2))
-    (ROOT / "build").mkdir(exist_ok=True)
-    (ROOT / "build/any-avatar-times.json").write_text(json.dumps(timings, indent=2) + "\n")
+    (output / "any-avatar-times.json").write_text(json.dumps(timings, indent=2) + "\n")
 
 
 if __name__ == "__main__":
