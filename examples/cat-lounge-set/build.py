@@ -18,6 +18,8 @@ sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE))
 
 import art
+from examples.outfit_common import (close_ring, current, empty_folder, facing, front_view, mannequin_frame,
+                                    require, save_scene, wear_together as order_outfit, wrap)
 
 # The selection must belong to the same package as the registered operators.
 operator = getattr(bpy.types, "DESIGNBLENDER_OT_add_layer_inside", None)
@@ -29,32 +31,6 @@ from .blender import (fabric_look, fabric_maps, graphic_look, layer_tools, outfi
 from .core import (attachments, document, editing, elastic, fabrics, graphics,
                    lines, puckering, sewing, starters, stitches)
 from .core.document import Guide, Placement, Span
-
-
-def require(reply):
-    for message in reply['warnings']:
-        print(message, flush=True)
-    if not reply['ok']:
-        raise RuntimeError("\n".join(p["message"] for p in reply["problems"]))
-    return reply['result']
-
-
-def current():
-    return bpy.context.scene.designblender.garment
-
-
-def mannequin_frame():
-    return bpy.context.scene.designblender.body.matrix_world.copy()
-
-
-def facing():
-    front = mannequin_frame().to_quaternion() @ Vector((0, -1, 0))
-    # Keep named axes only within the precision of Blender's rotation.
-    if abs(front.y) < 5e-7 and abs(front.x) > .999999:
-        return "+X" if front.x > 0 else "-X"
-    if abs(front.x) < 5e-7 and abs(front.y) > .999999:
-        return "+Y" if front.y > 0 else "-Y"
-    return (front.x, front.y)
 
 
 def start(starter, placement, **measurements):
@@ -214,17 +190,6 @@ def place_wrap(g, placement):
     current().matrix_world = frame
     context.view_layer.update()
     return g
-
-
-def wrap(g, piece, angle, layer):
-    guide = g.guides[0]
-    piece.placement = Placement(guide=guide.id, around=angle - math.pi / 2, height=guide.length / 2)
-    piece.layer = layer
-
-
-def close_ring(g, pieces):
-    for p, q in zip(pieces, pieces[1:] + pieces[:1]):
-        sewing.add_seam(g, [Span(p.outline[1].id)], [Span(q.outline[-1].id, 1, 0)])
 
 
 def topstitch(g, edges):
@@ -488,41 +453,8 @@ def export(root, path):
     print(f"{path.name} has {result['particles']} particles", flush=True)
 
 
-def save_scene(path):
-    def replace_path(owner, key, value):
-        # Blender saves the whole field, even bytes past the new path.
-        previous = getattr(owner, key)
-        size = len(previous if isinstance(previous, bytes) else previous.encode())
-        setattr(owner, key, value[:1] * size)
-        setattr(owner, key, value)
-
-    scene = bpy.context.scene
-    replace_path(scene.render, "filepath", "//renders/")
-    for screen in bpy.data.screens:
-        for area in screen.areas:
-            for space in area.spaces:
-                if space.type == 'FILE_BROWSER' and space.params:
-                    replace_path(space.params, "directory", b'//')
-    # The appended mannequin also remembers the library it came from.
-    for item in bpy.data.user_map():
-        if item.library_weak_reference:
-            replace_path(item.library_weak_reference, "filepath", "//mannequins.blend")
-    # Packed files keep a separate copy of the original image path.
-    bpy.ops.file.pack_all()
-    for image in bpy.data.images:
-        if image.filepath and image.packed_file:
-            replace_path(image, "filepath_raw", "//" + Path(image.filepath).name)
-            for packed in image.packed_files:
-                replace_path(packed, "filepath", image.filepath)
-    bpy.ops.wm.save_as_mainfile(filepath=str(path), relative_remap=False)
-
-
 def wear_together(roots):
-    outfit.order(roots)
-    for root in roots:
-        for other in roots:
-            if other != root:
-                outfit.choose(root, other, 'STILL')
+    order_outfit(roots, outfit)
 
 
 def check_saved_outfit(path):
@@ -563,9 +495,7 @@ def remove_pressure_and_elastic(g):
 
 
 def build(folder, *, sansar_preview=False):
-    folder.mkdir(parents=True, exist_ok=True)
-    if any(folder.iterdir()):
-        raise FileExistsError(f"Choose an empty output directory. {folder} already contains files.")
+    empty_folder(folder)
     require(api.use_body(mannequin="female"))
     images = art.make(folder)
     garments = {}
@@ -592,17 +522,7 @@ def build(folder, *, sansar_preview=False):
     if sansar_preview:
         return
 
-    # Open the saved scene facing the printed side.
-    for area in bpy.context.screen.areas:
-        if area.type == 'VIEW_3D':
-            view = area.spaces.active
-            view.overlay.show_overlays = False
-            view.shading.type = 'MATERIAL'
-            view.region_3d.view_perspective = 'ORTHO'
-            frame = mannequin_frame()
-            view.region_3d.view_location = frame @ Vector((0, 0, .95))
-            view.region_3d.view_rotation = frame.to_quaternion() @ Quaternion((1, 0, 0), math.pi / 2)
-            view.region_3d.view_distance = 3.1 * frame.to_scale().z
+    front_view()
     path = folder / "cat-lounge-set.blend"
     save_scene(path)
     check_saved_outfit(path)
