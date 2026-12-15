@@ -34,6 +34,15 @@ class OpeningsTest(unittest.TestCase):
         np.testing.assert_array_equal(moved[:4], POSITIONS[:4])
         self.assertTrue((moved[[4, 7], 0] > 1).all())
 
+    def test_a_short_edge_in_a_fold_stays_together_when_a_seam_opens(self):
+        # These two neighbors round to one place but are still distinct.
+        folded = POSITIONS.copy()
+        folded[3] = (0, .0000004, 0)
+        moved = separate(folded, TRIANGLES, [], FREE)
+        np.testing.assert_array_equal(moved[[0, 3]], folded[[0, 3]])
+        self.assertTrue((moved[[1, 2], 0] < 1).all())
+        self.assertTrue((moved[[4, 7], 0] > 1).all())
+
     def test_cloth_without_shared_places_is_returned_as_it_is(self):
         apart = POSITIONS + np.where(np.arange(8) < 4, 0, .1)[:, None]
         self.assertIs(separate(apart, TRIANGLES, [], FREE), apart)
