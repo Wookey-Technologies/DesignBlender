@@ -3,6 +3,7 @@
 
 import argparse
 import copy
+from dataclasses import replace
 from importlib import import_module
 import math
 from pathlib import Path
@@ -10,7 +11,8 @@ import sys
 import time
 
 import bpy
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
@@ -25,19 +27,102 @@ operator = getattr(bpy.types, "DESIGNBLENDER_OT_add_layer_inside", None)
 __package__ = operator.__module__.rsplit(".", 2)[0] if operator else "designblender"
 designblender = import_module(__package__)
 from . import api
-from .blender import fabric_look, fabric_maps, hardware_mesh, outfit, shape_object, store, surface_parts
+from .blender import (fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit, shape_object,
+                      starter_tools, store, surface_parts)
 from .core import (attachments, buttons, document, drape, editing, fabrics, folding, hardware, lines,
-                   mirroring, pins, puckering, sewing, starter_shirt, starters, stitches, tacks, trims)
+                   mirroring, pins, puckering, sewing, starter_jacket, starter_shirt, starters,
+                   stitches, tacks, trims)
 from .core.document import Guide, Interfacing, Placement, Span
-from examples.outfit_common import (close_ring, current, empty_folder, facing, front_view, require,
-                                    save_scene, wear_together, wrap)
+from examples.outfit_common import (close_ring, current, empty_folder, facing, fitted_frame, front_view,
+                                    require, save_scene, wear_together, wrap)
 
 
-def start(kind, name, **measurements):
-    require(api.new_garment(kind, measurements, placement="guides"))
-    g = store.load(current())
+# Size and origin of the torso guide used to cut the sample.
+TORSO = .653991353
+BASE = Vector((0, .024903442, .914111783))
+
+
+def suit_frame(placement):
+    context = bpy.context
+    if placement == "cursor":
+        # Keep the waist at the cursor for all five cuts.
+        scale = starter_tools._body_scale(context)
+        return context.scene.cursor.matrix @ Matrix.Translation((0, 0, -1.053 * scale)), scale
+    if placement != "guides":
+        raise ValueError("Use guides or cursor")
+    return fitted_frame(starter_tools, TORSO, BASE)
+
+
+def resize(g, scale):
+    if scale == 1:
+        return
+    shape_object.scale_pattern(g, scale, {guide.id: np.eye(4) for guide in g.guides})
+    # Cut the notions to match, too.
+    for p in g.pieces:
+        for b in p.buttons:
+            b.diameter *= scale
+        for h in p.buttonholes:
+            h.length *= scale
+        for edge in p.outline:
+            if edge.pucker:
+                edge.pucker = replace(edge.pucker, width=edge.pucker.width * scale,
+                                      density=edge.pucker.density / scale)
+    for t in g.trims:
+        t.width *= scale
+    for row in g.stitches:
+        row.length *= scale
+        row.thickness *= scale
+        row.gap *= scale
+
+
+def start(kind, name, placement, **measurements):
+    frame, scale = suit_frame(placement)
+    if placement == "cursor":
+        # Stand-in guides travel with the cut. No landmarks on the body are needed.
+        g = starters.draft(kind, **measurements)
+        guides = starter_jacket.plain_guides(TORSO / .60)
+        offset = BASE - Vector(guides[0].location)
+        for guide in guides:
+            guide.location = tuple(Vector(guide.location) + offset)
+        starters.place_on_human_guides(g, kind, guides, -1)
+        bpy.context.scene.designblender.garment = None
+    else:
+        values = {k: v if k == "shaping" else v * scale for k, v in measurements.items()}
+        require(api.new_garment(kind, values, placement="guides"))
+        root = current()
+        g = store.load(root)
+        # Keep the starter's wrapped mesh in place while changing its local frame.
+        if frame != Matrix.Identity(4):
+            inv = np.array(frame.inverted())
+            starters.transform_garment_placement(g, inv[:3, 3], inv[:3, :3])
+            store.save(root, g)
+        resize(g, 1 / scale)
     g.name = name
+    return g, frame, scale
+
+
+def place(g, frame, scale):
+    resize(g, scale)
+    context = bpy.context
+    root = current()
+    if root is None:
+        root = store.create(context, document.new_garment(g.name))
+        context.scene.designblender.garment = root
+    shape_object.bind_manual_guides(root, [guide.id for guide in g.guides])
+    if frame != Matrix.Identity(4):
+        obj = shape_object.find(root)
+        if obj:
+            points = shape_object.read(obj).positions
+        root.matrix_world = frame
+        context.view_layer.update()
+        if obj:
+            shape_object.move(obj, points)
     return g
+
+
+def size(g):
+    guide = g.guides[0]
+    return round(guide.length / (.061 if guide.name == "Waist" else TORSO), 6)
 
 
 def cloth(g, name, color, bend, *, new=False):
@@ -59,9 +144,9 @@ def stitch(g, edges, offset=.003):
                         length=.003, gap=.001, color=(.045, .043, .052))
 
 
-def shirt():
-    g = start("shirt", "High collar shirt", length=.535, hem_girth=.795, ease=.063,
-              neck_girth=.478, shaping=.8)
+def shirt(placement="guides"):
+    g, frame, scale = start("shirt", "High collar shirt", placement,
+                            length=.535, hem_girth=.795, ease=.063, neck_girth=.478, shaping=.8)
     # Sleeveless under the coat. Keep the buttoned stand and take off the fall.
     editing.delete_pieces(g, [p.id for p in g.pieces if p.name.endswith(("Sleeve", "Cuff", "Collar"))])
     g.particle_distance = .02
@@ -78,12 +163,12 @@ def shirt():
             b.color = (.022, .019, .026)
     for row in g.stitches:
         row.color = (.035, .03, .04)
-    return g
+    return place(g, frame, scale)
 
 
-def trousers():
-    g = start("trousers", "Straight trousers", waist_girth=.806, hip_girth=.902,
-              ease=.054, hem_girth=.444)
+def trousers(placement="guides"):
+    g, frame, scale = start("trousers", "Straight trousers", placement,
+                            waist_girth=.806, hip_girth=.902, ease=.054, hem_girth=.444)
     g.particle_distance = .023
     cloth(g, "Twill", (.014, .013, .018), .000114)
     for p in g.pieces:
@@ -98,23 +183,26 @@ def trousers():
     other.layout.position = (.38, -.05)
     sewing.add_seam(g, [Span(e.id) for e in other.outline[:-1]],
                     [Span(e.id) for e in right.lines[-1].edges])
-    for patch in (pocket, other):
+    for side, front, patch in ((-1, left, pocket), (1, right, other)):
         # Layer order is between the garments. The internal pocket
         # stitches and the starting bend keep each patch on the outside.
         patch.layer = 1
-        patch.placement = Placement(location=(0, -.4, .62),
-                                    rotation=tuple(Quaternion((1, 0, 0), math.pi/2)))
+        patch.placement = copy.copy(front.placement)
+        patch.placement.location = tuple(map(float, np.add(front.placement.location, (side * .008, -.012, 0))))
         patch.particle_distance = .013
         trims.add_trim(g, [patch.outline[-1].id], width=.004, color=(.01, .009, .014))
     for row in g.stitches:
         row.color = (.042, .039, .048)
-    return g
+    return place(g, frame, scale)
 
 
 def place_trousers(root, g):
     # Open the top around the tucked shirt, blending back into the
     # starter's leg placement by the hip. Only the starting pose changes.
     mesh, xyz, _ = shape_object.starting_shape(root, g)
+    frame = np.array(root.matrix_world)
+    scale = size(g)
+    xyz = (xyz - frame[:3, 3]) @ frame[:3, :3] / scale
     spread = np.clip((xyz[:, 2] - 1.01) / .08, 0, 1)
     xyz[:, :2] *= 1 + spread[:, None] * (.22, .42)
     for i, patch in enumerate(g.pieces[4:]):
@@ -126,7 +214,7 @@ def place_trousers(root, g):
         points = np.einsum('ij,ijk->ik', weights, xyz[source[hit]])
         points[:, :2] *= 1.045
         xyz[own] = points
-    shape_object.show(root, mesh, xyz)
+    shape_object.show(root, mesh, xyz * scale @ frame[:3, :3].T + frame[:3, 3])
 
 
 def lapel(g, front, edge, corners, name, angle, fabric):
@@ -152,9 +240,10 @@ def lapel(g, front, edge, corners, name, angle, fabric):
     return flap
 
 
-def roll_sleeves(g, mesh, xyz):
+def roll_sleeves(root, g, mesh, xyz):
     # Roll both sleeves on the forearms, clear of the waistcoat armholes.
     # Leave a slit under each arm. Sewing pulls the caps up to the shoulders.
+    frame = np.array(root.matrix_world)
     for i, pid in enumerate(mesh.pieces):
         p = g.piece(pid)
         if not p.name.endswith(("Sleeve", "Cuff")):
@@ -182,25 +271,35 @@ def roll_sleeves(g, mesh, xyz):
         a = ((u - left) / (right - left) - .5) * 6.12
         n = np.cos(a) * radius
         b = np.sin(a) * radius
-        xyz[own] = np.column_stack((
+        local = np.column_stack((
             side * (.358 + t*.077 + .745*n + .18*b),
             .034 - .030*t - .023*t**3 + .952*b,
             1.24 - .104*t + .667*n - .20*b))
+        xyz[own] = local * size(g) @ frame[:3, :3].T + frame[:3, 3]
 
 
 def turn_lapels(root, g):
     mesh, xyz, _ = shape_object.starting_shape(root, g)
-    roll_sleeves(g, mesh, xyz)
+    roll_sleeves(root, g, mesh, xyz)
     for seam in g.seams:
         if seam.fold.angle > 2:
             turn = folding.Turn(g, mesh, xyz, [seam.id])
             xyz = turn.shape(folding.signed(g, seam.id), turn.gap)
     shape_object.show(root, mesh, xyz)
+    # Reset starts with the lapels open. Leave room between their tips
+    # until Blender has turned them back over the fronts.
+    for p in g.pieces:
+        if p.name.endswith("Revers"):
+            dx = .04 * size(g) * (1 if p.name.startswith("Left") else -1)
+            p.placement.location = (dx, *p.placement.location[1:])
+    store.save(root, g)
+    fold_tools.install(bpy.context, root, [s.id for s in g.seams if s.fold.angle > 2], already_folded=True)
 
 
-def waistcoat():
-    g = start("shirt", "Double breasted waistcoat", length=.545, hem_girth=.858, ease=.09,
-              neck_girth=.495, shaping=.8, shoulder_width=.381)
+def waistcoat(placement="guides"):
+    g, frame, scale = start("shirt", "Double breasted waistcoat", placement,
+                            length=.545, hem_girth=.858, ease=.09, neck_girth=.495,
+                            shaping=.8, shoulder_width=.381)
     editing.delete_pieces(g, [p.id for p in g.pieces if "Collar" in p.name or
                               p.name.endswith(("Sleeve", "Cuff"))])
     g.particle_distance = .018
@@ -249,10 +348,11 @@ def waistcoat():
                             length=.016, color=(.013, .012, .015))
             buttons.fasten(g, [b.id], [h.id])
     arrange(g, [[right, back, left], [g.pieces[-1], yoke, g.pieces[-2]]])
-    return g
+    return place(g, frame, scale)
 
 
-def belt():
+def belt(placement="guides"):
+    frame, scale = suit_frame(placement)
     g = document.new_garment("Girdle")
     g.particle_distance = .013
     cloth(g, "Calfskin", (.012, .01, .013), .00054)
@@ -267,7 +367,7 @@ def belt():
     close_ring(g, g.pieces)
     attachments.add_attachment(g, [p.outline[2].id for p in g.pieces], "waist").width = .021
     bpy.context.scene.designblender.garment = None
-    return g
+    return place(g, frame, scale)
 
 
 def collar(g, left, back, right, leather):
@@ -302,10 +402,10 @@ def bind(g, edges, leather, width=.006):
                    width=width, color=(.011, .009, .012), fabric=leather)
 
 
-def jacket():
-    g = start("hooded_jacket", "Cutaway coat", length=.662, band_width=.06,
-              chest_girth=.954, hem_girth=.862, ease=.14, cuff_girth=.20,
-              shoulder_width=.43, sleeve_length=.506, armhole_depth=.216, neck_width=.216)
+def jacket(placement="guides"):
+    g, frame, scale = start("hooded_jacket", "Cutaway coat", placement,
+                            length=.662, band_width=.06, chest_girth=.954, hem_girth=.862, ease=.14, cuff_girth=.20,
+                            shoulder_width=.43, sleeve_length=.506, armhole_depth=.216, neck_width=.216)
     g.particle_distance = .023
     sewing.delete_seams(g, [s.id for s in g.seams if s.zipper])
     editing.delete_pieces(g, [p.id for p in g.pieces if p.name.endswith(("Band", "Hood"))])
@@ -365,7 +465,7 @@ def jacket():
     stand = collar(g, left, back, right, leather)
     arrange(g, [[right, back, left], [other_sleeve, stand, sleeve],
                 [other_cuff, *flaps, cuff]])
-    return g
+    return place(g, frame, scale)
 
 
 def arrange(g, rows):
@@ -382,28 +482,37 @@ def apply(g):
         place_trousers(root, g)
     if any(s.fold.angle > 2 for s in g.seams):
         turn_lapels(root, g)
+    # Reset rolls sleeves and bends trousers using world-space guides.
+    if root.matrix_world != Matrix.Identity(4):
+        frame = np.array(root.matrix_world)
+        starters.move_guides(g, frame[:3, 3], frame[:3, :3])
+        shape_object.bind_manual_guides(root, [guide.id for guide in g.guides])
+        store.save(root, g)
     return root
 
 
 def fittings(root, meshes):
     g = store.load(root)
+    factor = size(g)
     pieces = {p.name: p for p in g.pieces}
 
-    def mount(p, name, xy, grams, angle=0, lift=.0008, **options):
+    def mount(p, name, xy, grams, angle=0, lift=.0008, scale=(1, 1, 1), side="front"):
         key = hardware_mesh.link_mesh(root, g, meshes[name])
-        return hardware.add(g, p.id, key, tuple(map(float, xy)), name, rotation=float(angle),
-                            lift=lift, weight=grams, **options)
+        point = tuple(float(v) * factor for v in xy)
+        return hardware.add(g, p.id, key, point, name, rotation=float(angle), weight=grams, side=side,
+                            scale=tuple(v * factor for v in scale), lift=lift * factor)
 
     def row(p, name, start, end, count, grams, **options):
         step = (np.asarray(end) - start) / (count - 1)
         first = mount(p, name, start, grams, **options)
-        hardware.copy_along(g, first.id, count - 1, start=np.add(start, step), end=end)
+        hardware.copy_along(g, first.id, count - 1, start=np.add(start, step) * factor,
+                            end=np.multiply(end, factor))
 
     if "Left Collar Stand" in pieces:
         stand = pieces["Left Collar Stand"]
         # Charge the entire weight to the clasp. Mount the drop on the
         # placket so it can follow the chest and survive the atlas crop.
-        mount(stand, "Brooch", stand.buttonholes[0].position, 7., angle=-.405, lift=.006)
+        mount(stand, "Brooch", np.divide(stand.buttonholes[0].position, factor), 7., angle=-.405, lift=.006)
         mount(pieces["Left Front"], "Drop", (-.115, .144), 0., angle=.21, lift=.004)
     if "Left Pocket" in pieces:
         p = pieces["Front Left"]
@@ -418,12 +527,12 @@ def fittings(root, meshes):
             path = np.column_stack([np.interp(at, arc, axis) for axis in line.T])
             for a, b in zip(path, path[1:]):
                 center = (a+b)/2
-                panel = pocket if buttons.on_cloth(pocket, center) else p
+                panel = pocket if buttons.on_cloth(pocket, center * factor) else p
                 mount(panel, "Links", center, .65, math.atan2(*(b-a)[::-1]), lift=.0016)
     if "Left Lapel" in pieces:
         p = pieces["Left Front"]
         for hole in p.buttonholes:
-            mount(p, "Button", hole.position, 1.8, lift=.0016)
+            mount(p, "Button", np.divide(hole.position, factor), 1.8, lift=.0016)
     if "Buckle band" in pieces:
         mount(pieces["Buckle band"], "Cartouche", (0, 0), 21., lift=.006)
         for i in range(3):
@@ -436,7 +545,7 @@ def fittings(root, meshes):
         row(pieces["Left Cuff"], "Clasp", (-.04, .012), (-.04, -.039), 3, 2.8, lift=.002)
         for name in ("Left Revers", "Right Revers"):
             flap = pieces[name]
-            a, b, c = [np.asarray(flap.points[e.start]) for e in flap.outline]
+            a, b, c = [np.asarray(flap.points[e.start]) / factor for e in flap.outline]
             mount(flap, "Eyelet", .12*a+.07*b+.81*c, .78, side="back")
             row(flap, "Stud", .29*a+.075*b+.635*c, .57*a+.075*b+.355*c, 3, .47, side="back")
     store.save(root, g)
@@ -447,6 +556,15 @@ def support(root):
     # Let the shoulders settle before adding the strap weight and
     # pinning the two roll lines. Leave the frog closures open.
     g = store.load(root)
+    scale = size(g)
+    # Refit the loops between the lapel roll and the bend at the hip.
+    # The ends need more clearance than the flat middle of each front.
+    frogs = [h for h in g.pieces[0].hardware if h.name == "Frog"]
+    positions = np.linspace((-.009, -.017), (-.002, -.195), 8)
+    heights = (.010, .005, .005, .005, .007, .005, .007, .008)
+    for h, xy, height in zip(frogs, positions, heights):
+        hardware.set_part(g, h.id, position=tuple(float(v) * scale for v in xy), rotation=.08,
+                          scale=(.77 * scale, .81 * scale, .81 * scale), lift=height * scale)
     for side, p in zip((1, -1), g.pieces[:2]):
         for h in p.hardware:
             if h.name == "Epaulette":
@@ -455,12 +573,29 @@ def support(root):
                            (-.061, .088, (.064, -.148, 1.409)),
                            (-.055, -.03, (.079, -.139, 1.315)),
                            (-.034, -.166, (.094, -.128, 1.17))):
-            pins.add(g, p.id, (side*x, y), target=(side*goal[0], *goal[1:]), radius=.015)
+            pins.add(g, p.id, (side*x*scale, y*scale), hold="body",
+                     target=(side*goal[0]*scale, goal[1]*scale, goal[2]*scale), radius=.015*scale)
     # Secure the broad end of each revers clear of the toggle rows.
     left, right = [p for p in g.pieces if p.name.endswith("Revers")]
     for side, p in ((1, left), (-1, right)):
-        pins.add(g, p.id, (side * -.143, .155), target=(side * .157, -.112, 1.446), radius=.012)
+        pins.add(g, p.id, (side * -.143 * scale, .155 * scale), hold="body",
+                 target=(side * .157*scale, -.112*scale, 1.446*scale), radius=.012*scale)
     store.save(root, g)
+
+
+def check_frogs(root):
+    surface_parts.refresh(root)
+    bpy.context.view_layer.update()
+    shape = shape_object.read(shape_object.find(root))
+    coat = BVHTree.FromPolygons(shape.positions.tolist(), shape.triangles.tolist(), all_triangles=True)
+    objects = {o[hardware_mesh.MARK]: o for o in hardware_mesh.instances(root)}
+    for p, h in hardware_mesh.items(store.load(root)):
+        if h.name == "Frog":
+            obj = objects[h.id]
+            loop = BVHTree.FromPolygons([obj.matrix_world @ v.co for v in obj.data.vertices],
+                                        [face.vertices[:] for face in obj.data.polygons])
+            if coat.overlap(loop):
+                raise RuntimeError(f"Move the frog at {h.position} clear of {p.name}")
 
 
 def decorate(root, images):
@@ -589,6 +724,7 @@ def build(folder):
             print(f"Sewn in {result['steps']} steps", flush=True)
             support(root)
             result = require(api.simulate("Normal", timeout_s=1800))
+            check_frogs(root)
         elapsed = time.monotonic() - start_time
         print(f"{root.name} settled in {result['steps']} steps, {elapsed:.1f} seconds", flush=True)
 

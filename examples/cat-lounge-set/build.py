@@ -18,8 +18,8 @@ sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE))
 
 import art
-from examples.outfit_common import (close_ring, current, empty_folder, facing, front_view, mannequin_frame,
-                                    require, save_scene, wear_together as order_outfit, wrap)
+from examples.outfit_common import (close_ring, current, empty_folder, facing, fitted_frame, front_view,
+                                    mannequin_frame, require, save_scene, wear_together as order_outfit, wrap)
 
 # The selection must belong to the same package as the registered operators.
 operator = getattr(bpy.types, "DESIGNBLENDER_OT_add_layer_inside", None)
@@ -167,22 +167,8 @@ def place_wrap(g, placement):
         middle = Vector(guide.location) + Vector((0, 0, guide.length / 2))
         frame = context.scene.cursor.matrix @ Matrix.Translation(-middle * scale)
     else:
-        guides, facing_y, _, rigid = starter_tools._try_human_guides(context, "shirt")
-        if not guides:
-            raise ValueError("Choose a body or use placement='cursor'")
-        torso = next(guide for guide in guides if guide.name == "Torso")
-        # Grade from the Female torso guide used to cut both wraps. Keep
-        # the band, tails and knot together in the same garment frame.
-        scale = round(torso.length / .594767435, 6)
-        turn = Matrix.Rotation(math.pi, 4, 'Z') if facing_y > 0 else Matrix.Identity(4)
-        origin = Vector(torso.location) - turn @ Vector((0, .021313592, .962137147)) * scale
-        frame = Matrix.Translation(origin) @ turn
-        if rigid:
-            frame = Matrix.Translation(rigid[0]) @ Matrix(rigid[1]).to_4x4() @ frame
-        # Use the exact object frame when it already matches the fitted one.
-        local = mannequin_frame().normalized()
-        if np.allclose(frame, local, rtol=0, atol=1e-6):
-            frame = local
+        # Use the Female torso guide that both wraps were cut around.
+        frame, scale = fitted_frame(starter_tools, .594767435, Vector((0, .021313592, .962137147)))
     shape_object.scale_pattern(g, scale, {g.guides[0].id: np.eye(4)})
     context.scene.designblender.garment = None
     require(api.set_garment_json(document.dumps(g)))

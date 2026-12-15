@@ -28,10 +28,32 @@ waistcoat has a deeper neckline and a double overlap with twelve working
 fasteners. The open coat starts with Hooded Jacket. Its two turned lapels
 have pad stitches near the points. Its high stand flares because the top
 of the pattern is longer than the neckline. The coat hangs free for the
-first fitting. The second adds the shoulder strap weight and pins the open
-fronts on the mannequin. To change the opening, adjust the pins in
-`support`. To see how each fold works, look at the seams in the Pattern
-Editor and the saved drape in the 3D View.
+first fitting. The second adds the shoulder strap weight and ten pins that
+follow the body. They hold the fronts open and export as body attachments.
+To change the opening, adjust the pins in `support`. **Reset** returns
+the pockets to their own thighs and reapplies the lapel turns.
+
+## Starting a cut on another body
+
+The five cuts follow the fitted guides when you move, turn or resize the
+mannequin before cutting. For another pose or anatomy, choose the body in
+DesignBlender. Place the 3D Cursor at the waist and rotate it so local +Z
+points towards the neck and local -Y points forwards. With Blender started
+from the checkout root and the add-on enabled, run these lines in the
+Python Console.
+
+```python
+import runpy
+suit = runpy.run_path("examples/gothic-suit/build.py")
+coat = suit["apply"](suit["jacket"](placement="cursor"))
+suit["fittings"](coat, suit["silver"].make())
+```
+
+Use `shirt`, `trousers`, `waistcoat` or `belt` in place of `jacket` for the
+other garments. The last line adds the metalwork and is optional. The
+cursor cuts use the body's size and keep the sample proportions. Adjust
+the pattern and arrange the pieces around your body before sewing.
+The pin targets in `support` are specific to the sample pose.
 
 ## Wearing the set
 

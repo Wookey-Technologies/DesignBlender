@@ -5,7 +5,8 @@ import math
 from pathlib import Path
 
 import bpy
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
+import numpy as np
 
 from designblender.core import sewing
 from designblender.core.document import Placement, Span
@@ -25,6 +26,26 @@ def current():
 
 def mannequin_frame():
     return bpy.context.scene.designblender.body.matrix_world.copy()
+
+
+def fitted_frame(starter_tools, torso_length, base):
+    """Move and scale a whole outfit from its sample torso to the fitted one."""
+    context = bpy.context
+    guides, front, _, rigid = starter_tools._try_human_guides(context, "shirt")
+    if not guides:
+        raise ValueError("Choose a body or use placement='cursor'")
+    torso = next(g for g in guides if g.name == "Torso")
+    scale = round(torso.length / torso_length, 6)
+    turn = Matrix.Rotation(math.pi, 4, 'Z') if front > 0 else Matrix.Identity(4)
+    frame = Matrix.Translation(Vector(torso.location) - turn @ base * scale) @ turn
+    if rigid:
+        frame = Matrix.Translation(rigid[0]) @ Matrix(rigid[1]).to_4x4() @ frame
+    # Keep the exact object transform when it matches the fitted one.
+    if context.scene.designblender.body:
+        local = mannequin_frame().normalized()
+        if np.allclose(frame, local, rtol=0, atol=1e-6):
+            frame = local
+    return frame, scale
 
 
 def facing():
