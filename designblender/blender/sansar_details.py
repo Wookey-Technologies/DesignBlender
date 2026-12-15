@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from ..core import buttons, trims
+from ..core import buttons, sewing, trims
 from ..export import texture_bake
 from . import button_mesh, colorway_look, fabric_look, game_bake, hardware_mesh
 
@@ -66,10 +66,9 @@ def _button_finishes(root, garment):
     colors = {}
     for key, color, _ in buttons.material_items(garment):
         mat = materials.get(key)
-        if mat and tuple(saved.get(key, ())) == tuple(color):
-            colors[key] = _material(mat)
-        else:
-            colors[key] = (*color, button_mesh.ROUGHNESS, 0.)
+        finish = _material(mat) if mat else (*color, button_mesh.ROUGHNESS, 0.)
+        # Switching colorways updates only the base color in the slot.
+        colors[key] = finish if tuple(saved.get(key, ())) == tuple(color) else (*color, *finish[3:])
     return colors
 
 
@@ -93,25 +92,25 @@ def _buttons(garment, piece, mounted, keys, finishes):
     return _polygons(points, faces, np.asarray(colors)[slots])
 
 
-def collect(root, garment, looks, warnings):
+def collect(root, garment, looks, warnings, mesh=None):
     """Add triangles in local pattern meters to each exported piece's look."""
     mounted = {pid: [] for pid in looks}
     meshes = {}
     for pid, look in looks.items():
         piece = garment.piece(pid)
         for item in piece.hardware:
-            mesh = hardware_mesh.mesh_for(root, item)
-            if mesh is None or not mesh.polygons:
+            source = hardware_mesh.mesh_for(root, item)
+            if source is None or not source.polygons:
                 warnings.append(f'{item.name}: no mesh to bake into the Sansar textures.')
                 continue
-            if mesh not in meshes:
-                meshes[mesh] = _source(mesh)
-            look.details.append(_part(item, meshes[mesh]))
+            if source not in meshes:
+                meshes[source] = _source(source)
+            look.details.append(_part(item, meshes[source]))
         for button in piece.buttons:
             if button.fastened:
                 target, hole = buttons.find(garment, button.hole)
                 if target.id in mounted:
-                    mounted[target.id].append(replace(button, position=hole.position, fastened=False))
+                    mounted[target.id].append(replace(button, position=hole.position))
                     continue
             mounted[pid].append(button)
     keys = buttons.material_keys(garment)
@@ -120,6 +119,15 @@ def collect(root, garment, looks, warnings):
         p = garment.piece(pid)
         if row or p.buttonholes:
             looks[pid].details.append(_buttons(garment, p, row, keys, finishes))
+    if mesh is not None and garment.trims and any(s.zipper for s in garment.seams):
+        # The slider snaps to a stitch. Use the last actual joined pair.
+        ends = {}
+        for run in sewing.sewn_runs(garment, mesh):
+            if run.fractions is not None:
+                ends[run.seam] = max(ends.get(run.seam, 0.), run.fractions[-1])
+        seams = [replace(s, zipper=replace(s.zipper, closed=ends.get(s.id, 0.))) if s.zipper else s
+                 for s in garment.seams]
+        garment = replace(garment, seams=seams)
     for trim in garment.trims:
         for path in trims.paths(garment, trim, both_sides=True):
             if path.piece not in looks:

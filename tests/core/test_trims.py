@@ -81,6 +81,29 @@ class TrimTest(unittest.TestCase):
         t.spans = [d.Span(a, .25, .5)]
         self.assertEqual({r.piece for r in trims.paths(self.g, t, both_sides=True)}, {self.p.id, q.id})
 
+    def test_zipper_piping_only_spreads_to_the_joined_part_in_either_direction(self):
+        q = editing.add_rectangle(self.g, 'Other', (.4, 0), (.7, .4))
+        a, b = self.p.outline[1].id, q.outline[3].id
+        seam = sewing.add_seam(self.g, [d.Span(a)], [d.Span(b, 1, 0)])
+        trim = self.add((1,))
+        editing.split_edge(self.g, b, .25)
+        for source, target in ((self.p, q), (q, self.p)):
+            trim.spans = copy.deepcopy(seam.a if source is self.p else seam.b)
+            for closed in (0., .5, 1.):
+                sewing.set_zipper(self.g, [seam.id], closed=closed)
+                runs = trims.paths(self.g, trim, both_sides=True)
+                for panel, length in ((source, .4), (target, .4 * closed)):
+                    paths = [r.points[:, 1] for r in runs if r.piece == panel.id]
+                    self.assertAlmostEqual(sum(np.ptp(path) for path in paths), length)
+                    if paths:
+                        self.assertAlmostEqual(min(y.min() for y in paths), -.2)
+            sewing.flip_zipper(self.g, [seam.id])
+            sewing.set_zipper(self.g, [seam.id], closed=.25)
+            paths = [r.points[:, 1] for r in trims.paths(self.g, trim, both_sides=True)
+                     if r.piece == target.id]
+            self.assertAlmostEqual(min(y.min() for y in paths), .1)
+            sewing.flip_zipper(self.g, [seam.id])
+
     def test_existing_cords_share_one_profile_when_the_edges_are_sewn(self):
         a = self.add((0,))
         b = self.add((2,))

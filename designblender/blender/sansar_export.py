@@ -270,7 +270,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     if det < 0:
         mesh = replace(mesh, triangles=mesh.triangles[:, [0, 2, 1]])
 
-    looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces)
+    looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh)
     try:
         record, _ = read_body_record(root)
         welded = sansar_v2.prepare(garment, mesh, positions, facing=facing,

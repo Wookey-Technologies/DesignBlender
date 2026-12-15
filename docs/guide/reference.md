@@ -1522,8 +1522,9 @@ including their spans and fabric choices, when loaded or added to a garment.
 The separate **Piping and Binding** mesh has its own material slots and can be
 selected in 3D. Include it with the finished cloth when using Blender's GLB or
 FBX exporter. Sansar's cloth export bakes the trim color, relief and fabric
-roughness onto the cloth. Piping on a sewn edge spans both panels. A free
-edge clips the trim at the cut line. DXF and SVG keep the pattern outlines and omit trims;
+roughness onto the cloth. Piping on a sewn edge spans both panels. On a zipper,
+it covers both panels only as far as the last closed stitch. A free edge clips the trim
+at the cut line. DXF and SVG keep the pattern outlines and omit trims;
 save the garment or Blender file to keep them. Garment schema 14 stores trims, sizes and colorways;
 older documents load with one Base colorway, and with no trims when saved before schema 12.
 
@@ -2190,8 +2191,9 @@ Check small parts at the intended viewing distance. Anything hanging beyond
 an edge is cut off, and inside details also show outside. Hardware and button
 parts use constant Base Color, Roughness and Metallic values from the
 Principled shader connected to the active material output, or the material's
-viewport values. Images and shader effects on these parts and prints on the
-trims are lost. Missing meshes get a warning.
+viewport values. A named colorway changes the button color and keeps the
+slot's roughness and metallic finish. Images and shader effects on these parts
+and prints on the trims are lost. Missing meshes get a warning.
 
 Export reports the omitted geometry and hardware weight by name.
 Zipper parts stay in Blender. It also reports any

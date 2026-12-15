@@ -176,15 +176,22 @@ def _cord_spans(garment, spans, exclude=(), *, reverse=False):
         for span in result:
             remaining = [span]
             for i, sewn in enumerate(sources):
+                start, end = stops[1][i:i+2]
+                if seam.zipper and seam.zipper.closed <= start:
+                    break
+                joined = sewn
+                if seam.zipper and seam.zipper.closed < end:
+                    fraction = (seam.zipper.closed - start) / (end - start)
+                    joined = replace(sewn, end=sewn.start + fraction * (sewn.end - sewn.start))
                 next_remaining = []
                 for part in remaining:
-                    if not _overlap(part, sewn):
+                    if not _overlap(part, joined):
                         next_remaining.append(part)
                         continue
-                    lo = max(min(part.start, part.end), min(sewn.start, sewn.end))
-                    hi = min(max(part.start, part.end), max(sewn.start, sewn.end))
+                    lo = max(min(part.start, part.end), min(joined.start, joined.end))
+                    hi = min(max(part.start, part.end), max(joined.start, joined.end))
                     first, last = (lo, hi) if part.end > part.start else (hi, lo)
-                    f = stops[1][i] + (np.array([first, last])-sewn.start)/(sewn.end-sewn.start)*(stops[1][i+1]-stops[1][i])
+                    f = start + (np.array([first, last])-sewn.start)/(sewn.end-sewn.start)*(end-start)
                     pieces = []
                     for j, target in enumerate(targets):
                         a, b = max(min(f), stops[0][j]), min(max(f), stops[0][j+1])

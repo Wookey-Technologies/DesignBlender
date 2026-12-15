@@ -65,6 +65,63 @@ class SansarTexturesTest(unittest.TestCase):
         self.assertGreater(len(red), 0)
         np.testing.assert_allclose(red[:, :, :2].mean(axis=(0, 1)), hole.position, atol=.002)
 
+    def test_fastened_thread_turns_with_the_buttonhole(self):
+        from designblender.core import buttons
+
+        outer = add_rectangle(self.g, 'Outer', .4, .5)
+        button = buttons.add(self.g, self.p.id, (.18, .25), diameter=.04)
+        hole = buttons.add(self.g, outer.id, (.08, .1), buttonhole=True, length=.05, rotation=np.pi/4)
+        buttons.fasten(self.g, [button.id], [hole.id])
+        looks, _, _ = sansar_textures.read(self.root, self.g, [self.p.id, outer.id])
+        (triangles, colors), = looks[1].details
+        thread = triangles[np.isclose(colors[:, :3], (.32, .24, .16)).all(axis=1)]
+        tips = thread.reshape(-1, 3)[:, :2] - hole.position
+        # The two diagonal stitches turn onto the axes.
+        self.assertGreater(np.ptp(tips, axis=0).min(), .014)
+        self.assertLess(abs(tips).min(axis=1).max(), .001)
+
+    def test_named_button_color_keeps_the_active_slots_finish(self):
+        from designblender.blender import button_mesh
+        from designblender.core import buttons, colorways
+
+        b = buttons.add(self.g, self.p.id, (.2, .25), diameter=.04, color=(1, 0, 0))
+        green = colorways.add(self.g, 'Green')
+        green.colors[b.id] = (.1, .8, .2)
+        store.save(self.root, self.g)
+        button_mesh.refresh(self.root, self.g)
+        mat = button_mesh.find(self.root).material_slots[0].material
+        shader = mat.node_tree.nodes.get('Principled BSDF')
+        shader.inputs['Metallic'].default_value = .97
+        shader.inputs['Roughness'].default_value = .19
+        g = colorways.at_colorway(self.g, green.id)
+        looks, _, _ = sansar_textures.read(self.root, g, self.mesh.pieces)
+        (_, named), = looks[0].details
+        self.assertTrue(np.any(np.isclose(named, (.1, .8, .2, .19, .97)).all(axis=1)))
+        np.testing.assert_allclose(shader.inputs['Base Color'].default_value[:3], (1, 0, 0))
+        store.save(self.root, g)
+        button_mesh.refresh(self.root, g)
+        (_, current), = sansar_textures.read(self.root, g, self.mesh.pieces)[0][0].details
+        np.testing.assert_allclose(named, current)
+
+    def test_zipper_piping_stops_at_the_last_sewn_pair(self):
+        from designblender.core import document, sewing, trims
+
+        g, a = self.g, self.p
+        b = add_rectangle(g, 'Back', .5, .6)
+        seam = sewing.add_seam(g, [document.Span(a.outline[1].id)], [document.Span(b.outline[3].id, 1, 0)])
+        trims.add_trim(g, [a.outline[1].id], width=.01)
+        for closed in (0., .01, .46, 1.):
+            sewing.set_zipper(g, [seam.id], closed=closed)
+            mesh = meshing.build(g, cdt)
+            runs = sewing.sewn_runs(g, mesh)
+            looks, _, _ = sansar_textures.read(self.root, g, mesh.pieces, mesh=mesh)
+            self.assertTrue(looks[0].details)
+            if runs:
+                (triangles, _), = looks[1].details
+                self.assertAlmostEqual(np.ptp(triangles[:, :, 1]), .6 * runs[0].fractions[-1])
+            else:
+                self.assertFalse(looks[1].details)
+
     def test_fittings_bake_on_their_own_cloth_with_metal_and_relief(self):
         from designblender.blender import hardware_mesh
         from designblender.core import buttons, hardware, trims
