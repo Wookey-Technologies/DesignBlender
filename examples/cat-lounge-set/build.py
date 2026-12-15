@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE))
 import art
 import designblender
 from designblender import api
-from designblender.blender import fabric_look, fabric_maps, graphic_look, outfit, state, store, surface_parts
+from designblender.blender import fabric_look, fabric_maps, graphic_look, outfit, shape_object, state, store, surface_parts
 from designblender.core import (attachments, document, editing, elastic, fabrics, graphics,
                                 lines, puckering, sewing, stitches)
 from designblender.core.document import Guide, Placement, Span
@@ -35,8 +35,21 @@ def current():
     return bpy.context.scene.designblender.garment
 
 
-def start(starter, **measurements):
-    require(api.new_garment(starter, measurements, placement='guides'))
+def mannequin_frame():
+    return bpy.context.scene.designblender.body.matrix_world.copy()
+
+
+def facing():
+    front = mannequin_frame().to_quaternion() @ Vector((0, -1, 0))
+    for name, axis in (("-Y", (0, -1, 0)), ("+Y", (0, 1, 0)),
+                       ("-X", (-1, 0, 0)), ("+X", (1, 0, 0))):
+        if front.dot(Vector(axis)) > .99999:
+            return name
+    raise ValueError("Turn the mannequin to face along X or Y before exporting to Sansar")
+
+
+def start(starter, placement, **measurements):
+    require(api.new_garment(starter, measurements, placement=placement))
     return store.load(current())
 
 
@@ -47,8 +60,8 @@ def fleece(g):
                        friction=.42, buckling=0.)
 
 
-def trousers():
-    g = start("trousers", waist_girth=.79, hip_girth=1.01, ease=.085, hem_girth=.54)
+def trousers(placement="guides"):
+    g = start("trousers", placement, waist_girth=.79, hip_girth=1.01, ease=.085, hem_girth=.54)
     g.name = "Balloon trousers"
     g.particle_distance = .022
     fleece(g)
@@ -76,8 +89,8 @@ def curve(g, edge, start, end):
     editing.set_handles(g, edge.id, start, end)
 
 
-def shrug():
-    g = start("hooded_jacket", length=.37, band_width=.06, sleeve_length=.48, cuff_girth=.166,
+def shrug(placement="guides"):
+    g = start("hooded_jacket", placement, length=.37, band_width=.06, sleeve_length=.48, cuff_girth=.166,
               armhole_depth=.223, hem_girth=.80, ease=.15, neck_width=.17)
     g.name = "Cat shrug"
     g.particle_distance = .026
@@ -102,13 +115,18 @@ def shrug():
         if p.name.endswith("Cuff"):
             p.particle_distance = .018
     elastic.set_edges(g, [pieces["Left Cuff"].outline[0].id], relaxed=78, strength=5)
+    if placement == "cursor":
+        return g
     # Start the hood tipped back so it can fall onto the shoulders.
+    frame = mannequin_frame()
+    axis = frame.to_quaternion() @ Vector((1, 0, 0))
+    neck = frame @ Vector((0, .03, 1.58))
     for guide in g.guides:
         if guide.name in ("Hood Sides", "Hood Crown"):
             side = guide.name == "Hood Sides"
-            turn = Quaternion((1, 0, 0), math.radians(-38 if side else -52))
+            turn = Quaternion(axis, math.radians(-38 if side else -52))
             pivot = (0, -.006, 1.627) if side else (0, .006, 1.651)
-            guide.location = tuple(Vector(pivot) + turn @ (Vector(guide.location) - Vector((0, .03, 1.58))))
+            guide.location = tuple(frame @ Vector(pivot) + turn @ (Vector(guide.location) - neck))
             guide.rotation = tuple(turn @ Quaternion(guide.rotation))
     return g
 
@@ -165,8 +183,15 @@ def corset():
 
 
 def apply(g):
+    # The starters already have fitted guides. Both wraps, including the
+    # loose tails and knot, are drafted in the mannequin's local coordinates.
+    manual = current() is None
     require(api.set_garment_json(document.dumps(g)))
     current().name = g.name
+    if manual:
+        shape_object.bind_manual_guides(current(), [guide.id for guide in g.guides])
+        current().matrix_world = mannequin_frame()
+        bpy.context.view_layer.update()
     if g.name == "Cat shrug":
         line_hood(g)
 
@@ -323,19 +348,20 @@ def studio(folder, samples=24):
     body = scene.designblender.body
     body.data.materials.clear()
     body.data.materials.append(porcelain)
-    bpy.ops.mesh.primitive_plane_add(size=140, location=(0, 0, -.001))
+    frame = mannequin_frame()
+    bpy.ops.mesh.primitive_plane_add(size=140, location=frame @ Vector((0, 0, -.001)))
     floor = bpy.context.object
     floor.name = "Studio floor"
     floor.hide_set(True)
     ground = matte("Paper", (.19, .19, .19), .71)
     floor.visible_diffuse = floor.visible_glossy = False
     floor.data.materials.append(ground)
-    target = Vector((0, 0, .92))
+    target = frame @ Vector((0, 0, .92))
 
     def aim(data, position):
         obj = bpy.data.objects.new(data.name, data)
         scene.collection.objects.link(obj)
-        obj.location = position
+        obj.location = frame @ Vector(position)
         obj.rotation_euler = (target - obj.location).to_track_quat('-Z', 'Y').to_euler()
         obj.hide_set(True)
         return obj
@@ -351,11 +377,11 @@ def studio(folder, samples=24):
     for name, pos in (("back", (0, 5, 1.2)), ("side", (5, 0, 1.2)), ("front", (0, -5, 1.2))):
         turn = Quaternion((0, 0, 1), math.atan2(pos[0], -pos[1]))
         for lamp, point in lamps:
-            lamp.location = turn @ point
+            lamp.location = frame @ (turn @ point)
             lamp.rotation_euler = (target - lamp.location).to_track_quat('-Z', 'Y').to_euler()
         camera = bpy.data.cameras.new(name)
         camera.type = 'ORTHO'
-        camera.ortho_scale = 2
+        camera.ortho_scale = 2 * frame.to_scale().z
         scene.camera = aim(camera, pos)
         scene.render.filepath = str(folder / (name + ".png"))
         bpy.ops.render.render(write_still=True)
@@ -372,25 +398,78 @@ def drape(g, images, quality="Normal"):
 
 def export(root, path):
     bpy.context.scene.designblender.garment = root
-    require(api.check())
-    result = require(api.export_sansar(path, facing="-Y"))
+    reply = api.export_sansar(path, facing=facing())
+    result = require(reply)
+    if reply["warnings"]:
+        raise RuntimeError(f"Check the artwork in {path.name} before importing it")
     print(f"{path.name} has {result['particles']} particles", flush=True)
+
+
+def save_scene(path):
+    def replace_path(owner, key, value):
+        # Blender saves the whole field, even bytes past the new path.
+        previous = getattr(owner, key)
+        size = len(previous if isinstance(previous, bytes) else previous.encode())
+        setattr(owner, key, value[:1] * size)
+        setattr(owner, key, value)
+
+    scene = bpy.context.scene
+    replace_path(scene.render, "filepath", "//renders/")
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            for space in area.spaces:
+                if space.type == 'FILE_BROWSER' and space.params:
+                    replace_path(space.params, "directory", b'//')
+    # The appended mannequin also remembers the library it came from.
+    for item in bpy.data.user_map():
+        if item.library_weak_reference:
+            replace_path(item.library_weak_reference, "filepath", "//mannequins.blend")
+    # Packed files keep a separate copy of the original image path.
+    bpy.ops.file.pack_all()
+    for image in bpy.data.images:
+        if image.filepath and image.packed_file:
+            replace_path(image, "filepath_raw", "//" + Path(image.filepath).name)
+            for packed in image.packed_files:
+                replace_path(packed, "filepath", image.filepath)
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), relative_remap=False)
+
+
+def wear_together(roots):
+    outfit.order(roots)
+    for root in roots:
+        for other in roots:
+            if other != root:
+                outfit.choose(root, other, 'STILL')
+
+
+def check_saved_sash(path):
+    # A static check cannot tell whether the solver can restart the layers.
+    # Leave the exported pose untouched on disk.
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    scene = bpy.context.scene
+    scene.designblender.garment = bpy.data.objects["Side tie"]
+    worn = [(root.name, mode) for root, mode in outfit.choices(scene, current())]
+    if worn != [("Balloon trousers", "STILL"), ("Princess bodice", "STILL"),
+                ("Side tie", "SIMULATE"), ("Cat shrug", "STILL")]:
+        raise RuntimeError("Check the saved outfit order and Keep Still settings")
+    run = require(api.simulate("Normal"))
+    require(api.check())
+    print(f"Side tie settled again in {run['steps']} steps", flush=True)
 
 
 def build(folder):
     folder.mkdir(parents=True, exist_ok=True)
-    images = art.make(folder)
+    if any(folder.iterdir()):
+        raise FileExistsError(f"Choose an empty output directory. {folder} already contains files.")
     require(api.use_body(mannequin="female"))
+    images = art.make(folder)
     garments = {}
     for make in (trousers, corset, sash, shrug):
         garments[make.__name__] = drape(make(), images)
 
     # Include all three other garments when checking each drape.
-    outfit.order(garments.values())
+    wear_together(garments.values())
     for i, (name, root) in enumerate(garments.items(), 1):
-        for other in garments.values():
-            if other != root:
-                outfit.choose(root, other, 'STILL')
         export(root, folder / f"{i:02d}-{name}.glb")
         surface_parts.refresh(root)
 
@@ -402,11 +481,13 @@ def build(folder):
             view.overlay.show_overlays = False
             view.shading.type = 'MATERIAL'
             view.region_3d.view_perspective = 'ORTHO'
-            view.region_3d.view_location = (0, 0, .92)
-            view.region_3d.view_rotation = Quaternion((1, 0, 0), math.pi / 2)
-            view.region_3d.view_distance = 3.1
-    bpy.ops.file.pack_all()
-    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "cat-lounge-set.blend"))
+            frame = mannequin_frame()
+            view.region_3d.view_location = frame @ Vector((0, 0, .92))
+            view.region_3d.view_rotation = frame.to_quaternion() @ Quaternion((1, 0, 0), math.pi / 2)
+            view.region_3d.view_distance = 3.1 * frame.to_scale().z
+    path = folder / "cat-lounge-set.blend"
+    save_scene(path)
+    check_saved_sash(path)
 
 
 if __name__ == "__main__":
