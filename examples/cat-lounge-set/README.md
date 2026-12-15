@@ -53,14 +53,17 @@ The mannequin faces −Y in Blender. The exporter turns the garments to Sansar
 +Y (glTF −Z). Import these four Sansar v2 files with 2048 px textures on the
 base female avatar in order, from skin to outside.
 
-1. `01-trousers.glb` uses wide, bowed legs in firmer fleece. Body attachments
-   and elastic hold the waist and ankles. For more or less puff in Blender,
-   adjust **Pressure** on all four panels from 1.5 Pa and simulate again.
+1. `01-trousers.glb` uses wide, bowed legs in firmer fleece. Extra length
+   folds over the ankles. Body attachments and elastic hold the waist and
+   ankles. For more or less puff in Blender, adjust **Pressure** on all four
+   panels from 1.5 Pa and simulate again.
 2. `02-corset.glb` has eight interfaced panels ending just above the trousers.
-3. `03-sash.glb` bridges the small waist gap. A short loop over a gathered
-   strip forms the knot above two uneven tails on the wearer's left.
-4. `04-shrug.glb` has a raised, lined hood. The two fronts join above and
-   below the keyhole. The sleeves get their fullness from the fabric and cut
+3. `03-sash.glb` bridges the small waist gap. A curved loop over a gathered
+   strip forms the knot. Two uneven tails hang from slanted stitch lines
+   under the loop on the wearer's left.
+4. `04-shrug.glb` has a raised, lined hood. The center panel widens over the
+   crown. The fronts join above and below a wide oval that frames the cat
+   on the bodice. The sleeves get their fullness from the fabric and cut
    without pressure. Body attachments and elastic hold the rib cuffs to both
    wrists.
 

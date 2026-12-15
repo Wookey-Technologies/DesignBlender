@@ -15,6 +15,7 @@ import numpy as np
 import designblender
 from designblender import api
 from designblender.blender import api as blender_api, graphic_look, outfit, shape_object, store
+from designblender.core import curves, editing
 from designblender.export import sansar_glb, sansar_v2_check
 from docs.agents import sample_bodies
 
@@ -132,6 +133,14 @@ class CatLoungeSetTest(unittest.TestCase):
             self.assertGreater(depth("Bow").min(), depth(tail).max())
         self.assertGreater(depth("Knot wrap").min(), depth("Bow").max())
 
+        # Leave enough cloth between the two stitch lines for a standing loop.
+        bow, wrap = pieces["Bow"], pieces["Knot wrap"]
+        anchors = {line.edges[0].id: editing.edge_curve(bow, line.edges[0]).mean(axis=0)
+                   for line in bow.lines}
+        joins = {s.b[0].edge: anchors[s.a[0].edge] for s in g.seams if s.enabled and s.a[0].edge in anchors}
+        gap = np.linalg.norm(joins[wrap.outline[0].id] - joins[wrap.outline[2].id])
+        self.assertGreater(curves.length(editing.edge_curve(wrap, wrap.outline[1])), 1.3 * gap)
+
     def test_keyhole_is_open_only_between_two_center_seams(self):
         ex = self.example
         ex["require"](api.use_body(mannequin="female"))
@@ -146,6 +155,13 @@ class CatLoungeSetTest(unittest.TestCase):
             self.assertIsNotNone(curve.start_handle)
             self.assertNotIn(curve.id, set.union(*joins))
             self.assertEqual(p.outline[7].end, p.outline[0].start)
+            # The opening spans most of the front and clears the center bodice panel.
+            edge = editing.edge_curve(p, curve)
+            throat = p.points[p.outline[5].start][1]
+            hem = p.points[p.outline[7].end][1]
+            self.assertGreater(edge[0, 1] - edge[-1, 1], .7 * (throat - hem))
+            center = (edge[0, 0] + edge[-1, 0]) / 2
+            self.assertGreater(abs(curves.evaluate(edge, .5)[0] - center), .08)
 
     def test_diagonal_mannequin_exports_after_draping(self):
         ex = self.example
@@ -206,6 +222,11 @@ class CatLoungeSetTest(unittest.TestCase):
         mesh = shape_object.read(shape_object.find(roots[3]))
         for name in ("Center Hood", "Center Hood Lining"):
             crown = next(p for p in shrug.pieces if p.name == name)
+            brow = editing.edge_curve(crown, crown.outline[2])
+            nape = editing.edge_curve(crown, crown.outline[0])
+            self.assertGreater(curves.length(brow), curves.length(nape), name)
+            side = editing.edge_curve(crown, crown.outline[1])
+            self.assertGreater(abs(curves.evaluate(side, .65)[0]), abs(brow[0, 0]), name)
             points = mesh.positions[mesh.vertex_piece == mesh.pieces.index(crown.id)]
             self.assertTrue(np.any((points[:, 1] < head.y) & (points[:, 2] > head.z)), name)
         ex["wear_together"](roots)

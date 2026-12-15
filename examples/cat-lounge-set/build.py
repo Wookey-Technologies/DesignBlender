@@ -89,11 +89,11 @@ def trousers(placement="guides"):
         for index in (1, 5):
             e = p.outline[index]
             sign = 1 if p.points[e.start][0] > 0 else -1
-            low, high = (sign * .21, .20), (sign * .045, -.35)
+            low, high = (sign * .235, .165), (sign * .045, -.35)
             if p.points[e.start][1] > 0:
                 low, high = high, low
             editing.set_handles(g, e.id, low, high)
-        lower_hem(g, p, .023)
+        lower_hem(g, p, .062)
     waist = [p.outline[3].id for p in g.pieces]
     if placement == "cursor":
         attachments.add_attachment(g, waist, "waist").width = .02
@@ -116,7 +116,7 @@ def curve(g, edge, start, end):
 def shrug(placement="guides"):
     # Keep the underarm folds clear of the top of the bodice on restart.
     g = start("hooded_jacket", placement, length=.35, band_width=.06, sleeve_length=.48,
-              hood_height=.318, hood_depth=.204, cuff_girth=.166,
+              hood_height=.345, hood_depth=.211, cuff_girth=.166,
               armhole_depth=.20, hem_girth=.80, ease=.15, neck_width=.17)
     g.name = "Cat shrug"
     g.particle_distance = .024
@@ -127,20 +127,28 @@ def shrug(placement="guides"):
     editing.delete_pieces(g, [pieces["Hem Band"].id])
     front = pieces["Left Front"]
     center = front.outline[5]
-    # Sew above and below the keyhole. Raise the hem clear of the chest print.
+    # Leave short joins at the throat and hem around a wide oval.
     x, y = front.points[center.end]
-    editing.set_point_position(g, center.end, (x + .038, y + .032))
-    editing.split_edge(g, center.id, .34)
-    editing.split_edge(g, front.outline[6].id, .76)
-    curve(g, front.outline[6], (.075, 0), (.055, 0))
+    editing.set_point_position(g, center.end, (x + .033, y - .07))
+    editing.split_edge(g, center.id, .19)
+    editing.split_edge(g, front.outline[6].id, .91)
+    curve(g, front.outline[6], (.135, .02), (.115, -.012))
     for i in (5, 7):
         sewing.add_seam(g, [Span(front.outline[i].id)], [Span(pieces["Right Front"].outline[i].id)])
-    # Keep the starter's raised crown and scoop the opening away from the cheeks.
-    editing.set_handles(g, pieces["Left Hood"].outline[3].id, (.026, -.095), (.021, .095))
-    # Taper the center strip over the brow. The other corner follows by symmetry.
+    # Cut back the throat and end the hood seam the same distance from center.
+    hood = pieces["Left Hood"]
+    editing.set_handles(g, hood.outline[3].id, (.041, -.105), (.032, .085))
+    point = hood.outline[0].start
+    x, y = hood.points[point]
+    editing.set_point_position(g, point, (x + .022, y))
+    sides = {pieces[side].outline[0].id for side in ("Left Hood", "Right Hood")}
+    for seam in g.seams:
+        if seam.a[0].edge in sides:
+            neck, back = seam.b
+            sewing.set_seam_side(g, seam.id, "b", [Span(neck.edge, .83, 0), back])
+    # Bow both sides of the center strip over the crown.
     crown = pieces["Center Hood"]
-    tip = crown.outline[2].start
-    editing.set_point_position(g, tip, (.028, crown.points[tip][1]))
+    curve(g, crown.outline[1], (.008, .20), (.038, -.108))
     for p in g.pieces:
         p.layer = 3
         if p.name.endswith("Sleeve"):
@@ -154,6 +162,11 @@ def shrug(placement="guides"):
     elastic.set_edges(g, cuffs, relaxed=78, strength=5)
     attachments.add_attachment(g, cuffs, "wrists").width = .022
     if placement == "cursor":
+        # Leave room for the wider crown and its lining before grading.
+        for side in ("Left Hood", "Right Hood"):
+            place = pieces[side].placement
+            x, y, z = place.location
+            place.location = (x + math.copysign(.024, x), y, z)
         editing.scale_garment(g, starter_tools._body_scale(bpy.context))
     return g
 
@@ -241,13 +254,12 @@ def line_hood(g):
     g = store.load(current())
     for p in g.pieces:
         p.layer = 3
-    # Stop the lining just short of the throat where the hood and
-    # both fronts already meet.
+    # Roll the lining around the face almost to the neckline.
     face = {p.outline[3].id for p in g.pieces if p.name in ("Left Hood", "Right Hood")}
     for seam in g.seams:
         if seam.a[0].edge in face:
-            sewing.set_seam_side(g, seam.id, "a", [Span(seam.a[0].edge, 0, .86)])
-            sewing.set_seam_side(g, seam.id, "b", [Span(seam.b[0].edge, 0, .86)])
+            sewing.set_seam_side(g, seam.id, "a", [Span(seam.a[0].edge, 0, .95)])
+            sewing.set_seam_side(g, seam.id, "b", [Span(seam.b[0].edge, 0, .95)])
     # A slightly smaller lining rolls the edge toward the inside.
     lining = [p.id for p in g.pieces if p.name.endswith("Lining")]
     elastic.set_pieces(g, lining, shrink_warp=4, shrink_weft=3)
@@ -261,9 +273,10 @@ def join_to_line(g, front, edge, a, b):
 
 
 def sash():
-    g = new_wrap("Side tie", .09, 1.161, .177, .016)
+    # Start clear of the waist folds even without trouser elastic.
+    g = new_wrap("Side tie", .09, 1.161, .19, .016)
     fabrics.set_fabric(g, g.default_fabric, bend_warp=1.4e-5, bend_weft=1.4e-5)
-    angle = .57
+    angle = .82
     for i in range(4):
         x = .26 * i
         p = editing.add_polygon(g, f"Sash {i + 1}", [(x - .095, -.045), (x + .095, -.045),
@@ -288,30 +301,30 @@ def sash():
         cx = -.32 if x < 0 else -.2
         p = editing.add_polygon(g, name, [(cx - .032, -length), (cx + .032, -length + .027),
                                           (cx + .021, 0), (cx - .021, 0)])
-        place(p, x * 1.6, -.215, .008 - length / 2)
-        join_to_line(g, front, p.outline[2], (x + .021, .008), (x - .021, .008))
+        place(p, x * 1.6, -.215, -.012 - length / 2)
+        join_to_line(g, front, p.outline[2], (x + .021, -.010), (x - .021, -.014))
         topstitch(g, p.outline[:2] + p.outline[-1:])
     # Gather a strip across the tail heads, then loop the tie over its middle.
-    bow = editing.add_rectangle(g, "Bow", (-.088, .08), (.088, .160))
+    bow = editing.add_rectangle(g, "Bow", (-.076, .08), (.076, .158))
     place(bow, 0, -.237, 0)
     bow.particle_distance = .01
     bow.interfacing = document.Interfacing(1.1, 8)
     join_to_line(g, front, bow.outline[1], (.055, -.039), (.061, .039))
     join_to_line(g, front, bow.outline[3], (-.055, .039), (-.061, -.039))
-    bow.shrink_warp = -12
+    bow.shrink_warp = -5
     bow.pressure = 5
     puckering.set_puckering(g, [bow.outline[i].id for i in (1, 3)], width=.038, density=60, strength=.8)
     topstitch(g, [bow.outline[0], bow.outline[2]])
-    knot = editing.add_rectangle(g, "Knot wrap", (.12, .08), (.178, .168))
-    # Let the sewn loop and bow fold together when the drape restarts.
+    knot = editing.add_rectangle(g, "Knot wrap", (.12, .08), (.174, .17))
+    # Keep the loop longer than the gap between the two stitch lines.
     place(knot, 0, -.267, 0)
     knot.particle_distance = .008
-    knot.interfacing = document.Interfacing(1.1, 15)
+    knot.interfacing = document.Interfacing(1.1, 18)
     knot.shrink_warp = -22
-    curve(g, knot.outline[1], (.012, .025), (.012, -.025))
-    curve(g, knot.outline[3], (-.012, -.025), (-.012, .025))
-    join_to_line(g, bow, knot.outline[0], (-.05, -.029), (.008, -.029))
-    join_to_line(g, bow, knot.outline[2], (.05, .029), (-.008, .029))
+    curve(g, knot.outline[1], (.016, .03), (.016, -.03))
+    curve(g, knot.outline[3], (-.016, -.03), (-.016, .03))
+    join_to_line(g, bow, knot.outline[0], (-.018, -.031), (.036, -.031))
+    join_to_line(g, bow, knot.outline[2], (.018, .031), (-.036, .031))
     topstitch(g, [knot.outline[1], knot.outline[3]])
     return g
 
@@ -335,7 +348,7 @@ def decorate(paths):
         for x, y, angle in ((.021, -.02, 17), (.069, -.116, -14), (-.022, -.143, -19)):
             print_on("Front Right", "paw", x, y, .056, angle)
     if "Center front" in pieces:
-        print_on("Center front", "cat", .005, .050, .074, -12)
+        print_on("Center front", "cat", .022, .109, .048, -8)
     if "Long tail" in pieces:
         for i in range(3):
             print_on("Long tail", "paw", .006 * (-1)**i, -.22 + .058 * i, .034, (-1)**i * 18)
