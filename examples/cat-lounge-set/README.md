@@ -41,11 +41,17 @@ example = runpy.run_path("examples/cat-lounge-set/build.py")
 example["apply"](example["shrug"](placement="cursor"))
 ```
 
-For trousers use `example["apply"](example["trousers"](placement="cursor"))`.
-Both patterns scale to the selected body's overall size. The trousers
-include waist and ankle holds even without fitted guides. Use **Place Piece**
-and adjust the patterns, openings and holds to fit before simulating.
-Grading alone won't turn these trousers into a four-legged pattern.
+Replace `"shrug"` with `"trousers"`, `"corset"` or `"sash"` to draft another
+garment. All four cursor drafts scale to the selected body's overall size.
+The bodice and sash wrap around the cursor's local Z axis. Turn the cursor
+to aim the wrap along the body. The trousers include waist and ankle holds
+even without fitted guides. Use **Place Piece** and adjust the patterns,
+openings and holds to fit before simulating. Grading alone won't turn these
+trousers into a four-legged pattern.
+
+With the default guide placement, the bodice and sash use the measured torso
+length and position. Applying the mannequin's scale leaves the fit unchanged.
+If Blender cannot find the torso, use the cursor method above.
 
 ## Wear the set in Sansar
 

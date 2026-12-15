@@ -15,6 +15,16 @@ spec.loader.exec_module(verify)
 
 
 class SamplePrivacyTest(unittest.TestCase):
+    def test_drive_paths_with_punctuation_and_unicode_in_compressed_samples(self):
+        compressor = zstandard.ZstdCompressor()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'cloth.blend'
+            for name in ('Projects (work)', 'Jane & Team', 'Joséphine', 'source@dev', '衣服'):
+                private = '\\'.join(('D:', name, 'samples', 'cloth.png'))
+                path.write_bytes(compressor.compress(b'BLENDER-v503\x00' + private.encode() + b'\x00'))
+                with self.subTest(folder=name), self.assertRaisesRegex(AssertionError, 'private path'):
+                    verify.check_private_paths(path)
+
     def test_private_paths_in_a_later_blender_frame_are_rejected(self):
         unix = ['/'.join(('', *parts)) for parts in (
             ('Users', 'another', 'asset'), ('home', 'another', 'asset'),
@@ -47,6 +57,8 @@ class SamplePrivacyTest(unittest.TestCase):
                 path.write_bytes(b'\xbeu:/\xbd\x06\xeaf?')
                 verify.check_private_paths(path)
                 path.write_bytes(b'\x99B:\\i\x94t\x12\x19\x05\xb3\x10\xa8Z:/\r\xb2')
+                verify.check_private_paths(path)
+                path.write_bytes(b'\x16I:\\!\\t\x18FegE9\xac')
                 verify.check_private_paths(path)
                 path.write_bytes(b'{"uri":"https://example.org/cloth.glb"}')
                 verify.check_private_paths(path)

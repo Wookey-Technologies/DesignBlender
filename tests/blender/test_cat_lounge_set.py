@@ -91,12 +91,72 @@ class CatLoungeSetTest(unittest.TestCase):
             if make == "sash":
                 self.assertLess(local[mesh.vertex_piece == 4, 1].mean(), -.13)
 
+    def test_wrapped_patterns_match_after_applying_body_scale(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="female"))
+        body = bpy.context.scene.designblender.body
+
+        def draft(name):
+            ex["apply"](ex[name]())
+            root = ex["current"]()
+            mesh = shape_object.read(shape_object.find(root))
+            self.assertAlmostEqual(mesh.positions[:, 2].max(), .7225 if name == "corset" else .603, places=5)
+            return mesh.positions
+
+        body.parent.matrix_world = Matrix.Scale(.5, 4)
+        bpy.context.view_layer.update()
+        expected = {name: draft(name) for name in ("corset", "sash")}
+        body.parent.matrix_world = Matrix.Identity(4)
+        body.data.transform(Matrix.Scale(.5, 4))
+        body.data.update()
+        bpy.context.view_layer.update()
+        for name, points in expected.items():
+            np.testing.assert_allclose(draft(name), points, atol=1e-6)
+
+    def test_manual_wraps_center_the_band_on_a_turned_cursor(self):
+        ex = self.example
+        animal, _ = sample_bodies.animal()
+        ex["require"](api.use_body(animal))
+        cursor = bpy.context.scene.cursor
+        cursor.matrix = Matrix.Translation((3, -1, 2)) @ Matrix.Rotation(1.2, 4, 'X')
+        for name in ("corset", "sash"):
+            ex["apply"](ex[name](placement="cursor"))
+            root = ex["current"]()
+            mesh = shape_object.read(shape_object.find(root))
+            _, reset, _ = shape_object.starting_shape(root, store.load(root), mesh.pieces)
+            np.testing.assert_allclose(reset, mesh.positions, atol=1e-6)
+            band = mesh.positions[mesh.vertex_piece < (8 if name == "corset" else 4)]
+            local = (band - cursor.location) @ np.array(cursor.matrix.to_3x3())
+            self.assertLess(np.abs(local).max(), .21)
+            self.assertLess(local[:, 2].min(), -.04)
+            self.assertGreater(local[:, 2].max(), .04)
+
+    def test_python_console_can_line_the_hood_without_an_open_viewport(self):
+        for area in bpy.context.screen.areas:
+            if area.type == "VIEW_3D":
+                area.type = "CONSOLE"
+        console = next(area for area in bpy.context.screen.areas if area.type == "CONSOLE")
+        with bpy.context.temp_override(area=console):
+            self.example["apply"](self.example["shrug"](placement="cursor"))
+            garment = store.load(self.example["current"]())
+            self.assertEqual(len(garment.pieces), 13)
+            self.assertEqual(sum(p.name.endswith("Lining") for p in garment.pieces), 3)
+
+    def test_near_axis_facing_keeps_the_mannequins_full_turn(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="female"))
+        body = bpy.context.scene.designblender.body
+        body.parent.matrix_world = Matrix.Rotation(math.radians(.25), 4, "Z")
+        bpy.context.view_layer.update()
+        expected = body.matrix_world.to_quaternion() @ Vector((0, -1, 0))
+        np.testing.assert_allclose(ex["facing"](), expected[:2], atol=1e-8)
+
     def test_manual_patterns_on_a_four_legged_body(self):
         ex = self.example
         animal, _ = sample_bodies.animal()
         ex["require"](api.use_body(animal))
         spacing = {}
-        for scale in (1., .25, 2.):
+        for scale in (1., .25, .125, .1, .05, 2.):
             animal.scale = (scale,) * 3
             bpy.context.view_layer.update()
             for i, (name, count) in enumerate((("trousers", 4), ("shrug", 13))):

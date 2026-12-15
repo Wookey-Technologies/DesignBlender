@@ -10,7 +10,8 @@ import tempfile
 import time
 
 import bpy
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
@@ -23,7 +24,7 @@ operator = getattr(bpy.types, "DESIGNBLENDER_OT_add_layer_inside", None)
 __package__ = operator.__module__.rsplit(".", 2)[0] if operator else "designblender"
 designblender = import_module(__package__)
 from . import api
-from .blender import (fabric_look, fabric_maps, graphic_look, outfit, shape_object,
+from .blender import (fabric_look, fabric_maps, graphic_look, layer_tools, outfit, shape_object,
                       starter_tools, state, store, surface_parts)
 from .core import (attachments, document, editing, elastic, fabrics, graphics,
                    lines, puckering, sewing, starters, stitches)
@@ -48,10 +49,11 @@ def mannequin_frame():
 
 def facing():
     front = mannequin_frame().to_quaternion() @ Vector((0, -1, 0))
-    for name, axis in (("-Y", (0, -1, 0)), ("+Y", (0, 1, 0)),
-                       ("-X", (-1, 0, 0)), ("+X", (1, 0, 0))):
-        if front.dot(Vector(axis)) > .99999:
-            return name
+    # Keep named axes only within the precision of Blender's rotation.
+    if abs(front.y) < 5e-7 and abs(front.x) > .999999:
+        return "+X" if front.x > 0 else "-X"
+    if abs(front.x) < 5e-7 and abs(front.y) > .999999:
+        return "+Y" if front.y > 0 else "-Y"
     return (front.x, front.y)
 
 
@@ -162,22 +164,55 @@ def shrug(placement="guides"):
     elastic.set_edges(g, cuffs, relaxed=78, strength=5)
     attachments.add_attachment(g, cuffs, "wrists").width = .022
     if placement == "cursor":
-        # Leave room for the wider crown and its lining before grading.
+        # The lining still needs room for two fabric layers on small cuts.
+        scale = starter_tools._body_scale(bpy.context)
+        editing.scale_garment(g, scale)
         for side in ("Left Hood", "Right Hood"):
             place = pieces[side].placement
             x, y, z = place.location
-            place.location = (x + math.copysign(.024, x), y, z)
-        editing.scale_garment(g, starter_tools._body_scale(bpy.context))
+            place.location = (x + math.copysign(max(.024 * scale, .010), x), y, z)
     return g
 
 
 def new_wrap(name, height, middle, radius, spacing):
-    bpy.context.scene.designblender.garment = None
     g = document.new_garment(name)
     g.particle_distance = spacing
     fleece(g)
     g.guides.append(Guide(g.new_id("guide"), name, (0, .014, middle - height / 2),
                           (1, 0, 0, 0), height, radius, radius))
+    return g
+
+
+def place_wrap(g, placement):
+    context = bpy.context
+    if placement == "cursor":
+        scale = starter_tools._body_scale(context)
+        guide = g.guides[0]
+        middle = Vector(guide.location) + Vector((0, 0, guide.length / 2))
+        frame = context.scene.cursor.matrix @ Matrix.Translation(-middle * scale)
+    else:
+        guides, facing_y, _, rigid = starter_tools._try_human_guides(context, "shirt")
+        if not guides:
+            raise ValueError("Choose a body or use placement='cursor'")
+        torso = next(guide for guide in guides if guide.name == "Torso")
+        # Grade from the Female torso guide used to cut both wraps. Keep
+        # the band, tails and knot together in the same garment frame.
+        scale = round(torso.length / .594767435, 6)
+        turn = Matrix.Rotation(math.pi, 4, 'Z') if facing_y > 0 else Matrix.Identity(4)
+        origin = Vector(torso.location) - turn @ Vector((0, .021313592, .962137147)) * scale
+        frame = Matrix.Translation(origin) @ turn
+        if rigid:
+            frame = Matrix.Translation(rigid[0]) @ Matrix(rigid[1]).to_4x4() @ frame
+        # Use the exact object frame when it already matches the fitted one.
+        local = mannequin_frame().normalized()
+        if np.allclose(frame, local, rtol=0, atol=1e-6):
+            frame = local
+    shape_object.scale_pattern(g, scale, {g.guides[0].id: np.eye(4)})
+    context.scene.designblender.garment = None
+    require(api.set_garment_json(document.dumps(g)))
+    shape_object.bind_manual_guides(current(), [g.guides[0].id])
+    current().matrix_world = frame
+    context.view_layer.update()
     return g
 
 
@@ -197,7 +232,7 @@ def topstitch(g, edges):
                         color=(.32, .068, .13), length=.0035, gap=.0006)
 
 
-def corset():
+def corset(placement="guides"):
     g = new_wrap("Princess bodice", .27, 1.31, .144, .017)
     names = ["Center front", "Left princess", "Left side", "Left back",
              "Center back", "Right back", "Right side", "Right princess"]
@@ -219,19 +254,12 @@ def corset():
         topstitch(g, p.outline)
     close_ring(g, g.pieces)
     attachments.add_attachment(g, [g.pieces[i].outline[2].id for i in (0, 4)], "chest")
-    return g
+    return place_wrap(g, placement)
 
 
 def apply(g):
-    # The starters already have fitted guides. Both wraps, including the
-    # loose tails and knot, are drafted in the mannequin's local coordinates.
-    manual = current() is None
     require(api.set_garment_json(document.dumps(g)))
     current().name = g.name
-    if manual:
-        shape_object.bind_manual_guides(current(), [guide.id for guide in g.guides])
-        current().matrix_world = mannequin_frame()
-        bpy.context.view_layer.update()
     if g.name == "Cat shrug":
         line_hood(g)
 
@@ -243,15 +271,13 @@ def line_hood(g):
     if bpy.ops.designblender.reset_placement() != {"FINISHED"}:
         raise RuntimeError("Jacket placement could not be reset")
     state.selection.clear()
-    state.selection.update(p.id for p in g.pieces if p.name.endswith("Hood"))
-    view = next(a for a in bpy.context.screen.areas if a.type == "VIEW_3D")
-    with bpy.context.temp_override(area=view):
-        result = bpy.ops.designblender.add_layer_inside()
-    if result != {"FINISHED"}:
-        raise RuntimeError("Hood lining could not be added")
+    # The Python Console can replace the only viewport. Prepare the same
+    # inside layer without depending on an editor or a live selection.
+    g = store.load(current())
+    hood = [p.id for p in g.pieces if p.name.endswith("Hood")]
+    _, mesh, positions, _ = layer_tools._prepare(bpy.context, current(), g, hood, set(), outside=False)
     # The copies already start inside the shell. Use one contact layer
     # so the solver can fold them together at the nape of the neck.
-    g = store.load(current())
     for p in g.pieces:
         p.layer = 3
     # Roll the lining around the face almost to the neckline.
@@ -264,6 +290,7 @@ def line_hood(g):
     lining = [p.id for p in g.pieces if p.name.endswith("Lining")]
     elastic.set_pieces(g, lining, shrink_warp=4, shrink_weft=3)
     store.save(current(), g)
+    shape_object.show(current(), mesh, positions)
     state.selection.clear()
 
 
@@ -272,7 +299,7 @@ def join_to_line(g, front, edge, a, b):
     sewing.add_seam(g, [Span(front.lines[-1].edges[0].id)], [Span(edge.id)])
 
 
-def sash():
+def sash(placement="guides"):
     # Start clear of the waist folds even without trouser elastic.
     g = new_wrap("Side tie", .09, 1.161, .19, .016)
     fabrics.set_fabric(g, g.default_fabric, bend_warp=1.4e-5, bend_weft=1.4e-5)
@@ -326,7 +353,7 @@ def sash():
     join_to_line(g, bow, knot.outline[0], (-.018, -.031), (.036, -.031))
     join_to_line(g, bow, knot.outline[2], (.018, .031), (-.036, .031))
     topstitch(g, [knot.outline[1], knot.outline[3]])
-    return g
+    return place_wrap(g, placement)
 
 
 def decorate(paths):
