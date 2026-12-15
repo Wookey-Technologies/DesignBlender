@@ -20,10 +20,11 @@ def textile(kind):
     height = .21*nap + .17*warp + .12*weft
     rough = 195 + 6*nap
     if kind == "Pintucks":
-        seam = np.abs(10*x - np.round(10*x))
-        tuck = np.exp(-110*seam**2)
-        height += 4*tuck
-        tone += 27*tuck - 54*np.exp(-570*(seam-.1)**2)
+        # Fine lengthwise cords, with a soft shadow on either side.
+        seam = np.abs(16*x - np.round(16*x))
+        tuck = np.exp(-52*seam**2)
+        height += 2.5*tuck
+        tone += 24*tuck - 32*np.exp(-230*(seam-.17)**2)
     if kind == "Damask":
         # Crosses of four pointed leaves, set within a pierced lozenge.
         u, v = np.abs((np.stack((x, y))*4 + .5) % 1 - .5)

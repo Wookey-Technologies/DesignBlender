@@ -241,7 +241,7 @@ def lapel(g, front, edge, corners, name, angle, fabric):
 
 
 def roll_sleeves(root, g, mesh, xyz):
-    # Roll both sleeves on the forearms, clear of the waistcoat armholes.
+    # Roll each sleeve from the upper arm to the wrist, clear of the waistcoat.
     # Leave a slit under each arm. Sewing pulls the caps up to the shoulders.
     frame = np.array(root.matrix_world)
     for i, pid in enumerate(mesh.pieces):
@@ -263,18 +263,20 @@ def roll_sleeves(root, g, mesh, xyz):
             part = np.clip((y - low) / (under[1] - low), 0, 1)
             left += part * (front[0]*side - left)
             right += part * (under[0]*side - right)
-            t = 1 - level
-            radius = .069 + part * .013
+            t = .17 + .215 * (1 - level)
+            radius = .064 + part * .009
         else:
-            t = 1.085 + .48 * (1 - level)
-            radius = .080
+            t = .412 + .066 * (1 - level)
+            radius = .062
         a = ((u - left) / (right - left) - .5) * 6.12
         n = np.cos(a) * radius
         b = np.sin(a) * radius
+        # The sample arms bend forward a quarter meter down from the shoulder.
+        forearm = np.maximum(t - .25, 0)
         local = np.column_stack((
-            side * (.358 + t*.077 + .745*n + .18*b),
-            .034 - .030*t - .023*t**3 + .952*b,
-            1.24 - .104*t + .667*n - .20*b))
+            side * (.170 + .65*t + .76*n),
+            .062 - .07*t - .38*forearm + b,
+            1.445 - .76*t + .65*n))
         xyz[own] = local * size(g) @ frame[:3, :3].T + frame[:3, 3]
 
 
@@ -290,7 +292,7 @@ def turn_lapels(root, g):
     # until Blender has turned them back over the fronts.
     for p in g.pieces:
         if p.name.endswith("Revers"):
-            dx = .04 * size(g) * (1 if p.name.startswith("Left") else -1)
+            dx = .074 * size(g) * (1 if p.name.startswith("Left") else -1)
             p.placement.location = (dx, *p.placement.location[1:])
     store.save(root, g)
     fold_tools.install(bpy.context, root, [s.id for s in g.seams if s.fold.angle > 2], already_folded=True)
@@ -331,7 +333,8 @@ def waistcoat(placement="guides"):
         editing.set_curved(g, hem.id, False)
         p.placement.location = (0, -.046 if side > 0 else -.034, .029)
         stitch(g, [p.outline[i] for i in (6, 7, 0, 1)])
-        corners = [point(.082, .144), point(.123, .04)]
+        # Cut the gorge into the satin facing, below the coat collar.
+        corners = [point(.094, .14), point(.069, .125), point(.102, .116), point(.123, .04)]
         flap = lapel(g, p, neck, corners if side > 0 else corners[::-1],
                       p.name.replace("Front", "Lapel"), 153, satin)
         stitch(g, flap.outline[1:])
@@ -376,16 +379,16 @@ def collar(g, left, back, right, leather):
     neck = [Span(left.outline[4].id, 1, 0), Span(back.outline[5].id, 1, 0),
             Span(back.outline[4].id, 1, 0), Span(right.outline[4].id)]
     half = sewing.side_length(g, neck) / 2
-    radius, height = .42, .107
+    radius, height = .31, .158
     base = starter_shirt._sector_arc(-half, half, radius, 0, widening=True)
     top = starter_shirt._sector_arc(half, -half, radius, height, widening=True)
     outline = [base, np.array([base[-1], top[0]]), top, np.array([top[-1], base[0]])]
     stand, _ = starters._build_piece(g, "High stand", outline, keep_origin=True)
     stand.fabric = leather
     stand.layer = 4
-    stand.interfacing = Interfacing(2, 12)
+    stand.interfacing = Interfacing(2, 28)
     stand.particle_distance = .016
-    r = .111
+    r = .122
     guide = Guide(g.new_id('guide'), "Raised collar", (0, .036, 1.642), (1, 0, 0, 0),
                   height * math.sqrt(1 - (r/radius)**2), r, r*(1 + height/radius))
     g.guides.append(guide)
@@ -402,6 +405,24 @@ def bind(g, edges, leather, width=.006):
                    width=width, color=(.011, .009, .012), fabric=leather)
 
 
+def shape_sides(g, left, right, back):
+    # Match the skirts from hem to high hip. Ease the extra length
+    # above the hip into the back, keeping the gathers off the hem.
+    sides = {left.outline[1].id, right.outline[1].id}
+    sewing.delete_seams(g, [s.id for s in g.seams if s.a[0].edge in sides])
+    for piece, hip, waist in ((back, (.27, -.454), (.224, -.21)),
+                              (left, (.135, -.467), (.089, -.223))):
+        editing.set_point_position(g, piece.outline[1].start, hip)
+        point, upper = editing.split_edge(g, piece.outline[1].id, .48)
+        editing.set_point_position(g, point, waist)
+        editing.set_handles(g, piece.outline[1].id, (0, .121), (0, -.104))
+        editing.set_handles(g, upper, (0, .105), (-.041, -.099))
+    for front, edges in ((left, reversed(back.outline[-2:])), (right, back.outline[1:3])):
+        for a, b in zip(front.outline[1:3], edges):
+            sewing.add_seam(g, [Span(a.id)], [Span(b.id, 1, 0) if front is left else Span(b.id)])
+        puckering.set_puckering(g, [front.outline[2].id], width=.30, density=55, strength=1, variation=.24)
+
+
 def jacket(placement="guides"):
     g, frame, scale = start("hooded_jacket", "Cutaway coat", placement,
                             length=.662, band_width=.06, chest_girth=.954, hem_girth=.862, ease=.14, cuff_girth=.20,
@@ -415,7 +436,8 @@ def jacket(placement="guides"):
     fabrics.set_fabric(g, leather, name="Calfskin", color=(.011, .01, .013), bend_warp=.00032,
                        bend_weft=.00032, thickness=.00065, friction=.29, shear=140,
                        stretch_warp=3200, stretch_weft=3000, buckling=0.)
-    rib = cloth(g, "Pintucks", (.014, .013, .017), .000083, new=True)
+    rib = cloth(g, "Pintucks", (.014, .013, .017), .00032, new=True)
+    fabrics.set_fabric(g, rib, shear=310)
     straps = fabrics.duplicate_fabric(g, leather)
     straps.name = "Straps"
     for p in g.pieces:
@@ -436,33 +458,33 @@ def jacket(placement="guides"):
     for i in (0, 1):
         x, y = sleeve.points[sleeve.outline[i].start]
         move(g, sleeve, i, math.copysign(.132, x) - x, -.046)
-    # Sweep the hem away at the hips. Give the front side seams
-    # extra length and draw them into the shorter back.
-    editing.set_handles(g, back.outline[1].id, (-.052, .123), (-.047, -.122))
-    editing.set_handles(g, left.outline[1].id, (-.058, .135), (-.052, -.126))
-    move(g, left, 1, dy=-.012)
-    move(g, left, 0, dx=.13, dy=.022)
+    # Keep a straight edge for the closures, then sweep back to the hip.
+    editing.set_point_position(g, left.outline[0].start, (.073, -.445))
     editing.set_curved(g, left.outline[4].id, False)
-    move(g, left, 5, dx=.077, dy=.026)
+    editing.set_point_position(g, left.outline[5].start, (-.084, .206))
     editing.split_edge(g, left.outline[5].id, .43)
-    x0 = -(.954 + .14) / 8
-    editing.set_point_position(g, left.outline[6].start, (x0 + .069, -.005))
-    editing.set_curved(g, left.outline[6].id, True)
-    editing.set_handles(g, left.outline[6].id, (-.01, -.153), (-.033, .061))
+    editing.set_point_position(g, left.outline[6].start, (-.084, -.005))
+    point, skirt = editing.split_edge(g, left.outline[6].id, .46)
+    editing.set_point_position(g, point, (-.074, -.222))
+    editing.set_curved(g, skirt, True)
+    editing.set_handles(g, skirt, (.005, -.114), (-.083, .068))
     back.placement.location = (0, .096, .039)
     flaps = []
     for side, p in ((1, left), (-1, right)):
         p.placement.location = (0, -.058, .039)
-        puckering.set_puckering(g, [p.outline[1].id], width=.144, density=62, strength=1, variation=.25)
-        bind(g, [p.outline[6]], leather)
-        stitch(g, [p.outline[6]], .009)
+        p.interfacing = Interfacing(1.2, 2.5)
+        bind(g, p.outline[6:], leather)
+        stitch(g, p.outline[6:], .009)
         stitch(g, [p.outline[0]], .004)
-        tip = (side * (x0 + .19), .152)
-        flap = lapel(g, p, p.outline[5], [tip], p.name.replace("Front", "Revers"), 145, g.default_fabric)
+        tip = (side * .036, .157)
+        flap = lapel(g, p, p.outline[5], [tip], p.name.replace("Front", "Revers"), 155, g.default_fabric)
+        flap.interfacing = Interfacing(2, 24)
+        tacks.add(g, flap.id, (side * -.188, .155), p.id, (side * .020, .155))
         flaps.append(flap)
         bind(g, flap.outline[1:], leather)
         stitch(g, flap.outline[1:], .009)
     stand = collar(g, left, back, right, leather)
+    shape_sides(g, left, right, back)
     arrange(g, [[right, back, left], [other_sleeve, stand, sleeve],
                 [other_cuff, *flaps, cuff]])
     return place(g, frame, scale)
@@ -554,32 +576,33 @@ def fittings(root, meshes):
 
 def support(root):
     # Let the shoulders settle before adding the strap weight and
-    # pinning the two roll lines. Leave the frog closures open.
+    # pinning the fronts and stand. Leave the frog closures open.
     g = store.load(root)
     scale = size(g)
     # Refit the loops between the lapel roll and the bend at the hip.
     # The ends need more clearance than the flat middle of each front.
     frogs = [h for h in g.pieces[0].hardware if h.name == "Frog"]
-    positions = np.linspace((-.009, -.017), (-.002, -.195), 8)
-    heights = (.010, .005, .005, .005, .007, .005, .007, .008)
+    positions = np.linspace((-.050, -.027), (-.042, -.192), 8)
+    heights = (.011, .006, .006, .006, .009, .005, .005, .009)
     for h, xy, height in zip(frogs, positions, heights):
         hardware.set_part(g, h.id, position=tuple(float(v) * scale for v in xy), rotation=.08,
-                          scale=(.77 * scale, .81 * scale, .81 * scale), lift=height * scale)
+                          scale=(.73 * scale, .81 * scale, .81 * scale), lift=height * scale)
+    stand = next(p for p in g.pieces if p.name == "High stand")
     for side, p in zip((1, -1), g.pieces[:2]):
+        # Firm up the fronts to carry the loops without curling the binding.
+        p.interfacing = Interfacing(1.5, 15)
         for h in p.hardware:
             if h.name == "Epaulette":
                 h.weight = 3.5
-        for x, y, goal in ((-.054, .199, (.084, -.111, 1.511)),
-                           (-.061, .088, (.064, -.148, 1.409)),
-                           (-.055, -.03, (.079, -.139, 1.315)),
-                           (-.034, -.166, (.094, -.128, 1.17))):
+        for x, y, goal in ((-.059, .098, (.114, -.096, 1.43)),
+                           (-.057, -.036, (.107, -.139, 1.301)),
+                           (-.057, -.115, (.103, -.133, 1.218)),
+                           (-.058, -.21, (.108, -.128, 1.115))):
             pins.add(g, p.id, (side*x*scale, y*scale), hold="body",
-                     target=(side*goal[0]*scale, goal[1]*scale, goal[2]*scale), radius=.015*scale)
-    # Secure the broad end of each revers clear of the toggle rows.
-    left, right = [p for p in g.pieces if p.name.endswith("Revers")]
-    for side, p in ((1, left), (-1, right)):
-        pins.add(g, p.id, (side * -.143 * scale, .155 * scale), hold="body",
-                 target=(side * .157*scale, -.112*scale, 1.446*scale), radius=.012*scale)
+                     target=(side*goal[0]*scale, goal[1]*scale, goal[2]*scale), radius=.006*scale)
+        # Hold the back of the stand upright as the fronts come together.
+        pins.add(g, stand.id, (-side * .075 * scale, .128 * scale), hold="body",
+                 target=(side * .064*scale, .14*scale, 1.703*scale), radius=.012*scale)
     store.save(root, g)
 
 
@@ -669,10 +692,12 @@ def studio(folder, samples=16, views=None):
             ("back", 180, (0, 0, .93), 2.02),
             ("side", 90, (0, 0, .93), 2.02),
             ("front", 0, (0, 0, .93), 2.02),
-            ("collar", 18, (0, 0, 1.49), .55),
+            ("collar", 18, (0, 0, 1.51), .57),
+            ("lapels", 0, (0, 0, 1.435), .51),
             ("cuff", 39, (.45, -.02, 1.11), .34),
             ("frogs", 25, (.085, -.085, 1.25), .47),
-            ("portrait", 23, (0, 0, 1.24), .98)):
+            ("waist", 57, (.112, -.045, 1.167), .43),
+            ("portrait", 23, (0, 0, 1.275), 1.01)):
         if views and name not in views:
             continue
         turn = Quaternion((0, 0, 1), math.radians(angle))

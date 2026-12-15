@@ -13,25 +13,35 @@ blender -b --factory-startup --python-exit-code 1 \
 Open `gothic-suit.blend` with DesignBlender enabled to edit the five garments
 on the Male mannequin. The build packs the fabric maps drawn by `weave.py`
 and keeps the original meshes made by `silver.py`. It also writes 800 px
-front, side, back and portrait views and details of the collar, cuffs and
-frogs. It reopens the scene and starts the coat again over the four inner
-garments on **Keep Still**.
+front, side, back and portrait views and details of the collar, lapels,
+cuffs, frogs and side waist. It reopens the scene and starts the coat
+again over the four inner garments on **Keep Still**.
 
 The cuts and starting arrangements fit this mannequin in this pose.
-During placement the high shirt stand and the long cuffs just touch the
-body. Blender may warn about them at the start. The script requires each
-garment to settle and checks it again against the complete outfit before
-exporting. A full run can take several minutes.
+Blender may warn that the high shirt stand starts inside the body.
+It clears the neck as the shirt settles. The script requires each garment
+to settle and checks it again against the complete outfit before exporting.
+A full run can take several minutes.
 
 The shirt and waistcoat use the Shirt starter without the sleeves. The
-waistcoat has a deeper neckline and a double overlap with twelve working
-fasteners. The open coat starts with Hooded Jacket. Its two turned lapels
-have pad stitches near the points. Its high stand flares because the top
-of the pattern is longer than the neckline. The coat hangs free for the
-first fitting. The second adds the shoulder strap weight and ten pins that
-follow the body. They hold the fronts open and export as body attachments.
-To change the opening, adjust the pins in `support`. **Reset** returns
-the pockets to their own thighs and reapplies the lapel turns.
+waistcoat has a deeper neckline, notched satin lapels and a double overlap
+with twelve working fasteners. The open coat starts with Hooded Jacket.
+Its two turned lapels have stiff interfacing and pad stitches near the
+points. Its high stand flares because the top of the pattern is longer
+than the neckline.
+
+The straight front edges carry the frogs. Below the last pair the leather
+binding curves away over the hips. Each front gathers 12 mm of extra
+length into the back at the side waist. Puckering adds fine horizontal
+ridges there. The side seams match below the gathers so the hem hangs
+smoothly. The sleeves have lengthwise ribs in the fabric maps.
+
+The coat hangs free for the first fitting. The second firms up the fronts
+and adds the shoulder strap weight. Four pins on each front hold the coat
+open and two at the back keep the stand upright. All ten follow the body
+and export as body attachments. To change the opening, adjust the front
+pins in `support`. **Reset** returns the pockets to their own thighs and
+reapplies the lapel turns.
 
 ## Starting a cut on another body
 

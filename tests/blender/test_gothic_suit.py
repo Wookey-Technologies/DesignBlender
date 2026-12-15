@@ -19,7 +19,7 @@ import designblender
 from designblender import api, solver
 from designblender.blender import (body, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit,
                                    shape_object, starter_tools, state, store)
-from designblender.core import buttons
+from designblender.core import buttons, curves, editing, sewing
 from designblender.export import sansar_v2
 from designblender.solver.moving import Motion
 from docs.agents import sample_bodies
@@ -162,6 +162,56 @@ class GothicSuitTest(unittest.TestCase):
             ex["check_frogs"](root)
         ex["support"](root)
         ex["check_frogs"](root)
+
+    def test_tall_stand_flares_above_two_wide_revers(self):
+        g = self.example["jacket"](placement="cursor")
+        stand = next(p for p in g.pieces if p.name == "High stand")
+        base, rise, top, _ = [curves.length(editing.edge_curve(stand, e)) for e in stand.outline]
+        self.assertGreater(rise, .14)
+        self.assertGreater(top, 1.4 * base)
+        for name in ("Left Revers", "Right Revers"):
+            flap = next(p for p in g.pieces if p.name == name)
+            roll = editing.edge_curve(flap, flap.outline[0])
+            self.assertTrue(curves.is_line(roll))
+            tip = flap.points[flap.outline[2].start]
+            self.assertGreater(curves.nearest(roll, tip)[2], .10)
+
+    def test_cutaway_gathers_only_above_the_hip_and_keeps_the_frogs_at_the_edge(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="male"))
+        root = ex["apply"](ex["jacket"]())
+        ex["fittings"](root, ex["silver"].make())
+        ex["support"](root)
+        g = store.load(root)
+        left, right, back = g.pieces[:3]
+        # The back reaches well below the belt in the sample cut.
+        self.assertGreater(np.ptp(list(back.points.values()), axis=0)[1], .73)
+        bound = {s.edge for trim in g.trims if trim.kind == "binding" for s in trim.spans}
+        for front in (left, right):
+            skirt, waist = front.outline[1:3]
+            for edge in (skirt, waist):
+                seam, = [s for s in g.seams if s.a[0].edge == edge.id]
+                self.assertEqual(g.edge_owners()[seam.b[0].edge][0].id, back.id)
+                length = sewing.side_length(g, seam.b)
+                ease = sewing.side_length(g, seam.a) - length
+                if edge == waist:
+                    self.assertTrue(.04 < ease / length < .05)
+                    self.assertIsNotNone(edge.pucker)
+                else:
+                    self.assertAlmostEqual(ease, 0, places=5)
+            opening, sweep = front.outline[-2:]
+            self.assertTrue({opening.id, sweep.id} <= bound)
+            turn = editing.edge_curve(front, sweep)
+            self.assertFalse(curves.is_line(turn))
+            self.assertGreater(abs(turn[-1, 0] - turn[0, 0]), .10)
+            edge = editing.edge_curve(front, opening)
+            row = [h for h in front.hardware if h.name == "Frog"]
+            self.assertEqual(len(row), 8)
+            for h in row:
+                # Allow space for the rosette and the leather binding.
+                t, _, inset = curves.nearest(edge, h.position)
+                self.assertTrue(0 < t < 1)
+                self.assertTrue(.029 < inset < .04)
 
     def test_cuts_fasteners_and_wear_order(self):
         ex = self.example
