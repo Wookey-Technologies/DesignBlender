@@ -127,7 +127,7 @@ def resize(run):
 
 
 def _prepare_start(run, bodies):
-    outfit_contact.resume(run.entries, run.combined, {m.root: m for m in run.members})
+    outfit_contact.resume(run.entries, run.combined, {m.root: m for m in run.members}, drape=run)
     run.blocked_join = start_clearance.prepare(run.entries, bodies, run.combined)
     if not bodies:
         return

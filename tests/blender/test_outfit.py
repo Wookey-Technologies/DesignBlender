@@ -13,8 +13,8 @@ from mathutils.bvhtree import BVHTree
 import designblender
 from designblender import api, solver
 from designblender.blender import (
-    animation, animation_cache, cloth_drag, hardware_mesh, drape_record, drape_run, fit_map, outfit, pin_tools,
-    shape_object, simulate, start_clearance, state, store, surface_parts,
+    animation, animation_cache, body, cloth_drag, hardware_mesh, drape_record, drape_run, fit_map, outfit, pin_tools,
+    retarget_tools, shape_object, simulate, start_clearance, state, store, surface_parts,
 )
 from designblender.core import colorways, document, checks, editing, elastic, fabrics, measure, meshing, pins, sewing, sizes
 from designblender.blender.delaunay import cdt
@@ -59,14 +59,106 @@ class OutfitTest(unittest.TestCase):
             drape_run.show(member, positions[member.region], run.runner)
         return run
 
-    def panel(self, name, height):
+    def panel(self, name, height, *, frozen=False):
         garment = document.new_garment(name)
-        add_rectangle(garment, "Panel", .4, .4)
+        panel = add_rectangle(garment, "Panel", .4, .4)
+        if frozen:
+            panel.state = "frozen"
+            add_rectangle(garment, "Movable", .1, .1)
         garment.particle_distance = .04
         mesh = meshing.build(garment, cdt)
         root = store.create(bpy.context, garment)
-        shape_object.show(root, mesh, np.column_stack((mesh.rest, np.full(len(mesh.rest), height))))
+        points = np.column_stack((mesh.rest, np.full(len(mesh.rest), height)))
+        points[mesh.vertex_piece == 1, 0] += .5
+        shape_object.show(root, mesh, points)
         return root
+
+    def panel_pair(self, *, frozen=False):
+        bpy.ops.mesh.primitive_cube_add(size=1.9)
+        scene = bpy.context.scene
+        scene.designblender.body = bpy.context.object
+        inner = self.panel("Inner", .973)
+        outer = self.panel("Outer", .972 if frozen else .980, frozen=frozen)
+        outfit.order([inner, outer])
+        scene.designblender.garment = outer
+        outfit.choose(outer, inner, 'STILL')
+        self.settle()
+        return inner, outer
+
+    def reopen_pair(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "pair.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        self.settle()
+        mesh = shape_object.read(shape_object.find(bpy.data.objects["Outer"]))
+        return mesh.positions[mesh.vertex_piece == 0, 2]
+
+    def test_moving_a_still_neighbor_during_a_restart_does_not_save_reversed_order(self):
+        inner, _ = self.panel_pair()
+        run = self.start()
+        inner.location.z += .017
+        bpy.context.view_layer.update()
+        self.assertEqual(run.advance(bpy.context), {'FINISHED'})
+        self.assertIn("garment changed", simulate._message)
+        self.assertGreater(self.reopen_pair().min(), .990)
+
+    def test_zero_scale_on_a_resumed_garment_stops_the_whole_run(self):
+        inner, outer = self.panel_pair()
+        outfit.choose(outer, inner, 'SIMULATE')
+        run = self.start()
+        outer.scale.z = 0.
+        bpy.context.view_layer.update()
+        self.assertEqual(run.advance(bpy.context), {'FINISHED'})
+        self.assertIn("garment changed", simulate._message)
+        self.assertFalse(simulate.running())
+        self.assertNotIn("designblender_worn_over", shape_object.find(outer).data)
+
+    def test_thawed_panel_gets_its_first_chance_to_move_outside(self):
+        _, outer = self.panel_pair(frozen=True)
+        garment = store.load(outer)
+        garment.pieces[0].state = 'active'
+        store.save(outer, garment)
+        self.assertGreater(self.reopen_pair().min(), .973)
+
+    def test_replacing_the_body_reverses_which_side_is_outside(self):
+        self.panel_pair()
+        bpy.ops.mesh.primitive_cube_add(size=1.9, location=(0, 0, 1.95))
+        bpy.context.scene.designblender.body = bpy.context.object
+        self.assertLess(self.reopen_pair().max(), .973)
+
+    def test_older_drape_fingerprints_verify_a_shared_move_but_not_a_body_edit(self):
+        inner, outer = self.panel_pair()
+        mesh = shape_object.find(outer).data
+        del mesh["designblender_contact_body"]
+        target = bpy.context.scene.designblender.body
+        for item in (target, inner, outer):
+            item.location.x += 2.
+        bpy.context.view_layer.update()
+        low, high = self.restart_levels()
+        self.assertEqual(low.max(), high.min())
+        target.data.vertices[0].co.x += .01
+        target.data.update()
+        bpy.context.view_layer.update()
+        low, high = self.restart_levels()
+        self.assertLess(low.max(), high.min())
+
+    def test_move_to_an_identical_translated_body_keeps_exact_local_cloth_and_contact(self):
+        inner, outer = self.panel_pair()
+        source = bpy.context.scene.designblender.body
+        skin = body.read(bpy.context, source)
+        mesh = bpy.data.meshes.new("Translated")
+        mesh.from_pydata((skin.positions + (2.1, 0, 0)).tolist(), [], skin.triangles.tolist())
+        target = bpy.data.objects.new("Translated", mesh)
+        bpy.context.scene.collection.objects.link(target)
+        bpy.context.view_layer.update()
+        for root in (inner, outer):
+            obj = shape_object.find(root)
+            before = shape_object.local_positions(obj)
+            retarget_tools.move(bpy.context, root, source, target, grade=True)
+            np.testing.assert_array_equal(shape_object.local_positions(obj), before)
+        low, high = self.restart_levels()
+        self.assertEqual(low.max(), high.min())
 
     def pocket_outfit(self, heights=(.997,)):
         bpy.ops.mesh.primitive_cube_add(size=1.9)
@@ -229,6 +321,26 @@ class OutfitTest(unittest.TestCase):
             self.assertTrue(all(r['inside'] == r['crossings'] == 0 for r in job.reports))
         finally:
             job.close('Cleanup', keep=False)
+
+    def test_keeping_two_recordings_preserves_the_starting_drape_for_simulate(self):
+        from test_animation_outfit import complete
+        lower, coat = self.pocket_outfit()
+        self.settle()
+        outfit.choose(coat, lower, 'SIMULATE')
+        settings = bpy.context.scene.designblender_simulation
+        settings.start_frame, settings.end_frame = 1, 2
+        first = len(shape_object.find(lower).data.polygons)
+        for _ in range(2):
+            job = animation.Job(bpy.context)
+            try:
+                levels = job.combined.layers
+                self.assertEqual(max(levels[:first]), min(levels[first:]))
+                self.assertEqual(complete(job), 'Animation complete')
+            finally:
+                job.close('Stopped')
+            self.assertTrue(drape_record.was_draped(shape_object.find(coat).data))
+        low, high = self.restart_levels()
+        self.assertEqual(low.max(), high.min())
 
     def test_library_mesh_contains_only_contact_hashes_and_relative_frames(self):
         inner, middle, coat = self.pocket_outfit((.970, .997))

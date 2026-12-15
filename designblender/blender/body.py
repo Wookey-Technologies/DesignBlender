@@ -5,6 +5,7 @@ import bmesh
 import hashlib
 from collections import OrderedDict
 import numpy as np
+from mathutils import Matrix
 
 from ..solver import Body
 from . import collision_body
@@ -115,8 +116,8 @@ class AnimationBody:
         return self._prepare(positions)
 
 
-def read(context, obj, require_closed=True, report=None, *, repeat_report=False):
-    """World-space collision copy, or the visible surface for measurements.
+def read(context, obj, require_closed=True, report=None, *, repeat_report=False, local=False):
+    """Collision copy in world space, or in object space for old drape records.
 
     `require_closed=False` reads the visible surface without adding caps.
     """
@@ -134,10 +135,15 @@ def read(context, obj, require_closed=True, report=None, *, repeat_report=False)
             values = np.empty(len(collection) * width, dtype=dtype)
             collection.foreach_get(attribute, values)
             digest.update(values.tobytes())
-        digest.update(np.asarray(evaluated.matrix_world).tobytes())
+        # Keep the evaluated shape separate from the object's placement so
+        # an outfit can move with its body without losing its wear order.
+        matrix = Matrix.Identity(4) if local else evaluated.matrix_world
+        frame = digest.hexdigest(), np.array(matrix)
+        digest.update(frame[1].tobytes())
         key = (obj.session_uid, require_closed, digest.digest())
         if key not in _cache:
-            surface, message, reported = _read(context, mesh, evaluated.matrix_world, obj.name, require_closed)
+            surface, message, reported = _read(context, mesh, matrix, obj.name, require_closed)
+            surface.contact_frame = frame
             # Blender can enumerate identical polygons in different orders.
             # Contact normals and BVH ties depend on face order. Keep the
             # original rows for saved fingerprints and the winding for contact.

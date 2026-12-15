@@ -11,7 +11,7 @@ import numpy as np
 from ..core import body_guides, cloth_scale, document, measure, retarget, tacks
 from ..export import body_record
 from . import (animation, animation_cache, body, check_tools, drape_record, finish_clearance,
-               hold_record, shape_object, simulate, starter_tools, state, store, tack_body)
+               hold_record, outfit_contact, shape_object, simulate, starter_tools, state, store, tack_body)
 
 
 def _frame(obj, skin):
@@ -98,7 +98,7 @@ def _placement(source, target, old, new, shape, points, world, grade):
         margin = .003 * min(factor * cloth_scale.mesh_unit(shape), np.ptp(new.positions, axis=0).max())
         positions = retarget.clearance(shape.positions, shape.triangles, positions,
                                        _Surface(old), _Surface(new), margin, factor)
-    return mapped, positions, frame, method, factor
+    return mapped, positions, frame, method, factor, match is not None and match[1] == 1
 
 
 def move(context, root, source, target, grade):
@@ -140,7 +140,8 @@ def move(context, root, source, target, grade):
                            world[:3, :3] @ tack.body.position + world[:3, 3])
     points = np.vstack([shape.positions, *anchors])
     n = len(shape.positions)
-    mapped, positions, frame, method, factor = _placement(source, target, old, new, shape, points, world, grade)
+    mapped, positions, frame, method, factor, rigid = _placement(
+        source, target, old, new, shape, points, world, grade)
     if method == 'torso':
         warnings.append("The arms meet the torso. Cloth wraps both together. "
                         "Separate the arms from the torso to fit sleeves.")
@@ -174,9 +175,19 @@ def move(context, root, source, target, grade):
         obj.data = obj.data.copy()
     if factor != 1:
         shape_object.write_size(obj.data, shape, previous, mesh)
+    old_world = np.array(shape_object.world_matrix(obj))
     root.matrix_world = Matrix(frame)
     context.view_layer.update()
-    shape_object.move(obj, positions)
+    # If the frame alone moved the cloth, avoid rounding local vertices
+    # through world space. Even a one-bit change breaks a saved contact.
+    carried = shape_object.read(obj).positions if rigid else None
+    if rigid and np.allclose(carried, positions, rtol=0, atol=2e-6 * cloth_scale.mesh_unit(shape)):
+        positions = carried
+        shape_object.move(obj, positions, only=np.zeros(n, bool))
+        outfit_contact.moved(obj, old_world, old, new)
+    else:
+        shape_object.move(obj, positions)
+        outfit_contact.clear(obj.data)
     store.save(root, garment)
     hold_record.clear(obj.data)
     drape_record.write(obj.data, new, positions, settled=False)
