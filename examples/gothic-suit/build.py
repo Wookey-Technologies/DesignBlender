@@ -1,0 +1,623 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Cut and sew a gothic suit for the Male mannequin and export five Sansar garments."""
+
+import argparse
+import copy
+from importlib import import_module
+import math
+from pathlib import Path
+import sys
+import time
+
+import bpy
+from mathutils import Quaternion, Vector
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent.parent))
+sys.path.insert(0, str(HERE))
+
+import silver
+import weave
+
+# Use the package that owns the registered Blender operators.
+operator = getattr(bpy.types, "DESIGNBLENDER_OT_add_layer_inside", None)
+__package__ = operator.__module__.rsplit(".", 2)[0] if operator else "designblender"
+designblender = import_module(__package__)
+from . import api
+from .blender import fabric_look, fabric_maps, hardware_mesh, outfit, shape_object, store, surface_parts
+from .core import (attachments, buttons, document, drape, editing, fabrics, folding, hardware, lines,
+                   mirroring, pins, puckering, sewing, starter_shirt, starters, stitches, tacks, trims)
+from .core.document import Guide, Interfacing, Placement, Span
+from examples.outfit_common import (close_ring, current, empty_folder, facing, front_view, require,
+                                    save_scene, wear_together, wrap)
+
+
+def start(kind, name, **measurements):
+    require(api.new_garment(kind, measurements, placement="guides"))
+    g = store.load(current())
+    g.name = name
+    return g
+
+
+def cloth(g, name, color, bend, *, new=False):
+    f = fabrics.add_fabric(g) if new else g.fabrics[0]
+    fabrics.set_fabric(g, f.id, name=name, color=color, density=.24, thickness=.00065,
+                       stretch_warp=3200, stretch_weft=2600, shear=110, friction=.29,
+                       bend_warp=bend, bend_weft=bend, buckling=0.)
+    return f.id
+
+
+def move(g, piece, index, dx=0, dy=0):
+    point = piece.outline[index].start
+    x, y = piece.points[point]
+    editing.set_point_position(g, point, (x + dx, y + dy))
+
+
+def stitch(g, edges, offset=.003):
+    stitches.add_stitch(g, [e.id for e in edges], offset=offset, thickness=.0008,
+                        length=.003, gap=.001, color=(.045, .043, .052))
+
+
+def shirt():
+    g = start("shirt", "High collar shirt", length=.535, hem_girth=.795, ease=.063,
+              neck_girth=.478, shaping=.8)
+    # Sleeveless under the coat. Keep the buttoned stand and take off the fall.
+    editing.delete_pieces(g, [p.id for p in g.pieces if p.name.endswith(("Sleeve", "Cuff", "Collar"))])
+    g.particle_distance = .02
+    cloth(g, "Poplin", (.012, .011, .016), .000024)
+    damask = cloth(g, "Damask", (.034, .031, .039), .000032, new=True)
+    for p in g.pieces:
+        if p.name.endswith("Stand"):
+            for i in ((3, 4) if p.name.startswith("Left") else (1, 2)):
+                move(g, p, i, dy=.016)
+            p.placement.location = (.004, -.003, -.005) if p.name.startswith("Left") else (-.004, .001, -.005)
+            p.fabric = damask
+            p.particle_distance = .011
+        for b in p.buttons + p.buttonholes:
+            b.color = (.022, .019, .026)
+    for row in g.stitches:
+        row.color = (.035, .03, .04)
+    return g
+
+
+def trousers():
+    g = start("trousers", "Straight trousers", waist_girth=.806, hip_girth=.902,
+              ease=.054, hem_girth=.444)
+    g.particle_distance = .023
+    cloth(g, "Twill", (.014, .013, .018), .000114)
+    for p in g.pieces:
+        p.layer = 1
+        stitch(g, p.outline[:1], .016)
+    # Slanted side pockets. Keep the front coordinates so the patches can
+    # follow the same bend around each thigh before sewing.
+    left, right = g.pieces[:2]
+    pocket = starters._patch_pocket(g, left, (-.074, .416), .103, tilt=.65)
+    pocket.layout.position = (-.38, -.05)
+    other, = mirroring.mirror_copy(g, [pocket.id])
+    other.layout.position = (.38, -.05)
+    sewing.add_seam(g, [Span(e.id) for e in other.outline[:-1]],
+                    [Span(e.id) for e in right.lines[-1].edges])
+    for patch in (pocket, other):
+        # Layer order is between the garments. The internal pocket
+        # stitches and the starting bend keep each patch on the outside.
+        patch.layer = 1
+        patch.placement = Placement(location=(0, -.4, .62),
+                                    rotation=tuple(Quaternion((1, 0, 0), math.pi/2)))
+        patch.particle_distance = .013
+        trims.add_trim(g, [patch.outline[-1].id], width=.004, color=(.01, .009, .014))
+    for row in g.stitches:
+        row.color = (.042, .039, .048)
+    return g
+
+
+def place_trousers(root, g):
+    # Open the top around the tucked shirt, blending back into the
+    # starter's leg placement by the hip. Only the starting pose changes.
+    mesh, xyz, _ = shape_object.starting_shape(root, g)
+    spread = np.clip((xyz[:, 2] - 1.01) / .08, 0, 1)
+    xyz[:, :2] *= 1 + spread[:, None] * (.22, .42)
+    for i, patch in enumerate(g.pieces[4:]):
+        source = mesh.triangles[mesh.triangle_piece == i]
+        own = mesh.vertex_piece == mesh.pieces.index(patch.id)
+        hit, weights = drape._locate(mesh.rest, source, mesh.rest[own])
+        if (hit < 0).any():
+            raise ValueError("Pocket extends past the front")
+        points = np.einsum('ij,ijk->ik', weights, xyz[source[hit]])
+        points[:, :2] *= 1.045
+        xyz[own] = points
+    shape_object.show(root, mesh, xyz)
+
+
+def lapel(g, front, edge, corners, name, angle, fabric):
+    # Draft the outline in its worn position. Reflect it across the roll
+    # line for cutting, then turn it back over the front in 3D.
+    a, b = editing.edge_curve(front, edge)[[0, -1]]
+    tangent = (b - a) / np.linalg.norm(b - a)
+    points = np.array([a, b, *corners])
+    cut = a + (points - a) @ (2 * np.outer(tangent, tangent) - np.eye(2))
+    flap, _ = starters._build_piece(g, name, np.stack((cut, np.roll(cut, -1, axis=0)), axis=1),
+                                     keep_origin=True)
+    flap.placement = copy.copy(front.placement)
+    flap.fabric = fabric
+    flap.layer = front.layer
+    flap.particle_distance = .012
+    flap.interfacing = Interfacing(1.6, 5.)
+    seam = sewing.add_seam(g, [Span(edge.id)], [Span(flap.outline[0].id)])
+    folding.set_fold(g, [seam.id], math.radians(angle), "valley")
+    # Pad stitch near the broad end, so the facing still lies down
+    # when the receiving solver ignores the crease.
+    weights = np.array([.25, .23, .52])
+    tacks.add(g, flap.id, weights @ cut[:3], front.id, weights @ points[:3])
+    return flap
+
+
+def roll_sleeves(g, mesh, xyz):
+    # Roll both sleeves on the forearms, clear of the waistcoat armholes.
+    # Leave a slit under each arm. Sewing pulls the caps up to the shoulders.
+    for i, pid in enumerate(mesh.pieces):
+        p = g.piece(pid)
+        if not p.name.endswith(("Sleeve", "Cuff")):
+            continue
+        sleeve = p.name.endswith("Sleeve")
+        own = mesh.vertex_piece == i
+        x, y = mesh.rest[own].T
+        side = 1 if p.name.startswith("Left") else -1
+        bottom = editing.edge_curve(p, p.outline[0])
+        low, high = y.min(), y.max()
+        level = (y - low) / (high - low)
+        u = x * side
+        left, right = sorted(bottom[:, 0] * side)
+        if sleeve:
+            under = editing.edge_curve(p, p.outline[1])[-1]
+            front = editing.edge_curve(p, p.outline[4])[0]
+            part = np.clip((y - low) / (under[1] - low), 0, 1)
+            left += part * (front[0]*side - left)
+            right += part * (under[0]*side - right)
+            t = 1 - level
+            radius = .069 + part * .013
+        else:
+            t = 1.085 + .48 * (1 - level)
+            radius = .080
+        a = ((u - left) / (right - left) - .5) * 6.12
+        n = np.cos(a) * radius
+        b = np.sin(a) * radius
+        xyz[own] = np.column_stack((
+            side * (.358 + t*.077 + .745*n + .18*b),
+            .034 - .030*t - .023*t**3 + .952*b,
+            1.24 - .104*t + .667*n - .20*b))
+
+
+def turn_lapels(root, g):
+    mesh, xyz, _ = shape_object.starting_shape(root, g)
+    roll_sleeves(g, mesh, xyz)
+    for seam in g.seams:
+        if seam.fold.angle > 2:
+            turn = folding.Turn(g, mesh, xyz, [seam.id])
+            xyz = turn.shape(folding.signed(g, seam.id), turn.gap)
+    shape_object.show(root, mesh, xyz)
+
+
+def waistcoat():
+    g = start("shirt", "Double breasted waistcoat", length=.545, hem_girth=.858, ease=.09,
+              neck_girth=.495, shaping=.8, shoulder_width=.381)
+    editing.delete_pieces(g, [p.id for p in g.pieces if "Collar" in p.name or
+                              p.name.endswith(("Sleeve", "Cuff"))])
+    g.particle_distance = .018
+    cloth(g, "Charcoal", (.041, .039, .048), .000092)
+    satin = cloth(g, "Satin", (.03, .029, .035), .000115, new=True)
+    left, right, back, yoke = g.pieces
+    for p in g.pieces:
+        p.layer = 2
+        p.interfacing = Interfacing(1.3, 2.4)
+    # Widen both button bands, plunge the neckline and cut two points.
+    buttons.delete(g, [b.id for p in g.pieces for b in buttons.items(p)])
+    stitches.delete_stitches(g, [s.id for s in g.stitches])
+    centers = []
+    for side, p in ((1, left), (-1, right)):
+        def index(i):
+            return i if side > 0 else -i % 8
+
+        origin = np.array([p.points[p.outline[index(6)].start][0], .2725])
+        centers.append(origin)
+
+        def point(x, y):
+            return origin + (side*x, -y)
+
+        neck = p.outline[5 if side > 0 else 2]
+        editing.set_curved(g, neck.id, False)
+        for i, x, y in ((7, -.061, .253), (6, .002, .221), (0, -.061, .495), (1, .046, .545)):
+            editing.set_point_position(g, p.outline[index(i)].start, point(x, y))
+        hem = p.outline[1 if side > 0 else 6]
+        editing.set_curved(g, hem.id, False)
+        p.placement.location = (0, -.046 if side > 0 else -.034, .029)
+        stitch(g, [p.outline[i] for i in (6, 7, 0, 1)])
+        corners = [point(.082, .144), point(.123, .04)]
+        flap = lapel(g, p, neck, corners if side > 0 else corners[::-1],
+                      p.name.replace("Front", "Lapel"), 153, satin)
+        stitch(g, flap.outline[1:])
+        # Mark the princess line from the front armhole to the hip.
+        line = [point(.14, .156), point(.098, .383), point(.114, .505)]
+        lines.add_line(g, p.id, editing.to_table(p, line))
+        stitch(g, p.lines[-1].edges, 0)
+    for p in (back, yoke):
+        p.placement.location = (0, .068, .03 if p is back else .036)
+    for x in (-.038, .038):
+        for y in np.linspace(-.274, -.48, 6):
+            b = buttons.add(g, right.id, centers[1] + (x, y), diameter=.012, color=(.09, .08, .08))
+            h = buttons.add(g, left.id, centers[0] + (x, y), buttonhole=True,
+                            length=.016, color=(.013, .012, .015))
+            buttons.fasten(g, [b.id], [h.id])
+    arrange(g, [[right, back, left], [g.pieces[-1], yoke, g.pieces[-2]]])
+    return g
+
+
+def belt():
+    g = document.new_garment("Girdle")
+    g.particle_distance = .013
+    cloth(g, "Calfskin", (.012, .01, .013), .00054)
+    g.guides.append(Guide(g.new_id("guide"), "Waist", (0, .005, 1.053),
+                          (1, 0, 0, 0), .061, .202, .202))
+    for i, name in enumerate(("Buckle band", "Left belt", "Back belt", "Right belt")):
+        x = i * .26
+        p = editing.add_rectangle(g, name, (x - .116, 0), (x + .116, .061))
+        wrap(g, p, i * math.pi / 2, 3)
+        stitch(g, [p.outline[0], p.outline[2]], .004)
+        trims.add_trim(g, [p.outline[0].id, p.outline[2].id], width=.003, color=(.014, .012, .015))
+    close_ring(g, g.pieces)
+    attachments.add_attachment(g, [p.outline[2].id for p in g.pieces], "waist").width = .021
+    bpy.context.scene.designblender.garment = None
+    return g
+
+
+def collar(g, left, back, right, leather):
+    # Cut an annular sector. A longer outer edge opens the stand
+    # behind the ears without any pressure.
+    neck = [Span(left.outline[4].id, 1, 0), Span(back.outline[5].id, 1, 0),
+            Span(back.outline[4].id, 1, 0), Span(right.outline[4].id)]
+    half = sewing.side_length(g, neck) / 2
+    radius, height = .42, .107
+    base = starter_shirt._sector_arc(-half, half, radius, 0, widening=True)
+    top = starter_shirt._sector_arc(half, -half, radius, height, widening=True)
+    outline = [base, np.array([base[-1], top[0]]), top, np.array([top[-1], base[0]])]
+    stand, _ = starters._build_piece(g, "High stand", outline, keep_origin=True)
+    stand.fabric = leather
+    stand.layer = 4
+    stand.interfacing = Interfacing(2, 12)
+    stand.particle_distance = .016
+    r = .111
+    guide = Guide(g.new_id('guide'), "Raised collar", (0, .036, 1.642), (1, 0, 0, 0),
+                  height * math.sqrt(1 - (r/radius)**2), r, r*(1 + height/radius))
+    g.guides.append(guide)
+    stand.placement = Placement(guide=guide.id, around=math.pi/2)
+    seam = sewing.add_seam(g, [Span(stand.outline[0].id)], neck)
+    folding.set_fold(g, [seam.id], math.radians(23), "valley")
+    stitch(g, stand.outline[1:], .009)
+    bind(g, stand.outline[1:], leather)
+    return stand
+
+
+def bind(g, edges, leather, width=.006):
+    trims.add_trim(g, [e.id for e in edges], kind="binding", name="Kid binding",
+                   width=width, color=(.011, .009, .012), fabric=leather)
+
+
+def jacket():
+    g = start("hooded_jacket", "Cutaway coat", length=.662, band_width=.06,
+              chest_girth=.954, hem_girth=.862, ease=.14, cuff_girth=.20,
+              shoulder_width=.43, sleeve_length=.506, armhole_depth=.216, neck_width=.216)
+    g.particle_distance = .023
+    sewing.delete_seams(g, [s.id for s in g.seams if s.zipper])
+    editing.delete_pieces(g, [p.id for p in g.pieces if p.name.endswith(("Band", "Hood"))])
+    left, right, back, sleeve, other_sleeve, cuff, other_cuff = g.pieces
+    cloth(g, "Broadcloth", (.009, .008, .011), .00016)
+    leather = g.fabrics[1].id
+    fabrics.set_fabric(g, leather, name="Calfskin", color=(.011, .01, .013), bend_warp=.00032,
+                       bend_weft=.00032, thickness=.00065, friction=.29, shear=140,
+                       stretch_warp=3200, stretch_weft=3000, buckling=0.)
+    rib = cloth(g, "Pintucks", (.014, .013, .017), .000083, new=True)
+    straps = fabrics.duplicate_fabric(g, leather)
+    straps.name = "Straps"
+    for p in g.pieces:
+        p.layer = 4
+        if p.name.endswith("Sleeve"):
+            p.fabric = rib
+        if p.name.endswith("Cuff"):
+            p.fabric = straps.id
+            p.particle_distance = .013
+            p.interfacing = Interfacing(1.5, 4)
+            stitch(g, [p.outline[0], p.outline[2]], .007)
+            bind(g, [p.outline[0]], leather, .024)
+    for i in (0, 1):
+        move(g, cuff, i, dy=-.042)
+    for i in range(4):
+        move(g, cuff, i, .029 if i in (1, 2) else -.029)
+    # Take out the rib knit fullness at the sleeve hem.
+    for i in (0, 1):
+        x, y = sleeve.points[sleeve.outline[i].start]
+        move(g, sleeve, i, math.copysign(.132, x) - x, -.046)
+    # Sweep the hem away at the hips. Give the front side seams
+    # extra length and draw them into the shorter back.
+    editing.set_handles(g, back.outline[1].id, (-.052, .123), (-.047, -.122))
+    editing.set_handles(g, left.outline[1].id, (-.058, .135), (-.052, -.126))
+    move(g, left, 1, dy=-.012)
+    move(g, left, 0, dx=.13, dy=.022)
+    editing.set_curved(g, left.outline[4].id, False)
+    move(g, left, 5, dx=.077, dy=.026)
+    editing.split_edge(g, left.outline[5].id, .43)
+    x0 = -(.954 + .14) / 8
+    editing.set_point_position(g, left.outline[6].start, (x0 + .069, -.005))
+    editing.set_curved(g, left.outline[6].id, True)
+    editing.set_handles(g, left.outline[6].id, (-.01, -.153), (-.033, .061))
+    back.placement.location = (0, .096, .039)
+    flaps = []
+    for side, p in ((1, left), (-1, right)):
+        p.placement.location = (0, -.058, .039)
+        puckering.set_puckering(g, [p.outline[1].id], width=.144, density=62, strength=1, variation=.25)
+        bind(g, [p.outline[6]], leather)
+        stitch(g, [p.outline[6]], .009)
+        stitch(g, [p.outline[0]], .004)
+        tip = (side * (x0 + .19), .152)
+        flap = lapel(g, p, p.outline[5], [tip], p.name.replace("Front", "Revers"), 145, g.default_fabric)
+        flaps.append(flap)
+        bind(g, flap.outline[1:], leather)
+        stitch(g, flap.outline[1:], .009)
+    stand = collar(g, left, back, right, leather)
+    arrange(g, [[right, back, left], [other_sleeve, stand, sleeve],
+                [other_cuff, *flaps, cuff]])
+    return g
+
+
+def arrange(g, rows):
+    for p in g.pieces:
+        p.layout = document.Layout((0, 0))
+    starters._arrange_layout(g, rows)
+
+
+def apply(g):
+    require(api.set_garment_json(document.dumps(g)))
+    root = current()
+    root.name = g.name
+    if g.name == "Straight trousers":
+        place_trousers(root, g)
+    if any(s.fold.angle > 2 for s in g.seams):
+        turn_lapels(root, g)
+    return root
+
+
+def fittings(root, meshes):
+    g = store.load(root)
+    pieces = {p.name: p for p in g.pieces}
+
+    def mount(p, name, xy, grams, angle=0, lift=.0008, **options):
+        key = hardware_mesh.link_mesh(root, g, meshes[name])
+        return hardware.add(g, p.id, key, tuple(map(float, xy)), name, rotation=float(angle),
+                            lift=lift, weight=grams, **options)
+
+    def row(p, name, start, end, count, grams, **options):
+        step = (np.asarray(end) - start) / (count - 1)
+        first = mount(p, name, start, grams, **options)
+        hardware.copy_along(g, first.id, count - 1, start=np.add(start, step), end=end)
+
+    if "Left Collar Stand" in pieces:
+        stand = pieces["Left Collar Stand"]
+        # Charge the entire weight to the clasp. Mount the drop on the
+        # placket so it can follow the chest and survive the atlas crop.
+        mount(stand, "Brooch", stand.buttonholes[0].position, 7., angle=-.405, lift=.006)
+        mount(pieces["Left Front"], "Drop", (-.115, .144), 0., angle=.21, lift=.004)
+    if "Left Pocket" in pieces:
+        p = pieces["Front Left"]
+        pocket = pieces["Left Pocket"]
+        # Short sections follow the drape. Their anchors describe two
+        # swags in the flat pattern, including across the pocket.
+        for start, sag in ((.009, .121), (-.021, .075)):
+            t = np.linspace(0, 1, 200)
+            line = np.column_stack((start - (.122+start)*t, .463-.038*t-sag*np.sin(np.pi*t)))
+            arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+            at = np.linspace(0, arc[-1], round(arc[-1]/.021)+1)
+            path = np.column_stack([np.interp(at, arc, axis) for axis in line.T])
+            for a, b in zip(path, path[1:]):
+                center = (a+b)/2
+                panel = pocket if buttons.on_cloth(pocket, center) else p
+                mount(panel, "Links", center, .65, math.atan2(*(b-a)[::-1]), lift=.0016)
+    if "Left Lapel" in pieces:
+        p = pieces["Left Front"]
+        for hole in p.buttonholes:
+            mount(p, "Button", hole.position, 1.8, lift=.0016)
+    if "Buckle band" in pieces:
+        mount(pieces["Buckle band"], "Cartouche", (0, 0), 21., lift=.006)
+        for i in range(3):
+            mount(pieces["Buckle band"], "Eyelet", (.056+i*.02, 0), .34, scale=(.56,)*3)
+    if "Left Revers" in pieces:
+        p = pieces["Left Front"]
+        row(p, "Frog", (-.020, .043), (-.005, -.204), 8, 2.2, angle=.16, lift=.003)
+        mount(p, "Epaulette", (.029, .2565), 0., angle=-.30, lift=.002)
+        row(p, "Stud", (-.005, .267), (.063, .246), 4, .68, lift=.005)
+        row(pieces["Left Cuff"], "Clasp", (-.04, .012), (-.04, -.039), 3, 2.8, lift=.002)
+        for name in ("Left Revers", "Right Revers"):
+            flap = pieces[name]
+            a, b, c = [np.asarray(flap.points[e.start]) for e in flap.outline]
+            mount(flap, "Eyelet", .12*a+.07*b+.81*c, .78, side="back")
+            row(flap, "Stud", .29*a+.075*b+.635*c, .57*a+.075*b+.355*c, 3, .47, side="back")
+    store.save(root, g)
+    surface_parts.refresh(root)
+
+
+def support(root):
+    # Let the shoulders settle before adding the strap weight and
+    # pinning the two roll lines. Leave the frog closures open.
+    g = store.load(root)
+    for side, p in zip((1, -1), g.pieces[:2]):
+        for h in p.hardware:
+            if h.name == "Epaulette":
+                h.weight = 3.5
+        for x, y, goal in ((-.054, .199, (.084, -.111, 1.511)),
+                           (-.061, .088, (.064, -.148, 1.409)),
+                           (-.055, -.03, (.079, -.139, 1.315)),
+                           (-.034, -.166, (.094, -.128, 1.17))):
+            pins.add(g, p.id, (side*x, y), target=(side*goal[0], *goal[1:]), radius=.015)
+    # Secure the broad end of each revers clear of the toggle rows.
+    left, right = [p for p in g.pieces if p.name.endswith("Revers")]
+    for side, p in ((1, left), (-1, right)):
+        pins.add(g, p.id, (side * -.143, .155), target=(side * .157, -.112, 1.446), radius=.012)
+    store.save(root, g)
+
+
+def decorate(root, images):
+    for f in store.load(root).fabrics:
+        mat = fabric_look.ensure(root, f)
+        swatch = images.get(f.name, images["Wool"])
+        for slot, path in swatch.items():
+            image = fabric_look.open_image(str(path), data=slot != "texture")
+            fabric_maps.set_image(mat, slot, image)
+        fabric_maps.strength(mat, "normal").default_value = .72
+        fabric_look.set_width(mat, .128 if f.name == "Straps" else .104)
+        shader = fabric_look.node(mat, fabric_look.SURFACE)
+        shader.inputs["Specular IOR Level"].default_value = .5 if f.name in ("Calfskin", "Straps") else .2
+
+
+def studio(folder, samples=16, views=None):
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.samples = samples
+    scene.cycles.use_denoising = True
+    scene.cycles.max_bounces = 3
+    scene.render.resolution_x = scene.render.resolution_y = 800
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = 'PNG'
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.exposure = -1.14
+    scene.view_settings.look = 'AgX - Medium High Contrast'
+    scene.world = bpy.data.worlds.new("Studio")
+    scene.world.color = (.085, .085, .095)
+
+    def finish(obj, name, color, rough):
+        mat = bpy.data.materials.new(name)
+        mat.diffuse_color = (*color, 1)
+        shader = mat.node_tree.nodes.get("Principled BSDF")
+        shader.inputs["Base Color"].default_value = (*color, 1)
+        shader.inputs["Roughness"].default_value = rough
+        obj.data.materials.clear()
+        obj.data.materials.append(mat)
+
+    finish(scene.designblender.body, "Black lacquer", (.009, .012, .016), .27)
+    bpy.ops.mesh.primitive_plane_add(size=80, location=(0, 0, -.001))
+    floor = bpy.context.object
+    floor.hide_set(True)
+    finish(floor, "Slate", (.09, .095, .11), .85)
+    bpy.ops.mesh.primitive_plane_add(size=8)
+    wall = bpy.context.object
+    wall.hide_set(True)
+    finish(wall, "Backdrop", (.112, .121, .139), .92)
+
+    def add(data):
+        obj = bpy.data.objects.new(data.name, data)
+        scene.collection.objects.link(obj)
+        obj.hide_set(True)
+        return obj
+
+    softboxes = []
+    for name, pos, energy, width, height in (
+            ("Silk", (-1.6, -2.1, 2.7), 260, 1.4, 2.4),
+            ("Strip", (1.8, -1, 1.75), 102, .52, 2.1),
+            ("Edge", (.45, 1.1, 2.55), 205, 2.1, .45)):
+        lamp = bpy.data.lights.new(name, 'AREA')
+        lamp.shape = 'RECTANGLE'
+        lamp.energy, lamp.size, lamp.size_y = energy, width, height
+        softboxes.append((add(lamp), Vector(pos)))
+
+    def aim(obj, pos, target):
+        obj.location = pos
+        obj.rotation_euler = (Vector(target) - pos).to_track_quat('-Z', 'Y').to_euler()
+
+    for name, angle, target, width in (
+            ("back", 180, (0, 0, .93), 2.02),
+            ("side", 90, (0, 0, .93), 2.02),
+            ("front", 0, (0, 0, .93), 2.02),
+            ("collar", 18, (0, 0, 1.49), .55),
+            ("cuff", 39, (.45, -.02, 1.11), .34),
+            ("frogs", 25, (.085, -.085, 1.25), .47),
+            ("portrait", 23, (0, 0, 1.24), .98)):
+        if views and name not in views:
+            continue
+        turn = Quaternion((0, 0, 1), math.radians(angle))
+        for lamp, point in softboxes:
+            aim(lamp, turn @ point, (0, 0, 1.21))
+        wall.location = turn @ Vector((0, 1.65, 1.2))
+        wall.rotation_euler = (math.pi/2, 0, math.radians(angle))
+        camera = bpy.data.cameras.new(name)
+        camera.type = 'ORTHO'
+        camera.ortho_scale = width
+        scene.camera = add(camera)
+        aim(scene.camera, Vector(target) + turn @ Vector((0, -5, .32)), target)
+        scene.render.filepath = str(folder / (name + ".png"))
+        bpy.ops.render.render(write_still=True)
+
+
+def restart(path, names):
+    # Exercise the saved contact records without moving the exported pose on disk.
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    scene = bpy.context.scene
+    coat = bpy.data.objects[names[-1]]
+    scene.designblender.garment = coat
+    worn = [(root.name, mode) for root, mode in outfit.choices(scene, coat)]
+    if worn != [(name, "STILL") for name in names[:-1]] + [(coat.name, "SIMULATE")]:
+        raise RuntimeError("Check the saved wearing order and Keep Still settings")
+    reply = api.simulate("Normal", max_steps=2)
+    if not reply["result"] or reply["result"]["state"] != "step_limit":
+        require(reply)
+    require(api.check())
+    print("Restarted the coat over the four saved garments", flush=True)
+
+
+def build(folder):
+    empty_folder(folder)
+    require(api.use_body(mannequin="male"))
+    meshes = silver.make()
+    images = weave.make(folder)
+    garments = {}
+    for make in (shirt, trousers, waistcoat, belt, jacket):
+        start_time = time.monotonic()
+        print(f"Cutting {make.__name__}", flush=True)
+        root = apply(make())
+        garments[make.__name__] = root
+        wear_together(garments.values(), outfit)
+        fittings(root, meshes)
+        decorate(root, images)
+        result = require(api.simulate("Normal", timeout_s=1800))
+        if make == jacket:
+            print(f"Sewn in {result['steps']} steps", flush=True)
+            support(root)
+            result = require(api.simulate("Normal", timeout_s=1800))
+        elapsed = time.monotonic() - start_time
+        print(f"{root.name} settled in {result['steps']} steps, {elapsed:.1f} seconds", flush=True)
+
+    for i, (name, root) in enumerate(garments.items(), 1):
+        bpy.context.scene.designblender.garment = root
+        require(api.check())
+        path = folder / f"{i:02d}-{name}.glb"
+        result = require(api.export_sansar(path, facing=facing()))
+        print(f"{path.name} has {result['particles']} particles", flush=True)
+        surface_parts.refresh(root)
+
+    studio(folder)
+    front_view()
+    scene = folder / "gothic-suit.blend"
+    save_scene(scene)
+    restart(scene, [root.name for root in garments.values()])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    started = time.monotonic()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if not operator:
+        designblender.register()
+    try:
+        build(args.output.expanduser().resolve())
+        print(f"Built the suit in {time.monotonic() - started:.1f} seconds", flush=True)
+    finally:
+        if not operator:
+            designblender.unregister()
