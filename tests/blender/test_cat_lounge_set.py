@@ -79,6 +79,31 @@ class CatLoungeSetTest(unittest.TestCase):
             self.assertEqual(len(store.load(root).pieces), count)
             self.assertGreater(shape_object.read(shape_object.find(root)).positions[:, 0].min(), 2)
 
+    def test_preview_still_holds_the_gathers_on_both_sides(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="female"))
+        for name in ("trousers", "sash", "shrug"):
+            g = ex[name]()
+            if name == "trousers":
+                bands = {"waist": {p.outline[3].id for p in g.pieces},
+                         "ankles": {p.outline[0].id for p in g.pieces}}
+                self.assertTrue(all(p.pressure for p in g.pieces))
+            elif name == "sash":
+                bands = {"waist": {p.outline[2].id for p in g.pieces if p.name.startswith("Sash ")}}
+                self.assertEqual(len(bands["waist"]), 4)
+                self.assertTrue(any(p.pressure for p in g.pieces))
+            else:
+                bands = {"wrists": {p.outline[0].id for p in g.pieces if p.name.endswith("Cuff")}}
+                self.assertEqual(len(bands["wrists"]), 2)
+                self.assertFalse(any(p.pressure for p in g.pieces))
+            self.assertEqual({s.edge for e in g.elastics for s in e.spans}, set.union(*bands.values()))
+            ex["remove_pressure_and_elastic"](g)
+            self.assertFalse(g.elastics)
+            self.assertFalse(any(p.pressure for p in g.pieces))
+            for region, edges in bands.items():
+                held = {s.edge for a in g.attachments if a.enabled and a.region == region for s in a.spans}
+                self.assertEqual(held, edges)
+
     def test_pack_move_and_resume_sash_with_all_four_patterns(self):
         ex = self.example
         ex["require"](api.use_body(mannequin="female"))
@@ -88,6 +113,15 @@ class CatLoungeSetTest(unittest.TestCase):
             ex["apply"](ex[name]())
             ex["decorate"](images)
             roots.append(ex["current"]())
+        # The lined crown should start above the forehead, clear of the head.
+        body = bpy.context.scene.designblender.body
+        head = max((body.matrix_world @ v.co for v in body.data.vertices), key=lambda v: v.z)
+        shrug = store.load(roots[3])
+        mesh = shape_object.read(shape_object.find(roots[3]))
+        for name in ("Center Hood", "Center Hood Lining"):
+            crown = next(p for p in shrug.pieces if p.name == name)
+            points = mesh.positions[mesh.vertex_piece == mesh.pieces.index(crown.id)]
+            self.assertTrue(np.any((points[:, 1] < head.y) & (points[:, 2] > head.z)), name)
         ex["wear_together"](roots)
         bpy.context.scene.designblender.garment = roots[2]
         # Exercise a short stop here. The build also restarts the settled set.

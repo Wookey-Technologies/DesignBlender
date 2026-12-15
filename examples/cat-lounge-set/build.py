@@ -53,34 +53,44 @@ def start(starter, placement, **measurements):
     return store.load(current())
 
 
-def fleece(g):
+def fleece(g, bend=3.8e-5):
     fabrics.set_fabric(g, g.default_fabric, name="Brushed fleece", color=(.72, .265, .361),
                        density=.31, stretch_warp=1100, stretch_weft=800, shear=75,
-                       bend_warp=3.8e-5, bend_weft=3.8e-5, thickness=.0016,
+                       bend_warp=bend, bend_weft=bend, thickness=.0016,
                        friction=.42, buckling=0.)
+
+
+def lower_hem(g, piece, length):
+    # Keep the seam length where the cloth gathers. The other side is mirrored.
+    hem = piece.outline[0]
+    for point in (hem.start, hem.end):
+        x, y = piece.points[point]
+        editing.set_point_position(g, point, (x, y - length))
 
 
 def trousers(placement="guides"):
     g = start("trousers", placement, waist_girth=.79, hip_girth=1.01, ease=.085, hem_girth=.54)
     g.name = "Balloon trousers"
     g.particle_distance = .022
-    fleece(g)
+    fleece(g, bend=.00028)
     # Bow the leg seams at the calf. The starter mirrors each edit.
     front, _, back, _ = g.pieces
     for p in (front, back):
         for index in (1, 5):
             e = p.outline[index]
             sign = 1 if p.points[e.start][0] > 0 else -1
-            low, high = (sign * .18, .215), (sign * .045, -.35)
+            low, high = (sign * .21, .20), (sign * .045, -.35)
             if p.points[e.start][1] > 0:
                 low, high = high, low
             editing.set_handles(g, e.id, low, high)
+        lower_hem(g, p, .023)
+    # The fitted starter already holds all four waist edges.
     hems = [p.outline[0].id for p in g.pieces]
     attachments.add_attachment(g, hems, "ankles").width = .012
     elastic.set_edges(g, hems, relaxed=50, strength=10)
     elastic.set_edges(g, [p.outline[3].id for p in g.pieces], relaxed=82, strength=7)
     # Let the cloth grow on the leg, then hold it out with a little pressure.
-    elastic.set_pieces(g, [p.id for p in g.pieces], pressure=3.5, shrink_weft=-4, shrink_warp=-7)
+    elastic.set_pieces(g, [p.id for p in g.pieces], pressure=1.5, shrink_weft=-6, shrink_warp=-10)
     return g
 
 
@@ -90,11 +100,13 @@ def curve(g, edge, start, end):
 
 
 def shrug(placement="guides"):
-    g = start("hooded_jacket", placement, length=.37, band_width=.06, sleeve_length=.48, cuff_girth=.166,
-              armhole_depth=.223, hem_girth=.80, ease=.15, neck_width=.17)
+    # Keep the underarm folds clear of the top of the bodice on restart.
+    g = start("hooded_jacket", placement, length=.35, band_width=.06, sleeve_length=.48,
+              hood_height=.318, hood_depth=.204, cuff_girth=.166,
+              armhole_depth=.20, hem_girth=.80, ease=.15, neck_width=.17)
     g.name = "Cat shrug"
-    g.particle_distance = .026
-    fabrics.set_fabric(g, g.default_fabric, color=(.72, .265, .361))
+    g.particle_distance = .024
+    fabrics.set_fabric(g, g.default_fabric, bend_warp=3.8e-5, bend_weft=3.8e-5, color=(.72, .265, .361))
     fabrics.set_fabric(g, g.fabrics[1].id, color=(.57, .19, .27))
     pieces = {p.name: p for p in g.pieces}
     sewing.delete_seams(g, [s.id for s in g.seams if s.zipper])
@@ -106,28 +118,24 @@ def shrug(placement="guides"):
     editing.set_point_position(g, front.outline[0].start, (-.008, -.155))
     curve(g, front.outline[6], (.09, 0), (0, .115))
     sewing.add_seam(g, [Span(center.id)], [Span(pieces["Right Front"].outline[5].id)])
+    # Keep the starter's raised crown and scoop the opening away from the cheeks.
+    editing.set_handles(g, pieces["Left Hood"].outline[3].id, (.026, -.095), (.021, .095))
+    # Taper the center strip over the brow. The other corner follows by symmetry.
+    crown = pieces["Center Hood"]
+    tip = crown.outline[2].start
+    editing.set_point_position(g, tip, (.028, crown.points[tip][1]))
     for p in g.pieces:
         p.layer = 3
         if p.name.endswith("Sleeve"):
-            p.pressure = 3.8
-            p.shrink_weft = -16
-            p.shrink_warp = -31
+            p.shrink_weft = -36
+            p.shrink_warp = -27
         if p.name.endswith("Cuff"):
             p.particle_distance = .018
-    elastic.set_edges(g, [pieces["Left Cuff"].outline[0].id], relaxed=78, strength=5)
-    if placement == "cursor":
-        return g
-    # Start the hood tipped back so it can fall onto the shoulders.
-    frame = mannequin_frame()
-    axis = frame.to_quaternion() @ Vector((1, 0, 0))
-    neck = frame @ Vector((0, .03, 1.58))
-    for guide in g.guides:
-        if guide.name in ("Hood Sides", "Hood Crown"):
-            side = guide.name == "Hood Sides"
-            turn = Quaternion(axis, math.radians(-38 if side else -52))
-            pivot = (0, -.006, 1.627) if side else (0, .006, 1.651)
-            guide.location = tuple(frame @ Vector(pivot) + turn @ (Vector(guide.location) - neck))
-            guide.rotation = tuple(turn @ Quaternion(guide.rotation))
+    # Leave the fitted cuffs at the wrists and blouse the sleeves over them.
+    lower_hem(g, pieces["Left Sleeve"], .055)
+    cuffs = [p.outline[0].id for p in g.pieces if p.name.endswith("Cuff")]
+    elastic.set_edges(g, cuffs, relaxed=78, strength=5)
+    attachments.add_attachment(g, cuffs, "wrists").width = .022
     return g
 
 
@@ -197,7 +205,7 @@ def apply(g):
 
 
 def line_hood(g):
-    # Rewrap the jacket and its cuffs after moving the guides.
+    # Rewrap the longer sleeves and cuffs on the starter's fitted guides.
     state.selection.clear()
     state.selection.update(p.id for p in g.pieces)
     if bpy.ops.designblender.reset_placement() != {"FINISHED"}:
@@ -223,7 +231,7 @@ def line_hood(g):
             sewing.set_seam_side(g, seam.id, "b", [Span(seam.b[0].edge, 0, .86)])
     # A slightly smaller lining rolls the edge toward the inside.
     lining = [p.id for p in g.pieces if p.name.endswith("Lining")]
-    elastic.set_pieces(g, lining, shrink_warp=10, shrink_weft=6)
+    elastic.set_pieces(g, lining, shrink_warp=4, shrink_weft=3)
     store.save(current(), g)
     # Only the bodice touches the shrug during sewing.
     for other in store.roots(bpy.context.scene):
@@ -240,7 +248,7 @@ def join_to_line(g, front, edge, a, b):
 def sash():
     g = new_wrap("Side tie", .09, 1.161, .177, .016)
     fabrics.set_fabric(g, g.default_fabric, bend_warp=1.4e-5, bend_weft=1.4e-5)
-    angle = .73
+    angle = .57
     for i in range(4):
         x = .26 * i
         p = editing.add_polygon(g, f"Sash {i + 1}", [(x - .095, -.045), (x + .095, -.045),
@@ -259,23 +267,35 @@ def sash():
         p.placement = Placement(location=tuple(pos), rotation=tuple(turn @ Quaternion((1, 0, 0), math.pi / 2)))
         p.layer = layer
 
-    for name, x, length in [("Long tail", -.024, .568), ("Short tail", .024, .478)]:
+    for name, x, length in [("Long tail", -.024, .645), ("Short tail", .024, .497)]:
         cx = -.32 if x < 0 else -.2
         p = editing.add_polygon(g, name, [(cx - .032, -length), (cx + .032, -length + .027),
                                           (cx + .021, 0), (cx - .021, 0)])
         place(p, x * 1.6, -.215, .008 - length / 2, 3)
         join_to_line(g, front, p.outline[2], (x + .021, .008), (x - .021, .008))
         topstitch(g, p.outline[:2] + p.outline[-1:])
-    # Sew a loose wrap over the two tail heads.
-    knot = editing.add_rectangle(g, "Knot wrap", (-.079, .08), (.079, .14))
-    place(knot, 0, -.242, 0, 4)
-    join_to_line(g, front, knot.outline[1], (.055, -.033), (.061, .027))
-    join_to_line(g, front, knot.outline[3], (-.055, .033), (-.061, -.027))
-    knot.shrink_warp = -29
-    knot.shrink_weft = -18
-    knot.pressure = 5
-    puckering.set_puckering(g, [knot.outline[i].id for i in (1, 3)], width=.038, density=60, strength=.8)
-    topstitch(g, [knot.outline[0], knot.outline[2]])
+    # Gather a strip across the tail heads, then loop the tie over its middle.
+    bow = editing.add_rectangle(g, "Bow", (-.088, .08), (.088, .160))
+    place(bow, 0, -.237, 0, 4)
+    bow.particle_distance = .01
+    bow.interfacing = document.Interfacing(1.1, 8)
+    join_to_line(g, front, bow.outline[1], (.055, -.039), (.061, .039))
+    join_to_line(g, front, bow.outline[3], (-.055, .039), (-.061, -.039))
+    bow.shrink_warp = -12
+    bow.pressure = 5
+    puckering.set_puckering(g, [bow.outline[i].id for i in (1, 3)], width=.038, density=60, strength=.8)
+    topstitch(g, [bow.outline[0], bow.outline[2]])
+    knot = editing.add_rectangle(g, "Knot wrap", (.12, .08), (.178, .168))
+    # Let the sewn loop and bow fold together when the drape restarts.
+    place(knot, 0, -.267, 0, bow.layer)
+    knot.particle_distance = .008
+    knot.interfacing = document.Interfacing(1.1, 15)
+    knot.shrink_warp = -22
+    curve(g, knot.outline[1], (.012, .025), (.012, -.025))
+    curve(g, knot.outline[3], (-.012, -.025), (-.012, .025))
+    join_to_line(g, bow, knot.outline[0], (-.05, -.029), (.008, -.029))
+    join_to_line(g, bow, knot.outline[2], (.05, .029), (-.008, .029))
+    topstitch(g, [knot.outline[1], knot.outline[3]])
     return g
 
 
@@ -294,8 +314,8 @@ def decorate(paths):
     if "Front Left" in pieces:
         puckering.set_puckering(g, [p.outline[3].id for p in g.pieces], width=.185, density=28, strength=1)
         print_on("Front Left", "peek", -.142, .06, .215, -38)
-        print_on("Front Right", "peek", .058, -.336, .154, 13)
-        for x, y, angle in ((.021, -.02, 17), (.086, -.116, -14), (-.022, -.143, -19)):
+        print_on("Front Right", "peek", .043, -.31, .154, 13)
+        for x, y, angle in ((.021, -.02, 17), (.069, -.116, -14), (-.022, -.143, -19)):
             print_on("Front Right", "paw", x, y, .056, angle)
     if "Center front" in pieces:
         print_on("Center front", "cat", .005, .068, .074, -12)
@@ -303,12 +323,15 @@ def decorate(paths):
         for i in range(3):
             print_on("Long tail", "paw", .006 * (-1)**i, -.22 + .058 * i, .034, (-1)**i * 18)
     if "Left Sleeve" in pieces:
-        # Keep each face just above the fold in that sleeve.
-        for side, s, height in (("Left", -1, -.011), ("Right", 1, -.032)):
-            print_on(side + " Sleeve", "cat", s * .082, height, .081, -10 * s)
-            print_on(side + " Sleeve", "paw", s * .094, .054, .048, 14 * s)
-            print_on(side + " Sleeve", "paw", s * .09, .114, .048, -18 * s)
-            print_on(side + " Hood", "paw", s * .038, .014, .051, 16 * s)
+        # The sleeves fold differently. Put the left cat between the paws.
+        print_on("Left Sleeve", "cat", -.097, .067, .08, 10)
+        print_on("Left Sleeve", "paw", -.092, 0, .046, -14)
+        print_on("Left Sleeve", "paw", -.09, .14, .046, 18)
+        print_on("Right Sleeve", "cat", .094, .017, .081, -10)
+        print_on("Right Sleeve", "paw", .094, .082, .048, 14)
+        print_on("Right Sleeve", "paw", .09, .136, .048, -18)
+        print_on("Left Hood", "paw", -.038, .014, .051, -16)
+        print_on("Right Hood", "paw", .038, .014, .051, 16)
 
     store.save(root, g)
     for f in g.fabrics:
@@ -356,7 +379,7 @@ def studio(folder, samples=24):
     ground = matte("Paper", (.19, .19, .19), .71)
     floor.visible_diffuse = floor.visible_glossy = False
     floor.data.materials.append(ground)
-    target = frame @ Vector((0, 0, .92))
+    target = frame @ Vector((0, 0, .95))
 
     def aim(data, position):
         obj = bpy.data.objects.new(data.name, data)
@@ -381,7 +404,7 @@ def studio(folder, samples=24):
             lamp.rotation_euler = (target - lamp.location).to_track_quat('-Z', 'Y').to_euler()
         camera = bpy.data.cameras.new(name)
         camera.type = 'ORTHO'
-        camera.ortho_scale = 2 * frame.to_scale().z
+        camera.ortho_scale = 2.05 * frame.to_scale().z
         scene.camera = aim(camera, pos)
         scene.render.filepath = str(folder / (name + ".png"))
         bpy.ops.render.render(write_still=True)
@@ -442,7 +465,7 @@ def wear_together(roots):
                 outfit.choose(root, other, 'STILL')
 
 
-def check_saved_sash(path):
+def check_saved_outfit(path):
     # A static check cannot tell whether the solver can restart the layers.
     # Leave the exported pose untouched on disk.
     bpy.ops.wm.open_mainfile(filepath=str(path))
@@ -456,8 +479,23 @@ def check_saved_sash(path):
     require(api.check())
     print(f"Side tie settled again in {run['steps']} steps", flush=True)
 
+    # Opening a fresh gap over the bodice can catch a fold under the arm.
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    bpy.context.scene.designblender.garment = bpy.data.objects["Cat shrug"]
+    reply = api.simulate("Normal", max_steps=2)
+    if reply['result']['state'] != 'step_limit':
+        require(reply)
+    require(api.check())
+    print("Cat shrug restarted over the bodice", flush=True)
 
-def build(folder):
+
+def remove_pressure_and_elastic(g):
+    g.elastics.clear()
+    for piece in g.pieces:
+        piece.pressure = 0
+
+
+def build(folder, *, sansar_preview=False):
     folder.mkdir(parents=True, exist_ok=True)
     if any(folder.iterdir()):
         raise FileExistsError(f"Choose an empty output directory. {folder} already contains files.")
@@ -465,15 +503,25 @@ def build(folder):
     images = art.make(folder)
     garments = {}
     for make in (trousers, corset, sash, shrug):
-        garments[make.__name__] = drape(make(), images)
+        g = make()
+        if sansar_preview:
+            remove_pressure_and_elastic(g)
+        garments[make.__name__] = drape(g, images)
 
     # Include all three other garments when checking each drape.
     wear_together(garments.values())
     for i, (name, root) in enumerate(garments.items(), 1):
-        export(root, folder / f"{i:02d}-{name}.glb")
+        if sansar_preview:
+            bpy.context.scene.designblender.garment = root
+            require(api.check())
+        else:
+            export(root, folder / f"{i:02d}-{name}.glb")
         surface_parts.refresh(root)
 
     studio(folder)
+    if sansar_preview:
+        return
+
     # Open the saved scene facing the printed side.
     for area in bpy.context.screen.areas:
         if area.type == 'VIEW_3D':
@@ -482,23 +530,25 @@ def build(folder):
             view.shading.type = 'MATERIAL'
             view.region_3d.view_perspective = 'ORTHO'
             frame = mannequin_frame()
-            view.region_3d.view_location = frame @ Vector((0, 0, .92))
+            view.region_3d.view_location = frame @ Vector((0, 0, .95))
             view.region_3d.view_rotation = frame.to_quaternion() @ Quaternion((1, 0, 0), math.pi / 2)
             view.region_3d.view_distance = 3.1 * frame.to_scale().z
     path = folder / "cat-lounge-set.blend"
     save_scene(path)
-    check_saved_sash(path)
+    check_saved_outfit(path)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--sansar-preview", action="store_true",
+                        help="Drape and render without pressure or elastic. Skip the scene and GLBs.")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     started = time.monotonic()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     designblender.register()
     try:
-        build(args.output.expanduser().resolve())
+        build(args.output.expanduser().resolve(), sansar_preview=args.sansar_preview)
         print(f"Built the set in {time.monotonic() - started:.1f} seconds")
     finally:
         designblender.unregister()
