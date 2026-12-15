@@ -246,12 +246,14 @@ band slipped onto the wrong limb. `render(views, size, folder, facing="-Y")`
 makes square PNGs. Choose `front`, `side`, `back`, `three_quarter` or `pattern`.
 Workbench shows the cloth and visible body with studio lighting and plain
 colors. Use the same front for the views and `export_sansar(path, facing)`.
-Choose `-Y`, `+Y`, `-X` or `+X`. For example, the four-legged body faces
-`+X`, so its tail band stays behind it when the exporter turns the front to
-`+Y`. The API writes V2 and validates the file with the reader. Export
-requires a settled drape on the current collision body and fresh, passing
-checks. For a recording, choose **Use Frame as Drape** and simulate again
-before export. The fingerprint includes the whole document, so even a color
+Choose `-Y`, `+Y`, `-X` or `+X`. The four-legged body faces `+X`, so its tail
+band stays behind it when the exporter turns the front to `+Y`. In Python
+you can also pass the horizontal direction as an `(x, y)` pair. For example,
+`facing=(1, -1)` points halfway between `+X` and `-Y`. The API writes V2
+and validates the file with the reader. Export requires a settled drape on the
+current collision body and fresh, passing checks. For a recording, choose
+**Use Frame as Drape** and simulate again before export.
+The fingerprint includes the whole document, so even a color
 change requires a new drape for export. Older files without a fingerprint
 also need a new drape.
 

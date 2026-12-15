@@ -11,7 +11,7 @@ from .. import solver
 from ..core import colorways, layers, sewing, starter_shirt, steam
 from ..core.meshing import SeamChain
 from ..solver.sewing import cloth_ticks
-from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
+from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, outfit_contact, seam_view, shape_object, start_clearance, store, tack_body
 
 
 def obstacle(root):
@@ -127,6 +127,7 @@ def resize(run):
 
 
 def _prepare_start(run, bodies):
+    outfit_contact.resume(run.entries, run.combined, {m.root: m for m in run.members}, drape=run)
     run.blocked_join = start_clearance.prepare(run.entries, bodies, run.combined)
     if not bodies:
         return
@@ -253,6 +254,8 @@ def keep(run, root, obj, factor, settled):
             if factor != 1:
                 shape = shape_object.read(obj)
             obj.data[drape_record.CLOTH_KEY] = drape_record.cloth_key(root[store.PROPERTY], shape)
+        if unchanged:
+            outfit_contact.keep(run, obj, settled)
     hold_record.write(obj.data, run.hold_key, run.data, positions)
     return unchanged
 

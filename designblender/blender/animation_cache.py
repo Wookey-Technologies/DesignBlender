@@ -134,9 +134,16 @@ def _publish(members, start):
         previous.append((obj, obj.data.copy(), obj.get(PROPERTY), playback, index))
     try:
         for member in members:
-            matrix = np.asarray(shape_object.world_matrix(member.obj))
-            positions = member.local_positions @ matrix[:3, :3].T + matrix[:3, 3]
-            shape_object.show(member.root, member.mesh_data, positions)
+            # Playback is a modifier. Leave an unchanged starting mesh and
+            # its drape, holds and outfit contacts underneath it.
+            shape = shape_object.read(member.obj)
+            if (shape_object.topology_stamp(shape) != shape_object.topology_stamp(member.mesh_data)
+                    or shape.pattern != member.mesh_data.pattern
+                    or not np.array_equal(shape_object.local_positions(member.obj),
+                                          member.local_positions.astype(np.float32))):
+                matrix = np.asarray(shape_object.world_matrix(member.obj))
+                positions = member.local_positions @ matrix[:3, :3].T + matrix[:3, 3]
+                shape_object.show(member.root, member.mesh_data, positions)
             attach(member.root, member.obj, member.cache, start, member.reports)
     except Exception:
         for obj, mesh, saved, playback, index in previous:

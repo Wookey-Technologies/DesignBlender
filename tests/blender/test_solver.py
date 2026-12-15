@@ -130,6 +130,16 @@ class InputTest(unittest.TestCase):
 
 @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built; run scripts/build_native.sh")
 class SimulationTest(unittest.TestCase):
+    def test_layer_crossing_does_not_blame_every_surface_stitch(self):
+        from pockets import coupon
+        g, mesh, positions = coupon()
+        data, _ = solver.cloth_input(g, mesh, positions)
+        self.assertTrue(data.surface_names)
+        error = solver.SolverError("Spread the layered pieces apart. seed crossing faces 12 / 14")
+        with mock.patch.object(sansar_clothfit._Simulation, "_call", side_effect=error):
+            with self.assertRaisesRegex(solver.SolverError, "^Spread the layered pieces"):
+                solver.backend().start(data, gravity=0)
+
     def test_display_closed_seams_do_not_certify_an_unfinished_native_join(self):
         from pockets import coupon
         from designblender.core import checks

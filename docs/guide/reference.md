@@ -937,6 +937,18 @@ The order is shared across the scene; participation choices belong to the active
 garment. Choices are saved on the Empties, including through renaming and
 save/reopen. A deleted garment is simply left out.
 
+When one garment settles over another, Blender remembers the fit. On the
+next **Simulate** or **Simulate Animation**, neighboring garments that
+still fit together can stay in contact without opening a new gap. This
+also works after **Stop**, after keeping a recording, with **Simulate Too**,
+or after moving the outfit and body together. For three or more garments
+to move on one layer, each must have settled over every garment below it
+on that layer. Otherwise the outermost matching pair takes priority.
+A pocket keeps its own layer.
+Moving one garment separately or changing the body or its pose makes the
+solver arrange the pair again. A garment with frozen pieces has to settle
+with all its panels active before it can remember how it fits over another.
+
 The solver tries to separate crossed starting layers. If a fold cannot be
 untangled, the message names the garments: move them apart and try again.
 The same controls work with any body, including non-human bodies, or no body.

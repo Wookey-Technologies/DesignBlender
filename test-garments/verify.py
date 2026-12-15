@@ -1,16 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the delivered cloth-only documents and GLBs without any body file."""
 import argparse
-import io
 import json
 from pathlib import Path
-import re
 import sys
 sys.dont_write_bytecode = True
 
 import bpy
 import numpy as np
-import zstandard
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
@@ -21,21 +18,7 @@ from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, meshing
 from designblender.solver.holds import DEFAULT_STIFFNESS
 from build import KINDS, hood_balance, start_positions, verify_export, welded_ids
-
-
-def check_private_paths(path):
-    raw = path.read_bytes()
-    if raw[:4] == b'\x28\xb5\x2f\xfd':
-        with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw), read_across_frames=True) as reader:
-            raw = reader.read()
-    if path.suffix == '.blend':
-        assert raw.startswith(b'BLENDER'), f'{path.name}: unreadable Blender file'
-    home = str(Path.home()).encode()
-    username = re.escape(Path.home().name.encode())
-    patterns = [re.escape(home), rb'/(?:Users/|home/|private/|tmp/|var/folders)',
-                rb'(?<![A-Za-z0-9_])[A-Za-z]:[\\/]+(?:[A-Za-z0-9_. \x00\x22\x27-]|$)',
-                rb'[\\/]' + username + rb'(?=[\\/\x00\r\n\x22\x27]|$)']
-    assert not any(re.search(p, raw, re.IGNORECASE) for p in patterns), f'{path.name}: private path in file data'
+from private_paths import check_private_paths
 
 
 def check_held_frames(cloth, garment, mesh, holds):

@@ -326,7 +326,8 @@ class _Simulation:
                 self._sewing = Progress(data, unit)
         except SolverError as error:
             self.close()
-            if data.surface_names:
+            # An arrangement crossing can be far from every sewn-on piece.
+            if data.surface_names and "seed crossing faces" not in str(error):
                 raise SolverError(f"{' and '.join(data.surface_names)}: {error}") from error
             raise
         except BaseException:
