@@ -1521,8 +1521,8 @@ including their spans and fabric choices, when loaded or added to a garment.
 
 The separate **Piping and Binding** mesh has its own material slots and can be
 selected in 3D. Include it with the finished cloth when using Blender's GLB or
-FBX exporter. Sansar's cloth export omits trim geometry and reports this beside
-its other omissions. DXF and SVG keep the pattern outlines and omit trims;
+FBX exporter. Sansar's cloth export bakes the trim color and relief onto the cloth.
+The cord or binding cannot extend past the cloth edge there. DXF and SVG keep the pattern outlines and omit trims;
 save the garment or Blender file to keep them. Garment schema 14 stores trims, sizes and colorways;
 older documents load with one Base colorway, and with no trims when saved before schema 12.
 
@@ -1576,7 +1576,8 @@ piece during shape editing are removed. Deleting or turning a piece Off
 unfastens its buttons. Parts of one color share a material. Select the separate
 parts object in the Outliner to replace it in Material Properties.
 [Sansar export](#sansar-export) stitches each fastened pair at the nearest
-cloth points. The visible buttons and buttonholes stay in Blender.
+cloth points. The textures show the button and buttonhole. A fastened button
+appears on the piece carrying its hole.
 
 ## Hardware
 
@@ -1658,8 +1659,8 @@ Mirror pairs and symmetry reflect the mesh and its placement. Cuts transfer
 each anchor to its remaining cloth; joins keep it. Cutting a hole under an
 anchor removes it and reports its ID. Printed PDF patterns mark each fastening
 with a small cross and its name, including on-fold patterns. DXF and SVG omit
-hardware. Sansar export leaves out hardware and reports each part's name
-and weight.
+hardware. Sansar export bakes each part onto its pattern piece and reports
+the name and weight of the mesh it leaves out.
 
 ## Seam allowance
 
@@ -2182,8 +2183,16 @@ images bake separately when used. Both sides show the front fabric and artwork.
 Check the reported pixels per centimeter for small details. Missing images
 are skipped with a message. Unsupported materials use the plain fabric color.
 
-Export reports omitted hardware and its weight, button and buttonhole
-geometry, piping, binding and zipper parts by name. It also reports any
+Buttons, buttonholes, hardware, piping and binding bake into the color,
+normal and metallic-roughness images. The details bend with the cloth.
+Check small parts at the intended viewing distance. Anything hanging beyond
+an edge is cut off, and inside details also show outside. Hardware uses the
+constant Base Color, Roughness and Metallic on a Principled shader or the
+material's viewport values. Images and shader effects on the hardware and
+prints on the trims are lost. Missing meshes get a warning.
+
+Export reports the omitted geometry and hardware weight by name.
+Zipper parts stay in Blender. It also reports any
 adjustments to elastic below 50% relaxed length or to fabric Poisson ratios
 outside the format's limits.
 

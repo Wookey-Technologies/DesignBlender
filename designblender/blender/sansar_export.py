@@ -302,7 +302,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         sections = []
         for i in range(len(welded.materials)):
             indices = np.unique(mesh.triangle_piece[welded.triangle_material == i])
-            sections.append(max((looks[j] for j in indices), key=lambda look: look.has_normal()))
+            sections.append(max((looks[j] for j in indices), key=lambda look: (bool(look.details), look.has_normal())))
         gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
     try:
         data = sansar_v2.finish_glb(

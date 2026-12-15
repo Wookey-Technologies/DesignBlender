@@ -99,9 +99,10 @@ class Look:
     roughness_strength: float = 1.
     opacity_strength: float = 1.
     puckers: list = field(default_factory=list)
+    details: list = field(default_factory=list)  # pattern triangles and per-face RGB, roughness, metallic
 
     def has_normal(self):
-        return bool(self.normal or self.puckers)
+        return bool(self.normal or self.puckers or self.details)
 
     def textured(self):
         return bool(self.image or self.has_normal() or self.roughness_image or self.opacity
@@ -301,15 +302,75 @@ def _normals(look, piece, repeat, relief, points, step):
     return _byte(direction * .5 + .5)
 
 
+def _project(details, matrix, offset, mask, pixels, alpha):
+    """Draw the topmost fitting at four samples per texel, clipped to its piece."""
+    triangles, finishes = (np.concatenate(values) for values in zip(*details))
+    a, b, c = triangles.transpose(1, 0, 2)
+    normal = np.cross(b-a, c-a)
+    normal *= np.sign(normal[:, 2:3])
+    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-30)
+    xy = (triangles[:, :, :2] @ matrix + offset) * 2
+    a, b, c = xy.transpose(1, 0, 2)
+    u, v = b-a, c-a
+    area = u[:, 0]*v[:, 1] - u[:, 1]*v[:, 0]
+    h, w = mask.shape
+    low = np.floor(xy.min(axis=1)).clip(0, (2*w, 2*h)).astype(int)
+    high = np.ceil(xy.max(axis=1)).clip(0, (2*w, 2*h)).astype(int)
+    # Bound work memory independently of the number and size of the parts.
+    for row in range(0, h, 64):
+        end = min(row+64, h)
+        start = np.maximum(low, (0, 2*row))
+        extent = np.minimum(high, (2*w, 2*end)) - start
+        own = np.flatnonzero((extent > 0).all(axis=1) & (np.abs(area) > 1e-12))
+        if not len(own):
+            continue
+        depth = np.full((end-row)*4*w, -np.inf)
+        face = np.full(len(depth), -1)
+        counts = extent[own].prod(axis=1).cumsum()
+        for first in range(0, counts[-1], 131072):
+            index = np.arange(first, min(first + 131072, counts[-1]))
+            group = np.searchsorted(counts, index, side='right')
+            i = own[group]
+            k = counts[group] - 1 - index
+            x = start[i, 0] + k % extent[i, 0]
+            y = start[i, 1] + k // extent[i, 0]
+            dx, dy = x+.5-a[i, 0], y+.5-a[i, 1]
+            s = (dx*v[i, 1] - dy*v[i, 0]) / area[i]
+            t = (dy*u[i, 0] - dx*u[i, 1]) / area[i]
+            inside = (s >= 0) & (t >= 0) & (s+t <= 1)
+            z = ((1-s-t)*triangles[i, 0, 2] + s*triangles[i, 1, 2] + t*triangles[i, 2, 2])[inside]
+            at = ((y-2*row)*(2*w) + x)[inside]
+            np.maximum.at(depth, at, z)
+            visible = depth[at] == z
+            face[at[visible]] = i[inside][visible]
+        samples = face.reshape(end-row, 2, w, 2).transpose(0, 2, 1, 3)
+        hit = (samples >= 0).any(axis=(2, 3)) & mask[row:end]
+        if not hit.any():
+            continue
+        indices = samples[hit].reshape(-1, 4)
+        cover = (indices >= 0)[..., None] * .25
+        base = pixels[row:end][hit] / 255.
+        remaining = 1 - cover.sum(axis=1)
+        finish = (finishes[indices] * cover).sum(axis=1)
+        base[:, :3] = to_srgb(finish[:, :3] + to_linear(base[:, :3])*remaining)
+        if alpha:
+            base[:, 3:4] = 1 - (1 - base[:, 3:4])*remaining
+        direction = (normal[indices] * cover).sum(axis=1) + (2*base[:, -5:-2]-1)*remaining
+        direction /= np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1e-8)
+        base[:, -5:-2] = .5 + .5*direction
+        base[:, -2:] = finish[:, 3:] + base[:, -2:]*remaining
+        pixels[row:end][hit] = _byte(base)
+
+
 def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
     """Rasterize once and extend all channels across the same seam margins."""
     if size not in SIZES:
         raise ValueError("Choose a texture size of 1024, 2048 or 4096.")
     alpha = any(look.opacity for look in looks)
     normal = any(look.has_normal() for look in looks)
-    rough = any(look.roughness_image for look in looks)
+    rough = any(look.roughness_image or look.details for look in looks)
     rgb_size = 4 if alpha else 3
-    channels = rgb_size + 3 * normal + rough
+    channels = rgb_size + 3 * normal + 2 * rough
     atlas = np.zeros((size, size, channels), np.uint8)
     covered = np.zeros((size, size), bool)
     for index, (piece, look) in enumerate(zip(pieces, looks)):
@@ -326,7 +387,8 @@ def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
         transform = np.linalg.solve(uv[0, 1:] - uv[0, 0], local[0, 1:] - local[0, 0])
         step = float(np.linalg.norm(transform[0]))
         matrix = np.linalg.inv(transform)
-        thread, ink, opacity = thread_layer(look.thread, matrix, uv[0, 0] - local[0, 0] @ matrix - low, (h, w))
+        offset = uv[0, 0] - local[0, 0] @ matrix - low
+        thread, ink, opacity = thread_layer(look.thread, matrix, offset, (h, w))
         mask.ravel()[thread] = True
         relief = _relief(look.puckers)
         for row in range(0, h, 64):
@@ -352,7 +414,9 @@ def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
                 value = look.roughness
                 if look.roughness_image:
                     value += (look.roughness_image.sample(*repeat)[:, 0] - value) * look.roughness_strength
-                pixels[ys + row, xs, -1] = _byte(value)
+                pixels[ys + row, xs, -2] = _byte(value)
+        if look.details:
+            _project(look.details, matrix, offset, mask, pixels, alpha)
         filled = _extend(pixels, mask)
         atlas[low[1]:high[1], low[0]:high[0]][filled] = pixels[filled]
         covered[low[1]:high[1], low[0]:high[0]] |= filled
@@ -363,7 +427,7 @@ def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
     if rough:
         # glTF stores roughness in green and metallic in blue.
         packed = np.zeros((size, size, 3), np.uint8)
-        packed[..., 1] = atlas[..., -1]
+        packed[..., 1:] = atlas[..., -2:]
         result['roughness'] = packed
     return result
 
@@ -402,7 +466,9 @@ def embed(gltf, binary, maps, sections):
         pbr['baseColorFactor'] = [1, 1, 1, 1]
         pbr['baseColorTexture'] = textures['color']
         pbr['roughnessFactor'] = look.roughness
-        if look.roughness_image:
+        if look.details:
+            pbr["metallicFactor"] = 1.
+        if look.roughness_image or look.details:
             pbr['roughnessFactor'] = 1.
             pbr['metallicRoughnessTexture'] = textures['roughness']
         if look.has_normal():

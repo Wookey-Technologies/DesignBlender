@@ -6,7 +6,7 @@ import numpy as np
 from ..core import puckering, stitches
 from ..core.document import piece_edges
 from ..export import texture_bake
-from . import colorway_look, fabric_look, fabric_maps, graphic_look
+from . import colorway_look, fabric_look, fabric_maps, graphic_look, sansar_details
 
 SIZE_ITEMS = [(str(size), str(size), f"{size} × {size} pixels") for size in texture_bake.SIZES]
 
@@ -16,12 +16,18 @@ def matters(root, garment, colorway="CURRENT"):
         return False
     if any(item.enabled and item.pucker and item.pucker.strength for item in garment.seams):
         return True
+    if garment.trims:
+        owners = garment.edge_owners()
+        if any(owners[span.edge][0].state != "off" for trim in garment.trims for span in trim.spans):
+            return True
     current = garment.current_colorway
     selected = current if colorway == 'CURRENT' else colorway
     looks = [look for look in garment.colorways if selected in ('ALL', look.id)]
     for piece in garment.pieces:
         if piece.state == "off":
             continue
+        if piece.hardware or piece.buttons or piece.buttonholes:
+            return True
         if any(e.pucker and e.pucker.strength for e in piece_edges(piece)):
             return True
         if len(stitches.segments(garment, piece.id).positions):
@@ -133,4 +139,5 @@ def read(root, garment, piece_ids):
             pixels = image_pixels(image, True, f'{piece.name} — {graphic.name}')
             if pixels is not None:
                 look.graphics.append((graphic, pixels))
+    sansar_details.collect(root, garment, dict(zip(piece_ids, looks)), warnings)
     return looks, warnings, any(look.textured() for look in looks)

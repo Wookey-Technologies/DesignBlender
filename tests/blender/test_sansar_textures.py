@@ -49,6 +49,74 @@ class SansarTexturesTest(unittest.TestCase):
     def counts(self):
         return tuple(len(data) for data in (bpy.data.images, bpy.data.materials, bpy.data.meshes, bpy.data.objects))
 
+    def test_fastened_button_bakes_at_its_hole_on_the_outer_piece(self):
+        from designblender.core import buttons
+
+        outer = add_rectangle(self.g, 'Outer', .4, .5)
+        button = buttons.add(self.g, self.p.id, (.18, .25), diameter=.022, color=(1, 0, 0))
+        hole = buttons.add(self.g, outer.id, (.08, .1), buttonhole=True, length=.025)
+        buttons.fasten(self.g, [button.id], [hole.id])
+        looks, warnings, textured = sansar_textures.read(self.root, self.g, [self.p.id, outer.id])
+        self.assertTrue(textured)
+        self.assertEqual(warnings, [])
+        self.assertFalse(looks[0].details)
+        (triangles, colors), = looks[1].details
+        red = triangles[colors[:, 0] == 1]
+        self.assertGreater(len(red), 0)
+        np.testing.assert_allclose(red[:, :, :2].mean(axis=(0, 1)), hole.position, atol=.002)
+
+    def test_fittings_bake_on_their_own_cloth_with_metal_and_relief(self):
+        from designblender.blender import hardware_mesh
+        from designblender.core import buttons, hardware, trims
+
+        g, p = self.g, self.p
+        stud = bpy.data.meshes.new("Stud")
+        stud.from_pydata([(0, 0, 0), (.05, 0, .02), (0, .05, 0)], [], [(0, 1, 2)])
+        metal = bpy.data.materials.new("Copper")
+        metal.diffuse_color, metal.metallic, metal.roughness = (1, 0, 0, 1), .9, .25
+        shader = metal.node_tree.nodes.get("Principled BSDF")
+        shader.inputs["Base Color"].default_value = metal.diffuse_color
+        shader.inputs["Metallic"].default_value = metal.metallic
+        shader.inputs["Roughness"].default_value = metal.roughness
+        stud.materials.append(metal)
+        key = hardware_mesh.link_mesh(self.root, g, stud)
+        hardware.add(g, p.id, key, (.2, .2), scale=(-1, 1, 1), side='back')
+        self.assertTrue(sansar_textures.matters(self.root, g))
+        buttons.add(g, p.id, (.35, .3), diameter=.04, color=(0, 1, 0))
+        trims.add_trim(g, [p.outline[0].id], kind='binding', width=.01, color=(1, 1, 0))
+        store.save(self.root, g)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'stud.glb')
+            sansar_export.export(bpy.context, self.root, str(path), texture_size=1024)
+            data = path.read_bytes()
+            gltf = sansar_v2_check.check(data)
+            _, binary = sansar_glb.read_glb(data)
+            material, = gltf['materials']
+            pbr = material['pbrMetallicRoughness']
+            self.assertEqual(pbr['metallicFactor'], 1.)
+
+            def pixels(texture):
+                image = gltf['images'][gltf['textures'][texture['index']]['source']]
+                file = path.with_suffix(f".{texture['index']}.png")
+                file.write_bytes(sansar_glb.buffer_view_bytes(gltf, binary, image['bufferView']))
+                source = bpy.data.images.load(str(file))
+                source.colorspace_settings.name = 'Non-Color'
+                values = np.empty(len(source.pixels), np.float32)
+                source.pixels.foreach_get(values)
+                return values.reshape(-1, 4)[:, :3]
+
+            r, green, b = pixels(pbr['baseColorTexture']).T
+            copper = (r > .99) & (green < .01) & (b < .01)
+            self.assertGreater(copper.sum(), 100)
+            self.assertGreater(((green > .99) & (r < .01)).sum(), 100)
+            self.assertGreater(((green > .99) & (r > .99)).sum(), 100)
+            # Negative X scale turns the slope toward +X.
+            normals = pixels(material['normalTexture'])
+            self.assertGreater(normals[copper, 0].mean(), .63)
+            finish = pixels(pbr['metallicRoughnessTexture'])
+            np.testing.assert_allclose(finish[copper].mean(axis=0), (0, .25, .9), atol=.01)
+            self.assertGreater((finish[:, 2] == 0).sum(), 10000)
+
     def test_topstitching_alone_exports_a_texture_and_leaves_out_the_selected_thread_child(self):
         stitches.add_stitch(self.g, [self.p.outline[0].id], thickness=.001, color=(.8, .2, .1))
         store.save(self.root, self.g)
