@@ -18,8 +18,8 @@ import numpy as np
 import designblender
 from designblender import api, solver
 from designblender.blender import (body, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit,
-                                   shape_object, starter_tools, state, store)
-from designblender.core import buttons, curves, editing, sewing
+                                   sansar_textures, shape_object, starter_tools, state, store)
+from designblender.core import buttons, checks, curves, editing, polylines, sewing
 from designblender.export import sansar_v2
 from designblender.solver.moving import Motion
 from docs.agents import sample_bodies
@@ -43,6 +43,128 @@ class GothicSuitTest(unittest.TestCase):
         with self.assertRaisesRegex(FileExistsError, "empty"):
             self.example["build"](self.folder)
         self.assertEqual(path.read_bytes(), b"original")
+
+    def test_apply_refuses_another_garment_and_keeps_both_documents(self):
+        ex = self.example
+        shirt = ex["apply"](ex["shirt"](placement="cursor"))
+        belt = ex["belt"](placement="cursor")
+        before = [r[store.PROPERTY] for r in (shirt, belt.root)]
+        scene = bpy.context.scene
+        scene.designblender.garment = shirt
+        with self.assertRaisesRegex(ValueError, "garment"):
+            ex["apply"](belt)
+        self.assertEqual(before, [r[store.PROPERTY] for r in (shirt, belt.root)])
+        scene.designblender.garment = belt.root
+        self.assertEqual(ex["apply"](belt), belt.root)
+        self.assertEqual(shirt[store.PROPERTY], before[0])
+        self.assertEqual(len(store.load(belt.root).pieces), 4)
+
+    def test_turning_the_animal_and_cursor_does_not_resize_any_pattern(self):
+        ex = self.example
+        animal, _ = sample_bodies.animal()
+        animal.scale = (.65,) * 3
+        ex["require"](api.use_body(animal))
+        scene = bpy.context.scene
+        sizes = {}
+        for angle in (0., math.pi/4, math.pi/2):
+            animal.rotation_euler.z = scene.cursor.rotation_euler.z = angle
+            bpy.context.view_layer.update()
+            for name in CUTS:
+                with self.subTest(angle=angle, cut=name):
+                    g = ex[name](placement="cursor").garment
+                    extents = [np.ptp(list(p.points.values()), axis=0) for p in g.pieces]
+                    np.testing.assert_allclose(extents, sizes.setdefault(name, extents), atol=1e-6)
+
+    def test_sleeves_and_cuffs_follow_articulated_shoulders(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="male"))
+        target = bpy.context.scene.designblender.body
+        for side, sign in (("L", -1), ("R", 1)):
+            bone = target.parent.pose.bones[side + "_shoulder"]
+            pivot = Matrix.Translation(bone.head)
+            bone.matrix = pivot @ Matrix.Rotation(sign * math.radians(25), 4, 'Y') @ pivot.inverted() @ bone.matrix
+        bpy.context.view_layer.update()
+        root = ex["apply"](ex["jacket"]())
+        skin = body.read(bpy.context, target)
+        mesh = shape_object.read(shape_object.find(root))
+        self.assertEqual(checks.check_surface_crossings(mesh.positions, mesh.triangles,
+                                                        skin.positions, skin.triangles).count, 0)
+        self.assertEqual(checks.check_body_penetration(skin.positions, skin.triangles, mesh.positions).count, 0)
+        for p in store.load(root).pieces:
+            if p.name.endswith("Cuff"):
+                cuff = mesh.positions[mesh.vertex_piece == mesh.pieces.index(p.id)]
+                nearest = np.linalg.norm(skin.positions - cuff.mean(axis=0), axis=1).min()
+                self.assertLess(nearest, .06)
+
+    def test_tenth_scale_cuts_can_start_normal_simulation(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="male"))
+        scene = bpy.context.scene
+        scene.designblender.body.parent.scale *= .1
+        bpy.context.view_layer.update()
+        for name in CUTS:
+            with self.subTest(cut=name):
+                root = ex["apply"](ex[name]())
+                for other in store.roots(scene):
+                    if other != root:
+                        outfit.choose(root, other, 'IGNORE')
+                reply = api.simulate("Normal", max_steps=2)
+                self.assertEqual(reply["result"]["steps"], 2, reply)
+
+    def test_open_waistcoat_leaves_only_the_slits_and_thread_on_the_left(self):
+        ex = self.example
+        root = ex["apply"](ex["waistcoat"](placement="cursor"))
+        ex["fittings"](root, ex["silver"].make())
+        g = store.load(root)
+        left, right = g.pieces[:2]
+        buttons.unfasten(g, [b.id for b in right.buttons])
+        store.save(root, g)
+        self.assertFalse(buttons.fastened_pairs(g))
+        self.assertFalse(left.hardware)
+        self.assertEqual([part.position for part in right.hardware], [b.position for b in right.buttons])
+        looks, _, _ = sansar_textures.read(root, g, [left.id, right.id])
+        (_, holes), = looks[0].details
+        self.assertEqual(holes[:, 4].max(), 0.)
+        _, buttons_on_right = looks[1].details[-1]
+        self.assertGreater(buttons_on_right[:, 4].max(), .9)
+
+    def test_castings_fit_the_panels_that_receive_the_bake(self):
+        ex = self.example
+        parts = ex["silver"].make()
+        found = set()
+        for name in ("shirt", "trousers", "belt"):
+            root = ex["apply"](ex[name](placement="cursor"))
+            ex["fittings"](root, parts)
+            for p, item in hardware_mesh.items(store.load(root)):
+                found.add(item.name)
+                mesh = hardware_mesh.mesh_for(root, item)
+                xy = np.array([v.co[:2] for v in mesh.vertices]) @ hardware_mesh.pattern_matrix(item)
+                outline = [curves.flatten(editing.edge_curve(p, e), .00001) for e in p.outline]
+                boundary = np.concatenate([path[:-1] for path in outline] + [outline[-1][-1:]])
+                self.assertTrue(polylines.contains(boundary, xy + item.position).all(), (p.name, item.name))
+        self.assertTrue({"Brooch", "Drop", "Cartouche", "Links"} <= found)
+
+    def test_turned_cuffs_carry_all_three_clasps_on_the_outside(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="male"))
+        root = ex["apply"](ex["jacket"]())
+        ex["fittings"](root, ex["silver"].make())
+        shape = shape_object.read(shape_object.find(root))
+        cuffs = [p for p in store.load(root).pieces if p.name.endswith("Cuff")]
+        self.assertEqual(len(cuffs), 2)
+        for cuff in cuffs:
+            line, = cuff.lines
+            self.assertIn(line.id, fold_tools.folded(root))
+            self.assertGreater(line.fold.angle, math.radians(160))
+            fold = editing.edge_curve(cuff, line.edges[0])[0, 1]
+            own = shape.vertex_piece == shape.pieces.index(cuff.id)
+            y, xyz = shape.rest[own, 1], shape.positions[own]
+            self.assertGreater(fold - y.min(), .08)
+            self.assertEqual(len(cuff.hardware), 3)
+            self.assertTrue(all(h.position[1] < fold and h.side == "back" for h in cuff.hardware))
+            top = xyz[np.isclose(y, y.max())].mean(axis=0)
+            hem = xyz[np.isclose(y, y.min())].mean(axis=0)
+            self.assertLess(np.linalg.norm(top - hem), .035)
 
     def test_rotated_half_size_mannequin_keeps_the_whole_arrangement(self):
         ex = self.example
@@ -96,6 +218,59 @@ class GothicSuitTest(unittest.TestCase):
                 if name == "belt":
                     self.assertAlmostEqual(np.ptp(local[:, 2]), .061 * scale, places=5)
                     self.assertAlmostEqual(g.pieces[0].hardware[0].scale[0], scale, places=5)
+
+    def test_reset_keeps_four_inner_layers_and_reopens_both_cuff_folds(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="male"))
+        # Stand in for the four settled layers with light, nested waistbands.
+        # The example's restart also runs on the five fully draped garments.
+        roots = []
+        for i in range(4):
+            cut = ex["belt"]()
+            guide = cut.garment.guides[0]
+            guide.location = (0., .01, 1.15)
+            guide.start_radius = guide.end_radius = .151 + .005 * i
+            roots.append(ex["apply"](cut))
+        coat = ex["apply"](ex["jacket"]())
+        ex["support"](coat)
+        ex["wear_together"]([*roots, coat], outfit)
+        path = self.folder / "layers.blend"
+        ex["save_scene"](path)
+        bpy.ops.wm.open_mainfile(filepath=str(path))
+        scene = bpy.context.scene
+        coat = ex["current"]()
+        worn = list(outfit.choices(scene, coat))
+        self.assertEqual([mode for _, mode in worn], ["STILL"] * 4 + ["SIMULATE"])
+        ex["reset_layer"]()
+        self.assertEqual(list(outfit.choices(scene, coat)), worn)
+        g = store.load(coat)
+        for cuff in (p for p in g.pieces if p.name.endswith("Cuff")):
+            self.assertGreater(cuff.lines[0].fold.angle, math.radians(160))
+        self.assertEqual({p["code"] for p in api.check()["problems"]}, {"open_seam"})
+        reply = api.simulate("Normal", max_steps=2)
+        self.assertEqual(reply["result"]["steps"], 2, reply)
+
+    def test_belt_edging_stops_before_the_coat_and_detects_a_crossing(self):
+        ex = self.example
+        belt = ex["apply"](ex["belt"](placement="cursor"))
+        g = store.load(belt)
+        trim, = g.trims
+        self.assertEqual({s.edge for s in trim.spans}, {g.pieces[0].outline[i].id for i in (0, 2)})
+        for span in trim.spans:
+            self.assertGreaterEqual(min(span.start, span.end), .25)
+            self.assertLessEqual(max(span.start, span.end), .75)
+        coat = ex["apply"](ex["jacket"](placement="cursor"))
+        mesh, xyz, _ = shape_object.starting_shape(coat, store.load(coat))
+        xyz += (0, 0, 2)
+        shape_object.show(coat, mesh, xyz)
+        ex["check_frogs"](coat, belt)
+        # Place a triangle across the center of the piping.
+        band = shape_object.read(shape_object.find(belt))
+        edge = band.positions[(band.vertex_piece == 0) & np.isclose(band.rest[:, 1], .0305)]
+        xyz[mesh.triangles[0]] = edge.mean(axis=0) + np.array([(0, -.06, -.05), (0, .06, -.05), (0, 0, .05)])
+        shape_object.show(coat, mesh, xyz)
+        with self.assertRaisesRegex(RuntimeError, "belt piping"):
+            ex["check_frogs"](coat, belt)
 
     def test_reopened_pockets_and_lapels_reset_and_sew(self):
         ex = self.example
@@ -164,7 +339,7 @@ class GothicSuitTest(unittest.TestCase):
         ex["check_frogs"](root)
 
     def test_tall_stand_flares_above_two_wide_revers(self):
-        g = self.example["jacket"](placement="cursor")
+        g = self.example["jacket"](placement="cursor").garment
         stand = next(p for p in g.pieces if p.name == "High stand")
         base, rise, top, _ = [curves.length(editing.edge_curve(stand, e)) for e in stand.outline]
         self.assertGreater(rise, .14)

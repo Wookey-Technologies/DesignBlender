@@ -43,7 +43,7 @@ def textile(kind):
     if kind == "Straps":
         # Raised bands 25.5 mm apart, a double welt and a line of holes.
         t = (y*128+64) % 128 - 64
-        d = np.min(np.abs(t[..., None] - [12., -13.5, -39.]), axis=2)
+        d = np.min(np.abs(t[..., None] - [-13., 12.5, 38.]), axis=2)
         band = np.clip(9-d, 0, 1)
         height += 2.5*band - .9*np.exp(-4*(d-6.25)**2)
         tone += 35*band - 38*np.exp(-4*(d-8)**2)

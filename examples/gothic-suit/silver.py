@@ -166,9 +166,7 @@ def make():
               material("Waxed braid", (.008, .007, .01), .05, .48),
               material("Jet", (.012, .014, .02), .48, .15)]
     button = Casting()
-    button.bead(0, 0, 2.7, 7.6, rz=3.8, slot=1, sides=32)
-    button.loop(0, 0, 4, 6.9, 6.9, .72)
-    button.bead(0, 0, 4.5, 6.15, rz=3.3, sides=32)
+    button.loop(0, 0, .32, 3.5, 3.5, .27, slot=1)
     stud = Casting()
     stud.bead(0, 0, 1.3, 4.6, rz=2.2, slot=1)
     stud.bead(0, 0, 2.3, 3.8, rz=2.5, sides=8)

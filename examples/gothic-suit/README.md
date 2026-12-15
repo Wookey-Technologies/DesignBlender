@@ -14,8 +14,9 @@ Open `gothic-suit.blend` with DesignBlender enabled to edit the five garments
 on the Male mannequin. The build packs the fabric maps drawn by `weave.py`
 and keeps the original meshes made by `silver.py`. It also writes 800 px
 front, side, back and portrait views and details of the collar, lapels,
-cuffs, frogs and side waist. It reopens the scene and starts the coat
-again over the four inner garments on **Keep Still**.
+cuffs, frogs and side waist. It reopens the scene, resumes the coat over
+the four inner garments on **Keep Still**, then checks that the coat,
+waistcoat and trousers can each start sewing again after **Reset**.
 
 The cuts and starting arrangements fit this mannequin in this pose.
 Blender may warn that the high shirt stand starts inside the body.
@@ -25,7 +26,8 @@ A full run can take several minutes.
 
 The shirt and waistcoat use the Shirt starter without the sleeves. The
 waistcoat has a deeper neckline, notched satin lapels and a double overlap
-with twelve working fasteners. The open coat starts with Hooded Jacket.
+with twelve working silver buttons. Each shank stays on the button side
+when you unfasten the fronts. The open coat starts with Hooded Jacket.
 Its two turned lapels have stiff interfacing and pad stitches near the
 points. Its high stand flares because the top of the pattern is longer
 than the neckline.
@@ -34,14 +36,41 @@ The straight front edges carry the frogs. Below the last pair the leather
 binding curves away over the hips. Each front gathers 12 mm of extra
 length into the back at the side waist. Puckering adds fine horizontal
 ridges there. The side seams match below the gathers so the hem hangs
-smoothly. The sleeves have lengthwise ribs in the fabric maps.
+smoothly. The sleeves have lengthwise ribs in the fabric maps. The last
+90 mm of each cuff turns back over the wrist. The three clasps sit on
+the exposed back of that fold. The leather straps are drawn in the maps.
 
 The coat hangs free for the first fitting. The second firms up the fronts
 and adds the shoulder strap weight. Four pins on each front hold the coat
 open and two at the back keep the stand upright. All ten follow the body
 and export as body attachments. To change the opening, adjust the front
-pins in `support`. **Reset** returns the pockets to their own thighs and
-reapplies the lapel turns.
+pins in `support`.
+
+## Sewing again after Reset
+
+Work on a copy. To start the coat again, leave its four inner garments
+on **Keep Still**. Select all the coat pieces, choose **Reset** in
+Placement and simulate on **Normal**. The lapels and cuffs fold again.
+An open seam warning is expected before sewing.
+
+A flat cut needs space outside the body. Resetting an inner garment
+inside the fitted coat can put the pieces through each other. To refit
+the saved outfit, start with the innermost garment you want to change.
+With Blender started from the checkout root, choose that garment in
+DesignBlender and run this in the Python Console.
+
+```python
+import runpy
+suit = runpy.run_path("examples/gothic-suit/build.py")
+suit["reset_layer"]()
+```
+
+This resets all pieces of the active garment, sets inner garments to
+**Keep Still** and outer garments to **Ignore**, and opens the trouser
+waist around the tucked shirt. Simulate on **Normal** until settled.
+Work outwards in the wear order below, choosing each garment and running
+`suit["reset_layer"]()` before sewing it. To resume the whole outfit later,
+set the other garments back to **Keep Still** for each layer you reset.
 
 ## Starting a cut on another body
 
@@ -55,13 +84,16 @@ Python Console.
 ```python
 import runpy
 suit = runpy.run_path("examples/gothic-suit/build.py")
-coat = suit["apply"](suit["jacket"](placement="cursor"))
+cut = suit["jacket"](placement="cursor")
+coat = suit["apply"](cut)
 suit["fittings"](coat, suit["silver"].make())
 ```
 
 Use `shirt`, `trousers`, `waistcoat` or `belt` in place of `jacket` for the
 other garments. The last line adds the metalwork and is optional. The
-cursor cuts use the body's size and keep the sample proportions. Adjust
+cursor cuts use the body's size and keep the sample proportions when
+you turn it. Keep the new garment active until you apply the cut.
+You can inspect its pattern in `cut.garment` before applying it. Adjust
 the pattern and arrange the pieces around your body before sewing.
 The pin targets in `support` are specific to the sample pose.
 
@@ -78,8 +110,9 @@ Sansar v2 export. Wear the files in order.
 
 The GLBs keep stitches at the fastened buttons and cloth tacks. Metalwork
 and leather edging show in the baked images. They have no separate geometry
-or weight there. Details outside a cut edge are clipped. Each pocket chain
-is a row of small rigid groups of links anchored to the trousers and pocket.
-It follows the cloth and cannot swing freely. Check the fit in the client,
-especially around the turned lapels and the belt. The Sansar solver ignores
-layer order.
+or weight there. Details outside a cut edge are clipped. The chains run
+around the pockets on the trouser fronts. The short groups of links follow
+the cloth and cannot swing freely. Raised belt piping ends beside the
+buckle so the rest of the band can sit flat under the coat. Check the fit
+in the client, especially around the turned lapels and the belt. The Sansar
+solver ignores layer order.
