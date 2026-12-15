@@ -166,6 +166,26 @@ class GothicSuitTest(unittest.TestCase):
             hem = xyz[np.isclose(y, y.min())].mean(axis=0)
             self.assertLess(np.linalg.norm(top - hem), .035)
 
+    def test_fitted_clasps_leave_the_bound_cuff_edge_free_to_roll(self):
+        ex = self.example
+        root = ex["apply"](ex["jacket"](placement="cursor"))
+        ex["fittings"](root, ex["silver"].make())
+        ex["support"](root)
+        cuffs = [p for p in store.load(root).pieces if p.name.endswith("Cuff")]
+        self.assertEqual(len(cuffs), 2)
+        for cuff in cuffs:
+            fold = editing.edge_curve(cuff, cuff.lines[0].edges[0])[0, 1]
+            # The last two rows of cloth can turn over the baked metal.
+            edge = min(y for x, y in cuff.points.values()) + 2 * cuff.particle_distance
+            self.assertEqual(len(cuff.hardware), 3)
+            for item in sorted(cuff.hardware, key=lambda h: h.position[1]):
+                mesh = hardware_mesh.mesh_for(root, item)
+                xy = np.array([v.co[:2] for v in mesh.vertices]) @ hardware_mesh.pattern_matrix(item)
+                y = xy[:, 1] + item.position[1]
+                self.assertGreater(y.min(), edge)
+                self.assertLess(y.max(), fold)
+                edge = y.max()
+
     def test_rotated_half_size_mannequin_keeps_the_whole_arrangement(self):
         ex = self.example
         ex["require"](api.use_body(mannequin="male"))

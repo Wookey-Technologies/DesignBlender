@@ -582,10 +582,15 @@ def support(root):
     # The ends need more clearance than the flat middle of each front.
     frogs = [h for h in g.pieces[0].hardware if h.name == "Frog"]
     positions = np.linspace((-.050, -.027), (-.042, -.192), 8)
-    heights = (.011, .006, .006, .006, .009, .005, .005, .009)
+    heights = (.011, .006, .006, .006, .009, .005, .005, .019)
     for h, xy, height in zip(frogs, positions, heights):
         hardware.set_part(g, h.id, position=tuple(float(v) * scale for v in xy), rotation=.08,
                           scale=(.73 * scale, .81 * scale, .81 * scale), lift=height * scale)
+    # Refit the clasps clear of the rolled binding after turning the cuffs.
+    cuff = next(p for p in g.pieces if p.name == "Left Cuff")
+    clasps = [h for h in cuff.hardware if h.name == "Clasp"]
+    for h, y in zip(clasps, weave.STRAPS):
+        hardware.set_part(g, h.id, position=(h.position[0], y*scale), scale=(.89*scale, .78*scale, .89*scale))
     stand = next(p for p in g.pieces if p.name == "High stand")
     for side, p in zip((1, -1), g.pieces[:2]):
         # Firm up the fronts to carry the loops without curling the binding.
@@ -633,7 +638,7 @@ def decorate(root, images):
             image = fabric_look.open_image(str(path), data=slot != "texture")
             fabric_maps.set_image(mat, slot, image)
         fabric_maps.strength(mat, "normal").default_value = .72
-        fabric_look.set_width(mat, .128 if f.name == "Straps" else .104)
+        fabric_look.set_width(mat, weave.CUFF_LENGTH if f.name == "Straps" else .104)
         shader = fabric_look.node(mat, fabric_look.SURFACE)
         shader.inputs["Specular IOR Level"].default_value = .5 if f.name in ("Calfskin", "Straps") else .2
 

@@ -5,6 +5,10 @@ import numpy as np
 
 from designblender.export.texture_bake import png
 
+# Strap centers in the fitted cuff pattern, in meters.
+STRAPS = (-.124, -.1045, -.085)
+CUFF_LENGTH = .192
+
 
 def textile(kind):
     y, x = np.mgrid[:512, :512] / 512
@@ -41,14 +45,14 @@ def textile(kind):
         rough = 94 + 7*grain
         height = .14*grain + .06*nap
     if kind == "Straps":
-        # Raised bands 25.5 mm apart, a double welt and a line of holes.
-        t = (y*128+64) % 128 - 64
-        d = np.min(np.abs(t[..., None] - [-13., 12.5, 38.]), axis=2)
-        band = np.clip(9-d, 0, 1)
-        height += 2.5*band - .9*np.exp(-4*(d-6.25)**2)
-        tone += 35*band - 38*np.exp(-4*(d-8)**2)
+        # A double welt and a line of holes on each strap.
+        t = (y - 1) * CUFF_LENGTH
+        d = np.min(np.abs(t[..., None] - STRAPS), axis=2) * 1000
+        band = np.clip(7-d, 0, 1)
+        height += 2.5*band - .9*np.exp(-4*(d-4.75)**2)
+        tone += 35*band - 38*np.exp(-4*(d-6)**2)
         rough += 58*(1-band)
-        hole = np.hypot((x*128+8) % 16 - 8, d)
+        hole = np.hypot((x*CUFF_LENGTH*1000+8) % 16 - 8, d)
         height -= 2.2*np.clip(2-hole, 0, 1)
         tone *= np.clip(hole-.4, .24, 1)
     dx, dy = [np.roll(height, 1, axis) - np.roll(height, -1, axis) for axis in (1, 0)]

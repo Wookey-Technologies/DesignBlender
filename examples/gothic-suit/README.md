@@ -40,8 +40,9 @@ smoothly. The sleeves have lengthwise ribs in the fabric maps. The last
 90 mm of each cuff turns back over the wrist. The three clasps sit on
 the exposed back of that fold. The leather straps are drawn in the maps.
 
-The coat hangs free for the first fitting. The second firms up the fronts
-and adds the shoulder strap weight. Four pins on each front hold the coat
+The coat hangs free for the first fitting. The second firms up the fronts,
+adds the shoulder strap weight and moves the clasps onto the three bands
+clear of the rolled cuff binding. Four pins on each front hold the coat
 open and two at the back keep the stand upright. All ten follow the body
 and export as body attachments. To change the opening, adjust the front
 pins in `support`.
