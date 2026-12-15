@@ -20,6 +20,15 @@ def matters(root, garment, colorway="CURRENT"):
         owners = garment.edge_owners()
         if any(owners[span.edge][0].state != "off" for trim in garment.trims for span in trim.spans):
             return True
+        # A cord can still show on the other side of a seam. Keep panel
+        # drawing cheap by checking edges without building trim geometry.
+        piping = {s.edge for trim in garment.trims if trim.kind == 'piping' for s in trim.spans}
+        for seam in garment.seams:
+            if seam.enabled and piping:
+                for source, target in ((seam.a, seam.b), (seam.b, seam.a)):
+                    if (any(s.edge in piping for s in source)
+                            and any(owners[s.edge][0].state != "off" for s in target)):
+                        return True
     current = garment.current_colorway
     selected = current if colorway == 'CURRENT' else colorway
     looks = [look for look in garment.colorways if selected in ('ALL', look.id)]

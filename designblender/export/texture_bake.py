@@ -85,6 +85,17 @@ def _bilinear(pixels, uv, repeat):
 
 
 @dataclass
+class Instance:
+    """One mounting of a shared hardware mesh in the pattern."""
+    vertices: np.ndarray
+    faces: np.ndarray
+    finishes: np.ndarray
+    matrix: np.ndarray
+    offset: tuple
+    bounds: np.ndarray
+
+
+@dataclass
 class Look:
     color: tuple
     image: Image | None = None
@@ -99,7 +110,7 @@ class Look:
     roughness_strength: float = 1.
     opacity_strength: float = 1.
     puckers: list = field(default_factory=list)
-    details: list = field(default_factory=list)  # pattern triangles and per-face RGB, roughness, metallic
+    details: list = field(default_factory=list)  # Instances or (triangles, per-face RGB, roughness, metallic)
 
     def has_normal(self):
         return bool(self.normal or self.puckers or self.details)
@@ -302,9 +313,22 @@ def _normals(look, piece, repeat, relief, points, step):
     return _byte(direction * .5 + .5)
 
 
-def _project(details, matrix, offset, mask, pixels, alpha):
-    """Draw the topmost fitting at four samples per texel, clipped to its piece."""
-    triangles, finishes = (np.concatenate(values) for values in zip(*details))
+def _batches(detail):
+    # Limit triangle data even for a single very detailed mounting.
+    if isinstance(detail, Instance):
+        for start in range(0, len(detail.faces), 16384):
+            batch = slice(start, start + 16384)
+            corners = detail.vertices[detail.faces[batch]] @ detail.matrix + detail.offset
+            yield corners, detail.finishes[batch]
+    else:
+        triangles, finishes = detail
+        for start in range(0, len(triangles), 16384):
+            batch = slice(start, start + 16384)
+            yield triangles[batch], finishes[batch]
+
+
+def _draw(triangles, finishes, matrix, offset, row, end, w, depth, values):
+    """Keep the nearest finish and normal at each sample in the strip."""
     a, b, c = triangles.transpose(1, 0, 2)
     normal = np.cross(b-a, c-a)
     normal *= np.sign(normal[:, 2:3])
@@ -313,49 +337,65 @@ def _project(details, matrix, offset, mask, pixels, alpha):
     a, b, c = xy.transpose(1, 0, 2)
     u, v = b-a, c-a
     area = u[:, 0]*v[:, 1] - u[:, 1]*v[:, 0]
+    start = np.floor(xy.min(axis=1)).clip((0, 2*row), (2*w, 2*end)).astype(int)
+    high = np.ceil(xy.max(axis=1)).clip((0, 2*row), (2*w, 2*end)).astype(int)
+    extent = high - start
+    own = np.flatnonzero((extent > 0).all(axis=1) & (np.abs(area) > 1e-12))
+    if not len(own):
+        return
+    counts = extent[own].prod(axis=1).cumsum()
+    for first in range(0, counts[-1], 131072):
+        index = np.arange(first, min(first + 131072, counts[-1]))
+        group = np.searchsorted(counts, index, side='right')
+        i = own[group]
+        k = counts[group] - 1 - index
+        x = start[i, 0] + k % extent[i, 0]
+        y = start[i, 1] + k // extent[i, 0]
+        dx, dy = x+.5-a[i, 0], y+.5-a[i, 1]
+        s = (dx*v[i, 1] - dy*v[i, 0]) / area[i]
+        t = (dy*u[i, 0] - dx*u[i, 1]) / area[i]
+        inside = (s >= 0) & (t >= 0) & (s+t <= 1)
+        z = ((1-s-t)*triangles[i, 0, 2] + s*triangles[i, 1, 2] + t*triangles[i, 2, 2])[inside]
+        at = ((y-2*row)*(2*w) + x)[inside]
+        np.maximum.at(depth, at, z)
+        visible = depth[at] == z
+        ids, samples = i[inside][visible], at[visible]
+        values[samples, :5] = finishes[ids]
+        values[samples, 5:] = normal[ids]
+
+
+def _project(details, matrix, offset, mask, pixels, alpha):
+    """Draw the topmost fitting at four samples per texel, clipped to its piece."""
     h, w = mask.shape
-    low = np.floor(xy.min(axis=1)).clip(0, (2*w, 2*h)).astype(int)
-    high = np.ceil(xy.max(axis=1)).clip(0, (2*w, 2*h)).astype(int)
-    # Bound work memory independently of the number and size of the parts.
+    spans = []
+    for detail in details:
+        points = detail.bounds if isinstance(detail, Instance) else detail[0][:, :, :2].reshape(-1, 2)
+        if len(points):
+            y = points @ matrix[:, 1] + offset[1]
+            spans.append((y.min(), y.max(), detail))
     for row in range(0, h, 64):
         end = min(row+64, h)
-        start = np.maximum(low, (0, 2*row))
-        extent = np.minimum(high, (2*w, 2*end)) - start
-        own = np.flatnonzero((extent > 0).all(axis=1) & (np.abs(area) > 1e-12))
-        if not len(own):
+        active = [detail for low, high, detail in spans if high > row and low < end]
+        if not active:
             continue
         depth = np.full((end-row)*4*w, -np.inf)
-        face = np.full(len(depth), -1)
-        counts = extent[own].prod(axis=1).cumsum()
-        for first in range(0, counts[-1], 131072):
-            index = np.arange(first, min(first + 131072, counts[-1]))
-            group = np.searchsorted(counts, index, side='right')
-            i = own[group]
-            k = counts[group] - 1 - index
-            x = start[i, 0] + k % extent[i, 0]
-            y = start[i, 1] + k // extent[i, 0]
-            dx, dy = x+.5-a[i, 0], y+.5-a[i, 1]
-            s = (dx*v[i, 1] - dy*v[i, 0]) / area[i]
-            t = (dy*u[i, 0] - dx*u[i, 1]) / area[i]
-            inside = (s >= 0) & (t >= 0) & (s+t <= 1)
-            z = ((1-s-t)*triangles[i, 0, 2] + s*triangles[i, 1, 2] + t*triangles[i, 2, 2])[inside]
-            at = ((y-2*row)*(2*w) + x)[inside]
-            np.maximum.at(depth, at, z)
-            visible = depth[at] == z
-            face[at[visible]] = i[inside][visible]
-        samples = face.reshape(end-row, 2, w, 2).transpose(0, 2, 1, 3)
-        hit = (samples >= 0).any(axis=(2, 3)) & mask[row:end]
+        values = np.zeros((len(depth), 8), np.float32)
+        for detail in active:
+            for triangles, finishes in _batches(detail):
+                _draw(triangles, finishes, matrix, offset, row, end, w, depth, values)
+        covered = np.isfinite(depth).reshape(end-row, 2, w, 2)
+        hit = covered.any(axis=(1, 3)) & mask[row:end]
         if not hit.any():
             continue
-        indices = samples[hit].reshape(-1, 4)
-        cover = (indices >= 0)[..., None] * .25
+        samples = values.reshape(end-row, 2, w, 2, 8).transpose(0, 2, 1, 3, 4)[hit]
+        average = samples.mean(axis=(1, 2))
+        remaining = 1 - covered.mean(axis=(1, 3))[hit, None]
+        finish = average[:, :5]
         base = pixels[row:end][hit] / 255.
-        remaining = 1 - cover.sum(axis=1)
-        finish = (finishes[indices] * cover).sum(axis=1)
         base[:, :3] = to_srgb(finish[:, :3] + to_linear(base[:, :3])*remaining)
         if alpha:
             base[:, 3:4] = 1 - (1 - base[:, 3:4])*remaining
-        direction = (normal[indices] * cover).sum(axis=1) + (2*base[:, -5:-2]-1)*remaining
+        direction = average[:, 5:] + (2*base[:, -5:-2]-1)*remaining
         direction /= np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1e-8)
         base[:, -5:-2] = .5 + .5*direction
         base[:, -2:] = finish[:, 3:] + base[:, -2:]*remaining

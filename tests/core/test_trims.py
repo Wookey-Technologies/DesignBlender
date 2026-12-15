@@ -68,6 +68,19 @@ class TrimTest(unittest.TestCase):
         self.assertEqual(len(trims.paths(self.g, t)), 1)
         d.validate(self.g)
 
+    def test_baking_piping_maps_a_reversed_partial_seam_to_both_panels(self):
+        q = editing.add_rectangle(self.g, 'Other', (.4, 0), (.7, .4))
+        a, b = self.p.outline[1].id, q.outline[3].id
+        sewing.add_seam(self.g, [d.Span(a, .25, .75)], [d.Span(b, 1, 0)])
+        t = trims.add_trim(self.g, spans=[d.Span(b, .5, 1)])
+        self.assertEqual(len(trims.paths(self.g, t)), 1)
+        runs = trims.paths(self.g, t, both_sides=True)
+        self.assertEqual([r.piece for r in runs], [self.p.id, q.id])
+        self.assertEqual({r.fabric_piece for r in runs}, {q.id})
+        np.testing.assert_allclose([np.ptp(r.points[:, 1]) for r in runs], [.1, .2])
+        t.spans = [d.Span(a, .25, .5)]
+        self.assertEqual({r.piece for r in trims.paths(self.g, t, both_sides=True)}, {self.p.id, q.id})
+
     def test_existing_cords_share_one_profile_when_the_edges_are_sewn(self):
         a = self.add((0,))
         b = self.add((2,))

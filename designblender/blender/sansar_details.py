@@ -6,18 +6,18 @@ from dataclasses import replace
 import numpy as np
 
 from ..core import buttons, trims
-from . import hardware_mesh
+from ..export import texture_bake
+from . import button_mesh, colorway_look, fabric_look, game_bake, hardware_mesh
 
 
 def _material(mat):
     """Linear RGB, roughness and metallic. Read constants without evaluating shaders."""
     if mat is None:
         return (.8, .8, .8, .5, 0.)
-    if mat.use_nodes:
-        for node in mat.node_tree.nodes:
-            if node.type == 'BSDF_PRINCIPLED':
-                color, rough, metal = (node.inputs[key] for key in ('Base Color', 'Roughness', 'Metallic'))
-                return (*color.default_value[:3], rough.default_value, metal.default_value)
+    node = game_bake.principled(mat.node_tree) if mat.use_nodes else None
+    if node:
+        color, rough, metal = (node.inputs[key] for key in ('Base Color', 'Roughness', 'Metallic'))
+        return (*color.default_value[:3], rough.default_value, metal.default_value)
     return (*mat.diffuse_color[:3], mat.roughness, mat.metallic)
 
 
@@ -29,18 +29,18 @@ def _source(mesh):
     slots = np.empty(len(indices), np.int32)
     mesh.loop_triangles.foreach_get('material_index', slots)
     colors = np.array([_material(m) for m in mesh.materials] + [_material(None)])
-    return points, indices, colors[np.minimum(slots, len(colors) - 1)]
+    low, high = points.min(axis=0), points.max(axis=0)
+    bounds = np.array([[x, y] for x in (low[0], high[0]) for y in (low[1], high[1])])
+    return points, indices, colors[np.minimum(slots, len(colors) - 1)], bounds
 
 
 def _part(item, source):
-    vertices, faces, colors = source
-    c, s = np.cos(item.rotation), np.sin(item.rotation)
-    points = vertices * item.scale
-    if item.side == 'back':
-        points[:, 1] *= -1
-    points[:, :2] = points[:, :2] @ ((c, s), (-s, c)) + item.position
-    points[:, 2] += item.lift
-    return points[faces], colors
+    vertices, faces, colors, bounds = source
+    matrix = np.zeros((3, 3))
+    matrix[:2, :2] = hardware_mesh.pattern_matrix(item)
+    matrix[2, 2] = item.scale[2]
+    return texture_bake.Instance(vertices, faces, colors, matrix, (*item.position, item.lift),
+                                 bounds @ matrix[:2, :2] + item.position)
 
 
 def _polygons(points, faces, colors):
@@ -53,19 +53,44 @@ def _polygons(points, faces, colors):
     return points[np.asarray(corners, int).reshape(-1, 3)], colors[slots]
 
 
-def _buttons(garment, piece, mounted):
+def _button_finishes(root, garment):
+    # The slots belong to the first button or hole of each color, even
+    # when a fastened button is drawn on a different piece.
+    materials = dict(root.get(button_mesh._MATERIALS, {}))
+    obj = button_mesh.find(root)
+    if obj:
+        for key, slot in zip(obj.data.get(button_mesh._SLOTS, ()), obj.material_slots):
+            if slot.material:
+                materials[key] = slot.material
+    saved = root.get(button_mesh._COLORS, {})
+    colors = {}
+    for key, color, _ in buttons.material_items(garment):
+        mat = materials.get(key)
+        if mat and tuple(saved.get(key, ())) == tuple(color):
+            colors[key] = _material(mat)
+        else:
+            colors[key] = (*color, button_mesh.ROUGHNESS, 0.)
+    return colors
+
+
+def _buttons(garment, piece, mounted, keys, finishes):
     # Give the existing button builder a flat surface. The atlas clips
     # stitches and rims at the actual outline and holes.
     p = replace(piece, buttons=mounted)
-    g = replace(garment, pieces=[p])
+    # Keep all panels for the thread scale, but draw only this panel's parts.
+    g = replace(garment, pieces=[p if q is piece else replace(q, buttons=[], buttonholes=[])
+                                 for q in garment.pieces])
     low, high = np.min(list(p.points.values()), axis=0), np.max(list(p.points.values()), axis=0)
     x, y = low - np.linalg.norm(high - low)
     w, h = high + np.linalg.norm(high - low)
     rest = np.array([[(x, y), (w, y), (w, h)], [(x, y), (w, h), (x, h)]])
     surface = [p.id], np.zeros(2, int), rest, np.dstack((rest, np.zeros((2, 3))))
     points, faces, slots = buttons.hardware(g, surface)
-    colors = np.array([(*color, .45, 0.) for _, color, _ in buttons.material_items(g)])
-    return _polygons(points, faces, colors[slots])
+    colors = []
+    for sid, _, _ in buttons.material_items(g):
+        item, dot, part = sid.partition('.')
+        colors.append(finishes[keys[item] + dot + part])
+    return _polygons(points, faces, np.asarray(colors)[slots])
 
 
 def collect(root, garment, looks, warnings):
@@ -89,12 +114,14 @@ def collect(root, garment, looks, warnings):
                     mounted[target.id].append(replace(button, position=hole.position, fastened=False))
                     continue
             mounted[pid].append(button)
+    keys = buttons.material_keys(garment)
+    finishes = _button_finishes(root, garment) if keys else {}
     for pid, row in mounted.items():
         p = garment.piece(pid)
         if row or p.buttonholes:
-            looks[pid].details.append(_buttons(garment, p, row))
+            looks[pid].details.append(_buttons(garment, p, row, keys, finishes))
     for trim in garment.trims:
-        for path in trims.paths(garment, trim):
+        for path in trims.paths(garment, trim, both_sides=True):
             if path.piece not in looks:
                 continue
             zeros = np.zeros(len(path.points))
@@ -103,7 +130,8 @@ def collect(root, garment, looks, warnings):
                                np.column_stack((path.inward, zeros)), trim.width, trim.kind,
                                closed=bool(np.linalg.norm(path.points[0]-path.points[-1]) < 1e-9))
             fabric = trim.fabric or garment.piece(path.fabric_piece).fabric or garment.default_fabric
-            rough = next((v.roughness for key, v in looks.items()
-                          if (garment.piece(key).fabric or garment.default_fabric) == fabric), .8)
+            mat = colorway_look.material(root, fabric, garment.current_colorway)
+            node = fabric_look.node(mat, fabric_look.SURFACE)
+            rough = node.inputs['Roughness'].default_value if node else .8
             colors = np.tile((*trim.color, rough, 0.), (len(mesh.faces), 1))
             looks[path.piece].details.append(_polygons(mesh.positions, mesh.faces, colors))

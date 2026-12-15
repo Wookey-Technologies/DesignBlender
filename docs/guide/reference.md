@@ -1521,8 +1521,9 @@ including their spans and fabric choices, when loaded or added to a garment.
 
 The separate **Piping and Binding** mesh has its own material slots and can be
 selected in 3D. Include it with the finished cloth when using Blender's GLB or
-FBX exporter. Sansar's cloth export bakes the trim color and relief onto the cloth.
-The cord or binding cannot extend past the cloth edge there. DXF and SVG keep the pattern outlines and omit trims;
+FBX exporter. Sansar's cloth export bakes the trim color, relief and fabric
+roughness onto the cloth. Piping on a sewn edge spans both panels. A free
+edge clips the trim at the cut line. DXF and SVG keep the pattern outlines and omit trims;
 save the garment or Blender file to keep them. Garment schema 14 stores trims, sizes and colorways;
 older documents load with one Base colorway, and with no trims when saved before schema 12.
 
@@ -1576,8 +1577,8 @@ piece during shape editing are removed. Deleting or turning a piece Off
 unfastens its buttons. Parts of one color share a material. Select the separate
 parts object in the Outliner to replace it in Material Properties.
 [Sansar export](#sansar-export) stitches each fastened pair at the nearest
-cloth points. The textures show the button and buttonhole. A fastened button
-appears on the piece carrying its hole.
+cloth points. The textures show the button and buttonhole with the finish
+from their material slots. A fastened button appears on the piece carrying its hole.
 
 ## Hardware
 
@@ -2186,10 +2187,11 @@ are skipped with a message. Unsupported materials use the plain fabric color.
 Buttons, buttonholes, hardware, piping and binding bake into the color,
 normal and metallic-roughness images. The details bend with the cloth.
 Check small parts at the intended viewing distance. Anything hanging beyond
-an edge is cut off, and inside details also show outside. Hardware uses the
-constant Base Color, Roughness and Metallic on a Principled shader or the
-material's viewport values. Images and shader effects on the hardware and
-prints on the trims are lost. Missing meshes get a warning.
+an edge is cut off, and inside details also show outside. Hardware and button
+parts use constant Base Color, Roughness and Metallic values from the
+Principled shader connected to the active material output, or the material's
+viewport values. Images and shader effects on these parts and prints on the
+trims are lost. Missing meshes get a warning.
 
 Export reports the omitted geometry and hardware weight by name.
 Zipper parts stay in Blender. It also reports any

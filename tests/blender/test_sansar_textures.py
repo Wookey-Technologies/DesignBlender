@@ -117,6 +117,126 @@ class SansarTexturesTest(unittest.TestCase):
             np.testing.assert_allclose(finish[copper].mean(axis=0), (0, .25, .9), atol=.01)
             self.assertGreater((finish[:, 2] == 0).sum(), 10000)
 
+    def test_sewn_piping_covers_both_panels_even_when_added_on_side_b(self):
+        from designblender.core import document, sewing, trims
+
+        g, a = self.g, self.p
+        b = add_rectangle(g, 'Back', .5, .6)
+        sewing.add_seam(g, [document.Span(a.outline[1].id)], [document.Span(b.outline[3].id, 1, 0)])
+        trims.add_trim(g, [b.outline[3].id], width=.01, color=(1, 0, 0))
+        looks, warnings, textured = sansar_textures.read(self.root, g, [a.id, b.id])
+        self.assertTrue(textured)
+        self.assertFalse(warnings)
+        for index, look in enumerate(looks):
+            mask = np.ones((8, 20), bool)
+            pixels = np.zeros((*mask.shape, 8), np.uint8)
+            offset = (-980 if index == 0 else 0, -600)
+            texture_bake._project(look.details, np.eye(2)*2000, offset, mask, pixels, False)
+            # At two samples per mm each half covers ten pixels.
+            self.assertEqual((pixels[4, :, 0] > 200).sum(), 10)
+        a.state = 'off'
+        self.assertTrue(sansar_textures.matters(self.root, g))
+        self.assertTrue(sansar_textures.read(self.root, g, [b.id])[2])
+        a.state, b.state = 'active', 'off'
+        self.assertTrue(sansar_textures.matters(self.root, g))
+        self.assertTrue(sansar_textures.read(self.root, g, [a.id])[2])
+        g.seams[0].enabled = False
+        self.assertFalse(sansar_textures.matters(self.root, g))
+        self.assertFalse(sansar_textures.read(self.root, g, [a.id])[2])
+
+    def test_buttonhole_on_a_tab_keeps_the_full_garment_thread_width(self):
+        from designblender.core import buttons
+
+        tab = add_rectangle(self.g, 'Tab', .03, .025)
+        buttons.add(self.g, tab.id, (.015, .012), buttonhole=True, length=.015)
+        looks, _, _ = sansar_textures.read(self.root, self.g, [self.p.id, tab.id])
+        (triangles, _), = looks[1].details
+        self.assertAlmostEqual(np.ptp(triangles[:, :, 1]), .0038, places=6)
+
+    def test_replaced_button_finish_follows_a_shared_color_to_the_receiving_piece(self):
+        from designblender.blender import button_mesh
+        from designblender.core import buttons
+
+        g, p = self.g, self.p
+        outer = add_rectangle(g, 'Outer', .4, .5)
+        buttons.add(g, p.id, (.1, .1), color=(1, 0, 0))
+        b = buttons.add(g, p.id, (.2, .2), color=(1, 0, 0))
+        h = buttons.add(g, outer.id, (.12, .25), buttonhole=True)
+        buttons.fasten(g, [b.id], [h.id])
+        store.save(self.root, g)
+        button_mesh.refresh(self.root, g)
+        gold = bpy.data.materials.new('Gold')
+        shader = gold.node_tree.nodes.get('Principled BSDF')
+        shader.inputs['Base Color'].default_value = (1., .7, .04, 1)
+        shader.inputs['Metallic'].default_value = .94
+        shader.inputs['Roughness'].default_value = .23
+        button_mesh.find(self.root).material_slots[0].material = gold
+        button_mesh.refresh(self.root, g)
+        looks, _, _ = sansar_textures.read(self.root, g, [p.id, outer.id])
+        for look in looks:
+            (_, colors), = look.details
+            self.assertTrue(np.any(np.isclose(colors, (1., .7, .04, .23, .94)).all(axis=1)))
+
+    def test_binding_only_fabric_uses_the_requested_colorway_roughness(self):
+        from designblender.blender import colorway_look
+        from designblender.core import colorways, fabrics, trims
+
+        f = fabrics.add_fabric(self.g)
+        trims.add_trim(self.g, [self.p.outline[0].id], kind='binding', width=.012, fabric=f.id)
+        other = colorways.add(self.g, 'Glossy')
+        store.save(self.root, self.g)
+        fabric_look.set_roughness(colorway_look.material(self.root, f.id, other.id), .12)
+        g = colorways.at_colorway(self.g, other.id)
+        looks, _, _ = sansar_textures.read(self.root, g, [self.p.id])
+        (_, colors), = looks[0].details
+        np.testing.assert_allclose(colors[:, 3], .12)
+
+    def test_repeated_studs_share_data_and_use_the_connected_shader(self):
+        from designblender.blender import hardware_mesh
+        from designblender.core import hardware
+
+        stud = bpy.data.meshes.new('Stud')
+        stud.from_pydata([(0, 0, 0), (.02, 0, 0), (0, .02, 0)], [], [(0, 1, 2)])
+        metal = bpy.data.materials.new('Red')
+        tree = metal.node_tree
+        tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = (0, 1, 0, 1)
+        shader = tree.nodes.new('ShaderNodeBsdfPrincipled')
+        shader.inputs['Base Color'].default_value = (1, 0, 0, 1)
+        shader.inputs['Metallic'].default_value = .7
+        tree.links.new(shader.outputs[0], tree.get_output_node('CYCLES').inputs['Surface'])
+        stud.materials.append(metal)
+        key = hardware_mesh.link_mesh(self.root, self.g, stud)
+        item = hardware.add(self.g, self.p.id, key, (.01, .1))
+        hardware.copy_along(self.g, item.id, 15, start=(.04, .1), end=(.46, .1))
+        details = self.look().details
+        self.assertEqual(len(details), 16)
+        for part in details:
+            self.assertIs(part.vertices, details[0].vertices)
+            self.assertIs(part.faces, details[0].faces)
+            self.assertIs(part.finishes, details[0].finishes)
+        mask = np.ones((70, 500), bool)
+        pixels = np.zeros((*mask.shape, 8), np.uint8)
+        with patch.object(texture_bake, '_draw', wraps=texture_bake._draw) as draw:
+            texture_bake._project(details, np.eye(2)*1000, (0, -40), mask, pixels, False)
+        self.assertTrue(all(len(call.args[0]) == 1 for call in draw.call_args_list))
+        self.assertEqual(tuple(pixels[65, 13, :3]), (255, 0, 0))
+        self.assertAlmostEqual(pixels[65, 463, -1] / 255, .7, delta=.005)
+        tree.nodes.remove(shader)
+        metal.diffuse_color = (0., 0., 1., 1.)
+        np.testing.assert_allclose(self.look().details[0].finishes[0, :3], (0, 0, 1))
+
+    def test_frontmost_detail_wins_across_triangle_batches(self):
+        mask = np.ones((4, 4), bool)
+        pixels = np.zeros((*mask.shape, 8), np.uint8)
+        triangle = np.array([[(0., 0, 0), (8, 0, 0), (0, 8, 0)]])
+        triangles = np.repeat(triangle, 16385, axis=0)
+        colors = np.zeros((len(triangles), 5))
+        colors[-1, 1] = 1
+        triangles[0, :, 2] = 1
+        colors[0, 0] = 1
+        texture_bake._project([(triangles, colors)], np.eye(2), (0, 0), mask, pixels, False)
+        self.assertTrue((pixels[:, :, :3] == (255, 0, 0)).all())
+
     def test_topstitching_alone_exports_a_texture_and_leaves_out_the_selected_thread_child(self):
         stitches.add_stitch(self.g, [self.p.outline[0].id], thickness=.001, color=(.8, .2, .1))
         store.save(self.root, self.g)
