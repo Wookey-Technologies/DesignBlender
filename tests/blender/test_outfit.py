@@ -11,10 +11,10 @@ import numpy as np
 from mathutils.bvhtree import BVHTree
 
 import designblender
-from designblender import solver
+from designblender import api, solver
 from designblender.blender import (
     animation, animation_cache, cloth_drag, hardware_mesh, drape_record, drape_run, fit_map, outfit, pin_tools,
-    shape_object, simulate, state, store, surface_parts,
+    shape_object, simulate, start_clearance, state, store, surface_parts,
 )
 from designblender.core import colorways, document, checks, editing, elastic, fabrics, measure, meshing, pins, sewing, sizes
 from designblender.blender.delaunay import cdt
@@ -58,6 +58,55 @@ class OutfitTest(unittest.TestCase):
         for member in run.members:
             drape_run.show(member, positions[member.region], run.runner)
         return run
+
+    def test_sewn_pocket_keeps_contact_on_resume_until_a_garment_moves(self):
+        bpy.ops.mesh.primitive_cube_add(size=1.9)
+        scene = bpy.context.scene
+        scene.designblender.body = bpy.context.object
+        under = document.new_garment("Under")
+        add_rectangle(under, "Panel", .4, .4)
+        under.particle_distance = .04
+        mesh = meshing.build(under, cdt)
+        lower = store.create(bpy.context, under)
+        shape_object.show(lower, mesh, np.column_stack((mesh.rest, np.full(len(mesh.rest), .997))))
+        garment, mesh, points = coupon(spacing=.04)
+        garment.pieces[1].layer = 1
+        coat = store.create(bpy.context, garment)
+        shape_object.show(coat, mesh, points)
+        scene.designblender.garment = coat
+        outfit.order([lower, coat])
+        outfit.choose(coat, lower, 'STILL')
+
+        def drape(still=True, steps=500):
+            with patch.object(start_clearance, "prepare", wraps=start_clearance.prepare) as prepare:
+                reply = api.simulate("Normal", max_steps=steps)
+            if steps == 2:
+                self.assertEqual(reply["result"]["state"], "step_limit", reply)
+            else:
+                self.assertTrue(reply["ok"], reply["problems"])
+            entries, _, combined = prepare.call_args.args
+            first = len(entries[0][1].triangles)
+            self.assertEqual(combined.locked[combined.garments[0]].all(), still)
+            self.assertEqual(len(set(combined.layers[first:])), 2)
+            return max(combined.layers[:first]) < min(combined.layers[first:])
+
+        self.assertTrue(drape())
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "pocket.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            self.assertFalse(drape(steps=2))
+            self.assertFalse(drape())
+            scene = bpy.context.scene
+            for obj in (scene.designblender.body, bpy.data.objects["Under"], scene.designblender.garment):
+                obj.location.x += 2
+            self.assertFalse(drape())
+            outfit.choose(scene.designblender.garment, bpy.data.objects["Under"], 'SIMULATE')
+            self.assertFalse(drape(still=False, steps=2))
+            self.assertFalse(drape(still=False))
+            bpy.ops.wm.open_mainfile(filepath=path)
+        bpy.data.objects["Under"].location.z -= .001
+        self.assertTrue(drape())
 
     def test_rejected_pocket_outfit_keeps_every_patterns_size_transform_and_mesh(self):
         g, _, _ = coupon()

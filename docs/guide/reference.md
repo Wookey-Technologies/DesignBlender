@@ -937,6 +937,12 @@ The order is shared across the scene; participation choices belong to the active
 garment. Choices are saved on the Empties, including through renaming and
 save/reopen. A deleted garment is simply left out.
 
+When cloth with a layered, sewn-on piece settles over **Keep Still** garments,
+Blender remembers how the surfaces fit together. If you resume that drape
+with the same fit, the cloth stays in contact while the sewn-on piece keeps
+its own layer. Moving one garment separately makes the solver arrange the
+layers again.
+
 The solver tries to separate crossed starting layers. If a fold cannot be
 untangled, the message names the garments: move them apart and try again.
 The same controls work with any body, including non-human bodies, or no body.
