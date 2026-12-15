@@ -86,6 +86,18 @@ class ExportTest(unittest.TestCase):
                 np.testing.assert_allclose(turned.positions, np.column_stack(axes))
                 np.testing.assert_array_equal(turned.corner_rest, kept.corner_rest)
 
+    def test_diagonal_facing_turns_the_drape_without_scaling_it(self):
+        g, mesh, pos = garment()
+        kept = v2.prepare(g, mesh, pos, facing='+Y')
+        x, y, z = kept.positions.T
+        turned = v2.prepare(g, mesh, pos, facing=(3, -4))
+        np.testing.assert_allclose(turned.positions, np.column_stack(((-4*x - 3*y)/5, (3*x - 4*y)/5, z)),
+                                   atol=1e-12)
+        np.testing.assert_array_equal(turned.corner_rest, kept.corner_rest)
+        for bad in ((0, 0), (1, float('nan'))):
+            with self.assertRaisesRegex(ValueError, 'horizontal'):
+                v2.prepare(g, mesh, pos, facing=bad)
+
     def test_piece_local_rest_shrink_grain_and_steam_are_independent(self):
         g, mesh, pos = garment()
         p = g.pieces[0]

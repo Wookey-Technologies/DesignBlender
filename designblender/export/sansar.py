@@ -31,9 +31,16 @@ class ExportError(ValueError):
 def facing_axes(facing):
     """Blender directions that become Sansar's right and front axes."""
     fronts = {'-Y': (0, -1), '+Y': (0, 1), '-X': (-1, 0), '+X': (1, 0)}
-    if facing not in fronts:
+    if isinstance(facing, (tuple, list)) and len(facing) == 2:
+        x, y = facing
+        length = math.hypot(x, y)
+        if not math.isfinite(length) or length < 1e-7:
+            raise ExportError('Choose a horizontal facing direction.')
+        x, y = x / length, y / length
+    elif isinstance(facing, str) and facing in fronts:
+        x, y = fronts[facing]
+    else:
         raise ExportError('Choose -Y, +Y, -X or +X for facing.')
-    x, y = fronts[facing]
     return np.array(((y, -x), (x, y)))
 
 

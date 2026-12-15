@@ -59,23 +59,207 @@ class OutfitTest(unittest.TestCase):
             drape_run.show(member, positions[member.region], run.runner)
         return run
 
-    def test_sewn_pocket_keeps_contact_on_resume_until_a_garment_moves(self):
+    def panel(self, name, height):
+        garment = document.new_garment(name)
+        add_rectangle(garment, "Panel", .4, .4)
+        garment.particle_distance = .04
+        mesh = meshing.build(garment, cdt)
+        root = store.create(bpy.context, garment)
+        shape_object.show(root, mesh, np.column_stack((mesh.rest, np.full(len(mesh.rest), height))))
+        return root
+
+    def pocket_outfit(self, heights=(.997,)):
         bpy.ops.mesh.primitive_cube_add(size=1.9)
         scene = bpy.context.scene
         scene.designblender.body = bpy.context.object
-        under = document.new_garment("Under")
-        add_rectangle(under, "Panel", .4, .4)
-        under.particle_distance = .04
-        mesh = meshing.build(under, cdt)
-        lower = store.create(bpy.context, under)
-        shape_object.show(lower, mesh, np.column_stack((mesh.rest, np.full(len(mesh.rest), .997))))
+        lower = [self.panel(name, z) for name, z in zip(("Under", "Middle"), heights)]
         garment, mesh, points = coupon(spacing=.04)
         garment.pieces[1].layer = 1
         coat = store.create(bpy.context, garment)
         shape_object.show(coat, mesh, points)
         scene.designblender.garment = coat
-        outfit.order([lower, coat])
-        outfit.choose(coat, lower, 'STILL')
+        outfit.order([*lower, coat])
+        for root in lower:
+            outfit.choose(coat, root, 'STILL')
+        return *lower, coat
+
+    def settle(self):
+        reply = api.simulate("Normal", max_steps=500)
+        self.assertTrue(reply["ok"], reply["problems"])
+
+    def restart_levels(self):
+        with patch.object(start_clearance, "prepare", wraps=start_clearance.prepare) as prepare:
+            reply = api.simulate("Normal", max_steps=2)
+        self.assertEqual(reply["result"]["state"], "step_limit", reply)
+        entries, _, combined = prepare.call_args.args
+        return np.split(combined.layers, np.cumsum([len(d.triangles) for _, d, _ in entries])[:-1])
+
+    def test_resuming_a_coat_still_pushes_the_middle_panel_outside_the_inner_one(self):
+        inner, middle, coat = self.pocket_outfit((.980, .970))
+        self.settle()
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "order.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        middle = bpy.data.objects["Middle"]
+        outfit.choose(state.root(bpy.context), middle, 'SIMULATE')
+        self.settle()
+        self.assertGreater(shape_object.read(shape_object.find(middle)).positions[:, 2].min(), .980)
+
+    def settle_stack(self, include_inner):
+        inner, middle, coat = self.pocket_outfit((.970, .997))
+        scene = bpy.context.scene
+        scene.designblender.garment = middle
+        outfit.choose(middle, inner, 'STILL')
+        outfit.choose(middle, coat, 'IGNORE')
+        self.settle()
+        scene.designblender.garment = coat
+        if not include_inner:
+            outfit.choose(coat, inner, 'IGNORE')
+        self.settle()
+        for other in (inner, middle):
+            outfit.choose(coat, other, 'SIMULATE')
+        return self.restart_levels()
+
+    def test_only_a_stack_settled_together_can_share_contact(self):
+        low, mid, high = self.settle_stack(include_inner=True)
+        self.assertEqual(low.max(), mid.min())
+        self.assertEqual(mid.max(), high.min())
+        self.assertGreater(high.max(), high.min())
+
+    def test_overlapping_contact_pairs_do_not_merge_all_three_garments(self):
+        low, mid, high = self.settle_stack(include_inner=False)
+        self.assertLess(low.max(), mid.min())
+        self.assertEqual(mid.max(), high.min())
+        self.assertGreater(high.max(), high.min())
+
+    def test_plain_outer_panel_keeps_contact_after_saving_a_short_stop(self):
+        inner = self.panel("Inner", .97)
+        lower, upper = self.panel("Lining", .997), self.panel("Shell", 1.)
+        scene = bpy.context.scene
+        outfit.order([inner, lower, upper])
+        scene.designblender.garment = lower
+        outfit.choose(lower, inner, 'STILL')
+        outfit.choose(lower, upper, 'IGNORE')
+        self.settle()
+        scene.designblender.garment = upper
+        outfit.choose(upper, inner, 'STILL')
+        outfit.choose(upper, lower, 'STILL')
+        self.settle()
+        low, mid, high = self.restart_levels()
+        self.assertEqual(low.max(), mid.min())
+        self.assertEqual(mid.max(), high.min())
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "stopped.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            low, mid, high = self.restart_levels()
+            self.assertEqual(low.max(), mid.min())
+            self.assertEqual(mid.max(), high.min())
+
+    def test_contact_survives_switching_which_moving_garment_is_active(self):
+        inner, coat = self.pocket_outfit()
+        self.settle()
+        for active, other in ((inner, coat), (coat, inner), (inner, coat)):
+            bpy.context.scene.designblender.garment = active
+            outfit.choose(active, other, 'SIMULATE')
+            low, high = self.restart_levels()
+            self.assertEqual(low.max(), high.min())
+            self.assertGreater(high.max(), high.min())
+
+    def test_changing_pressure_inside_does_not_reopen_the_outer_pair(self):
+        inner, middle, coat = self.pocket_outfit((.970, .997))
+        self.settle()
+        g = store.load(inner)
+        g.pieces[0].pressure = -1
+        store.save(inner, g)
+        bpy.context.scene.designblender.garment = inner
+        for other in (middle, coat):
+            outfit.choose(inner, other, 'STILL')
+        self.restart_levels()
+        self.assertLess(shape_object.read(shape_object.find(inner)).positions[:, 2].min(), .970)
+        bpy.context.scene.designblender.garment = coat
+        low, mid, high = self.restart_levels()
+        self.assertLess(low.max(), mid.min())
+        self.assertEqual(mid.max(), high.min())
+
+    def test_pressure_edit_under_a_settled_stack_keeps_contact_without_writing_to_still_meshes(self):
+        inner, middle, coat = self.pocket_outfit((.970, .997))
+        scene = bpy.context.scene
+        scene.designblender.garment = middle
+        outfit.choose(middle, inner, 'STILL')
+        outfit.choose(middle, coat, 'IGNORE')
+        self.settle()
+        scene.designblender.garment = coat
+        self.settle()
+
+        def records():
+            return [shape_object.find(r).data['designblender_worn_over'].to_dict() for r in (middle, coat)]
+
+        saved = records()
+        g = store.load(inner)
+        g.pieces[0].pressure = -.05
+        store.save(inner, g)
+        scene.designblender.garment = inner
+        for other in (middle, coat):
+            outfit.choose(inner, other, 'STILL')
+        self.settle()
+        self.assertLess(shape_object.read(shape_object.find(inner)).positions[:, 2].min(), .970)
+        self.assertEqual(saved, records())
+        scene.designblender.garment = coat
+        low, mid, high = self.restart_levels()
+        self.assertEqual(low.max(), mid.min())
+        self.assertEqual(mid.max(), high.min())
+
+    def test_animation_starts_with_the_same_contact_as_simulate_too(self):
+        lower, coat = self.pocket_outfit()
+        self.settle()
+        outfit.choose(coat, lower, 'SIMULATE')
+        settings = bpy.context.scene.designblender_simulation
+        settings.start_frame, settings.end_frame = 1, 2
+        job = animation.Job(bpy.context)
+        try:
+            first = len(shape_object.find(lower).data.polygons)
+            levels = job.combined.layers
+            self.assertEqual(max(levels[:first]), min(levels[first:]))
+            self.assertEqual(len(set(levels[first:])), 2)
+            from test_animation_outfit import complete
+            self.assertEqual(complete(job), 'Animation complete')
+            self.assertEqual(job.completed, 2)
+            self.assertTrue(all(r['inside'] == r['crossings'] == 0 for r in job.reports))
+        finally:
+            job.close('Cleanup', keep=False)
+
+    def test_library_mesh_contains_only_contact_hashes_and_relative_frames(self):
+        inner, middle, coat = self.pocket_outfit((.970, .997))
+        self.settle()
+        mesh = shape_object.find(coat).data
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "coat.blend")
+            bpy.data.libraries.write(path, {mesh})
+            with bpy.data.libraries.load(path) as (source, targets):
+                self.assertEqual(source.objects, [])
+                targets.meshes = source.meshes
+            saved = targets.meshes[0]["designblender_worn_over"].to_dict()
+            self.assertEqual(set(saved), {"key", "contacts"})
+            self.assertEqual(len(saved["contacts"]), 2)
+            for item in saved["contacts"]:
+                self.assertEqual(set(item), {"key", "frame"})
+                self.assertEqual(len(item["key"]), 64)
+                self.assertEqual(len(item["frame"]), 16)
+
+    def test_ignoring_first_of_two_identical_panels_keeps_second_contact(self):
+        inner, middle, coat = self.pocket_outfit((.970, .997))
+        self.settle()
+        outfit.choose(coat, inner, 'IGNORE')
+        low, high = self.restart_levels()
+        self.assertEqual(low.max(), high.min())
+        middle.location.z -= .001
+        low, high = self.restart_levels()
+        self.assertLess(low.max(), high.min())
+
+    def test_sewn_pocket_keeps_contact_on_resume_until_a_garment_moves(self):
+        lower, coat = self.pocket_outfit()
 
         def drape(still=True, steps=500):
             with patch.object(start_clearance, "prepare", wraps=start_clearance.prepare) as prepare:

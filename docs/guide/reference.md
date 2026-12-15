@@ -937,11 +937,14 @@ The order is shared across the scene; participation choices belong to the active
 garment. Choices are saved on the Empties, including through renaming and
 save/reopen. A deleted garment is simply left out.
 
-When cloth with a layered, sewn-on piece settles over **Keep Still** garments,
-Blender remembers how the surfaces fit together. If you resume that drape
-with the same fit, the cloth stays in contact while the sewn-on piece keeps
-its own layer. Moving one garment separately makes the solver arrange the
-layers again.
+When one garment settles over another, Blender remembers the fit. On the
+next **Simulate** or **Simulate Animation**, neighboring garments that
+still fit together can stay in contact without opening a new gap. This
+also works after **Stop**, with **Simulate Too**, or after moving the
+outfit together. For three or more garments to move on one layer, each
+must have settled over every garment below it on that layer. Otherwise
+the outermost matching pair takes priority. A pocket keeps its own layer.
+Moving one garment separately makes the solver arrange that pair again.
 
 The solver tries to separate crossed starting layers. If a fold cannot be
 untangled, the message names the garments: move them apart and try again.

@@ -2,9 +2,11 @@
 """Draft, sew and export the cat lounge set on the Female mannequin."""
 
 import argparse
+from importlib import import_module
 import math
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 import bpy
@@ -15,12 +17,17 @@ sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE))
 
 import art
-import designblender
-from designblender import api
-from designblender.blender import fabric_look, fabric_maps, graphic_look, outfit, shape_object, state, store, surface_parts
-from designblender.core import (attachments, document, editing, elastic, fabrics, graphics,
-                                lines, puckering, sewing, stitches)
-from designblender.core.document import Guide, Placement, Span
+
+# The selection must belong to the same package as the registered operators.
+operator = getattr(bpy.types, "DESIGNBLENDER_OT_add_layer_inside", None)
+__package__ = operator.__module__.rsplit(".", 2)[0] if operator else "designblender"
+designblender = import_module(__package__)
+from . import api
+from .blender import (fabric_look, fabric_maps, graphic_look, outfit, shape_object,
+                      starter_tools, state, store, surface_parts)
+from .core import (attachments, document, editing, elastic, fabrics, graphics,
+                   lines, puckering, sewing, starters, stitches)
+from .core.document import Guide, Placement, Span
 
 
 def require(reply):
@@ -45,10 +52,13 @@ def facing():
                        ("-X", (-1, 0, 0)), ("+X", (1, 0, 0))):
         if front.dot(Vector(axis)) > .99999:
             return name
-    raise ValueError("Turn the mannequin to face along X or Y before exporting to Sansar")
+    return (front.x, front.y)
 
 
 def start(starter, placement, **measurements):
+    if placement == "cursor":
+        # Draft at one size, then scale the finished cut and its holds together.
+        measurements = {**starters.default_measurements(starter), **measurements}
     require(api.new_garment(starter, measurements, placement=placement))
     return store.load(current())
 
@@ -84,13 +94,17 @@ def trousers(placement="guides"):
                 low, high = high, low
             editing.set_handles(g, e.id, low, high)
         lower_hem(g, p, .023)
-    # The fitted starter already holds all four waist edges.
+    waist = [p.outline[3].id for p in g.pieces]
+    if placement == "cursor":
+        attachments.add_attachment(g, waist, "waist").width = .02
     hems = [p.outline[0].id for p in g.pieces]
     attachments.add_attachment(g, hems, "ankles").width = .012
     elastic.set_edges(g, hems, relaxed=50, strength=10)
-    elastic.set_edges(g, [p.outline[3].id for p in g.pieces], relaxed=82, strength=7)
+    elastic.set_edges(g, waist, relaxed=82, strength=7)
     # Let the cloth grow on the leg, then hold it out with a little pressure.
     elastic.set_pieces(g, [p.id for p in g.pieces], pressure=1.5, shrink_weft=-6, shrink_warp=-10)
+    if placement == "cursor":
+        editing.scale_garment(g, starter_tools._body_scale(bpy.context))
     return g
 
 
@@ -113,11 +127,14 @@ def shrug(placement="guides"):
     editing.delete_pieces(g, [pieces["Hem Band"].id])
     front = pieces["Left Front"]
     center = front.outline[5]
-    # Join the throat. Sweep the front hem out around the bust.
-    editing.split_edge(g, center.id, .4)
-    editing.set_point_position(g, front.outline[0].start, (-.008, -.155))
-    curve(g, front.outline[6], (.09, 0), (0, .115))
-    sewing.add_seam(g, [Span(center.id)], [Span(pieces["Right Front"].outline[5].id)])
+    # Sew above and below the keyhole. Raise the hem clear of the chest print.
+    x, y = front.points[center.end]
+    editing.set_point_position(g, center.end, (x + .038, y + .032))
+    editing.split_edge(g, center.id, .34)
+    editing.split_edge(g, front.outline[6].id, .76)
+    curve(g, front.outline[6], (.075, 0), (.055, 0))
+    for i in (5, 7):
+        sewing.add_seam(g, [Span(front.outline[i].id)], [Span(pieces["Right Front"].outline[i].id)])
     # Keep the starter's raised crown and scoop the opening away from the cheeks.
     editing.set_handles(g, pieces["Left Hood"].outline[3].id, (.026, -.095), (.021, .095))
     # Taper the center strip over the brow. The other corner follows by symmetry.
@@ -136,6 +153,8 @@ def shrug(placement="guides"):
     cuffs = [p.outline[0].id for p in g.pieces if p.name.endswith("Cuff")]
     elastic.set_edges(g, cuffs, relaxed=78, strength=5)
     attachments.add_attachment(g, cuffs, "wrists").width = .022
+    if placement == "cursor":
+        editing.scale_garment(g, starter_tools._body_scale(bpy.context))
     return g
 
 
@@ -233,10 +252,6 @@ def line_hood(g):
     lining = [p.id for p in g.pieces if p.name.endswith("Lining")]
     elastic.set_pieces(g, lining, shrink_warp=4, shrink_weft=3)
     store.save(current(), g)
-    # Only the bodice touches the shrug during sewing.
-    for other in store.roots(bpy.context.scene):
-        if other.name in ("Balloon trousers", "Side tie"):
-            outfit.choose(current(), other, "IGNORE")
     state.selection.clear()
 
 
@@ -262,21 +277,23 @@ def sash():
     front = g.pieces[0]
     turn = Quaternion((0, 0, 1), angle)
 
-    def place(p, x, y, z, layer):
+    # Start the ties in front of the band so they can fold together
+    # without opening a new gap at the stitches.
+    def place(p, x, y, z):
         pos = Vector((0, .014, 1.161)) + turn @ Vector((x, y, z))
         p.placement = Placement(location=tuple(pos), rotation=tuple(turn @ Quaternion((1, 0, 0), math.pi / 2)))
-        p.layer = layer
+        p.layer = front.layer
 
     for name, x, length in [("Long tail", -.024, .645), ("Short tail", .024, .497)]:
         cx = -.32 if x < 0 else -.2
         p = editing.add_polygon(g, name, [(cx - .032, -length), (cx + .032, -length + .027),
                                           (cx + .021, 0), (cx - .021, 0)])
-        place(p, x * 1.6, -.215, .008 - length / 2, 3)
+        place(p, x * 1.6, -.215, .008 - length / 2)
         join_to_line(g, front, p.outline[2], (x + .021, .008), (x - .021, .008))
         topstitch(g, p.outline[:2] + p.outline[-1:])
     # Gather a strip across the tail heads, then loop the tie over its middle.
     bow = editing.add_rectangle(g, "Bow", (-.088, .08), (.088, .160))
-    place(bow, 0, -.237, 0, 4)
+    place(bow, 0, -.237, 0)
     bow.particle_distance = .01
     bow.interfacing = document.Interfacing(1.1, 8)
     join_to_line(g, front, bow.outline[1], (.055, -.039), (.061, .039))
@@ -287,7 +304,7 @@ def sash():
     topstitch(g, [bow.outline[0], bow.outline[2]])
     knot = editing.add_rectangle(g, "Knot wrap", (.12, .08), (.178, .168))
     # Let the sewn loop and bow fold together when the drape restarts.
-    place(knot, 0, -.267, 0, bow.layer)
+    place(knot, 0, -.267, 0)
     knot.particle_distance = .008
     knot.interfacing = document.Interfacing(1.1, 15)
     knot.shrink_warp = -22
@@ -318,18 +335,18 @@ def decorate(paths):
         for x, y, angle in ((.021, -.02, 17), (.069, -.116, -14), (-.022, -.143, -19)):
             print_on("Front Right", "paw", x, y, .056, angle)
     if "Center front" in pieces:
-        print_on("Center front", "cat", .005, .068, .074, -12)
+        print_on("Center front", "cat", .005, .050, .074, -12)
     if "Long tail" in pieces:
         for i in range(3):
             print_on("Long tail", "paw", .006 * (-1)**i, -.22 + .058 * i, .034, (-1)**i * 18)
     if "Left Sleeve" in pieces:
-        # The sleeves fold differently. Put the left cat between the paws.
+        # Keep the cats above the elbow folds, between the paws.
         print_on("Left Sleeve", "cat", -.097, .067, .08, 10)
         print_on("Left Sleeve", "paw", -.092, 0, .046, -14)
         print_on("Left Sleeve", "paw", -.09, .14, .046, 18)
-        print_on("Right Sleeve", "cat", .094, .017, .081, -10)
-        print_on("Right Sleeve", "paw", .094, .082, .048, 14)
-        print_on("Right Sleeve", "paw", .09, .136, .048, -18)
+        print_on("Right Sleeve", "cat", .094, .077, .081, -10)
+        print_on("Right Sleeve", "paw", .094, .008, .048, 14)
+        print_on("Right Sleeve", "paw", .09, .150, .048, -18)
         print_on("Left Hood", "paw", -.038, .014, .051, -16)
         print_on("Right Hood", "paw", .038, .014, .051, 16)
 
@@ -410,9 +427,12 @@ def studio(folder, samples=24):
         bpy.ops.render.render(write_still=True)
 
 
-def drape(g, images, quality="Normal"):
+def drape(g, images, quality="Normal", *, ignore=()):
     print(f"Sewing {g.name}", flush=True)
     apply(g)
+    for other in store.roots(bpy.context.scene):
+        if other != current():
+            outfit.choose(current(), other, "IGNORE" if other in ignore else "STILL")
     decorate(images)
     run = require(api.simulate(quality))
     print(f"{g.name} settled in {run['steps']} steps", flush=True)
@@ -479,14 +499,21 @@ def check_saved_outfit(path):
     require(api.check())
     print(f"Side tie settled again in {run['steps']} steps", flush=True)
 
-    # Opening a fresh gap over the bodice can catch a fold under the arm.
+    # Save a short stop separately to catch folds that fail on the next start.
     bpy.ops.wm.open_mainfile(filepath=str(path))
     bpy.context.scene.designblender.garment = bpy.data.objects["Cat shrug"]
-    reply = api.simulate("Normal", max_steps=2)
-    if reply['result']['state'] != 'step_limit':
-        require(reply)
-    require(api.check())
-    print("Cat shrug restarted over the bodice", flush=True)
+    with tempfile.TemporaryDirectory() as directory:
+        stopped = str(Path(directory) / "stopped.blend")
+        for attempt in range(2):
+            if attempt:
+                bpy.ops.wm.open_mainfile(filepath=stopped)
+            reply = api.simulate("Normal", max_steps=2)
+            if not reply["result"] or reply["result"]["state"] != "step_limit":
+                require(reply)
+            require(api.check())
+            if not attempt:
+                bpy.ops.wm.save_as_mainfile(filepath=stopped, relative_remap=False)
+    print("Cat shrug restarted before and after saving a short stop", flush=True)
 
 
 def remove_pressure_and_elastic(g):
@@ -506,7 +533,10 @@ def build(folder, *, sansar_preview=False):
         g = make()
         if sansar_preview:
             remove_pressure_and_elastic(g)
-        garments[make.__name__] = drape(g, images)
+        # In the loose preview sew the shrug over just the bodice.
+        # Check the finished drape with all four garments present.
+        ignore = (garments["trousers"], garments["sash"]) if sansar_preview and make is shrug else ()
+        garments[make.__name__] = drape(g, images, ignore=ignore)
 
     # Include all three other garments when checking each drape.
     wear_together(garments.values())
@@ -546,9 +576,11 @@ if __name__ == "__main__":
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     started = time.monotonic()
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    designblender.register()
+    if not operator:
+        designblender.register()
     try:
         build(args.output.expanduser().resolve(), sansar_preview=args.sansar_preview)
         print(f"Built the set in {time.monotonic() - started:.1f} seconds")
     finally:
-        designblender.unregister()
+        if not operator:
+            designblender.unregister()

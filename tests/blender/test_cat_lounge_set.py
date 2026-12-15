@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-import io
+import importlib.util
 import math
 from pathlib import Path
 import runpy
@@ -9,9 +9,8 @@ import unittest
 from unittest.mock import patch
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 import numpy as np
-import zstandard
 
 import designblender
 from designblender import api
@@ -20,14 +19,37 @@ from designblender.export import sansar_glb, sansar_v2_check
 from docs.agents import sample_bodies
 
 
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "examples/cat-lounge-set/build.py"
+check_private_paths = runpy.run_path(str(ROOT / "test-garments/private_paths.py"))["check_private_paths"]
+
+
+class ExtensionTest(unittest.TestCase):
+    def test_manual_shrug_uses_the_registered_extensions_selection(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        import bl_ext.user_default
+        name = "bl_ext.user_default.designblender"
+        spec = importlib.util.spec_from_file_location(name, ROOT / "designblender/__init__.py")
+        addon = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {name: addon}), patch.object(sys, "path", sys.path.copy()):
+            spec.loader.exec_module(addon)
+            addon.register()
+            try:
+                ex = runpy.run_path(str(SCRIPT))
+                self.assertIs(ex["designblender"], addon)
+                ex["apply"](ex["shrug"](placement="cursor"))
+                self.assertEqual(len(ex["store"].load(ex["current"]()).pieces), 13)
+            finally:
+                addon.unregister()
+
+
 class CatLoungeSetTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()
         self.addCleanup(designblender.unregister)
-        script = Path(__file__).resolve().parents[2] / "examples/cat-lounge-set/build.py"
         with patch.object(sys, "path", sys.path.copy()):
-            self.example = runpy.run_path(str(script))
+            self.example = runpy.run_path(str(SCRIPT))
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_occupied_folder_keeps_original_files(self):
@@ -72,12 +94,76 @@ class CatLoungeSetTest(unittest.TestCase):
         ex = self.example
         animal, _ = sample_bodies.animal()
         ex["require"](api.use_body(animal))
-        for i, (name, count) in enumerate((("trousers", 4), ("shrug", 13))):
-            bpy.context.scene.cursor.location = (3 + i, 0, 0)
-            ex["apply"](ex[name](placement="cursor"))
-            root = ex["current"]()
-            self.assertEqual(len(store.load(root).pieces), count)
-            self.assertGreater(shape_object.read(shape_object.find(root)).positions[:, 0].min(), 2)
+        spacing = {}
+        for scale in (1., .25, 2.):
+            animal.scale = (scale,) * 3
+            bpy.context.view_layer.update()
+            for i, (name, count) in enumerate((("trousers", 4), ("shrug", 13))):
+                with self.subTest(scale=scale, pattern=name):
+                    bpy.context.scene.cursor.location = (3 + i, 0, 0)
+                    ex["apply"](ex[name](placement="cursor"))
+                    root = ex["current"]()
+                    g = store.load(root)
+                    self.assertEqual(len(g.pieces), count)
+                    self.assertGreater(shape_object.read(shape_object.find(root)).positions[:, 0].min(), 2)
+                    self.assertAlmostEqual(g.particle_distance, spacing.setdefault(name, g.particle_distance) * scale)
+                    if name == "trousers":
+                        ex["remove_pressure_and_elastic"](g)
+                        for region, index in (("waist", 3), ("ankles", 0)):
+                            held = {s.edge for a in g.attachments if a.enabled and a.region == region for s in a.spans}
+                            self.assertEqual(held, {p.outline[index].id for p in g.pieces})
+
+    def test_ties_start_outside_the_sash_without_separate_contact_layers(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="female"))
+        g = ex["sash"]()
+        ex["apply"](g)
+        mesh = shape_object.read(shape_object.find(ex["current"]()))
+        pieces = {p.name: p for p in g.pieces}
+        normal = Quaternion(pieces["Bow"].placement.rotation) @ Vector((0, 0, 1))
+        self.assertEqual(len({p.layer for p in g.pieces}), 1)
+
+        def depth(piece):
+            index = mesh.pieces.index(pieces[piece].id)
+            return mesh.positions[mesh.vertex_piece == index] @ normal
+
+        for tail in ("Long tail", "Short tail"):
+            self.assertGreater(depth(tail).min(), depth("Sash 1").max())
+            self.assertGreater(depth("Bow").min(), depth(tail).max())
+        self.assertGreater(depth("Knot wrap").min(), depth("Bow").max())
+
+    def test_keyhole_is_open_only_between_two_center_seams(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="female"))
+        ex["apply"](ex["shrug"]())
+        g = store.load(ex["current"]())
+        fronts = [next(p for p in g.pieces if p.name == side + " Front") for side in ("Left", "Right")]
+        joins = [{span.edge for span in seam.a + seam.b} for seam in g.seams if seam.enabled]
+        for index in (5, 7):
+            self.assertIn({p.outline[index].id for p in fronts}, joins)
+        for p in fronts:
+            curve = p.outline[6]
+            self.assertIsNotNone(curve.start_handle)
+            self.assertNotIn(curve.id, set.union(*joins))
+            self.assertEqual(p.outline[7].end, p.outline[0].start)
+
+    def test_diagonal_mannequin_exports_after_draping(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="female"))
+        body = bpy.context.scene.designblender.body
+        body.parent.matrix_world = Matrix.Rotation(math.pi / 4, 4, "Z")
+        bpy.context.view_layer.update()
+        g = ex["corset"]()
+        g.particle_distance = .03
+        ex["apply"](g)
+        ex["require"](api.simulate("Preview"))
+        root = ex["current"]()
+        before = shape_object.read(shape_object.find(root)).positions
+        path = self.folder / "turned.glb"
+        ex["export"](root, path)
+        np.testing.assert_allclose(ex["facing"](), (math.sqrt(.5), -math.sqrt(.5)), atol=1e-6)
+        np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, before)
+        sansar_v2_check.check(path.read_bytes())
 
     def test_preview_still_holds_the_gathers_on_both_sides(self):
         ex = self.example
@@ -129,13 +215,7 @@ class CatLoungeSetTest(unittest.TestCase):
         bpy.context.scene.render.filepath = str(self.folder / "front.png")
         path = self.folder / "cat-lounge-set.blend"
         ex["save_scene"](path)
-        raw = path.read_bytes()
-        if raw.startswith(b'\x28\xb5\x2f\xfd'):
-            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw), read_across_frames=True) as stream:
-                raw = stream.read()
-        self.assertTrue(raw.startswith(b"BLENDER"))
-        for private in (Path.home(), self.folder, Path(__file__).resolve().parents[2]):
-            self.assertFalse(str(private).encode() in raw, private)
+        check_private_paths(path, extra=(self.folder, ROOT))
         moved = self.folder / "moved"
         moved.mkdir()
         path = path.rename(moved / path.name)
@@ -167,6 +247,7 @@ class CatLoungeSetTest(unittest.TestCase):
         with patch.object(blender_api, "_checks", wraps=blender_api._checks) as checks:
             ex["export"](root, path)
             self.assertEqual(checks.call_count, 1)
+        check_private_paths(path, extra=(self.folder, ROOT))
         data = path.read_bytes()
         gltf = sansar_v2_check.check(data)
         cloth = gltf["extensions"]["SANSAR_cloth"]

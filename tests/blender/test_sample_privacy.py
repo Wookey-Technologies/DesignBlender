@@ -46,6 +46,8 @@ class SamplePrivacyTest(unittest.TestCase):
                 # A drive prefix followed by binary float bytes is not a path.
                 path.write_bytes(b'\xbeu:/\xbd\x06\xeaf?')
                 verify.check_private_paths(path)
+                path.write_bytes(b'\x99B:\\i\x94t\x12\x19\x05\xb3\x10\xa8Z:/\r\xb2')
+                verify.check_private_paths(path)
                 path.write_bytes(b'{"uri":"https://example.org/cloth.glb"}')
                 verify.check_private_paths(path)
 

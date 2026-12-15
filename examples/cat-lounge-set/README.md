@@ -19,22 +19,33 @@ by `art.py`. The output folder also has the source PNGs and three 800 px views
 named `front.png`, `side.png` and `back.png`. New animation renders go into
 `renders` beside the scene. The build reopens the file and simulates
 **Side tie** again at **Normal** with the other three garments on **Keep
-Still**. It also restarts **Cat shrug** for two steps to check that the
-underarm folds can move over the bodice. The file keeps the exported pose.
+Still**. It also runs **Cat shrug** for two steps, saves a separate copy,
+reopens it and runs two more steps to check the underarm folds. The
+original file keeps the exported pose.
 
 To see how much fullness comes from the cut, use a second empty directory
 and add `--sansar-preview` after the output path. This removes pressure and
-elastic before sewing. It keeps the body attachments, checks all four
-garments and renders the three views. Use the normal build for the editable
-scene and GLBs. In the preview drape, restarting the shrug over the bodice
-can catch a fold under the arm.
+elastic before sewing. It keeps the body attachments. In this preview the
+shrug settles over just the bodice to keep its folds clear during placement.
+The script then checks all four garments together and renders the three
+views. Use the normal build for the editable scene and GLBs.
 
 The script cuts these patterns for the supplied Female mannequin. To adapt
 the starters to a pose or body without human guides, put the 3D cursor in
-clear space. In Blender's Python, use `apply(trousers(placement="cursor"))`
-or `apply(shrug(placement="cursor"))` from the example. Use **Place Piece**
-and adjust the patterns and openings to fit before simulating. Grading alone
-won't turn these trousers into a four-legged pattern.
+clear space. With the extension enabled, run these lines in Blender's
+Python Console, using the path to this example in your checkout.
+
+```python
+import runpy
+example = runpy.run_path("examples/cat-lounge-set/build.py")
+example["apply"](example["shrug"](placement="cursor"))
+```
+
+For trousers use `example["apply"](example["trousers"](placement="cursor"))`.
+Both patterns scale to the selected body's overall size. The trousers
+include waist and ankle holds even without fitted guides. Use **Place Piece**
+and adjust the patterns, openings and holds to fit before simulating.
+Grading alone won't turn these trousers into a four-legged pattern.
 
 ## Wear the set in Sansar
 
@@ -48,9 +59,10 @@ base female avatar in order, from skin to outside.
 2. `02-corset.glb` has eight interfaced panels ending just above the trousers.
 3. `03-sash.glb` bridges the small waist gap. A short loop over a gathered
    strip forms the knot above two uneven tails on the wearer's left.
-4. `04-shrug.glb` has a raised, lined hood and a curved opening above the
-   bodice. The sleeves get their fullness from the fabric and cut without
-   pressure. Body attachments and elastic hold the rib cuffs to both wrists.
+4. `04-shrug.glb` has a raised, lined hood. The two fronts join above and
+   below the keyhole. The sleeves get their fullness from the fabric and cut
+   without pressure. Body attachments and elastic hold the rib cuffs to both
+   wrists.
 
 The exporter runs **Check Garment** with all four garments visible. Check
 the fit again in the client, especially the gathers at the ankles and wrists

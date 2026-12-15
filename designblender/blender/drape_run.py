@@ -2,19 +2,16 @@
 """One garment's display and saved drape within a simulation."""
 
 from dataclasses import replace
-import hashlib
 from types import SimpleNamespace
 
 import bpy
 import numpy as np
 
 from .. import solver
-from ..core import colorways, layers, retarget, sewing, starter_shirt, steam
+from ..core import colorways, layers, sewing, starter_shirt, steam
 from ..core.meshing import SeamChain
 from ..solver.sewing import cloth_ticks
-from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, seam_view, shape_object, start_clearance, store, tack_body
-
-_WORN_OVER = "designblender_worn_over"
+from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, outfit_contact, seam_view, shape_object, start_clearance, store, tack_body
 
 
 def obstacle(root):
@@ -129,61 +126,8 @@ def resize(run):
                                           run.mesh_data, run.simulated_body, run.data)
 
 
-def _contact_surfaces(run, positions, *, shown=False):
-    """The sewn surface, then the garments it covered, inside first."""
-    yield run.data, positions
-    for name, data, still in run.entries:
-        if name == run.root:
-            break
-        if still:
-            yield data, data.positions
-        else:
-            member = next(m for m in run.members if m.root == name)
-            yield data, member.drag.positions if shown else member.positions
-
-
-def _surface_key(data):
-    digest = hashlib.sha256(data.triangles.tobytes())
-    if len(set(data.layers)) > 1:
-        digest.update(np.asarray(data.layers, dtype=int).tobytes())
-    return digest.hexdigest()
-
-
-def _resume_layers(run):
-    # Opening a fresh gap under an already sewn pocket can turn a fold
-    # through itself. Keep contact only if the whole fit is unchanged.
-    first = run.triangle_region.start
-    if not first or not run.draped or not run.data.surface_names or not run.data.layers:
-        return
-    if any(m.data.layers and m.triangle_region.start < first for m in run.members):
-        return  # Another moving garment needs its own piece order.
-    obj = shape_object.find(bpy.data.objects[run.root])
-    if _WORN_OVER not in obj.data:
-        return
-    saved = iter(obj.data[_WORN_OVER])
-    before, now = [], []
-    for data, points in _contact_surfaces(run, run.positions):
-        key = _surface_key(data)
-        # A garment below may now be hidden or ignored.
-        match = next((item for item in saved if item["key"] == key), None)
-        if match is None or len(match["points"]) != points.size:
-            return
-        before.append(np.asarray(match["points"]).reshape(-1, 3))
-        now.append(points)
-    # Grade Pattern may have moved and scaled the entire outfit together.
-    if retarget.similarity(np.concatenate(before), np.concatenate(now)) is None:
-        return
-    # The support now meets the cloth underneath by ordinary contact.
-    # Keep the sewn-on pieces above it and leave each lock as chosen.
-    levels = run.combined.layers
-    levels[:first] = [min(levels[run.triangle_region])] * first
-    run.resumed_layers = True
-
-
 def _prepare_start(run, bodies):
-    run.resumed_layers = False
-    if len(run.entries) > 1:
-        _resume_layers(run)
+    outfit_contact.resume(run.entries, run.combined, {m.root: m for m in run.members})
     run.blocked_join = start_clearance.prepare(run.entries, bodies, run.combined)
     if not bodies:
         return
@@ -306,20 +250,12 @@ def keep(run, root, obj, factor, settled):
     runner = getattr(run, 'runner', None)
     if runner is None or runner.shown_steps:
         drape_record.write(obj.data, run.simulated_body, positions, settled)
-        if _WORN_OVER in obj.data:
-            del obj.data[_WORN_OVER]
         if settled and unchanged and run.simulated_body is not None:
             if factor != 1:
                 shape = shape_object.read(obj)
             obj.data[drape_record.CLOTH_KEY] = drape_record.cloth_key(root[store.PROPERTY], shape)
-        # Once the layers have settled, Stop must let the next run continue
-        # at the displayed pose, even if this run stopped early.
-        if (unchanged and hasattr(run, 'entries') and run.triangle_region.start
-                and run.data.surface_names and run.data.layers
-                and (run.resumed_layers or (settled and len(run.members) == 1))):
-            obj.data[_WORN_OVER] = [
-                dict(key=_surface_key(data), points=points.ravel().tolist())
-                for data, points in _contact_surfaces(run, shape.positions, shown=True)]
+        if unchanged:
+            outfit_contact.keep(run, obj, settled)
     hold_record.write(obj.data, run.hold_key, run.data, positions)
     return unchanged
 
