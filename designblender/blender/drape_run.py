@@ -14,6 +14,14 @@ from ..solver.sewing import cloth_ticks
 from . import cloth_drag, drape_record, finish_checks, fit, fit_map, hardware_mesh, hold_record, outfit_contact, seam_view, shape_object, start_clearance, store, tack_body
 
 
+def saved_runs(garment, shape):
+    """Stitches on an existing mesh, including seams with a surface gap."""
+    chains = [SeamChain(c['seam'], np.array(c['a'], int), np.array(c['b'], int),
+                        np.array(c['fractions']) if c.get('fractions') is not None else None, c.get('gap', 0))
+              for c in (shape.topology or {}).get('chains', [])]
+    return sewing.sewn_runs(garment, SimpleNamespace(chains=chains))
+
+
 def obstacle(root):
     obj = shape_object.find(root)
     shape_object.check_transform(root)
@@ -25,19 +33,16 @@ def obstacle(root):
     assigned = [next(i for i, f in enumerate(fabrics) if f.id == (p.fabric or garment.default_fabric)) for p in pieces]
     owners = shape.vertex_piece[shape.triangles[:, 0]]
     rest, unit = solver.flat_layout(shape)
-    chains = [SeamChain(c['seam'], np.array(c['a'], int), np.array(c['b'], int),
-                        np.array(c['fractions']) if c.get('fractions') is not None else None, c.get('gap', 0))
-              for c in (shape.topology or {}).get('chains', [])]
-    chains = sewing.sewn_runs(garment, SimpleNamespace(chains=chains))
+    chains = saved_runs(garment, shape)
     solver.check_sewing(garment, shape, chains)
     # Locked surface stitches cannot close at a different garment's thickness.
-    chains = [c for c in chains if not c.gap]
-    sewn = [(c.a, c.b) for c in chains]
+    joins = [c for c in chains if not c.gap]
+    sewn = [(c.a, c.b) for c in joins]
     levels = layers.contact_layers(garment, pieces)
     data = solver.ClothInput(shape.positions, rest, shape.triangles, shape.rest[shape.triangles],
         np.ones(len(rest), bool),
         sewn, fabrics, np.asarray(assigned)[owners],
-        layers=[levels[i] for i in owners], seam_info=solver.seam_information(garment, chains),
+        layers=[levels[i] for i in owners], seam_info=solver.seam_information(garment, joins),
         _pattern_unit=unit)
     return SimpleNamespace(root=root.name, root_uid=root.session_uid, shape=obj.name,
         mesh=obj.data.session_uid, count=len(rest), saved=root[store.PROPERTY], data=data,
@@ -168,6 +173,10 @@ def begin(run, bodies):
     run.shape, run.mesh, run.count = obj.name, obj.data.session_uid, len(obj.data.vertices)
     run.shape_matrix = shape_object.world_matrix(obj)
     run.sewing = seam_view.Display(root, obj, run.garment, run.mesh_data, run.positions)
+    # A single garment shares its input with the worker. Replacing the
+    # displayed Steam metric must leave the worker's starting metric intact.
+    if getattr(run, 'combined', None) is run.data:
+        run.data = replace(run.data)
     run.fit_display = fit_map.Display(root, obj, run.data, run.mesh_data, run.positions, bodies)
     if run.pending:
         run.sewing.mesh_uid = None
@@ -198,11 +207,24 @@ class Hand:
         self.runner.release()
 
 
-def attach(run, runner, region):
+def attach(run, runner):
     run.runner = runner
-    run.region = region
-    run.drag = cloth_drag.Drag(runner if region.start == 0 else Hand(runner, region.start),
+    run.drag = cloth_drag.Drag(runner if run.region.start == 0 else Hand(runner, run.region.start),
                                run.mesh_data, run.data.locked, run.positions)
+
+
+def storage(members):
+    """Round as shape_object.move and read do, without Blender data on the worker."""
+    frames = [(m.region, np.array(m.shape_matrix, dtype=float)) for m in members]
+
+    def stored(positions):
+        result = positions.copy()
+        for region, world in frames:
+            local = shape_object.to_local(positions[region], world)
+            result[region] = shape_object.to_world(local, world)
+        return result
+
+    return stored
 
 
 def show(run, positions, runner):
@@ -281,12 +303,12 @@ def finish(run, context, factor, settled):
     if hasattr(run, 'seam_owners') and run.runner.error:
         # Check Current Cloth and the recovery controls follow the failed seam.
         from . import simulate
-        for prefix, name in run.seam_owners.items():
-            if run.runner.error.startswith(prefix):
-                owner = bpy.data.objects[name]
-                context.scene.designblender.garment = owner
-                simulate._message_owner = context.scene.session_uid, owner.session_uid
-                break
+        name = getattr(run, 'crossing_owner', None) or next(
+            (name for prefix, name in run.seam_owners.items() if run.runner.error.startswith(prefix)), None)
+        if name:
+            owner = bpy.data.objects[name]
+            context.scene.designblender.garment = owner
+            simulate._message_owner = context.scene.session_uid, owner.session_uid
     root = bpy.data.objects.get(run.root)
     obj = bpy.data.objects.get(run.shape)
     if (root is None or not store.is_root(root)

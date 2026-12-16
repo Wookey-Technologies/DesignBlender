@@ -414,18 +414,27 @@ def _box_pairs(t_min, t_max, groups=None, moving=None):
     return (uniq // m).astype(int), (uniq % m).astype(int)
 
 
+def touching_seams(vertices, chains):
+    """IDs of the sewn runs that touch these faces, once per seam."""
+    points = set(vertices)
+    return list(dict.fromkeys(c.seam for c in chains if hasattr(c, 'seam')
+                              and (not points.isdisjoint(c.a) or not points.isdisjoint(c.b))))
+
+
 def check_cloth_crossings(positions, triangles, seam_chains=(), *, moving=None):
     """Find every cloth crossing, including crossings beside a sewn corner.
 
     `moving` can exclude pairs of fixed triangles, as the solver does.
-    `seam_chains` is retained for callers; touching sewn edges already pass.
+    Named seam chains locate a crossing without exempting sewn corners.
     """
     tris = np.asarray(triangles, int)
     pairs = _crossing_pairs(positions, tris, moving=moving)
     faces = np.unique(pairs)
+    vertices = np.unique(tris[faces])
+    seams = touching_seams(vertices, seam_chains) if len(faces) else []
     return Finding("cloth_crossing", "Cloth crossings",
         f"{len(faces)} crossing cloth triangles ({len(pairs)} pairs)" if len(pairs) else "No crossing cloth triangles",
-        len(faces), np.unique(tris[faces]), faces, detail={"pairs": len(pairs), "face_pairs": pairs})
+        len(faces), vertices, faces, detail={"pairs": len(pairs), "face_pairs": pairs, "seams": seams})
 
 
 def check_surface_crossings(positions, triangles, other_positions, other_triangles, *, moving=None, other_moving=None):
@@ -547,9 +556,14 @@ def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
     crossing = (check_surface_crossings(positions, mesh.triangles, body_vertices, body_triangles, moving=moving)
                 if body_vertices is not None and body_triangles is not None else None)
     surface = oriented_triangles(garment, mesh) if hasattr(mesh, 'vertex_piece') else mesh.triangles
+    cloth = check_cloth_crossings(positions, mesh.triangles, chains, moving=moving)
+    if cloth.detail['seams']:
+        locations = sewing.seam_locations(garment, chains)
+        cloth.message += " at " + ", ".join(locations[sid]['name'] for sid in cloth.detail['seams'])
+        cloth.detail['edges'] = list(dict.fromkeys(e for s in cloth.detail['seams'] for e in locations[s]['edges']))
     return [
         pen,
-        check_cloth_crossings(positions, mesh.triangles, chains, moving=moving),
+        cloth,
         check_open_seams(positions, chains, limit, triangles=mesh.triangles, layers=layers),
         check_seam_lengths(garment, chains, allow_gathers=True),
         check_flipped_seams(positions, surface, chains),

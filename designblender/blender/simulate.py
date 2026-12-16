@@ -290,6 +290,7 @@ class Run:
         fit_map.clear()
         for member in self.members:
             drape_run.begin(member, bodies)
+            member.region = ranges[next(i for i, entry in enumerate(entries) if entry[0] == member.root)]
             member.fit_display.update(bpy.data.objects[member.shape], member.positions, fit[0])
         seam_view._display, fit_map._display = self.sewing, self.fit_display
         seam_view._others = {m.root: m.sewing for m in self.members if m is not self}
@@ -303,10 +304,9 @@ class Run:
                                        0.0 if settings.floor else None, winds=self.winds,
                                        stop_when_settled=settings.stop_when_settled, fit=fit,
                                        substeps=settings.substeps, iterations=settings.iterations,
-                                       still=round(settings.settle, 3) / 100)
+                                       still=round(settings.settle, 3) / 100, stored=drape_run.storage(self.members))
         for member in self.members:
-            region = ranges[next(i for i, entry in enumerate(entries) if entry[0] == member.root)]
-            drape_run.attach(member, self.runner, region)
+            drape_run.attach(member, self.runner)
 
     def _changed(self, context):
         """What changed so that the simulation no longer fits, or None."""
@@ -371,6 +371,10 @@ class Run:
         state.redraw(context)
         if current == "failed":
             error = _runner.error
+            if _runner.steps and _runner.crossing is not None:
+                from . import drape_report
+                self.crossing_owner, self.crossing = drape_report.crossing(self, _runner.crossing)
+                error = self.crossing['message']
             print(f"DesignBlender simulation failed: {error}", flush=True)
             if not _runner.steps:
                 from . import check_tools
@@ -384,7 +388,7 @@ class Run:
             self.report({"ERROR"}, error)
             result = self._finish(context, f"Failed: {error.rstrip('.')}. Stopped")
             from . import check_tools
-            check_tools.simulation_failure(context)
+            check_tools.simulation_failure(context, self)
             return result
         if current == "stopped":
             return self._finish(context, "Stopped")
@@ -471,7 +475,7 @@ def run_to_settled(context, *, max_steps=5000, timeout_s=600):
         else:
             result['problem'] = drape_report.problem(run, status, error, elapsed, timeout_s)
             open_seams = result['problem']['values']['open_seams']
-            if status == 'timeout':
+            if status == 'timeout' or runner.crossing is not None:
                 error = result['problem']['message']
         return dict(result, state=status, settled=run.settled, steps=runner.steps,
                     open_seams=open_seams,
@@ -726,7 +730,7 @@ def _before_replacing_data(*_):
 
 @persistent
 def _before_save(*_):
-    """Write the file as Stop would leave it: one size for the pattern and the drape."""
+    """Save the shown size and pose. Only Stop checks the final drape."""
     if _operator is None or _before_saving:  # saving animation files saves twice
         return
     scene = bpy.data.scenes[_operator.scene]
@@ -740,7 +744,7 @@ def _before_save(*_):
             continue
         _before_saving.append((member, drape_run.before_save(member, saved)))
         drape_run.keep(member, bpy.data.objects[member.root], bpy.data.objects[member.shape],
-                       _runner.shown_scale, _operator.settled)
+                       _runner.shown_scale, settled=False)
 
 
 @persistent

@@ -361,9 +361,11 @@ def _checks(context, root, *, display=False):
             continue
         detail = row["detail"]
         seams = [s[0] if isinstance(s, list) else s for s in detail.get("seams", [])]
-        edges = {span.edge for seam in garment.seams if seam.id in seams for span in seam.a + seam.b}
+        edges = detail.get("edges")
+        if edges is None:
+            edges = sorted({span.edge for seam in garment.seams if seam.id in seams for span in seam.a + seam.b})
         problems.append(_problem(row["kind"], row["message"], pieces=row["pieces"], seams=seams,
-                                 edges=sorted(edges), values=dict(detail, count=row["count"], skipped=row["skipped"])))
+                                 edges=edges, values=dict(detail, count=row["count"], skipped=row["skipped"])))
     present = shape_object.piece_ids(root)
     missing = [p.id for p in garment.pieces if p.state != "off" and p.id not in present]
     if missing:

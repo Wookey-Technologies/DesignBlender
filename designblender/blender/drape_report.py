@@ -5,8 +5,9 @@ import re
 
 import numpy as np
 
+from ..core import checks
 from ..core.seam_gaps import MAX_SEAM_GAP, StallHistory
-from ..core.sewing import seam_locations
+from ..core.sewing import seam_locations, sewn_runs
 from ..solver import sewing
 
 # The runner carries solver errors as text. Read the reported numbers in
@@ -103,6 +104,43 @@ def _timeout(values):
             f"is {worst['gap_mm']:.4g} mm, {trend[worst['closing']]}.")
 
 
+def crossing_location(name, garment, mesh, vertices, chains):
+    """Keep pattern IDs with their garment, even when two patterns use the same IDs."""
+    pieces = [mesh.pieces[i] for i in np.unique(mesh.vertex_piece[vertices])]
+    seams = checks.touching_seams(vertices, chains)
+    locations = seam_locations(garment, chains)
+    edges = list(dict.fromkeys(e for s in seams for e in locations[s]['edges']))
+    named = {p for s in seams for p in locations[s]['pieces']}
+    where = [f"{locations[s]['name']} ({s})" for s in seams]
+    where.extend(garment.piece(pid).name for pid in pieces if pid not in named)
+    return dict(garment=name, pieces=pieces, seams=seams, edges=edges), name + " at " + ", ".join(where)
+
+
+def crossing(run, found):
+    """Locate the final crossing on the original patterns, including Keep Still."""
+    locations, names = [], []
+    owner = None
+    members = {m.root: m for m in [*run.members, *run.obstacles]}
+    offset = 0
+    for name, data, still in run.entries:
+        local = found.vertices - offset
+        offset += len(data.positions)
+        vertices = local[(local >= 0) & (local < len(data.positions))]
+        if not len(vertices):
+            continue
+        if not still and (owner is None or name == run.root):
+            owner = name
+        member = members[name]
+        chains = member.chains if still else sewn_runs(member.garment, member.mesh_data)
+        location, label = crossing_location(name, member.garment, member.mesh_data, vertices, chains)
+        locations.append(location)
+        names.append(label)
+    message = "Cloth still crosses on " + " and ".join(names) + ". Move the pieces apart and simulate again."
+    own = next(row for row in locations if row['garment'] == owner)
+    return owner, dict(code='cloth_crossing', message=message, pieces=own['pieces'], seams=own['seams'],
+                       edges=own['edges'], values=dict(garment=owner, locations=locations))
+
+
 def problem(run, status, error, elapsed, timeout_s):
     rows, locations = _seams(run)
     values = dict(steps=run.runner.steps, open_seams=len(rows), seam_gaps=rows,
@@ -115,6 +153,9 @@ def problem(run, status, error, elapsed, timeout_s):
         message = _timeout(values)
     elif status == 'step_limit':
         values['max_steps'] = run.limit.max_steps
+    elif getattr(run, 'crossing', None):
+        values.update(run.crossing['values'])
+        return dict(run.crossing, values=values)
     elif refusal := getattr(run, 'refusal', None):
         return dict(code=code, message=f"{error} {refusal['message']}", pieces=refusal['pieces'], values=values)
     elif small := _SMALL.search(error):

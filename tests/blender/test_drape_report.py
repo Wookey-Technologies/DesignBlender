@@ -11,7 +11,7 @@ import numpy as np
 
 import designblender
 from designblender import api, solver
-from designblender.blender import cli, outfit, seam_view, shape_object, simulate, store
+from designblender.blender import check_tools, cli, outfit, seam_view, shape_object, simulate, store
 from designblender.blender.delaunay import cdt
 from designblender.core import document, meshing, sewing
 from samples import add_rectangle, two_panels
@@ -195,6 +195,124 @@ class DrapeReportTest(unittest.TestCase):
         self.assertEqual(row['values']['garment'], other.name)
         self.assertEqual(row['values']['gap_mm'], 86)
         self.assertEqual(row['values']['seam_gaps'][0]['garment'], other.name)
+
+    def test_crossing_after_the_last_pass_fails_and_names_the_closed_seam(self):
+        root = self.flat_seam(0.)
+        garment = store.load(root)
+        seam, = garment.seams
+        other = self.flat_seam(0., x=1.)
+        outfit.choose(other, root, 'SIMULATE')
+
+        # Fold the whole back over the front. The two panels overlap only
+        # once Blender rounds away the last few nanometres of space.
+        def folded(limit, count):
+            points = limit.simulation.positions()
+            back = (points[:, 0] > .12) & (points[:, 0] < .3)
+            points[back, 0] = .24 - points[back, 0]
+            points[:, 2] = 1.
+            points[back & (points[:, 0] < .11999), 2] += 1e-8
+            return points
+
+        with patch.object(simulate._StepLimit, 'hang', folded, create=True):
+            reply = api.simulate('Normal')
+        row = self.problem(reply, 'cloth_crossing', count=0)
+        self.assertEqual(reply['result']['state'], 'failed')
+        self.assertFalse(reply['result']['settled'])
+        self.assertEqual(bpy.context.scene.designblender.garment, root)
+        self.assertEqual(row['values']['garment'], root.name)
+        self.assertIn(root.name, row['message'])
+        self.assertIn('Front and Lower back', row['message'])
+        self.assertIn('simulate again', row['message'])
+        self.assertIn(seam.id, simulate.summary(bpy.context))
+        self.assertEqual(row['where']['seams'], [seam.id])
+        self.assertEqual(row['where']['pieces'], [p.id for p in garment.pieces])
+        checked = next(p for p in api.check()['problems'] if p['code'] == 'cloth_crossing')
+        self.assertIn('Front and Lower back', checked['message'])
+        self.assertEqual(checked['where']['seams'], [seam.id])
+
+    def overlap_outfit(self):
+        lining = self.flat_seam(0.)
+        jacket = self.flat_seam(0., x=1.)
+        skirt = self.flat_seam(0., x=2.)
+        outfit.choose(skirt, lining, 'STILL')
+        outfit.choose(skirt, jacket, 'SIMULATE')
+        outfit.choose(jacket, lining, 'IGNORE')
+
+        def overlap(limit, count):
+            points = limit.simulation.positions()
+            points[(points[:, 0] > .9) & (points[:, 0] < 1.3), 0] -= 1
+            points[:, 2] = 0.
+            return points
+
+        with patch.object(simulate._StepLimit, 'hang', overlap, create=True):
+            row = self.problem(api.simulate('Normal'), 'cloth_crossing', count=0)
+        return jacket, lining, row
+
+    def test_recovery_shows_the_crossing_even_if_the_new_active_garment_ignores_its_lining(self):
+        jacket, lining, _ = self.overlap_outfit()
+        context = bpy.context
+        self.assertEqual(context.scene.designblender.garment, jacket)
+        self.assertIn((lining, 'IGNORE'), outfit.choices(context.scene, jacket))
+        self.assertTrue(check_tools.current(context, jacket))
+        self.assertGreater(len(check_tools._marks[0]), 0)
+        self.assertEqual(bpy.ops.designblender.select_check_finding(kind='garment_crossing'), {'FINISHED'})
+        self.assertEqual(context.object, shape_object.find(jacket))
+        bpy.ops.object.mode_set(mode='OBJECT')
+        outfit.choose(jacket, lining, 'STILL')
+        outfit.choose(jacket, lining, 'IGNORE')
+        self.assertFalse(any(p['code'] == 'garment_crossing' for p in api.check()['problems']))
+
+    def test_outfit_crossing_keeps_matching_ids_with_each_owner_in_both_replies(self):
+        jacket, lining, failed = self.overlap_outfit()
+        checked = next(p for p in api.check()['problems'] if p['code'] == 'garment_crossing')
+        garment = store.load(jacket)
+        seam, = garment.seams
+        expected = dict(pieces=[p.id for p in garment.pieces], seams=[seam.id],
+                        edges=[seam.a[0].edge, seam.b[0].edge])
+        for row in (failed, checked):
+            self.assertEqual(row['where'], expected)
+            self.assertEqual(row['values']['garment'], jacket.name)
+            self.assertCountEqual(row['values']['locations'],
+                                  [dict(expected, garment=root.name) for root in (jacket, lining)])
+
+    def test_fixed_patch_pocket_reports_stitches_with_designed_gaps(self):
+        from pockets import coupon
+        garment, mesh, points = coupon()
+        points[mesh.vertex_piece == 1, 2] = 1. + mesh.chains[0].gap
+        coat = store.create(bpy.context, garment)
+        shape_object.show(coat, mesh, points)
+        scarf = self.flat_seam(0., x=1.)
+        outfit.choose(scarf, coat, 'STILL')
+
+        def cover(limit, count):
+            pose = limit.simulation.positions()
+            moving = pose[:, 0] > .9
+            pose[moving, 0] -= .86
+            pose[moving, 2] = points[-1, 2]
+            return pose
+
+        with patch.object(simulate._StepLimit, 'hang', cover, create=True):
+            failed = self.problem(api.simulate('Normal'), 'cloth_crossing', count=0)
+        pocket = next(row for row in failed['values']['locations'] if row['garment'] == coat.name)
+        self.assertCountEqual(pocket['seams'], [s.id for s in garment.seams])
+        self.assertCountEqual(pocket['edges'], [span.edge for s in garment.seams for span in s.a + s.b])
+
+    def test_crossing_at_a_partial_zipper_omits_edges_above_the_slider(self):
+        root = self.flat_seam(0., closed=.45)
+        seam, = store.load(root).seams
+
+        def folded(limit, count):
+            points = limit.simulation.positions()
+            back = (points[:, 0] > .12) & (points[:, 0] < .25)
+            points[back, 0] = .24 - points[back, 0]
+            points[:, 2] = 1.
+            return points
+
+        with patch.object(simulate._StepLimit, 'hang', folded, create=True):
+            failed = self.problem(api.simulate('Normal'), 'cloth_crossing', count=0)
+        checked = next(p for p in api.check()['problems'] if p['code'] == 'cloth_crossing')
+        for row in (failed, checked):
+            self.assertEqual(row['where']['edges'], [seam.a[0].edge, seam.b[0].edge])
 
     def fail_after(self, reason, steps=1):
         step = simulate._StepLimit.step

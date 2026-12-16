@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Draw cloth back where sewn neighbours touch or overlap at the start.
+"""Separate overlapping cloth at the start and end of sewing.
 
 Two pieces placed edge to edge follow the same curve with different points, so
 their triangles can overlap a little. Sewing closes the gap this leaves.
@@ -15,6 +15,8 @@ from .seam_gaps import SeamGaps
 REACH = .1
 TOUCH = 2e-7  # m, the tolerance for storing sewn points together
 SETBACK = .0001  # working meters per side, half the solver's 0.2 mm sewing reserve
+ROUNDING_LIMIT = 2e-6  # m, maximum travel to recover a gap lost in mesh storage
+_MAX_FOLD_PAIRS = 64  # Bound the work even when whole panels overlap.
 
 
 def shared_corners(positions, touching, locked=None):
@@ -38,28 +40,122 @@ def _ease_join(pos, joined, tris, edges, pairs, unit, draped):
     if not draped and not moving[tris[pairs]].any(axis=2).all():
         return
     group = checks._vertex_groups(len(pos), edges)
+    return _ease(pos, joined, tris, group, pairs, unit)
+
+
+def _fold_groups(seams, locked):
+    group = checks._vertex_groups(len(locked), seams)
+    fixed = np.zeros(len(locked), bool)
+    fixed[group[locked]] = True
+    return group, fixed
+
+
+def ease_rounding(pos, tris, seams, pairs, locked, unit, stored):
+    """Keep a clean fold on its side when Blender rounds the mesh."""
+    if len(pairs) > _MAX_FOLD_PAIRS:
+        return
+    group, fixed = _fold_groups(seams, locked)
+
+    def attempt(margin):
+        points = _ease(pos, pos, tris, group, pairs, unit, fixed, margin=margin)
+        if points is None or np.linalg.norm(points - pos, axis=1).max() > ROUNDING_LIMIT:
+            return
+        saved = stored(points)
+        if (kept_sides(pos, saved, tris, pairs)
+                and not checks._triangles_intersect(saved, tris, *pairs.T).any()):
+            return points
+
+    # Mesh precision depends on the local coordinates of each garment.
+    # Start at the coplanar tolerance, then narrow the first clear interval.
+    tolerance = 1e-11
+    low, high = 0., tolerance
+    while high <= ROUNDING_LIMIT:
+        best = attempt(high)
+        if best is not None:
+            break
+        low, high = high, high * 2
+    else:
+        return
+    while high - low > tolerance:
+        mid = (low + high) / 2
+        trial = attempt(mid)
+        if trial is None:
+            low = mid
+        else:
+            high, best = mid, trial
+    return best
+
+
+def ease_fold(pos, tris, seams, pairs, locked, unit):
+    """Open a small fold, keeping joined stitches together during local settling."""
+    if len(pairs) > _MAX_FOLD_PAIRS:
+        return
+    group, fixed = _fold_groups(seams, locked)
+    trial = _ease(pos, pos, tris, group, pairs, unit, fixed)
+    if trial is None:
+        return
+    # Let one ring of cloth settle with the fold. Keep the next stitches
+    # fixed so the correction cannot tug on another seam at a junction.
+    free = np.zeros(len(pos), bool)
+    free[group[tris[pairs]]] = True
+    ring = tris[free[group[tris]].any(axis=1)]
+    single = np.bincount(group, minlength=len(pos)) == 1
+    free[ring[single[ring]]] = True
+    return trial, (fixed | ~free)[group]
+
+
+def _separation(u, v):
+    """Find the best face normal or common perpendicular of two edges."""
+    e, f = np.roll(u, -1, axis=0) - u, np.roll(v, -1, axis=0) - v
+    axes = np.vstack([np.cross(e[0], e[1]), np.cross(f[0], f[1]), np.cross(e[:, None], f).reshape(-1, 3)])
+    # Parallel edges have no axis. A zero vector would beat every
+    # direction with a negative gap on a shallow crossing.
+    lengths = np.linalg.norm(axes, axis=1)
+    valid = lengths > 1e-20
+    if not valid.any():
+        return None, 0., 0.
+    axes = axes[valid] / lengths[valid, None]
+    axes = np.vstack([axes, -axes])
+    distances = (u[:, None] - v).reshape(-1, 3) @ axes.T
+    best = distances.min(axis=0).argmax()
+    return axes[best], distances[:, best].min(), distances[:, best].max()
+
+
+def kept_sides(before, after, tris, pairs):
+    """Rounding can hide a gap. Keep those faces on their original sides."""
+    for a, b in tris[pairs]:
+        normal, gap, _ = _separation(before[a], before[b])
+        if gap > 0 and (after[a] @ normal).min() <= (after[b] @ normal).max():
+            return False
+    return True
+
+
+def _ease(pos, joined, tris, group, pairs, unit, fixed=None, *, margin=None):
+    settling = fixed is not None
+    if fixed is None:
+        fixed = np.zeros(len(pos), bool)
+    if margin is None:
+        margin = SETBACK * unit
     target = joined.copy()
     for a, b in tris[pairs]:
-        # Find the direction that best separates the two original triangles:
-        # either face normal or the common perpendicular to a pair of edges.
-        u, v = pos[a], pos[b]
-        e, f = np.roll(u, -1, axis=0) - u, np.roll(v, -1, axis=0) - v
-        axes = np.vstack([np.cross(e[0], e[1]), np.cross(f[0], f[1]), np.cross(e[:, None], f).reshape(-1, 3)])
-        axes /= np.maximum(np.linalg.norm(axes, axis=1, keepdims=True), 1e-20)
-        axes = np.vstack([axes, -axes])
-        distances = (u[:, None] - v).reshape(-1, 3) @ axes.T
-        normal = axes[distances.min(axis=0).argmax()]
+        normal, low, high = _separation(pos[a], pos[b])
+        # With no side even before rounding, don't guess from winding.
+        if normal is None or (settling and max(abs(low), abs(high)) <= 1e-12 * unit):
+            return
         for i in group[a]:
             for j in group[b]:
                 if i == j:
                     continue
-                missing = SETBACK * unit - (target[i] - target[j]) @ normal
+                missing = margin - (target[i] - target[j]) @ normal
                 if missing > 0:
-                    target[i] += normal * (missing / 2)
-                    target[j] -= normal * (missing / 2)
+                    move = normal * (missing if fixed[i] or fixed[j] else missing / 2)
+                    if not fixed[i]:
+                        target[i] += move
+                    if not fixed[j]:
+                        target[j] -= move
     # Move partners equally, preserving the original stitch lengths. Keep
     # this one pass local and leave larger changes to ordinary sewing.
-    shift = target[group] - joined
+    shift = (target - joined)[group]
     amount = np.linalg.norm(shift, axis=1)[tris]
     sides = np.linalg.norm(pos[tris] - pos[np.roll(tris, 1, axis=1)], axis=2)
     if (np.maximum(amount, np.roll(amount, 1, axis=1)) <= .25 * sides).all():

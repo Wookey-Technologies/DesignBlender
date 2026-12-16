@@ -78,30 +78,30 @@ def order(roots):
         root.designblender_wear_order = index
 
 
-def crossings(scene, root, mesh, positions, *, frame=None):
+def crossings(scene, root, mesh, positions, *, frame=None, recovery=None):
     """Check contacts with chosen garments, selecting points on this garment."""
-    from ..core import checks
-    from . import animation_cache
+    from ..core import checks, sewing
+    from . import animation_cache, drape_report, drape_run
     garment = store.load(root)
     moving = np.array([garment.piece(pid).state != 'frozen' for pid in mesh.pieces])
     moving = moving[mesh.vertex_piece[mesh.triangles[:, 0]]]
-    affected, names, pairs = set(), [], 0
-    for other, mode in choices(scene, root):
+    affected, names, pairs, locations = set(), [], 0, []
+    for other, mode in recovery or choices(scene, root):
         if other == root or mode == 'IGNORE':
             continue
         obj = shape_object.find(other)
-        if frame is not None and animation_cache.enabled(obj):
+        other_garment = store.load(other)
+        cached = frame is not None and animation_cache.enabled(obj)
+        if recovery or cached:
             other_mesh = shape_object.read(obj)
-            other_positions = animation_cache.positions(obj, frame, clamp=True)
-            garment = store.load(other)
-            moves = np.array([mode == 'SIMULATE' and garment.piece(pid).state != 'frozen'
+            other_positions = other_mesh.positions if recovery else animation_cache.positions(obj, frame, clamp=True)
+            moves = np.array([mode == 'SIMULATE' and other_garment.piece(pid).state != 'frozen'
                               for pid in other_mesh.pieces])
             other_moving = moves[other_mesh.vertex_piece[other_mesh.triangles[:, 0]]]
         elif mode == 'SIMULATE':
             from .. import solver
-            garment = store.load(other)
-            other_mesh, other_positions, _ = shape_object.starting_shape(other, garment)
-            data, _ = solver.cloth_input(garment, other_mesh, other_positions, shape_object.world_matrix(other))
+            other_mesh, other_positions, _ = shape_object.starting_shape(other, other_garment)
+            data, _ = solver.cloth_input(other_garment, other_mesh, other_positions, shape_object.world_matrix(other))
             other_positions = data.positions
             other_moving = ~np.all(data.locked[data.triangles], axis=1)
         else:
@@ -114,11 +114,22 @@ def crossings(scene, root, mesh, positions, *, frame=None):
             affected.update(finding.triangles.tolist())
             pairs += finding.detail['pairs']
             names.append(other.name)
+            faces = finding.detail['face_pairs'][:, 1]
+            vertices = np.unique(other_mesh.triangles[faces])
+            runs = (sewing.sewn_runs(other_garment, other_mesh) if hasattr(other_mesh, 'chains')
+                    else drape_run.saved_runs(other_garment, other_mesh))
+            location, _ = drape_report.crossing_location(other.name, other_garment, other_mesh, vertices, runs)
+            locations.append(location)
     faces = np.array(sorted(affected), int)
+    vertices = np.unique(mesh.triangles[faces])
+    detail = dict(pairs=pairs, garments=names)
+    if names:
+        own, _ = drape_report.crossing_location(root.name, garment, mesh, vertices, sewing.sewn_runs(garment, mesh))
+        detail.update(garment=root.name, seams=own['seams'], edges=own['edges'], locations=[own, *locations])
     message = (f'{root.name} crosses ' + ', '.join(names) + '. Move the garments apart or check their Under / Over order.'
                if names else 'No crossings with the other garments')
     return checks.Finding('garment_crossing', 'Other garments', message, len(faces),
-        np.unique(mesh.triangles[faces]), faces, dict(pairs=pairs, garments=names))
+        vertices, faces, detail)
 
 
 class DESIGNBLENDER_OT_other_garment(Operator):

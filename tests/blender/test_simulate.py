@@ -2,6 +2,7 @@
 import time
 import threading
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,10 +10,11 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from designblender.core import meshing
+from designblender.core import checks, meshing, seam_clearance
 from designblender.core.document import new_garment
 from designblender.blender.delaunay import cdt
-from designblender.solver import sansar_clothfit
+from designblender.solver import sansar_clothfit, settle
+from core.test_seam_clearance import crossed_fold
 from samples import add_rectangle
 
 from designblender import solver
@@ -535,7 +537,172 @@ class SewFirstTest(unittest.TestCase):
         self.assertLess(points[:, 2].min(), .002)
 
 
+def stored(points):
+    return points.astype(np.float32).astype(float)
+
+
 class RunnerTest(unittest.TestCase):
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_rounded_layer_keeps_its_side_of_a_fixed_lining(self):
+        xy = np.array([[0., 0.], [.06, 0.], [0., .06], [.06, .06]])
+        rest = np.vstack([xy, xy + [1., 0.]])
+        faces = np.array([[0, 1, 2], [2, 1, 3], [4, 5, 6], [6, 5, 7]])
+        for side in (1, -1):
+            points = np.column_stack([np.vstack([xy, xy]), np.ones(8)])
+            points[4:, 2] += side * 1e-8
+            data = solver.ClothInput(points, rest, faces, rest[faces], np.arange(8) < 4, [],
+                                     new_garment('Layers').fabrics, np.zeros(4, int), layers=[0, 0, side, side],
+                                     garments=[slice(0, 4), slice(4, 8)])
+            self.assertFalse(checks.check_cloth_crossings(points, faces).count)
+            self.assertTrue(checks.check_cloth_crossings(stored(points), faces).count)
+            result, problem = settle.clear_crossings(data, points, [], 0., None, stored=stored, dt=1/120)
+            self.assertIsNone(problem)
+            np.testing.assert_array_equal(result[:4], points[:4])
+            self.assertTrue(((stored(result)[4:, 2] - 1.) * side > 0).all())
+            nearest = np.nextafter(np.float32(1.), np.float32(1 + side))
+            np.testing.assert_array_equal(stored(result)[4:, 2], nearest)
+
+    def test_rounding_cannot_move_a_crossing_to_the_next_lining(self):
+        # There is no float32 position between the two fixed linings.
+        xy = np.array([[0., 0.], [.06, 0.], [0., .06]])
+        points = np.column_stack([np.tile(xy, (3, 1)), np.ones(9)])
+        points[3:6, 2] += 1e-8
+        points[6:, 2] += np.spacing(np.float32(1.))
+        faces = np.arange(9).reshape(3, 3)
+        rest = np.vstack([xy, xy + [1, 0], xy + [2, 0]])
+        data = solver.ClothInput(points, rest, faces, rest[faces], np.repeat([True, False, True], 3),
+                                 [], new_garment('Layers').fabrics, np.zeros(3, int))
+        self.assertFalse(checks.check_cloth_crossings(points, faces).count)
+        with patch.object(settle, 'backend', side_effect=AssertionError('rounding started a solve')):
+            result, problem = settle.clear_crossings(data, points, [], 0., None, stored=stored, dt=1/120)
+        self.assertIs(result, points)
+        np.testing.assert_array_equal(problem.detail['face_pairs'], [[0, 1]])
+
+    def fold(self):
+        points, faces, seam = crossed_fold()
+        rest = points[:, :2].copy()
+        rest[4:, 1] *= -1
+        rest[4:, 0] += .1
+        return solver.ClothInput(points, rest, faces, rest[faces], np.zeros(len(rest), bool),
+                                 [seam], new_garment('Fold').fabrics, np.zeros(len(faces), int))
+
+    def tilted_fold(self, angle, gap):
+        data = self.fold()
+        points = data.positions
+        points[[3, 6, 7], 2] = [-.002, gap, .010]
+        c, s = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
+        points[:] = points @ [[1, 0, 0], [0, c, s], [0, -s, c]] + [0, 0, 1]
+        return data
+
+    def test_clean_stored_fold_keeps_the_original_solver_bytes(self):
+        data = self.tilted_fold(60, -1e-8)
+        points, faces = data.positions, data.triangles
+        before = points.tobytes()
+        self.assertTrue(checks.check_cloth_crossings(points, faces).count)
+        self.assertFalse(checks.check_cloth_crossings(stored(points), faces).count)
+        result, problem = settle.clear_crossings(data, points, [], 0., None, stored=stored, dt=1/120)
+        self.assertIsNone(problem)
+        self.assertIs(result, points)
+        self.assertEqual(result.tobytes(), before)
+
+    def test_rounding_a_sewn_fold_keeps_the_gap_without_settling_again(self):
+        # The tip just clears the other panel. Storing its points puts
+        # the tip through the panel beside the seam.
+        data = self.tilted_fold(30, 1e-8)
+        points, faces = data.positions, data.triangles
+        before = points.copy()
+        self.assertFalse(checks.check_cloth_crossings(points, faces).count)
+        pairs = checks.check_cloth_crossings(stored(points), faces).detail['face_pairs']
+        np.testing.assert_array_equal(pairs, [[0, 2], [1, 2], [1, 3]])
+        normal, gap, _ = seam_clearance._separation(points[faces[1]], points[faces[2]])
+        self.assertTrue(0 < gap < 1e-8)
+        with patch.object(settle, 'backend', wraps=settle.backend) as backend:
+            result, problem = settle.clear_crossings(data, points, [], 0., None, stored=stored, dt=1/120)
+        self.assertIsNone(problem)
+        backend.assert_not_called()
+        np.testing.assert_array_equal(points, before)
+        a, b = data.seams[0]
+        np.testing.assert_array_equal(result[a], result[b])
+        saved = stored(result)
+        self.assertFalse(checks.check_cloth_crossings(result, faces).count)
+        self.assertFalse(checks.check_cloth_crossings(saved, faces).count)
+        self.assertGreater((saved[faces[1]] @ normal).min(), (saved[faces[2]] @ normal).max())
+        self.assertLess(np.linalg.norm(result - points, axis=1).max(), 5e-7)
+        self.assertLess(np.linalg.norm(saved - stored(points), axis=1).max(), 5e-7)
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_repair_uses_reached_steam_just_like_a_saved_pattern(self):
+        data = self.fold()
+        for factor in (.96, .9):
+            steam = np.full(len(data.triangles), factor)
+            saved = replace(data, metric=data.metric * factor, metric_rest=True)
+            args = (data.positions * factor, [], 0., None)
+            options = dict(stored=stored, dt=1/120)
+            expected, problem = settle.clear_crossings(saved, *args, **options)
+            self.assertIsNone(problem)
+            result, problem = settle.clear_crossings(data, *args, **options, steam=steam)
+            self.assertIsNone(problem)
+            np.testing.assert_allclose(result, expected, atol=1e-10, rtol=0.)
+
+    def test_local_steps_get_the_live_wind_and_contact_iterations(self):
+        data = self.fold()
+        winds = [((0., 0., 8.), .2, 12)]
+        main, local = FakeSimulation(), FakeSimulation()
+        main.positions = data.positions.copy
+        main.set_wind = main.set_iterations = lambda value: None
+        local.set_wind = lambda value: setattr(local, 'winds', value)
+        local.set_iterations = lambda value: setattr(local, 'iterations', value)
+        def start(patch, *args):
+            local.positions = patch.positions.copy
+            return local
+
+        local.start = start
+        with patch.object(settle, 'backend', return_value=local):
+            runner = Runner(main, data, gravity=0., winds=winds, iterations=5, stop_when_settled=True)
+            try:
+                wait(lambda: runner.state in ('settled', 'failed'))
+            finally:
+                runner.stop()
+        self.assertEqual(runner.error, '')
+        self.assertEqual(local.count, 4)
+        self.assertEqual(local.iterations, 5)
+        self.assertEqual(local.winds, winds)
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_final_crossing_settles_locally_and_keeps_the_sewn_edge(self):
+        points, faces, seam = crossed_fold()
+        # A separate panel must keep even the bits Blender will round away.
+        points = np.vstack([points, points[:3] + .123456789])
+        faces = np.vstack([faces, [8, 9, 10]])
+        rest = points[:, :2].copy()
+        rest[4:8, 1] *= -1
+        rest[4:8, 0] += .1
+        data = solver.ClothInput(points, rest, faces, rest[faces], np.zeros(len(rest), bool),
+                                 [seam], new_garment('Fold').fabrics, np.zeros(len(faces), int))
+
+        self.assertEqual(checks.check_cloth_crossings(stored(points), faces).count, 4)
+        # Replay the same end pose on automatic and manual Stop. Both
+        # paths must publish the result of the real local solve.
+        for auto in (True, False):
+            fake = FakeSimulation()
+            fake.positions = points.copy
+            fake.hang = lambda count: points.copy()
+            fake.end_hang = lambda keep: None
+            runner = Runner(fake, data, gravity=0., stop_when_settled=auto, stored=stored)
+            try:
+                wait(lambda: runner.state in ('settled', 'failed'))
+            finally:
+                runner.stop()
+            self.assertEqual(runner.error, '')
+            result = runner.take_positions()
+            self.assertFalse(checks.check_cloth_crossings(stored(result), faces).count)
+            np.testing.assert_array_equal(result[seam[0]], result[seam[1]])
+            np.testing.assert_array_equal(result[8:], points[8:])
+        with patch.object(settle, 'backend', side_effect=AssertionError('clean cloth needed no second solve')):
+            clean, problem = settle.clear_crossings(data, result, [], 0., None, stored=stored, dt=1/120)
+            self.assertIsNone(problem)
+            self.assertIs(clean, result)
+
     def test_custom_step_rate_iterations_and_rest_threshold(self):
         # The cloth moves 0.2% in half a second. Only the looser limit accepts it.
         size = np.linalg.norm(np.ptp(DATA.rest, axis=0))

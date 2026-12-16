@@ -802,7 +802,9 @@ cloth or changing Fit, pins, fabric, Steam or Gravity resumes simulation.
 Release a fabric slider to try the new fabric at the current Fit. Changing
 fabric keeps Fit relative to the pattern at the start of this run.
 Wind blowing on the cloth skips this last pass. Turn **Stop When Settled**
-off to keep working after the cloth rests.
+off to keep working after the cloth rests. In that case **Stop** checks
+the final pose. Saving during simulation keeps the visible pose as an
+unfinished drape, even if the cloth is resting.
 
 If the last pass would open a seam, let cloth pass through a surface or
 exceed the solver's memory limit, Simulate keeps the first resting shape.
@@ -858,8 +860,18 @@ seam ID in the message. **Check Current Cloth** checks that same garment.
 It can also stop when the gaps are already within 2 mm but contact or a fold
 prevents the solver from safely completing the final join. Small displayed
 gaps alone do not certify that join. Move the pieces or pull the cloth, then
-Simulate again. A stopped sewing run is not saved as settled. **Settled** still
-means the solver has completed sewing and the cloth has come to rest.
+Simulate again. A stopped sewing run is not saved as settled.
+
+Before marking the drape **Settled**, Simulate checks the moving cloth for
+crossings. If rounding the mesh closes a tiny gap, Simulate tries to reopen
+it just enough to keep the cloth on the same side. For a small crossing in
+the simulation itself, it eases the fold apart and lets just that area settle
+again. If the cloth still crosses, Simulate keeps the last pose for inspection
+and names the garment, pieces and any seams the crossing touches. Use
+**Show Crossing** to find the fold. If the picker switches garments,
+the check still includes the garments from the failed run. This leaves
+the new garment's **Other Garments** choices unchanged. Move the pieces
+apart or adjust the fold direction, then simulate again.
 
 While running, drag visible cloth with the left mouse button to hold and pull
 it. Release to let go. **Esc** releases a hold; middle mouse releases it for
