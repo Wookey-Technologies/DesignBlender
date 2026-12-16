@@ -863,7 +863,9 @@ gaps alone do not certify that join. Move the pieces or pull the cloth, then
 Simulate again. A stopped sewing run is not saved as settled.
 
 Before marking the drape **Settled**, Simulate checks the moving cloth for
-crossings. It tries to ease a small fold apart and lets just that area settle
+crossings. If rounding the mesh closes a tiny gap, Simulate tries to reopen
+it just enough to keep the cloth on the same side. For a small crossing in
+the simulation itself, it eases the fold apart and lets just that area settle
 again. If the cloth still crosses, Simulate keeps the last pose for inspection
 and names the garment, pieces and any seams the crossing touches. Use
 **Show Crossing** to find the fold. If the picker switches garments,

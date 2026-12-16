@@ -15,6 +15,8 @@ from .seam_gaps import SeamGaps
 REACH = .1
 TOUCH = 2e-7  # m, the tolerance for storing sewn points together
 SETBACK = .0001  # working meters per side, half the solver's 0.2 mm sewing reserve
+ROUNDING_LIMIT = 2e-6  # m, maximum travel to recover a gap lost in mesh storage
+_MAX_FOLD_PAIRS = 64  # Bound the work even when whole panels overlap.
 
 
 def shared_corners(positions, touching, locked=None):
@@ -41,14 +43,54 @@ def _ease_join(pos, joined, tris, edges, pairs, unit, draped):
     return _ease(pos, joined, tris, group, pairs, unit)
 
 
+def _fold_groups(seams, locked):
+    group = checks._vertex_groups(len(locked), seams)
+    fixed = np.zeros(len(locked), bool)
+    fixed[group[locked]] = True
+    return group, fixed
+
+
+def ease_rounding(pos, tris, seams, pairs, locked, unit, stored):
+    """Keep a clean fold on its side when Blender rounds the mesh."""
+    if len(pairs) > _MAX_FOLD_PAIRS:
+        return
+    group, fixed = _fold_groups(seams, locked)
+
+    def attempt(margin):
+        points = _ease(pos, pos, tris, group, pairs, unit, fixed, margin=margin)
+        if points is None or np.linalg.norm(points - pos, axis=1).max() > ROUNDING_LIMIT:
+            return
+        saved = stored(points)
+        if (kept_sides(pos, saved, tris, pairs)
+                and not checks._triangles_intersect(saved, tris, *pairs.T).any()):
+            return points
+
+    # Mesh precision depends on the local coordinates of each garment.
+    # Start at the coplanar tolerance, then narrow the first clear interval.
+    tolerance = 1e-11
+    low, high = 0., tolerance
+    while high <= ROUNDING_LIMIT:
+        best = attempt(high)
+        if best is not None:
+            break
+        low, high = high, high * 2
+    else:
+        return
+    while high - low > tolerance:
+        mid = (low + high) / 2
+        trial = attempt(mid)
+        if trial is None:
+            low = mid
+        else:
+            high, best = mid, trial
+    return best
+
+
 def ease_fold(pos, tris, seams, pairs, locked, unit):
     """Open a small fold, keeping joined stitches together during local settling."""
-    # Keep the work bounded even if two entire panels overlap.
-    if len(pairs) > 64:
+    if len(pairs) > _MAX_FOLD_PAIRS:
         return
-    group = checks._vertex_groups(len(pos), seams)
-    fixed = np.zeros(len(pos), bool)
-    fixed[group[locked]] = True
+    group, fixed = _fold_groups(seams, locked)
     trial = _ease(pos, pos, tris, group, pairs, unit, fixed)
     if trial is None:
         return
@@ -88,10 +130,12 @@ def kept_sides(before, after, tris, pairs):
     return True
 
 
-def _ease(pos, joined, tris, group, pairs, unit, fixed=None):
+def _ease(pos, joined, tris, group, pairs, unit, fixed=None, *, margin=None):
     settling = fixed is not None
     if fixed is None:
         fixed = np.zeros(len(pos), bool)
+    if margin is None:
+        margin = SETBACK * unit
     target = joined.copy()
     for a, b in tris[pairs]:
         normal, low, high = _separation(pos[a], pos[b])
@@ -102,7 +146,7 @@ def _ease(pos, joined, tris, group, pairs, unit, fixed=None):
             for j in group[b]:
                 if i == j:
                     continue
-                missing = SETBACK * unit - (target[i] - target[j]) @ normal
+                missing = margin - (target[i] - target[j]) @ normal
                 if missing > 0:
                     move = normal * (missing if fixed[i] or fixed[j] else missing / 2)
                     if not fixed[i]:

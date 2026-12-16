@@ -21,16 +21,47 @@ def clear_crossings(data, positions, bodies, gravity, floor, *, stored, dt, scal
 
     # Ordinary stitches move together. A pocket keeps its designed gap.
     edges = [pair for i, pair in enumerate(data.seams) if not data.seam_info or not data.seam_info[i].gap]
-    # Detect on the saved mesh, but use the gap before rounding to choose a side.
     pairs = found.detail['face_pairs']
-    trial = seam_clearance.ease_fold(positions, tris, edges, pairs, data.locked, data.working_unit())
-    if trial is None:
-        return positions, found
-    points, fixed = trial
+    unit = data.working_unit()
+    rounding = not checks.check_cloth_crossings(positions, tris, moving=moving).count
+    if rounding:
+        # Another solve can tip a clean fold through the other panel.
+        points = seam_clearance.ease_rounding(positions, tris, edges, pairs, data.locked, unit, stored)
+        if points is None:
+            return positions, found
+        fixed = (points == positions).all(axis=1)
+    else:
+        trial = seam_clearance.ease_fold(positions, tris, edges, pairs, data.locked, unit)
+        if trial is None:
+            return positions, found
+        points, fixed = trial
     local = ~fixed[tris].all(axis=1)
     if checks.check_cloth_crossings(points, tris, moving=local).count:
         return positions, found
 
+    result = points
+    if not rounding:
+        result = _settle(data, points, fixed, bodies, gravity, floor, dt, scale, steam, pins, winds, iterations)
+        if result is None:
+            return positions, found
+        result[fixed] = positions[fixed]
+
+    saved = stored(result)
+    limits, _ = finish.clearance_limits(shown, tris, data.thickness)
+    if rounding:
+        limits = np.minimum(limits, seam_clearance.ROUNDING_LIMIT)
+    if (not np.isfinite(saved).all() or (np.linalg.norm(saved - shown, axis=1) > limits).any()
+            or not seam_clearance.kept_sides(positions, saved, tris, pairs)
+            or checks.check_cloth_crossings(saved, tris, moving=moving).count):
+        return positions, found
+    for body in bodies:
+        if (checks.check_surface_crossings(saved, tris[local], body.positions, body.triangles).count
+                or checks.check_body_penetration(body.positions, body.triangles, saved[~fixed]).count):
+            return positions, found
+    return result, None
+
+
+def _settle(data, points, fixed, bodies, gravity, floor, dt, scale, steam, pins, winds, iterations):
     # No layer placement on a sewn drape. Keep every other panel in contact
     # at its current position and use the body's normal collision surface.
     patch = replace(data, positions=points, locked=fixed, layers=[], pins=data.pins if pins is None else pins)
@@ -52,22 +83,9 @@ def clear_crossings(data, positions, bodies, gravity, floor, *, stored, dt, scal
             for _ in range(4):
                 simulation.step(dt / 4)
             if not simulation.sewn():
-                return positions, found
-            result = simulation.positions()
+                return
+            return simulation.positions()
         finally:
             simulation.close()
     except SolverError:
-        return positions, found
-
-    result[fixed] = positions[fixed]
-    saved = stored(result)
-    limits, _ = finish.clearance_limits(shown, tris, data.thickness)
-    if (not np.isfinite(saved).all() or (np.linalg.norm(saved - shown, axis=1) > limits).any()
-            or not seam_clearance.kept_sides(positions, saved, tris, pairs)
-            or checks.check_cloth_crossings(saved, tris, moving=moving).count):
-        return positions, found
-    for body in bodies:
-        if (checks.check_surface_crossings(saved, tris[local], body.positions, body.triangles).count
-                or checks.check_body_penetration(body.positions, body.triangles, saved[~fixed]).count):
-            return positions, found
-    return result, None
+        return
