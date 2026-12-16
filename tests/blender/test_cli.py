@@ -290,6 +290,12 @@ class TemplateTest(unittest.TestCase):
                 self.assertEqual(result["new_garment"]["placement_used"], "guides")
                 self.assertTrue(result["simulate"]["settled"])
                 self.assertEqual(result["simulate"]["open_seams"], 0)
+                report = result["export_sansar"]["part_triangles"]
+                garment, = report["garments"]
+                self.assertEqual(garment["triangles"], report["total"])
+                self.assertGreater(report["total"], 1)
+                self.assertEqual(garment["items"][0]["name"], "Buttons")
+                self.assertEqual(garment["budget"], 4000)
                 points = Cloth((path.parent / spec["output"] / "cloth.glb").read_bytes()).positions
                 self.assertGreater(points[:, 2].max(), 1.5)
                 self.assertGreater(points[:, 2].min(), .75)
@@ -525,5 +531,9 @@ class LauncherTest(unittest.TestCase):
         self.invoke("session", "fit", "render", "--views", "front", "--size", "128")
         self.assertTrue((self.folder / "front.png").exists())
         self.invoke("session", "fit", "export", "fit/scene.blend", "-Y", status=2)
-        self.invoke("session", "fit", "export", "shirt.glb", "-Y")
+        reply = self.invoke("session", "fit", "export", "shirt.glb", "-Y", "--part-budget", "1")
+        report = reply["result"]["part_triangles"]
+        garment, = report["garments"]
+        self.assertEqual(garment["budget"], 1)
+        self.assertEqual((garment["triangles"], report["total"], garment["items"]), (0, 0, []))
         self.assertIn("help", self.invoke("new", "missing", status=2)["problems"][0]["fix"])

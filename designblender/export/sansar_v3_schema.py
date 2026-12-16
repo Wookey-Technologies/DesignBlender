@@ -9,7 +9,7 @@ from .sansar_glb import GlbError
 MAX_PARTICLES = 50_000
 MAX_TRIANGLES = 100_000
 MAX_PARTS = 256
-MAX_PART_TRIANGLES = 100_000
+MAX_PART_TRIANGLES = 10_000
 
 FIELDS = {
     'root': ('schemaVersion mesh particleCount fabrics pieces',

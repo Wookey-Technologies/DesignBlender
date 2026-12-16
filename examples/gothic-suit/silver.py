@@ -50,26 +50,26 @@ class Casting:
         points[:, :, 2] = (rz or rx)*np.sin(el)
         self.rings(points + [x, y, z], slot)
 
-    def wire(self, path, radius, slot=0, closed=False):
+    def wire(self, path, radius, slot=0, closed=False, sides=None):
         line = np.asarray(path, float)
         tangent = np.roll(line, -1, axis=0) - np.roll(line, 1, axis=0) if closed else np.gradient(line, axis=0)
         tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
         across = np.cross(tangent, [0, 0, 1])
         across /= np.linalg.norm(across, axis=1, keepdims=True)
         up = np.cross(tangent, across)
-        count = 6 if self.light else 8
+        count = sides or (6 if self.light else 8)
         angle = np.arange(count)[:, None] * (math.tau / count)
         profile = across[:, None]*np.cos(angle) + up[:, None]*np.sin(angle)
         self.rings(line[:, None] + radius*profile, slot, closed)
 
-    def loop(self, x, y, z, a, b, gauge, *, slot=0, angle=0, exponent=1, tilt=0, steps=36):
+    def loop(self, x, y, z, a, b, gauge, *, slot=0, angle=0, exponent=1, tilt=0, steps=36, sides=None):
         if self.light:
             steps = steps * 2 // 3
         t = np.arange(steps) * (math.tau / steps)
         arc = np.column_stack((np.cos(t), np.sin(t)))
         u, v = (np.sign(arc)*abs(arc)**exponent * (a, b)).T
         xy = rotate(np.column_stack((u, v*math.cos(tilt))), angle)
-        self.wire(np.column_stack((xy, v*math.sin(tilt))) + [x, y, z], gauge, slot, True)
+        self.wire(np.column_stack((xy, v*math.sin(tilt))) + [x, y, z], gauge, slot, True, sides)
 
     def rosette(self, x, y, z, r, count=8):
         self.bead(x, y, z, r, rz=r*.31, slot=1, sides=24)
@@ -143,7 +143,6 @@ def buckle():
 
 
 def frog():
-    # All sixteen toggles count toward the jacket’s part triangle limit.
     f = Casting(light=True)
     f.loop(0, 0, 2.6, 29, 3.9, 1.65, exponent=.58, slot=2)
     f.loop(0, 0, 3.8, 26, 2.9, .48, exponent=.61, slot=1)
@@ -157,13 +156,13 @@ def frog():
     return f
 
 
-def epaulette():
+def epaulette(*, light=False):
     tab = Casting()
     outline = np.array([(-47, 0), (-35, -14), (41, -16), (43, -13), (43, 13), (41, 16), (-35, 14)])
-    profile = [(0, .94), (1, 1), (3, 1), (4, .94)]
+    profile = [(0, 1), (4, .94)] if light else [(0, .94), (1, 1), (3, 1), (4, .94)]
     tab.rings(np.array([np.column_stack((outline*size, np.full(len(outline), z)))
                         for z, size in profile]), 2)
-    tab.wire(np.column_stack((outline*.89, np.full(len(outline), 4))), .56, 1, True)
+    tab.wire(np.column_stack((outline*.89, np.full(len(outline), 4))), .56, 1, True, sides=3 if light else 8)
     return tab
 
 
@@ -191,4 +190,8 @@ def make():
         chain.loop(7*i, 0, 3.2, 5.3, 3.15, .94, exponent=.83, tilt=.83 if i else -.83, steps=20)
     parts = {"Brooch": brooch(), "Drop": pendant(), "Cartouche": buckle(), "Frog": frog(), "Button": button,
              "Stud": stud, "Eyelet": eye, "Clasp": clasp, "Links": chain, "Epaulette": epaulette()}
-    return {name: item.finish(name, metals) for name, item in parts.items()}
+    meshes = {name: item.finish(name, metals) for name, item in parts.items()}
+    import light_silver
+    light_silver.make(meshes)
+    meshes["Epaulette"].designblender_light_mesh = epaulette(light=True).finish("Shoulder tab", metals)
+    return meshes

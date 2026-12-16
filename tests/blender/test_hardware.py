@@ -146,6 +146,48 @@ class HardwareBlenderTest(unittest.TestCase):
         self.assertNotEqual(updated, key)
         np.testing.assert_allclose(self.root[hardware_mesh.MESHES][updated].uv_layers[0].uv[0].vector, (.25, .75))
 
+    def test_refresh_keeps_export_settings_of_the_selected_modifier_snapshot(self):
+        bpy.ops.mesh.primitive_cube_add(size=.012)
+        source = bpy.context.object
+        source.modifiers.new('Round', 'SUBSURF').render_levels = 2
+        bpy.context.scene.designblender_hardware.source = source
+
+        def replace():
+            self.assertEqual(bpy.ops.designblender.hardware_command(action='REPLACE', item_id=self.item.id),
+                             {'FINISHED'})
+            return hardware_mesh.mesh_for(self.root, store.load(self.root).pieces[0].hardware[0])
+
+        snapshot = replace()
+        snapshot.designblender_light_mesh = self.source.data
+        snapshot.designblender_part_target = 70
+        self.assertEqual(replace(), snapshot)
+        source.data.vertices[0].co.z += .0002
+        source.data.update()
+        bpy.context.view_layer.update()
+        changed = replace()
+        self.assertNotEqual(changed, snapshot)
+        self.assertEqual(changed.designblender_light_mesh, self.source.data)
+        self.assertEqual(changed.designblender_part_target, 70)
+        self.assertIsNone(source.data.designblender_light_mesh)
+        self.assertEqual(source.data.designblender_part_target, 0)
+
+    def test_switching_back_to_a_live_mesh_warns_without_overwriting_other_copies(self):
+        self.source.data.designblender_part_target = 50
+        modifier = self.source.modifiers.new('Mirror', 'MIRROR')
+        reporter = Mock()
+        key = hardware_tools._link_source(reporter, bpy.context, self.g, self.source, self.item)
+        hardware.set_part(self.g, self.item.id, mesh=key)
+        snapshot = hardware_mesh.mesh_for(self.root, self.item)
+        self.assertEqual(snapshot.designblender_part_target, 50)
+        snapshot.designblender_part_target = 30
+        modifier.show_render = False
+        linked = hardware_tools._link_source(reporter, bpy.context, self.g, self.source, self.item)
+        self.assertEqual(linked, self.key)
+        self.assertEqual(self.source.data.designblender_part_target, 50)
+        level, message = reporter.report.call_args.args
+        self.assertEqual(level, {'WARNING'})
+        self.assertIn('Triangle Target', message)
+
     def test_modifier_snapshot_reuses_mesh_after_save_and_reopen(self):
         self.source.modifiers.new('Mirror', 'MIRROR')
         key = hardware_mesh.link_source(self.root, self.g, self.source)

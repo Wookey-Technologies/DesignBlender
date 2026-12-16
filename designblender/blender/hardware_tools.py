@@ -20,10 +20,15 @@ def selected(garment):
     return next(((p, x) for p in garment.pieces for x in p.hardware if x.id in state.selection), None) if garment else None
 
 
-def _link_source(operator, context, garment, source):
-    key = hardware_mesh.link_source(state.root(context), garment, source)
+def _link_source(operator, context, garment, source, item=None):
+    root = state.root(context)
+    previous = hardware_mesh.mesh_for(root, item) if item else None
+    key = hardware_mesh.link_source(root, garment, source, previous=previous)
     if any(m.show_render for m in source.modifiers):
         operator.report({'INFO'}, 'Hardware includes rendered modifiers. After editing the source, choose Use Mesh for Selected')
+    elif (previous and previous.get('hardware_source') == source
+          and hardware_mesh.export_settings(previous) != hardware_mesh.export_settings(source.data)):
+        operator.report({'WARNING'}, 'This part now uses the live mesh. Check Light Mesh and Triangle Target.')
     return key
 
 
@@ -271,7 +276,7 @@ class DESIGNBLENDER_OT_hardware_command(Operator):
                 if source is None:
                     self.report({'WARNING'}, 'Choose the mesh object to use as hardware')
                     return {'CANCELLED'}
-                key = _link_source(self, context, g, source)
+                key = _link_source(self, context, g, source, item)
                 hardware.set_part(g, item.id, mesh=key)
             elif self.action == 'DELETE':
                 hardware.delete(g, [item.id])
@@ -343,12 +348,26 @@ class _HardwarePanel:
                 op.action, op.item_id = 'SELECT', item.id
                 if hardware_mesh.mesh_for(state.root(context), item) is None:
                     layout.label(text='Missing mesh; hardware is skipped', icon='INFO')
-        if selected(g) is None:
+        chosen = selected(g)
+        if chosen is None:
             return
         layout.operator('designblender.hardware_command', text='Use Mesh for Selected').action = 'REPLACE'
         for field in ('x', 'y', 'rotation', 'lift', 'weight'):
             layout.prop(settings, field)
         sansar_choices.draw(layout, context, 'HARDWARE')
+        item = chosen[1]
+        root = state.root(context)
+        mesh = hardware_mesh.mesh_for(root, item)
+        if mesh and not sansar_choices.baked(root, item):
+            layout.label(text='Light Mesh · all copies of ' + mesh.name)
+            layout.prop(mesh, 'designblender_light_mesh', text='')
+            light = mesh.designblender_light_mesh
+            if not light or not light.polygons:
+                if light:
+                    layout.label(text='Light Mesh has no faces', icon='ERROR')
+                layout.prop(mesh, 'designblender_part_target')
+                if not mesh.designblender_part_target:
+                    layout.label(text='0 sets detail by size')
         layout.label(text='Shift drag: turn   Ctrl drag: scale')
         row = layout.row(align=True)
         for action, label in (('GROW', 'Larger'), ('SHRINK', 'Smaller'), ('FLIP', 'Flip Side')):

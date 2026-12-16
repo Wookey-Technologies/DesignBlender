@@ -270,6 +270,15 @@ The fingerprint includes the whole document, so even a color
 change requires a new drape for export. Older files without a fingerprint
 also need a new drape.
 
+Read `result.part_triangles` in the export reply. Each entry in `garments`
+lists its budget, triangles and items grouped by name and cost per copy.
+Each item gives `count`, `each` and `triangles`. The outfit `total` includes
+visible garments worn with this one. The active garment warns above **4,000**
+part triangles by default. To change the warning for one file, pass
+`part_budget=2000` to `export_sansar` or use
+`designblender session fit export coat.glb -Y --part-budget 2000`.
+In a build, see `result.export_sansar.part_triangles` in the report.
+
 | Finding or status | What to try |
 | --- | --- |
 | `body_penetration`, `body_crossing` | Select a body and move the affected panels and stitch paths outside it. |

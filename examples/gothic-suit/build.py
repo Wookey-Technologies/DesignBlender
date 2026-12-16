@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE))
 
 import silver
+import light_silver
 import weave
 
 # Use the package that owns the registered Blender operators.
@@ -549,6 +550,8 @@ def apply(cut):
 
 def fittings(root, meshes):
     g = store.load(root)
+    if any(p.buttons for p in g.pieces):
+        root.designblender_button_sides = 10
     factor = size(g)
     pieces = {p.name: p for p in g.pieces}
 
@@ -650,6 +653,7 @@ def cast_frogs(root):
     for h in g.pieces[0].hardware:
         if h.name == "Frog":
             casting = hardware_mesh.mesh_for(root, h).copy()
+            casting.designblender_light_mesh = casting.designblender_light_mesh.copy()
             hardware.set_part(g, h.id, mesh=hardware_mesh.link_mesh(root, g, casting))
     store.save(root, g)
 
@@ -699,6 +703,7 @@ def bend_frog(blank, faces, points, margin):
 def bend_frogs(g, shape, objects):
     # Start fresh so the braid can also come down after sewing again.
     blank = np.asarray(silver.frog().vertices) * .001
+    light = np.asarray(light_silver.frog().vertices) * .001
     halves = [np.vstack(((0, 0), blank[sign * blank[:, 0] > 0, :2])) for sign in (-1, 1)]
     partners = buttons.image_ids(g)
     owners = shape.vertex_piece[shape.triangles[:, 0]]
@@ -708,8 +713,9 @@ def bend_frogs(g, shape, objects):
         raise ValueError("Use the fitted coat with one casting per frog pair")
     for h in row:
         mesh = objects[h.id].data
-        if not np.array_equal([v.co[:2] for v in mesh.vertices], blank[:, :2].astype(np.float32)):
-            raise ValueError("Use the original frog pattern to refit the braid")
+        for casting, pattern in ((mesh, blank), (mesh.designblender_light_mesh, light)):
+            if casting and not np.array_equal([v.co[:2] for v in casting.vertices], pattern[:, :2].astype(np.float32)):
+                raise ValueError("Use the original frog pattern to refit the braid")
     for h in row:
         points = []
         for piece, item in ((left, h), hardware.find(g, partners[h.id])):
@@ -721,10 +727,13 @@ def bend_frogs(g, shape, objects):
                 points.extend(under_frog(cloth, half))
 
         mesh = objects[h.id].data
-        faces = np.array([t.vertices[:] for t in mesh.loop_triangles])
-        fitted = bend_frog(blank, faces, points, .0025 * size(g) / h.scale[2])
-        mesh.vertices.foreach_set("co", fitted.ravel())
-        mesh.update()
+        for casting, pattern in ((mesh, blank), (mesh.designblender_light_mesh, light)):
+            if casting is None:
+                continue
+            faces = np.array([t.vertices[:] for t in casting.loop_triangles])
+            fitted = bend_frog(pattern, faces, points, .0025 * size(g) / h.scale[2])
+            casting.vertices.foreach_set("co", fitted.ravel())
+            casting.update()
 
 
 def fit_frogs(root, belt=None):
@@ -734,9 +743,12 @@ def fit_frogs(root, belt=None):
 
 def check_frogs(root, belt=None, *, fit=False):
     def crosses(obj):
-        part = BVHTree.FromPolygons([obj.matrix_world @ v.co for v in obj.data.vertices],
-                                    [t.vertices[:] for t in obj.data.loop_triangles], all_triangles=True)
-        return coat.overlap(part)
+        for mesh in (obj.data, obj.data.designblender_light_mesh):
+            if mesh:
+                part = BVHTree.FromPolygons([obj.matrix_world @ v.co for v in mesh.vertices],
+                                            [t.vertices[:] for t in mesh.loop_triangles], all_triangles=True)
+                if hits := coat.overlap(part):
+                    return hits
 
     surface_parts.refresh(root)
     if belt is not None:

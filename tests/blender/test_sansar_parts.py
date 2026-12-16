@@ -10,8 +10,8 @@ import bpy
 import numpy as np
 
 import designblender
-from designblender.blender import (button_mesh, game_bake, hardware_mesh, sansar_choices, sansar_export,
-                                   sansar_textures, shape_object, state, store, surface_parts)
+from designblender.blender import (button_mesh, finished_mesh, game_bake, hardware_mesh, outfit, sansar_choices, sansar_export,
+                                   sansar_light, sansar_meshes, sansar_textures, shape_object, state, store, surface_parts)
 from designblender.core import buttons, colorways, document, hardware, layers, stitches
 from designblender.export import sansar_glb, sansar_v3_check, texture_bake
 from blender.test_finished_mesh import flat_panels
@@ -218,22 +218,271 @@ class PartExportTest(unittest.TestCase):
         self.assertIn('TEXCOORD_0', attrs)
         self.assertIn('_detail', source.attributes)
 
+    def test_light_copies_keep_the_outline_texture_and_slots_without_editing_the_stud(self):
+        source = source_mesh(2000).data
+        source.materials.append(bpy.data.materials.new('Enamel'))
+        for face in source.polygons[:800]:
+            face.material_index = 1
+        before = source.copy()
+        self.addCleanup(bpy.data.meshes.remove, before)
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        for i, scale in enumerate([1, 1, 3]):
+            hardware.add(self.g, self.panel.id, key, (.05, .06 + .07*i), 'Stud', scale=(scale,)*3)
+        store.save(self.root, self.g)
+        report = {}
+        with patch.object(sansar_light, 'reduce', wraps=sansar_light.reduce) as reduce:
+            preview = sansar_meshes.part_totals(bpy.context.scene, self.root)
+            self.assertTrue(preview['garments'][0]['estimated'])
+            reduce.assert_not_called()
+            access = self.export(part_report=report)
+        self.assertEqual(reduce.call_count, 2)
+        small, copy, large = [node['mesh'] for node in self.doc['nodes'][1:]]
+        self.assertEqual(small, copy)
+        self.assertNotEqual(small, large)
+        self.assertEqual(report['total'], 2*148 + 256)
+        for i, target in ((small, 148), (large, 256)):
+            prims = self.doc['meshes'][i]['primitives']
+            materials = {self.doc['materials'][p['material']]['name'] for p in prims}
+            self.assertEqual(materials, {'Stud metal', 'Enamel'})
+            self.assertLessEqual(sum(len(access.read(p['indices'])) // 3 for p in prims), target)
+            positions = []
+            for prim in prims:
+                attrs = prim['attributes']
+                pos = access.read(attrs['POSITION'])
+                positions.extend(pos)
+                uv = access.read(attrs['TEXCOORD_0'])
+                np.testing.assert_allclose(uv, pos[:, [0, 2]] / .012 + .5, atol=1e-6)
+            np.testing.assert_allclose(np.ptp(positions, axis=0), [.012, .004, .012], rtol=.06)
+        self.assertTrue(hardware_mesh._same(before, source))
+        self.assertEqual(list(before.materials), list(source.materials))
+
+    def test_uv_poles_and_a_tiny_inlay_survive_reduction(self):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=.006)
+        mesh = bpy.context.object.data
+        mesh.materials.append(bpy.data.materials.new('Brass'))
+        mesh.materials.append(bpy.data.materials.new('Enamel'))
+        mesh.polygons[0].material_index = 1
+        reduced = sansar_light.reduce(mesh, 148)
+        self.assertLessEqual(len(reduced.faces), 148)
+        self.assertEqual(set(reduced.slots), {0, 1})
+        (_, uv), = reduced.uvs
+        self.assertTrue(np.isfinite(uv).all())
+        self.assertLess(np.ptp(uv[:, :, 0], axis=1).max(), .5)
+        np.testing.assert_allclose(np.ptp(reduced.points, axis=0), .012, rtol=.07)
+
+    def export_fitting(self, source):
+        source.materials.append(self.stud_material())
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        hardware.add(self.g, self.panel.id, key, (.09, .12), 'Stud')
+        store.save(self.root, self.g)
+        access = self.export()
+        prim, = self.doc['meshes'][self.doc['nodes'][1]['mesh']]['primitives']
+        faces = access.read(prim['indices']).reshape(-1, 3)
+        return {name: access.read(index)[faces] for name, index in prim['attributes'].items()}
+
+    def stud_material(self):
+        mat = bpy.data.materials.new('Pattern')
+        tree = mat.node_tree
+        tex = tree.nodes.new('ShaderNodeTexImage')
+        tex.image = bpy.data.images.new('Bands', width=8, height=8)
+        tex.image.pixels[:] = [1, 0, 0, 1]*32 + [0, 1, 0, 1]*32
+        tex.image.update()
+        tree.links.new(tex.outputs['Color'], game_bake.principled(tree).inputs['Base Color'])
+        return mat
+
+    def test_repeated_uv_islands_keep_the_whole_texture_on_every_face(self):
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=.006)
+        mesh = bpy.context.object.data
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='SELECT')
+        bpy.ops.uv.reset()
+        bpy.ops.object.mode_set(mode='OBJECT')
+        uv = self.export_fitting(mesh)['TEXCOORD_0']
+        a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+        np.testing.assert_allclose(np.abs(a[:, 0]*b[:, 1] - a[:, 1]*b[:, 0]), 1)
+        self.assertIn('baseColorTexture', self.part_material()['pbrMetallicRoughness'])
+        self.assertTrue(any('UVs' in w for w in self.warnings))
+        row, = sansar_meshes.part_totals(bpy.context.scene, self.root)['garments']
+        self.assertFalse(row['estimated'])
+        self.assertEqual(row['triangles'], len(uv))
+        mesh.uv_layers.remove(mesh.uv_layers.active)
+        mesh.update()
+        bpy.context.view_layer.update()
+        row, = sansar_meshes.part_totals(bpy.context.scene, self.root)['garments']
+        self.assertTrue(row['estimated'])
+        self.assertEqual(row['triangles'], 148)
+
+    def test_reduced_sharp_rim_keeps_wall_uvs_and_cap_normals_separate(self):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=128, radius=.006, depth=.002)
+        mesh = bpy.context.object.data
+        mesh.shade_smooth()
+        mesh.set_sharp_from_angle(angle=.7)
+        attrs = self.export_fitting(mesh)
+        pos, uv, normal = (attrs[key] for key in ('POSITION', 'TEXCOORD_0', 'NORMAL'))
+        self.assertLessEqual(len(pos), 148)
+        walls = np.ptp(pos[:, :, 1], axis=1) > 0
+        self.assertTrue(walls.any() and (~walls).any())
+        self.assertLess(np.ptp(uv[walls, :, 0], axis=1).max(), .1)
+        self.assertLessEqual(uv[walls, :, 1].max(), .5)
+        self.assertGreaterEqual(uv[~walls, :, 1].min(), .5)
+        np.testing.assert_allclose(normal[~walls, :, 1], np.sign(pos[~walls, :, 1]), atol=1e-4)
+        np.testing.assert_allclose(normal[walls, :, 1], 0, atol=1e-4)
+
+    def test_reduction_carries_custom_normals_into_the_glb(self):
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=.006)
+        mesh = bpy.context.object.data
+        mesh.shade_smooth()
+        mesh.normals_split_custom_set([(0.6, 0, 0.8)] * len(mesh.loops))
+        normals = self.export_fitting(mesh)['NORMAL']
+        self.assertLessEqual(len(normals), 148)
+        np.testing.assert_allclose(normals, np.broadcast_to((.6, .8, 0), normals.shape), atol=.001)
+
+    def test_redrawing_after_target_edits_and_baking_never_queues_a_reduction(self):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=192, ring_count=96, radius=.006)
+        mesh = bpy.context.object.data
+        key = hardware_mesh.link_mesh(self.root, self.g, mesh)
+        hardware.add(self.g, self.panel.id, key, (.09, .12), 'Stud')
+        store.save(self.root, self.g)
+        with patch.object(sansar_light, 'reduce') as reduce, patch.object(bpy.app.timers, 'register') as queue:
+            for target in range(145, 139, -1):
+                mesh.designblender_part_target = target
+                totals = sansar_meshes.part_totals(bpy.context.scene, self.root)
+                self.assertEqual(totals['total'], target)
+                self.assertTrue(totals['garments'][0]['estimated'])
+            bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
+            self.assertEqual(sansar_meshes.part_totals(bpy.context.scene, self.root)['total'], 0)
+            reduce.assert_not_called()
+            queue.assert_not_called()
+
+    def test_scaled_and_native_sizes_choose_the_same_target_at_each_boundary(self):
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=.025)
+        scaled = bpy.context.object
+        for size, target, below in ((.01, 148, 100), (.02, 256, 148), (.04, 512, 256)):
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=size/2)
+            native = bpy.context.object
+            scaled.scale = (size/.05,)*3
+            for obj in (scaled, native):
+                self.assertEqual(sansar_light.choice(obj.data, tuple(obj.scale), {})[1], target)
+            self.assertEqual(sansar_light.choice(native.data, (.999,)*3, {})[1], below)
+
+    def test_empty_light_mesh_warns_and_uses_the_selected_target(self):
+        mesh = source_mesh(2000).data
+        mesh.designblender_part_target = 84
+        light = source_mesh(12).data
+        mesh.designblender_light_mesh = light
+        light.clear_geometry()
+        key = hardware_mesh.link_mesh(self.root, self.g, mesh)
+        hardware.add(self.g, self.panel.id, key, (.07, .07), 'Crest')
+        store.save(self.root, self.g)
+        report = {}
+        self.export(part_report=report)
+        self.assertEqual(report['total'], 84)
+        self.assertTrue(any(light.name in w and 'no faces' in w and 'Triangle Target' in w for w in self.warnings))
+
+    def test_outfit_budget_follows_visible_finish_and_respects_ignore(self):
+        self.stud()
+        other, vest, _ = flat_panels()
+        buttons.add(other, other.pieces[0].id, (.05, .09))
+        store.save(vest, other)
+        bpy.context.scene.designblender.garment = self.root
+        outfit.choose(self.root, vest, 'STILL')
+        finished_mesh.create(vest, other)
+        finish = finished_mesh.find(vest)
+        for mode, hidden, total in [('STILL', False, 154), ('SIMULATE', False, 154),
+                                    ('STILL', True, 6), ('IGNORE', False, 6)]:
+            with self.subTest(mode=mode, hidden=hidden):
+                outfit.choose(self.root, vest, mode)
+                finish.hide_set(hidden)
+                self.assertEqual(sansar_meshes.part_totals(bpy.context.scene, self.root)['total'], total)
+                report = {}
+                self.export(part_report=report)
+                self.assertEqual(report['total'], total)
+
+    def test_supplied_mesh_wins_over_target_and_baking_uses_the_original(self):
+        source = source_mesh(2000).data
+        source.designblender_part_target = 84
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        hardware.add(self.g, self.panel.id, key, (.07, .07), 'Crest')
+        store.save(self.root, self.g)
+        report = {}
+        self.export(part_report=report)
+        self.assertEqual(report['total'], 84)
+        light = source_mesh(12).data
+        light.materials[0] = bpy.data.materials.new('Polished')
+        source.designblender_light_mesh = light
+        self.export(part_report=report)
+        self.assertEqual(report['total'], 10)
+        self.assertEqual(self.part_material()['name'], 'Polished')
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
+        self.export(part_report=report)
+        self.assertEqual(report['total'], 0)
+        baked = self.path.read_bytes()
+        source.designblender_light_mesh = None
+        self.root.designblender_part_budget = 0
+        self.export()
+        self.assertEqual(self.path.read_bytes(), baked)
+
+    def test_budget_warns_by_combined_cost_and_counts_only_worn_garments(self):
+        source = source_mesh().data
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        for i, name in enumerate(('Ring', 'Stud', 'Stud', 'Stud', 'Pin', 'Pin', 'Clasp')):
+            hardware.add(self.g, self.panel.id, key, (.04, .03 + .035*i), name)
+        store.save(self.root, self.g)
+        self.assertEqual(self.root.designblender_part_budget, 4000)
+        self.root.designblender_part_budget = 30
+        other, lining, _ = flat_panels()
+        buttons.add(other, other.pieces[0].id, (.05, .09))
+        store.save(lining, other)
+        lining.designblender_button_sides = 10
+        bpy.context.scene.designblender.garment = self.root
+        outfit.choose(self.root, lining, 'STILL')
+        report = {}
+        self.export(part_report=report)
+        self.assertEqual(report, sansar_meshes.part_totals(bpy.context.scene, self.root))
+        self.assertEqual(report['total'], 42 + 88)
+        self.assertEqual(sorted(g['triangles'] for g in report['garments']), [42, 88])
+        warning, = [w for w in self.warnings if 'budget' in w]
+        self.assertRegex(warning, r'42 part triangles.*30.*Stud .18.*Pin .12.*Simplify.*bake')
+        self.assertNotIn('Clasp', warning)
+        outfit.choose(self.root, lining, 'IGNORE')
+        self.export(part_budget=42, part_report=report)
+        self.assertEqual(report['total'], 42)
+        self.assertFalse(any('budget' in w for w in self.warnings))
+        self.assertEqual(self.root.designblender_part_budget, 30)
+
+    def test_export_without_parts_ignores_all_part_settings(self):
+        self.export()
+        original = self.path.read_bytes()
+        self.root.designblender_button_sides = 8
+        self.root.designblender_part_budget = 0
+        report = {}
+        self.export(part_report=report)
+        self.assertEqual(report['total'], 0)
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_each_copy_counts_towards_the_part_budget(self):
         source = source_mesh(2000).data
         source.uv_layers.remove(source.uv_layers[0])
         key = hardware_mesh.link_mesh(self.root, self.g, source)
-        for i in range(26):
+        for i in range(3):
             item = hardware.add(self.g, self.panel.id, key, (.03 + .03 * (i % 5), .04 + .04 * (i // 5)))
         store.save(self.root, self.g)
+        # The originals exceed the cap but the default light copies fit.
+        report = {}
+        self.export(part_report=report)
+        self.assertEqual(report['total'], 3 * 148)
+        self.assertEqual(len(self.ext['parts']), 3)
+        # Now keep all 3,996 triangles per copy to exercise the file limit.
+        source.designblender_part_target = 4000
         self.path.write_bytes(b'existing garment')
-        with self.assertRaisesRegex(sansar_export.ExportError, '100,000'):
+        with self.assertRaisesRegex(sansar_export.ExportError, 'The limit is 10,000'):
             self.export()
         self.assertEqual(self.path.read_bytes(), b'existing garment')
         state.selection.clear()
         state.selection.add(item.id)
         bpy.ops.designblender.sansar_parts(group='HARDWARE', mode='BAKED')
         self.export()
-        self.assertEqual(len(self.ext['parts']), 25)
+        self.assertEqual(len(self.ext['parts']), 2)
         self.assertEqual(len(self.doc['meshes']), 2)
         self.assertNotIn('TEXCOORD_0', self.doc['meshes'][1]['primitives'][0]['attributes'])
 
