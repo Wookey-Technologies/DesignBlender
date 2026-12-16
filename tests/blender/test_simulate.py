@@ -2,6 +2,7 @@
 import time
 import threading
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -537,6 +538,73 @@ class SewFirstTest(unittest.TestCase):
 
 
 class RunnerTest(unittest.TestCase):
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_rounded_layer_keeps_its_side_of_a_fixed_lining(self):
+        def stored(p):
+            return p.astype(np.float32).astype(float)
+
+        xy = np.array([[0., 0.], [.06, 0.], [0., .06], [.06, .06]])
+        rest = np.vstack([xy, xy + [1., 0.]])
+        faces = np.array([[0, 1, 2], [2, 1, 3], [4, 5, 6], [6, 5, 7]])
+        for side in (1, -1):
+            points = np.column_stack([np.vstack([xy, xy]), np.ones(8)])
+            points[4:, 2] += side * 1e-8
+            data = solver.ClothInput(points, rest, faces, rest[faces], np.arange(8) < 4, [],
+                                     new_garment('Layers').fabrics, np.zeros(4, int), layers=[0, 0, side, side],
+                                     garments=[slice(0, 4), slice(4, 8)])
+            self.assertFalse(checks.check_cloth_crossings(points, faces).count)
+            self.assertTrue(checks.check_cloth_crossings(stored(points), faces).count)
+            result, problem = settle.clear_crossings(data, points, [], 0., None, stored=stored, dt=1/120)
+            self.assertIsNone(problem)
+            np.testing.assert_array_equal(result[:4], points[:4])
+            self.assertTrue(((stored(result)[4:, 2] - 1.) * side > 0).all())
+
+    def fold(self):
+        points, faces, seam = crossed_fold()
+        rest = points[:, :2].copy()
+        rest[4:, 1] *= -1
+        rest[4:, 0] += .1
+        return solver.ClothInput(points, rest, faces, rest[faces], np.zeros(len(rest), bool),
+                                 [seam], new_garment('Fold').fabrics, np.zeros(len(faces), int))
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_repair_uses_reached_steam_just_like_a_saved_pattern(self):
+        data = self.fold()
+        for factor in (.96, .9):
+            steam = np.full(len(data.triangles), factor)
+            saved = replace(data, metric=data.metric * factor, metric_rest=True)
+            args = (data.positions * factor, [], 0., None)
+            options = dict(stored=lambda p: p.astype(np.float32).astype(float), dt=1/120)
+            expected, problem = settle.clear_crossings(saved, *args, **options)
+            self.assertIsNone(problem)
+            result, problem = settle.clear_crossings(data, *args, **options, steam=steam)
+            self.assertIsNone(problem)
+            np.testing.assert_allclose(result, expected, atol=1e-10, rtol=0.)
+
+    def test_local_steps_get_the_live_wind_and_contact_iterations(self):
+        data = self.fold()
+        winds = [((0., 0., 8.), .2, 12)]
+        main, local = FakeSimulation(), FakeSimulation()
+        main.positions = data.positions.copy
+        main.set_wind = main.set_iterations = lambda value: None
+        local.set_wind = lambda value: setattr(local, 'winds', value)
+        local.set_iterations = lambda value: setattr(local, 'iterations', value)
+        def start(patch, *args):
+            local.positions = patch.positions.copy
+            return local
+
+        local.start = start
+        with patch.object(settle, 'backend', return_value=local):
+            runner = Runner(main, data, gravity=0., winds=winds, iterations=5, stop_when_settled=True)
+            try:
+                wait(lambda: runner.state in ('settled', 'failed'))
+            finally:
+                runner.stop()
+        self.assertEqual(runner.error, '')
+        self.assertEqual(local.count, 4)
+        self.assertEqual(local.iterations, 5)
+        self.assertEqual(local.winds, winds)
+
     @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
     def test_final_crossing_settles_locally_and_keeps_the_sewn_edge(self):
         points, faces, seam = crossed_fold()

@@ -352,7 +352,8 @@ class Runner:
             def finish_pose(points, revision):
                 checked, crossing = settle.clear_crossings(
                     data, points, bodies, gravity, floor, stored=self._stored,
-                    dt=dt, scale=scale, steam=steam_scale, pins=active_pins)
+                    dt=dt, scale=scale, steam=steam_scale, pins=active_pins,
+                    winds=applied_wind, iterations=self._iterations)
                 with self._lock:
                     self.hanging = False
                     if revision != self.revision or (self._auto and self._stopping.is_set()):

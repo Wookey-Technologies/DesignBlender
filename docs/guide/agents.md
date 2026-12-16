@@ -214,8 +214,15 @@ A failure inside a step can leave only the previous pose to inspect.
 
 `where` uses pattern IDs. If a crossing remains after the final pass,
 `simulate()` returns `state="failed"` and a `cloth_crossing` problem.
-Both `simulate()` and `check()` list the pieces and the sewn seams touched
-by the crossing faces in `where`. For `seam_stalled` it identifies the blocked
+`check()` reports `cloth_crossing` within a garment and `garment_crossing`
+between garments. For a crossing on the drape, `where` lists the affected
+pieces, sewn seams and joined edges on the garment selected for inspection.
+Only sewn edges up to a zipper's slider count. For a final simulation
+failure or a check between garments, `values.garment` names the owner of
+`where`. Each entry in `values.locations` gives `garment`, `pieces`, `seams`
+and `edges` for one affected garment, including Keep Still garments.
+
+For `seam_stalled`, `where` identifies the blocked
 join and `values.gap_mm` gives the gap reported by the solver. For a
 timeout, `where` covers all open seams. `values.steps`, `sewing_finished`,
 `open_seams` and `max_gap_mm` describe the last complete pose. Each entry

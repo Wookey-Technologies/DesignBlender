@@ -560,6 +560,7 @@ def run_all(garment, mesh, positions, body_vertices=None, body_triangles=None):
     if cloth.detail['seams']:
         locations = sewing.seam_locations(garment, chains)
         cloth.message += " at " + ", ".join(locations[sid]['name'] for sid in cloth.detail['seams'])
+        cloth.detail['edges'] = list(dict.fromkeys(e for s in cloth.detail['seams'] for e in locations[s]['edges']))
     return [
         pen,
         cloth,

@@ -149,6 +149,35 @@ class DrapeRecordTest(unittest.TestCase):
                 self.assertAlmostEqual(record["clearance"], 0.25)
                 np.testing.assert_allclose(shape_object.read(self.obj).positions, self.positions)
 
+    def test_displaying_live_steam_leaves_the_original_metric_for_the_final_solve(self):
+        operator, runner = self.start()
+        self.addCleanup(simulate._stop)
+        before = operator.combined.metric.copy()
+        runner.shown_steam = np.full(len(before), .9)
+        self.assertEqual(self.tick(operator), {"PASS_THROUGH"})
+        np.testing.assert_array_equal(operator.fit_display.data.metric, before * .9)
+        np.testing.assert_array_equal(operator.combined.metric, before)
+
+    def test_save_before_manual_stop_keeps_the_unchecked_pose_unfinished(self):
+        bpy.context.scene.designblender_simulation.stop_when_settled = False
+        operator, runner = self.start()
+        self.addCleanup(simulate._stop)
+        simulate._operator = operator
+        runner.state = "settled"
+        self.assertEqual(self.tick(operator), {"PASS_THROUGH"})
+        shown = shape_object.read(self.obj).positions
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'before-stop.blend')
+            bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+            runner.state = "stopped"
+            self.assertEqual(self.tick(operator), {"FINISHED"})
+            self.assertTrue(drape_record.read(self.obj.data)["settled"])
+            bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+            obj = shape_object.find(bpy.context.scene.designblender.garment)
+            np.testing.assert_array_equal(shape_object.read(obj).positions, shown)
+            self.assertFalse(drape_record.read(obj.data)["settled"])
+            self.assertNotIn(drape_record.CLOTH_KEY, obj.data)
+
     def test_stopping_after_the_cloth_came_to_rest_still_counts_as_settled(self):
         bpy.context.scene.designblender_simulation.stop_when_settled = False
         for before, expected in (("settled", True), ("running", False)):

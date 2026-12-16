@@ -312,6 +312,18 @@ def read(obj):
         obj.to_mesh_clear()
 
 
+def to_local(positions, world):
+    """Invert in double precision and round only the stored vertices."""
+    inverse = np.linalg.inv(np.asarray(world, dtype=float))
+    local = positions @ inverse[:3, :3].T + inverse[:3, 3]
+    return local.astype(np.float32)
+
+
+def to_world(local, world):
+    world = np.asarray(world, dtype=float)
+    return local @ world[:3, :3].T + world[:3, 3]
+
+
 def _read(obj, mesh):
     mesh.calc_loop_triangles()
     n, m = len(mesh.vertices), len(mesh.loop_triangles)
@@ -321,11 +333,10 @@ def _read(obj, mesh):
     mesh.attributes[_REST].data.foreach_get("vector", rest)
     mesh.attributes[_PIECE].data.foreach_get("value", pieces)
     mesh.loop_triangles.foreach_get("vertices", triangles)
-    world = np.array(world_matrix(obj), dtype=float)
     return drape.Shape(
         list(obj.data[_MARK]), pieces.astype(int), rest.reshape(n, 2).astype(float),
         triangles.reshape(m, 3).astype(int),
-        local.reshape(n, 3) @ world[:3, :3].T + world[:3, 3],
+        to_world(local.reshape(n, 3), world_matrix(obj)),
         json.loads(mesh[_PATTERN]) if _PATTERN in mesh else None,
         json.loads(mesh[_CONNECTIVITY]) if _CONNECTIVITY in mesh else None)
 
@@ -429,13 +440,10 @@ def move(obj, positions, *, only=None):
         placement_tools._report_error(str(error))
         return
     finished_mesh.simulated(obj.parent)
-    # Blender's matrices are float32. Invert in double precision so that
-    # reading back through the same matrix loses only the float32 storage.
-    world = np.linalg.inv(np.array(world_matrix(obj), dtype=float))
-    positions = positions @ world[:3, :3].T + world[:3, 3]
+    positions = to_local(positions, world_matrix(obj))
     if only is not None:
         positions[~only] = local_positions(obj)[~only]
-    obj.data.vertices.foreach_set("co", positions.ravel().astype(np.float32, copy=False))
+    obj.data.vertices.foreach_set("co", positions.ravel())
     obj.data.update()
     from . import surface_parts
     surface_parts.moved(obj.parent)

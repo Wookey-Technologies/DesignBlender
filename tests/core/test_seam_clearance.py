@@ -48,6 +48,27 @@ def join(p, rest, faces, seams, *, gaps=(), unit=1., obstacles=()):
 
 
 class SeamClearanceTest(unittest.TestCase):
+    def test_parallel_edges_leave_a_face_normal_for_a_shallow_crossing(self):
+        p = np.array([[0, 0, 0], [60, 0, 0], [30, 65, 0],
+                      [12, 5, .5], [48, 5, .5], [30, 43, -.02]]) * .001
+        faces = np.arange(6).reshape(2, 3)
+        pairs = checks._crossing_pairs(p, faces)
+        self.assertEqual(len(pairs), 1)
+        result, _ = seam_clearance.ease_fold(p, faces, [], pairs, np.arange(6) < 3, 1.)
+        np.testing.assert_array_equal(result[:5], p[:5])
+        self.assertAlmostEqual(result[-1, 2], seam_clearance.SETBACK)
+        self.assertFalse(crossings(result, faces))
+
+    def test_coincident_panels_give_no_side_to_open_towards(self):
+        p = np.array([[0., 0., 1.], [.06, 0., 1.], [0., .06, 1.]] * 2)
+        faces = np.arange(6).reshape(2, 3)
+        pairs = checks._crossing_pairs(p, faces)
+        self.assertIsNone(seam_clearance.ease_fold(p, faces, [], pairs, np.arange(6) < 3, 1.))
+        p[3:, 2] += 1e-8
+        reversed_order = p.copy()
+        reversed_order[3:, 2] -= .003
+        self.assertFalse(seam_clearance.kept_sides(p, reversed_order, faces, pairs))
+
     def test_sewn_fold_opens_on_the_side_of_the_rest_of_the_cap(self):
         p, faces, seam = crossed_fold()
         turn, _ = np.linalg.qr(np.array([[1., 2, 3], [-3, 1, 2], [2, -3, 1]]))

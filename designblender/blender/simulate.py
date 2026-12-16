@@ -388,7 +388,7 @@ class Run:
             self.report({"ERROR"}, error)
             result = self._finish(context, f"Failed: {error.rstrip('.')}. Stopped")
             from . import check_tools
-            check_tools.simulation_failure(context)
+            check_tools.simulation_failure(context, self)
             return result
         if current == "stopped":
             return self._finish(context, "Stopped")
@@ -730,7 +730,7 @@ def _before_replacing_data(*_):
 
 @persistent
 def _before_save(*_):
-    """Write the file as Stop would leave it: one size for the pattern and the drape."""
+    """Save the shown size and pose. Only Stop checks the final drape."""
     if _operator is None or _before_saving:  # saving animation files saves twice
         return
     scene = bpy.data.scenes[_operator.scene]
@@ -744,7 +744,7 @@ def _before_save(*_):
             continue
         _before_saving.append((member, drape_run.before_save(member, saved)))
         drape_run.keep(member, bpy.data.objects[member.root], bpy.data.objects[member.shape],
-                       _runner.shown_scale, _operator.settled)
+                       _runner.shown_scale, settled=False)
 
 
 @persistent

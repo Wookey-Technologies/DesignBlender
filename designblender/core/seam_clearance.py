@@ -62,20 +62,42 @@ def ease_fold(pos, tris, seams, pairs, locked, unit):
     return trial, (fixed | ~free)[group]
 
 
+def _separation(u, v):
+    """Find the best face normal or common perpendicular of two edges."""
+    e, f = np.roll(u, -1, axis=0) - u, np.roll(v, -1, axis=0) - v
+    axes = np.vstack([np.cross(e[0], e[1]), np.cross(f[0], f[1]), np.cross(e[:, None], f).reshape(-1, 3)])
+    # Parallel edges have no axis. A zero vector would beat every
+    # direction with a negative gap on a shallow crossing.
+    lengths = np.linalg.norm(axes, axis=1)
+    valid = lengths > 1e-20
+    if not valid.any():
+        return None, 0., 0.
+    axes = axes[valid] / lengths[valid, None]
+    axes = np.vstack([axes, -axes])
+    distances = (u[:, None] - v).reshape(-1, 3) @ axes.T
+    best = distances.min(axis=0).argmax()
+    return axes[best], distances[:, best].min(), distances[:, best].max()
+
+
+def kept_sides(before, after, tris, pairs):
+    """Rounding can hide a gap. Keep those faces on their original sides."""
+    for a, b in tris[pairs]:
+        normal, gap, _ = _separation(before[a], before[b])
+        if gap > 0 and (after[a] @ normal).min() <= (after[b] @ normal).max():
+            return False
+    return True
+
+
 def _ease(pos, joined, tris, group, pairs, unit, fixed=None):
+    settling = fixed is not None
     if fixed is None:
         fixed = np.zeros(len(pos), bool)
     target = joined.copy()
     for a, b in tris[pairs]:
-        # Find the direction that best separates the two original triangles:
-        # either face normal or the common perpendicular to a pair of edges.
-        u, v = pos[a], pos[b]
-        e, f = np.roll(u, -1, axis=0) - u, np.roll(v, -1, axis=0) - v
-        axes = np.vstack([np.cross(e[0], e[1]), np.cross(f[0], f[1]), np.cross(e[:, None], f).reshape(-1, 3)])
-        axes /= np.maximum(np.linalg.norm(axes, axis=1, keepdims=True), 1e-20)
-        axes = np.vstack([axes, -axes])
-        distances = (u[:, None] - v).reshape(-1, 3) @ axes.T
-        normal = axes[distances.min(axis=0).argmax()]
+        normal, low, high = _separation(pos[a], pos[b])
+        # With no side even before rounding, don't guess from winding.
+        if normal is None or (settling and max(abs(low), abs(high)) <= 1e-12 * unit):
+            return
         for i in group[a]:
             for j in group[b]:
                 if i == j:

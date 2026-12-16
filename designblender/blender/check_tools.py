@@ -37,6 +37,7 @@ _findings_stamp = None  # what the garment and body were when checked
 _current_stamp = None  # refreshed outside drawing
 _refreshing = False
 _failure = None       # garment and message for the stopped run's recovery controls
+_failed_outfit = None  # participants before recovery switched the active garment
 _marks = None         # world triangles and points for the current findings
 _guide_miss = None    # uncovered body points, even before there is a garment
 _mark_batches = {}    # built on the first draw of these marks
@@ -69,8 +70,8 @@ def guide_miss(context):
 
 def invalidate():
     """RNA choices can change without a dependency graph update."""
-    global _current_stamp, _guide_miss
-    _current_stamp = _guide_miss = None
+    global _current_stamp, _guide_miss, _failed_outfit
+    _current_stamp = _guide_miss = _failed_outfit = None
     _mark_batches.clear()
 
 
@@ -243,14 +244,18 @@ def _locate(context, entries, meshes, data, found, joining):
                           dict(found.detail, root=name, marks=marks))
 
 
-def simulation_failure(context):
+def simulation_failure(context, run=None):
     """Check the saved cloth, whose vertex numbers may differ from the solver's."""
-    global _failure
+    global _failure, _failed_outfit
     root = state.root(context)
     # Keep native face indices in the log and API, off the recovery panel.
     simulate._message = re.sub(r'seed (coplanar overlap|clearance) faces \d+ / \d+',
                                r'\1', simulate._message)
     _failure = (root.session_uid, simulate._message)
+    _failed_outfit = None
+    if getattr(run, 'crossing', None) and len(run.entries) > 1:
+        _failed_outfit = {m.root_uid: 'SIMULATE' for m in run.members}
+        _failed_outfit.update({m.root_uid: 'STILL' for m in run.obstacles})
     # The run has finished, including any Fit resize. Check Garment reads that result.
     try:
         bpy.ops.designblender.check_garment()
@@ -276,6 +281,12 @@ def _shape_stamp(obj):
     return shape.positions.tobytes(), shape.triangles.tobytes()
 
 
+def _participants(context, root):
+    if _failed_outfit and _failure == (root.session_uid, simulate.summary(context)):
+        return [(other, _failed_outfit[other.session_uid]) for other in store.roots(context.scene)
+                if other.session_uid in _failed_outfit and shape_object.find(other) is not None]
+
+
 def _stamp(context, root):
     """Changes when the pattern, the cloth's shape or the choice and place of the body does."""
     obj, target = shape_object.find(root), context.scene.designblender.body
@@ -285,7 +296,8 @@ def _stamp(context, root):
             tuple((o.session_uid, o.name) for o in finish_checks.objects(root)),
             tuple((other.session_uid, other[store.PROPERTY], mode,
                    _shape_stamp(shape_object.find(other)))
-                  for other, mode in outfit.choices(context.scene, root) if other != root and mode != 'IGNORE'))
+                  for other, mode in (_participants(context, root) or outfit.choices(context.scene, root))
+                  if other != root and mode != 'IGNORE'))
 
 
 class CheckSettings(PropertyGroup):
@@ -578,8 +590,9 @@ def collect(context, root, *, display=False):
     positions, b_mesh, cached = check_surfaces(context, root, positions, frame)
     findings = checks.run_all(garment, mesh, positions,
                               b_mesh.positions if b_mesh else None, b_mesh.triangles if b_mesh else None)
-    if len(outfit.choices(context.scene, root)) > 1:
-        findings.append(outfit.crossings(context.scene, root, mesh, positions, frame=frame))
+    recovery = _participants(context, root)
+    if len(recovery or outfit.choices(context.scene, root)) > 1:
+        findings.append(outfit.crossings(context.scene, root, mesh, positions, frame=frame, recovery=recovery))
     if member is None and not cached:
         _check_join(context, root, garment, mesh, positions, b_mesh, findings)
     if member is None:

@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from designblender.blender import shape_object, store
+from designblender.blender import drape_run, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import drape, meshing, placement
 from designblender.core.document import Placement
@@ -105,6 +105,19 @@ class ShapeObjectTest(unittest.TestCase):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         self.g = two_panels()
         self.root = store.create(bpy.context, self.g)
+
+    def test_final_check_matches_mesh_readback_on_a_moved_garment(self):
+        from types import SimpleNamespace
+        self.root.matrix_world = Matrix.Translation((.22, -.15, .2)) @ Matrix.Rotation(.28, 4, "Z")
+        bpy.context.view_layer.update()
+        mesh = meshing.build(self.g, cdt)
+        points = roll(mesh.rest)
+        obj = shape_object.show(self.root, mesh, points)
+        member = SimpleNamespace(region=slice(3, None), shape_matrix=shape_object.world_matrix(obj))
+        outfit = np.vstack([points[:3], points])
+        shown = drape_run.storage([member])(outfit)
+        np.testing.assert_array_equal(shown[3:], shape_object.read(obj).positions)
+        np.testing.assert_array_equal(shown[:3], outfit[:3])
 
     def test_round_trip_with_a_moved_root(self):
         self.root.matrix_world = Matrix.Translation((1, 2, 3)) @ Matrix.Rotation(0.5, 4, "Z")
