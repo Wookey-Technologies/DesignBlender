@@ -618,13 +618,11 @@ def support(root):
     g = store.load(root)
     scale = size(g)
     # Refit the loops between the lapel roll and the bend at the hip.
-    # The ends need more clearance than the flat middle of each front.
     frogs = [h for h in g.pieces[0].hardware if h.name == "Frog"]
     positions = np.linspace((-.050, -.027), (-.042, -.192), 8)
-    heights = (.011, .006, .006, .006, .009, .005, .005, .019)
-    for h, xy, height in zip(frogs, positions, heights):
+    for h, xy in zip(frogs, positions):
         hardware.set_part(g, h.id, position=tuple(float(v) * scale for v in xy), rotation=.08,
-                          scale=(.73 * scale, .81 * scale, .81 * scale), lift=height * scale)
+                          scale=(.73 * scale, .81 * scale, .81 * scale))
     # Refit the clasps clear of the rolled binding after turning the cuffs.
     cuff = next(p for p in g.pieces if p.name == "Left Cuff")
     clasps = [h for h in cuff.hardware if h.name == "Clasp"]
@@ -643,6 +641,51 @@ def support(root):
             pins.add(g, p.id, (side*x*scale, y*scale), hold="body",
                      target=(side*goal[0]*scale, goal[1]*scale, goal[2]*scale), radius=.006*scale)
     store.save(root, g)
+
+
+def cast_frogs(root):
+    # Give each linked pair its own casting before sewing. Export needs the
+    # garment document, including all the mesh links, exactly as it settled.
+    g = store.load(root)
+    for h in g.pieces[0].hardware:
+        if h.name == "Frog":
+            casting = hardware_mesh.mesh_for(root, h).copy()
+            hardware.set_part(g, h.id, mesh=hardware_mesh.link_mesh(root, g, casting))
+    store.save(root, g)
+
+
+def fit_frogs(root):
+    """Raise each casting clear of both fronts after the pins settle."""
+    g = store.load(root)
+    surface_parts.refresh(root)
+    bpy.context.view_layer.update()
+    shape = shape_object.read(shape_object.find(root))
+    coat = BVHTree.FromPolygons(shape.positions.tolist(), shape.triangles.tolist(), all_triangles=True)
+    objects = {o[hardware_mesh.MARK]: o for o in hardware_mesh.instances(root)}
+    margin = .0025 * size(g)
+
+    def rise(h):
+        # A rigid frog follows one triangle. The cloth can rise under
+        # either end. Cast back from one frog width above each vertex.
+        obj = objects[h.id]
+        normal = obj.matrix_world.col[2].xyz.normalized()
+        reach = hardware_mesh.part_width(root, h)
+        offset = reach * normal
+        lift = 0.
+        for v in obj.data.vertices:
+            start = obj.matrix_world @ v.co + offset
+            distance = coat.ray_cast(start, -normal, reach + margin)[3]
+            if distance is not None:
+                lift = max(lift, reach - distance + margin)
+        return lift
+
+    partners = buttons.image_ids(g)
+    for h in g.pieces[0].hardware:
+        if h.name == "Frog":
+            _, other = hardware.find(g, partners[h.id])
+            # Moving only in local Z leaves the weighted footprint unchanged.
+            height = max(rise(h), rise(other)) / h.scale[2]
+            objects[h.id].data.transform(Matrix.Translation((0, 0, height)))
 
 
 def check_frogs(root, belt=None):
@@ -822,7 +865,9 @@ def build(folder):
         if make == jacket:
             print(f"Sewn in {result['steps']} steps", flush=True)
             support(root)
+            cast_frogs(root)
             result = require(api.simulate("Normal", timeout_s=1800))
+            fit_frogs(root)
             check_frogs(root, garments["belt"])
         elapsed = time.monotonic() - start_time
         print(f"{root.name} settled in {result['steps']} steps, {elapsed:.1f} seconds", flush=True)

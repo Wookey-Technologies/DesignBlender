@@ -19,7 +19,7 @@ import designblender
 from designblender import api, solver
 from designblender.blender import (body, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit,
                                    sansar_textures, shape_object, starter_tools, state, store)
-from designblender.core import buttons, checks, curves, editing, polylines, sewing
+from designblender.core import buttons, checks, curves, editing, hardware, polylines, sewing
 from designblender.export import sansar_v3
 from designblender.solver.moving import Motion
 from docs.agents import sample_bodies
@@ -357,6 +357,41 @@ class GothicSuitTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "frog"):
             ex["check_frogs"](root)
         ex["support"](root)
+        ex["check_frogs"](root)
+
+    def test_frogs_allow_for_different_bends_on_the_two_fronts(self):
+        ex = self.example
+        root = ex["apply"](ex["jacket"](placement="cursor"))
+        ex["fittings"](root, ex["silver"].make())
+        ex["support"](root)
+        ex["cast_frogs"](root)
+        g = store.load(root)
+        mesh, xyz, _ = shape_object.starting_shape(root, g)
+        # Lift the edge under the fourth frog on the left and lower down on the right.
+        for front, offset, height in zip(g.pieces[:2], (2, -2), (-.098, -.145)):
+            own = mesh.vertex_piece == mesh.pieces.index(front.id)
+            x, y = mesh.rest[own].T
+            bend = .65 * np.maximum(abs(x) - .051, 0) * np.clip(1 - abs(y - height) / .04, 0, 1)
+            xyz[own] = np.column_stack((x + offset, y, bend))
+        shape_object.show(root, mesh, xyz)
+        with self.assertRaisesRegex(RuntimeError, "frog.*Left Front"):
+            ex["check_frogs"](root)
+        document = root[store.PROPERTY]
+        footprints = hardware_mesh.footprints(root, g)
+        ex["fit_frogs"](root)
+        ex["check_frogs"](root)
+        self.assertEqual(root[store.PROPERTY], document)
+        for key, xy in hardware_mesh.footprints(root, g).items():
+            np.testing.assert_array_equal(xy, footprints[key])
+        left, right = [[h for h in p.hardware if h.name == "Frog"] for p in g.pieces[:2]]
+        self.assertEqual([h.mesh for h in left], [h.mesh for h in right])
+        self.assertEqual(len({h.mesh for h in left}), 8)
+        flat = hardware_mesh.mesh_for(root, left[0])
+        self.assertLess(min(v.co.z for v in flat.vertices), .002)
+        # Even with a millimeter taken off, neither front should touch a clasp.
+        for h in left:
+            hardware.set_part(g, h.id, lift=h.lift - .001)
+        store.save(root, g)
         ex["check_frogs"](root)
 
     def test_turned_up_collar_stands_on_a_shallow_neck_edge(self):

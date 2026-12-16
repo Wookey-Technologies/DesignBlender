@@ -41,7 +41,8 @@ shoulders. On each front, match the neck notch 20 mm from the top of
 the roll to the collar and the notch 25 mm down the roll to the lapel.
 The collar and lapel meet only at the corner between these two marks.
 
-The straight front edges carry the frogs. Below the last pair the leather
+The straight front edges carry the frogs. Each pair shares one casting
+fitted to clear both fronts after settling. Below the last pair the leather
 binding curves away over the hips. Each front gathers 12 mm of extra
 length into the back at the side waist. Puckering adds fine horizontal
 ridges there. The side seams match below the gathers so the hem hangs
