@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from designblender.solver import SeamInfo, SolverError
-from designblender.solver.sewing import Progress
+from designblender.solver.sewing import MovingSeams, Progress
 
 
 def cloth(lengths=(.3, .3), gap=0., count=1):
@@ -36,6 +36,21 @@ class SewingProgressTest(unittest.TestCase):
             self.stalled(progress, points)
         np.testing.assert_array_equal(points, before)
 
+    def test_a_fixed_seam_does_not_change_the_clearance_of_a_restarted_pocket(self):
+        for fixed in (False, True):
+            data = cloth(gap=.0021, count=2 if fixed else 1)
+            data.locked = np.arange(len(data.rest)) >= 6
+            data.working_unit = lambda: 1.
+            if fixed:
+                data.seam_info[1] = SeamInfo('fixed', 'Fixed edges', (.3, .3))
+            points = np.column_stack((data.rest, np.zeros(len(data.rest))))
+            sim = SimpleNamespace(sewn=lambda: False, positions=lambda: points)
+            moving = MovingSeams(data)
+            points[3:6, 2] = .0021 + .00122
+            self.assertFalse(moving.pending(sim))
+            points[3:6, 2] = .0021 + .0021
+            self.assertTrue(moving.pending(sim))
+
     def test_a_blocked_fold_oscillating_between_two_widths_reports_the_current_gap(self):
         progress = Progress(cloth(count=2))
         attempts = []
@@ -49,9 +64,18 @@ class SewingProgressTest(unittest.TestCase):
         self.assertIn('4.00 mm', str(error.exception))
         self.assertIn('could not safely finish', str(error.exception))
 
+    def test_steady_closure_after_a_rebound_reaches_the_weld_limit(self):
+        progress = Progress(cloth())
+        attempts = []
+        for step in range(1, 721):
+            width = np.interp(step, [0, 240, 300, 720], [.020, .006, .018, .004])
+            points = self.positions(width)
+            progress.update(1/120, lambda: points, lambda: bool(attempts), attempts.append)
+        self.assertEqual(attempts, [.005])
+
     def test_finish_waits_again_after_an_edit_and_uses_the_working_scale(self):
         points = self.positions(.004 / 128)
-        for rate in (120, 240):
+        for rate in (60, 110, 120, 150, 240):
             progress = Progress(cloth(), unit=1/128)
             attempts = []
             for _ in range(2):

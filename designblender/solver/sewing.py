@@ -40,12 +40,15 @@ class MovingSeams:
         self.data = data
         self.runs = [i for i, (a, b) in enumerate(getattr(data, 'seams', ()))
                      if not (data.locked[a].all() and data.locked[b].all())]
+        self.surface = any(s.gap for s in getattr(data, 'seam_info', ()))
         self.measure = None
 
     def pending(self, simulation, positions=None):
         if not self.runs or simulation.sewn():
             return False
-        if len(self.runs) == len(self.data.seams):
+        # A restarted surface stitch can still be within its clearance
+        # even when the solver wants another construction step.
+        if len(self.runs) == len(self.data.seams) and not self.surface:
             return True
         # A fixed seam can block the common weld. Moving edges must meet
         # exactly, except for the intended clearance of surface stitches.
@@ -73,10 +76,25 @@ class Progress:
     def reset(self):
         self.seconds = 0.
         self.next_sample = 0
-        self.best = None
+        self.samples = []
+        self.retry = self.stalled = None
         self.history.reset()
 
+    def _closing_again(self, step):
+        # A seam can be closing steadily after a fold briefly pinched it
+        # narrower. Check the trend over the most recent two seconds.
+        second = self.history.WINDOW // 3
+        recent = [v for s, v in self.samples if s >= step - 2 * second]
+        first, middle, last = np.array_split(recent, 3)
+        a, b, c = first.mean(0), middle.mean(0), last.mean(0)
+        return ((a > b) & (b > c) & (c < a * (1 - self.history.MOTION))).any()
+
     def update(self, seconds, positions, sewn, weld=None):
+        """Sample and act immediately when there is no queue of edits."""
+        self.observe(seconds, positions, sewn)
+        self.finish(sewn, weld)
+
+    def observe(self, seconds, positions, sewn):
         if self.held or not self.measure.seams or sewn():
             self.reset()
             return
@@ -84,25 +102,38 @@ class Progress:
         step = cloth_ticks(self.seconds)
         if step < self.next_sample:
             return
+        # Keep accumulated seconds consistent with the rounded tick at 60 Hz.
+        self.seconds = max(self.seconds, step / 120)
+        # The first sample belongs to tick zero, at every substep rate.
+        step -= step % self.history.SAMPLE
         self.next_sample = step + self.history.SAMPLE
-        gaps = self.measure.measure(positions())
-        # A trapped fold can keep opening and closing the same small gap.
-        # Count new progress on each seam, but report the actual gap below.
-        values = np.array([gaps.maxima, gaps.means])
+        points = positions()
+        gaps = self.measure.measure(points)
+        # A trapped fold can keep returning to the same small gap.
+        # Compare recent lows, but report the actual gap below.
+        # Add the display tolerance so tiny residuals cannot keep it going.
+        values = np.array([gaps.maxima, gaps.means]) + self.limit
         if step >= self.history.WARMUP:
-            self.best = values if self.best is None else np.minimum(self.best, values)
-            values = self.best
-        # The display tolerance keeps vanishing residuals from counting.
-        pending = Gaps(values[0] + self.limit, values[1] + self.limit,
-                       gaps.distances, np.ones(len(gaps.maxima), bool), gaps.widest)
-        stalled = self.history.update(step, pending).all()
-        if (weld is not None and step >= self.history.WARMUP + self.history.WINDOW
-                and gaps.widest <= self.weld_limit):
+            self.samples.append((step, values))
+            while self.samples[0][0] < step - self.history.WINDOW:
+                self.samples.pop(0)
+            values = np.minimum.reduce([v for _, v in self.samples])
+        pending = Gaps(values[0], values[1], gaps.distances, np.ones(len(gaps.maxima), bool), gaps.widest)
+        if self.history.update(step, pending).all() and not self._closing_again(step):
+            self.stalled = gaps
+        if step >= self.history.WARMUP + self.history.WINDOW and gaps.widest <= self.weld_limit:
+            self.retry = points
+
+    def finish(self, sewn, weld, *, conflict=False):
+        """An edit since the observation cancels both the retry and the stop."""
+        points, self.retry = self.retry, None
+        gaps, self.stalled = self.stalled, None
+        if points is not None and weld is not None and not conflict:
             weld(MAX_WELD_GAP)
             if sewn():
                 self.reset()
-                return
-        if not stalled:
+                return points
+        if gaps is None:
             return
         mismatched = [i for i, sid in enumerate(self.measure.seams)
                       if sid in self.unequal and gaps.maxima[i] > self.limit]
@@ -115,6 +146,8 @@ class Progress:
         if info.id in self.unequal:
             message += (f'The pattern edges have different lengths ({a * 100:.1f} cm and {b * 100:.1f} cm). '
                         'Check their lengths or intended gathering. ')
+        elif conflict:
+            raise SolverError(message + 'Some frozen edges cannot meet. Align them or unfreeze a piece, then Simulate again.')
         elif gaps.widest <= self.weld_limit:
             message += (f'The gaps are within {self.weld_limit * 1000:g} mm, but the solver could not safely finish the join. '
                         'Contact or a fold may be in the way. ')

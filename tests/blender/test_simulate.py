@@ -309,6 +309,151 @@ class SewFirstTest(unittest.TestCase):
         self.assertEqual([row for row in loads if not row[1]], [(0., False)])
         return runner, gaps, loads
 
+    def mixed_seams(self, spacing, gap=.020, frozen_gap=.004):
+        from designblender.core.document import Seam, Span
+        g = new_garment('Mixed seams')
+        g.particle_distance = spacing
+        for state in ('active', 'frozen'):
+            left, right = [add_rectangle(g, name, .06, .06) for name in ('Left', 'Right')]
+            left.state = right.state = state
+            g.seams.append(Seam(g.new_id('seam'), [Span(left.outline[1].id)],
+                                [Span(right.outline[3].id, 1., 0.)]))
+        mesh = meshing.build(g, cdt)
+        points = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        points[:, 0] += np.array([0., .06 + gap, .3, .36 + frozen_gap])[mesh.vertex_piece]
+        return solver.cloth_input(g, mesh, points)[0]
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_retry_cannot_move_two_frozen_edges_to_close_their_gap(self):
+        data = self.mixed_seams(.014)
+        sim = solver.backend().start(data, gravity=0.)
+        try:
+            for _ in range(600):
+                sim.step(1/120)
+            self.assertFalse(sim.sewn())
+            with self.assertRaisesRegex(solver.SolverError, 'sewing stopped closing.*frozen edges.*Simulate again'):
+                for _ in range(120):
+                    sim.step(1/120)
+            self.assertFalse(sim.sewn())
+            np.testing.assert_array_equal(sim.positions()[data.locked], data.positions[data.locked])
+        finally:
+            sim.close()
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_ordinary_weld_cannot_publish_moved_frozen_edges(self):
+        data = self.mixed_seams(.04)
+        sim = solver.backend().start(data, gravity=0.)
+        self.addCleanup(sim.close)
+        with self.assertRaisesRegex(solver.SolverError, 'move frozen cloth'):
+            for _ in range(300):
+                sim.step(1/120)
+                np.testing.assert_array_equal(sim.positions()[data.locked], data.positions[data.locked])
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_initial_weld_refuses_conflicting_frozen_targets(self):
+        data = self.mixed_seams(.04, gap=.004)
+        for start in (solver.backend().start, solver.backend().start_animation):
+            with self.assertRaisesRegex(solver.SolverError, 'move frozen cloth'):
+                start(data, gravity=0.).close()
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_clamped_end_stays_open_while_the_free_span_joins(self):
+        data = self.mixed_seams(.014, gap=.004)
+        a, b = data.seams[1]
+        for end in (0, -1):
+            data.locked[:] = False
+            data.locked[[a[end], b[end]]] = True
+            sim = solver.backend().start(data, gravity=0.)
+            try:
+                sim.step(1/120)
+                self.assertFalse(sim.sewn())
+                points = sim.positions()
+                np.testing.assert_array_equal(points[data.locked], data.positions[data.locked])
+                free = ~data.locked[a]
+                np.testing.assert_array_equal(points[a[free]], points[b[free]])
+            finally:
+                sim.close()
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_weld_preserves_frozen_coordinates_despite_storage_roundoff(self):
+        data = self.mixed_seams(.04, gap=.004, frozen_gap=9e-9)
+        sim = solver.backend().start(data, gravity=0.)
+        self.addCleanup(sim.close)
+        self.assertTrue(sim.sewn())
+        np.testing.assert_array_equal(sim.positions()[data.locked], data.positions[data.locked])
+        sim.step(1/120)
+        np.testing.assert_array_equal(sim.positions()[data.locked], data.positions[data.locked])
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_grab_queued_during_the_retry_sample_cancels_the_weld(self):
+        data = self.pinned_seam(7e7)
+        sampled, proceed = threading.Event(), threading.Event()
+        joins, loads = [], []
+
+        def start(*args):
+            sim = solver.backend().start(*args)
+            progress = sim._sewing
+            measure = progress.measure.measure
+            step = sim.step
+
+            def sample(points):
+                gaps = measure(points)
+                if progress.seconds >= 5 - 1e-8 and not sampled.is_set():
+                    sampled.set()
+                    proceed.wait()
+                return gaps
+
+            def advance(dt):
+                step(dt)
+                joins.append(sim.sewn())
+                if len(joins) == 610:
+                    runner.release()
+                if len(joins) == 1220:
+                    runner.stop(wait=False)
+
+            def record(setter):
+                def apply(value):
+                    loads.append((len(joins), value))
+                    setter(value)
+                return apply
+
+            progress.measure.measure = sample
+            sim.step = advance
+            sim.set_gravity = record(sim.set_gravity)
+            sim.set_wind = record(sim.set_wind)
+            return sim
+
+        wind = [((1., 0., 0.), 0., 1)]
+        runner = Runner(SimpleNamespace(start=start), data, winds=wind)
+        try:
+            wait(lambda: sampled.is_set() or not runner.alive())
+            self.assertTrue(sampled.is_set(), runner.error)
+            runner.grab([1], runner.take_positions()[[1]])
+            proceed.set()
+            runner._thread.join()
+            self.assertEqual(runner.error, '')
+            self.assertEqual(joins, [False] * 1210 + [True] * 10)
+            self.assertEqual(loads[:2], [(1211, -9.81 / 60), (1211, wind)])
+        finally:
+            proceed.set()
+            runner.stop()
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_motion_includes_the_last_move_of_a_delayed_weld(self):
+        sim = solver.backend().start(self.pinned_seam(7e7), gravity=0.)
+        try:
+            for _ in range(600):
+                sim.step(1/120)
+            self.assertFalse(sim.sewn())
+            before = sim.positions()
+            sim.step(1/120)
+            self.assertTrue(sim.sewn())
+            moved = np.linalg.norm(sim.positions() - before, axis=1).max()
+            self.assertGreater(moved, .001)
+            self.assertAlmostEqual(sim.motion(), moved, places=9)
+        finally:
+            sim.close()
+
     @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
     def test_stalled_join_welds_before_gravity_or_wind(self):
         runner, gaps, loads = self.run_pinned_seam(7e7)

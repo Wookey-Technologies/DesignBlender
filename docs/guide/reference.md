@@ -787,7 +787,9 @@ settle. **Simulate Animation** uses the current drape and its own timing.
 
 Garments set to **Simulate Too** sew and drape together. **Keep Still** cloth
 stays fixed. An open seam on fixed cloth can still stop the run, but it
-does not delay gravity on already sewn cloth. You can pull cloth, adjust
+does not delay gravity on already sewn cloth. If two **Frozen** edges would
+have to move to join, align them or unfreeze a piece before trying again.
+You can pull cloth, adjust
 **Fit** or change pins while the seams close. Change **Gravity** or **Wind**
 at any time. If you change either during
 sewing, the latest setting applies when draping begins. **Floor** stops
@@ -994,7 +996,8 @@ scene range until you edit either one. Both values then stay with the file.
 Cancel the first edit with **Esc** to keep following the scene.
 Click **Simulate Animation**. The current drape starts at Start Frame. Gravity and
 Floor use the settings at the start of the run. Animation keeps the initial
-welds. If a moving seam is still open at startup, gravity and wind stay off
+welds. A pocket sewn to an internal line keeps the same clearance tolerance
+as in the drape. If a moving seam is still open at startup, gravity and wind stay off
 for the recording. Use **Simulate** to finish sewing first.
 Progress shows the frame being
 worked on and how many frames are kept. The view stays at the start pose while

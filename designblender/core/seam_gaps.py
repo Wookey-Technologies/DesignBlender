@@ -144,6 +144,13 @@ class SeamGaps:
         self._starts = np.flatnonzero(np.r_[True, np.diff(ordered) != 0]) if len(ordered) else np.empty(0, int)
         self._active = ordered[self._starts]
 
+    def conflicting_locks(self, positions, locked, tolerance):
+        """Two frozen points in one edge weld must already coincide."""
+        a, b = self.pairs[:self._edge_pairs].T
+        fixed = locked[a] & locked[b]
+        delta = positions[a[fixed]] - positions[b[fixed]]
+        return bool((np.linalg.norm(delta, axis=1) > tolerance).any())
+
     def measure(self, positions, max_gap=MAX_SEAM_GAP, *, sewing=False):
         """During sewing, ordinary edges share a position only after joining.
 

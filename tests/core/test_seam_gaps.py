@@ -153,6 +153,17 @@ class SeamGapsTest(unittest.TestCase):
         self.assertAlmostEqual(gaps.widest, .004)
         self.assertTrue(any(set(pair) == {1, 2} for pair in measure.pairs), 'Gathered points meet as one group')
 
+    def test_frozen_targets_can_conflict_through_a_free_corner_but_not_a_surface_stitch(self):
+        pocket = chain('pocket', [2], [3])
+        pocket.gap = .0021
+        measure = SeamGaps([chain('top', [0], [1]), chain('side', [1], [2]), pocket])
+        points = np.zeros((4, 3))
+        points[:, 2] = [0., .001, .002, .0041]
+        locked = np.array([True, False, True, True])
+        self.assertTrue(measure.conflicting_locks(points, locked, 2e-7))
+        points[0] = points[2] + 1e-8
+        self.assertFalse(measure.conflicting_locks(points, locked, 2e-7))
+
     def test_three_layers_check_the_outside_pair_and_attribute_both_seams(self):
         chains = [chain('seam-1', [0], [1]), chain('seam-2', [1], [2])]
         positions = np.array([[0, 0, 0], [.0015, 0, 0], [.003, 0, 0]])
