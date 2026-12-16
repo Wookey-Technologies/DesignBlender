@@ -6,7 +6,7 @@ from time import perf_counter
 
 import numpy as np
 
-from . import SolverError, components, sewing
+from . import SolverError, components, settle, sewing
 
 STEP = 1 / 120  # seconds of cloth time
 # The garment is at rest when 95% of every piece moves less than this fraction of
@@ -38,9 +38,12 @@ class Runner:
     """
 
     def __init__(self, backend, data, bodies=(), gravity=-9.81, floor=None, animation=False, winds=(),
-                 stop_when_settled=False, fit=(1., 1.), *, substeps=120, iterations=4, still=_STILL):
+                 stop_when_settled=False, fit=(1., 1.), *, substeps=120, iterations=4, still=_STILL,
+                 stored=lambda points: points):
         self.state = "starting"
         self.error = ""
+        self.crossing = None
+        self._stored = stored
         self.steps = 0
         self.step_ms = 0.
         self.substeps = substeps
@@ -332,7 +335,7 @@ class Runner:
             contact = None
             if floor is not None and not bodies and not data.locked.any():
                 contact = floor + data.thickness + .0015 * data.working_unit()
-            pinned = bool(getattr(data, 'pins', ()))
+            active_pins = getattr(data, 'pins', ())
             # Frozen edges still give a panel its size.
             still = self._still * max((np.linalg.norm(np.ptp(data.rest[groups == k], axis=0)) for k in active), default=0)
             before, since = None, 0
@@ -345,6 +348,24 @@ class Runner:
             if scale != 1:
                 scale = simulation.set_rest_scale(scale)
             steam_target = steam_scale = None
+
+            def finish_pose(points, revision):
+                checked, crossing = settle.clear_crossings(
+                    data, points, bodies, gravity, floor, stored=self._stored,
+                    dt=dt, scale=scale, steam=steam_scale, pins=active_pins)
+                with self._lock:
+                    self.hanging = False
+                    if revision != self.revision or (self._auto and self._stopping.is_set()):
+                        return
+                    if crossing is not None:
+                        self.crossing = crossing
+                        raise SolverError(crossing.message + ". Separate the folds and simulate again.")
+                    if checked is not points:
+                        self._latest = checked
+                    if self._auto:
+                        self.state = "settled"
+                        self._lock.wait_for(lambda: self._stopping.is_set() or self.revision != revision)
+
             while not self._stopping.is_set():
                 with self._lock:
                     revision, held = self.revision, self._held
@@ -366,7 +387,7 @@ class Runner:
                         before = None
                 if pins is not None:
                     simulation.set_pins(pins)
-                    pinned = bool(pins)
+                    active_pins = pins
                     before = None
                 force = 0. if self.sewing else gravity
                 if ramp:
@@ -424,7 +445,7 @@ class Runner:
                     moved = np.linalg.norm(positions - before, axis=1)
                     resting = simulation.sewn() and all(
                         np.percentile(moved[piece], 95) < still for piece in moving)
-                    airborne = (resting and contact is not None and gravity < 0 and not pinned
+                    airborne = (resting and contact is not None and gravity < 0 and not active_pins
                                 and not blowing and positions[:, 2].min() > contact)
                     with self._lock:
                         resting = (resting and revision == self.revision and not held
@@ -440,13 +461,14 @@ class Runner:
                             before = None
                             continue
                         if self.hanging:
-                            self._hang(simulation, data, positions, revision)
-                        with self._lock:
-                            self.hanging = False
-                            if self.revision == revision and not self._stopping.is_set():
-                                self.state = "settled"
-                                self._lock.wait_for(lambda: self._stopping.is_set() or self.revision != revision)
+                            positions = self._hang(simulation, data, positions, revision)
+                        if self.revision == revision and not self._stopping.is_set():
+                            finish_pose(positions, revision)
                         before = None
+            # With automatic stopping off, the cloth can keep moving
+            # after coming to rest. Check the pose Stop will actually keep.
+            if not self._auto and self.state == "settled":
+                finish_pose(positions, revision)
             self.state = "stopped"
         except SolverError as error:
             self.error = str(error)

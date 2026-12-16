@@ -858,8 +858,14 @@ seam ID in the message. **Check Current Cloth** checks that same garment.
 It can also stop when the gaps are already within 2 mm but contact or a fold
 prevents the solver from safely completing the final join. Small displayed
 gaps alone do not certify that join. Move the pieces or pull the cloth, then
-Simulate again. A stopped sewing run is not saved as settled. **Settled** still
-means the solver has completed sewing and the cloth has come to rest.
+Simulate again. A stopped sewing run is not saved as settled.
+
+Before marking the drape **Settled**, Simulate checks the moving cloth for
+crossings. It tries to ease a small fold apart and lets just that area settle
+again. If the cloth still crosses, Simulate keeps the last pose for inspection
+and names the garment, pieces and any seams the crossing touches. Use
+**Show Crossing** to find the fold. Move the pieces apart or adjust the fold
+direction, then simulate again.
 
 While running, drag visible cloth with the left mouse button to hold and pull
 it. Release to let go. **Esc** releases a hold; middle mouse releases it for

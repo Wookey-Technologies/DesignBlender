@@ -5,6 +5,15 @@ import unittest
 import numpy as np
 
 from designblender.core import checks, seam_clearance
+from designblender.core.meshing import SeamChain
+
+
+def crossed_fold():
+    """A cap folded over a panel. Its tip dips through beside the sewn edge."""
+    points = np.array([[0, 0, 0], [25, 0, 0], [13, 27, 0], [36, 15, -9],
+                       [0, 0, 0], [25, 0, 0], [16, 24, -.02], [-7, 37, 4]]) * .001
+    faces = np.array([[2, 0, 1], [1, 3, 2], [6, 4, 7], [6, 5, 4]])
+    return points, faces, (np.array([0, 1]), np.array([4, 5]))
 
 
 def sewn_overlap(overlap=.0004):
@@ -39,6 +48,30 @@ def join(p, rest, faces, seams, *, gaps=(), unit=1., obstacles=()):
 
 
 class SeamClearanceTest(unittest.TestCase):
+    def test_sewn_fold_opens_on_the_side_of_the_rest_of_the_cap(self):
+        p, faces, seam = crossed_fold()
+        turn, _ = np.linalg.qr(np.array([[1., 2, 3], [-3, 1, 2], [2, -3, 1]]))
+        for unit in (1., .025, 4.):
+            start = p @ turn * unit
+            found = checks.check_cloth_crossings(start, faces, [SeamChain('armhole', *seam)])
+            self.assertEqual(found.detail['pairs'], 3)
+            self.assertEqual(found.detail['seams'], ['armhole'])
+            result, _ = seam_clearance.ease_fold(start, faces, [seam], found.detail['face_pairs'],
+                                                np.zeros(len(start), bool), unit)
+            np.testing.assert_array_equal(result[seam[0]], result[seam[1]])
+            self.assertFalse(crossings(result.astype(np.float32), faces))
+            self.assertGreater((result[6] - result[2]) @ turn[2], 0.)
+
+    def test_fold_does_not_pull_on_the_next_join_or_a_frozen_partner(self):
+        p, faces, seam = crossed_fold()
+        p = np.vstack([p, [[.05, .04, 0.], [.05, .04, 0.]]])
+        faces = np.vstack([faces, [3, 8, 2]])
+        seams = [seam, (np.array([8]), np.array([9]))]
+        pairs = checks._crossing_pairs(p, faces)
+        result, fixed = seam_clearance.ease_fold(p, faces, seams, pairs, np.arange(len(p)) == 0, 1.)
+        self.assertTrue(fixed[[0, 4, 8, 9]].all())
+        np.testing.assert_array_equal(result[fixed], p[fixed])
+
     def test_a_join_that_would_catch_a_fold_keeps_one_stitch_open(self):
         p, rest, faces, seams = fold_at_seam()
         a, b = seams[0]

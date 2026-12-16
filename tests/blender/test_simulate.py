@@ -9,10 +9,11 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from designblender.core import meshing
+from designblender.core import checks, meshing
 from designblender.core.document import new_garment
 from designblender.blender.delaunay import cdt
-from designblender.solver import sansar_clothfit
+from designblender.solver import sansar_clothfit, settle
+from core.test_seam_clearance import crossed_fold
 from samples import add_rectangle
 
 from designblender import solver
@@ -536,6 +537,44 @@ class SewFirstTest(unittest.TestCase):
 
 
 class RunnerTest(unittest.TestCase):
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_final_crossing_settles_locally_and_keeps_the_sewn_edge(self):
+        points, faces, seam = crossed_fold()
+        # A separate panel must keep even the bits Blender will round away.
+        points = np.vstack([points, points[:3] + .123456789])
+        faces = np.vstack([faces, [8, 9, 10]])
+        rest = points[:, :2].copy()
+        rest[4:8, 1] *= -1
+        rest[4:8, 0] += .1
+        data = solver.ClothInput(points, rest, faces, rest[faces], np.zeros(len(rest), bool),
+                                 [seam], new_garment('Fold').fabrics, np.zeros(len(faces), int))
+
+        def stored(p):
+            return p.astype(np.float32).astype(float)
+
+        self.assertEqual(checks.check_cloth_crossings(stored(points), faces).count, 4)
+        # Replay the same end pose on automatic and manual Stop. Both
+        # paths must publish the result of the real local solve.
+        for auto in (True, False):
+            fake = FakeSimulation()
+            fake.positions = points.copy
+            fake.hang = lambda count: points.copy()
+            fake.end_hang = lambda keep: None
+            runner = Runner(fake, data, gravity=0., stop_when_settled=auto, stored=stored)
+            try:
+                wait(lambda: runner.state in ('settled', 'failed'))
+            finally:
+                runner.stop()
+            self.assertEqual(runner.error, '')
+            result = runner.take_positions()
+            self.assertFalse(checks.check_cloth_crossings(stored(result), faces).count)
+            np.testing.assert_array_equal(result[seam[0]], result[seam[1]])
+            np.testing.assert_array_equal(result[8:], points[8:])
+        with patch.object(settle, 'backend', side_effect=AssertionError('clean cloth needed no second solve')):
+            clean, problem = settle.clear_crossings(data, result, [], 0., None, stored=stored, dt=1/120)
+            self.assertIsNone(problem)
+            self.assertIs(clean, result)
+
     def test_custom_step_rate_iterations_and_rest_threshold(self):
         # The cloth moves 0.2% in half a second. Only the looser limit accepts it.
         size = np.linalg.norm(np.ptp(DATA.rest, axis=0))

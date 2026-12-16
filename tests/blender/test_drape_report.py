@@ -196,6 +196,40 @@ class DrapeReportTest(unittest.TestCase):
         self.assertEqual(row['values']['gap_mm'], 86)
         self.assertEqual(row['values']['seam_gaps'][0]['garment'], other.name)
 
+    def test_crossing_after_the_last_pass_fails_and_names_the_closed_seam(self):
+        root = self.flat_seam(0.)
+        garment = store.load(root)
+        seam, = garment.seams
+        other = self.flat_seam(0., x=1.)
+        outfit.choose(other, root, 'SIMULATE')
+
+        # Fold the whole back over the front. The two panels overlap only
+        # once Blender rounds away the last few nanometres of space.
+        def folded(limit, count):
+            points = limit.simulation.positions()
+            back = (points[:, 0] > .12) & (points[:, 0] < .3)
+            points[back, 0] = .24 - points[back, 0]
+            points[:, 2] = 1.
+            points[back & (points[:, 0] < .11999), 2] += 1e-8
+            return points
+
+        with patch.object(simulate._StepLimit, 'hang', folded, create=True):
+            reply = api.simulate('Normal')
+        row = self.problem(reply, 'cloth_crossing', count=0)
+        self.assertEqual(reply['result']['state'], 'failed')
+        self.assertFalse(reply['result']['settled'])
+        self.assertEqual(bpy.context.scene.designblender.garment, root)
+        self.assertEqual(row['values']['garment'], root.name)
+        self.assertIn(root.name, row['message'])
+        self.assertIn('Front and Lower back', row['message'])
+        self.assertIn('simulate again', row['message'])
+        self.assertIn(seam.id, simulate.summary(bpy.context))
+        self.assertEqual(row['where']['seams'], [seam.id])
+        self.assertEqual(row['where']['pieces'], [p.id for p in garment.pieces])
+        checked = next(p for p in api.check()['problems'] if p['code'] == 'cloth_crossing')
+        self.assertIn('Front and Lower back', checked['message'])
+        self.assertEqual(checked['where']['seams'], [seam.id])
+
     def fail_after(self, reason, steps=1):
         step = simulate._StepLimit.step
 

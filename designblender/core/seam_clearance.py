@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Draw cloth back where sewn neighbours touch or overlap at the start.
+"""Separate overlapping cloth at the start and end of sewing.
 
 Two pieces placed edge to edge follow the same curve with different points, so
 their triangles can overlap a little. Sewing closes the gap this leaves.
@@ -38,6 +38,33 @@ def _ease_join(pos, joined, tris, edges, pairs, unit, draped):
     if not draped and not moving[tris[pairs]].any(axis=2).all():
         return
     group = checks._vertex_groups(len(pos), edges)
+    return _ease(pos, joined, tris, group, pairs, unit)
+
+
+def ease_fold(pos, tris, seams, pairs, locked, unit):
+    """Open a small fold, keeping joined stitches together during local settling."""
+    # Keep the work bounded even if two entire panels overlap.
+    if len(pairs) > 64:
+        return
+    group = checks._vertex_groups(len(pos), seams)
+    fixed = np.zeros(len(pos), bool)
+    fixed[group[locked]] = True
+    trial = _ease(pos, pos, tris, group, pairs, unit, fixed)
+    if trial is None:
+        return
+    # Let one ring of cloth settle with the fold. Keep the next stitches
+    # fixed so the correction cannot tug on another seam at a junction.
+    free = np.zeros(len(pos), bool)
+    free[group[tris[pairs]]] = True
+    ring = tris[free[group[tris]].any(axis=1)]
+    single = np.bincount(group, minlength=len(pos)) == 1
+    free[ring[single[ring]]] = True
+    return trial, (fixed | ~free)[group]
+
+
+def _ease(pos, joined, tris, group, pairs, unit, fixed=None):
+    if fixed is None:
+        fixed = np.zeros(len(pos), bool)
     target = joined.copy()
     for a, b in tris[pairs]:
         # Find the direction that best separates the two original triangles:
@@ -55,11 +82,14 @@ def _ease_join(pos, joined, tris, edges, pairs, unit, draped):
                     continue
                 missing = SETBACK * unit - (target[i] - target[j]) @ normal
                 if missing > 0:
-                    target[i] += normal * (missing / 2)
-                    target[j] -= normal * (missing / 2)
+                    move = normal * (missing if fixed[i] or fixed[j] else missing / 2)
+                    if not fixed[i]:
+                        target[i] += move
+                    if not fixed[j]:
+                        target[j] -= move
     # Move partners equally, preserving the original stitch lengths. Keep
     # this one pass local and leave larger changes to ordinary sewing.
-    shift = target[group] - joined
+    shift = (target - joined)[group]
     amount = np.linalg.norm(shift, axis=1)[tris]
     sides = np.linalg.norm(pos[tris] - pos[np.roll(tris, 1, axis=1)], axis=2)
     if (np.maximum(amount, np.roll(amount, 1, axis=1)) <= .25 * sides).all():

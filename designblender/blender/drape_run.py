@@ -198,11 +198,25 @@ class Hand:
         self.runner.release()
 
 
-def attach(run, runner, region):
+def attach(run, runner):
     run.runner = runner
-    run.region = region
-    run.drag = cloth_drag.Drag(runner if region.start == 0 else Hand(runner, region.start),
+    run.drag = cloth_drag.Drag(runner if run.region.start == 0 else Hand(runner, run.region.start),
                                run.mesh_data, run.data.locked, run.positions)
+
+
+def storage(members):
+    """Round as shape_object.move and read do, without Blender data on the worker."""
+    frames = [(m.region, np.array(m.shape_matrix)) for m in members]
+
+    def stored(positions):
+        result = positions.copy()
+        for region, world in frames:
+            inverse = np.linalg.inv(world)
+            local = positions[region] @ inverse[:3, :3].T + inverse[:3, 3]
+            result[region] = local.astype(np.float32) @ world[:3, :3].T + world[:3, 3]
+        return result
+
+    return stored
 
 
 def show(run, positions, runner):
@@ -281,12 +295,12 @@ def finish(run, context, factor, settled):
     if hasattr(run, 'seam_owners') and run.runner.error:
         # Check Current Cloth and the recovery controls follow the failed seam.
         from . import simulate
-        for prefix, name in run.seam_owners.items():
-            if run.runner.error.startswith(prefix):
-                owner = bpy.data.objects[name]
-                context.scene.designblender.garment = owner
-                simulate._message_owner = context.scene.session_uid, owner.session_uid
-                break
+        name = getattr(run, 'crossing_owner', None) or next(
+            (name for prefix, name in run.seam_owners.items() if run.runner.error.startswith(prefix)), None)
+        if name:
+            owner = bpy.data.objects[name]
+            context.scene.designblender.garment = owner
+            simulate._message_owner = context.scene.session_uid, owner.session_uid
     root = bpy.data.objects.get(run.root)
     obj = bpy.data.objects.get(run.shape)
     if (root is None or not store.is_root(root)
