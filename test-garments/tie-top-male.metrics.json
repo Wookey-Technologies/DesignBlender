@@ -113,12 +113,12 @@
     "settled": true
   },
   "body_file_sha256": "4d7d939b9c3ec5feafe8a26b9b8a65683ee76f86b2dc30e202c70db3d3ee3363",
-  "export_v2": {
+  "export_v3": {
     "particles": 3373,
     "triangles": 6419,
     "bytes": 208120,
     "extension": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "mesh": 0,
       "particleCount": 3373,
       "fabrics": [

@@ -81,9 +81,9 @@ class SampleHeldFramesTest(unittest.TestCase):
             denim = export['extension']['fabrics'][0]
             return denim['bendWarp'], denim['bendWeft']
 
-        self.assertEqual(bends(base.with_suffix('.v2.glb')), (45e-6, 30e-6))
+        self.assertEqual(bends(base.with_suffix('.v3.glb')), (45e-6, 30e-6))
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'denim.v2.glb'
+            path = Path(folder) / 'denim.v3.glb'
             (Path(folder) / 'denim.garment.json').write_text(document.dumps(garment))
             sansar_export.export(bpy.context, root, str(path), facing='-Y')
             self.assertEqual(bends(path), ((45e-6 + 30e-6) / 2,) * 2)

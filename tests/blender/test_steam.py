@@ -14,7 +14,7 @@ from designblender.blender import fit_map, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import document, drape, editing, fit_map as measure, meshing, pins, steam
 from designblender.core.steam_brush import Surface
-from designblender.export import sansar_v2
+from designblender.export import sansar_v3
 from held_bands import skirt, cuff
 from samples import add_rectangle
 from steam_samples import fill
@@ -214,9 +214,9 @@ class SteamSolverTest(unittest.TestCase):
 
     def test_export_uses_triangle_scales_for_steamed_rest_size(self):
         g, mesh, pos = sheet()
-        plain = sansar_v2.prepare(g, mesh, pos)
+        plain = sansar_v3.prepare(g, mesh, pos)
         fill(g.pieces[0], 20)
-        steamed = sansar_v2.prepare(g, mesh, pos)
+        steamed = sansar_v3.prepare(g, mesh, pos)
         a = np.linalg.norm(plain.corner_rest[:, 1]-plain.corner_rest[:, 0], axis=1)
         b = np.linalg.norm(steamed.corner_rest[:, 1]-steamed.corner_rest[:, 0], axis=1)
         np.testing.assert_array_equal(b, a)

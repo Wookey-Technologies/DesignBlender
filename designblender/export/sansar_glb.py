@@ -242,10 +242,12 @@ def check_render_content(gltf, binary_length):
         if gltf.get(name):
             problems.append("Garment GLB must not contain %s" % name)
     meshes = gltf.get("meshes", [])
-    if len(meshes) != 1:
-        problems.append("Garment GLB must contain exactly one mesh; found %d" % len(meshes))
-    if meshes:
-        primitives = meshes[0].get("primitives", [])
+    if not meshes:
+        problems.append("Garment GLB needs a cloth mesh")
+    for index, mesh in enumerate(meshes):
+        if 'weights' in mesh:
+            problems.append("Garment mesh must not have morph weights")
+        primitives = mesh.get("primitives", [])
         if not 1 <= len(primitives) <= 256:
             problems.append("Garment needs 1..256 material primitives")
         for primitive in primitives:
@@ -265,26 +267,35 @@ def check_render_content(gltf, binary_length):
                     problems.append("Garment must not be skinned; Sansar computes skinning after fitting")
                 else:
                     problems.append("Unsupported vertex attribute %s (use exactly one UV map)" % name)
-            for name in ("POSITION", "TEXCOORD_0"):
+            for name in (("POSITION", "TEXCOORD_0") if index == 0 else ("POSITION",)):
                 if name not in attributes:
                     problems.append("Garment primitive needs %s" % name)
     mesh_nodes = 0
     for i, node in enumerate(gltf.get("nodes", [])):
         if "skin" in node or "camera" in node:
             problems.append("Node %d must not reference a skin or camera" % i)
-        if not _is_identity(node):
-            problems.append("Node %d has a transform; garment geometry must be baked to world space" % i)
-        if "mesh" in node:
+        if 'weights' in node:
+            problems.append("Node %d must not have morph weights" % i)
+        if 'mesh' in node and (type(node['mesh']) is not int or not 0 <= node['mesh'] < len(meshes)):
+            problems.append("Node %d refers to a missing mesh" % i)
+        if not node.get('mesh') and not _is_identity(node):
+            problems.append("Node %d has a transform; cloth must be baked to world space" % i)
+        if node.get('mesh') == 0:
             mesh_nodes += 1
     if meshes and mesh_nodes != 1:
         problems.append("Exactly one node must instance the garment mesh; found %d" % mesh_nodes)
     materials = gltf.get("materials", [])
-    for primitive in meshes[0].get("primitives", []) if meshes else []:
+    for primitive in (prim for mesh in meshes for prim in mesh.get("primitives", [])):
         if "material" in primitive:
             if not 0 <= primitive["material"] < len(materials):
                 problems.append("Primitive refers to a missing material")
             else:
-                problems.extend(_material_problems(gltf, materials[primitive["material"]]))
+                material = materials[primitive["material"]]
+                problems.extend(_material_problems(gltf, material))
+                if "TEXCOORD_0" not in primitive["attributes"] and any(
+                        key.endswith("Texture") for block in (material, material.get("pbrMetallicRoughness", {}))
+                        for key in block):
+                    problems.append("A textured part needs TEXCOORD_0")
     if problems:
         raise GlbError("\n".join(problems))
     return meshes[0]["primitives"][0]

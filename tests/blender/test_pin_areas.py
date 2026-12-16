@@ -10,7 +10,7 @@ from designblender import solver
 from designblender.blender import pin_view
 from designblender.blender.delaunay import cdt
 from designblender.core import document, editing, lines, meshing, pins
-from designblender.export import sansar_v2
+from designblender.export import sansar_v3
 from designblender.solver import moving, point_holds
 from designblender.solver.moving import Motion
 from held_bands import skirt
@@ -223,7 +223,7 @@ class PinAreasTest(unittest.TestCase):
             self.assertFalse(warnings)
             self.assertEqual(len(data.pins), 2)
             expected = [mesh.edge_vertices[edge], np.concatenate([mesh.edge_vertices[e.id] for e in p.lines[0].edges])]
-            export = sansar_v2.prepare(g, mesh, positions)
+            export = sansar_v3.prepare(g, mesh, positions)
             for pin, group, item in zip(data.pins, expected, export.extension['attachments'], strict=True):
                 ids = np.unique(group)
                 np.testing.assert_array_equal(pin.patch.vertices, ids)

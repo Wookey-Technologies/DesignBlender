@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Read and validate finished v2 GLB bytes without Blender."""
+"""Read and validate finished v3 GLB bytes without Blender."""
 
 import math
 
 import numpy as np
 
-from . import sansar_glb as glb
-from .sansar_v2_schema import fields, fold, metadata, number, require, MAX_TRIANGLES, REGIONS
+from . import sansar_glb as glb, sansar_parts
+from .sansar_v3_schema import fields, fold, metadata, number, require, MAX_PART_TRIANGLES, MAX_TRIANGLES, REGIONS
 
 _DTYPES = {5120: '<i1', 5121: '<u1', 5122: '<i2', 5123: '<u2', 5125: '<u4', 5126: '<f4'}
 _WIDTHS = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
@@ -108,7 +108,7 @@ def _container(doc, binary):
                      material.get('normalTexture'), material.get('occlusionTexture'), material.get('emissiveTexture')):
             if info is not None:
                 _index(doc.get('textures', []), info.get('index'), 'material texture')
-    for primitive in doc['meshes'][0]['primitives']:
+    for primitive in (p for mesh in doc['meshes'] for p in mesh['primitives']):
         if 'material' in primitive:
             _index(doc.get('materials', []), primitive['material'], 'primitive material')
     require(glb.EXTENSION in doc.get('extensionsUsed', []), 'List SANSAR_cloth in extensionsUsed.')
@@ -124,12 +124,12 @@ def _container(doc, binary):
     for sampler in doc.get('samplers', []):
         require(sampler.get('wrapS', 10497) == sampler.get('wrapT', 10497) == 10497, 'Texture samplers must repeat.')
     for node in doc.get('nodes', []):
+        if node.get('mesh'):
+            continue
         for key, identity in (('matrix', [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
                               ('translation', [0, 0, 0]), ('rotation', [0, 0, 0, 1]), ('scale', [1, 1, 1])):
             if key in node:
                 require(node[key] == identity, 'The garment node must have an identity transform.')
-        if 'mesh' in node:
-            require(type(node['mesh']) is int and node['mesh'] == 0, 'The garment node refers to a missing mesh.')
         for child in node.get('children', []):
             _index(doc.get('nodes', []), child, 'node child')
     for scene in doc.get('scenes', []):
@@ -220,7 +220,7 @@ def _mesh(doc, ext, access):
     for face, piece in zip(tri.tolist(), part[:, 0].tolist()):
         for a, b in zip(face, face[1:] + face[:1]):
             edges.setdefault(tuple(sorted((a, b))), []).append(piece)
-    return edges
+    return edges, tri, part[:, 0], particle_pos
 
 
 def _paths(ext, access, edges):
@@ -293,8 +293,130 @@ def _paths(ext, access, edges):
             path_check(ids, path, closed=item.get('closed', False))
 
 
+def _part_triangles(mesh, access):
+    count = 0
+    for prim in mesh['primitives']:
+        attrs = prim['attributes']
+        n = len(access.read(attrs['POSITION'], 'VEC3', (5126,)))
+        position = access.doc['accessors'][attrs['POSITION']]
+        require('min' in position and 'max' in position, 'Part POSITION needs min and max bounds.')
+        for key, index in attrs.items():
+            shape = {'NORMAL': 'VEC3', 'TANGENT': 'VEC4', 'TEXCOORD_0': 'VEC2'}.get(key)
+            access.read(index, shape, (5126,) if shape else None, n)
+        ix = access.read(prim['indices'], 'SCALAR', (5121, 5123, 5125), packed=True)
+        require(len(ix) % 3 == 0 and (ix < n).all(), 'Invalid part triangle indices.')
+        count += len(ix) // 3
+    return count
+
+
+def _transform(node, path):
+    require(not {'children', 'matrix', 'skin', 'camera', 'weights'} & node.keys(),
+            f'{path}: a part must be a leaf with only a TRS transform.')
+
+    def vector(key, default):
+        values = node.get(key, default)
+        require(isinstance(values, list) and len(values) == len(default), f'{path}: invalid {key}.')
+        return np.array([number(v, -math.inf, math.inf, path + '.' + key) for v in values], float)
+
+    scale = vector('scale', [1, 1, 1])
+    require(np.all(scale != 0), f'{path}: part scale must be nonzero.')
+    q = vector('rotation', [0, 0, 0, 1])
+    require(abs(np.linalg.norm(q) - 1) < 1e-5, f'{path}: expected a unit rotation quaternion.')
+    x, y, z, w = q / np.linalg.norm(q)
+    skew = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    matrix = np.eye(4)
+    matrix[:3, :3] = (np.eye(3) + 2 * (w * skew + skew @ skew)) * scale
+    matrix[:3, 3] = vector('translation', [0, 0, 0])
+    return matrix
+
+
+def _charts(ext, access, triangles, pieces):
+    """Find patches reachable without leaving the piece or crossing a fold or sewn dart."""
+    blocked = set()
+    for line in ext.get('folds', []) + ext.get('seams', []):
+        if 'particles' in line:
+            path = access.read(line['particles']).tolist()
+            blocked.update(tuple(sorted(pair)) for pair in zip(path, path[1:]))
+    adjacent, incident, sides = [[] for _ in triangles], {}, {}
+    for i, face in enumerate(triangles.tolist()):
+        for a, b in zip(face, face[1:] + face[:1]):
+            incident.setdefault(a, []).append(i)
+            edge = min(a, b), max(a, b)
+            if edge in blocked:
+                continue
+            other = sides.setdefault(edge, i)
+            if other != i and pieces[i] == pieces[other]:
+                adjacent[i].append(other)
+                adjacent[other].append(i)
+    patches = [None] * len(triangles)
+    for i in range(len(triangles)):
+        if patches[i] is not None:
+            continue
+        patch, todo = set(), [i]
+        patches[i] = patch
+        while todo:
+            face = todo.pop()
+            patch.update(triangles[face])
+            for other in adjacent[face]:
+                if patches[other] is None:
+                    patches[other] = patch
+                    todo.append(other)
+    return incident, patches
+
+
+def _parts(doc, ext, access, triangles, pieces, positions):
+    nodes = doc.get('nodes', [])
+    instances = {i for i, node in enumerate(nodes) if node.get('mesh')}
+    counts = {i: _part_triangles(mesh, access) for i, mesh in enumerate(doc['meshes']) if i}
+    require(set(counts) == {nodes[i]['mesh'] for i in instances}, 'Unreferenced part mesh.')
+    seen, total = set(), 0
+    access.part_bindings = {}
+    if not instances and not ext.get('parts'):
+        return
+    children = {i for node in nodes for i in node.get('children', [])}
+    roots = _index(doc.get('scenes', []), doc.get('scene', 0), 'scene').get('nodes', [])
+    incident, patches = _charts(ext, access, triangles, pieces)
+    for i, part in enumerate(ext.get('parts', [])):
+        path = f'parts[{i}]'
+        fields(part, 'part', path)
+        path += ' ' + part['name']
+        index = part['node']
+        node = _index(nodes, index, path + '.node')
+        require(index in instances and index not in seen and index not in children and roots.count(index) == 1,
+                f'{path}: use a unique root node with its own part mesh.')
+        seen.add(index)
+        matrix = _transform(node, path)
+        total += counts[node['mesh']]
+        require(total <= MAX_PART_TRIANGLES,
+                f'Use at most {MAX_PART_TRIANGLES:,} part triangles across instances. Simplify or bake some parts.')
+        anchor = part['anchor']
+        fields(anchor, 'anchor', path + '.anchor')
+        ids = anchor['particles']
+        require(isinstance(ids, list) and 3 <= len(ids) <= 16 and
+                all(type(k) is int and 0 <= k < len(positions) for k in ids) and len(set(ids)) == len(ids),
+                f'{path}: use 3..16 distinct cloth particles.')
+        for key, target in (('posWeights', 1), ('uWeights', 0), ('vWeights', 0)):
+            values = anchor[key]
+            require(isinstance(values, list) and len(values) == len(ids), f'{path}: {key} count must match particles.')
+            for v in values:
+                number(v, 0 if target else -math.inf, math.inf, path + '.' + key)
+            require(abs(math.fsum(values) - target) <= 1e-5, f'{path}: {key} must sum to {target}.')
+        support = {k for k, w in zip(ids, anchor['posWeights']) if w}
+        stencil = set(ids)
+        candidates = incident[next(iter(support))]
+        require(any(support <= set(triangles[f]) <= stencil <= patches[f] for f in candidates),
+                f'{path}: anchor needs a fastening triangle on one piece, clear of folds and darts.')
+        basis = sansar_parts.frame(anchor, positions)
+        require(basis is not None, f'{path}: degenerate part frame at the drape.')
+        local = np.linalg.solve(basis, matrix)
+        require(np.isfinite(local).all() and np.allclose(basis @ local, matrix, atol=1e-8),
+                f'{path}: invalid part bind pose.')
+        access.part_bindings[index] = local
+    require(seen == instances, 'Every part node needs exactly one anchor.')
+
+
 def check(data):
-    """Return the decoded document after checking every v2 rule, or raise GlbError."""
+    """Return the decoded document after checking every v3 rule, or raise GlbError."""
     return read_checked(data).doc
 
 
@@ -306,12 +428,13 @@ def read_checked(data):
         ext = doc.get('extensions', {}).get(glb.EXTENSION)
         metadata(ext)
         access = Accessors(doc, binary)
-        edges = _mesh(doc, ext, access)
+        edges, tri, pieces, positions = _mesh(doc, ext, access)
         _paths(ext, access, edges)
+        _parts(doc, ext, access, tri, pieces, positions)
         for i in range(len(doc.get('accessors', []))):
             access.read(i)
         return access
     except glb.GlbError as error:
         raise glb.GlbError(str(error).splitlines()[0]) from error
-    except (AttributeError, KeyError, TypeError, ValueError, IndexError, OverflowError) as error:
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError, OverflowError, np.linalg.LinAlgError) as error:
         raise glb.GlbError('The GLB has an invalid field or data range. Re-export the garment.') from error

@@ -20,7 +20,7 @@ from designblender import api, solver
 from designblender.blender import (body, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit,
                                    sansar_textures, shape_object, starter_tools, state, store)
 from designblender.core import buttons, checks, curves, editing, polylines, sewing
-from designblender.export import sansar_v2
+from designblender.export import sansar_v3
 from designblender.solver.moving import Motion
 from docs.agents import sample_bodies
 
@@ -122,6 +122,7 @@ class GothicSuitTest(unittest.TestCase):
         self.assertFalse(buttons.fastened_pairs(g))
         self.assertFalse(left.hardware)
         self.assertEqual([part.position for part in right.hardware], [b.position for b in right.buttons])
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
         looks, _, _ = sansar_textures.read(root, g, [left.id, right.id])
         (_, holes), = looks[0].details
         self.assertEqual(holes[:, 4].max(), 0.)
@@ -338,7 +339,7 @@ class GothicSuitTest(unittest.TestCase):
         _, _, after, _ = motion.targets([moved], np.eye(4))
         self.assertGreater(len(before), 0)
         np.testing.assert_allclose(after, before + change, atol=1e-7)
-        exported = sansar_v2.prepare(g, mesh, xyz)
+        exported = sansar_v3.prepare(g, mesh, xyz)
         self.assertEqual([a["kind"] for a in exported.extension["attachments"]], ["body"] * 8)
 
     def test_frogs_clear_a_roll_in_the_front_after_fitting(self):

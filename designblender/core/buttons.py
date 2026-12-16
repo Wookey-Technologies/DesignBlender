@@ -557,7 +557,7 @@ def _buttonhole(hole, unit):
     return border[None] * unit, stitches * unit, cut[None] * unit
 
 
-def hardware(garment, surface, *, fastened=None):
+def hardware(garment, surface, *, fastened=None, thread_only=()):
     """Vertices in world meters, faces and material indices of every button and buttonhole."""
     unit = cloth_scale.pattern_unit(garment.pieces)
     vertices, faces, materials = [], [], []
@@ -605,8 +605,12 @@ def hardware(garment, surface, *, fastened=None):
                     near = fastened.setdefault(button.id, near)
                 if near:
                     frame = target
-            put(frame[0] + frame[3]*(.0005 * unit) + button.diameter * shape @ frame[1:], polygons,
-                [slots[keys[button.id]+part] for part in parts])
+            faces_to_draw, finishes = polygons, parts
+            if button.id in thread_only:
+                faces_to_draw = [face for face, part in zip(polygons, parts) if part == '.thread']
+                finishes = ['.thread'] * len(faces_to_draw)
+            put(frame[0] + frame[3]*(.0005 * unit) + button.diameter * shape @ frame[1:], faces_to_draw,
+                [slots[keys[button.id]+part] for part in finishes])
         for hole in piece.buttonholes:
             paths = _buttonhole(hole, unit)
             flat = np.concatenate([p.reshape(-1, 2) for p in paths]) @ _rotation(hole.rotation).T + hole.position

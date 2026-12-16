@@ -23,7 +23,7 @@ from designblender import solver
 from designblender.blender import body, drape_record, hold_record, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import body_guides, checks, curves, document, editing, measure, meshing, placement, starters
-from designblender.export import sansar_glb, sansar_v2_check
+from designblender.export import sansar_glb, sansar_v3_check
 from designblender.solver.holds import DEFAULT_STIFFNESS
 import recipes
 import surface_distance
@@ -224,7 +224,7 @@ def attachment_manifest(g,mesh,data,snapshot,positions):
 
 def verify_export(path,g,mesh,positions,body_record):
     raw=path.read_bytes()
-    access=sansar_v2_check.read_checked(raw)
+    access=sansar_v3_check.read_checked(raw)
     gltf=access.doc
     ext=gltf['extensions'][sansar_glb.EXTENSION]
     ids=welded_ids(mesh)
@@ -514,9 +514,9 @@ def main():
                 balance=metrics[key]
                 if balance['center_seam_max_abs_x_m']>.025 or max(balance['panel_extent_difference_m'])>.025:
                     raise ValueError('The hood is more than 25 mm off balance')
-        path=out.with_suffix('.v2.glb')
+        path=out.with_suffix('.v3.glb')
         metrics['warnings']+=sansar_export.export(bpy.context,root,str(path),facing='-Y')
-        metrics['export_v2']=verify_export(path,g,mesh,final,metrics['body_record'])
+        metrics['export_v3']=verify_export(path,g,mesh,final,metrics['body_record'])
     except Exception as error:
         metrics['export_error']=f'{type(error).__name__}: {error}'
     corners=mesh.rest[mesh.triangles]

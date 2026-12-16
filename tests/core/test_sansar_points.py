@@ -7,7 +7,7 @@ import numpy as np
 
 from designblender.core import buttons, document, tacks
 from designblender.core.meshing import GarmentMesh
-from designblender.export import sansar_v2
+from designblender.export import sansar_v3
 from samples import add_rectangle
 
 
@@ -43,7 +43,7 @@ class PointStitchTest(unittest.TestCase):
         buttons.unfasten(g, [undone.id])
         before = document.dumps(g), mesh.rest.copy(), mesh.triangles.copy(), pos.copy()
         # No preferred direction or position in space.
-        result = sansar_v2.prepare(g, mesh, pos[:, [2, 0, 1]] + (.3, -.4, .1))
+        result = sansar_v3.prepare(g, mesh, pos[:, [2, 0, 1]] + (.3, -.4, .1))
         self.assertEqual([s['id'] for s in result.extension['seams']], fastened)
         np.testing.assert_array_equal(result.triangles, mesh.triangles)
         np.testing.assert_allclose(result.corner_rest, mesh.rest[mesh.triangles])
@@ -58,7 +58,7 @@ class PointStitchTest(unittest.TestCase):
         for state in ('off', 'active'):
             missing.state = state
             tack.length = .004 if state == 'off' else 0
-            result = sansar_v2.prepare(g, mesh, pos)
+            result = sansar_v3.prepare(g, mesh, pos)
             self.assertNotIn('seams', result.extension)
             self.assertTrue(any(tack.id in w and 'left out' in w and 'missing' in w for w in result.warnings))
 
@@ -67,7 +67,7 @@ class PointStitchTest(unittest.TestCase):
         body = document.BodyPoint('body', (0, 1, 2), (1., 0., 0.), (0., 0., 0.))
         tack = tacks.add(g, g.pieces[0].id, (.04, .08), body=body, length=.005)
         g.pieces[0].state = 'frozen'
-        result = sansar_v2.prepare(g, mesh, pos)
+        result = sansar_v3.prepare(g, mesh, pos)
         self.assertNotIn('attachments', result.extension)
         self.assertTrue(any(tack.id in w and 'left out' in w and 'frozen' in w for w in result.warnings))
         self.assertFalse(any('will hold' in w for w in result.warnings))
@@ -82,7 +82,7 @@ class PointStitchTest(unittest.TestCase):
         self.assertIn('too close', warnings[0])
         for length in (0., .004):
             tack.length = length
-            result = sansar_v2.prepare(g, mesh, pos)
+            result = sansar_v3.prepare(g, mesh, pos)
             self.assertNotIn('seams', result.extension)
             warning, = result.warnings
             self.assertIn(tack.id, warning)
@@ -92,7 +92,7 @@ class PointStitchTest(unittest.TestCase):
     def test_nearby_buttons_report_which_stitch_was_lost(self):
         g, mesh, pos = panels()
         first, second = [fasten(g, (.04, y)).id for y in (.071, .089)]
-        result = sansar_v2.prepare(g, mesh, pos)
+        result = sansar_v3.prepare(g, mesh, pos)
         self.assertEqual([s['id'] for s in result.extension['seams']], [first])
         lost = [w for w in result.warnings if 'stitch left out' in w]
         self.assertEqual(len(lost), 1)
@@ -103,7 +103,7 @@ class PointStitchTest(unittest.TestCase):
         g, mesh, pos = panels(('Fold',))
         piece = g.pieces[0].id
         tacks.add(g, piece, (.04, .04), piece, (.04, .12))
-        result = sansar_v2.prepare(g, mesh, pos)
+        result = sansar_v3.prepare(g, mesh, pos)
         seam, = result.extension['seams']
         self.assertEqual(seam['kind'], 'stitched')
         np.testing.assert_array_equal(result.lists[seam['pairs']][0], [[12, 32]])

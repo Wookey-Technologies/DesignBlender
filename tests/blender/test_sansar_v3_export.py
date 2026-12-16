@@ -12,7 +12,7 @@ from designblender import solver
 from designblender.blender import drape_record, sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import colorways, document as d, elastic, lines, meshing, sewing, shaping, sizes, stitches
-from designblender.export import sansar_glb as glb, sansar_v2, sansar_v2_check
+from designblender.export import sansar_glb as glb, sansar_v3, sansar_v3_check
 from designblender.solver.runner import STEP
 from blender.test_sansar_export import _closed_tube_garment, _tube_positions, _datablock_counts
 from samples import add_rectangle
@@ -87,7 +87,7 @@ class BlenderExportTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
 
     def read(self, path):
-        access = sansar_v2_check.read_checked(path.read_bytes())
+        access = sansar_v3_check.read_checked(path.read_bytes())
         return access.doc, access.doc['extensions']['SANSAR_cloth'], access
 
     def test_welded_cuff_keeps_the_elastic_rim_and_the_sewn_side(self):
@@ -145,7 +145,7 @@ class BlenderExportTest(unittest.TestCase):
         add_rectangle(g, 'Sheet', .2, .2)
         mesh = meshing.build(g, cdt)
         start = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
-        damping = sansar_v2.prepare(g, mesh, start).extension['fabrics'][0]['damping']
+        damping = sansar_v3.prepare(g, mesh, start).extension['fabrics'][0]['damping']
         for rate in (60, 110, 120, 150, 240):
             with self.subTest(rate=rate):
                 sim = solver.backend().start(solver.cloth_input(g, mesh, start)[0])
@@ -169,14 +169,14 @@ class BlenderExportTest(unittest.TestCase):
             warnings = sansar_export.export(bpy.context, root, str(path), texture_size=1024)
             self.assertEqual(_datablock_counts(), before)
             saved, ext, access = self.read(path)
-            self.assertEqual(ext['schemaVersion'], 2)
+            self.assertEqual(ext['schemaVersion'], 3)
             self.assertEqual(len(ext['pieces']), 4)
             used = {image['bufferView'] for image in saved.get('images', [])} | {a['bufferView'] for a in saved['accessors']}
             self.assertEqual(used, set(range(len(saved['bufferViews']))))
             referenced = set(ext.get(k) for k in ('triangleRestScale',)) | {
                 item[k] for key in ('seams', 'folds', 'attachments') for item in ext[key]
                 for k in ('particles', 'pairs', 'weights', 'restLength') if k in item}
-            for prim in saved['meshes'][0]['primitives']:
+            for prim in (p for m in saved['meshes'] for p in m['primitives']):
                 referenced |= set(prim['attributes'].values()) | {prim['indices']}
             self.assertEqual(referenced - {None}, set(range(len(saved['accessors']))), 'No unused geometry')
             self.assertEqual(len(ext['fabrics']), 3)
@@ -205,9 +205,11 @@ class BlenderExportTest(unittest.TestCase):
             imported_before = set(bpy.data.objects)
             self.assertEqual(bpy.ops.import_scene.gltf(filepath=str(path)), {'FINISHED'})
             imported = [o for o in bpy.data.objects if o not in imported_before and o.type == 'MESH']
-            self.assertEqual(len(imported), 1)
-            imported[0].data.calc_loop_triangles()
-            self.assertEqual(len(imported[0].data.loop_triangles), len(mesh.triangles))
+            self.assertEqual(len(imported), 2)
+            cloth, button = sorted(imported, key=lambda o: o.name.startswith('button'))
+            self.assertEqual(len(cloth.data.loop_triangles), len(mesh.triangles))
+            self.assertEqual(len(button.data.loop_triangles), 148)
+            self.assertEqual(ext['parts'][0]['name'], button.name)
 
     def test_same_garment_mirrored_scaled_two_sizes_and_colorway(self):
         original, look = full_garment()
@@ -248,7 +250,7 @@ class BlenderExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'keep.glb')
             path.write_bytes(b'existing garment')
-            with patch.object(sansar_v2_check, 'check', side_effect=glb.GlbError('forced final check')) as validate:
+            with patch.object(sansar_v3_check, 'check', side_effect=glb.GlbError('forced final check')) as validate:
                 with self.assertRaisesRegex(sansar_export.ExportError, 'forced final check'):
                     sansar_export.export(bpy.context, root, str(path))
                 validate.assert_called_once()
@@ -261,7 +263,7 @@ class BlenderExportTest(unittest.TestCase):
 
     def test_point_entry_and_flat_triangle_errors_preserve_the_target(self):
         root, _ = show(_closed_tube_garment(.1))
-        prepare = sansar_v2.prepare
+        prepare = sansar_v3.prepare
         def too_many_points(result):
             result.extension['particleCount'] = 50001
         def flat_triangle(result):
@@ -278,7 +280,7 @@ class BlenderExportTest(unittest.TestCase):
                     result = prepare(*args, **kwargs)
                     mutate(result)
                     return result
-                with self.subTest(message=message), patch.object(sansar_v2, 'prepare', side_effect=changed):
+                with self.subTest(message=message), patch.object(sansar_v3, 'prepare', side_effect=changed):
                     with self.assertRaisesRegex(sansar_export.ExportError, message):
                         sansar_export.export(bpy.context, root, str(path))
                 self.assertEqual(path.read_bytes(), b'original')
@@ -296,7 +298,7 @@ class BlenderExportTest(unittest.TestCase):
             path = Path(folder, 'operator.glb')
             self.assertEqual(bpy.ops.designblender.export_sansar(filepath=str(path)), {'FINISHED'})
             ext = self.read(path)[1]
-            self.assertEqual(ext['schemaVersion'], 2)
+            self.assertEqual(ext['schemaVersion'], 3)
             self.assertEqual(ext['fabrics'][0]['density'], store.load(root).fabrics[0].density)
             self.assertIn('body', ext)
             drape_record.clear(shape_object.find(root).data)

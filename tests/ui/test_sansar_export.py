@@ -16,6 +16,7 @@ def test_sansar_export_source_in_panel_and_file_chooser(ui):
     for panel in (sansar_export.DESIGNBLENDER_PT_sansar_export,
                   sansar_export.DESIGNBLENDER_OT_export_sansar):
         content = panel_content(panel, ui)
+        assert [label for op, label, _ in content.operators if op == 'designblender.sansar_parts'] == ['3D part', 'Baked']
         text = ' '.join(row[0] for row in content.labels)
         assert 'Source: simulated cloth' in text, text
         assert 'Finished Mesh smoothing/thickness are not included' in text, text
@@ -74,3 +75,63 @@ def test_sansar_export_source_in_panel_and_file_chooser(ui):
     window.event_simulate('ESC', 'PRESS', x=region.x + region.width // 2, y=region.y + region.height // 2)
     yield
     yield from until(lambda: not browsers(), 'closing the export file chooser')
+
+
+def test_sansar_export_garment_hardware_and_selected_button_set(ui):
+    from designblender.blender import button_tools, hardware_mesh, hardware_tools, sansar_choices, state, store
+    from designblender.core import buttons, hardware
+    from status_helpers import panel_picture
+    from test_hardware import source
+
+    ui.create(((-.2, -.2), (.2, .2)))
+    root = state.root(bpy.context)
+    g = store.load(root)
+    panel = g.pieces[0]
+    key = hardware_mesh.link_mesh(root, g, source().data)
+    buckle, stud = [hardware.add(g, panel.id, key, (x, .1)) for x in (-.08, .08)]
+    row = [buttons.add(g, panel.id, (x, -.06)) for x in (-.07, 0., .07)]
+    store.save(root, g)
+    with ui.context():
+        bpy.ops.ed.undo_push(message='Fittings ready')
+
+    def modes():
+        return [sansar_choices.baked(state.root(bpy.context), item) for item in [buckle, stud, *row]]
+
+    def choose(group, mode):
+        with ui.context():
+            assert bpy.ops.designblender.sansar_parts('EXEC_DEFAULT', True, group=group, mode=mode) == {'FINISHED'}
+
+    def check_panel(panel):
+        content = panel_content(panel, ui)
+        assert [label for op, label, _ in content.operators if op == 'designblender.sansar_parts'] == [
+            'Default', '3D part', 'Baked']
+
+    assert not any(modes())
+    choose('GARMENT', 'BAKED')
+    assert all(modes())
+    state.selection.clear()
+    state.selection.add(buckle.id)
+    check_panel(hardware_tools.DESIGNBLENDER_PT_hardware)
+    choose('HARDWARE', 'PART')
+    yield from panel_picture(ui, hardware_tools.DESIGNBLENDER_PT_hardware, 'hardware-export')
+    assert modes() == [False, True, True, True, True]
+    state.selection.clear()
+    state.selection.update(b.id for b in row[:2])
+    check_panel(button_tools.DESIGNBLENDER_PT_buttons)
+    choose('BUTTONS', 'PART')
+    yield from panel_picture(ui, button_tools.DESIGNBLENDER_PT_buttons, 'buttons-export')
+    assert modes() == [False, True, False, False, True]
+    with ui.context():
+        bpy.ops.ed.undo()
+    yield
+    assert modes() == [False, True, True, True, True]
+    with ui.context():
+        bpy.ops.ed.redo()
+    yield
+    assert modes() == [False, True, False, False, True]
+    state.selection.clear()
+    state.selection.update(b.id for b in row)
+    choose('BUTTONS', 'DEFAULT')
+    assert modes() == [False, True, True, True, True]
+    choose('GARMENT', 'PART')
+    assert not any(modes())

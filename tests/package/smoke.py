@@ -84,7 +84,7 @@ def export_shirt(garment, mesh, end):
     path = PROFILE / "tshirt.glb"
     assert bpy.ops.designblender.export_sansar(filepath=str(path), facing="+Y") == {"FINISHED"}
     data = path.read_bytes()
-    check = installed("export.sansar_v2_check")
+    check = installed("export.sansar_v3_check")
     doc = check.check(data)
     _, binary = installed("export.sansar_glb").read_glb(data)
     read = check.Accessors(doc, binary).read
@@ -198,7 +198,7 @@ def main():
 
     path = PROFILE / "two-panel.glb"
     assert bpy.ops.designblender.export_sansar(filepath=str(path), facing="-Y") == {"FINISHED"}
-    doc = installed("export.sansar_v2_check").check(path.read_bytes())
+    doc = installed("export.sansar_v3_check").check(path.read_bytes())
     cloth = doc["extensions"]["SANSAR_cloth"]
     assert cloth["particleCount"] == len(mesh.rest) - sum(len(c.a) for c in mesh.chains)
     assert sum(doc["accessors"][p["indices"]]["count"] for p in doc["meshes"][0]["primitives"]) == 3 * len(mesh.triangles)

@@ -10,7 +10,7 @@ from designblender.blender import sansar_export
 from designblender.blender.delaunay import cdt
 from designblender.core import buttons, checks, editing, meshing, sewing, steam, steam_brush
 from designblender.core.document import Span, new_garment
-from designblender.export import sansar, sansar_v2
+from designblender.export import sansar, sansar_v3
 from sansar_file import Cloth
 from pockets import coupon, line
 from samples import add_rectangle
@@ -45,15 +45,15 @@ class SansarPocketTest(unittest.TestCase):
         pos[mesh.vertex_piece == 4] += (1.02, 0, .0002)
         self.assertFalse([f.message for f in checks.run_all(g, mesh, pos) if f.count])
         with self.assertRaisesRegex(sansar.ExportError, 'Left and Facing.*cross'):
-            sansar_v2.prepare(g, mesh, pos)
+            sansar_v3.prepare(g, mesh, pos)
         pos[mesh.vertex_piece == 4, 2] = .002
         self._decode(g, mesh, pos)
 
     def _decode(self, g, mesh, pos):
         self.assertEqual(checks.check_cloth_crossings(pos, mesh.triangles).count, 0)
-        welded = sansar_v2.prepare(g, mesh, pos, facing="+Y")
+        welded = sansar_v3.prepare(g, mesh, pos, facing="+Y")
         doc, binary = sansar_export._export_render_glb(bpy.context, welded)
-        cloth = Cloth(sansar_v2.finish_glb(welded, doc, binary))
+        cloth = Cloth(sansar_v3.finish_glb(welded, doc, binary))
         self.assertEqual(checks.check_cloth_crossings(cloth.positions, cloth.triangles).count, 0)
         joins = {s['id']: cloth.read(s['pairs']) for s in cloth.extension['seams'] if s['kind'] == 'stitched'}
         for chain in mesh.chains:
@@ -152,21 +152,21 @@ class SansarPocketTest(unittest.TestCase):
     def test_steam_by_the_stitches_keeps_the_same_rest_area(self):
         g, mesh, pos = coupon()
         pos[mesh.vertex_piece == 1, 2] = 1 + mesh.chains[0].gap
-        plain = sansar_v2.prepare(g, mesh, pos)
+        plain = sansar_v3.prepare(g, mesh, pos)
         a, b = mesh.chains[1].a[:2]
         face = np.flatnonzero(np.isin(mesh.triangles, [a, b]).sum(axis=1) == 2)[0]
         brush = steam_brush.Surface(g, mesh)
         steam.paint(g, brush.stamp(g, pos, face, (pos[a] + pos[b]) / 2, .009), 40)
         self.assertTrue(g.pieces[1].steam.values)
         np.testing.assert_array_equal(steam.triangle_values(g, mesh), 0)
-        steamed = sansar_v2.prepare(g, mesh, pos)
+        steamed = sansar_v3.prepare(g, mesh, pos)
         np.testing.assert_array_equal(steamed.scales, plain.scales)
 
         # A dab that reaches a vertex must still shrink the same amount of cloth.
         from designblender.core.fabric_metric import rest_metric
         steam.paint(g, brush.stamp(g, pos, face, pos[a], .009), 40)
         self.assertGreater(steam.triangle_values(g, mesh).max(), 0)
-        steamed = sansar_v2.prepare(g, mesh, pos)
+        steamed = sansar_v3.prepare(g, mesh, pos)
 
         def area(corners):
             return np.abs(np.linalg.det(corners[:, 1:] - corners[:, :1])).sum() / 2

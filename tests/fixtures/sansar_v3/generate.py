@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Generate synthetic SANSAR_cloth v2 GLBs; check just the rules exercised here.
+"""Generate synthetic SANSAR_cloth v3 GLBs; check just the rules exercised here.
 
 Standard library only. No Blender, Sansar resources, or production exporter.
 Run without arguments to regenerate, or --check to verify committed files.
@@ -18,7 +18,9 @@ FLOAT, USHORT = 5126, 5123
 ROOT = Path(__file__).resolve().parent
 FIELDS = {
     "root": ("schemaVersion mesh particleCount fabrics pieces",
-             "body triangleRestScale seams folds attachments layer exporter"),
+             "body triangleRestScale seams folds attachments parts layer exporter"),
+    "part": ("name node anchor", ""),
+    "anchor": ("particles posWeights uWeights vWeights", ""),
     "body": ("kind pose", "id meshSha256 clearance"),
     "fabric": ("name density stretchWarp stretchWeft shear bendWarp bendWeft friction thickness",
                "preset poisson contactDistance damping"),
@@ -120,7 +122,7 @@ def make(full=False):
     fabric = {"name": "Synthetic cotton", "density": 0.2, "stretchWarp": 15000,
               "stretchWeft": 15000, "shear": 5625, "bendWarp": 0.02,
               "bendWeft": 0.02, "friction": 0.3, "thickness": 0.003}
-    ext = {"schemaVersion": 2, "mesh": 0, "particleCount": 6 if full else 4,
+    ext = {"schemaVersion": 3, "mesh": 0, "particleCount": 6 if full else 4,
            "fabrics": [fabric], "pieces": [{"name": "Left", "fabric": 0}]}
     glb.doc["extensions"] = {"SANSAR_cloth": ext}
     rest = [(0, 0), (0.1, 0), (0.1, 0.1), (0, 0.1)]
@@ -177,6 +179,15 @@ def make(full=False):
         {"name": "Elastic perimeter", "kind": "elastic", "particles": glb.accessor([0, 1, 2, 3], component=USHORT),
          "relaxed": 0.8, "strength": 2, "closed": True},
     ]
+    # The diagonal fold bounds the stencil. One small untextured stud.
+    tip = glb.accessor([(-.005, -.005, 0), (0, .005, 0), (.005, -.005, 0)], "VEC3", target=34962, bounds=True)
+    indices = glb.accessor([0, 1, 2], component=USHORT, target=34963)
+    glb.doc["meshes"].append({"primitives": [{"attributes": {"POSITION": tip}, "indices": indices}]})
+    glb.doc["nodes"].append({"mesh": 1, "translation": [.075, .975, -.002]})
+    glb.doc["scenes"][0]["nodes"].append(1)
+    ext["parts"] = [{"name": "Stud", "node": 1, "anchor": {
+        "particles": [0, 1, 2], "posWeights": [.25, .5, .25],
+        "uWeights": [-10, 10, 0], "vWeights": [0, -10, 10]}}]
     ext["layer"] = {"order": 2, "category": "top", "thickness": 0.003}
     ext["exporter"] = {"name": "Synthetic fixture generator", "version": "1", "blender": "not used"}
     glb.doc["materials"] = [{"pbrMetallicRoughness": {"baseColorFactor": color, "metallicFactor": 0}}
@@ -201,10 +212,11 @@ def decode(data):
 
 
 def check(glb, coverage=None):
-    """Fixture structural check, deliberately not a complete glTF/v2 validator."""
+    """Fixture structural check, deliberately not a complete glTF/v3 validator."""
     doc = glb.doc
-    require(len(doc["buffers"]) == len(doc["meshes"]) == len(doc["nodes"]) == 1, "container: one mesh/node/buffer")
-    require(doc["nodes"] == [{"mesh": 0}], "container: identity garment node")
+    count = 1 + len(doc["extensions"]["SANSAR_cloth"].get("parts", []))
+    require(len(doc["buffers"]) == 1 and len(doc["meshes"]) == len(doc["nodes"]) == count, "container: mesh/node/buffer")
+    require(doc["nodes"][0] == {"mesh": 0}, "container: identity garment node")
     require(doc["extensionsUsed"] == ["SANSAR_cloth"] and not doc.get("extensionsRequired"), "container: extension use")
     require(set(doc["extensions"]) == {"SANSAR_cloth"}, "container: unexpected extension")
     ext = doc["extensions"]["SANSAR_cloth"]
@@ -233,7 +245,7 @@ def check(glb, coverage=None):
         return [row[0] for row in rows] if shape == "SCALAR" else rows
 
     obj(ext, "root", "SANSAR_cloth")
-    require(ext["schemaVersion"] == 2 and ext["mesh"] == 0, "SANSAR_cloth: version/mesh")
+    require(ext["schemaVersion"] == 3 and ext["mesh"] == 0, "SANSAR_cloth: version/mesh")
     n = int(number(ext["particleCount"], 1, 50000, "particleCount", integer=True))
     require(1 <= len(ext["fabrics"]) <= 256 and 1 <= len(ext["pieces"]) <= 256, "fabrics/pieces: count")
     if "body" in ext:
@@ -388,6 +400,17 @@ def check(glb, coverage=None):
             require(type(a.get("closed", False)) is bool, "elastic.closed: expected boolean")
             path_check(ids, "elastic.particles", closed=a.get("closed", False))
     require(entries <= 1000000 and all(len(ext.get(k, [])) <= 4096 for k in ("seams", "folds", "attachments")), "entries: limit")
+    for part in ext.get("parts", []):
+        obj(part, "part", "parts")
+        anchor = part["anchor"]
+        obj(anchor, "anchor", "anchor")
+        require(part["node"] == 1 and doc["nodes"][1]["mesh"] == 1 and doc["scenes"][0]["nodes"] == [0, 1], "part: node")
+        primitive = doc["meshes"][1]["primitives"][0]
+        require(len(acc(primitive["attributes"]["POSITION"], "VEC3")) == 3, "part: positions")
+        require(acc(primitive["indices"], "SCALAR", USHORT) == [0, 1, 2], "part: indices")
+        require(anchor["particles"] == [0, 1, 2] and min(anchor["posWeights"]) >= 0, "anchor: triangle")
+        for key in ("posWeights", "uWeights", "vWeights"):
+            require(len(anchor[key]) == 3 and abs(sum(anchor[key]) - int(key == "posWeights")) <= 1e-5, "anchor: weights")
     if "layer" in ext:
         layer = ext["layer"]
         obj(layer, "layer", "layer")

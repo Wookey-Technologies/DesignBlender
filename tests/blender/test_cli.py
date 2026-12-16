@@ -17,7 +17,7 @@ import numpy as np
 import designblender
 from designblender import api
 from designblender.blender import cli, mannequin_tools, state
-from designblender.export import sansar, sansar_v2_check
+from designblender.export import sansar, sansar_v3_check
 import odd_avatars
 from sansar_file import Cloth
 
@@ -408,7 +408,7 @@ class LauncherTest(unittest.TestCase):
             self.assertTrue(report["result"]["measure"]["girths"][0]["complete"])
             for view in ("front", "side", "back", "three_quarter", "pattern"):
                 self.assertTrue((folder / (view + ".png")).read_bytes().startswith(b"\x89PNG"))
-            cloth = sansar_v2_check.check((folder / "cloth.glb").read_bytes())["extensions"]["SANSAR_cloth"]
+            cloth = sansar_v3_check.check((folder / "cloth.glb").read_bytes())["extensions"]["SANSAR_cloth"]
             self.assertGreater(cloth["particleCount"], 0)
 
     def test_failed_job_stops_and_reports(self):

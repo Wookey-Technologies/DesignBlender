@@ -220,6 +220,10 @@ stay in Blender. A seam with a gap over **2 mm** on this top exports as
 stitch pairs. If you want a welded seam, simulate until it closes. Read
 any messages about missing images or omitted details.
 
-The Sansar reader handled all seven v2 test files as expected.
+For garments with buttons or hardware, keep **Buttons and hardware default**
+at **3D part** for rigid fittings. Choose **Baked** for details that bend
+with the cloth. You can [change individual items](reference.md#sansar-export).
+Thread and buttonholes always bake into the cloth.
+
 **The export has not been tried in the Sansar client.** This walkthrough
 checks the GLB in Blender.

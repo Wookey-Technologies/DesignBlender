@@ -8,7 +8,7 @@ from designblender import solver
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, drape, finish, meshing, quads, surface_seams
 from designblender.core.document import Fold
-from designblender.export import sansar_v2
+from designblender.export import sansar_v3
 from pockets import STEP, coupon, line, measure, worn
 
 
@@ -103,7 +103,7 @@ class InteriorSewingTest(unittest.TestCase):
             self.assertGreater(np.linalg.norm(carried.positions[chain.a]-carried.positions[chain.b], axis=1).min(), .001)
         finished = quads.build(g, carried, target)
         self.assertEqual(finished.open_seams, 0)
-        welded = sansar_v2.prepare(g, mesh, start, facing='+Y')
+        welded = sansar_v3.prepare(g, mesh, start, facing='+Y')
         faces = welded.triangles
         np.testing.assert_array_equal(welded.positions, start)
         np.testing.assert_array_equal(faces, mesh.triangles)
@@ -121,7 +121,7 @@ class InteriorSewingTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 g, mesh, start = coupon(kind, closed=True)
                 start[mesh.vertex_piece == 1, 2] = 1 + mesh.chains[0].gap
-                welded = sansar_v2.prepare(g, mesh, start)
+                welded = sansar_v3.prepare(g, mesh, start)
                 a, b, c = welded.positions[welded.triangles].transpose(1, 0, 2)
                 self.assertTrue((np.cross(b - a, c - a)[:, 2] > 0).all())
                 a, b, c = welded.corner_rest.transpose(1, 0, 2)
@@ -313,14 +313,14 @@ class InteriorSewingTest(unittest.TestCase):
         self.assertFalse(seams.open_seams(seams.measure(result[regions[0]], MAX_SEAM_GAP)))
         self.assertEqual(checks.check_cloth_crossings(result, combined.triangles).count, 0)
 
-    def test_sansar_v2_keeps_sewn_on_pieces_as_unfolded_stitches(self):
-        from designblender.export import sansar_v2, sansar_v2_check
-        from core.test_sansar_v2_export import listing, render
+    def test_sansar_v3_keeps_sewn_on_pieces_as_unfolded_stitches(self):
+        from designblender.export import sansar_v3, sansar_v3_check
+        from core.test_sansar_v3_export import listing, render
         for closed in (False, True):
             with self.subTest(closed=closed):
                 g, mesh, positions = coupon(closed=closed, frozen=True)
                 data, _ = solver.cloth_input(g, mesh, positions)
-                prepared = sansar_v2.prepare(g, mesh, data.positions)
+                prepared = sansar_v3.prepare(g, mesh, data.positions)
                 self.assertEqual(len(prepared.positions), len(mesh.rest), 'The two surfaces stay separate')
                 seams = prepared.extension['seams']
                 self.assertEqual({s['kind'] for s in seams}, {'stitched'})
@@ -332,18 +332,18 @@ class InteriorSewingTest(unittest.TestCase):
                 self.assertEqual({tuple(sorted(map(int, pair))) for pair in pairs}, sewn)
                 self.assertEqual(len(pairs), len(sewn), 'List a shared corner once')
                 doc, binary = render(prepared)
-                data = sansar_v2.finish_glb(prepared, doc, binary)
-                saved = sansar_v2_check.check(data)
-                access = sansar_v2_check.Accessors(saved, sansar_v2.glb.read_glb(data)[1])
+                data = sansar_v3.finish_glb(prepared, doc, binary)
+                saved = sansar_v3_check.check(data)
+                access = sansar_v3_check.Accessors(saved, sansar_v3.glb.read_glb(data)[1])
                 for seam in saved['extensions']['SANSAR_cloth']['seams']:
                     written = access.read(seam['restLength'])
                     self.assertEqual(len(written), len(access.read(seam['pairs'])))
                     np.testing.assert_allclose(written, mesh.chains[0].gap)
 
-    def test_sansar_v2_gives_the_tip_of_an_internal_dart_no_rest_length(self):
+    def test_sansar_v3_gives_the_tip_of_an_internal_dart_no_rest_length(self):
         from designblender.core.document import Seam, Span, new_garment
-        from designblender.export import sansar_v2, sansar_v2_check
-        from core.test_sansar_v2_export import listing, render
+        from designblender.export import sansar_v3, sansar_v3_check
+        from core.test_sansar_v3_export import listing, render
         from samples import add_rectangle
         g = new_garment('Dart between lines')
         g.particle_distance = .025
@@ -352,14 +352,14 @@ class InteriorSewingTest(unittest.TestCase):
         g.seams.append(Seam(g.new_id('seam'), [Span(left.edges[0].id)], [Span(right.edges[0].id)]))
         mesh = meshing.build(g, cdt)
         self.assertGreater(mesh.chains[0].gap, 0)
-        prepared = sansar_v2.prepare(g, mesh, np.column_stack((mesh.rest, np.ones(len(mesh.rest)))))
+        prepared = sansar_v3.prepare(g, mesh, np.column_stack((mesh.rest, np.ones(len(mesh.rest)))))
         seam, = prepared.extension['seams']
         pairs, lengths = listing(prepared, seam, 'pairs'), listing(prepared, seam, 'restLength')
         same = pairs[:, 0] == pairs[:, 1]
         self.assertEqual(same.sum(), 1)
         np.testing.assert_allclose(lengths, np.where(same, 0, mesh.chains[0].gap))
         doc, binary = render(prepared)
-        sansar_v2_check.check(sansar_v2.finish_glb(prepared, doc, binary))
+        sansar_v3_check.check(sansar_v3.finish_glb(prepared, doc, binary))
 
     def test_cut_under_a_pocket_simulates_without_sewing_the_cut(self):
         from designblender.core import editing, lines, shaping

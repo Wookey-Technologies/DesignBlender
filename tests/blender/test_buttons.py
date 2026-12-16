@@ -258,7 +258,7 @@ class ButtonMeshTest(unittest.TestCase):
         surface_parts._restore(); surface_parts._tick()
         self.assertIsNone(button_mesh.find(root))
 
-    def test_sansar_excludes_selected_parts_and_warns(self):
+    def test_sansar_exports_only_one_light_button_even_when_the_preview_is_selected(self):
         from designblender.blender import sansar_export
         from sansar_file import Cloth
         obj = button_mesh.find(self.root)
@@ -267,9 +267,14 @@ class ButtonMeshTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'buttons.glb')
             warnings = sansar_export.export(bpy.context, self.root, str(path))
-            self.assertTrue(any(self.button.id in w and 'button and buttonhole geometry' in w for w in warnings))
+            self.assertTrue(any(self.hole.id in w and 'buttonhole thread' in w for w in warnings))
             cloth = Cloth(path.read_bytes())
-            self.assertEqual(len(cloth.doc['meshes']), 1)
+            self.assertEqual(len(cloth.doc['meshes']), 2)
+            part, = cloth.extension['parts']
+            self.assertEqual(part['name'], self.button.id)
+            ids = part['anchor']['particles']
+            self.assertTrue(set(ids) <= set(cloth.triangles[cloth.triangle_piece == 1].ravel()))
+            np.testing.assert_allclose(part['anchor']['posWeights'] @ cloth.positions[ids], (-.005, 0, .003), atol=1e-7)
             seam, = cloth.extension['seams']
             self.assertEqual((seam['kind'], seam['id']), ('stitched', self.button.id))
             a, b = cloth.read(seam['pairs'])[0]

@@ -10,7 +10,7 @@ from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 from mathutils.bvhtree import BVHTree
 
 from ..core import buttons, editing, hardware, sizes
-from . import cloth_drag, edit_tools, fabric_panels, hardware_mesh, pattern_editor, state, store, surface_parts
+from . import cloth_drag, edit_tools, fabric_panels, hardware_mesh, pattern_editor, sansar_choices, state, store, surface_parts
 from .pattern_tool import MouseTool
 
 _draw_handle = None
@@ -348,6 +348,7 @@ class _HardwarePanel:
         layout.operator('designblender.hardware_command', text='Use Mesh for Selected').action = 'REPLACE'
         for field in ('x', 'y', 'rotation', 'lift', 'weight'):
             layout.prop(settings, field)
+        sansar_choices.draw(layout, context, 'HARDWARE')
         layout.label(text='Shift drag: turn   Ctrl drag: scale')
         row = layout.row(align=True)
         for action, label in (('GROW', 'Larger'), ('SHRINK', 'Smaller'), ('FLIP', 'Flip Side')):

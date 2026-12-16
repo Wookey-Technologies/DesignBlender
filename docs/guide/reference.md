@@ -761,7 +761,7 @@ when the values differ from all three presets. Choosing a preset resets all four
   This takes more time and keeps the drape more consistent when you change
   particle spacing.
   Air drag on freely moving cloth matches the damping exported to
-  Sansar v2 at every substep rate.
+  Sansar v3 at every substep rate.
 - **Contact Iterations** sets how many times each step solves the fabric and
   its contacts together. This also applies to each shorter wind step.
   Held bands and pulled surface stitches use special counts while sewing.
@@ -1578,8 +1578,10 @@ piece during shape editing are removed. Deleting or turning a piece Off
 unfastens its buttons. Parts of one color share a material. Select the separate
 parts object in the Outliner to replace it in Material Properties.
 [Sansar export](#sansar-export) stitches each fastened pair at the nearest
-cloth points. The textures show the button and buttonhole with the finish
-from their material slots. A fastened button appears on the piece carrying its hole.
+cloth points. A fastened button takes its position and rotation from the hole
+on the receiving piece. An open button stays at its mark. Select one or more
+buttons in the Pattern Editor and use **Sansar · Export as** in **Buttons and
+Buttonholes** to choose how they look in the GLB.
 
 ## Hardware
 
@@ -1661,8 +1663,8 @@ Mirror pairs and symmetry reflect the mesh and its placement. Cuts transfer
 each anchor to its remaining cloth; joins keep it. Cutting a hole under an
 anchor removes it and reports its ID. Printed PDF patterns mark each fastening
 with a small cross and its name, including on-fold patterns. DXF and SVG omit
-hardware. Sansar export bakes each part onto its pattern piece and reports
-the name and weight of the mesh it leaves out.
+hardware. In **Hardware**, select an item and use **Sansar · Export as**
+to choose a rigid mesh or a baked image for [Sansar export](#sansar-export).
 
 ## Seam allowance
 
@@ -2141,9 +2143,9 @@ Completed files remain if a later file fails. Export keeps the editing
 colorway, selection and undo history, including on failure.
 
 The sidebar and file chooser both state **Source: simulated cloth**.
-Export writes a [Sansar v2 GLB](../sansar-cloth-v2.md) using the fabric
+Export writes a [Sansar v3 GLB](../sansar-cloth-v3.md) using the fabric
 assigned to each piece. It carries both bend values and the grain direction.
-Buckling is saved as extra information. Sansar v2 ignores it when refitting.
+Buckling is saved as extra information. Sansar v3 ignores it when refitting.
 Finished Mesh smoothing and thickness stay in Blender. If the separate finish crosses the chosen body or its layers
 cross each other, export warns you. You can still export the drape and
 adjust the finish later.
@@ -2185,29 +2187,42 @@ images bake separately when used. Both sides show the front fabric and artwork.
 Check the reported pixels per centimeter for small details. Missing images
 are skipped with a message. Unsupported materials use the plain fabric color.
 
-Buttons, buttonholes, hardware, piping and binding bake into the color,
-normal and metallic-roughness images. The details bend with the cloth.
-Check small parts at the intended viewing distance. Anything hanging beyond
-an edge is cut off, and inside details also show outside. Hardware and button
-parts use constant Base Color, Roughness and Metallic values from the
-Principled shader connected to the active material output, or the material's
-viewport values. A named colorway changes the button color and keeps the
-slot's roughness and metallic finish. Images and shader effects on these parts
-and prints on the trims are lost. Missing meshes get a warning.
+**Buttons and hardware default** in the sidebar and the file chooser applies to
+the active garment. It starts at **3D part**. To mix the two looks, select a
+fitting in **Hardware** or a set of buttons in **Buttons and Buttonholes**.
+Under **Sansar · Export as**, choose **3D part** for a buckle and **Baked**
+for small studs, for example. Choose **Default** to follow the garment setting
+again. Save the `.blend` to keep these choices across all colorways.
 
-Export reports the omitted geometry and hardware weight by name.
-Zipper parts stay in Blender. It also reports any
+- **3D part** keeps a rigid mesh that follows the moving cloth. Hardware
+  keeps its side, rotation, lift and scale. Copies share geometry. Buttons
+  use a light mesh with four dimples. The cloth carries no baked image of the
+  part. Weight can shape the Blender drape, but parts add no mass or collision
+  in the file. Export names any missing mesh or material it has to simplify.
+- **Baked** puts the detail into the color, normal and metallic-roughness
+  images. It bends with the cloth. Check small details at the intended viewing
+  distance. Anything beyond an edge is clipped and inside details also show
+  outside. Baked hardware and buttons use constant Base Color, Roughness and
+  Metallic from the active Principled shader or the material's viewport values.
+  Images and shader effects on those baked details are lost.
+
+Buttonholes, thread, piping and binding always bake into the cloth.
+Trim prints are lost. A named colorway changes the button color and keeps
+the slot's roughness and metallic finish. Zipper parts stay in Blender.
+
+Export reports the omitted hardware weight by name. It also reports any
 adjustments to elastic below 50% relaxed length or to fabric Poisson ratios
 outside the format's limits.
 
 DesignBlender checks the GLB before writing. An invalid export leaves an
 existing file alone. The limits are **50,000 simulation points** and
-**100,000 triangles**. Increase particle spacing if the garment exceeds
-them. Each flat triangle needs at least **0.015812 mm²** and each fabric
+**100,000 cloth triangles**. Increase particle spacing if the garment exceeds
+them. A separate limit allows **256 parts** and **100,000 part triangles**
+in total. Each copy counts. Bake some details or simplify the source meshes
+if needed. All images share the same budget of eight images and 64 megapixels.
+Each flat triangle needs at least **0.015812 mm²** and each fabric
 must be at least **0.1 mm** thick. For a smaller character, check the
 pattern and fabric thickness or keep the Finished Mesh.
 
-The Sansar reader accepted the three valid
-[test files](../../tests/fixtures/sansar_v2/README.md) and rejected the
-four invalid ones as expected. We haven't tested importing or wearing
-garments in the Sansar client.
+You can reimport the GLB in Blender to check the fit of the parts at the
+drape. We haven't tested v3 garments in the Sansar client.

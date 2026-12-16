@@ -6,7 +6,7 @@ import numpy as np
 from ..core import puckering, stitches
 from ..core.document import piece_edges
 from ..export import texture_bake
-from . import colorway_look, fabric_look, fabric_maps, graphic_look, sansar_details
+from . import colorway_look, fabric_look, fabric_maps, graphic_look, sansar_choices, sansar_details
 
 SIZE_ITEMS = [(str(size), str(size), f"{size} × {size} pixels") for size in texture_bake.SIZES]
 
@@ -35,7 +35,7 @@ def matters(root, garment, colorway="CURRENT"):
     for piece in garment.pieces:
         if piece.state == "off":
             continue
-        if piece.hardware or piece.buttons or piece.buttonholes:
+        if piece.buttons or piece.buttonholes or any(sansar_choices.baked(root, x) for x in piece.hardware):
             return True
         if any(e.pucker and e.pucker.strength for e in piece_edges(piece)):
             return True

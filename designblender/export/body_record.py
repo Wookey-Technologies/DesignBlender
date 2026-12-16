@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Body identity for a stored drape, following the draft Sansar v2 format."""
+"""Body identity for a stored drape, following the draft Sansar v3 format."""
 
 import hashlib
 

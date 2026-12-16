@@ -15,7 +15,7 @@ from designblender.blender import fabric_look, graphic_look, sansar_export, sans
 from designblender.blender.delaunay import cdt
 from designblender.core import graphics, meshing, stitches
 from designblender.core.document import Fabric, new_garment
-from designblender.export import sansar, sansar_glb, sansar_v2, sansar_v2_check, texture_bake
+from designblender.export import sansar, sansar_glb, sansar_v3, sansar_v3_check, texture_bake
 from samples import add_rectangle
 
 
@@ -50,6 +50,7 @@ class SansarTexturesTest(unittest.TestCase):
         return tuple(len(data) for data in (bpy.data.images, bpy.data.materials, bpy.data.meshes, bpy.data.objects))
 
     def test_fastened_button_bakes_at_its_hole_on_the_outer_piece(self):
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
         from designblender.core import buttons
 
         outer = add_rectangle(self.g, 'Outer', .4, .5)
@@ -66,6 +67,7 @@ class SansarTexturesTest(unittest.TestCase):
         np.testing.assert_allclose(red[:, :, :2].mean(axis=(0, 1)), hole.position, atol=.002)
 
     def test_fastened_thread_turns_with_the_buttonhole(self):
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
         from designblender.core import buttons
 
         outer = add_rectangle(self.g, 'Outer', .4, .5)
@@ -81,6 +83,7 @@ class SansarTexturesTest(unittest.TestCase):
         self.assertLess(abs(tips).min(axis=1).max(), .001)
 
     def test_named_button_color_keeps_the_active_slots_finish(self):
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
         from designblender.blender import button_mesh
         from designblender.core import buttons, colorways
 
@@ -123,6 +126,7 @@ class SansarTexturesTest(unittest.TestCase):
                 self.assertFalse(looks[1].details)
 
     def test_fittings_bake_on_their_own_cloth_with_metal_and_relief(self):
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
         from designblender.blender import hardware_mesh
         from designblender.core import buttons, hardware, trims
 
@@ -146,7 +150,7 @@ class SansarTexturesTest(unittest.TestCase):
             path = Path(folder, 'stud.glb')
             sansar_export.export(bpy.context, self.root, str(path), texture_size=1024)
             data = path.read_bytes()
-            gltf = sansar_v2_check.check(data)
+            gltf = sansar_v3_check.check(data)
             _, binary = sansar_glb.read_glb(data)
             material, = gltf['materials']
             pbr = material['pbrMetallicRoughness']
@@ -211,6 +215,7 @@ class SansarTexturesTest(unittest.TestCase):
         self.assertAlmostEqual(np.ptp(triangles[:, :, 1]), .0038, places=6)
 
     def test_replaced_button_finish_follows_a_shared_color_to_the_receiving_piece(self):
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
         from designblender.blender import button_mesh
         from designblender.core import buttons
 
@@ -249,6 +254,7 @@ class SansarTexturesTest(unittest.TestCase):
         np.testing.assert_allclose(colors[:, 3], .12)
 
     def test_repeated_studs_share_data_and_use_the_connected_shader(self):
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
         from designblender.blender import hardware_mesh
         from designblender.core import hardware
 
@@ -308,11 +314,11 @@ class SansarTexturesTest(unittest.TestCase):
         self.assertTrue(thread.select_get())
         self.root.select_set(True)
         before = self.counts()
-        welded = sansar_v2.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        welded = sansar_v3.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, 'thread.glb')
             self.assertEqual(sansar_export.export(bpy.context, self.root, path, texture_size=1024), [])
-            gltf = sansar_v2_check.check(Path(path).read_bytes())
+            gltf = sansar_v3_check.check(Path(path).read_bytes())
             self.assertEqual(len(gltf['images']), 1)
             self.assertEqual(len(gltf['meshes']), 1)
             prim, = gltf['meshes'][0]['primitives']
@@ -373,7 +379,7 @@ class SansarTexturesTest(unittest.TestCase):
             path = os.path.join(folder, 'sample.glb')
             sansar_export.export(bpy.context, self.root, path, texture_size=1024, report=report.append)
             data = Path(path).read_bytes()
-            gltf = sansar_v2_check.check(data)
+            gltf = sansar_v3_check.check(data)
             _, binary = sansar_glb.read_glb(data)
             self.assertEqual(len(gltf['images']), 1)
             self.assertEqual(len(gltf['textures']), 1)
@@ -402,14 +408,14 @@ class SansarTexturesTest(unittest.TestCase):
                 bad = copy.deepcopy(gltf)
                 change(bad)
                 with self.assertRaisesRegex(sansar_glb.GlbError, message):
-                    sansar_v2_check.check(sansar_glb.write_glb(bad, binary))
+                    sansar_v3_check.check(sansar_glb.write_glb(bad, binary))
             offset = gltf['bufferViews'][gltf['images'][0]['bufferView']]['byteOffset']
             for dimensions, count, message in [((8193, 1), 1, '8192'), ((8192, 8192), 2, '64 million')]:
                 bad, raw = copy.deepcopy(gltf), bytearray(binary)
                 struct.pack_into('>2I', raw, offset + 16, *dimensions)
                 bad['images'] *= count
                 with self.assertRaisesRegex(sansar_glb.GlbError, message):
-                    sansar_v2_check.check(sansar_glb.write_glb(bad, raw))
+                    sansar_v3_check.check(sansar_glb.write_glb(bad, raw))
             self.assertEqual(os.listdir(folder), ['sample.glb'])
             self.assertEqual(len(report), 1)
             self.assertEqual(gltf['samplers'][0]['wrapS'], sansar_glb.REPEAT)
@@ -453,9 +459,9 @@ class SansarTexturesTest(unittest.TestCase):
         self.assertTrue(any('graphic image is missing' in w for w in warnings))
 
     def test_plain_bytes_match_the_original_export_path_and_texture_settings_do_not_matter(self):
-        welded = sansar_v2.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        welded = sansar_v3.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
         gltf, binary = sansar_export._export_render_glb(bpy.context, welded)
-        expected = sansar_v2.finish_glb(welded, gltf, binary, exporter_version=sansar_export._addon_version(),
+        expected = sansar_v3.finish_glb(welded, gltf, binary, exporter_version=sansar_export._addon_version(),
                                        blender_version=bpy.app.version_string)
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, 'plain.glb')
@@ -536,7 +542,7 @@ class SansarTexturesTest(unittest.TestCase):
             graphic.position, graphic.rotation = center, rotation
             graphic.width, graphic.height = 0.32, 0.35
         store.save(self.root, self.g)
-        welded = sansar_v2.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        welded = sansar_v3.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
         looks, warnings, _ = sansar_textures.read(self.root, self.g, self.mesh.pieces)
         self.assertEqual(warnings, [])
         atlas = texture_bake.bake([self.p], self.mesh.rest[self.mesh.triangles], self.mesh.triangle_piece,
@@ -559,7 +565,7 @@ class SansarTexturesTest(unittest.TestCase):
         fabric_look.set_width(self.mat, .32)
         self.p.print_x, self.p.print_y, self.p.print_angle = .061, -.017, -.89
         store.save(self.root, self.g)
-        welded = sansar_v2.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        welded = sansar_v3.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
         atlas = texture_bake.bake([self.p], self.mesh.rest[self.mesh.triangles], self.mesh.triangle_piece,
                                   welded.corner_uvs, [self.look()], 1024)
         reference = self.emission_bake(self.mat, welded.corner_uvs)
@@ -569,7 +575,7 @@ class SansarTexturesTest(unittest.TestCase):
 
     def test_image_encodings_and_alpha_modes_match_blender(self):
         # Exercise actual shader color conversion, rather than assuming how Image.pixels behaves.
-        welded = sansar_v2.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
+        welded = sansar_v3.prepare(self.g, self.mesh, np.column_stack((self.mesh.rest, np.zeros(len(self.mesh.rest)))))
         with tempfile.TemporaryDirectory() as folder:
             for floating, space, alpha in [(False, 'sRGB', 'STRAIGHT'), (True, 'sRGB', 'STRAIGHT'),
                                             (False, 'Linear Rec.709', 'STRAIGHT'), (True, 'Linear Rec.709', 'STRAIGHT'),

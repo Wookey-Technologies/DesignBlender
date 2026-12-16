@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Prepare physical garment data and finish an ordinary GLB as cloth v2."""
+"""Prepare physical garment data and finish an ordinary GLB as cloth v3."""
 
 import copy
 from dataclasses import dataclass, replace
@@ -11,7 +11,7 @@ from .. import solver
 from ..core import buttons, cloth_scale, curves, editing, layers, measure, pins, sewing, tacks
 from ..core.seam_gaps import MAX_SEAM_GAP
 from ..solver import tacks as tack_hold
-from . import sansar, sansar_glb as glb, sansar_v2_bands, sansar_v2_check
+from . import sansar, sansar_glb as glb, sansar_v3_bands, sansar_v3_check
 from .sansar import ExportError
 
 
@@ -144,13 +144,13 @@ def _fabrics(garment, pieces, warnings):
         key = (f.id, (stretch, bending) if piece.interfacing else None)
         if key not in used:
             if f.thickness < .0001:
-                raise ExportError(f"{f.name} is {cloth_scale.mm(f.thickness)} mm thick. Sansar v2 requires at "
+                raise ExportError(f"{f.name} is {cloth_scale.mm(f.thickness)} mm thick. Sansar v3 requires at "
                                   "least 0.1 mm. Increase the fabric thickness or keep the finished mesh.")
             warp, weft = f.stretch_warp * stretch, f.stretch_weft * stretch
             poisson = .2 * warp / weft
             limited = min(poisson, .49, math.nextafter(math.sqrt(warp / weft), 0))
             if limited != poisson:
-                warnings.append(f'{f.name}: Poisson ratio was limited to {limited:g} for Sansar v2.')
+                warnings.append(f'{f.name}: Poisson ratio was limited to {limited:g} for Sansar v3.')
             used[key] = len(fabrics)
             buckling.append(f.buckling)
             bend_warp, bend_weft = f.scaled_bend(bending)
@@ -194,7 +194,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
         rest[own] = (rest[own] @ rotation * (1 - piece.shrink_weft / 100, 1 - piece.shrink_warp / 100)) @ rotation.T
     corner_rest = rest[mesh.triangles]
     metric = corner_rest.astype(np.float32).astype(float)
-    sansar_v2_check._rest_check(metric, mesh.triangle_piece, [p.name for p in pieces])
+    sansar_v3_check._rest_check(metric, mesh.triangle_piece, [p.name for p in pieces])
     from ..core.steam import triangle_values
     scales = (1 - triangle_values(garment, mesh) / 100).astype(np.float32)
     materials, tri_material = sansar._materials(garment, pieces, mesh, material_sections)
@@ -205,7 +205,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
         return len(lists) - 1
 
     fabrics, assigned, buckling = _fabrics(garment, pieces, warnings)
-    ext = dict(schemaVersion=2, mesh=0, particleCount=len(welded_pos), fabrics=fabrics,
+    ext = dict(schemaVersion=3, mesh=0, particleCount=len(welded_pos), fabrics=fabrics,
                pieces=[dict(name=p.name, id=p.id, fabric=f, grain=p.grain, layer=p.layer,
                             pressure=-p.pressure if p.id in turned else p.pressure)
                        for p, f in zip(pieces, assigned)])
@@ -241,7 +241,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
                     kept.append(i)
             has_pair = (pairs[kept, 0] != pairs[kept, 1]).any()
             if seam.fold.angle and (chain.gap or len(kept) != len(pairs) or len(kept) < 2 or not has_pair):
-                warnings.append(f'{seam.id}: Sansar v2 cannot keep the full fold along this seam.')
+                warnings.append(f'{seam.id}: Sansar v3 cannot keep the full fold along this seam.')
             if not has_pair:
                 continue
             if chain.gap or len(kept) < 2 or np.ptp(kept) != len(kept) - 1:
@@ -267,7 +267,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     for band in garment.attachments:
         if not band.enabled:
             continue
-        fraction = sansar_v2_bands.coverage(garment, mesh, band)
+        fraction = sansar_v3_bands.coverage(garment, mesh, band)
         covered = np.bincount(triangles.ravel(), weights=np.repeat(thirds * fraction, 3), minlength=len(area))
         ids = np.flatnonzero(covered > 0)
         if len(ids):
@@ -300,7 +300,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     for elastic in garment.elastics:
         ratio = max(.5, elastic.relaxed / 100)
         if elastic.relaxed < 50:
-            warnings.append(f'{elastic.id}: relaxed elastic length was limited to 50% for Sansar v2.')
+            warnings.append(f'{elastic.id}: relaxed elastic length was limited to 50% for Sansar v3.')
         for segments in _span_segments(garment, mesh, elastic.spans).values():
             for path in _runs(segments):
                 for ids, closed_path in _elastic_paths(binding[path].tolist()):
@@ -359,20 +359,20 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             ext[key] = values
     for piece in pieces:
         for item in piece.hardware:
-            warnings.append(f'{item.name} ({piece.name}): Sansar v2 leaves out hardware geometry and its {item.weight:g} g weight.')
-        for item in piece.buttons + piece.buttonholes:
-            warnings.append(f'{item.id} ({piece.name}): Sansar v2 leaves out button and buttonhole geometry.')
+            warnings.append(f'{item.name} ({piece.name}): Sansar v3 uses visual hardware without its {item.weight:g} g weight.')
+        for item in piece.buttonholes:
+            warnings.append(f'{item.id} ({piece.name}): Sansar bakes the buttonhole thread into the cloth.')
     for trim in garment.trims:
-        warnings.append(f'{trim.name}: Sansar v2 leaves out piping and binding geometry.')
+        warnings.append(f'{trim.name}: Sansar bakes piping and binding into the cloth.')
     for seam in garment.seams:
         if seam.zipper:
-            warnings.append(f'{seam.id}: Sansar v2 leaves out zipper teeth and slider pulls.')
+            warnings.append(f'{seam.id}: Sansar v3 leaves out zipper teeth and slider pulls.')
     return Garment(welded_pos, triangles, corner_rest, uvs, materials, tri_material, warnings,
                    mesh.triangle_piece, scales, ext, lists, buckling)
 
 
 def _append(doc, binary, values, shape, component=5126, target=None, bounds=False):
-    dtype = {5126: '<f4', 5123: '<u2', 5125: '<u4'}[component]
+    dtype = {5126: '<f4', 5121: '<u1', 5123: '<u2', 5125: '<u4'}[component]
     values = np.asarray(values, dtype=dtype)
     binary.extend(b'\0' * (-len(binary) % 4))
     view = dict(buffer=0, byteOffset=len(binary), byteLength=values.nbytes)
@@ -392,8 +392,8 @@ def finish_glb(garment, doc, binary, exporter_version='0.1.0', blender_version='
     """Recover Blender's material order, append cloth accessors, and check saved bytes."""
     glb.check_render_content(doc, len(binary))
     original = copy.deepcopy(doc)
-    access = sansar_v2_check.Accessors(original, binary)
-    # The mesh is written again below, so keep only the images from Blender's file.
+    access = sansar_v3_check.Accessors(original, binary)
+    # Repack the render data, replacing only the cloth.
     source, binary = binary, bytearray()
     doc['accessors'], doc['bufferViews'] = [], []
     for image in doc.get('images', []):
@@ -403,6 +403,19 @@ def finish_glb(garment, doc, binary, exporter_version='0.1.0', blender_version='
         image['bufferView'] = len(doc['bufferViews'])
         doc['bufferViews'].append(dict(buffer=0, byteOffset=len(binary), byteLength=view['byteLength']))
         binary.extend(source[start:start + view['byteLength']])
+    copied = {}
+
+    def copy_accessor(index, target, bounds=False):
+        if index not in copied:
+            a = original['accessors'][index]
+            copied[index] = _append(doc, binary, access.read(index), a['type'], a['componentType'], target, bounds)
+        return copied[index]
+
+    for mesh in doc['meshes'][1:]:
+        for prim in mesh['primitives']:
+            prim['indices'] = copy_accessor(prim['indices'], 34963)
+            prim['attributes'] = {key: copy_accessor(index, 34962, key == 'POSITION')
+                                  for key, index in prim['attributes'].items()}
     ext = dict(garment.extension)
     lookup = {tuple(sorted(tri)): i for i, tri in enumerate(garment.triangles.tolist())}
     scales, exported = [], set()
@@ -411,7 +424,7 @@ def finish_glb(garment, doc, binary, exporter_version='0.1.0', blender_version='
         old = {key: access.read(index) for key, index in attrs.items()}
         if glb.PARTICLE_ATTRIBUTE not in old:
             raise ExportError('glTF export dropped the particle binding attribute.')
-        ids = sansar_v2_check._integers(old[glb.PARTICLE_ATTRIBUTE], len(garment.positions), glb.PARTICLE_ATTRIBUTE)
+        ids = sansar_v3_check._integers(old[glb.PARTICLE_ATTRIBUTE], len(garment.positions), glb.PARTICLE_ATTRIBUTE)
         indices = access.read(prim['indices']).reshape(-1, 3)
         rows, rest, pieces, new_ix, seen = [], [], [], [], {}
         for face in indices:
@@ -454,13 +467,13 @@ def finish_glb(garment, doc, binary, exporter_version='0.1.0', blender_version='
     ext['exporter'] = dict(name='DesignBlender', version=exporter_version, blender=blender_version)
     doc.setdefault('extensions', {})[glb.EXTENSION] = ext
     doc['extensionsUsed'] = [glb.EXTENSION]
-    # SANSAR_cloth v2 rejects unknown fields, including in fabric records.
+    # SANSAR_cloth v3 rejects unknown fields, including in fabric records.
     if any(garment.buckling):
         doc.setdefault('extras', {})['designBlenderBuckling'] = garment.buckling
     doc['buffers'][0]['byteLength'] = len(binary)
     data = glb.write_glb(doc, binary)
     try:
-        sansar_v2_check.check(data)
+        sansar_v3_check.check(data)
     except glb.GlbError as error:
         raise ExportError(str(error)) from error
     return data

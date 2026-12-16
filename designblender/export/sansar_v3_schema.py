@@ -8,10 +8,14 @@ from .sansar_glb import GlbError
 
 MAX_PARTICLES = 50_000
 MAX_TRIANGLES = 100_000
+MAX_PARTS = 256
+MAX_PART_TRIANGLES = 100_000
 
 FIELDS = {
     'root': ('schemaVersion mesh particleCount fabrics pieces',
-             'body triangleRestScale seams folds attachments layer exporter'),
+             'body triangleRestScale seams folds attachments parts layer exporter'),
+    'part': ('name node anchor', ''),
+    'anchor': ('particles posWeights uWeights vWeights', ''),
     'body': ('kind pose', 'id meshSha256 clearance'),
     'fabric': ('name density stretchWarp stretchWeft shear bendWarp bendWeft friction thickness',
                'preset poisson contactDistance damping'),
@@ -62,14 +66,16 @@ def fold(value, path):
 
 def metadata(ext):
     fields(ext, 'root', 'SANSAR_cloth')
-    require(type(ext['schemaVersion']) is int and ext['schemaVersion'] == 2,
-            'SANSAR_cloth: schemaVersion must be 2.')
+    require(type(ext['schemaVersion']) is int and ext['schemaVersion'] == 3,
+            'SANSAR_cloth: schemaVersion must be 3.')
     require(type(ext['mesh']) is int and ext['mesh'] == 0, 'SANSAR_cloth: mesh must be 0.')
     number(ext['particleCount'], 1, MAX_PARTICLES, 'particleCount; increase particle distance', integer=True)
-    for key in ('fabrics', 'pieces', 'seams', 'folds', 'attachments'):
+    for key in ('fabrics', 'pieces', 'seams', 'folds', 'attachments', 'parts'):
         items = ext.get(key, [])
         require(isinstance(items, list), f'{key}: expected a list.')
         low, high = (1, 256) if key in ('fabrics', 'pieces') else (0, 4096)
+        if key == 'parts':
+            high = MAX_PARTS
         require(low <= len(items) <= high, f'{key}: use {low}..{high} entries; simplify the garment.')
     if 'body' in ext:
         b = ext['body']

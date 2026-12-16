@@ -50,11 +50,12 @@ Run **Check Garment** to find open or twisted seams and places where cloth
 passes through itself or the body. Inspect the orange marks in the 3D view,
 fix the pattern or placement and simulate again.
 
-[Sansar V2 export](guide/reference.md#sansar-export) writes the simulated
+[Sansar V3 export](guide/reference.md#sansar-export) writes the simulated
 cloth to a `.glb` file. It keeps fabrics, grain, folds, layers and elastic.
-Fastened buttons become stitches. The visible buttons, zipper parts and
-finished mesh stay in Blender. We haven't tested importing or wearing
-these garments in the Sansar client.
+Buttons and hardware follow the cloth as rigid meshes by default. You can
+bake any of them into the cloth textures. Fastened buttons keep their
+stitches in both modes. Zipper parts and the finished mesh stay in Blender.
+We haven't tested v3 garments in the Sansar client.
 
 The [agent CLI and Python API](guide/agents.md) can build, fit, check and
 export garments in background Blender. The zip includes the API. The

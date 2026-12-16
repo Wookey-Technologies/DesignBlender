@@ -55,5 +55,5 @@ to main. Measurement output stays in `build/`.
 Only static bodies on macOS arm64 are exercised. Moving bodies, other platforms
 and long-term wear remain untested. Sansar export records enabled bands
 as body attachments with particle weights based on covered rest area. An
-explicit stiffness travels with the band. If unset, the [v2 format](../docs/sansar-cloth-v2.md)
+explicit stiffness travels with the band. If unset, the [v3 format](../docs/sansar-cloth-v3.md)
 defaults to 500,000 N/m³.

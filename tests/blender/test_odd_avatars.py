@@ -435,7 +435,7 @@ class OddAvatarTest(unittest.TestCase):
         self.assertEqual((hold['kind'], hold['name'], hold['region']), ('body', band.id, band.region))
         held = attachment_points(garment, mesh)[band.id]
         rim = set(ids[held])
-        # v2 shares the covered area with the other corners of each triangle.
+        # v3 shares the covered area with the other corners of each triangle.
         adjacent = mesh.triangles[np.isin(mesh.triangles, held).any(axis=1)]
         saved = set(cloth.read(hold['particles']))
         self.assertTrue(rim and rim <= saved <= set(ids[adjacent].ravel()))

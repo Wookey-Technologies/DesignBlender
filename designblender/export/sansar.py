@@ -8,7 +8,7 @@ import numpy as np
 
 from ..core import checks, cloth_scale
 from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
-from .sansar_v2_schema import MAX_PARTICLES, MAX_TRIANGLES
+from .sansar_v3_schema import MAX_PARTICLES, MAX_TRIANGLES
 
 MAX_MATERIALS = 256
 # Matches SansarClothFit Topology::addInPlace: length(cross(p1 - p0, p2 - p0)) < 1e-10.

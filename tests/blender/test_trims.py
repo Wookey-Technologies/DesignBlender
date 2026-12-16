@@ -11,7 +11,7 @@ import numpy as np
 import designblender
 from designblender.blender import edit_tools, fabric_look, fabric_panels, finished_mesh, pattern_editor, sansar_export, shape_object, simulate, state, store, surface_parts, trim_mesh
 from designblender.core import document as d, editing, sewing, trims
-from designblender.export import sansar_glb, sansar_v2_check
+from designblender.export import sansar_glb, sansar_v3_check
 
 
 class TrimBlenderTest(unittest.TestCase):
@@ -151,7 +151,7 @@ class TrimBlenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder, 'sansar.glb'))
             warnings = sansar_export.export(bpy.context, self.root, path)
-            doc = sansar_v2_check.check(Path(path).read_bytes())
+            doc = sansar_v3_check.check(Path(path).read_bytes())
         self.assertTrue(any('piping and binding' in w for w in warnings))
         self.assertEqual(doc['extensions']['SANSAR_cloth']['particleCount'], len(self.cloth.data.vertices))
 

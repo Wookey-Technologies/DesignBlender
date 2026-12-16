@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Export a draped DesignBlender garment to a Sansar .glb file."""
 
+from contextlib import ExitStack
 from dataclasses import replace
 import math
 import os
@@ -17,13 +18,13 @@ from mathutils.bvhtree import BVHTree
 import numpy as np
 
 from ..core import buttons, colorways, document, layers, meshing, placement
-from ..export import sansar, sansar_glb, sansar_v2, texture_bake
+from ..export import sansar, sansar_glb, sansar_v3, texture_bake
 from ..export.sansar import ExportError
-from . import body, colorway_tools, drape_record, sansar_textures, shape_object, state, store
+from . import body, colorway_tools, drape_record, sansar_choices, sansar_meshes, sansar_textures, shape_object, state, store
 
 
 def read_body_record(root):
-    """Return (stored drape record, warnings) for the v2 exporter."""
+    """Return (stored drape record, warnings) for the v3 exporter."""
     obj = shape_object.find(root)
     record = drape_record.read(obj.data) if obj is not None else None
     warnings = [] if record is not None else [
@@ -108,13 +109,14 @@ def _run_gltf_export(path, tangents=False):
         raise ExportError("Blender's glTF exporter did not finish.")
 
 
-def _export_render_glb(context, welded, tangents=False):
+def _export_render_glb(context, welded, parts=(), tangents=False):
     """Export a temporary welded mesh via Blender's glTF exporter and return (gltf, binary)."""
     view_layer = context.view_layer
     selected = [o for o in view_layer.objects if o.select_get()]
     active = view_layer.objects.active
 
     temp_mesh = bpy.data.meshes.new("DesignBlenderSansarExport")
+    temporary = ExitStack()
     temp_materials = []
     temp_obj = None
     linked = False
@@ -146,6 +148,7 @@ def _export_render_glb(context, welded, tangents=False):
 
         for other in selected:
             other.select_set(False)
+        sources = sansar_meshes.link(context, parts, temporary, welded.warnings)
         temp_obj.select_set(True)
         view_layer.objects.active = temp_obj
         view_layer.update()
@@ -157,10 +160,13 @@ def _export_render_glb(context, welded, tangents=False):
             else:
                 _run_gltf_export(render_path)
             with open(render_path, "rb") as stream:
-                return sansar_glb.read_glb(stream.read())
+                doc, binary = sansar_glb.read_glb(stream.read())
+            sansar_meshes.instances(doc, welded, parts, sources, temp_obj.name)
+            return doc, binary
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     finally:
+        temporary.close()
         if temp_obj is not None:
             if linked:
                 context.scene.collection.objects.unlink(temp_obj)
@@ -273,12 +279,11 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh)
     try:
         record, _ = read_body_record(root)
-        welded = sansar_v2.prepare(garment, mesh, positions, facing=facing,
+        welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
                                   material_sections=textured, body=record)
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     _check_fasteners(context, garment, welded, facing)
-    warnings = list(welded.warnings) + warnings
     from . import finish_checks, wind
     for warning in finish_checks.export_warnings(context, root):
         warnings.append(f'{warning} Sansar uses the simulated cloth.')
@@ -288,6 +293,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         names = ", ".join(p.name for p in left_out)
         warnings.append(f"Left out pieces with no 3D shape: {names}.")
 
+    parts = sansar_meshes.collect(root, garment, mesh, welded, warnings)
     atlas = None
     if textured:
         pieces = [garment.piece(pid) for pid in mesh.pieces]
@@ -296,7 +302,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
             atlas = texture_bake.bake_maps(pieces, rest, mesh.triangle_piece, welded.corner_uvs, looks, int(texture_size))
         except ValueError as error:
             raise ExportError(str(error)) from error
-    gltf, binary = _export_render_glb(context, welded, tangents=any(look.has_normal() for look in looks))
+    gltf, binary = _export_render_glb(context, welded, parts, tangents=any(look.has_normal() for look in looks))
     if atlas is not None:
         # A single fabric can cover both puckered and plain pieces.
         sections = []
@@ -305,7 +311,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
             sections.append(max((looks[j] for j in indices), key=lambda look: (bool(look.details), look.has_normal())))
         gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
     try:
-        data = sansar_v2.finish_glb(
+        data = sansar_v3.finish_glb(
             welded,
             gltf,
             binary,
@@ -318,7 +324,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     if atlas is not None and report is not None:
         detail = texture_bake.pixels_per_cm(rest, welded.corner_uvs, int(texture_size))
         report(f"Texture: {texture_size} × {texture_size} pixels, {detail:.1f} pixels per centimeter.")
-    return warnings
+    return welded.warnings + warnings
 
 
 def colorway_paths(garment, filepath):
@@ -381,7 +387,7 @@ class SansarExportSettings(PropertyGroup):
 
 
 class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
-    """Export the simulated cloth as a Sansar v2 garment (.glb). Client support is unverified"""
+    """Export the simulated cloth as a Sansar v3 garment (.glb). Client support is unverified"""
 
     bl_idname = "designblender.export_sansar"
     bl_label = "Export Sansar Garment"
@@ -419,6 +425,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
     def draw(self, context):
         layout = self.layout
         _source_note(layout, context)
+        sansar_choices.draw(layout, context)
         layout.use_property_split = True
         layout.use_property_decorate = False
         layout.prop(self, "facing")
@@ -456,6 +463,7 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
         layout = self.layout
         layout.prop(context.scene.designblender, "garment", text="")
         _source_note(layout, context)
+        sansar_choices.draw(layout, context)
         layout.use_property_split = True
         layout.use_property_decorate = False
         settings = context.scene.designblender_sansar
@@ -470,7 +478,7 @@ def _export_menu(self, _context):
     self.layout.operator(DESIGNBLENDER_OT_export_sansar.bl_idname, text="Sansar Garment (.glb)")
 
 
-_CLASSES = (SansarExportSettings, DESIGNBLENDER_OT_export_sansar, DESIGNBLENDER_PT_sansar_export)
+_CLASSES = (sansar_choices.DESIGNBLENDER_OT_sansar_parts, SansarExportSettings, DESIGNBLENDER_OT_export_sansar, DESIGNBLENDER_PT_sansar_export)
 
 
 def register():

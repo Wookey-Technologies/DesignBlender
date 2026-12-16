@@ -12,7 +12,7 @@ from mathutils import Vector
 import numpy as np
 
 from ..core import document, fabrics, starters
-from ..export import body_record, sansar, sansar_v2_check
+from ..export import body_record, sansar, sansar_v3_check
 from . import (animation, animation_cache, api_pattern, body, check_tools, drape_record, mannequin_tools,
                sansar_export, shape_object, simulate as simulation, starter_build, state, store)
 
@@ -410,6 +410,6 @@ def export_sansar(path, facing):
         return _reply(dict(findings=findings), problems=problems)
     path = Path(path).expanduser().resolve()
     warnings = sansar_export.export(context, root, str(path), facing=facing)
-    ext = sansar_v2_check.check(path.read_bytes())["extensions"]["SANSAR_cloth"]
+    ext = sansar_v3_check.check(path.read_bytes())["extensions"]["SANSAR_cloth"]
     return _reply(dict(schema_version=ext["schemaVersion"], particles=ext["particleCount"]),
                   warnings=warnings, artifacts=[str(path)])

@@ -3,12 +3,12 @@
 
 import numpy as np
 
-from designblender.export import sansar_glb, sansar_v2_check
+from designblender.export import sansar_glb, sansar_v3_check
 
 
 class Cloth:
     def __init__(self, data):
-        access = sansar_v2_check.read_checked(data)
+        access = sansar_v3_check.read_checked(data)
         self.doc, self.binary, self.read = access.doc, access.binary, access.read
         self.extension = self.doc['extensions'][sansar_glb.EXTENSION]
         self.positions = np.empty((self.extension['particleCount'], 3))
