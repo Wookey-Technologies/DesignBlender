@@ -7,8 +7,6 @@ from time import perf_counter
 import numpy as np
 
 from . import SolverError, components, sewing
-from ..core.finish import MAX_WELD_GAP
-from ..core.seam_gaps import MAX_SEAM_GAP, StallHistory
 
 STEP = 1 / 120  # seconds of cloth time
 # The garment is at rest when 95% of every piece moves less than this fraction of
@@ -20,8 +18,6 @@ _HANG_LIMIT = 36
 _DENSE_LIMIT = 12  # a coupled solve gets much costlier on a fine mesh
 _HANG_STILL = .0005  # meters in the solver's working scale
 _FIT_RATE = .10  # at most ten percentage points per second of cloth time
-# Give the solver a full chance to report a stall, starting at its first sample.
-_SEW_SECONDS = (StallHistory.WARMUP + StallHistory.WINDOW) * STEP
 
 
 def _between(before, after, fraction):
@@ -203,10 +199,14 @@ class Runner:
     def _run_frames(self, backend, data, bodies, gravity, floor):
         simulation = None
         try:
-            simulation = backend.start_animation(data, bodies, gravity, floor)
+            seams = sewing.MovingSeams(data)
+            simulation = backend.start_animation(data, bodies, 0. if seams.runs else gravity, floor)
+            self.sewing = seams.pending(simulation)
+            if seams.runs and not self.sewing and gravity:
+                simulation.set_gravity(gravity)
             refusals = 0
             blowing, self._wind = self._wind or [], None
-            if blowing:
+            if blowing and not self.sewing:
                 simulation.set_wind(blowing)
             self.state = 'running'
             while not self._stopping.is_set():
@@ -230,7 +230,9 @@ class Runner:
                     fraction = (step + 1) / steps
                     if transforms is not None or cached is not None:
                         data.frame_fraction = fraction
-                    if winds != blowing:
+                    # Animation keeps the welds made at startup. An open
+                    # arrangement can still follow the body without forces.
+                    if not self.sewing and winds != blowing:
                         simulation.set_wind(_between(blowing, winds, fraction))
                     simulation.animation_step(fraction, seconds / steps)
                     self.steps += 1
@@ -310,30 +312,17 @@ class Runner:
     def _run(self, backend, data, bodies, gravity, floor):
         simulation = None
         try:
-            # Fixed seams (for example on Keep Still cloth) cannot pull together.
-            movable = [i for i, (a, b) in enumerate(getattr(data, 'seams', ()))
-                       if not (data.locked[a].all() and data.locked[b].all())]
-            applied = 0. if movable else gravity
+            seams = sewing.MovingSeams(data)
+            applied = 0. if seams.runs else gravity
             simulation = backend.start(data, bodies, applied, floor)
             if self._iterations != 4:
                 simulation.set_iterations(self._iterations)
             dt = 1 / self.substeps
             half_second = round(self.substeps / 2)
-            sew_limit = 1 + round(_SEW_SECONDS * self.substeps)
             elapsed = 0.
             # Start can join close edges. Ask the solver before the first step,
             # including for a resumed drape or a pocket with a deliberate gap.
-            self.sewing = bool(movable) and not simulation.sewn()
-            assisting = False
-            gaps = None
-            mixed = self.sewing and len(movable) != len(data.seams)
-            if mixed:
-                # A blocked frozen seam can keep the whole outfit unjoined.
-                # Only moving seams count for the wait, even on a restart.
-                gaps = sewing.seam_gaps(data, sewing.details(data), movable)
-                unit = data.working_unit()
-                self.sewing = bool(gaps.measure(simulation.positions(), MAX_SEAM_GAP * unit, sewing=True).open.any())
-            sewing_since = 0
+            self.sewing = seams.pending(simulation)
             ramp = 0
             self.state = "running"
             groups = components(len(data.locked), data.triangles)
@@ -379,9 +368,6 @@ class Runner:
                     simulation.set_pins(pins)
                     pinned = bool(pins)
                     before = None
-                if assisting and held:
-                    # Let the user correct a late join without fighting the forces.
-                    self.sewing, assisting, ramp = True, False, 0
                 force = 0. if self.sewing else gravity
                 if ramp:
                     force *= ramp / half_second
@@ -427,26 +413,10 @@ class Runner:
                     self._latest_steam = steam_scale
                     self._latest_progress = (self.steps, revision, held or fitting or steaming)
                 if self.sewing:
-                    if held or fitting or steaming or grab is not None or pins is not None or gravity_changed:
-                        sewing_since = self.steps
-                    joined = simulation.sewn()
-                    # Weight can help a slow join once every moving seam is
-                    # close enough to weld. Handling starts a fresh wait.
-                    late = self.steps - sewing_since >= sew_limit
-                    if not joined and (mixed or late):
-                        if gaps is None:
-                            gaps = sewing.seam_gaps(data, sewing.details(data), movable)
-                            unit = data.working_unit()
-                        remaining = gaps.measure(positions, MAX_SEAM_GAP * unit, sewing=True)
-                        joined = mixed and not remaining.open.any()
-                        assisting = (not joined and late and self.revision == revision
-                                     and remaining.widest <= MAX_WELD_GAP * unit)
-                    if joined or assisting:
+                    if not seams.pending(simulation, positions):
                         self.sewing = False
                         ramp = 1
                     continue
-                if assisting and simulation.sewn():
-                    assisting = False
                 since += 1
                 if before is None:
                     before, since = positions, 0

@@ -161,7 +161,7 @@ static bool done(const cf::VbdScene& scene)
 }
 
 // Increase whenever a function, struct or behavior contract here changes.
-DBS_API uint32_t dbs_version() { return 46; }
+DBS_API uint32_t dbs_version() { return 47; }
 
 DBS_API dbs_session* dbs_create(uint32_t threads)
 {
@@ -989,6 +989,18 @@ DBS_API int dbs_positions(dbs_session* s, double* xyz)
             *xyz++ = p.y;
             *xyz++ = p.z;
         }
+    });
+}
+
+// Retry a slow join without advancing the clock or applying a load.
+DBS_API int dbs_finish_sewing(dbs_session* s, double limit)
+{
+    return guarded(s, [&] {
+        auto& scene = s->scene;
+        require(s->started && !scene.animatedBody && s->held.empty() &&
+                limit > 0 && limit <= cf::VbdScene::coincidentSeamTolerance, "Invalid sewing request.");
+        if (scene.constructionPending() && scene.seams.progress == 1)
+            require(scene.weldConstructedSeams(limit), scene.diagnostic.message);
     });
 }
 

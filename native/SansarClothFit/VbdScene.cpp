@@ -827,7 +827,7 @@ double VbdScene::skinOffsetFraction(uint32_t v,Vec3 start,Vec3 move) const {
     double lo=0,hi=1;for(unsigned i=0;i<12;++i){double mid=(lo+hi)*.5;if(safe(mid))lo=mid;else hi=mid;}
     return lo;
 }
-ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* policy) {
+ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* policy, double minimumRadius) {
     SpeedScope profile(SpeedKernel::Epoch);
     double required = 0;
     for (auto m : topology.meshes)
@@ -852,7 +852,7 @@ ContactBatch VbdScene::epoch(ContactBatch* recycle, const ContactBandPolicy* pol
     const auto& locks=topology.vertexLocked;
     const bool combined=restBounds&&(topology.outfit||animatedBody||
         (cacheCandidates&&std::none_of(locks.begin(),locks.end(),[](uint8_t held){return held;})));
-    auto b = detectContacts(topology, positions, faceBvh, edgeBvh, queryRadius, .0005, !trajectory.exact(),parallelFor,trajectory.analytic(),cacheCandidates?&candidateCache:nullptr,recycle,
+    auto b = detectContacts(topology, positions, faceBvh, edgeBvh, std::max(queryRadius,minimumRadius), .0005, !trajectory.exact(),parallelFor,trajectory.analytic(),cacheCandidates?&candidateCache:nullptr,recycle,
         (policy || (recycle&&trajectory.exact()&&leanContactEpochs&&boundMode==BoundMode::Planar&&!quasiStatic))?.85:0,1e-7,policy,combined);
     b.separationReserve=1e-7; // keep runtime chords outside the observer's 10 nm coplanar band
     b.keepZeroGapReserve=dynamicStrainLimiting&&trajectory.exact()&&!quasiStatic&&seams.progress==1;
@@ -1475,7 +1475,7 @@ static void projectWeld(const Topology& t, const Soa3& x, const ContactBatch& ba
         if(worst<1e-12)break;
     }
 }
-bool VbdScene::weldConstructedSeams() {
+bool VbdScene::weldConstructedSeams(double finishGap) {
     auto wait=[&](const std::string& reason){diagnostic.message="construction weld pending: "+reason;return true;};
     if(!trajectory.exact())return wait("requested exact body required");
     if(trajectory.target.size()==positions.size())for(uint32_t v=0;v<positions.size();++v)
@@ -1485,8 +1485,15 @@ bool VbdScene::weldConstructedSeams() {
     // coupled closure chord. Stiff per-vertex springs otherwise converge very
     // slowly when both ends must slide together along the body. The proposal
     // below must close to <=1 mm and retain every original path certificate.
-    for(const auto& gap:seams.gaps(positions))if(gap.errorMax>coincidentSeamTolerance)
-        return wait(gap.name+" gap_m="+std::to_string(gap.errorMax));
+    double widest=0;
+    for(const auto& gap:seams.gaps(positions)){
+        if(gap.errorMax>coincidentSeamTolerance||(finishGap&&gap.errorMax>finishGap))
+            return wait(gap.name+" gap_m="+std::to_string(gap.errorMax));
+        widest=std::max(widest,gap.errorMax);
+    }
+    // The normal step just tried the same weld at its usual radius.
+    const double radius=finishGap?2.5*widest:0;
+    if(finishGap&&radius<=queryRadius)return true;
     if(constructionWeldAllowed&&!constructionWeldAllowed())return wait("release active cloth manipulation");
     VbdScene next;
     next.topology.requireWornLayerOrder=topology.requireWornLayerOrder;
@@ -1520,7 +1527,11 @@ bool VbdScene::weldConstructedSeams() {
         displacement.set(v,expanded.get(v)-positions.get(v));}
     // At the quotient boundary, only features that become actually incident
     // lose a separation plane. Every other self/body chord keeps ordinary DAT.
-    auto batch=epoch();std::vector<Candidate> retained;std::vector<ContactBatch::DatPlane> retainedPlanes;
+    // A fine panel can have a smaller search ball than the last gap.
+    // Search far enough for one side to travel the whole gap (.425 of
+    // the search radius), without changing the radius for normal steps.
+    auto batch=epoch(nullptr,nullptr,radius);
+    std::vector<Candidate> retained;std::vector<ContactBatch::DatPlane> retainedPlanes;
     const bool prepared=batch.datPlanes.size()==batch.candidates.size();
     for(uint32_t index=0;index<batch.candidates.size();++index){const auto& pair=batch.candidates[index];bool incident=false;
         if(pair.type==PairType::VertexFace){for(auto v:topology.face(pair.b))incident|=remap[pair.a]==remap[v];}

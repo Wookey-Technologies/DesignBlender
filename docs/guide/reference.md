@@ -726,9 +726,10 @@ to **Keep Still** do not move, so they set no limit.
 
 Click **Simulate** to sew and drape. The same **Simulate/Stop** action is at the
 start of the 3D View header, including when the sidebar is scrolled. This is separate from Blender's timeline
-Play button. Leave **Gravity** on. During **Sewing before gravity**, the pieces
-join without falling or blowing away. Then **Draping** begins and the fabric
-gradually takes its weight. Cloth with no open seams hangs right away,
+Play button. Leave **Gravity** on. During **Sewing before gravity**, gravity
+and wind stay off for the whole outfit until every moving seam has closed.
+Then **Draping** begins. Wind can blow and gravity builds to full strength
+over half a second of cloth time. Cloth with no open seams hangs right away,
 including when you continue a sewn drape after **Stop**.
 
 ### Simulation quality
@@ -834,18 +835,21 @@ gap it also gives the seam ID. Look for a fold or another layer across the
 stitches. Move the pieces, pull the cloth by hand, or leave real space
 between body parts such as an arm and the torso. Cloth cannot pass where they
 touch. One blocked seam also keeps the others from locking together. The message
-clears when sewing moves again; handling cloth or changing Gravity, Fit or a
-pin starts a fresh observation. If all remaining seams stop closing, Simulate
-stops and keeps the current shape. Its message identifies a seam by its piece
+clears when sewing moves again. Pulling the cloth, changing **Gravity**,
+adjusting **Fit**, steaming or editing pins starts a fresh wait.
+
+After five seconds of cloth time, if every gap is within the **5 mm** welding
+limit (less on very small garments), the solver tries to join the edges
+directly. It checks that the move keeps the cloth clear of the body and
+other layers. Gravity and wind stay off throughout the attempt.
+
+If all remaining seams stop closing and the gaps are too wide or the join
+is blocked, **Simulate** stops and keeps the current shape.
+Its message identifies a seam by its piece
 names and seam ID, and includes its pattern lengths if they differ by more
 than 5%. An open seam with different lengths is named first. Check those
 lengths or any intended gathering before trying again.
-Progress is checked separately for each seam. After five seconds of cloth
-time without handling, gravity and wind can help finish a slow join if every
-moving seam is within the **5 mm** welding limit, less on very small garments.
-Pulling on the cloth pauses this help until you let go and sewing has had
-time to resume. The panel keeps showing the gaps. The cloth cannot settle
-until the joins finish.
+Progress is checked separately for each seam.
 If a seam on another garment stops the run,
 the **Garment** picker switches to that garment. Check its piece names and
 seam ID in the message. **Check Current Cloth** checks that same garment.
@@ -989,7 +993,10 @@ In **Simulation > Animation**, **Start Frame** and **End Frame** follow the
 scene range until you edit either one. Both values then stay with the file.
 Cancel the first edit with **Esc** to keep following the scene.
 Click **Simulate Animation**. The current drape starts at Start Frame. Gravity and
-Floor use the settings at the start of the run. Progress shows the frame being
+Floor use the settings at the start of the run. Animation keeps the initial
+welds. If a moving seam is still open at startup, gravity and wind stay off
+for the recording. Use **Simulate** to finish sewing first.
+Progress shows the frame being
 worked on and how many frames are kept. The view stays at the start pose while
 recording, then shows the last completed frame. **Stop** or **Esc** keeps complete
 frames and leaves the unfinished frame out. Blender stays available while

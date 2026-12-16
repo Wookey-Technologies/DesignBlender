@@ -211,6 +211,7 @@ class VbdScene {
     bool fitSewnSeams = true; // Disable only for authoring sewing controls.
     static constexpr double coincidentSeamTolerance = .010;
     static constexpr double constructionWeldTolerance = .001;
+    bool weldConstructedSeams(double finishGap = 0);
     bool constructionPending() const { return constructionPending_; }
     std::function<bool()> constructionWeldAllowed; // Adapter keeps active grab IDs stable until release.
     std::function<void()> constructionWeldObserver; // Harness observation before normal body admission.
@@ -424,7 +425,6 @@ public:
     std::vector<MeshInput> meshSources;
     std::shared_ptr<const SceneTopologyState> topologyState;
     bool constructionPending_ = false;
-    bool weldConstructedSeams();
     Soa3 dynamicGoodPositions, dynamicGoodVelocity; // cheap failure backup, every ten dynamic steps
     SceneSnapshot recoveryBackup; // OGC-protected state, copied every ten recovery steps
     bool dynamicChecksSuppressed = false;
@@ -511,7 +511,8 @@ public:
     bool captured = false;
     bool cooked = false;
     uint32_t idleSteps = 0;
-    ContactBatch epoch(ContactBatch* recycle = nullptr, const ContactBandPolicy* policy = nullptr);
+    ContactBatch epoch(ContactBatch* recycle = nullptr, const ContactBandPolicy* policy = nullptr,
+                       double minimumRadius = 0);
     double skinOffsetFraction(uint32_t,Vec3,Vec3) const;
     void primeRecoveryBounds();
     double recoveryWorkUsed_ = 0;

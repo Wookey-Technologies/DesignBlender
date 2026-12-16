@@ -194,7 +194,8 @@ if a cut has no loop. See [Move to Body](reference.md#move-to-body).
 Use **Preview** for coarse trials. Restore the desired particle distance and
 simulate at **Normal** or **Final** for delivery. The examples use deliberately
 coarse previews. `simulate(quality, max_steps=5000, timeout_s=600)` keeps scene
-gravity, wind and floor settings. It temporarily enables Stop When Settled.
+gravity, wind and floor settings. Gravity and wind wait for every moving
+seam in the outfit to close. The run temporarily enables Stop When Settled.
 A refused run restores the previous quality settings, including custom values.
 Read `state`, `steps`, `settled`, `error` and `hang_warning`. During sewing,
 `open_seams` counts seams along ordinary edges until their points meet exactly.

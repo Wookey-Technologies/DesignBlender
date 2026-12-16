@@ -36,6 +36,33 @@ class SewingProgressTest(unittest.TestCase):
             self.stalled(progress, points)
         np.testing.assert_array_equal(points, before)
 
+    def test_a_blocked_fold_oscillating_between_two_widths_reports_the_current_gap(self):
+        progress = Progress(cloth(count=2))
+        attempts = []
+        with self.assertRaises(SolverError) as error:
+            for step in range(1200):
+                width = .004 if step % 480 < 240 else .001
+                points = self.positions(width, .005 - width)
+                progress.update(1/120, lambda: points, lambda: False, attempts.append)
+        self.assertTrue(attempts)
+        self.assertIn('Front 1' if width == .004 else 'Front 2', str(error.exception))
+        self.assertIn('4.00 mm', str(error.exception))
+        self.assertIn('could not safely finish', str(error.exception))
+
+    def test_finish_waits_again_after_an_edit_and_uses_the_working_scale(self):
+        points = self.positions(.004 / 128)
+        for rate in (120, 240):
+            progress = Progress(cloth(), unit=1/128)
+            attempts = []
+            for _ in range(2):
+                progress.reset()
+                for _ in range(5 * rate - 1):
+                    progress.update(1/rate, lambda: points, lambda: bool(attempts), attempts.append)
+                self.assertFalse(attempts)
+            for _ in range(2):
+                progress.update(1/rate, lambda: points, lambda: bool(attempts), attempts.append)
+            self.assertEqual(attempts, [.005])
+
     def test_lengths_are_a_likely_reason_only_after_closure_stops(self):
         progress = Progress(cloth(lengths=(.279, .299)))
         with self.assertRaisesRegex(SolverError, r'different lengths \(27.9 cm and 29.9 cm\).*gathering'):

@@ -4,6 +4,7 @@
 import numpy as np
 
 from . import SeamInfo, SolverError
+from ..core.finish import MAX_WELD_GAP
 from ..core.meshing import SeamChain
 from ..core.seam_gaps import MAX_SEAM_GAP, Gaps, SeamGaps, StallHistory
 
@@ -32,9 +33,34 @@ def cloth_ticks(seconds):
     return int(seconds * 120 + 1e-8)
 
 
+class MovingSeams:
+    """Only moving joins hold back gravity and wind, even in an outfit."""
+
+    def __init__(self, data):
+        self.data = data
+        self.runs = [i for i, (a, b) in enumerate(getattr(data, 'seams', ()))
+                     if not (data.locked[a].all() and data.locked[b].all())]
+        self.measure = None
+
+    def pending(self, simulation, positions=None):
+        if not self.runs or simulation.sewn():
+            return False
+        if len(self.runs) == len(self.data.seams):
+            return True
+        # A fixed seam can block the common weld. Moving edges must meet
+        # exactly, except for the intended clearance of surface stitches.
+        if self.measure is None:
+            self.measure = seam_gaps(self.data, details(self.data), self.runs)
+            self.limit = MAX_SEAM_GAP * self.data.working_unit()
+        if positions is None:
+            positions = simulation.positions()
+        return bool(self.measure.measure(positions, self.limit, sewing=True).open.any())
+
+
 class Progress:
     def __init__(self, data, unit=1.):
         self.limit = MAX_SEAM_GAP * unit
+        self.weld_limit = MAX_WELD_GAP * unit
         info = details(data)
         self.info = {s.id: s for s in info}
         self.unequal = {s.id for s in info if abs(s.lengths[0] - s.lengths[1])
@@ -47,9 +73,10 @@ class Progress:
     def reset(self):
         self.seconds = 0.
         self.next_sample = 0
+        self.best = None
         self.history.reset()
 
-    def update(self, seconds, positions, sewn):
+    def update(self, seconds, positions, sewn, weld=None):
         if self.held or not self.measure.seams or sewn():
             self.reset()
             return
@@ -59,12 +86,23 @@ class Progress:
             return
         self.next_sample = step + self.history.SAMPLE
         gaps = self.measure.measure(positions())
-        # Observe each seam separately. The display tolerance gives useful
-        # closure an absolute scale, so vanishing residuals cannot keep waiting.
-        # Native sewing is still pending even when display closure passes.
-        pending = Gaps(gaps.maxima + self.limit, gaps.means + self.limit,
+        # A trapped fold can keep opening and closing the same small gap.
+        # Count new progress on each seam, but report the actual gap below.
+        values = np.array([gaps.maxima, gaps.means])
+        if step >= self.history.WARMUP:
+            self.best = values if self.best is None else np.minimum(self.best, values)
+            values = self.best
+        # The display tolerance keeps vanishing residuals from counting.
+        pending = Gaps(values[0] + self.limit, values[1] + self.limit,
                        gaps.distances, np.ones(len(gaps.maxima), bool), gaps.widest)
-        if not self.history.update(step, pending).all():
+        stalled = self.history.update(step, pending).all()
+        if (weld is not None and step >= self.history.WARMUP + self.history.WINDOW
+                and gaps.widest <= self.weld_limit):
+            weld(MAX_WELD_GAP)
+            if sewn():
+                self.reset()
+                return
+        if not stalled:
             return
         mismatched = [i for i, sid in enumerate(self.measure.seams)
                       if sid in self.unequal and gaps.maxima[i] > self.limit]
@@ -77,8 +115,8 @@ class Progress:
         if info.id in self.unequal:
             message += (f'The pattern edges have different lengths ({a * 100:.1f} cm and {b * 100:.1f} cm). '
                         'Check their lengths or intended gathering. ')
-        elif gap <= self.limit:
-            message += (f'The gaps are within {self.limit * 1000:g} mm, but the solver could not safely finish the join. '
+        elif gaps.widest <= self.weld_limit:
+            message += (f'The gaps are within {self.weld_limit * 1000:g} mm, but the solver could not safely finish the join. '
                         'Contact or a fold may be in the way. ')
         else:
             message += 'A body part, another layer or the placement may be in the way. '

@@ -12,7 +12,7 @@ from . import SolverError, components
 from ..core import cloth_scale
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 46  # must equal dbs_version() in native/capi.cpp
+_VERSION = 47  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -70,6 +70,7 @@ def _load():
             ("release", None, [session]),
             ("positions", ct.c_int, [session, array]),
             ("sewn", ct.c_int, [session]),
+            ("finish_sewing", ct.c_int, [session, real]),
             ("motion", real, [session]),
         ):
             function = getattr(library, "dbs_" + name)
@@ -397,7 +398,10 @@ class _Simulation:
     def step(self, seconds):
         self._call("step", seconds)
         if self._sewing is not None:
-            self._sewing.update(seconds, self.positions, self.sewn)
+            self._sewing.update(seconds, self.positions, self.sewn, self._finish_sewing)
+
+    def _finish_sewing(self, limit):
+        self._call("finish_sewing", limit)
 
     def hang(self, iterations):
         self._call("hang", iterations)

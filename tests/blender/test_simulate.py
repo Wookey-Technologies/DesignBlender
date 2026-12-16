@@ -191,13 +191,10 @@ class SewFirstTest(unittest.TestCase):
         self.assertLess(gravity[10], 0.)
         self.assertEqual(set(gravity[11:]), {0.})
 
-    def test_unfinished_sewing_cannot_hold_back_forces_forever_or_settle(self):
+    def test_unfinished_sewing_holds_back_both_forces_and_cannot_settle(self):
         wind = [((0., 1., 0.), 0, 1)]
         trace, _ = self.trace(2000, winds=wind, steps=1500)
-        # The first stall check must still see five uninterrupted seconds.
-        self.assertTrue(all(entry[:2] == (0., []) for entry in trace[:601]))
-        self.assertEqual(trace[-1][:2], (-9.81, wind))
-        self.assertEqual({entry[-1] for entry in trace}, {'running'})
+        self.assertTrue(all(row == (0., [], True, 'running') for row in trace))
 
     def test_grab_past_the_cutoff_gives_the_seam_a_fresh_wait_on_release(self):
         def edit(runner, step):
@@ -210,7 +207,7 @@ class SewFirstTest(unittest.TestCase):
         self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:1000]))
         self.assertEqual(trace[-1][:3], (-9.81, wind, False))
 
-    def test_grabbing_during_a_late_join_pauses_weight_and_wind_until_sewn(self):
+    def test_grabbing_during_a_late_join_keeps_weight_and_wind_off_until_sewn(self):
         def edit(runner, step):
             if step == 700:
                 runner.grab([0], [[0., 0., .03]])
@@ -218,8 +215,7 @@ class SewFirstTest(unittest.TestCase):
                 runner.release()
         wind = [((1., 0., 0.), 0, 1)]
         trace, _ = self.trace(900, winds=wind, edit=edit, steps=1000)
-        self.assertEqual(trace[699][:3], (-9.81, wind, False))
-        self.assertTrue(all(row[:3] == (0., [], True) for row in trace[700:900]))
+        self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:900]))
         self.assertEqual(trace[-1][:3], (-9.81, wind, False))
 
     def test_slow_wide_seam_stays_weightless_even_after_release_at_any_scale(self):
@@ -243,7 +239,7 @@ class SewFirstTest(unittest.TestCase):
         self.assertEqual(sim.gravity, [0., 0.])  # start and a fresh solver observation
         self.assertTrue(all(row[2] for row in trace))
 
-    def test_a_slow_join_gets_weight_only_within_welding_distance(self):
+    def test_coming_within_welding_distance_alone_never_starts_the_drop(self):
         for unit in (1., 1/128):
             data = SimpleNamespace(**vars(DATA), seams=[(np.array([0]), np.array([1]))],
                                    positions=np.zeros((3, 3)), seam_info=[], layers=[], working_unit=lambda: unit)
@@ -252,11 +248,82 @@ class SewFirstTest(unittest.TestCase):
             def narrow(runner, step):
                 if step == 630:
                     data.positions[0, 0] = .0049 * unit
+                if step == 700:
+                    data.positions[0, 0] = 0.
 
-            trace, _ = self.trace(2000, data=data, edit=narrow, steps=800)
-            self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:630]))
-            self.assertTrue(-9.81 < trace[630][0] < 0.)
+            trace, _ = self.trace(700, data=data, edit=narrow, steps=800)
+            self.assertTrue(all(row[:3] == (0., [], True) for row in trace[:700]))
+            self.assertTrue(-9.81 < trace[700][0] < 0.)
             self.assertEqual(trace[-1], (-9.81, [], False, 'running'))
+
+    def pinned_seam(self, stiffness):
+        """Opposing grips hold a gap. A small scrap limits ordinary steps."""
+        from designblender.solver.point_holds import Patch, PinHold
+        rest = np.array([[0, 0], [.06, 0], [0, .06], [.06, .06],
+                         [.16, 0], [.22, 0], [.16, .06], [.22, .06],
+                         [.4, 0], [.406, 0], [.4, .006]])
+        points = np.column_stack((rest, np.ones(len(rest))))
+        points[4:8, 0] -= .08
+        faces = np.array([[0, 1, 2], [1, 3, 2], [4, 5, 6], [5, 7, 6], [8, 9, 10]])
+        a, b = np.array([1, 3]), np.array([4, 6])
+        ids = np.r_[a, b]
+        patch = Patch(ids, np.full(4, stiffness), faces[0], np.array([0, 1, 0]))
+        pin = PinHold('pin', patch, points[1], points[ids] - points[1], False)
+        return solver.ClothInput(points, rest, faces, rest[faces], np.zeros(len(rest), bool),
+                                 [(a, b)], new_garment('Grip').fabrics, np.zeros(len(faces), int), pins=[pin])
+
+    def run_pinned_seam(self, stiffness):
+        data = self.pinned_seam(stiffness)
+        a, b = data.seams[0]
+        loads, gaps = [], []
+        ready = threading.Event()
+
+        def start(data, bodies, gravity, floor):
+            sim = solver.backend().start(data, bodies, gravity, floor)
+            step = sim.step
+            loads.append((gravity, sim.sewn()))
+            ready.wait()
+
+            def observe(dt):
+                step(dt)
+                x = sim.positions()
+                gaps.append(np.linalg.norm(x[a] - x[b], axis=1).max())
+                if len(gaps) == 800:
+                    runner.stop(wait=False)
+
+            def record(setter):
+                def apply(value):
+                    loads.append((value, sim.sewn()))
+                    setter(value)
+                return apply
+
+            sim.step = observe
+            sim.set_gravity = record(sim.set_gravity)
+            sim.set_wind = record(sim.set_wind)
+            return sim
+
+        wind = [((1., 0., 0.), 0, 1)]
+        runner = Runner(SimpleNamespace(start=start), data, winds=wind)
+        ready.set()
+        runner._thread.join()
+        self.assertEqual([row for row in loads if not row[1]], [(0., False)])
+        return runner, gaps, loads
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_stalled_join_welds_before_gravity_or_wind(self):
+        runner, gaps, loads = self.run_pinned_seam(7e7)
+        self.assertEqual(runner.error, '')
+        self.assertTrue(.003 < gaps[599] < .005)
+        self.assertEqual(gaps[600:], [0.] * 200)
+        self.assertIn((-9.81, True), loads)
+        self.assertIn(([((1., 0., 0.), 0, 1)], True), loads)
+
+    @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
+    def test_stalled_wide_join_stops_without_gravity_or_wind(self):
+        runner, gaps, loads = self.run_pinned_seam(1e8)
+        self.assertGreater(gaps[-1], .005)
+        self.assertIn(f'sewing stopped closing at {gaps[-1] * 1000:.2f} mm', runner.error)
+        self.assertEqual(loads, [(0., False)])
 
     @unittest.skipIf(sansar_clothfit.library_missing(), "solver library not built")
     def test_free_gather_cannot_settle_above_the_floor(self):

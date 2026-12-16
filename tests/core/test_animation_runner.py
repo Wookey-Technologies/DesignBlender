@@ -58,6 +58,38 @@ class AnimationRunnerTest(unittest.TestCase):
         return SimpleNamespace(positions=sim.positions(), locked=np.zeros(3, bool),
                                rest=sim.positions()[:, :2], triangles=np.array(((0, 1, 2),)), seams=[])
 
+    def test_animation_uses_forces_only_on_sewn_cloth(self):
+        first = [((1., 0., 0.), 0., 5)]
+        second = [((2., 0., 0.), 0., 5)]
+        for sewn in (False, True):
+            sim = Simulation()
+            data = self.data(sim)
+            data.seams = [(np.array([0]), np.array([1]))]
+            gravity, winds = [], []
+
+            def start(data, bodies, force, floor):
+                gravity.append(force)
+                return sim
+
+            sim.start_animation = start
+            sim.sewn = lambda: sewn
+            sim.set_gravity = gravity.append
+            sim.set_wind = winds.append
+            runner = Runner(sim, data, animation=True, winds=first)
+            try:
+                runner.submit_frame(1, [], np.eye(4), 1/24, winds=second)
+                wait(lambda: runner._completed_frame is not None or runner.state == 'failed')
+                self.assertEqual(runner.error, '')
+                self.assertEqual(sim.steps, 4)
+                self.assertEqual(gravity, [0., -9.81] if sewn else [0.])
+                if sewn:
+                    self.assertEqual(len(winds), 5)
+                    self.assertEqual((winds[0], winds[-1]), (first, second))
+                else:
+                    self.assertEqual(winds, [])
+            finally:
+                runner.stop()
+
     def test_wind_moves_smoothly_from_frame_to_frame_and_still_air_is_never_set(self):
         sim = Simulation()
         seen = []

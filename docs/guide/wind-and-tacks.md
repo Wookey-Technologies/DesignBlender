@@ -40,8 +40,8 @@ it. **Speed (m/s)** sets air speed, **Gusts** adds changing strength and eddies,
 and **Seed** repeats the same gusts when you start again. Zero gusts gives
 steady wind. Turn **Wind** off for still air; it starts off in new scenes.
 
-Visible Wind force fields add together and blow on every garment being
-simulated. The arrow direction, speed, gusts and seed are read during
+Visible Wind force fields add together. Wind starts on all the garments
+once every moving seam has closed. The arrow direction, speed, gusts and seed are read during
 **Simulate**, and can be keyframed for **Simulate Animation**. Position, object
 scale and Falloff do not limit the wind: it blows throughout the scene. The
 body and other cloth do not shelter it. With gusts, press **Stop** when you like
