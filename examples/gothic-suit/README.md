@@ -16,7 +16,7 @@ and keeps the original meshes made by `silver.py`. It also writes 800 px
 front, side, back and portrait views and details of the collar, lapels,
 cuffs, frogs and side waist. It reopens the scene, resumes the coat over
 the four inner garments on **Keep Still**, then checks that the coat,
-waistcoat and trousers can each start sewing again after **Reset**.
+waistcoat and trousers can each be reset and start sewing again.
 
 The cuts and starting arrangements fit this mannequin in this pose.
 Blender may warn that the high shirt stand starts inside the body.
@@ -58,10 +58,15 @@ its own. Its cylindrical guide only places it for cutting and Reset.
 
 ## Sewing again after Reset
 
-Work on a copy. To start the coat again, leave its four inner garments
-on **Keep Still**. Select all the coat pieces, choose **Reset** in
-Placement and simulate on **Normal**. The lapels and cuffs fold again.
-An open seam warning is expected before sewing.
+Work on a copy. To refit the coat, run `build.py` again: it cuts and
+sews a fresh coat over the inner garments.
+
+Resetting the finished coat in place also works as a start. Leave its
+four inner garments on **Keep Still**, select all the coat pieces,
+choose **Reset** in Placement and simulate on **Normal**. The lapels and
+cuffs fold again. But over the fitted inner layers the back currently
+bunches under the right arm. Sewing then stops with the right side seam
+about 13 mm open, so rebuild instead when you want a clean coat.
 
 A flat cut needs space outside the body. Resetting an inner garment
 inside the fitted coat can put the pieces through each other. To refit
