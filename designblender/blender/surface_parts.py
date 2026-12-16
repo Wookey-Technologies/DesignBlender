@@ -52,6 +52,7 @@ def clear(root):
 
 
 def _materials(root, items, obj, kind):
+    from .game_bake import principled
     if kind._MATERIALS not in root:
         root[kind._MATERIALS], root[kind._COLORS] = {}, {}
     links = root[kind._MATERIALS]
@@ -82,7 +83,7 @@ def _materials(root, items, obj, kind):
         if mat is None:
             mat = kind.new_material(root, sid, name) if hasattr(kind, 'new_material') else bpy.data.materials.new(name)
             mat.use_nodes = True
-            surface = mat.node_tree.nodes.get('Principled BSDF')
+            surface = principled(mat.node_tree)
             if surface:
                 surface.inputs['Roughness'].default_value = kind.ROUGHNESS
             links[sid] = mat
@@ -90,7 +91,7 @@ def _materials(root, items, obj, kind):
             kind.update_material(root, sid, mat)
         if sid not in colors or tuple(colors[sid]) != tuple(color):
             mat.diffuse_color = (*color, 1)
-            surface = mat.node_tree.nodes.get('Principled BSDF') if mat.use_nodes else None
+            surface = principled(mat.node_tree) if mat.use_nodes else None
             if surface:
                 surface.inputs['Base Color'].default_value = (*color, 1)
             if hasattr(kind, 'color_material'):

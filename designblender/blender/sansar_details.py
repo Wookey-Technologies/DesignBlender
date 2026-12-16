@@ -60,9 +60,12 @@ def _image_node(socket, uv):
     channel = 'Color'
     if socket.name == 'Alpha':
         # Blender recognizes a threshold on image alpha as glTF MASK.
-        if (node.type != 'MATH' or node.operation != 'GREATER_THAN'
-                or node.inputs[1].is_linked or not 0 <= node.inputs[1].default_value <= 1):
+        if node.type != 'MATH' or node.operation not in ('ROUND', 'GREATER_THAN'):
             return None
+        if node.operation == 'GREATER_THAN':
+            cutoff = node.inputs[1]
+            if cutoff.is_linked or not 0 <= cutoff.default_value <= 1:
+                return None
         socket = node.inputs[0]
         channel = 'Alpha'
     elif socket.name == 'Normal':
@@ -125,29 +128,32 @@ def button_finishes(root, garment, rigid=(), warnings=None):
     # when a fastened button is drawn on a different piece.
     materials = dict(root.get(button_mesh._MATERIALS, {}))
     obj = button_mesh.find(root)
-    groups = {}
+    groups = buttons.material_keys(garment)
     if obj:
-        # The preview records one group per item in document order. A
-        # different colorway can split that group without adding a slot.
-        groups = dict(zip(buttons.material_keys(garment), obj.data.get(button_mesh.GROUPS, ())))
+        # The preview records one group per item in document order.
+        # A named look can split or merge colors independently of these slots.
+        preview = obj.data.get(button_mesh.GROUPS, ())
+        if len(preview) == len(groups):
+            groups = dict(zip(groups, preview))
         for key, slot in zip(obj.data.get(button_mesh._SLOTS, ()), obj.material_slots):
             if slot.material:
                 materials[key] = slot.material
     saved = root.get(button_mesh._COLORS, {})
-    colors = {}
-    for key, color, _ in buttons.material_items(garment):
+    colors, warned = {}, set()
+    for key, color, _ in buttons.material_items(garment, shared=False):
         item, dot, suffix = key.partition('.')
-        slot = groups.get(item, item) + dot + suffix
+        slot = groups[item] + dot + suffix
         mat = materials.get(slot)
-        if mat and key.removesuffix('.holes') in rigid and not supported(mat, None, button=True):
+        if mat and mat not in warned and key.removesuffix('.holes') in rigid and not supported(mat, None, button=True):
             warnings.append(f'Button: simplified material {mat.name} for Sansar.')
+            warned.add(mat)
         finish = _material(mat) if mat else (*color, button_mesh.ROUGHNESS, 0.)
         # Switching colorways updates only the base color in the slot.
         colors[key] = finish if tuple(saved.get(slot, ())) == tuple(color) else (*color, *finish[3:])
     return colors
 
 
-def _buttons(garment, piece, mounted, keys, finishes, thread_only):
+def _buttons(garment, piece, mounted, finishes, thread_only):
     # Give the existing button builder a flat surface. The atlas clips
     # stitches and rims at the actual outline and holes.
     p = replace(piece, buttons=mounted)
@@ -159,11 +165,8 @@ def _buttons(garment, piece, mounted, keys, finishes, thread_only):
     w, h = high + np.linalg.norm(high - low)
     rest = np.array([[(x, y), (w, y), (w, h)], [(x, y), (w, h), (x, h)]])
     surface = [p.id], np.zeros(2, int), rest, np.dstack((rest, np.zeros((2, 3))))
-    points, faces, slots = buttons.hardware(g, surface, thread_only=thread_only)
-    colors = []
-    for sid, _, _ in buttons.material_items(g):
-        item, dot, part = sid.partition('.')
-        colors.append(finishes[keys[item] + dot + part])
+    points, faces, slots = buttons.hardware(g, surface, thread_only=thread_only, shared=False)
+    colors = [finishes[sid] for sid, _, _ in buttons.material_items(g, shared=False)]
     return _polygons(points, faces, np.asarray(colors)[slots])
 
 
@@ -195,12 +198,11 @@ def collect(root, garment, looks, warnings, mesh=None):
                 mounted[target.id].append(replace(button, position=hole.position))
                 continue
             mounted[pid].append(button)
-    keys = buttons.material_keys(garment)
-    finishes = button_finishes(root, garment) if keys else {}
+    finishes = button_finishes(root, garment) if any(buttons.items(p) for p in garment.pieces) else {}
     for pid, row in mounted.items():
         p = garment.piece(pid)
         if row or p.buttonholes:
-            looks[pid].details.append(_buttons(garment, p, row, keys, finishes, thread_only))
+            looks[pid].details.append(_buttons(garment, p, row, finishes, thread_only))
     if mesh is not None and garment.trims and any(s.zipper for s in garment.seams):
         # The slider snaps to a stitch. Use the last actual joined pair.
         ends = {}

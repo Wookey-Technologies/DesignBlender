@@ -92,8 +92,13 @@ class PartExportTest(unittest.TestCase):
         self.addCleanup(setattr, prefs, 'language', prefs.language)
         prefs.language = 'fr_FR'
         prefs.use_translate_new_dataname = True
+        button_mesh.refresh(self.root, self.g)
         self.export()
-        self.assertEqual({part['name'] for part in self.ext['parts']}, {'Pin', button.id})
+        by_name = {p['name']: p['node'] for p in self.ext['parts']}
+        self.assertEqual(set(by_name), {'Pin', button.id})
+        pbr = self.part_material(by_name[button.id])['pbrMetallicRoughness']
+        np.testing.assert_allclose(pbr['baseColorFactor'][:3], button.color)
+        self.assertAlmostEqual(pbr['roughnessFactor'], button_mesh.ROUGHNESS)
         self.assertTrue(any(mat.name in w and 'simplified' in w for w in self.warnings))
 
     def test_texture_size_draw_does_not_build_thread(self):
@@ -134,17 +139,19 @@ class PartExportTest(unittest.TestCase):
         tex, shader = self.textured_stud()
         tree = tex.id_data
         clip = tree.nodes.new('ShaderNodeMath')
-        clip.operation = 'GREATER_THAN'
-        clip.inputs[1].default_value = .5
+        clip.inputs[1].default_value = .33
         tree.links.new(tex.outputs['Alpha'], clip.inputs[0])
         tree.links.new(clip.outputs[0], shader.inputs['Alpha'])
-        self.export()
-        self.assertFalse(any('simplified' in w for w in self.warnings))
-        mat = self.part_material()
-        self.assertEqual(mat['alphaMode'], 'MASK')
-        self.assertAlmostEqual(mat.get('alphaCutoff', .5), .5)
-        self.assertIn('baseColorTexture', mat['pbrMetallicRoughness'])
-        self.assertEqual(len(self.doc['images']), 1)
+        for operation, cutoff in [('GREATER_THAN', .33), ('ROUND', .5)]:
+            with self.subTest(operation=operation):
+                clip.operation = operation
+                self.export()
+                self.assertFalse(any('simplified' in w for w in self.warnings))
+                mat = self.part_material()
+                self.assertEqual(mat['alphaMode'], 'MASK')
+                self.assertAlmostEqual(mat.get('alphaCutoff', .5), cutoff)
+                self.assertIn('baseColorTexture', mat['pbrMetallicRoughness'])
+                self.assertEqual(len(self.doc['images']), 1)
 
     def test_bright_emission_simplifies_without_failing_export(self):
         mat = self.stud().materials[0]
@@ -178,6 +185,29 @@ class PartExportTest(unittest.TestCase):
         (_, colors), = looks[0].details
         self.assertTrue(np.any(np.isclose(colors, (.1, .75, .1, .23, .94)).all(axis=1)))
         self.assertEqual(len(obj.material_slots), 3)
+
+    def test_named_colorway_joins_colors_but_keeps_distinct_finishes(self):
+        brass = buttons.add(self.g, self.panel.id, (.07, .12), color=(1, 0, 0))
+        plastic = buttons.add(self.g, self.panel.id, (.12, .12), color=(0, 0, 1))
+        green = colorways.add(self.g, 'Green')
+        green.colors[brass.id] = green.colors[plastic.id] = (.1, .75, .1)
+        store.save(self.root, self.g)
+        button_mesh.refresh(self.root, self.g)
+        obj = button_mesh.find(self.root)
+        shader = game_bake.principled(obj.material_slots[0].material.node_tree)
+        shader.inputs['Metallic'].default_value = .94
+        self.export(colorway=green.id)
+        by_name = {p['name']: self.part_material(p['node'])['pbrMetallicRoughness'] for p in self.ext['parts']}
+        self.assertAlmostEqual(by_name[brass.id]['metallicFactor'], .94)
+        self.assertEqual(by_name[plastic.id]['metallicFactor'], 0)
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
+        named = colorways.at_colorway(self.g, green.id)
+        looks, _, _ = sansar_textures.read(self.root, named, [self.panel.id])
+        (triangles, colors), = looks[0].details
+        faces = np.isclose(colors[:, :3], green.colors[brass.id]).all(axis=1)
+        x = triangles[faces, :, 0].mean(axis=1)
+        self.assertTrue((x < .1).any() and (x > .1).any())
+        np.testing.assert_allclose(colors[faces, 4], np.where(x < .1, .94, 0))
 
     def test_unused_custom_byte_color_is_omitted_only_from_part_copy(self):
         source = self.stud()

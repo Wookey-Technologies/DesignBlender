@@ -453,12 +453,12 @@ def material_keys(garment):
     return keys
 
 
-def material_items(garment):
-    """(key, color, name) of each material; parts of one color share theirs."""
-    keys, result = material_keys(garment), []
+def material_items(garment, *, shared=True):
+    """Materials by color for preview, or by item for independent finishes."""
+    keys, result = material_keys(garment) if shared else {}, []
     for piece in garment.pieces:
         for item in items(piece):
-            if keys[item.id] != item.id:
+            if shared and keys[item.id] != item.id:
                 continue
             if isinstance(item, Button):
                 result += [(item.id, item.color, 'Button'),
@@ -557,12 +557,12 @@ def _buttonhole(hole, unit):
     return border[None] * unit, stitches * unit, cut[None] * unit
 
 
-def hardware(garment, surface, *, fastened=None, thread_only=()):
+def hardware(garment, surface, *, fastened=None, thread_only=(), shared=True):
     """Vertices in world meters, faces and material indices of every button and buttonhole."""
     unit = cloth_scale.pattern_unit(garment.pieces)
     vertices, faces, materials = [], [], []
-    slots = {sid: i for i, (sid, _, _) in enumerate(material_items(garment))}
-    keys = material_keys(garment)
+    slots = {sid: i for i, (sid, _, _) in enumerate(material_items(garment, shared=shared))}
+    keys = material_keys(garment) if shared else {sid: sid for sid in slots}
     used = 0
 
     def put(points, polygons, slot_list):

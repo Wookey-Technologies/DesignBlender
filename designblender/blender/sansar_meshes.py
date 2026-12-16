@@ -14,8 +14,7 @@ from . import game_bake, hardware_mesh, sansar_choices, sansar_details
 
 def collect(root, garment, mesh, welded, warnings):
     sources = {}
-    keys = buttons.material_keys(garment)
-    rigid = {keys[item.id] for pid in mesh.pieces for item in garment.piece(pid).buttons
+    rigid = {item.id for pid in mesh.pieces for item in garment.piece(pid).buttons
              if not sansar_choices.baked(root, item)}
     finishes = sansar_details.button_finishes(root, garment, rigid, warnings) if rigid else {}
     lift = .0005 * cloth_scale.pattern_unit(garment.pieces)
@@ -40,8 +39,7 @@ def collect(root, garment, mesh, welded, warnings):
                     continue
             mount = sansar_parts.Mount(item.id, target.id, mark.position, getattr(mark, 'rotation', 0),
                                        lift, (item.diameter,) * 3, button=True)
-            key = keys[item.id]
-            sources[mount] = finishes[key], finishes[key + '.holes']
+            sources[mount] = finishes[item.id], finishes[item.id + '.holes']
     # Check before copying meshes or baking large images. A repeated mesh
     # costs just as many triangles to draw as the original.
     if len(sources) > MAX_PARTS:
