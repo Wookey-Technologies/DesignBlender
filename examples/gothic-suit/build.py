@@ -618,13 +618,11 @@ def support(root):
     g = store.load(root)
     scale = size(g)
     # Refit the loops between the lapel roll and the bend at the hip.
-    # The ends need more clearance than the flat middle of each front.
     frogs = [h for h in g.pieces[0].hardware if h.name == "Frog"]
     positions = np.linspace((-.050, -.027), (-.042, -.192), 8)
-    heights = (.011, .006, .006, .006, .009, .005, .005, .019)
-    for h, xy, height in zip(frogs, positions, heights):
+    for h, xy in zip(frogs, positions):
         hardware.set_part(g, h.id, position=tuple(float(v) * scale for v in xy), rotation=.08,
-                          scale=(.73 * scale, .81 * scale, .81 * scale), lift=height * scale)
+                          scale=(.73 * scale, .81 * scale, .81 * scale))
     # Refit the clasps clear of the rolled binding after turning the cuffs.
     cuff = next(p for p in g.pieces if p.name == "Left Cuff")
     clasps = [h for h in cuff.hardware if h.name == "Clasp"]
@@ -645,10 +643,99 @@ def support(root):
     store.save(root, g)
 
 
-def check_frogs(root, belt=None):
+def cast_frogs(root):
+    # Give each linked pair its own casting before sewing. Export needs the
+    # garment document, including all the mesh links, exactly as it settled.
+    g = store.load(root)
+    for h in g.pieces[0].hardware:
+        if h.name == "Frog":
+            casting = hardware_mesh.mesh_for(root, h).copy()
+            hardware.set_part(g, h.id, mesh=hardware_mesh.link_mesh(root, g, casting))
+    store.save(root, g)
+
+
+def under_frog(cloth, half):
+    """Clip the front to the rectangle under one half of the casting."""
+    low, high = half.min(axis=0), half.max(axis=0)
+    xy = cloth[:, :, :2]
+    near = ((xy.max(axis=1) >= low) & (xy.min(axis=1) <= high)).all(axis=1)
+    for triangle in cloth[near]:
+        polygon = list(triangle)
+        for axis in (0, 1):
+            for bound, sign in ((low[axis], 1), (high[axis], -1)):
+                clipped = []
+                for a, b in zip(polygon, polygon[1:] + polygon[:1]):
+                    inside = sign * (a[axis] - bound) >= 0
+                    if inside:
+                        clipped.append(a)
+                    if inside != (sign * (b[axis] - bound) >= 0):
+                        clipped.append(a + (b - a) * ((bound - a[axis]) / (b[axis] - a[axis])))
+                polygon = clipped
+        yield from polygon
+
+
+def bend_frog(blank, faces, points, margin):
+    # Two planes meet at the mount. The highest point above either plane
+    # is a corner of a clipped cloth triangle, even between braid vertices.
+    x, _, z = np.asarray(points).T
+    rise = z + margin - blank[:, 2].min()
+    # Keep the middle down unless a steep roll needs more than a 3:1 slope.
+    center = np.max(rise - 3 * abs(x), initial=0.)
+    fitted = blank.copy()
+    fitted[:, 2] += center
+    for sign in (-1, 1):
+        end = sign * x > 0
+        slope = np.max((rise[end] - center) / abs(x[end]), initial=0.)
+        ramp = slope * np.maximum(sign * blank[:, 0], 0.)
+        # Level off beyond the last face that needs the slope. Cutting
+        # through that face would lower the braid between its vertices.
+        peak = np.max(rise[end] - center, initial=0.)
+        heights = ramp[faces]
+        cap = np.max(heights[heights.min(axis=1) < peak], initial=peak)
+        fitted[:, 2] += np.minimum(ramp, cap)
+    return fitted
+
+
+def bend_frogs(g, shape, objects):
+    # Start fresh so the braid can also come down after sewing again.
+    blank = np.asarray(silver.frog().vertices) * .001
+    halves = [np.vstack(((0, 0), blank[sign * blank[:, 0] > 0, :2])) for sign in (-1, 1)]
+    partners = buttons.image_ids(g)
+    owners = shape.vertex_piece[shape.triangles[:, 0]]
+    left = g.pieces[0]
+    row = [h for h in left.hardware if h.name == "Frog"]
+    if not row or len({objects[h.id].data for h in row}) != len(row):
+        raise ValueError("Use the fitted coat with one casting per frog pair")
+    for h in row:
+        mesh = objects[h.id].data
+        if not np.array_equal([v.co[:2] for v in mesh.vertices], blank[:, :2].astype(np.float32)):
+            raise ValueError("Use the original frog pattern to refit the braid")
+    for h in row:
+        points = []
+        for piece, item in ((left, h), hardware.find(g, partners[h.id])):
+            # A sleeve above the frog can obstruct it but must never raise it.
+            matrix = np.asarray(objects[item.id].matrix_world)
+            local = (shape.positions - matrix[:3, 3]) @ np.linalg.inv(matrix[:3, :3]).T
+            cloth = local[shape.triangles[owners == shape.pieces.index(piece.id)]]
+            for half in halves:
+                points.extend(under_frog(cloth, half))
+
+        mesh = objects[h.id].data
+        faces = np.array([t.vertices[:] for t in mesh.loop_triangles])
+        fitted = bend_frog(blank, faces, points, .0025 * size(g) / h.scale[2])
+        mesh.vertices.foreach_set("co", fitted.ravel())
+        mesh.update()
+
+
+def fit_frogs(root, belt=None):
+    """Shape the braid over both settled fronts and check the whole coat."""
+    check_frogs(root, belt, fit=True)
+
+
+def check_frogs(root, belt=None, *, fit=False):
     def crosses(obj):
         part = BVHTree.FromPolygons([obj.matrix_world @ v.co for v in obj.data.vertices],
-                                    [face.vertices[:] for face in obj.data.polygons])
+                                    [t.vertices[:] for t in obj.data.loop_triangles], all_triangles=True)
         return coat.overlap(part)
 
     surface_parts.refresh(root)
@@ -659,10 +746,15 @@ def check_frogs(root, belt=None):
     coat = BVHTree.FromPolygons(shape.positions.tolist(), shape.triangles.tolist(), all_triangles=True)
     if belt is not None and crosses(trim_mesh.find(belt)):
         raise RuntimeError("The belt piping crosses the coat")
+    g = store.load(root)
     objects = {o[hardware_mesh.MARK]: o for o in hardware_mesh.instances(root)}
-    for p, h in hardware_mesh.items(store.load(root)):
-        if h.name == "Frog" and crosses(objects[h.id]):
-            raise RuntimeError(f"Move the frog at {h.position} clear of {p.name}")
+    if fit:
+        bend_frogs(g, shape, objects)
+    for p, h in hardware_mesh.items(g):
+        if h.name == "Frog" and (hits := crosses(objects[h.id])):
+            owner = shape.vertex_piece[shape.triangles[hits[0][0], 0]]
+            hit = g.piece(shape.pieces[owner])
+            raise RuntimeError(f"Move the frog at {h.position} on {p.name} clear of {hit.name}")
 
 
 def decorate(root, images):
@@ -794,6 +886,7 @@ def restart(path, names):
         raise RuntimeError("Check the saved wearing order and Keep Still settings")
     start_sewing()
     require(api.check())
+    fit_frogs(coat, bpy.data.objects[names[-2]])
     print("Restarted the coat over the four saved garments", flush=True)
     # Also try the flat cuts over their settled inner garments.
     for name in (names[-1], names[2], names[1]):
@@ -822,8 +915,9 @@ def build(folder):
         if make == jacket:
             print(f"Sewn in {result['steps']} steps", flush=True)
             support(root)
+            cast_frogs(root)
             result = require(api.simulate("Normal", timeout_s=1800))
-            check_frogs(root, garments["belt"])
+            fit_frogs(root, garments["belt"])
         elapsed = time.monotonic() - start_time
         print(f"{root.name} settled in {result['steps']} steps, {elapsed:.1f} seconds", flush=True)
 
