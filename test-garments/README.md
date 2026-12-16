@@ -2,7 +2,7 @@
 
 Eight plain, original reference fits for [issue #152](https://github.com/Wookey-Technologies/DesignBlender/issues/152). There are six male samples and female versions of the short skirt and sash top. Every GLB contains cloth only. Every Blender file contains one garment Empty and its cloth mesh, with no body, armature, animation or linked library. These fits were draped with solver library 16, then rechecked on main through library 21 and its stricter cloth crossing check. Their vertex labels now follow JSON's canonical point order. Every original point position and triangle is preserved; no fit needed redraping.
 
-Each `<name>.v2.glb` uses the [v2 format](../docs/sansar-cloth-v2.md).
+Each `<name>.v3.glb` uses the [v3 format](../docs/sansar-cloth-v3.md).
 The file stores physical fabrics, flat pattern coordinates for each piece,
 welded seam paths and body bands. The render vertices carry
 `_SANSAR_PARTICLE` bindings to welded particles. Each GLB passes the
@@ -75,7 +75,7 @@ These are the add-on's physical starting presets, not measurements of a particul
 - **Wool suiting**, scarf and cape: 260 g/m², 0.6 mm; warp/weft 3000/2500, shear 30, bending 12/9, friction 0.35.
 - **Cotton poplin**, sash tops: 120 g/m², 0.4 mm; warp/weft 3000/3000, shear 25, bending 6/5, friction 0.30.
 
-V2 keeps the physical values listed above. All eight files now store `damping` of **1.81364 s⁻¹** (rounded here). This matches the [free motion measured in DesignBlender](../docs/sansar-cloth-v2.md#material-model-and-conversion), where cloth retains 98.5% of its speed every 1/120 s.
+V3 keeps the physical values listed above. All eight files now store `damping` of **1.81364 s⁻¹** (rounded here). This matches the [free motion measured in DesignBlender](../docs/sansar-cloth-v3.md#material-model-and-conversion), where cloth retains 98.5% of its speed every 1/120 s.
 
 ## Support in Sansar
 
@@ -85,7 +85,7 @@ The coordinates are Sansar Z up and +Y forward, in meters. For each point the fi
 
 Each point's `stiffness_N_per_m` is **30,000,000 N/m³ times that source point's flat cloth area in m²**. At welded corners, several source points can share one particle: **add their stiffness values** to obtain that particle's spring stiffness. Triangle indices and barycentric coordinates refer to the add-on's prepared collision mesh, identified by its saved hash. `body_anchor_m` also lets an importer locate the anchor on its own copy of the reference skin.
 
-V2 includes the three skirt waist bands and the cape shoulder band, with unique welded particle IDs and covered-area weights. These bands have no explicitly authored stiffness, so the exported v2 default is **500,000 N/m³**, softer than the Blender support recorded in `.holds.json`. The exporter clips triangles against each band's flat area to calculate weights. This can select different particles from the source points in `.holds.json`. The decoded support counts, areas and effective stiffness are in `export_v2.supports` in each metrics file. The native `.blend` and `.garment.json` retain the attachment spans, width and unset stiffness. The hoodie, scarf and tops have no body-held particles in the GLB. Only the short upper ends of the sashes are sewn. Their other edges remain free.
+V3 includes the three skirt waist bands and the cape shoulder band, with unique welded particle IDs and covered-area weights. These bands have no explicitly authored stiffness, so the exported v3 default is **500,000 N/m³**, softer than the Blender support recorded in `.holds.json`. The exporter clips triangles against each band's flat area to calculate weights. This can select different particles from the source points in `.holds.json`. The decoded support counts, areas and effective stiffness are in `export_v3.supports` in each metrics file. The native `.blend` and `.garment.json` retain the attachment spans, width and unset stiffness. The hoodie, scarf and tops have no body-held particles in the GLB. Only the short upper ends of the sashes are sewn. Their other edges remain free.
 
 ## Samples and measured fits
 
@@ -101,7 +101,7 @@ Four flared chiffon gores with a separate 35 mm waistband. Tests swing, folds an
 
 **3,412 particles.** Minimum surface gap 1.111 mm; largest local extension 12.50%; remaining maximum speed 0.00540 m/s. All seams are welded, with 0 mm paired gap. After another 60 steps, maximum movement is 2.140 mm.
 
-[V2 GLB](short-skirt-male.v2.glb) · [Picture](short-skirt-male.jpg) · [Editable cloth](short-skirt-male.blend) · [Measurements](short-skirt-male.metrics.json) · [Support points](short-skirt-male.holds.json)
+[V3 GLB](short-skirt-male.v3.glb) · [Picture](short-skirt-male.jpg) · [Editable cloth](short-skirt-male.blend) · [Measurements](short-skirt-male.metrics.json) · [Support points](short-skirt-male.holds.json)
 
 ### Midi skirt, male
 
@@ -109,7 +109,7 @@ Four denim gores to mid calf, with a separate 35 mm waistband and extra room at 
 
 **3,392 particles.** Minimum surface gap 0.501 mm; largest local extension 10.97%; remaining maximum speed 0.00313 m/s. All seams are welded, with 0 mm paired gap. After another 60 steps, maximum movement is 1.411 mm.
 
-[V2 GLB](midi-skirt-male.v2.glb) · [Picture](midi-skirt-male.jpg) · [Editable cloth](midi-skirt-male.blend) · [Measurements](midi-skirt-male.metrics.json) · [Support points](midi-skirt-male.holds.json)
+[V3 GLB](midi-skirt-male.v3.glb) · [Picture](midi-skirt-male.jpg) · [Editable cloth](midi-skirt-male.blend) · [Measurements](midi-skirt-male.metrics.json) · [Support points](midi-skirt-male.holds.json)
 
 ### Hoodie, male
 
@@ -121,7 +121,7 @@ The back has a centered hanging fold rather than the old knot at one side. The o
 
 The hood's center seam stays within 12.58 mm of the middle plane. The largest difference between the two panels' X/Y/Z extents is 13.31 mm. Verification checks both measures against 25 mm, including after continuation.
 
-[V2 GLB](hoodie-male.v2.glb) · [Picture](hoodie-male.jpg) · [Editable cloth](hoodie-male.blend) · [Measurements](hoodie-male.metrics.json) · [Support points](hoodie-male.holds.json)
+[V3 GLB](hoodie-male.v3.glb) · [Picture](hoodie-male.jpg) · [Editable cloth](hoodie-male.blend) · [Measurements](hoodie-male.metrics.json) · [Support points](hoodie-male.holds.json)
 
 ### Long scarf, male
 
@@ -129,7 +129,7 @@ A loose wool neck wrap with two long ends, joined near the neck and hanging free
 
 **3,391 particles.** Minimum surface gap 1.825 mm; largest local extension 11.21%; remaining maximum speed 0.00812 m/s. All seams are welded, with 0 mm paired gap. After another 60 steps, maximum movement is 2.260 mm.
 
-[V2 GLB](scarf-male.v2.glb) · [Picture](scarf-male.jpg) · [Editable cloth](scarf-male.blend) · [Measurements](scarf-male.metrics.json) · [Support points](scarf-male.holds.json)
+[V3 GLB](scarf-male.v3.glb) · [Picture](scarf-male.jpg) · [Editable cloth](scarf-male.blend) · [Measurements](scarf-male.metrics.json) · [Support points](scarf-male.holds.json)
 
 ### Sash top, male
 
@@ -137,7 +137,7 @@ Loose sleeveless cotton top with two unequal front sashes. Tests narrow free str
 
 **3,373 particles.** Minimum surface gap 2.500 mm; largest local extension 11.09%; remaining maximum speed 0.00351 m/s. All seams are welded, with 0 mm paired gap. After another 60 steps, maximum movement is 3.639 mm.
 
-[V2 GLB](tie-top-male.v2.glb) · [Picture](tie-top-male.jpg) · [Editable cloth](tie-top-male.blend) · [Measurements](tie-top-male.metrics.json) · [Support points](tie-top-male.holds.json)
+[V3 GLB](tie-top-male.v3.glb) · [Picture](tie-top-male.jpg) · [Editable cloth](tie-top-male.blend) · [Measurements](tie-top-male.metrics.json) · [Support points](tie-top-male.holds.json)
 
 ### Short cape, male
 
@@ -145,7 +145,7 @@ Three wool gores with a wide open front and a flared hem. Tests a broad trailing
 
 **3,295 particles.** Minimum surface gap 1.945 mm; largest local extension 12.23%; remaining maximum speed 0.00647 m/s. All seams are welded, with 0 mm paired gap. After another 60 steps, maximum movement is 4.622 mm.
 
-[V2 GLB](cape-male.v2.glb) · [Picture](cape-male.jpg) · [Editable cloth](cape-male.blend) · [Measurements](cape-male.metrics.json) · [Support points](cape-male.holds.json)
+[V3 GLB](cape-male.v3.glb) · [Picture](cape-male.jpg) · [Editable cloth](cape-male.blend) · [Measurements](cape-male.metrics.json) · [Support points](cape-male.holds.json)
 
 ### Short flared skirt, female
 
@@ -153,7 +153,7 @@ The chiffon skirt remeasured and draped on the female reference skin. Waist body
 
 **3,396 particles.** Minimum surface gap 1.057 mm; largest local extension 11.90%; remaining maximum speed 0.00782 m/s. All seams are welded, with 0 mm paired gap. After another 60 steps, maximum movement is 1.985 mm.
 
-[V2 GLB](short-skirt-female.v2.glb) · [Picture](short-skirt-female.jpg) · [Editable cloth](short-skirt-female.blend) · [Measurements](short-skirt-female.metrics.json) · [Support points](short-skirt-female.holds.json)
+[V3 GLB](short-skirt-female.v3.glb) · [Picture](short-skirt-female.jpg) · [Editable cloth](short-skirt-female.blend) · [Measurements](short-skirt-female.metrics.json) · [Support points](short-skirt-female.holds.json)
 
 ### Sash top, female
 
@@ -161,7 +161,7 @@ The cotton sash top remeasured and draped on the female reference skin. No body 
 
 **3,363 particles.** Minimum surface gap 2.500 mm; largest local extension 12.59%; remaining maximum speed 0.00230 m/s. All seams are welded, with 0 mm paired gap. After another 60 steps, maximum movement is 1.137 mm.
 
-[V2 GLB](tie-top-female.v2.glb) · [Picture](tie-top-female.jpg) · [Editable cloth](tie-top-female.blend) · [Measurements](tie-top-female.metrics.json) · [Support points](tie-top-female.holds.json)
+[V3 GLB](tie-top-female.v3.glb) · [Picture](tie-top-female.jpg) · [Editable cloth](tie-top-female.blend) · [Measurements](tie-top-female.metrics.json) · [Support points](tie-top-female.holds.json)
 
 ## Known limits
 

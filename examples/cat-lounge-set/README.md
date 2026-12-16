@@ -56,7 +56,7 @@ If Blender cannot find the torso, use the cursor method above.
 ## Wear the set in Sansar
 
 The mannequin faces −Y in Blender. The exporter turns the garments to Sansar
-+Y (glTF −Z). Import these four Sansar v2 files with 2048 px textures on the
++Y (glTF −Z). Import these four Sansar v3 files with 2048 px textures on the
 base female avatar in order, from skin to outside.
 
 1. `01-trousers.glb` uses wide, bowed legs in firmer fleece. Extra length
@@ -75,7 +75,7 @@ base female avatar in order, from skin to outside.
 
 The exporter runs **Check Garment** with all four garments visible. Check
 the fit again in the client, especially the gathers at the ankles and wrists
-and the two loose tails. The [Sansar neural solver](../../docs/sansar-cloth-v2.md#how-sansar-uses-each-part)
+and the two loose tails. The [Sansar neural solver](../../docs/sansar-cloth-v3.md#how-sansar-uses-each-part)
 ignores pressure, elastic and layer order. The preview isolates the first
 two effects in Blender. It still uses Blender's sewing order, collisions
 and fabric settings. The client refits the cloth and can give a different

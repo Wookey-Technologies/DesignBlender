@@ -19,7 +19,7 @@ from designblender.blender import (
     animation_cache, api_render, body, check_tools, drape_record, shape_object, simulate, starter_build, state, store,
 )
 from designblender.core import document, editing, mirroring
-from designblender.export import point_cache, sansar_v2_check
+from designblender.export import point_cache, sansar_v3_check
 from sansar_file import Cloth
 from test_check_tools import _make_cylinder_object, _make_draped_tube
 from test_start_checks import crossing_garment
@@ -89,8 +89,8 @@ class AuthoringTest(unittest.TestCase):
             self.assertTrue((self.folder / (view + ".png")).read_bytes().startswith(b"\x89PNG"))
         self.assertEqual(len(bpy.data.scenes), 1)
         data = (self.folder / "cloth.glb").read_bytes()
-        ext = sansar_v2_check.check(data)["extensions"]["SANSAR_cloth"]
-        self.assertEqual(ext["schemaVersion"], 2)
+        ext = sansar_v3_check.check(data)["extensions"]["SANSAR_cloth"]
+        self.assertEqual(ext["schemaVersion"], 3)
         self.assertGreater(ext["particleCount"], 0)
         return fit
 

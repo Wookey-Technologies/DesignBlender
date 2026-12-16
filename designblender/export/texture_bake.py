@@ -488,17 +488,18 @@ def png(pixels):
 def embed(gltf, binary, maps, sections):
     """Share the atlases. Each fabric opts into just the maps it uses."""
     views = gltf.setdefault('bufferViews', [])
-    gltf['samplers'] = [dict(wrapS=10497, wrapT=10497, minFilter=9987, magFilter=9729)]
-    gltf['images'], gltf['textures'] = [], []
+    sampler = len(gltf.setdefault('samplers', []))
+    gltf['samplers'].append(dict(wrapS=10497, wrapT=10497, minFilter=9987, magFilter=9729))
+    images, targets = gltf.setdefault('images', []), gltf.setdefault('textures', [])
     textures = {}
-    for index, (key, pixels) in enumerate(maps.items()):
+    for key, pixels in maps.items():
         binary += b'\0' * (-len(binary) % 4)
         encoded = png(pixels)
         views.append(dict(buffer=0, byteOffset=len(binary), byteLength=len(encoded)))
         binary += encoded
-        gltf['images'].append(dict(bufferView=len(views) - 1, mimeType='image/png'))
-        gltf['textures'].append(dict(source=index, sampler=0))
-        textures[key] = dict(index=index, texCoord=0)
+        images.append(dict(bufferView=len(views) - 1, mimeType='image/png'))
+        targets.append(dict(source=len(images) - 1, sampler=sampler))
+        textures[key] = dict(index=len(targets) - 1, texCoord=0)
     gltf['buffers'][0]['byteLength'] = len(binary)
     for primitive, look in zip(gltf['meshes'][0]['primitives'], sections):
         material = gltf['materials'][primitive['material']]

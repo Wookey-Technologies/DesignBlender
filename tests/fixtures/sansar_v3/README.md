@@ -1,14 +1,14 @@
-# SANSAR_cloth v2 fixtures
+# SANSAR_cloth v3 fixtures
 
 These are synthetic meshes written from scratch by `generate.py` using only
 Python's standard library. They contain no Sansar body meshes, source code or
-data files. The format is defined in [the draft spec](../../../docs/sansar-cloth-v2.md).
+data files. The format is defined in [the draft spec](../../../docs/sansar-cloth-v3.md).
 
 Run from the repository root with normal Python 3 or Blender's bundled Python:
 
 ```sh
-python tests/fixtures/sansar_v2/generate.py
-python tests/fixtures/sansar_v2/generate.py --check
+python tests/fixtures/sansar_v3/generate.py
+python tests/fixtures/sansar_v3/generate.py --check
 ```
 
 The first command regenerates all seven GLBs and checks the saved bytes. The
@@ -19,7 +19,7 @@ installation, Blender API, network access or external resources are needed.
 | File | Expected result |
 |---|---|
 | `minimal.glb` | Pass. One 10 cm square, four particles, two triangles, one piece and one fabric; required fields only. |
-| `full.glb` | Pass. Two adjacent 10 cm squares, eight render vertices, six particles, four triangles and two fabrics. Every optional extension field and `NORMAL` is present at least once. |
+| `full.glb` | Pass. Two adjacent 10 cm squares, eight cloth vertices, six particles, four cloth triangles, two fabrics and a rigid stud without UVs. Every optional extension field and `NORMAL` is present at least once. |
 | `diamond_dart.glb` | Pass. The minimal square with its two sides sewn together as a dart with a shared tip at each end. |
 | `invalid_unknown_field.glb` | `SANSAR_cloth: unknown field 'particleCounnt'` |
 | `invalid_fractional_particle.glb` | `_SANSAR_PARTICLE[1]: expected an exact integer` |
@@ -44,18 +44,11 @@ from 1 to 1.5, a seam using the absent square diagonal (1, 3), or a diamond
 dart whose middle pair joins a particle to itself. Repairing only that defect must pass the same check.
 
 The self-check covers only the rules exercised by these examples.
-The Sansar reader returned the expected results above for all seven files
-([issue #184](https://github.com/Wookey-Technologies/DesignBlender/issues/184)).
-We haven't tested importing or wearing garments in the Sansar client.
-The current neural mesh builder still needs its shared-edge agreement
-restriction relaxed to accept the full example's different neighboring
-rest scales, which the spec permits.
-
-The Khronos glTF validator (npm `gltf-validator`) reports no errors or warnings
-for any of the seven files. It checks core glTF and GLB structure only: it does
-not know the `SANSAR_cloth` extension, so it cannot reject the four invalid
-files.
-
-The valid files also passed a Blender 5.3 glTF import smoke check, with the
-expected triangle counts. That checks ordinary viewer loading, not
-the extension's solver semantics.
+The add-on checks these same files with its v3 reader. The stud in
+`full.glb` supplies the [worked example](../../../docs/sansar-cloth-v3.md#worked-example).
+Blender 5.3.1 imported all three valid files. It showed two triangles each
+for the minimal square and dart, and four cloth triangles plus the separate
+stud triangle for the full example. We haven't tested these files in the
+Sansar client. The neural mesh builder
+may still need its shared-edge agreement restriction relaxed to accept the
+full example's different neighboring rest scales, which the spec permits.

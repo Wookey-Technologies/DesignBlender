@@ -12,9 +12,9 @@ from designblender.blender import drape_run, shape_object, store
 from designblender.blender.delaunay import cdt
 from designblender.core import document as d, lines, meshing, sewing, shaping, surface_seams
 from designblender.core.editing import EditError
-from designblender.export import sansar_v2, sansar_v2_check
+from designblender.export import sansar_v3, sansar_v3_check
 from designblender.solver import outfit
-from core.test_sansar_v2_export import listing, render
+from core.test_sansar_v3_export import listing, render
 from pockets import coupon
 from samples import add_rectangle
 
@@ -36,14 +36,14 @@ class PocketReviewTest(unittest.TestCase):
 
     def test_export_permanent_seam_gaps_survive_glb(self):
         g, mesh, positions = coupon(closed=True)
-        prepared = sansar_v2.prepare(g, mesh, positions)
+        prepared = sansar_v3.prepare(g, mesh, positions)
         for seam in prepared.extension['seams']:
             self.assertIn('restLength', seam)
             pairs = listing(prepared, seam, 'pairs')
             np.testing.assert_allclose(listing(prepared, seam, 'restLength'),
                                        np.where(pairs[:, 0] == pairs[:, 1], 0, mesh.chains[0].gap))
         doc, binary = render(prepared)
-        saved = sansar_v2_check.check(sansar_v2.finish_glb(prepared, doc, binary))
+        saved = sansar_v3_check.check(sansar_v3.finish_glb(prepared, doc, binary))
         self.assertTrue(all('restLength' in s for s in saved['extensions']['SANSAR_cloth']['seams']))
 
     def test_inside_lining_can_be_placed_and_separated_from_frozen_coat(self):

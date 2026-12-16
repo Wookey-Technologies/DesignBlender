@@ -12,7 +12,7 @@ from designblender import solver
 from designblender.blender import elastic_tools, pattern_editor, state, store
 from designblender.blender.delaunay import cdt
 from designblender.core import checks, document as d, editing, elastic, lines, meshing, sewing, sizes
-from designblender.export import sansar_v2
+from designblender.export import sansar_v3
 from designblender.solver.sansar_clothfit import _search_radius
 import test_fit
 from test_fabrics import run
@@ -288,11 +288,11 @@ class TreatmentSolverTest(unittest.TestCase):
     def test_export_keeps_elastic_and_uses_shrunk_rest_metric_without_moving_drape_or_uvs(self):
         g, p = panel()
         mesh, data = flat(g)
-        plain = sansar_v2.prepare(g, mesh, data.positions)
+        plain = sansar_v3.prepare(g, mesh, data.positions)
         p.grain, p.shrink_warp, p.shrink_weft = .7, 15, -8
         p.interfacing = d.Interfacing()
         elastic.set_edges(g, [p.outline[0].id])
-        result = sansar_v2.prepare(g, mesh, data.positions)
+        result = sansar_v3.prepare(g, mesh, data.positions)
         self.assertEqual([a['kind'] for a in result.extension['attachments']], ['elastic'])
         np.testing.assert_array_equal(result.positions, plain.positions)
         np.testing.assert_array_equal(result.corner_uvs, plain.corner_uvs)

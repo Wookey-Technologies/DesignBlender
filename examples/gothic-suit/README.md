@@ -114,8 +114,8 @@ The pin targets in `support` are specific to the sample pose.
 
 ## Wearing the set
 
-Set **Garment Faces** to **-Y** and **Texture Size** to **2048** for a fresh
-Sansar v2 export. Wear the files in order.
+For a fresh Sansar v3 export set **Garment Faces** to **-Y**, **Texture Size**
+to **2048** and **Buttons and hardware default** to **3D part**. Wear the files in order.
 
 1. `01-shirt.glb`
 2. `02-trousers.glb`
@@ -123,9 +123,12 @@ Sansar v2 export. Wear the files in order.
 4. `04-belt.glb`
 5. `05-jacket.glb`
 
-The GLBs keep stitches at the fastened buttons and cloth tacks. Metalwork
-and leather edging show in the baked images. They have no separate geometry
-or weight there. Details outside a cut edge are clipped. The chains run
+The GLBs keep stitches at the fastened buttons and cloth tacks. The buckle,
+studs, buttons and frog toggles are rigid meshes. The frogs use fewer segments
+so all 16 fit within the coat's part triangle limit. Leather edging, thread
+and buttonholes are baked. The fittings carry no extra weight in the GLB.
+To bake an individual fitting, select it in **Hardware** and choose **Baked**
+under **Sansar · Export as**. The chains run
 around the pockets on the trouser fronts. The short groups of links follow
 the cloth and cannot swing freely. Raised belt piping ends beside the
 buckle so the rest of the band can sit flat under the coat. Check the fit

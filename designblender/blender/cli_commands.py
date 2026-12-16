@@ -126,7 +126,7 @@ command("render", "delivery", "Save square review pictures of the cloth and flat
          param("facing", "string", "World direction of the front.", choices=FACING)],
         "Image paths by view.", "session fit render --views front --folder pictures",
         method=api.render, topic="exporting")
-command("export.sansar", "delivery", "Write and validate a Sansar V2 garment.",
+command("export.sansar", "delivery", "Write and validate a Sansar V3 garment.",
         [param("path", "path", "Output GLB file."),
          param("facing", "string", "World direction of the front.", choices=FACING)],
         "Schema version, particle count and GLB path.", "session fit export cloth.glb -Y",

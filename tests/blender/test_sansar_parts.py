@@ -1,0 +1,345 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Mixing a texture bake and instanced mesh fittings in the same GLB."""
+
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import bpy
+import numpy as np
+
+import designblender
+from designblender.blender import (button_mesh, game_bake, hardware_mesh, sansar_choices, sansar_export,
+                                   sansar_textures, shape_object, state, store, surface_parts)
+from designblender.core import buttons, colorways, document, hardware, layers, stitches
+from designblender.export import sansar_glb, sansar_v3_check, texture_bake
+from blender.test_finished_mesh import flat_panels
+from blender.test_hardware import source_mesh
+from blender.test_sansar_export import _datablock_counts
+
+
+class PartExportTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+        self.g, self.root, _ = flat_panels()
+        self.panel, self.tab = self.g.pieces
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory()), 'parts.glb')
+
+    def export(self, **options):
+        before = _datablock_counts()
+        self.warnings = sansar_export.export(bpy.context, self.root, str(self.path), texture_size=1024, **options)
+        self.assertEqual(before, _datablock_counts())
+        access = sansar_v3_check.read_checked(self.path.read_bytes())
+        self.doc = access.doc
+        self.ext = self.doc['extensions'][sansar_glb.EXTENSION]
+        return access
+
+    def stud(self):
+        source = source_mesh().data
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        hardware.add(self.g, self.panel.id, key, (.09, .12), 'Pin', lift=.004)
+        store.save(self.root, self.g)
+        return source
+
+    def textured_stud(self, channel='Color'):
+        tree = self.stud().materials[0].node_tree
+        tex = tree.nodes.new('ShaderNodeTexImage')
+        tex.image = bpy.data.images.new('Engraving', width=4, height=4, alpha=True)
+        tex.image.pixels[:] = [1., 0., 0., 1., 1., 0., 0., .25] * 8
+        tex.image.update()
+        shader = game_bake.principled(tree)
+        shader.inputs['Base Color'].default_value = (.6, .2, .1, 1)
+        tree.links.new(tex.outputs[channel], shader.inputs['Base Color'])
+        return tex, shader
+
+    def part_material(self, node=1):
+        mesh = self.doc['meshes'][self.doc['nodes'][node]['mesh']]
+        return self.doc['materials'][mesh['primitives'][0]['material']]
+
+    def test_mirrored_root_and_exposed_lining_match_preview_on_reimport(self):
+        (lining,), _ = layers.add_layer(self.g, [self.panel.id], [self.panel.outline[0].id], outside=False)
+        lining.placement = document.Placement(location=(0, 0, -.001))
+        source = self.stud()
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        hardware.add(self.g, lining.id, key, (.09, .12), 'LiningBack', side='back', lift=.0004, rotation=.34)
+        store.save(self.root, self.g)
+        shape_object.sync(self.root, self.g)
+        for scale in (1, -1):
+            self.root.scale.x = scale
+            bpy.context.view_layer.update()
+            surface_parts.refresh(self.root, self.g)
+            bpy.context.view_layer.update()
+            preview = {o.name: np.array(o.matrix_world) for o in hardware_mesh.instances(self.root)}
+            self.assertAlmostEqual(preview['Pin'][2, 3], scale * .004)
+            self.assertAlmostEqual(preview['LiningBack'][2, 3], -.001 - scale * .0004)
+            self.export(facing='+Y')
+            before = set(bpy.data.objects)
+            self.assertEqual(bpy.ops.import_scene.gltf(filepath=str(self.path)), {'FINISHED'})
+            imported = {o.name.partition('.')[0]: o for o in set(bpy.data.objects) - before}
+            for name, matrix in preview.items():
+                np.testing.assert_allclose(np.array(imported[name].matrix_world), matrix, atol=1e-6)
+
+    def test_translated_new_material_names_work_for_buttons_and_simplified_hardware(self):
+        mat = self.stud().materials[0]
+        game_bake.principled(mat.node_tree).inputs['Coat Weight'].default_value = .5
+        button = buttons.add(self.g, self.panel.id, (.05, .1), color=(.2, .4, .6))
+        store.save(self.root, self.g)
+        prefs = bpy.context.preferences.view
+        self.addCleanup(setattr, prefs, 'use_translate_new_dataname', prefs.use_translate_new_dataname)
+        self.addCleanup(setattr, prefs, 'language', prefs.language)
+        prefs.language = 'fr_FR'
+        prefs.use_translate_new_dataname = True
+        button_mesh.refresh(self.root, self.g)
+        self.export()
+        by_name = {p['name']: p['node'] for p in self.ext['parts']}
+        self.assertEqual(set(by_name), {'Pin', button.id})
+        pbr = self.part_material(by_name[button.id])['pbrMetallicRoughness']
+        np.testing.assert_allclose(pbr['baseColorFactor'][:3], button.color)
+        self.assertAlmostEqual(pbr['roughnessFactor'], button_mesh.ROUGHNESS)
+        self.assertTrue(any(mat.name in w and 'simplified' in w for w in self.warnings))
+
+    def test_texture_size_draw_does_not_build_thread(self):
+        self.stud()
+        stitch = stitches.add_stitch(self.g, [e.id for e in self.panel.outline], rows=4)
+        with patch.object(stitches, 'segments', side_effect=AssertionError('built thread on redraw')):
+            self.assertTrue(sansar_textures.matters(self.root, self.g))
+            stitch.offset = 10
+            self.assertFalse(sansar_textures.matters(self.root, self.g))
+            stitch.offset = .004
+            self.panel.state = 'off'
+            self.assertFalse(sansar_textures.matters(self.root, self.g))
+
+    def test_lost_image_after_reopen_warns_and_uses_shader_color(self):
+        tex, _ = self.textured_stud()
+        tex.image.filepath_raw = str(self.path.with_suffix('.png'))
+        tex.image.file_format = 'PNG'
+        tex.image.save()
+        tex.image.filepath = str(self.path.with_name('missing.png'))
+        path = str(self.path.with_suffix('.blend'))
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        self.root = state.root(bpy.context)
+        self.assertEqual(tuple(bpy.data.images['Engraving'].size), (0, 0))
+        self.export()
+        self.assertTrue(any('Stud metal' in w and 'Engraving' in w for w in self.warnings))
+        pbr = self.part_material()['pbrMetallicRoughness']
+        np.testing.assert_allclose(pbr['baseColorFactor'], [.6, .2, .1, 1])
+        self.assertNotIn('baseColorTexture', pbr)
+
+    def test_image_alpha_as_base_color_does_not_turn_into_rgb(self):
+        self.textured_stud('Alpha')
+        self.export()
+        self.assertTrue(any('Stud metal' in w and 'simplified' in w for w in self.warnings))
+        self.assertFalse(self.doc.get('images'))
+
+    def test_alpha_threshold_preserves_cutout_and_color(self):
+        tex, shader = self.textured_stud()
+        tree = tex.id_data
+        clip = tree.nodes.new('ShaderNodeMath')
+        clip.inputs[1].default_value = .33
+        tree.links.new(tex.outputs['Alpha'], clip.inputs[0])
+        tree.links.new(clip.outputs[0], shader.inputs['Alpha'])
+        for operation, cutoff in [('GREATER_THAN', .33), ('ROUND', .5)]:
+            with self.subTest(operation=operation):
+                clip.operation = operation
+                self.export()
+                self.assertFalse(any('simplified' in w for w in self.warnings))
+                mat = self.part_material()
+                self.assertEqual(mat['alphaMode'], 'MASK')
+                self.assertAlmostEqual(mat.get('alphaCutoff', .5), cutoff)
+                self.assertIn('baseColorTexture', mat['pbrMetallicRoughness'])
+                self.assertEqual(len(self.doc['images']), 1)
+
+    def test_bright_emission_simplifies_without_failing_export(self):
+        mat = self.stud().materials[0]
+        shader = game_bake.principled(mat.node_tree)
+        shader.inputs['Emission Strength'].default_value = 1
+        shader.inputs['Emission Color'].default_value = (2.5, .3, 0, 1)
+        self.export()
+        self.assertTrue(any(mat.name in w and 'simplified' in w for w in self.warnings))
+        self.assertEqual(self.doc['extensionsUsed'], [sansar_glb.EXTENSION])
+
+    def test_named_colorway_splits_shared_button_slot_for_parts_and_bake(self):
+        first, second = [buttons.add(self.g, self.panel.id, (x, .12), color=(1, 0, 0)) for x in (.07, .12)]
+        contrast = colorways.add(self.g, 'Contrast')
+        contrast.colors[second.id] = (.1, .75, .1)
+        store.save(self.root, self.g)
+        button_mesh.refresh(self.root, self.g)
+        obj = button_mesh.find(self.root)
+        shader = game_bake.principled(obj.material_slots[0].material.node_tree)
+        shader.inputs['Metallic'].default_value = .94
+        shader.inputs['Roughness'].default_value = .23
+        self.export(colorway=contrast.id)
+        for part in self.ext['parts']:
+            pbr = self.part_material(part['node'])['pbrMetallicRoughness']
+            wanted = first.color if part['name'] == first.id else contrast.colors[second.id]
+            np.testing.assert_allclose(pbr['baseColorFactor'][:3], wanted)
+            self.assertAlmostEqual(pbr['metallicFactor'], .94)
+            self.assertAlmostEqual(pbr['roughnessFactor'], .23)
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
+        named = colorways.at_colorway(self.g, contrast.id)
+        looks, _, _ = sansar_textures.read(self.root, named, [self.panel.id])
+        (_, colors), = looks[0].details
+        self.assertTrue(np.any(np.isclose(colors, (.1, .75, .1, .23, .94)).all(axis=1)))
+        self.assertEqual(len(obj.material_slots), 3)
+
+    def test_named_colorway_joins_colors_but_keeps_distinct_finishes(self):
+        brass = buttons.add(self.g, self.panel.id, (.07, .12), color=(1, 0, 0))
+        plastic = buttons.add(self.g, self.panel.id, (.12, .12), color=(0, 0, 1))
+        green = colorways.add(self.g, 'Green')
+        green.colors[brass.id] = green.colors[plastic.id] = (.1, .75, .1)
+        store.save(self.root, self.g)
+        button_mesh.refresh(self.root, self.g)
+        obj = button_mesh.find(self.root)
+        shader = game_bake.principled(obj.material_slots[0].material.node_tree)
+        shader.inputs['Metallic'].default_value = .94
+        self.export(colorway=green.id)
+        by_name = {p['name']: self.part_material(p['node'])['pbrMetallicRoughness'] for p in self.ext['parts']}
+        self.assertAlmostEqual(by_name[brass.id]['metallicFactor'], .94)
+        self.assertEqual(by_name[plastic.id]['metallicFactor'], 0)
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
+        named = colorways.at_colorway(self.g, green.id)
+        looks, _, _ = sansar_textures.read(self.root, named, [self.panel.id])
+        (triangles, colors), = looks[0].details
+        faces = np.isclose(colors[:, :3], green.colors[brass.id]).all(axis=1)
+        x = triangles[faces, :, 0].mean(axis=1)
+        self.assertTrue((x < .1).any() and (x > .1).any())
+        np.testing.assert_allclose(colors[faces, 4], np.where(x < .1, .94, 0))
+
+    def test_unused_custom_byte_color_is_omitted_only_from_part_copy(self):
+        source = self.stud()
+        source.attributes.new('_detail', 'BYTE_COLOR', 'POINT')
+        self.export()
+        attrs = self.doc['meshes'][1]['primitives'][0]['attributes']
+        self.assertNotIn('_DETAIL', attrs)
+        self.assertIn('TEXCOORD_0', attrs)
+        self.assertIn('_detail', source.attributes)
+
+    def test_each_copy_counts_towards_the_part_budget(self):
+        source = source_mesh(2000).data
+        source.uv_layers.remove(source.uv_layers[0])
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        for i in range(26):
+            item = hardware.add(self.g, self.panel.id, key, (.03 + .03 * (i % 5), .04 + .04 * (i // 5)))
+        store.save(self.root, self.g)
+        self.path.write_bytes(b'existing garment')
+        with self.assertRaisesRegex(sansar_export.ExportError, '100,000'):
+            self.export()
+        self.assertEqual(self.path.read_bytes(), b'existing garment')
+        state.selection.clear()
+        state.selection.add(item.id)
+        bpy.ops.designblender.sansar_parts(group='HARDWARE', mode='BAKED')
+        self.export()
+        self.assertEqual(len(self.ext['parts']), 25)
+        self.assertEqual(len(self.doc['meshes']), 2)
+        self.assertNotIn('TEXCOORD_0', self.doc['meshes'][1]['primitives'][0]['attributes'])
+
+    def test_one_texture_bake_two_instances_and_reimport(self):
+        source = source_mesh().data
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        hardware.add(self.g, self.panel.id, key, (.05, .07), 'Buckle', lift=.001)
+        hardware.add(self.g, self.panel.id, key, (.09, .17), 'Reverse', scale=(-2, 3, 1),
+                     side='back', lift=.004, rotation=np.pi/2)
+        baked = hardware.add(self.g, self.panel.id, key, (.14, .26), 'Paint')
+        store.save(self.root, self.g)
+        self.assertFalse(sansar_textures.matters(self.root, self.g))
+        state.selection.clear()
+        state.selection.add(baked.id)
+        bpy.ops.designblender.sansar_parts(group='HARDWARE', mode='BAKED')
+        self.assertTrue(sansar_textures.matters(self.root, self.g))
+        look, _ = sansar_textures.read(self.root, self.g, [self.panel.id, self.tab.id])[0]
+        stamp, = look.details
+        self.assertIsInstance(stamp, texture_bake.Instance)
+        np.testing.assert_allclose(stamp.offset[:2], baked.position)
+        # A part's own image survives adding the cloth atlas.
+        mat = source.materials[0]
+        tex = mat.node_tree.nodes.new('ShaderNodeTexImage')
+        tex.image = bpy.data.images.new('Copper', width=8, height=8)
+        tex.image.generated_color = (.7, .24, .05, 1.)
+        shader = mat.node_tree.nodes.get('Principled BSDF')
+        mat.node_tree.links.new(tex.outputs['Color'], shader.inputs['Base Color'])
+        self.export(facing='+X')
+        self.assertEqual(len(self.doc['meshes']), 2)
+        self.assertEqual([p['name'] for p in self.ext['parts']], ['Buckle', 'Reverse'])
+        _, a, b = self.doc['nodes']
+        self.assertEqual(a['mesh'], b['mesh'])
+        self.assertEqual(b['scale'], [-2, 1, 3])
+        prim, = self.doc['meshes'][1]['primitives']
+        self.assertIn('TEXCOORD_0', prim['attributes'])
+        def image(p):
+            material = self.doc['materials'][p['material']]
+            index = material['pbrMetallicRoughness']['baseColorTexture']['index']
+            return self.doc['textures'][index]['source']
+        self.assertNotEqual(image(prim), image(self.doc['meshes'][0]['primitives'][0]))
+        before = set(bpy.data.objects)
+        self.assertEqual(bpy.ops.import_scene.gltf(filepath=str(self.path)), {'FINISHED'})
+        objects = {o.name.partition('.')[0]: o for o in set(bpy.data.objects) - before}
+        self.assertEqual(objects['Buckle'].data, objects['Reverse'].data)
+        np.testing.assert_allclose(objects['Buckle'].location, (-.07, .05, .001), atol=1e-6)
+        np.testing.assert_allclose(objects['Reverse'].location, (-.17, .09, -.004), atol=1e-6)
+        np.testing.assert_allclose(np.array(objects['Reverse'].matrix_world)[:3, :3], np.diag([2, 3, -1]), atol=1e-6)
+
+    def test_rigid_button_moves_from_mark_to_hole_and_keeps_colorway_and_thread(self):
+        g = self.g
+        first = buttons.add(g, self.panel.id, (.1, .12), color=(1, 0, 0))
+        other = buttons.add(g, self.panel.id, (.12, .21), color=(1, 0, 0), diameter=.02)
+        hole = buttons.add(g, self.tab.id, (.08, .21), buttonhole=True, rotation=np.pi/4)
+        buttons.fasten(g, [first.id], [hole.id])
+        green = colorways.add(g, 'Green')
+        for item in (first, other):
+            green.colors[item.id] = (.1, .8, .2)
+        store.save(self.root, g)
+        button_mesh.refresh(self.root, g)
+        mat = button_mesh.find(self.root).material_slots[0].material
+        shader = mat.node_tree.nodes.get('Principled BSDF')
+        shader.inputs['Metallic'].default_value = .93
+        shader.inputs['Coat Weight'].default_value = .7
+        looks = sansar_textures.read(self.root, g, [self.panel.id, self.tab.id])[0]
+        for look in looks:
+            (_, colors), = look.details
+            self.assertFalse((colors[:, 0] == 1).any())
+            self.assertTrue(np.isclose(colors[:, :3], (.32, .24, .16)).all(axis=1).any())
+        self.export(facing='+Y', colorway=green.id)
+        self.assertEqual(len(self.doc['meshes']), 2)
+        self.assertTrue(any(mat.name in w and 'simplified' in w for w in self.warnings))
+        by_name = {node['name']: node for node in self.doc['nodes']}
+        a, b = by_name[first.id], by_name[other.id]
+        self.assertEqual(a['mesh'], b['mesh'])
+        np.testing.assert_allclose(a['translation'][::2], [.28, -.21], atol=1e-6)
+        np.testing.assert_allclose(b['translation'][::2], [.12, -.21], atol=1e-6)
+        np.testing.assert_allclose(a['rotation'], [0, np.sin(np.pi/8), 0, np.cos(np.pi/8)], atol=1e-6)
+        material = self.doc['materials'][self.doc['meshes'][1]['primitives'][0]['material']]
+        pbr = material['pbrMetallicRoughness']
+        np.testing.assert_allclose(pbr['baseColorFactor'], [.1, .8, .2, 1], atol=1e-6)
+        self.assertAlmostEqual(pbr['metallicFactor'], .93)
+        np.testing.assert_allclose(shader.inputs['Base Color'].default_value[:3], [1, 0, 0])
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
+        self.export()
+        self.assertNotIn('parts', self.ext)
+        self.assertEqual(len(self.doc['meshes']), 1)
+        self.assertTrue(self.ext.get('seams'))
+
+    def test_simplified_material_is_named_and_selection_survives_reopen(self):
+        source = source_mesh().data
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        item = hardware.add(self.g, self.panel.id, key, (.1, .1), 'Onyx')
+        mat = source.materials[0]
+        mat.node_tree.nodes.get('Principled BSDF').inputs['Transmission Weight'].default_value = .6
+        store.save(self.root, self.g)
+        bpy.ops.designblender.sansar_parts(group='GARMENT', mode='BAKED')
+        state.selection.clear()
+        state.selection.add(item.id)
+        bpy.ops.designblender.sansar_parts(group='HARDWARE', mode='PART')
+        path = str(self.path.with_suffix('.blend'))
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        self.root = state.root(bpy.context)
+        self.assertFalse(sansar_choices.baked(self.root, item))
+        self.export()
+        self.assertEqual(len(self.ext['parts']), 1)
+        self.assertTrue(any('Stud metal' in w and 'simplified' in w for w in self.warnings))
+        self.assertFalse(self.doc.get('images'))
+        self.assertEqual(self.doc['extensionsUsed'], [sansar_glb.EXTENSION])

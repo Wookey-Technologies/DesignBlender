@@ -23,7 +23,8 @@ def rotate(xy, angle):
 
 
 class Casting:
-    def __init__(self):
+    def __init__(self, *, light=False):
+        self.light = light
         self.vertices, self.faces, self.slots = [], [], []
 
     def rings(self, points, slot, closed=False):
@@ -40,8 +41,10 @@ class Casting:
         self.slots.extend([slot] * (len(self.faces) - len(self.slots)))
 
     def bead(self, x, y, z, rx, ry=None, rz=None, *, slot=0, sides=16):
+        if self.light:
+            sides = sides * 3 // 4
         az = np.arange(sides) * math.tau / sides
-        el = np.linspace(-1.46, 1.46, 9)[:, None]
+        el = np.linspace(-1.46, 1.46, 6 if self.light else 9)[:, None]
         ring = np.column_stack((rx*np.cos(az), (ry or rx)*np.sin(az), np.zeros_like(az)))
         points = np.cos(el[:, :, None]) * ring
         points[:, :, 2] = (rz or rx)*np.sin(el)
@@ -54,11 +57,14 @@ class Casting:
         across = np.cross(tangent, [0, 0, 1])
         across /= np.linalg.norm(across, axis=1, keepdims=True)
         up = np.cross(tangent, across)
-        angle = np.arange(8)[:, None] * (math.tau / 8)
+        count = 6 if self.light else 8
+        angle = np.arange(count)[:, None] * (math.tau / count)
         profile = across[:, None]*np.cos(angle) + up[:, None]*np.sin(angle)
         self.rings(line[:, None] + radius*profile, slot, closed)
 
     def loop(self, x, y, z, a, b, gauge, *, slot=0, angle=0, exponent=1, tilt=0, steps=36):
+        if self.light:
+            steps = steps * 2 // 3
         t = np.arange(steps) * (math.tau / steps)
         arc = np.column_stack((np.cos(t), np.sin(t)))
         u, v = (np.sign(arc)*abs(arc)**exponent * (a, b)).T
@@ -137,7 +143,8 @@ def buckle():
 
 
 def frog():
-    f = Casting()
+    # All sixteen toggles count toward the jacket’s part triangle limit.
+    f = Casting(light=True)
     f.loop(0, 0, 2.6, 29, 3.9, 1.65, exponent=.58, slot=2)
     f.loop(0, 0, 3.8, 26, 2.9, .48, exponent=.61, slot=1)
     f.loop(27, 0, 2.8, 5.6, 5.6, 1.35, slot=1)

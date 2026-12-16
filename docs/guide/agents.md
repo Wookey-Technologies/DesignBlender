@@ -1,7 +1,7 @@
 # Make clothes in background Blender
 
 Use `designblender.api` from Blender's Python to go from a body to a checked
-Sansar V2 garment. It works on the **current scene and active garment**.
+Sansar V3 garment. It works on the **current scene and active garment**.
 Run on the main thread in Object Mode with Unit Scale 1. Lengths are meters
 unless the field says otherwise. World Z is up. The body can have any pose,
 size or number of limbs.
@@ -250,9 +250,11 @@ colors. Use the same front for the views and `export_sansar(path, facing)`.
 Choose `-Y`, `+Y`, `-X` or `+X`. The four-legged body faces `+X`, so its tail
 band stays behind it when the exporter turns the front to `+Y`. In Python
 you can also pass the horizontal direction as an `(x, y)` pair. For example,
-`facing=(1, -1)` points halfway between `+X` and `-Y`. The API writes V2
-and validates the file with the reader. Export requires a settled drape on the
-current collision body and fresh, passing checks. For a recording, choose
+`facing=(1, -1)` points halfway between `+X` and `-Y`. The API writes and
+validates a v3 GLB. It uses the garment's [button and hardware choices](reference.md#sansar-export)
+from the Blender scene. Unset items follow the garment default, initially
+**3D part**. Export requires a settled drape on the current collision body
+and fresh, passing checks. For a recording, choose
 **Use Frame as Drape** and simulate again before export.
 The fingerprint includes the whole document, so even a color
 change requires a new drape for export. Older files without a fingerprint

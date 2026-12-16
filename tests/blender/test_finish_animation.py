@@ -876,7 +876,7 @@ class FollowTest(unittest.TestCase):
 
     def test_sansar_writes_the_same_drape_during_playback(self):
         from blender.test_sansar_export import _closed_tube_garment
-        from blender.test_sansar_v2_export import show
+        from blender.test_sansar_v3_export import show
         from designblender.blender import sansar_export
         root, _ = show(_closed_tube_garment(.1))
         path = self.folder / 'tube.glb'

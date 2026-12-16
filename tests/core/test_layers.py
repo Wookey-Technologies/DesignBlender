@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from designblender.core import document as d, editing, elastic, lines, mirroring, shaping, symmetry
-from designblender.export import sansar_v2
+from designblender.export import sansar_v3
 from test_sansar_export import _make_two_piece_garment, _two_piece_mesh
 
 
@@ -97,10 +97,10 @@ class LayerDocumentTest(unittest.TestCase):
     def test_export_keeps_layers_pressure_drape_and_rest(self):
         g = _make_two_piece_garment()
         mesh, positions = _two_piece_mesh(g)
-        plain = sansar_v2.prepare(g, mesh, positions)
+        plain = sansar_v3.prepare(g, mesh, positions)
         for p in g.pieces:
             p.layer, p.pressure = 2, 500
-        result = sansar_v2.prepare(g, mesh, positions)
+        result = sansar_v3.prepare(g, mesh, positions)
         self.assertEqual([(p['layer'], p['pressure']) for p in result.extension['pieces']], [(2, 500)] * 2)
         for name in ('positions', 'triangles', 'corner_rest', 'corner_uvs'):
             np.testing.assert_array_equal(getattr(result, name), getattr(plain, name))

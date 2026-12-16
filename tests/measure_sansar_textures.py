@@ -18,7 +18,7 @@ from designblender.blender import fabric_look, graphic_look, sansar_export, shap
 from designblender.blender.delaunay import cdt
 from designblender.core import graphics, meshing
 from designblender.core.document import Fabric, new_garment
-from designblender.export import sansar_v2_check, texture_bake
+from designblender.export import sansar_v3_check, texture_bake
 from samples import add_rectangle
 
 
@@ -85,7 +85,7 @@ def main():
     metrics['pieces'] = 10
     metrics['triangles'] = len(mesh.triangles)
     metrics['warnings'] = warnings
-    sansar_v2_check.check((folder / 'sansar_texture.glb').read_bytes())
+    sansar_v3_check.check((folder / 'sansar_texture.glb').read_bytes())
     (folder / 'sansar_texture_measurement.json').write_text(json.dumps(metrics, indent=2) + '\n')
     print(json.dumps(metrics, indent=2))
     assert metrics['bake_seconds'] < 20, metrics

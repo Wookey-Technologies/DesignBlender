@@ -3,10 +3,10 @@
 
 import numpy as np
 
-from ..core import puckering, stitches
+from ..core import editing, puckering, stitches
 from ..core.document import piece_edges
 from ..export import texture_bake
-from . import colorway_look, fabric_look, fabric_maps, graphic_look, sansar_details
+from . import colorway_look, fabric_look, fabric_maps, graphic_look, sansar_choices, sansar_details
 
 SIZE_ITEMS = [(str(size), str(size), f"{size} × {size} pixels") for size in texture_bake.SIZES]
 
@@ -32,15 +32,25 @@ def matters(root, garment, colorway="CURRENT"):
     current = garment.current_colorway
     selected = current if colorway == 'CURRENT' else colorway
     looks = [look for look in garment.colorways if selected in ('ALL', look.id)]
+    offsets = {}
+    for stitch in garment.stitches:
+        for span in stitch.spans:
+            offsets[span.edge] = min(offsets.get(span.edge, np.inf), abs(stitch.offset))
     for piece in garment.pieces:
         if piece.state == "off":
             continue
-        if piece.hardware or piece.buttons or piece.buttonholes:
+        if piece.buttons or piece.buttonholes or any(sansar_choices.baked(root, x) for x in piece.hardware):
             return True
         if any(e.pucker and e.pucker.strength for e in piece_edges(piece)):
             return True
-        if len(stitches.segments(garment, piece.id).positions):
-            return True
+        # Test the outline's control box cheaply on redraw. Only the
+        # actual bake needs to dash and clip individual rows of thread.
+        if offsets:
+            offset = min((offsets.get(e.id, np.inf) for e in piece_edges(piece)), default=np.inf)
+            if np.isfinite(offset):
+                controls = np.concatenate([editing.edge_curve(piece, e) for e in piece.outline])
+                if offset <= np.linalg.norm(np.ptp(controls, axis=0)):
+                    return True
         for look in looks:
             mat = colorway_look.material(root, piece.fabric or garment.default_fabric, look.id)
             if mat and not (fabric_look.node(mat, fabric_look.TEXTURE) and fabric_look.node(mat, fabric_look.SURFACE)):

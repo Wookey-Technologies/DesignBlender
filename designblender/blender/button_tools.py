@@ -8,7 +8,7 @@ from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, PointerP
 from bpy.types import Operator, Panel, PropertyGroup, WorkSpaceTool
 
 from ..core import buttons, editing, graphics
-from . import edit_tools, fabric_panels, pattern_editor, seam_view, state, store
+from . import edit_tools, fabric_panels, pattern_editor, sansar_choices, seam_view, state, store
 from .field_edit import normalized
 from .pattern_tool import PatternTool
 
@@ -213,6 +213,7 @@ class DESIGNBLENDER_PT_buttons(Panel):
         for field in ('x', 'y', 'diameter', 'length', 'rotation', 'color'):
             if field in ('x', 'y') or any(hasattr(x, field) for _, x in chosen):
                 layout.prop(settings, field)
+        sansar_choices.draw(layout, context, 'BUTTONS')
         row = layout.row(align=True)
         row.operator('designblender.fasten_buttons')
         row.operator('designblender.unfasten_buttons')

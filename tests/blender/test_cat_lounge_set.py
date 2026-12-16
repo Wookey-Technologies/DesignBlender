@@ -16,7 +16,7 @@ import designblender
 from designblender import api
 from designblender.blender import api as blender_api, graphic_look, outfit, shape_object, store
 from designblender.core import curves, editing
-from designblender.export import sansar_glb, sansar_v2_check
+from designblender.export import sansar_glb, sansar_v3_check
 from docs.agents import sample_bodies
 
 
@@ -239,7 +239,7 @@ class CatLoungeSetTest(unittest.TestCase):
         ex["export"](root, path)
         np.testing.assert_allclose(ex["facing"](), (math.sqrt(.5), -math.sqrt(.5)), atol=1e-6)
         np.testing.assert_array_equal(shape_object.read(shape_object.find(root)).positions, before)
-        sansar_v2_check.check(path.read_bytes())
+        sansar_v3_check.check(path.read_bytes())
 
     def test_preview_still_holds_the_gathers_on_both_sides(self):
         ex = self.example
@@ -330,9 +330,9 @@ class CatLoungeSetTest(unittest.TestCase):
             self.assertEqual(checks.call_count, 1)
         check_private_paths(path, extra=(self.folder, ROOT))
         data = path.read_bytes()
-        gltf = sansar_v2_check.check(data)
+        gltf = sansar_v3_check.check(data)
         cloth = gltf["extensions"]["SANSAR_cloth"]
-        self.assertEqual(cloth["schemaVersion"], 2)
+        self.assertEqual(cloth["schemaVersion"], 3)
         self.assertEqual(len(gltf["images"]), 3)
         self.assertTrue(cloth["attachments"])
 

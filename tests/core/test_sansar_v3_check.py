@@ -10,10 +10,10 @@ import unittest
 
 import numpy as np
 
-from designblender.export import sansar_glb as glb, sansar_v2_check as check
+from designblender.export import sansar_glb as glb, sansar_v3_check as check
 
-FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures/sansar_v2'
-spec = importlib.util.spec_from_file_location('v2_fixtures', FIXTURES / 'generate.py')
+FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures/sansar_v3'
+spec = importlib.util.spec_from_file_location('v3_fixtures', FIXTURES / 'generate.py')
 generator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(generator)
 
@@ -79,10 +79,10 @@ class ValidatorTest(unittest.TestCase):
         ext = extension(g)
         objects = [ext, ext['body'], *ext['fabrics'], *ext['pieces'], *ext['seams'],
                    ext['seams'][0]['fold'], *ext['folds'], ext['folds'][0]['fold'],
-                   *ext['attachments'], ext['layer'], ext['exporter']]
+                   *ext['attachments'], ext['layer'], ext['exporter'], *ext['parts'], ext['parts'][0]['anchor']]
         schemas = ['root', 'body', 'fabric', 'fabric', 'piece', 'piece', 'welded', 'stitched',
                    'stitched', 'angle', 'fold', 'angle', 'body_attachment', 'pin_attachment',
-                   'elastic_attachment', 'layer', 'exporter']
+                   'elastic_attachment', 'layer', 'exporter', 'part', 'anchor']
         for obj, schema in zip(objects, schemas):
             with self.subTest(schema=schema, kind='unknown'):
                 obj['typo'] = 1
@@ -97,7 +97,7 @@ class ValidatorTest(unittest.TestCase):
 
     def test_metadata_ranges_and_types(self):
         cases = [
-            ((), 'schemaVersion', 1, 'schemaVersion'), ((), 'schemaVersion', True, 'schemaVersion'),
+            ((), 'schemaVersion', 1, 'schemaVersion'), ((), 'schemaVersion', 2, 'schemaVersion'), ((), 'schemaVersion', True, 'schemaVersion'),
             ((), 'mesh', 1, 'mesh'), ((), 'particleCount', 50001, 'particleCount'),
             ((), 'particleCount', 0, 'particleCount'), ((), 'particleCount', 4.5, 'integer'),
             (('body',), 'kind', 'avatar', 'body'), (('body',), 'pose', 'posed', 'body'),

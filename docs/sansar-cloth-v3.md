@@ -1,8 +1,8 @@
-# SANSAR_cloth v2: garment file format (draft)
+# SANSAR_cloth v3: garment file format (draft)
 
-Status: **draft, exporter implemented.** DesignBlender exports and validates v2.
-The Sansar reader passed the seven [fixture checks](#example-files-and-validation-status).
-Field names and rules may change until both sides implement v2.
+Status: **draft, exporter implemented.** DesignBlender exports and validates v3.
+Client support is tracked separately. The [fixtures](#example-files-and-validation-status) exercise the file format.
+Field names and rules may change until both sides implement v3.
 
 This document is the single source of truth for the format. The exporter, the
 importer and their tests follow it. When code and this document disagree, fix
@@ -10,11 +10,11 @@ one of them in the same change.
 
 ## Overview
 
-A v2 garment is an ordinary glTF 2.0 binary (`.glb`). Any glTF viewer shows it.
+A v3 garment is an ordinary glTF 2.0 binary (`.glb`). Any glTF viewer shows it.
 The cloth data is the garment mesh itself plus a few custom vertex attributes,
 and a root `SANSAR_cloth` extension that describes fabrics, pieces, seams,
-attachments, layering and, optionally, the body the garment was draped on.
-Per-element lists are ordinary glTF accessors. There is no opaque payload.
+attachments, parts, layering and, optionally, the body the garment was draped on.
+Long lists use glTF accessors. Part anchors use short inline arrays. There is no opaque payload.
 
 ```
 garment.glb
@@ -23,6 +23,7 @@ garment.glb
 │   ├─ _SANSAR_PARTICLE                      which cloth particle each vertex belongs to
 │   ├─ _SANSAR_REST                          flat pattern position, meters, piece frame
 │   └─ _SANSAR_PIECE                         which pattern piece
+├─ meshes 1…          rigid fittings, shared between instances (optional)
 └─ extensions.SANSAR_cloth
     ├─ body               drape provenance (optional)
     ├─ fabrics            physical cloth properties
@@ -31,6 +32,7 @@ garment.glb
     ├─ seams              sewn lines and their fold angles (optional)
     ├─ folds              internal fold lines (optional)
     ├─ attachments        body areas, user pins, elastic bands (optional)
+    ├─ parts              rigid mesh nodes and cloth anchors (optional)
     ├─ layer              garment order and collision offset (optional)
     └─ exporter           diagnostic version strings (optional)
 ```
@@ -41,17 +43,17 @@ There is one garment per file. Custom body meshes are not embedded.
 
 - **Units:** meters, kilograms, seconds, radians, as in the DesignBlender
   document.
-- **Frame:** `POSITION`, and nothing else in the cloth data, uses the glTF
+- **Frame:** Cloth `POSITION` and part transforms use the glTF
   axes (+Y up). The garment initially faces **−Z**: Sansar's forward +Y maps
   to glTF −Z. A Sansar point (x, y, z) is stored as (x, z, −y). Standard glTF
   normals follow that axis conversion. `_SANSAR_REST` and `grain` stay in
   the piece's own 2D frame; they are not rotated into glTF axes.
-- **Placement:** one node instances the mesh, with an identity transform.
+- **Placement:** one node instances mesh 0, with an identity transform.
   Facing is only a starting orientation. The wearer can be human or nonhuman,
   with any proportions, position, rotation and scale. Users can move, rotate,
   uniformly scale, pin, simulate and shrink the garment to fit.
 - **Import scales:** the importer must offer independent positive uniform
-  scales for `POSITION` and rest size. Rest size supports 0.1..10 inclusive,
+  scales for draped geometry (cloth and parts together) and rest size. Rest size supports 0.1..10 inclusive,
   default 1. This is an import control, not a stored field. It multiplies
   `_SANSAR_REST` in addition to `triangleRestScale`; it does not scale
   `POSITION`. Position scale does not change the rest metric. The file's
@@ -60,7 +62,7 @@ There is one garment per file. Custom body meshes are not embedded.
   `_SANSAR_PARTICLE` and `_SANSAR_PIECE` use non-normalized `FLOAT` with exact
   integer values, because Blender's glTF exporter writes custom attributes
   as floats. Fractions are rejected, never rounded. All limits are below 2^24.
-  Particle lists and pairs use non-normalized `UNSIGNED_SHORT`; mesh indices
+  Particle list and pair accessors use non-normalized `UNSIGNED_SHORT`; mesh indices
   use glTF's unsigned index types, including `UNSIGNED_INT` when needed.
 - **Extension use:** `SANSAR_cloth` is listed in `extensionsUsed` and not in
   `extensionsRequired`, so viewers that do not know it still show the garment.
@@ -72,7 +74,7 @@ Every primitive is indexed `TRIANGLES` (mode 4, the glTF default).
 
 ### Vertex attributes
 
-Every vertex of every primitive has:
+Every vertex of every cloth primitive has these attributes, except those marked optional.
 
 | Attribute | Type | Meaning |
 |---|---|---|
@@ -140,7 +142,7 @@ Root `extensions.SANSAR_cloth`:
 
 | Field | Required | Type | Meaning |
 |---|---|---|---|
-| `schemaVersion` | yes | integer | `2` |
+| `schemaVersion` | yes | integer | `3` |
 | `mesh` | yes | integer | The garment mesh. `0`. |
 | `particleCount` | yes | integer | *n*, 1..50,000. |
 | `body` | no | object | [Body](#body), provenance only. |
@@ -150,6 +152,7 @@ Root `extensions.SANSAR_cloth`:
 | `seams` | no | array | [Seams](#seams). |
 | `folds` | no | array | [Folds](#folds). |
 | `attachments` | no | array | [Attachments](#attachments). |
+| `parts` | no | array | [Parts](#parts). |
 | `layer` | no | object | [Layer](#layer). |
 | `exporter` | no | object | Required strings `name`, `version`, `blender` when present; diagnostics only. |
 
@@ -226,8 +229,8 @@ buckling, it also saves a numeric array in the glTF root at
 `extras.designBlenderBuckling`, outside `SANSAR_cloth`. Values run from 0
 (round bends) to 1 (sharp creases), in the order of `SANSAR_cloth.fabrics`.
 An interfaced fabric repeats the original buckling value. An absent array
-means all zeros. This optional metadata leaves the strict v2 schema unchanged.
-The visible drape includes the effect, but the v2 solver ignores it on refit.
+means all zeros. This optional metadata leaves the strict v3 schema unchanged.
+The visible drape includes the effect, but the v3 solver ignores it on refit.
 
 #### Material model and conversion
 
@@ -409,6 +412,139 @@ strength × max(0, l − relaxed × L) / ((1 − relaxed) × L).
 Use the mean incident scaled rest-edge length for L when two triangles
 disagree. This is tension only: there is no compressive push.
 
+### Parts
+
+A part is a rigid visual mesh attached to one point on the cloth. It adds no
+particles, mass or collisions. An authored hardware weight can already have
+shaped the exported drape. A button's fastening stitch operates independently
+of its appearance. A fastened button takes the position and rotation of the
+buttonhole on the receiving piece. An open button uses its own mark.
+
+The optional `parts` array contains one record per instance. This example
+comes from `full.glb`. All fields shown in the record and its anchor are
+required. The four arrays are inline JSON, ordered together by particle.
+
+```json
+"parts": [{
+  "name": "Stud",
+  "node": 1,
+  "anchor": {
+    "particles": [0, 1, 2],
+    "posWeights": [0.25, 0.5, 0.25],
+    "uWeights": [-10, 10, 0],
+    "vWeights": [0, -10, 10]
+  }
+}]
+```
+
+- `name` is a display string. Names may repeat.
+- `node` is an integer index into glTF `nodes`. The node occurs once among
+  the default scene roots and has no parent, children, matrix, skin, camera
+  or morph weights. It references a mesh with index greater than zero.
+  Each part node belongs to exactly one record. Instances may share a mesh.
+  All meshes after mesh 0 are used by parts.
+- Each part primitive is indexed triangles with float VEC3 `POSITION` in
+  mesh-local meters and min/max bounds. Float VEC3 `NORMAL`, VEC4 `TANGENT`
+  and VEC2 `TEXCOORD_0` are optional. A texture requires the UVs.
+  The cloth attributes and cloth topology rules apply only to mesh 0.
+- The node's bind transform is ordinary glTF `M₀ = T R S` acting on column
+  vectors. Translation defaults to zero, the unit quaternion (x,y,z,w)
+  to (0,0,0,1), and scale to (1,1,1). Components must be finite. Nonzero
+  scale components may differ and may be negative. Preserve the signs,
+  including the winding change for a negative determinant. Side, authored
+  rotation and lift are already in `M₀`. There is no additional offset.
+
+#### Anchor weights
+
+Use 3 through 16 distinct integer `particles` in [0, particleCount).
+The listed particles form a connected patch of triangles on one piece.
+Start at the fastening triangle and follow shared edges using only triangles
+whose three particles are listed. Every listed particle must be reached.
+The patch must not contain both faces of a fold or welded dart edge, even
+if they connect around its tip. Use this piece's rest coordinates for shared
+particles. A particle must have a single rest position within the patch.
+Each weight array contains one finite
+number per listed particle. Check sums with absolute tolerance 1e−5.
+
+- `posWeights` are nonnegative and sum to 1. The three particles of one
+  cloth triangle must be present. Only these can have nonzero position
+  weights. Their barycentric interpolation puts the anchor point on the
+  surface even as neighboring triangles bend.
+- `uWeights` and `vWeights` each sum to 0 and have units m⁻¹. Apply them as
+  stored. They are the two derivatives of a fitted surface with respect to
+  the piece's pattern coordinates, independent of texture UVs and facing.
+
+To construct the weights, take rest points rᵢ from the piece's
+`_SANSAR_REST` chart in meters. With three points, form D with rows
+r₁−r₀ and r₂−r₀. The two rows of D⁻¹ multiplied by
+`[[-1,1,0],[-1,0,1]]` give the two gradient arrays. DesignBlender uses
+exactly the fastening triangle so a sharp bend in a neighboring face cannot
+turn the fitting through the cloth. The front is the positive cross product
+of the pattern derivatives, even if the render winding changes.
+
+For larger patches, fit an affine function of r by weighted least squares,
+including a constant term. For the fastening point q, use dᵢ² = ‖rᵢ−q‖²
+and Wᵢᵢ = 1/(dᵢ² + mean of the three fastening d² values). Center the rows
+of the rest matrix R on their weighted mean. The two rows of
+(RᵀWR)⁻¹RᵀW are the gradient arrays. For either construction, compare each
+weight against the decoded chart with tolerance 1e−5 + 1e−5 times the
+absolute expected weight. If q is on an edge or vertex, any candidate
+fastening triangle satisfying all the rules is valid.
+
+#### Client frame
+
+Use garment space in glTF Y-up throughout. At load, decode the float32
+drape of mesh 0 into one position per particle. At each step, gather the
+current positions xᵢ in the order given by `particles`. For each part compute
+
+```text
+p   = Σ posWeights[i] xᵢ
+h_u = Σ uWeights[i] xᵢ
+h_v = Σ vWeights[i] xᵢ
+n   = unit(h_u × h_v)
+û   = unit(h_u)
+v̂   = unit(h_v)
+d1  = unit(û + v̂)
+d2  = n × d1
+t   = (d1 − d2) / √2
+b   = (d1 + d2) / √2
+A   = [ t  b  n  p ]    columns, with bottom row [0 0 0 1]
+```
+
+Here `unit(x) = x / ‖x‖`. The two derivative sums have zero total weight,
+so using xᵢ − x₀ in them reduces cancellation. Check before dividing. A zero derivative,
+‖h_u × h_v‖ < 1e−4 ‖h_u‖ ‖h_v‖, or ‖û + v̂‖ < 1e−4 means the rotation
+is undefined. Reject such a frame at the drape. During playback keep the
+last good rotation and still replace p. Splitting the angle between the two
+directions lets the cloth shear while the part stays rigid.
+
+Compute A₀ once at the decoded drape, before fitting. Cache B = A₀⁻¹ M₀.
+For every new frame set the node transform to M = A B, including during
+fitting. Always use the cached B. Applying the change to the previous M
+would accumulate motion. Keep the cross product order even for mirrored or
+turned pieces. The bind accounts for which side carries the part.
+
+Apply the same positive position scale s to the cloth and parts. For
+example, multiply all decoded cloth positions by s and premultiply M₀ by
+diag(s,s,s,1) before computing A₀ and B. This scales the geometry and
+lift once. Rest scale changes only the cloth metric. Leave the part mesh,
+node and stored weights alone when changing rest size.
+
+#### Worked example
+
+In the record above, the rest points in meters are (0,0), (0.1,0) and
+(0.1,0.1). Rounding the decoded values for display, the drape positions
+are (0,1,0), (0.1,1,0) and (0.1,0.9,0). Thus p₀ = (0.075,0.975,0),
+h_u = (1,0,0), h_v = (0,−1,0). The frame has columns +X, −Y, −Z, p₀.
+Node 1 has translation (0.075,0.975,−0.002), identity rotation and unit
+scale. B has rotation diag(1,−1,−1) and translation (0,0,0.002).
+
+Now move those particles to (0.2,0.5,0), (0.35,0.5,0), (0.35,0.5,0.08).
+Then p = (0.3125,0.5,0.02), h_u = (1.5,0,0), h_v = (0,0,0.8).
+A has columns +X, +Z, −Y, p. M has columns +X, −Z, +Y and translation
+(0.3125,0.498,0.02). The stud turned a quarter turn and stayed 2 mm off
+the surface despite the change in both edge lengths.
+
 ### Layer
 
 Optional garment ordering, separate from `pieces[].layer`:
@@ -432,9 +568,11 @@ All three fields are required when `layer` is present.
 | File size | 256 MB |
 | JSON chunk | 16 MB, nesting depth 64 |
 | Particles | 1..50,000 |
-| Render vertices | 300,000 |
-| Triangles | 1..100,000 |
-| Primitives (render materials) | 1..256 |
+| Cloth render vertices | 300,000 |
+| Cloth triangles | 1..100,000 |
+| Parts | 0..256 unique nodes |
+| Part triangles | 100,000 total, counting every instance separately |
+| Primitives (render materials) | 1..256 per mesh |
 | Images | 8, PNG or JPEG, each ≤ 8192 × 8192, 64 Mpx total |
 | Fabrics, pieces | 1..256 each |
 | Seams, folds, attachments | 4,096 objects each |
@@ -448,13 +586,13 @@ All three fields are required when `layer` is present.
 - No skins, animations, cameras, lights or morph targets.
 - No vertex colors, joints or weights. Sansar computes skinning after fitting.
   Extension attachment weight accessors are allowed.
-- Exactly one UV map.
+- Exactly one UV map for the cloth. Untextured parts may omit UVs.
 - No glTF extensions other than `SANSAR_cloth`.
 - Materials: no alpha blending (opaque or alpha clip only), and normal map
   strength must be 1.
 
-The existing exporter checks (`sansar_glb.check_render_content`) keep their
-current messages.
+Image limits cover the entire file. DesignBlender warns by material name
+and simplifies unsupported hardware materials before writing.
 
 ## Validation summary
 
@@ -462,14 +600,16 @@ A reader rejects the file, naming the first problem, when:
 
 - The container breaks a rule in [Container rules](#container-rules)
   or [Limits](#limits).
-- `schemaVersion` is not 2, a required field is missing, or an unknown field
+- `schemaVersion` is not 3, a required field is missing, or an unknown field
   is present anywhere inside `SANSAR_cloth`.
 - An index (particle, piece, fabric, mesh, accessor, bufferView, buffer,
   render vertex) is out of range, an index attribute is fractional, or an
   accessor has the wrong type, normalization, count or bounds.
 - A primitive is missing a required attribute, is not indexed triangles,
   or any cloth mesh rule 1–7 fails.
-- A value is non-finite, a position or rest coordinate is more than 100 m
+- A part breaks a [node, anchor or frame rule](#parts), or its bind transform
+  cannot be recovered from A₀ B at the drape.
+- A value is non-finite, a cloth position or rest coordinate is more than 100 m
   from its origin, a fabric value is out of range, or its plane-stress
   denominator D is not positive.
 - `triangleRestScale` is outside 0.1..10 or does not have one value per triangle.
@@ -514,6 +654,7 @@ describe intended use. Reader tests alone do not establish client support.
 | `contactDistance` | Contact activation radius. | Same. | Used for self and body radii; current defaults need not be retained. |
 | Fabric `thickness` | Physical thickness. | Same. | Read but ignored; contact uses `contactDistance`. |
 | `pieces[].layer`, garment `layer` | Piece and garment fitting order. | Collision order. | Read but ignored; one garment is fitted first. |
+| `parts` | Follow the fitted surface. | Recompute the visual frames after each step. | No forces or collisions. |
 | `pieces[].pressure` | Pressure loads. | Same. | Read but ignored. |
 | Names, IDs, `preset`, `exporter` | Labels and diagnostics. | Same. | Read as metadata; no solver force. |
 
@@ -523,23 +664,15 @@ arbitrary avatar still needs work.
 
 ## Example files and validation status
 
-`tests/fixtures/sansar_v2/generate.py` writes `minimal.glb` (one square, two
-triangles, required fields only), `full.glb` (two small pieces, every optional
-field), `diamond_dart.glb` (a dart with a tip at each end), and four
-deliberately invalid files. Its standard-library-only structural self-check
+`tests/fixtures/sansar_v3/generate.py` writes `minimal.glb` (one square, two
+triangles, required fields only), `full.glb` (two small pieces, the stud
+from the worked example, every optional extension field), `diamond_dart.glb`
+(a dart with a tip at each end), and four deliberately invalid files. Its standard-library-only structural self-check
 reads the encoded GLBs, accepts the three valid examples,
 checks each expected error and verifies that repairing that one defect passes.
 The adjacent README lists the errors and commands. This check covers the
 rules exercised by the examples; it is not a production importer validator.
 
-The Sansar reader returned the expected result for all seven fixtures
-([issue #184](https://github.com/Wookey-Technologies/DesignBlender/issues/184)).
-The DesignBlender checker test also replaces JSON objects in the three valid
+The DesignBlender checker also replaces JSON objects in the three valid
 files with random values of the wrong type, using a fixed seed. Each damaged
-copy must raise `GlbError` with a message.
-
-The structural checks passed with normal Python and Blender's bundled
-Python. The valid files also loaded in Blender's glTF importer with the
-expected triangle counts. The Khronos glTF validator reports no errors or
-warnings for any of the seven files. It checks the GLB container and core
-glTF data only. The four invalid files break `SANSAR_cloth` rules.
+copy must raise `GlbError` with a message. No v3 client result is claimed.

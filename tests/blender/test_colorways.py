@@ -15,7 +15,7 @@ from designblender import solver
 from designblender.blender import (colorway_look, drape_record, fabric_look, finished_mesh, graphic_look,
     sansar_export, sansar_textures, shape_object, starter_tools, state, store)
 from designblender.core import colorways as cw, document as d, editing, fabrics, graphics, meshing, sizes, starters
-from designblender.export import sansar, sansar_v2_check
+from designblender.export import sansar, sansar_v3_check
 from core.test_colorways import garment
 
 
@@ -207,7 +207,7 @@ class ColorwaysTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir='.') as folder:
             path = str(Path(folder, 'color.glb'))
             sansar_export.export(bpy.context, root, path, texture_size=1024, colorway=second)
-            sansar_v2_check.check(Path(path).read_bytes())
+            sansar_v3_check.check(Path(path).read_bytes())
             paths = sansar_export.colorway_paths(g, path)
             self.assertEqual(len({p.name.casefold() for _, p in paths}), 3)
             calls = []
@@ -255,10 +255,10 @@ class ColorwaysTest(unittest.TestCase):
             self.assertFalse(any(str(path) in message for message in messages))
             for output in outputs:
                 self.assertTrue(any(str(output) in message for message in messages))
-                sansar_v2_check.check(output.read_bytes())
+                sansar_v3_check.check(output.read_bytes())
             with self.assertRaises(sansar.ExportError):
                 sansar_export._write_atomic(str(outputs[0]), b'new garment', overwrite=False)
-            sansar_v2_check.check(outputs[0].read_bytes())
+            sansar_v3_check.check(outputs[0].read_bytes())
 
     def test_export_choice_survives_reorder_and_long_unicode_names_stay_safe(self):
         root, g, obj, image = fixture()

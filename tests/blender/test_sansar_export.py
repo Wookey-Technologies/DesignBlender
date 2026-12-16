@@ -13,7 +13,7 @@ from designblender.blender import body, sansar_export, shape_object, state, stor
 from designblender.blender.delaunay import cdt
 from designblender.core import meshing
 from designblender.core.document import Attachment, Fabric, Seam, Span, new_garment
-from designblender.export import sansar, sansar_glb, sansar_v2_check
+from designblender.export import sansar, sansar_glb, sansar_v3_check
 from sansar_file import Cloth, welded_particle_ids
 from samples import add_rectangle
 
@@ -136,7 +136,7 @@ class SansarExportBlenderTest(unittest.TestCase):
         bpy.context.scene.designblender.garment = root
         return root, garment, mesh, pos
 
-    def test_full_export_single_color_welded_v2_and_orientations(self):
+    def test_full_export_single_color_welded_v3_and_orientations(self):
         root, garment, mesh, _ = self._create_draped_tube()
         seam_pairs = sum(len(c.a) for c in mesh.chains)
         expected_particles = len(mesh.rest) - seam_pairs
@@ -420,7 +420,7 @@ class SansarExportBlenderTest(unittest.TestCase):
             path = os.path.join(folder, "edited.glb")
             warnings = sansar_export.export(bpy.context, root, path, facing="-Y")
             self.assertTrue(any("Collar" in w for w in warnings), warnings)
-            sansar_v2_check.check(Path(path).read_bytes())
+            sansar_v3_check.check(Path(path).read_bytes())
 
     def test_operator_exports_current_garment(self):
         root, _, _, _ = self._create_draped_tube()
@@ -430,8 +430,8 @@ class SansarExportBlenderTest(unittest.TestCase):
             for facing in ("-Y", "+X", "-X"):
                 res = bpy.ops.designblender.export_sansar(filepath=path, facing=facing)
                 self.assertEqual(res, {"FINISHED"})
-                doc = sansar_v2_check.check(Path(path).read_bytes())
-                self.assertEqual(doc['extensions']['SANSAR_cloth']['schemaVersion'], 2)
+                doc = sansar_v3_check.check(Path(path).read_bytes())
+                self.assertEqual(doc['extensions']['SANSAR_cloth']['schemaVersion'], 3)
         self.assertEqual(_datablock_counts(), before)
 
     def test_selected_object_in_another_scene_does_not_leak(self):
@@ -448,7 +448,7 @@ class SansarExportBlenderTest(unittest.TestCase):
             path = os.path.join(folder, "active_scene_only.glb")
             sansar_export.export(bpy.context, root, path, facing="-Y")
             raw = open(path, "rb").read()
-            gltf = sansar_v2_check.check(raw)
+            gltf = sansar_v3_check.check(raw)
             self.assertEqual(len(gltf["meshes"]), 1)
             names = [n.get("name", "") for n in gltf.get("nodes", [])]
             self.assertNotIn("OtherSceneObject", names)
