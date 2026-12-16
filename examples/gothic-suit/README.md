@@ -29,8 +29,17 @@ waistcoat has a deeper neckline, notched satin lapels and a double overlap
 with twelve working silver buttons. Each shank stays on the button side
 when you unfasten the fronts. The open coat starts with Hooded Jacket.
 Its two turned lapels have stiff interfacing and pad stitches near the
-points. Its high stand flares because the top of the pattern is longer
-than the neckline.
+points. The turned-up collar is one piece of interfaced broadcloth,
+74.4 mm deep on the grain at center back. The neck edge drops 5.2 mm
+to each shoulder and then runs straight to the lapel roll. This shallow
+curve gives the rim a little extra length. The short ends stay free
+so each lapel can turn independently. A 6 mm calfskin binding follows
+the open edges of the collar and lapels.
+
+Match the double notch at center back and the single marks at the
+shoulders. On each front, match the neck notch 20 mm from the top of
+the roll to the collar and the notch 25 mm down the roll to the lapel.
+The collar and lapel meet only at the corner between these two marks.
 
 The straight front edges carry the frogs. Below the last pair the leather
 binding curves away over the hips. Each front gathers 12 mm of extra
@@ -43,9 +52,9 @@ the exposed back of that fold. The leather straps are drawn in the maps.
 The coat hangs free for the first fitting. The second firms up the fronts,
 adds the shoulder strap weight and moves the clasps onto the three bands
 clear of the rolled cuff binding. Four pins on each front hold the coat
-open and two at the back keep the stand upright. All ten follow the body
-and export as body attachments. To change the opening, adjust the front
-pins in `support`.
+open. All eight follow the body and export as body attachments. To change
+the opening, adjust the front pins in `support`. The collar stands on
+its own. Its cylindrical guide only places it for cutting and Reset.
 
 ## Sewing again after Reset
 

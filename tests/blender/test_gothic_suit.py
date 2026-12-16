@@ -339,7 +339,7 @@ class GothicSuitTest(unittest.TestCase):
         self.assertGreater(len(before), 0)
         np.testing.assert_allclose(after, before + change, atol=1e-7)
         exported = sansar_v2.prepare(g, mesh, xyz)
-        self.assertEqual([a["kind"] for a in exported.extension["attachments"]], ["body"] * 10)
+        self.assertEqual([a["kind"] for a in exported.extension["attachments"]], ["body"] * 8)
 
     def test_frogs_clear_a_roll_in_the_front_after_fitting(self):
         ex = self.example
@@ -358,14 +358,68 @@ class GothicSuitTest(unittest.TestCase):
         ex["support"](root)
         ex["check_frogs"](root)
 
-    def test_tall_stand_flares_above_two_wide_revers(self):
+    def test_turned_up_collar_stands_on_a_shallow_neck_edge(self):
         g = self.example["jacket"](placement="cursor").garment
-        stand = next(p for p in g.pieces if p.name == "High stand")
-        base, rise, top, _ = [curves.length(editing.edge_curve(stand, e)) for e in stand.outline]
-        self.assertGreater(rise, .14)
-        self.assertGreater(top, 1.4 * base)
-        for name in ("Left Revers", "Right Revers"):
+        collar = next(p for p in g.pieces if p.name == "Turned-up collar")
+        self.assertIsNotNone(collar.symmetry)
+        self.assertEqual(collar.fabric, g.default_fabric)
+        self.assertEqual((collar.interfacing.stretch, collar.interfacing.bending), (2, 24))
+        self.assertEqual((collar.grain, collar.pressure), (0, 0))
+        self.assertFalse(collar.pins)
+        self.assertFalse(collar.tack_points)
+        guide = next(item for item in g.guides if item.id == collar.placement.guide)
+        self.assertEqual(guide.start_radius, guide.end_radius)
+        edges = [editing.edge_curve(collar, e) for e in collar.outline]
+        center, rim = edges[2][0], edges[7][0]
+        self.assertAlmostEqual(rim[1] - center[1], .074 / math.cos(math.radians(6)))
+        self.assertAlmostEqual(center[1] - edges[3][0, 1], .0052, places=6)
+        self.assertTrue(curves.is_line(edges[3]))
+        np.testing.assert_allclose(curves.tangent(edges[2], 1.), curves.tangent(edges[3], 0.))
+        self.assertAlmostEqual(np.linalg.norm(edges[6][0] - edges[3][0]), .066)
+        self.assertAlmostEqual(curves.length(edges[4]), math.hypot(.010, .038))
+        self.assertAlmostEqual(edges[5][0, 0] - edges[9][0, 0], .4762, places=4)
+
+    def test_collar_matches_four_neck_spans_and_leaves_the_roll_free(self):
+        g = self.example["jacket"](placement="cursor").garment
+        left, right, back = g.pieces[:3]
+        collar = next(p for p in g.pieces if p.name == "Turned-up collar")
+        ids = [e.id for e in collar.outline]
+        seam, = [s for s in g.seams if any(span.edge in ids for span in s.a + s.b)]
+        self.assertEqual(seam.fold.angle, 0)
+        self.assertEqual([s.edge for s in seam.a], ids[:4])
+        self.assertEqual([(s.start, s.end) for s in seam.a], [(0, 1)] * 4)
+        self.assertEqual([s.edge for s in seam.b], [left.outline[5].id, back.outline[6].id,
+                                                     back.outline[5].id, right.outline[5].id])
+        self.assertEqual([(s.start, s.end) for s in seam.b], [(1, 0)] * 3 + [(0, 1)])
+        for a, b in zip(seam.a, seam.b, strict=True):
+            self.assertAlmostEqual(sewing.side_length(g, [a]), sewing.side_length(g, [b]))
+        self.assertAlmostEqual(sewing.side_length(g, seam.a), .450642, places=6)
+        binding, = [t for t in g.trims if t.spans[0].edge in ids]
+        self.assertEqual((binding.kind, binding.width), ("binding", .006))
+        self.assertEqual([s.edge for s in binding.spans], ids[4:])
+        row, = [r for r in g.stitches if r.spans[0].edge in ids]
+        self.assertEqual(row.offset, .009)
+        self.assertEqual([s.edge for s in row.spans], ids[4:])
+
+        def marks(piece, index, reverse=False):
+            edge = piece.outline[index]
+            length = curves.length(editing.edge_curve(piece, edge))
+            return sorted(length * (1 - n.position if reverse else n.position)
+                          for n in piece.notches if n.edge == edge.id)
+
+        shoulder = sewing.side_length(g, seam.b[1:2])
+        for piece, i in ((collar, 1), (back, 5)):
+            np.testing.assert_allclose(marks(piece, i, True), [.005, shoulder])
+            np.testing.assert_allclose(marks(piece, i + 1), [.005, shoulder])
+        for front, name, i in ((left, "Left Revers", 0), (right, "Right Revers", 3)):
             flap = next(p for p in g.pieces if p.name == name)
+            np.testing.assert_allclose(marks(collar, i, front is right), [.020])
+            np.testing.assert_allclose(marks(front, 5, True), [.020])
+            np.testing.assert_allclose(marks(front, 6), [.025])
+            np.testing.assert_allclose(marks(flap, 0), [.025])
+            join, = [s for s in g.seams if s.a[0].edge == front.outline[6].id]
+            self.assertEqual(join.b[0].edge, flap.outline[0].id)
+            self.assertEqual((join.fold.angle, join.fold.direction), (math.radians(155), "valley"))
             roll = editing.edge_curve(flap, flap.outline[0])
             self.assertTrue(curves.is_line(roll))
             tip = flap.points[flap.outline[2].start]
@@ -423,6 +477,7 @@ class GothicSuitTest(unittest.TestCase):
             ex["fittings"](root, meshes)
             ex["decorate"](root, images)
             if name == "jacket":
+                self.assertFalse(any(p.pins for p in store.load(root).pieces))
                 ex["support"](root)
             g = store.load(root)
             documents.append(g)
@@ -452,8 +507,9 @@ class GothicSuitTest(unittest.TestCase):
         self.assertEqual(counts["Drop"], 1)
         self.assertGreater(counts["Links"], 12)
         self.assertTrue(belt.attachments)
-        self.assertEqual(sum(len(p.pins) for p in coat.pieces), 10)
-        self.assertGreaterEqual(sum(s.fold.angle > 0 for s in coat.seams), 3)
+        self.assertEqual({p.name: len(p.pins) for p in coat.pieces if p.pins},
+                         {"Left Front": 4, "Right Front": 4})
+        self.assertEqual(sum(s.fold.angle > 0 for s in coat.seams), 2)
         self.assertTrue(any(t.kind == "binding" for t in coat.trims))
         self.assertEqual((counts["Frog"], counts["Clasp"], counts["Epaulette"]), (16, 6, 2))
         self.assertEqual((counts["Brooch"], counts["Cartouche"], counts["Button"]), (1, 1, 12))

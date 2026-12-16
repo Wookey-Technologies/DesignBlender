@@ -30,7 +30,7 @@ from . import api
 from .blender import (button_mesh, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit, shape_object,
                       starter_tools, state, store, surface_parts, trim_mesh)
 from .core import (attachments, buttons, cloth_scale, curves, document, drape, editing, fabrics, folding, hardware, lines,
-                   mirroring, pins, puckering, sewing, starter_jacket, starter_shirt, starters,
+                   mirroring, pins, puckering, sewing, starter_jacket, starters,
                    stitches, tacks, trims)
 from .core.document import Guide, Interfacing, Placement, Span
 from examples.outfit_common import (close_ring, current, empty_folder, facing, fitted_frame, front_view,
@@ -263,6 +263,12 @@ def turn_facings(root, g):
     for item in folds:
         turn = folding.Turn(g, mesh, xyz, [item])
         xyz = turn.shape(folding.signed(g, item), turn.gap)
+    # Bring the shoulders and turned lapels under the collar together.
+    for guide in g.guides:
+        if guide.name == "Jacket":
+            panels = [i for i, pid in enumerate(mesh.pieces) if g.piece(pid).placement.guide == guide.id]
+            own = np.isin(mesh.vertex_piece, panels)
+            xyz[own] -= .67 * starter_jacket.shoulder_bend(guide, xyz[own])
     shape_object.show(root, mesh, xyz)
     # Reset starts with the lapels open. Leave room between their tips.
     for p in g.pieces:
@@ -353,30 +359,51 @@ def belt(placement="guides"):
 
 
 def collar(g, left, back, right, leather):
-    # Cut an annular sector. A longer outer edge opens the stand
-    # behind the ears without any pressure.
+    # Walk from the top of the left roll to the top of the right roll.
     neck = [Span(left.outline[4].id, 1, 0), Span(back.outline[5].id, 1, 0),
             Span(back.outline[4].id, 1, 0), Span(right.outline[4].id)]
-    half = sewing.side_length(g, neck) / 2
-    radius, height = .31, .158
-    base = starter_shirt._sector_arc(-half, half, radius, 0, widening=True)
-    top = starter_shirt._sector_arc(half, -half, radius, height, widening=True)
-    outline = [base, np.array([base[-1], top[0]]), top, np.array([top[-1], base[0]])]
-    stand, _ = starters._build_piece(g, "High stand", outline, keep_origin=True)
-    stand.fabric = leather
-    stand.layer = 4
-    stand.interfacing = Interfacing(2, 28)
-    stand.particle_distance = .016
-    r = .122
-    guide = Guide(g.new_id('guide'), "Raised collar", (0, .036, 1.642), (1, 0, 0, 0),
-                  height * math.sqrt(1 - (r/radius)**2), r, r*(1 + height/radius))
+    front_length = sewing.side_length(g, neck[:1])
+    back_length = sewing.side_length(g, neck[1:2])
+
+    # Drop just 5.2 mm from center back to the shoulder. Continue straight
+    # along the tangent so the ends stand up as the neck curves forward.
+    width, drop = .11527, .0052
+    base = np.array([(0, 0), (width/3, 0), (2*width/3, -drop/3), (width, -drop)])
+    base *= back_length / curves.length(base)
+    along = curves.tangent(base, 1.)
+    up = np.array([-along[1], along[0]])
+    roll = base[-1] + front_length * along
+    point = roll + .010 * along + .038 * up
+    shoulder = base[-1] + .066 * up
+    height = .074 / math.cos(math.radians(6))
+    half = [base, np.array([base[-1], roll]), np.array([roll, point]),
+            np.array([point, point + (-.036, .014), shoulder + (.042, -.0105), shoulder]),
+            np.array([shoulder, shoulder + (-.042, .0105), (.047, height), (0, height)])]
+    mirror = [edge[::-1] * (-1, 1) for edge in reversed(half)]
+    outline = mirror[-2:] + half + mirror[:-2]
+    piece, _ = starters._build_piece(g, "Turned-up collar", outline, symmetric=True, keep_origin=True)
+    piece.fabric = g.default_fabric
+    piece.layer = 4
+    piece.interfacing = Interfacing(2, 24)
+    piece.particle_distance = .013
+
+    # The linked fronts and symmetric pieces repeat the marks on the other side.
+    for edge in (piece.outline[1], back.outline[4]):
+        lines.add_notch(g, edge.id, 1 - .005 / back_length)
+        lines.add_notch(g, edge.id, 0.)
+    lines.add_notch(g, piece.outline[0].id, .020 / front_length)
+    lines.add_notch(g, left.outline[4].id, 1 - .020 / front_length)
+    sewing.add_seam(g, [Span(e.id) for e in piece.outline[:4]], neck)
+    # Leave both short ends free above the revers.
+    stitch(g, piece.outline[4:], .009)
+    bind(g, piece.outline[4:], leather)
+
+    axis = next(guide for guide in g.guides if guide.name == "Neck")
+    origin = Vector(axis.location) + Quaternion(axis.rotation) @ Vector((0, 0, axis.length))
+    guide = Guide(g.new_id("guide"), "Collar", tuple(origin), axis.rotation, height, .102, .102)
     g.guides.append(guide)
-    stand.placement = Placement(guide=guide.id, around=math.pi/2)
-    seam = sewing.add_seam(g, [Span(stand.outline[0].id)], neck)
-    folding.set_fold(g, [seam.id], math.radians(23), "valley")
-    stitch(g, stand.outline[1:], .009)
-    bind(g, stand.outline[1:], leather)
-    return stand
+    piece.placement = Placement(guide=guide.id, around=math.pi/2, height=.082)
+    return piece
 
 
 def bind(g, edges, leather, width=.006):
@@ -424,7 +451,7 @@ def jacket(placement="guides"):
         if p.name.endswith("Sleeve"):
             p.fabric = rib
             # Keep the sleeve cap away from the inner armhole while sewing.
-            p.placement.height += .26
+            p.placement.height += .25
         if p.name.endswith("Cuff"):
             p.fabric = straps.id
             p.particle_distance = .013
@@ -439,14 +466,23 @@ def jacket(placement="guides"):
     crease = lines.add_line(g, cuff.id, [(cuff.outline[1].id, 90/192),
                                          (cuff.outline[3].id, 102/192)])
     folding.set_fold(g, [crease], math.radians(165), "valley")
-    for guide in g.guides:
-        if guide.name.endswith("Cuff"):
-            # Leave room to turn the open cuff without catching the hand.
-            axis = Quaternion(guide.rotation) @ Vector((0, 0, 1))
-            across = Quaternion(guide.rotation) @ Vector((0, 1, 0))
-            side = 1 if guide.name.startswith("Left") else -1
-            guide.location = tuple(Vector(guide.location) + .027 * axis + .025 * side * across)
-            guide.start_radius = guide.end_radius = .097
+    guides = {guide.id: guide for guide in g.guides}
+    for side, arm, band in ((1, sleeve, cuff), (-1, other_sleeve, other_cuff)):
+        tube = guides[arm.placement.guide]
+        ring = guides[band.placement.guide]
+        rotation = Quaternion(ring.rotation)
+        axis = rotation @ Vector((0, 0, 1))
+        across = rotation @ Vector((0, 1, 0))
+        # Unbunch the sleeve above the cuff without running the hem
+        # onto the hand. Keep the stand-in guides close at the cursor.
+        advance = .027
+        if placement == "guides":
+            reach = (Vector(ring.location) - Vector(tube.location)).dot(axis)
+            advance = max(advance, min(.085, .49 - reach))
+        ring.location = tuple(Vector(ring.location) + advance * axis + .019 * side * across)
+        # Tip both open cuffs towards the fingers for Reset.
+        ring.rotation = tuple(rotation @ Quaternion((1, 0, 0), -side * math.radians(7)))
+        ring.start_radius = ring.end_radius = .085
     # Take out the rib knit fullness at the sleeve hem.
     for i in (0, 1):
         x, y = sleeve.points[sleeve.outline[i].start]
@@ -462,6 +498,8 @@ def jacket(placement="guides"):
     editing.set_curved(g, skirt, True)
     editing.set_handles(g, skirt, (.005, -.114), (-.083, .068))
     back.placement.location = (0, .096, .039)
+    roll_mark = .025 / curves.length(editing.edge_curve(left, left.outline[5]))
+    lines.add_notch(g, left.outline[5].id, roll_mark)
     flaps = []
     for side, p in ((1, left), (-1, right)):
         p.placement.location = (0, -.058, .039)
@@ -471,14 +509,15 @@ def jacket(placement="guides"):
         stitch(g, [p.outline[0]], .004)
         tip = (side * .036, .157)
         flap = lapel(g, p, p.outline[5], [tip], p.name.replace("Front", "Revers"), 155, g.default_fabric)
+        lines.add_notch(g, flap.outline[0].id, roll_mark)
         flap.interfacing = Interfacing(2, 24)
         tacks.add(g, flap.id, (side * -.188, .155), p.id, (side * .020, .155))
         flaps.append(flap)
         bind(g, flap.outline[1:], leather)
         stitch(g, flap.outline[1:], .009)
-    stand = collar(g, left, back, right, leather)
+    neck = collar(g, left, back, right, leather)
     shape_sides(g, left, right, back)
-    arrange(g, [[right, back, left], [other_sleeve, stand, sleeve],
+    arrange(g, [[right, back, left], [other_sleeve, neck, sleeve],
                 [other_cuff, *flaps, cuff]])
     return place(g, frame, scale)
 
@@ -575,7 +614,7 @@ def fittings(root, meshes):
 
 def support(root):
     # Let the shoulders settle before adding the strap weight and
-    # pinning the fronts and stand. Leave the frog closures open.
+    # pinning the fronts. Leave the frog closures open.
     g = store.load(root)
     scale = size(g)
     # Refit the loops between the lapel roll and the bend at the hip.
@@ -591,7 +630,6 @@ def support(root):
     clasps = [h for h in cuff.hardware if h.name == "Clasp"]
     for h, y in zip(clasps, weave.STRAPS):
         hardware.set_part(g, h.id, position=(h.position[0], y*scale), scale=(.89*scale, .78*scale, .89*scale))
-    stand = next(p for p in g.pieces if p.name == "High stand")
     for side, p in zip((1, -1), g.pieces[:2]):
         # Firm up the fronts to carry the loops without curling the binding.
         p.interfacing = Interfacing(1.5, 15)
@@ -604,9 +642,6 @@ def support(root):
                            (-.058, -.21, (.108, -.128, 1.115))):
             pins.add(g, p.id, (side*x*scale, y*scale), hold="body",
                      target=(side*goal[0]*scale, goal[1]*scale, goal[2]*scale), radius=.006*scale)
-        # Hold the back of the stand upright as the fronts come together.
-        pins.add(g, stand.id, (-side * .075 * scale, .128 * scale), hold="body",
-                 target=(side * .064*scale, .14*scale, 1.703*scale), radius=.012*scale)
     store.save(root, g)
 
 
