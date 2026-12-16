@@ -588,8 +588,14 @@ All three fields are required when `layer` is present.
   Extension attachment weight accessors are allowed.
 - Exactly one UV map for the cloth. Untextured parts may omit UVs.
 - No glTF extensions other than `SANSAR_cloth`.
-- Materials: no alpha blending (opaque or alpha clip only), and normal map
-  strength must be 1.
+- Materials:
+  - no alpha blending (opaque or alpha clip only)
+  - normal map strength must be 1
+  - occlusion strength within 0..1
+  - every texture reference points to an existing texture and uses `TEXCOORD_0`
+  - no emission combined with alpha clip, because Sansar has no emissive
+    alpha-clip material; emission means an `emissiveTexture` or any
+    `emissiveFactor` above 0
 
 Image limits cover the entire file. DesignBlender warns by material name
 and simplifies unsupported hardware materials before writing.
