@@ -571,7 +571,7 @@ All three fields are required when `layer` is present.
 | Cloth render vertices | 300,000 |
 | Cloth triangles | 1..100,000 |
 | Parts | 0..256 unique nodes |
-| Part triangles | 100,000 total, counting every instance separately |
+| Part triangles | 10,000 total, counting every instance separately |
 | Primitives (render materials) | 1..256 per mesh |
 | Images | 8, PNG or JPEG, each ≤ 8192 × 8192, 64 Mpx total |
 | Fabrics, pieces | 1..256 each |

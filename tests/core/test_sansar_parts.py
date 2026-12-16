@@ -239,7 +239,7 @@ class PartsTest(unittest.TestCase):
         records[1]['node'] = 2
         g.doc['nodes'].append(dict(mesh=1))
         g.doc['scenes'][0]['nodes'].append(2)
-        g.doc['meshes'][1]['primitives'][0]['indices'] = g.accessor([0, 1, 2]*50001, component=5123)
-        reject(g, '100,000 part')
+        g.doc['meshes'][1]['primitives'][0]['indices'] = g.accessor([0, 1, 2]*5001, component=5123)
+        reject(g, '10,000 part')
         records *= 129
         reject(g, '256')

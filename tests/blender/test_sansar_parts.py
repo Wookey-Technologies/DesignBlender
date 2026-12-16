@@ -464,25 +464,25 @@ class PartExportTest(unittest.TestCase):
         source = source_mesh(2000).data
         source.uv_layers.remove(source.uv_layers[0])
         key = hardware_mesh.link_mesh(self.root, self.g, source)
-        for i in range(26):
+        for i in range(3):
             item = hardware.add(self.g, self.panel.id, key, (.03 + .03 * (i % 5), .04 + .04 * (i // 5)))
         store.save(self.root, self.g)
         # The originals exceed the cap but the default light copies fit.
         report = {}
         self.export(part_report=report)
-        self.assertEqual(report['total'], 26 * 148)
-        self.assertEqual(len(self.ext['parts']), 26)
+        self.assertEqual(report['total'], 3 * 148)
+        self.assertEqual(len(self.ext['parts']), 3)
         # Now keep all 3,996 triangles per copy to exercise the file limit.
         source.designblender_part_target = 4000
         self.path.write_bytes(b'existing garment')
-        with self.assertRaisesRegex(sansar_export.ExportError, '100,000'):
+        with self.assertRaisesRegex(sansar_export.ExportError, 'The limit is 10,000'):
             self.export()
         self.assertEqual(self.path.read_bytes(), b'existing garment')
         state.selection.clear()
         state.selection.add(item.id)
         bpy.ops.designblender.sansar_parts(group='HARDWARE', mode='BAKED')
         self.export()
-        self.assertEqual(len(self.ext['parts']), 25)
+        self.assertEqual(len(self.ext['parts']), 2)
         self.assertEqual(len(self.doc['meshes']), 2)
         self.assertNotIn('TEXCOORD_0', self.doc['meshes'][1]['primitives'][0]['attributes'])
 

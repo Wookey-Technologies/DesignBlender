@@ -2257,7 +2257,7 @@ outside the format's limits.
 DesignBlender checks the GLB before writing. An invalid export leaves an
 existing file alone. The limits are **50,000 simulation points** and
 **100,000 cloth triangles**. Increase particle spacing if the garment exceeds
-them. A separate limit allows **256 parts** and **100,000 part triangles**
+them. A separate limit allows **256 parts** and **10,000 part triangles**
 in total. Each copy counts. Bake or remove copies to reduce the number of
 parts. Simplifying a mesh reduces its triangles only. All images share the
 same budget of eight images and 64 megapixels.
