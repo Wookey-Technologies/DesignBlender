@@ -352,6 +352,47 @@ class AnimationBodyTest(unittest.TestCase):
         job.close('Timed out')
         self.fail('Animation timed out')
 
+    def test_settled_surface_stitch_does_not_hold_up_a_recording(self):
+        from designblender.blender import simulate
+        from designblender.blender.delaunay import cdt
+        from designblender.core import document, editing, lines, meshing, pins, sewing
+        from designblender.solver.sewing import seam_gaps
+
+        g = document.new_garment('Pocket')
+        g.particle_distance = .04
+        base = editing.add_rectangle(g, 'Support', (-.09, -.09), (.09, .09))
+        lines.add_line(g, base.id, [(-.03, 0), (.03, 0)])
+        patch = editing.add_rectangle(g, 'Patch', (-.03, 0), (.03, .06))
+        editing.add_rectangle(g, 'Loose panel', (.3, 0), (.36, .06))
+        line = g.piece(base.id).lines[0].edges[0]
+        sewing.add_seam(g, [sewing.edge_span(patch.outline[0].id, 0)], [sewing.edge_span(line.id, 0)])
+        g.piece(base.id).state = 'frozen'
+        gap = meshing.build(g, cdt).chains[0].gap
+        pins.add(g, patch.id, (0, -.028), target=(0, .002, 1 + gap + .06), radius=.03)
+        scene = bpy.context.scene
+        root = scene.designblender.garment = store.create(bpy.context, g)
+        mesh = meshing.build(store.load(root), cdt)
+        points = np.column_stack((mesh.rest, np.ones(len(mesh.rest))))
+        for i, piece in enumerate(mesh.pieces):
+            points[mesh.vertex_piece == i, :2] += g.piece(piece).layout.position
+        points[mesh.vertex_piece == 1, 2] += gap
+        obj = shape_object.show(root, mesh, points)
+        settings = scene.designblender_simulation
+        settings.gravity, settings.floor = False, True
+        result = simulate.run_to_settled(bpy.context, max_steps=600)
+        self.assertTrue(result['settled'], result)
+        self.assertEqual(result['open_seams'], 0)
+
+        settings.gravity = True
+        settings.start_frame, settings.end_frame = 1, 10
+        job = animation.Job(bpy.context)
+        self.assertIn('Animation complete', self.finish(job))
+        first, last = (animation_cache.positions(obj, frame) for frame in (1, 10))
+        measure = seam_gaps(job.combined, job.combined.seam_info, [0])
+        self.assertTrue(.001 < measure.measure(first).widest < .002)
+        loose = mesh.vertex_piece == 2
+        self.assertLess(last[loose, 2].mean(), first[loose, 2].mean() - .001)
+
     def test_first_recording_follows_an_unbaked_falling_body(self):
         from designblender.core import document, editing, pins
         scene = bpy.context.scene

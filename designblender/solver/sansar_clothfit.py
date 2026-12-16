@@ -10,9 +10,10 @@ import numpy as np
 
 from . import SolverError, components
 from ..core import cloth_scale
+from ..core.seam_clearance import TOUCH
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 46  # must equal dbs_version() in native/capi.cpp
+_VERSION = 47  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None
@@ -70,6 +71,7 @@ def _load():
             ("release", None, [session]),
             ("positions", ct.c_int, [session, array]),
             ("sewn", ct.c_int, [session]),
+            ("finish_sewing", ct.c_int, [session, real]),
             ("motion", real, [session]),
         ):
             function = getattr(library, "dbs_" + name)
@@ -203,6 +205,8 @@ class _Simulation:
 
     def __init__(self, data, bodies, gravity, floor, animation=False, threads=0):
         self._sewing = None
+        self._conflict = False
+        self._weld_motion = None
         if len(data.triangles) == 0:
             raise SolverError("The garment has no cloth to simulate.")
         fabric_ids = _array(data.triangle_fabric, np.uint32, len(data.triangles))
@@ -286,9 +290,22 @@ class _Simulation:
                 edges = _array(list(data.folds), np.uint32, len(data.folds), 2)
                 angles = _array(list(data.folds.values()), np.float64, len(data.folds))
                 self._call("set_folds", edges.ctypes.data, angles.ctypes.data, len(edges))
+            if not animation and data.seams:
+                from .sewing import Progress
+                self._sewing = Progress(data, unit)
+                self._conflict = self._sewing.measure.conflicting_locks(data.positions, data.locked, TOUCH * unit)
             angles = _array(data.seam_angles or [0.0] * len(data.seams), np.float64, len(data.seams))
-            for (a, b), angle in zip(data.seams, angles):
+            for i, ((a, b), angle) in enumerate(zip(data.seams, angles)):
                 a, b = _array(a, np.uint32, len(a)), _array(b, np.uint32, len(a))
+                # A clamp can hold just the end of a seam apart. Sew the
+                # free span, but keep measuring the entire authored seam.
+                if self._conflict and not (data.seam_info and data.seam_info[i].gap):
+                    fixed = data.locked[a] & data.locked[b]
+                    apart = fixed & (np.linalg.norm(positions[a] - positions[b], axis=1) > TOUCH)
+                    span = np.flatnonzero(~apart)
+                    if len(span) >= 2 and not fixed.all():
+                        run = slice(span[0], span[-1] + 1)
+                        a, b = a[run], b[run]
                 self._call("add_seam", a.ctypes.data, b.ctypes.data, len(a), angle)
             if bodies:
                 for hold in data.holds:
@@ -310,9 +327,13 @@ class _Simulation:
                 self._add_tack(tack, bodies)
             self._call("start_animation" if animation else "start", float(gravity),
                        -np.inf if floor is None else floor / unit, radius)
+            self._frozen = data.positions[data.locked] if data.seams and locked.any() else None
+            if self._frozen is not None:
+                self._check_frozen()
             self._pin_bindings = {}
             if animation:
                 from .moving import Motion
+                self._frozen = None  # Frozen pieces now follow the animated body.
                 self._motion = Motion(data, bodies, self._clearance, unit)
                 self._matrix = np.eye(4)
                 self._radius = hold_radius * unit
@@ -321,9 +342,6 @@ class _Simulation:
                         self._pin_bindings[pin.id] = pin.target + pin.offsets, binding
             if data.pins:
                 self.set_pins(data.pins)
-            if not animation and data.seams:
-                from .sewing import Progress
-                self._sewing = Progress(data, unit)
         except SolverError as error:
             self.close()
             # An arrangement crossing can be far from every sewn-on piece.
@@ -395,9 +413,29 @@ class _Simulation:
         self._call("set_iterations", iterations)
 
     def step(self, seconds):
+        before = None
+        if self._sewing is not None:
+            # The runner delivers grabs and other edits between steps.
+            # Let them cancel a retry queued by the previous step.
+            before = self._sewing.finish(self.sewn, self._finish_sewing, conflict=self._conflict)
         self._call("step", seconds)
         if self._sewing is not None:
-            self._sewing.update(seconds, self.positions, self.sewn)
+            if self._conflict or (before is not None and self._frozen is not None):
+                self._check_frozen()
+            self._sewing.observe(seconds, self.positions, self.sewn)
+        # The ordinary step measures from the already welded positions.
+        self._weld_motion = None if before is None else np.linalg.norm(self.positions() - before, axis=1).max()
+
+    def _finish_sewing(self, limit):
+        self._call("finish_sewing", limit)
+
+    def _check_frozen(self):
+        # Startup and ordinary steps can also join close edges. Discard a
+        # conflicting weld before any changed points reach the garment.
+        delta = self._read_positions()[self._steam_data.locked] - self._frozen
+        if (np.linalg.norm(delta, axis=1) > TOUCH * self._unit).any():
+            self.close()
+            raise SolverError("Sewing would move frozen cloth. Unfreeze the pieces or align their edges.")
 
     def hang(self, iterations):
         self._call("hang", iterations)
@@ -478,6 +516,13 @@ class _Simulation:
         return self._library.dbs_animation_refusals(self._session)
 
     def positions(self):
+        result = self._read_positions()
+        if self._frozen is not None:
+            # Keep the exact stored points even across a rounded corner.
+            result[self._steam_data.locked] = self._frozen
+        return result
+
+    def _read_positions(self):
         result = np.empty((self._count, 3))
         self._call("positions", result.ctypes.data)
         if self._unit != 1:
@@ -485,9 +530,11 @@ class _Simulation:
         return result
 
     def sewn(self):
-        return bool(self._session and self._library.dbs_sewn(self._session))
+        return bool(self._session and not self._conflict and self._library.dbs_sewn(self._session))
 
     def motion(self):
+        if self._session and self._weld_motion is not None:
+            return float(self._weld_motion)
         return self._library.dbs_motion(self._session) * self._unit if self._session else 0.0
 
     def set_gravity(self, gravity):
