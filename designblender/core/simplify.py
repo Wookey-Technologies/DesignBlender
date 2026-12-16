@@ -100,13 +100,14 @@ def cross(a, b):
     return a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
 
 
-def levels(surface, targets, tolerance=np.inf, *, locked=None):
+def levels(surface, targets, tolerance=np.inf, *, locked=None, rigid=False):
     """Reduce to each target in turn, as a generator of progress from 0 to 1.
 
     Returns one Surface per target. Tolerance limits how far a step may move
     the surface, in meters. A level keeps more triangles than asked
     when no more can go without breaking a seam, an open edge or a chart.
     Locked vertices stay in place, for example where cloth touches a body.
+    Rigid parts can move a curved UV outline but must keep the chart splits.
     """
     vertex, flat = surface.vertex, surface.flat
     center = surface.points[:, :3].mean(axis=0)
@@ -139,7 +140,8 @@ def levels(surface, targets, tolerance=np.inf, *, locked=None):
     share = .25  # part of the possible steps to look at, from the least harmful
     for target in targets:
         while total > target:
-            step = _step(tris, vertex, flat, points, shape, outline, price, rim, share, total - target, tolerance, locked)
+            step = _step(tris, vertex, flat, points, shape, outline, price, rim, share, total - target,
+                         tolerance, locked, rigid)
             if step is None:
                 if share == 1:
                     break
@@ -169,7 +171,7 @@ def _feature(tris, edge, uses, where):
     return (np.bincount(edge, differs, minlength=len(uses)) > 0) | (uses != 2)
 
 
-def _step(tris, vertex, flat, points, shape, outline, price, rim, share, wanted, tolerance, locked):
+def _step(tris, vertex, flat, points, shape, outline, price, rim, share, wanted, tolerance, locked, rigid):
     v = vertex[tris]
     pairs, edge, uses, where = edges(v)
     feature = _feature(tris, edge, uses, where)
@@ -183,7 +185,13 @@ def _step(tris, vertex, flat, points, shape, outline, price, rim, share, wanted,
     source = np.r_[pairs[:, 0], pairs[:, 1]]
     goal = np.r_[pairs[:, 1], pairs[:, 0]]
     number = np.tile(np.arange(len(pairs)), 2)
-    allowed = ~crowded[source] & ((lines[source] == 0) | (lines[source] == 2) & feature[number])
+    allowed = (lines[source] == 0) | (lines[source] == 2) & feature[number]
+    if rigid:
+        # A UV sphere can split at the pole alone. Slide a continuous
+        # ring vertex along an unsplit edge, leaving each pole UV intact.
+        single = np.bincount(vertex, minlength=count) == 1
+        allowed |= (lines[source] == 1) & single[source] & ~feature[number]
+    allowed &= ~crowded[source]
     if locked is not None:
         allowed &= ~locked[source]
     source, goal, number = source[allowed], goal[allowed], number[allowed]
@@ -206,12 +214,14 @@ def _step(tris, vertex, flat, points, shape, outline, price, rim, share, wanted,
             return None
     border_error = _measure(outline[from_corner], flat[to_corner])
     cost += np.bincount(row, border_error, minlength=len(source))
-    # A small budget must not pull a hem corner across the pattern.
-    limit = (np.ptp(flat, axis=0).max() * .001)**2
-    weight = outline[from_corner, 0] + outline[from_corner, 3]
-    border_ok = np.bincount(row, border_error > limit * weight + 1e-25, minlength=len(source)) == 0
-
-    chosen = np.flatnonzero(border_ok)
+    if rigid:
+        chosen = np.arange(len(source))
+    else:
+        # A small budget must not pull a hem corner across the pattern.
+        limit = (np.ptp(flat, axis=0).max() * .001)**2
+        weight = outline[from_corner, 0] + outline[from_corner, 3]
+        border_ok = np.bincount(row, border_error > limit * weight + 1e-25, minlength=len(source)) == 0
+        chosen = np.flatnonzero(border_ok)
     chosen = chosen[np.argsort(cost[chosen], kind='stable')[:max(64, int(np.ceil(len(cost) * share)))]]
     # The two ends may share only the neighbors across the closing triangles.
     around = _Table(count, np.r_[pairs[:, 0], pairs[:, 1]], np.r_[pairs[:, 1], pairs[:, 0]])
@@ -238,6 +248,9 @@ def _step(tris, vertex, flat, points, shape, outline, price, rim, share, wanted,
     r, t = by_vertex.expand(source[chosen])
     stays = (v[t] != goal[chosen][r][:, None]).all(axis=1)
     surviving = np.bincount(r, stays, minlength=len(chosen)) > 0
+    if rigid:
+        # Never join two chart corners, or send one corner to two targets.
+        surviving &= (first[0] == last[0]) == (first[1] == last[1])
     r, t = r[stays], t[stays]
     old = tris[t]
     new = np.where(old == first[0][r][:, None], first[1][r][:, None],
@@ -252,7 +265,11 @@ def _step(tris, vertex, flat, points, shape, outline, price, rim, share, wanted,
     p, q = flat[old], flat[new]
     before, after = (cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]) for x in (p, q))
     longest = ((np.roll(q, -1, axis=1) - q)**2).sum(axis=2).max(axis=1)
-    bad |= after * np.sign(before) < _FLATTEST * longest
+    if rigid:
+        # UV strips can be thin. Never flatten or flip a mapped face.
+        bad |= (before != 0) & (after * np.sign(before) <= np.finfo(np.float32).eps * longest)
+    else:
+        bad |= after * np.sign(before) < _FLATTEST * longest
     valid = chosen[(np.bincount(r, bad, minlength=len(chosen)) == 0) & surviving]
     if not len(valid):
         return None

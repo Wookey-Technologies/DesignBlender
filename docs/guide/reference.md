@@ -1650,6 +1650,9 @@ including its materials, UVs and custom normals. Mesh edits appear on every copy
 With rendered modifiers, hardware uses a mesh snapshot that keeps those details.
 Placing the unchanged source again reuses that snapshot. After editing such a
 source, choose **Use Mesh for Selected** to update the selected part.
+Refreshing the same modified source keeps its **Light Mesh** and **Triangle Target**.
+If you turn off all rendered modifiers, the part shares the live mesh's
+settings again. Blender warns if they differ.
 Sources can be used while in Edit Mode. Renaming the source is safe;
 deleting its object keeps the mesh used by the garment. If the mesh datablock
 itself is deleted, a message names the missing hardware and it is skipped.
@@ -2221,23 +2224,26 @@ again. Save the `.blend` to keep these choices across all colorways.
 **Part Budget** starts at **4,000 triangles per garment**. The panel and
 file chooser count each 3D copy and group matching items, heaviest first.
 **Worn together** adds the active garment and the visible garments set
-to **Keep Still** or **Simulate Too**. Aim for a few thousand triangles
-across the outfit. While light meshes are being measured, the panel shows
-their targets. Going over your budget gives a warning naming the heaviest
-items. You can still export within the file limits below.
+to **Keep Still** or **Simulate Too**, including those showing a Finished Mesh.
+Aim for a few thousand triangles across the outfit. For automatic reductions
+the panel estimates the count from the targets until export measures the
+meshes. Edits can bring back the estimate. Going over your budget gives a
+warning naming the heaviest items. You can still export within the file limits below.
 
-To cut the count, reduce **Button Sides** for the garment or select a fitting
+To cut the count, reduce **Button Sides** in **Sansar Export** or select a fitting
 in **Hardware**. The following settings apply to every copy of its source mesh.
 
 - Leave **Light Mesh** empty to simplify a copy at export. **Triangle Target**
   sets the count per copy. At zero, the longest dimension after scaling sets
   the target. Parts under 10, 20 and 40 mm aim for 100, 148 and 256 triangles
-  respectively. Larger parts aim for 512. The exporter warns if keeping the
-  shape or UV seams needs more triangles.
+  respectively. Larger parts aim for 512. To reduce a 148-triangle stud, try
+  entering 80. The exporter warns if keeping the shape, shading or UV seams
+  needs more triangles.
 - To supply your own version, choose a **Light Mesh** with the same local
   origin, orientation and size. This replaces automatic reduction. Give it
   its own materials, UVs and normal map for fine detail. Apply modifiers to
-  the light mesh first. The original stays in the scene and still supplies
+  the light mesh first. If it loses all its faces, export warns and uses
+  **Triangle Target** again. The original stays in the scene and still supplies
   the detail if you switch to **Baked**.
 
 Buttonholes, thread, piping and binding always bake into the cloth.
@@ -2252,8 +2258,9 @@ DesignBlender checks the GLB before writing. An invalid export leaves an
 existing file alone. The limits are **50,000 simulation points** and
 **100,000 cloth triangles**. Increase particle spacing if the garment exceeds
 them. A separate limit allows **256 parts** and **100,000 part triangles**
-in total. Each copy counts. Bake some details or simplify the source meshes
-if needed. All images share the same budget of eight images and 64 megapixels.
+in total. Each copy counts. Bake or remove copies to reduce the number of
+parts. Simplifying a mesh reduces its triangles only. All images share the
+same budget of eight images and 64 megapixels.
 Each flat triangle needs at least **0.015812 mm²** and each fabric
 must be at least **0.1 mm** thick. For a smaller character, check the
 pattern and fabric thickness or keep the Finished Mesh.

@@ -127,6 +127,16 @@ def test_sansar_export_garment_hardware_and_selected_button_set(ui):
     choose('HARDWARE', 'PART')
     yield from panel_picture(ui, hardware_tools.DESIGNBLENDER_PT_hardware, 'hardware-export')
     assert modes() == [False, True, True, True, True]
+    mesh = hardware_mesh.mesh_for(root, buckle)
+    light = mesh.copy()
+    mesh.designblender_light_mesh = light
+    light.clear_geometry()
+    content = panel_content(hardware_tools.DESIGNBLENDER_PT_hardware, ui)
+    assert any('Light Mesh has no faces' in text for text, _, _ in content.labels)
+    assert any('0 sets detail by size' in text for text, _, _ in content.labels)
+    yield from panel_picture(ui, hardware_tools.DESIGNBLENDER_PT_hardware, 'hardware-empty-light')
+    mesh.designblender_light_mesh = None
+    bpy.data.meshes.remove(light)
     state.selection.clear()
     state.selection.update(b.id for b in row[:2])
     check_panel(button_tools.DESIGNBLENDER_PT_buttons)

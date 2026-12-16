@@ -59,12 +59,18 @@ def _same(a, b):
                for u, v in zip(a.uv_layers, b.uv_layers))
 
 
-def link_source(root, garment, source):
+def export_settings(mesh):
+    return mesh.designblender_light_mesh, mesh.designblender_part_target
+
+
+def link_source(root, garment, source, *, previous=None):
     """Keep live meshes, or reuse a snapshot of the rendered modifier result."""
     if source.mode == 'EDIT':
         source.update_from_editmode()
     if not any(m.show_render for m in source.modifiers):
         return link_mesh(root, garment, source.data)
+    # Refresh the selected snapshot without changing other copies of it.
+    refresh = previous and (previous == source.data or previous.get('hardware_source') == source)
     probe = source.copy()
     bpy.context.scene.collection.objects.link(probe)
     try:
@@ -79,8 +85,11 @@ def link_source(root, garment, source):
         try:
             materials = [slot.material.original if slot.material else None for slot in evaluated.material_slots]
             for key, mesh in root.get(MESHES, {}).items():
-                if (isinstance(mesh, bpy.types.Mesh) and mesh.get('hardware_source') == source
-                        and list(mesh.materials) == materials and _same(mesh, data)):
+                if not isinstance(mesh, bpy.types.Mesh) or mesh.get('hardware_source') != source:
+                    continue
+                if refresh and export_settings(mesh) != export_settings(previous):
+                    continue
+                if list(mesh.materials) == materials and _same(mesh, data):
                     return key
         finally:
             evaluated.to_mesh_clear()
@@ -88,6 +97,8 @@ def link_source(root, garment, source):
         for i, material in enumerate(materials):
             mesh.materials[i] = material
         mesh['hardware_source'] = source
+        if refresh:
+            mesh.designblender_light_mesh, mesh.designblender_part_target = export_settings(previous)
         return link_mesh(root, garment, mesh)
     finally:
         bpy.data.objects.remove(probe, do_unlink=True)

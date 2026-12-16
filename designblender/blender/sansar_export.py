@@ -396,7 +396,7 @@ def _part_budget(layout, context):
             box.label(text='Over budget. Simplify or bake.', icon='ERROR')
     box.label(text=f"Worn together: {totals['total']:,} triangles")
     if any(g['estimated'] for g in totals['garments']):
-        box.label(text='Estimating light meshes…')
+        box.label(text='Estimated until export', icon='INFO')
 
 
 class SansarExportSettings(PropertyGroup):

@@ -38,7 +38,7 @@ def nearby(a, b):
     return bool(np.all(low <= other_high + .025) and np.all(other_low <= high + .025))
 
 
-def choices(scene, root):
+def choices(scene, root, *, displayed=False):
     """Return (Empty, mode), inside first. Drawing never writes scene data."""
     others = [(other, shape_object.find(other)) for other in store.roots(scene) if other != root]
     others = [(other, obj) for other, obj in others if obj is not None]
@@ -50,6 +50,10 @@ def choices(scene, root):
     result = []
     for other, obj in others:
         mode = saved.get(other, 'STILL' if own is not None and nearby(own, obj) else 'IGNORE')
+        if displayed:
+            # An outfit budget follows the surface on view, even outside animation.
+            from . import surface_parts
+            obj = surface_parts._source(other)
         result.append((other, mode if visible(other, obj) else 'IGNORE'))
     result.append((root, 'SIMULATE'))
     outside = max(r.designblender_wear_order for r, _ in result) + 1

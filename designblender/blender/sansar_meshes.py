@@ -19,6 +19,7 @@ from . import (game_bake, hardware_mesh, outfit, sansar_choices, sansar_details,
 def _mounts(root, garment, pieces, warnings, *, preview=False):
     """Use the same eligibility rules for the panel, the outfit and the file."""
     spans = sansar_light.preview_spans if preview else {}
+    empty = set()
     for pid in pieces:
         piece = garment.piece(pid)
         for item in piece.hardware:
@@ -28,6 +29,10 @@ def _mounts(root, garment, pieces, warnings, *, preview=False):
             if not source or not source.polygons:
                 warnings.append(f'{item.name} ({piece.name}): missing hardware mesh. The part was skipped.')
                 continue
+            light = source.designblender_light_mesh
+            if light and not light.polygons and source not in empty:
+                empty.add(source)
+                warnings.append(f'Light Mesh {light.name} has no faces. Using Triangle Target for {source.name}.')
             mount = sansar_parts.Mount(item.name, pid, item.position, item.rotation, item.lift, item.scale, item.side)
             yield mount, sansar_light.choice(source, item.scale, spans)
         for item in piece.buttons:
@@ -63,7 +68,7 @@ def _count(root, mounts, warnings, *, preview=False, budget=None):
                 reduced[key] = sansar_light.reduce(source, target)
                 kept = len(reduced[key].faces)
                 if kept > target:
-                    warnings.append(f'{mount.name} needs {kept:,} triangles to keep its shape and UVs. '
+                    warnings.append(f'{mount.name} needs {kept:,} triangles to keep its shape, shading and UVs. '
                                     'Choose a light mesh or bake the item.')
             sources[mount] = reduced[key]
             count = len(reduced[key].faces)
@@ -112,15 +117,14 @@ _read = lru_cache(maxsize=16)(document.loads)
 def part_totals(scene, root, *, exported=None):
     """Garments worn with the active one, in wear order. Skip ignored layers."""
     rows = []
-    for other, mode in outfit.choices(scene, root):
+    for other, mode in outfit.choices(scene, root, displayed=True):
         if mode == 'IGNORE':
             continue
         if other == root and exported is not None:
             rows.append(exported)
             continue
         garment = _read(other[store.PROPERTY])
-        obj = shape_object.find(other)
-        known = set(obj.data[shape_object._MARK]) if obj else set()
+        known = shape_object.piece_ids(other)
         pieces = [p.id for p in garment.pieces if p.state != 'off' and (p.placement or p.id in known)]
         mounts = dict(_mounts(other, garment, pieces, [], preview=exported is None))
         _, row = _count(other, mounts, [], preview=exported is None)

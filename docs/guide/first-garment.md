@@ -225,8 +225,10 @@ at **3D part** for rigid fittings. Choose **Baked** for details that bend
 with the cloth. You can [change individual items](reference.md#sansar-export).
 Thread and buttonholes always bake into the cloth. Check **Worn together**
 for the whole outfit. **Part Budget** warns above 4,000 triangles per
-garment by default. Lower **Button Sides** or the **Triangle Target** in
-**Hardware**, or bake small details to bring the count down.
+garment by default. Reduce **Button Sides** in **Sansar Export**. For a stud
+that costs 148 triangles per copy, try setting **Triangle Target** in
+**Hardware** to 80. Zero chooses the detail by size. To stay within 256
+parts, bake or remove some copies.
 
 **The export has not been tried in the Sansar client.** This walkthrough
 checks the GLB in Blender.

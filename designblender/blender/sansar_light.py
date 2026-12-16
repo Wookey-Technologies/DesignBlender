@@ -8,7 +8,7 @@ from bpy.app.handlers import persistent
 import numpy as np
 
 from ..core import simplify
-from . import game_mesh, state
+from . import game_mesh
 
 
 def triangles(mesh):
@@ -28,7 +28,8 @@ def choice(mesh, scale, spans):
             points = game_mesh._array(mesh.vertices, 'co', 3, np.float32)
             spans[key] = np.ptp(points, axis=0)
         # Use the longest mounted dimension, including nonuniform scales.
-        size = max(spans[key] * np.abs(scale))
+        # Round away float32 noise in both the coordinates and the scale.
+        size = round(float(max(spans[key] * np.abs(scale))), 7)
         target = (100, 148, 256, 512)[np.searchsorted((.01, .02, .04), size, side='right')]
     return mesh, target if target < count else 0
 
@@ -41,6 +42,7 @@ class Reduced:
     slots: np.ndarray
     smooth: np.ndarray
     uvs: tuple
+    normals: np.ndarray | None
 
     def build(self):
         mesh = game_mesh.build(self.source.name, self.points, self.faces, self.uvs)
@@ -49,6 +51,16 @@ class Reduced:
         mesh.polygons.foreach_set('material_index', self.slots)
         mesh.polygons.foreach_set('use_smooth', self.smooth)
         mesh.update()
+        if self.normals is not None:
+            # Store vectors directly. Packing split normals again in the
+            # new face frames loses precision near the back of a face.
+            normals = self.normals.copy()
+            if not self.source.has_custom_normals:
+                flat = ~self.smooth.repeat(3)
+                normals[flat] = game_mesh._array(mesh.corner_normals, 'vector', 3, np.float32)[flat]
+            attr = mesh.attributes.new('custom_normal', 'FLOAT_VECTOR', 'CORNER')
+            attr.data.foreach_set('vector', normals.ravel())
+            mesh.update()
         return mesh
 
 
@@ -65,11 +77,28 @@ def reduce(mesh, target):
         # Measure UV error at the scale of the part, in meters.
         flat = uv.astype(float) * (np.ptp(points, axis=0).max() / max(np.ptp(uv, axis=0).max(), 1e-12))
     charts = (slots * 2 + smooth).repeat(3)
+    normals = None
+    if mesh.has_custom_normals or (smooth.any() and 'sharp_edge' in mesh.attributes):
+        normals = game_mesh._array(mesh.corner_normals, 'vector', 3, np.float32)[loops.ravel()]
+        # Flat faces need no split unless the maker supplied normals.
+        splits = normals.copy()
+        if not mesh.has_custom_normals:
+            splits[~smooth.repeat(3)] = 0
+        elif not smooth.all() and mesh.attributes['custom_normal'].data_type == 'INT16_2D':
+            # On flat faces Blender packs the same normal in different
+            # frames. Ignore sub-degree differences from that conversion.
+            _, first, at = np.unique(vertices.ravel(), return_index=True, return_inverse=True)
+            reference = normals[first][at]
+            same = ~smooth.repeat(3) & ((normals * reference).sum(axis=1) > np.cos(np.deg2rad(1)))
+            splits[same] = reference[same]
+        charts = np.column_stack((charts, splits))
     original = _corners(points, vertices, charts, flat, slots, target)
+    _counts[mesh.session_uid, target] = len(original)
     faces = original[:, 0] // 3
     used, indices = np.unique(vertices.ravel()[original], return_inverse=True)
     return Reduced(mesh, points[used], indices.reshape(-1, 3), slots[faces], smooth[faces],
-                   ((layer.name, uv[original]),) if layer else ())
+                   ((layer.name, uv[original]),) if layer else (),
+                   normals[original.ravel()] if normals is not None else None)
 
 
 def _corners(points, vertices, charts, flat, slots, target):
@@ -85,68 +114,22 @@ def _corners(points, vertices, charts, flat, slots, target):
     one = np.ones(len(vertices))
     ids = vertices.ravel()
 
-    def collapse(uv, relax=False):
-        corners, first = simplify.corners(ids, charts, uv)
-        layout = np.zeros((len(first), 2)) if relax else uv[first]
-        surface = simplify.Surface(corners.reshape(-1, 3), ids[first], layout, points, one, one * 0, one)
-        reduced, = game_mesh._finish(simplify.levels(surface, [target], locked=locked))
-        return first[reduced.triangles], ids[first]
-
-    original, distinct = collapse(flat)
-    if len(original) <= target or not flat.any():
-        return original
-    # The cloth reducer holds flat outlines nearly fixed. On a curved UV
-    # island allow the boundary to move, still keeping the islands apart.
-    # A pole can have a separate UV for every meridian. Hold it still but
-    # let the surrounding ring lose edges.
-    poles = np.flatnonzero(np.bincount(distinct) > 2)
-    locked[poles] = True
-    shared = flat.copy()
-    at_pole = np.isin(ids, poles)
-    shared[at_pole] = 0
-    relaxed, _ = collapse(shared, relax=True)
-    if len(relaxed) >= len(original):
-        return original
-    choices = {}
-    for i in np.flatnonzero(at_pole):
-        choices.setdefault((ids[i], charts[i]), []).append(i)
-    # Pick the pole UV nearest the other two corners in this chart.
-    for row, col in zip(*np.nonzero(at_pole[relaxed])):
-        i = relaxed[row, col]
-        edge = relaxed[row, [(col + 1) % 3, (col + 2) % 3]]
-        candidates = choices[ids[i], charts[i]]
-        delta = flat[candidates] - flat[edge].mean(axis=0)
-        relaxed[row, col] = candidates[np.argmin((delta**2).sum(axis=1))]
-    return relaxed
+    # Keep even small splits in the render UVs and corner normals distinct.
+    key = np.column_stack((ids, charts, flat))
+    _, first, corners = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    surface = simplify.Surface(corners.reshape(-1, 3), ids[first], flat[first], points, one, one * 0, one)
+    reduced, = game_mesh._finish(simplify.levels(surface, [target], locked=locked, rigid=True))
+    return first[reduced.triangles]
 
 
-# Panel drawing can show the targets immediately. Measure difficult meshes
-# after drawing, without creating scene objects or keeping Blender references.
+# Preview targets until export has measured the mesh. A reduction can take
+# seconds, even if it runs in a timer after the panel has finished drawing.
 preview_spans = {}
 _counts = {}
-_pending = set()
 
 
 def preview(mesh, target):
-    key = mesh.session_uid, target
-    if key not in _counts:
-        _pending.add(key)
-        if not bpy.app.timers.is_registered(_measure):
-            bpy.app.timers.register(_measure, first_interval=.2)
-    return _counts.get(key)
-
-
-def _measure():
-    uid, target = _pending.pop()
-    mesh = next((m for m in bpy.data.meshes if m.session_uid == uid), None)
-    if mesh and triangles(mesh) > target and not mesh.is_editmode:
-        _counts[uid, target] = len(reduce(mesh, target).faces)
-        state.redraw(bpy.context)
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type == 'FILE_BROWSER':
-                    area.tag_redraw()
-    return .01 if _pending else None
+    return _counts.get((mesh.session_uid, target))
 
 
 @persistent
@@ -164,9 +147,6 @@ def _changed(scene, graph):
 def clear(*_):
     preview_spans.clear()
     _counts.clear()
-    _pending.clear()
-    if bpy.app.timers.is_registered(_measure):
-        bpy.app.timers.unregister(_measure)
 
 
 def register():

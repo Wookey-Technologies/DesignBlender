@@ -18,10 +18,11 @@ import numpy as np
 import designblender
 from designblender import api, solver
 from designblender.blender import (body, drape_record, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit,
-                                   sansar_meshes, sansar_textures, shape_object, starter_tools, state, store)
+                                   sansar_export, sansar_meshes, sansar_textures, shape_object, starter_tools, state, store)
 from designblender.core import buttons, checks, curves, editing, hardware, polylines, sewing
-from designblender.export import sansar_v3
+from designblender.export import sansar_glb, sansar_v3, sansar_v3_check
 from designblender.solver.moving import Motion
+from blender.test_finished_mesh import flat_panels
 from docs.agents import sample_bodies
 
 CUTS = ("shirt", "trousers", "waistcoat", "belt", "jacket")
@@ -600,6 +601,39 @@ class GothicSuitTest(unittest.TestCase):
                 t, _, inset = curves.nearest(edge, h.position)
                 self.assertTrue(0 < t < 1)
                 self.assertTrue(.029 < inset < .04)
+
+    def test_light_chain_exports_textured_links_with_open_centers(self):
+        garment, root, _ = flat_panels()
+        mesh = self.example["silver"].make()["Links"]
+        key = hardware_mesh.link_mesh(root, garment, mesh)
+        hardware.add(garment, garment.pieces[0].id, key, (.1, .1), "Links")
+        store.save(root, garment)
+        path = self.folder / "chain.glb"
+        sansar_export.export(bpy.context, root, str(path), texture_size=1024)
+        access = sansar_v3_check.read_checked(path.read_bytes())
+        doc = access.doc
+        node, = [n for n in doc["nodes"] if n["name"] == "Links"]
+        prim, = doc["meshes"][node["mesh"]]["primitives"]
+        self.assertEqual(len(access.read(prim["indices"])), 6*3)
+        uv = access.read(prim["attributes"]["TEXCOORD_0"])
+        mat = doc["materials"][prim["material"]]
+        self.assertEqual(mat["alphaMode"], "MASK")
+        self.assertIn("normalTexture", mat)
+        color = mat["pbrMetallicRoughness"]["baseColorTexture"]
+        image = doc["images"][doc["textures"][color["index"]]["source"]]
+        png = self.folder / "links.png"
+        png.write_bytes(sansar_glb.buffer_view_bytes(doc, access.binary, image["bufferView"]))
+        texture = bpy.data.images.load(str(png))
+        self.addCleanup(bpy.data.images.remove, texture)
+        width, height = texture.size
+        pixels = np.empty((height, width, 4), np.float32)
+        texture.pixels.foreach_get(pixels.ravel())
+        # All three quads use the same link on the silver texture.
+        uv[:, 1] = 1 - uv[:, 1]
+        x, y = (uv * (width, height)).astype(int).T
+        alpha = pixels[y.min():y.max(), x.min():x.max(), 3]
+        self.assertLess(alpha[len(alpha)//2, alpha.shape[1]//2], .5)
+        self.assertGreater(alpha.max(), .5)
 
     def test_cuts_fasteners_and_wear_order(self):
         ex = self.example
