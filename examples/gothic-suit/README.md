@@ -146,9 +146,25 @@ to **2048** and **Buttons and hardware default** to **3D part**. Wear the files 
 5. `05-jacket.glb`
 
 The GLBs keep stitches at the fastened buttons and cloth tacks. The buckle,
-studs, buttons and frog toggles are rigid meshes. The frogs use fewer segments
-so all 16 fit within the coat's part triangle limit. Leather edging, thread
-and buttonholes are baked. The fittings carry no extra weight in the GLB.
+studs, buttons and frog toggles are rigid meshes. All 167 parts together
+use **4,956 triangles**. In **Sansar Export**, keep **Button Sides** at 10
+for the shirt and waistcoat. Check **Worn together** for the outfit total.
+
+| Garment | Part triangles |
+| --- | ---: |
+| Shirt | 640 |
+| Trousers | 540 |
+| Waistcoat | 1,248 |
+| Belt | 500 |
+| Jacket | 2,028 |
+
+The scene keeps the full castings for the studio views. Each source links
+to a **Light Mesh** for export. The chain links tilt in alternating directions.
+A shared set of color, normal and metallic-roughness maps carries the chasing
+and the openings in the metalwork. Refitting a frog bends both meshes.
+To see the light versions, import the GLBs together in a new Blender scene.
+
+Leather edging, thread and buttonholes are baked. The fittings carry no extra weight in the GLB.
 To bake an individual fitting, select it in **Hardware** and choose **Baked**
 under **Sansar · Export as**. The chains run
 around the pockets on the trouser fronts. The short groups of links follow

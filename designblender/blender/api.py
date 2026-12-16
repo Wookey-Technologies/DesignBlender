@@ -394,7 +394,7 @@ def render(views=("front", "side", "back", "three_quarter", "pattern"), size=800
 
 
 @_call
-def export_sansar(path, facing):
+def export_sansar(path, facing, part_budget=None):
     context, root = bpy.context, _root()
     obj = shape_object.find(root)
     record = drape_record.read(obj.data) if obj else None
@@ -411,7 +411,10 @@ def export_sansar(path, facing):
     if problems:
         return _reply(dict(findings=findings), problems=problems)
     path = Path(path).expanduser().resolve()
-    warnings = sansar_export.export(context, root, str(path), facing=facing)
+    if part_budget is not None and (type(part_budget) is not int or part_budget < 0):
+        raise ValueError("Use a whole number of part triangles, zero or more")
+    parts = {}
+    warnings = sansar_export.export(context, root, str(path), facing=facing, part_budget=part_budget, part_report=parts)
     ext = sansar_v3_check.check(path.read_bytes())["extensions"]["SANSAR_cloth"]
-    return _reply(dict(schema_version=ext["schemaVersion"], particles=ext["particleCount"]),
+    return _reply(dict(schema_version=ext["schemaVersion"], particles=ext["particleCount"], part_triangles=parts),
                   warnings=warnings, artifacts=[str(path)])

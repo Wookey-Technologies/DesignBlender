@@ -343,12 +343,23 @@ class _HardwarePanel:
                 op.action, op.item_id = 'SELECT', item.id
                 if hardware_mesh.mesh_for(state.root(context), item) is None:
                     layout.label(text='Missing mesh; hardware is skipped', icon='INFO')
-        if selected(g) is None:
+        chosen = selected(g)
+        if chosen is None:
             return
         layout.operator('designblender.hardware_command', text='Use Mesh for Selected').action = 'REPLACE'
         for field in ('x', 'y', 'rotation', 'lift', 'weight'):
             layout.prop(settings, field)
         sansar_choices.draw(layout, context, 'HARDWARE')
+        item = chosen[1]
+        root = state.root(context)
+        mesh = hardware_mesh.mesh_for(root, item)
+        if mesh and not sansar_choices.baked(root, item):
+            layout.label(text='Light Mesh · all copies of ' + mesh.name)
+            layout.prop(mesh, 'designblender_light_mesh', text='')
+            if not mesh.designblender_light_mesh:
+                layout.prop(mesh, 'designblender_part_target')
+                if not mesh.designblender_part_target:
+                    layout.label(text='0 sets detail by size')
         layout.label(text='Shift drag: turn   Ctrl drag: scale')
         row = layout.row(align=True)
         for action, label in (('GROW', 'Larger'), ('SHRINK', 'Smaller'), ('FLIP', 'Flip Side')):

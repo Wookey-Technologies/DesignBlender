@@ -18,7 +18,7 @@ import numpy as np
 import designblender
 from designblender import api, solver
 from designblender.blender import (body, drape_record, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit,
-                                   sansar_textures, shape_object, starter_tools, state, store)
+                                   sansar_meshes, sansar_textures, shape_object, starter_tools, state, store)
 from designblender.core import buttons, checks, curves, editing, hardware, polylines, sewing
 from designblender.export import sansar_v3
 from designblender.solver.moving import Motion
@@ -655,3 +655,11 @@ class GothicSuitTest(unittest.TestCase):
         for root in roots:
             self.assertEqual(list(outfit.choices(bpy.context.scene, root)),
                              [(o, "SIMULATE" if o == root else "STILL") for o in roots])
+        report = sansar_meshes.part_totals(bpy.context.scene, roots[-1])
+        self.assertEqual(len(report["garments"]), 5)
+        self.assertTrue(all(0 < row["triangles"] <= row["budget"] for row in report["garments"]))
+        self.assertEqual(sum(item["count"] for row in report["garments"] for item in row["items"]), 167)
+        self.assertLessEqual(report["total"], 5000)
+        for source in meshes.values():
+            light = source.designblender_light_mesh
+            self.assertLess(len(light.loop_triangles), len(source.loop_triangles))

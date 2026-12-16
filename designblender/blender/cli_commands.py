@@ -128,8 +128,9 @@ command("render", "delivery", "Save square review pictures of the cloth and flat
         method=api.render, topic="exporting")
 command("export.sansar", "delivery", "Write and validate a Sansar V3 garment.",
         [param("path", "path", "Output GLB file."),
-         param("facing", "string", "World direction of the front.", choices=FACING)],
-        "Schema version, particle count and GLB path.", "session fit export cloth.glb -Y",
+         param("facing", "string", "World direction of the front.", choices=FACING),
+         param("part_budget", "integer", "Warn above this many part triangles for this export. Defaults to the garment setting.")],
+        "Schema version, particles, part triangles by item, garment and outfit, and GLB path.", "session fit export cloth.glb -Y",
         method=api.export_sansar, aliases=("export",), topic="exporting")
 
 NAMES = {key: name for name, cmd in COMMANDS.items() for key in [name, *cmd["aliases"]]}
@@ -194,7 +195,8 @@ def validate(cmd, arguments):
         if type(value) not in expected or value == "":
             raise UsageError(f"Expected {kind} for {key}")
         if kind in ("integer", "number"):
-            if value <= 0 or (isinstance(value, float) and not math.isfinite(value)) or (key == "size" and value < 4):
+            if (value < 0 or (value == 0 and key != "part_budget") or (key == "size" and value < 4)
+                    or (isinstance(value, float) and not math.isfinite(value))):
                 raise UsageError(f"Invalid {key}. {p['description']}")
         if p["choices"] and value not in p["choices"]:
             raise UsageError(f"Choose {key} from {', '.join(p['choices'])}")

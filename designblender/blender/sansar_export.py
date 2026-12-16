@@ -10,7 +10,7 @@ import tempfile
 import tomllib
 
 import bpy
-from bpy.props import EnumProperty, PointerProperty, StringProperty
+from bpy.props import EnumProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
@@ -20,7 +20,7 @@ import numpy as np
 from ..core import buttons, colorways, document, layers, meshing, placement
 from ..export import sansar, sansar_glb, sansar_v3, texture_bake
 from ..export.sansar import ExportError
-from . import body, colorway_tools, drape_record, sansar_choices, sansar_meshes, sansar_textures, shape_object, state, store
+from . import body, colorway_tools, drape_record, sansar_choices, sansar_light, sansar_meshes, sansar_textures, shape_object, state, store
 
 
 def read_body_record(root):
@@ -234,7 +234,7 @@ def _write_atomic(filepath, data, *, overwrite=True):
 
 
 def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
-           texture_size=2048, report=None, colorway=None, *, overwrite=True):
+           texture_size=2048, report=None, colorway=None, *, overwrite=True, part_budget=None, part_report=None):
     """Export the garment under `root` to `filepath` as a verified Sansar GLB.
 
     Returns a list of user-facing warnings. Raises ExportError on any failure.
@@ -293,7 +293,9 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         names = ", ".join(p.name for p in left_out)
         warnings.append(f"Left out pieces with no 3D shape: {names}.")
 
-    parts = sansar_meshes.collect(root, garment, mesh, welded, warnings)
+    parts, counts = sansar_meshes.collect(root, garment, mesh, welded, warnings, part_budget)
+    if part_report is not None:
+        part_report.update(sansar_meshes.part_totals(context.scene, root, exported=counts))
     atlas = None
     if textured:
         pieces = [garment.piece(pid) for pid in mesh.pieces]
@@ -370,6 +372,33 @@ def _source_note(layout, context):
     box.label(text="Opacity clips at 50%")
 
 
+def _part_budget(layout, context):
+    root = state.root(context)
+    if root is None:
+        return
+    totals = sansar_meshes.part_totals(context.scene, root)
+    box = layout.box()
+    box.prop(root, 'designblender_part_budget')
+    if any(p.buttons for p in state.garment(context).pieces):
+        box.prop(root, 'designblender_button_sides')
+    for garment in totals['garments']:
+        total, budget = garment['triangles'], garment['budget']
+        row = box.row()
+        row.alert = total > budget
+        row.label(text=garment['name'])
+        row.label(text=f"{total:,} / {budget:,}")
+        for item in garment['items']:
+            row = box.row()
+            row.label(text=item['name'])
+            count = f"{item['count']} × {item['each']:,} = " if item['count'] > 1 else ''
+            row.label(text=f"{count}{item['triangles']:,}")
+        if total > budget:
+            box.label(text='Over budget. Simplify or bake.', icon='ERROR')
+    box.label(text=f"Worn together: {totals['total']:,} triangles")
+    if any(g['estimated'] for g in totals['garments']):
+        box.label(text='Estimating light meshes…')
+
+
 class SansarExportSettings(PropertyGroup):
     colorway: EnumProperty(name='Colorway', items=colorway_tools.export_items)
     facing: EnumProperty(
@@ -426,6 +455,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
         layout = self.layout
         _source_note(layout, context)
         sansar_choices.draw(layout, context)
+        _part_budget(layout, context)
         layout.use_property_split = True
         layout.use_property_decorate = False
         layout.prop(self, "facing")
@@ -464,6 +494,7 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
         layout.prop(context.scene.designblender, "garment", text="")
         _source_note(layout, context)
         sansar_choices.draw(layout, context)
+        _part_budget(layout, context)
         layout.use_property_split = True
         layout.use_property_decorate = False
         settings = context.scene.designblender_sansar
@@ -485,11 +516,30 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_sansar = PointerProperty(type=SansarExportSettings)
+    bpy.types.Object.designblender_part_budget = IntProperty(
+        name='Part Budget', description='Warn above this many 3D part triangles on this garment',
+        min=0, default=4000, soft_max=10000)
+    bpy.types.Object.designblender_button_sides = IntProperty(
+        name='Button Sides', description='Sides around each 3D button on this garment',
+        min=8, default=16, max=24)
+    bpy.types.Mesh.designblender_light_mesh = PointerProperty(
+        type=bpy.types.Mesh, name='Light Mesh', poll=lambda mesh, other: mesh != other and bool(other.polygons),
+        description='Use this local mesh for all 3D copies of this hardware, with its own materials and UVs')
+    bpy.types.Mesh.designblender_part_target = IntProperty(
+        name='Triangle Target', description='Triangles per 3D copy of this mesh. Zero sets the target by size',
+        min=0, default=0, soft_max=1000)
+    sansar_light.register()
     bpy.types.TOPBAR_MT_file_export.append(_export_menu)
 
 
 def unregister():
     bpy.types.TOPBAR_MT_file_export.remove(_export_menu)
+    sansar_light.unregister()
+    sansar_meshes._read.cache_clear()
+    del bpy.types.Mesh.designblender_part_target
+    del bpy.types.Mesh.designblender_light_mesh
+    del bpy.types.Object.designblender_button_sides
+    del bpy.types.Object.designblender_part_budget
     del bpy.types.Scene.designblender_sansar
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

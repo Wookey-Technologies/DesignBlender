@@ -2218,6 +2218,28 @@ again. Save the `.blend` to keep these choices across all colorways.
   Metallic from the active Principled shader or the material's viewport values.
   Images and shader effects on those baked details are lost.
 
+**Part Budget** starts at **4,000 triangles per garment**. The panel and
+file chooser count each 3D copy and group matching items, heaviest first.
+**Worn together** adds the active garment and the visible garments set
+to **Keep Still** or **Simulate Too**. Aim for a few thousand triangles
+across the outfit. While light meshes are being measured, the panel shows
+their targets. Going over your budget gives a warning naming the heaviest
+items. You can still export within the file limits below.
+
+To cut the count, reduce **Button Sides** for the garment or select a fitting
+in **Hardware**. The following settings apply to every copy of its source mesh.
+
+- Leave **Light Mesh** empty to simplify a copy at export. **Triangle Target**
+  sets the count per copy. At zero, the longest dimension after scaling sets
+  the target. Parts under 10, 20 and 40 mm aim for 100, 148 and 256 triangles
+  respectively. Larger parts aim for 512. The exporter warns if keeping the
+  shape or UV seams needs more triangles.
+- To supply your own version, choose a **Light Mesh** with the same local
+  origin, orientation and size. This replaces automatic reduction. Give it
+  its own materials, UVs and normal map for fine detail. Apply modifiers to
+  the light mesh first. The original stays in the scene and still supplies
+  the detail if you switch to **Baked**.
+
 Buttonholes, thread, piping and binding always bake into the cloth.
 Trim prints are lost. A named colorway changes the button color and keeps
 the slot's roughness and metallic finish. Zipper parts stay in Blender.

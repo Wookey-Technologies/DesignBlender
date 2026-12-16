@@ -11,7 +11,15 @@ def test_sansar_export_source_in_panel_and_file_chooser(ui):
     from pathlib import Path
     from test_check_tools import _make_body_and_shirt, _setup_3d_view
 
-    _make_body_and_shirt()
+    from designblender.blender import store
+    from designblender.core import buttons
+
+    _, root, _, _ = _make_body_and_shirt()
+    garment = store.load(root)
+    for y in (.1, .2, .3):
+        buttons.add(garment, garment.pieces[0].id, (.2, y))
+    store.save(root, garment)
+    root.designblender_part_budget = 400
     yield from _setup_3d_view(ui)
     for panel in (sansar_export.DESIGNBLENDER_PT_sansar_export,
                   sansar_export.DESIGNBLENDER_OT_export_sansar):
@@ -19,6 +27,10 @@ def test_sansar_export_source_in_panel_and_file_chooser(ui):
         assert [label for op, label, _ in content.operators if op == 'designblender.sansar_parts'] == ['3D part', 'Baked']
         text = ' '.join(row[0] for row in content.labels)
         assert 'Source: simulated cloth' in text, text
+        assert 'Shirt' in text and '444 / 400' in text, text
+        assert 'Buttons' in text and '3 × 148 = 444' in text, text
+        assert 'Worn together: 444 triangles' in text, text
+        assert 'Over budget' in text, text
         assert 'Finished Mesh smoothing/thickness are not included' in text, text
         assert any(text == 'are not included' for text, _, _ in content.labels)
     # Open the real sidebar. In a popup the garment search can retain the
