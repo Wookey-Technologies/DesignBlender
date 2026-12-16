@@ -17,7 +17,7 @@ import numpy as np
 
 import designblender
 from designblender import api, solver
-from designblender.blender import (body, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit,
+from designblender.blender import (body, drape_record, fabric_look, fabric_maps, fold_tools, hardware_mesh, outfit,
                                    sansar_textures, shape_object, starter_tools, state, store)
 from designblender.core import buttons, checks, curves, editing, hardware, polylines, sewing
 from designblender.export import sansar_v3
@@ -393,6 +393,109 @@ class GothicSuitTest(unittest.TestCase):
             hardware.set_part(g, h.id, lift=h.lift - .001)
         store.save(root, g)
         ex["check_frogs"](root)
+
+    def fitted_coat(self):
+        ex = self.example
+        root = ex["apply"](ex["jacket"](placement="cursor"))
+        ex["fittings"](root, ex["silver"].make())
+        ex["support"](root)
+        ex["cast_frogs"](root)
+        return root
+
+    def pose_fronts(self, root, angle, cuff=None):
+        # Isolate the fronts. Turn the left edge about a fold 50 mm from
+        # the pattern origin, keeping the right front flat.
+        g = store.load(root)
+        mesh, xyz, _ = shape_object.starting_shape(root, g)
+        xyz[:, 2] += 3
+        for piece, offset in zip(g.pieces[:2], (2, -2)):
+            own = mesh.vertex_piece == mesh.pieces.index(piece.id)
+            x, y = mesh.rest[own].T
+            width = np.maximum(-x - .050, 0) if offset > 0 else np.zeros_like(x)
+            turn = math.radians(angle)
+            xyz[own] = np.column_stack((x + offset + width * (1 - math.cos(turn)), y, width * math.sin(turn)))
+        if cuff is not None:
+            piece = next(p for p in g.pieces if p.name == "Right Cuff")
+            own = mesh.vertex_piece == mesh.pieces.index(piece.id)
+            xy = mesh.rest[own]
+            xyz[own, :2] = xy - xy.mean(axis=0) + (-1.95, -.10)
+            xyz[own, 2] = cuff
+        shape_object.show(root, mesh, xyz)
+
+    def test_frogs_clear_the_cloth_edge_between_braid_vertices(self):
+        ex = self.example
+        root = self.fitted_coat()
+        # Just one degree moves the edge between the vertex rays at frog four.
+        for angle in (71, 72):
+            with self.subTest(angle=angle):
+                self.pose_fronts(root, angle)
+                ex["fit_frogs"](root)
+                ex["check_frogs"](root)
+                right = store.load(root).pieces[1]
+                fourth = [h for h in right.hardware if h.name == "Frog"][3]
+                obj = next(o for o in hardware_mesh.instances(root) if o[hardware_mesh.MARK] == fourth.id)
+                gap = min(abs((obj.matrix_world @ v.co).z) for v in obj.data.vertices)
+                self.assertLess(gap, .005)
+
+    def test_nearby_cuff_does_not_lift_the_frogs_but_a_crossing_names_the_cuff(self):
+        ex = self.example
+        root = self.fitted_coat()
+        self.pose_fronts(root, 0, cuff=.025)
+        ex["fit_frogs"](root)
+        for _, h in hardware_mesh.items(store.load(root)):
+            if h.name == "Frog":
+                mesh = hardware_mesh.mesh_for(root, h)
+                self.assertLess(max(v.co.z for v in mesh.vertices), .012)
+        self.pose_fronts(root, 0, cuff=.005)
+        with self.assertRaisesRegex(RuntimeError, "frog.*Right Front.*Right Cuff"):
+            ex["fit_frogs"](root)
+
+    def test_refit_follows_a_new_roll_and_lets_the_braid_down_again(self):
+        ex = self.example
+        root = self.fitted_coat()
+        self.pose_fronts(root, 0)
+        ex["fit_frogs"](root)
+        frog = next(h for h in store.load(root).pieces[0].hardware if h.name == "Frog")
+        mesh = hardware_mesh.mesh_for(root, frog)
+        flat = [v.co[:] for v in mesh.vertices]
+        self.pose_fronts(root, 72)
+        with self.assertRaisesRegex(RuntimeError, "frog"):
+            ex["check_frogs"](root)
+        ex["fit_frogs"](root)
+        ex["check_frogs"](root)
+        self.pose_fronts(root, 0)
+        ex["fit_frogs"](root)
+        self.assertEqual([v.co[:] for v in mesh.vertices], flat)
+
+    def test_build_preserves_the_settled_key_and_checks_frogs_after_restart(self):
+        ex = self.example
+        # Stand in for the long drapes with a known roll and the same saved
+        # key export checks. Run the actual build, save and restart sequence.
+        def simulate(quality, **options):
+            root = ex["current"]()
+            g = store.load(root)
+            if root.name == "Cutaway coat" and g.pieces[0].pins:
+                if "max_steps" in options:
+                    obj = shape_object.find(root)
+                    self.assertEqual(obj.data[drape_record.CLOTH_KEY],
+                                     drape_record.cloth_key(root[store.PROPERTY], shape_object.read(obj)))
+                    self.assertEqual(len({h.mesh for _, h in hardware_mesh.items(g) if h.name == "Frog"}), 8)
+                    ex["check_frogs"](root)
+                    # The cloth checks alone miss this obstruction after resume.
+                    self.pose_fronts(root, 0, cuff=.005)
+                else:
+                    self.pose_fronts(root, 72)
+                    obj = shape_object.find(root)
+                    obj.data[drape_record.CLOTH_KEY] = drape_record.cloth_key(root[store.PROPERTY], shape_object.read(obj))
+            return dict(ok=True, warnings=[], result=dict(steps=2, state="step_limit" if "max_steps" in options else "settled"))
+
+        self.enterContext(patch.object(api, "simulate", simulate))
+        self.enterContext(patch.object(api, "check", return_value=dict(ok=True, warnings=[], result={})))
+        self.enterContext(patch.object(api, "export_sansar", return_value=dict(ok=True, warnings=[], result=dict(particles=1))))
+        self.enterContext(patch.object(ex["weave"], "make", return_value={}))
+        self.enterContext(patch.dict(ex["build"].__globals__, decorate=lambda *args: None, studio=lambda folder: None))
+        with self.assertRaisesRegex(RuntimeError, "frog.*Right Cuff"):
+            ex["build"](self.folder)
 
     def test_turned_up_collar_stands_on_a_shallow_neck_edge(self):
         g = self.example["jacket"](placement="cursor").garment

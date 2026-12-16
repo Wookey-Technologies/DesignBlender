@@ -15,7 +15,8 @@ on the Male mannequin. The build packs the fabric maps drawn by `weave.py`
 and keeps the original meshes made by `silver.py`. It also writes 800 px
 front, side, back and portrait views and details of the collar, lapels,
 cuffs, frogs and side waist. It reopens the scene, resumes the coat over
-the four inner garments on **Keep Still**, then checks that the coat,
+the four inner garments on **Keep Still**, refits the frogs and checks
+them and the belt piping against the coat. It then checks that the coat,
 waistcoat and trousers can each be reset and start sewing again.
 
 The cuts and starting arrangements fit this mannequin in this pose.
@@ -41,8 +42,10 @@ shoulders. On each front, match the neck notch 20 mm from the top of
 the roll to the collar and the notch 25 mm down the roll to the lapel.
 The collar and lapel meet only at the corner between these two marks.
 
-The straight front edges carry the frogs. Each pair shares one casting
-fitted to clear both fronts after settling. Below the last pair the leather
+The straight front edges carry the frogs. Each pair shares one casting.
+After settling, the braid bends up at either end to clear the folds on
+both fronts. The middle stays close to the coat. **Lift** moves the whole
+pair, including the bends. Below the last pair the leather
 binding curves away over the hips. Each front gathers 12 mm of extra
 length into the back at the side waist. Puckering adds fine horizontal
 ridges there. The side seams match below the gathers so the hem hangs
@@ -88,6 +91,23 @@ Work outwards in the wear order below, choosing each garment and running
 `suit["reset_layer"]()` before sewing it. To resume the whole outfit later,
 set the other garments back to **Keep Still** for each layer you reset.
 
+## Refitting the frogs
+
+After you resume or resew the saved coat, the folds can move through the
+rigid frogs. Once the coat settles, run these lines in the Python Console
+from the checkout root before saving or exporting again.
+
+```python
+import bpy, runpy
+suit = runpy.run_path("examples/gothic-suit/build.py")
+suit["fit_frogs"](bpy.data.objects["Cutaway coat"], bpy.data.objects["Girdle"])
+```
+
+This reshapes each pair from the original braid and checks the frogs
+and belt piping against the whole coat. It leaves the pattern and the
+settled cloth alone. If a sleeve or another piece is in the way, move it
+clear, settle the coat and run the fit again.
+
 ## Starting a cut on another body
 
 The five cuts follow the fitted guides when you move, turn or resize the
@@ -115,6 +135,7 @@ The pin targets in `support` are specific to the sample pose.
 
 ## Wearing the set
 
+If the coat has moved, refit the frogs first as described above.
 For a fresh Sansar v3 export set **Garment Faces** to **-Y**, **Texture Size**
 to **2048** and **Buttons and hardware default** to **3D part**. Wear the files in order.
 
