@@ -107,6 +107,13 @@ def mesh_for(root, item):
     return mesh if isinstance(mesh, bpy.types.Mesh) else None
 
 
+def pattern_matrix(item):
+    """Map local XY into the flat pattern, including the back face's reversed Y."""
+    c, s = np.cos(item.rotation), np.sin(item.rotation)
+    scale = np.array(item.scale[:2]) * (1, -1 if item.side == 'back' else 1)
+    return scale[:, None] * ((c, s), (-s, c))
+
+
 def footprints(root, garment):
     """Project the modeled mounting face into each weighted part's pattern."""
     result, meshes = {}, {}
@@ -120,10 +127,7 @@ def footprints(root, garment):
             points = np.empty(len(mesh.vertices)*3, np.float64)
             mesh.vertices.foreach_get('co', points)
             meshes[item.mesh] = points.reshape(-1, 3)[:, :2]
-        c, s = np.cos(item.rotation), np.sin(item.rotation)
-        # The back face reverses local Y, just as the displayed rigid frame.
-        scale = np.array(item.scale[:2]) * (1, -1 if item.side == 'back' else 1)
-        result[item.id] = (meshes[item.mesh]*scale) @ np.array(((c, s), (-s, c))) + item.position
+        result[item.id] = meshes[item.mesh] @ pattern_matrix(item) + item.position
     return result
 
 

@@ -103,5 +103,5 @@ Each fastened button joins the nearest cloth points with one stitch. The
 placket can still fold between buttons. The file keeps all four collar
 tacks with 4 mm of thread each. Sansar's current client pulls them fully
 closed, so check the collar again if you simulate the exported shirt.
-The buttons themselves, including the decorative cuff buttons, stay in
-Blender.
+The buttons, including the decorative cuff buttons, appear in the exported
+textures. Their separate meshes stay in Blender.

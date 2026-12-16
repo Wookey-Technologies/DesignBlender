@@ -642,9 +642,11 @@ def _sleeve_groups(garment):
         if cuff is None or back is None or cuff.placement is None or back.placement is None:
             continue
         tube, ring, torso = (guides.get(p.placement.guide) for p in (sleeve, cuff, back))
+        turned = len(cuff.outline) == 6 and any(line.fold.angle for line in cuff.lines)
         if (tube is not None and ring is not None and torso is not None
                 and tube.name.startswith(sleeve.name) and ring.name.startswith(cuff.name)
-                and torso.name.startswith("Jacket") and len(sleeve.outline) == 5 and len(cuff.outline) == 4):
+                and torso.name.startswith("Jacket") and len(sleeve.outline) == 5
+                and (len(cuff.outline) == 4 or turned)):
             yield sleeve, cuff, tube, ring, torso
 
 
@@ -669,7 +671,8 @@ def starting_positions(garment, mesh, positions, piece_ids):
             continue
         axes = placement.rotation_matrix(tube.rotation)
         top, across, axis = axes.T
-        height = _size(cuff)[1]
+        # A turned-back cuff has extra cloth below the wrist.
+        height = ring.length if any(line.fold.angle for line in cuff.lines) else _size(cuff)[1]
         scale = height / 0.06
         if sleeve.id not in mesh.pieces or cuff.id not in mesh.pieces:
             continue

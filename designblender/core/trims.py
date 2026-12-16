@@ -160,32 +160,40 @@ def _seam_map(garment):
     return lambda key: root(key)
 
 
-def _cord_spans(garment, spans, exclude=()):
+def _cord_spans(garment, spans, exclude=(), *, reverse=False):
     """Map seam side b to a by arc length, then remove overlapping intervals."""
     owners = garment.edge_owners()
-    result = [CordSpan(s.edge, s.start, s.end, owners[s.edge][0].id) for s in spans]
+    result = [CordSpan(s.edge, s.start, s.end, getattr(s, 'piece', owners[s.edge][0].id)) for s in spans]
     for seam in garment.seams:
         if not seam.enabled:
             continue
+        targets, sources = (seam.b, seam.a) if reverse else (seam.a, seam.b)
         stops = []
-        for side in (seam.a, seam.b):
+        for side in (targets, sources):
             lengths = [curves.length(editing.edge_curve(*owners[s.edge]))*abs(s.end-s.start) for s in side]
             stops.append(np.r_[0, np.cumsum(lengths)]/max(sum(lengths), 1e-30))
         mapped = []
         for span in result:
             remaining = [span]
-            for i, sewn in enumerate(seam.b):
+            for i, sewn in enumerate(sources):
+                start, end = stops[1][i:i+2]
+                if seam.zipper and seam.zipper.closed <= start:
+                    break
+                joined = sewn
+                if seam.zipper and seam.zipper.closed < end:
+                    fraction = (seam.zipper.closed - start) / (end - start)
+                    joined = replace(sewn, end=sewn.start + fraction * (sewn.end - sewn.start))
                 next_remaining = []
                 for part in remaining:
-                    if not _overlap(part, sewn):
+                    if not _overlap(part, joined):
                         next_remaining.append(part)
                         continue
-                    lo = max(min(part.start, part.end), min(sewn.start, sewn.end))
-                    hi = min(max(part.start, part.end), max(sewn.start, sewn.end))
+                    lo = max(min(part.start, part.end), min(joined.start, joined.end))
+                    hi = min(max(part.start, part.end), max(joined.start, joined.end))
                     first, last = (lo, hi) if part.end > part.start else (hi, lo)
-                    f = stops[1][i] + (np.array([first, last])-sewn.start)/(sewn.end-sewn.start)*(stops[1][i+1]-stops[1][i])
+                    f = start + (np.array([first, last])-sewn.start)/(sewn.end-sewn.start)*(end-start)
                     pieces = []
-                    for j, target in enumerate(seam.a):
+                    for j, target in enumerate(targets):
                         a, b = max(min(f), stops[0][j]), min(max(f), stops[0][j+1])
                         if b-a <= 1e-10:
                             continue
@@ -223,10 +231,11 @@ def _cord_spans(garment, spans, exclude=()):
     return unique[first_new:]
 
 
-def paths(garment, trim, piece_id=None, strict=False):
+def paths(garment, trim, piece_id=None, strict=False, *, both_sides=False):
     """Flat runs with sewn endpoint keys. Omit runs that cannot fit.
 
     strict=True raises EditError instead, for edits and user-facing reports.
+    A texture needs both sides of sewn piping, while a 3D cord needs one.
     """
     owners = garment.edge_owners()
     key = _seam_map(garment)
@@ -241,6 +250,8 @@ def paths(garment, trim, piece_id=None, strict=False):
         else:
             earlier = []  # a candidate that has not been added yet
     spans = _cord_spans(garment, trim.spans, _cord_spans(garment, earlier)) if trim.kind == 'piping' else trim.spans
+    if both_sides and trim.kind == 'piping':
+        spans += _cord_spans(garment, spans, exclude=spans, reverse=True)
     for span in spans:
         piece, edge = owners[span.edge]
         if piece_id is not None and piece.id != piece_id:

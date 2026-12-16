@@ -21,6 +21,17 @@ class Bake:
     options: dict
 
 
+def principled(tree):
+    """Return the Principled surface connected to the active output."""
+    output = tree.get_output_node('CYCLES')
+    socket = output.inputs['Surface'] if output else None
+    if socket and socket.is_linked:
+        node = socket.links[0].from_node
+        if node.type == 'BSDF_PRINCIPLED':
+            return node
+    return None
+
+
 class _Surface:
     """A copy of a material that shows one channel of its Principled BSDF as plain light."""
 
@@ -36,8 +47,8 @@ class _Surface:
         output = self.material.node_tree.get_output_node('CYCLES') or nodes.new('ShaderNodeOutputMaterial')
         self.output = output.inputs['Surface']
         self.shader = self.output.links[0].from_socket if self.output.is_linked else None
-        self.node = self.shader.node if self.shader else None
-        if self.node is None or self.node.type != 'BSDF_PRINCIPLED':
+        self.node = principled(self.material.node_tree)
+        if self.node is None:
             found = [node for node in nodes if node.type == 'BSDF_PRINCIPLED']
             self.node = found[0] if len(found) == 1 else None
         self.light = nodes.new('ShaderNodeEmission')

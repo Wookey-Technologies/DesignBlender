@@ -270,7 +270,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     if det < 0:
         mesh = replace(mesh, triangles=mesh.triangles[:, [0, 2, 1]])
 
-    looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces)
+    looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh)
     try:
         record, _ = read_body_record(root)
         welded = sansar_v2.prepare(garment, mesh, positions, facing=facing,
@@ -302,7 +302,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         sections = []
         for i in range(len(welded.materials)):
             indices = np.unique(mesh.triangle_piece[welded.triangle_material == i])
-            sections.append(max((looks[j] for j in indices), key=lambda look: look.has_normal()))
+            sections.append(max((looks[j] for j in indices), key=lambda look: (bool(look.details), look.has_normal())))
         gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
     try:
         data = sansar_v2.finish_glb(

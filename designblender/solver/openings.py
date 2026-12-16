@@ -37,6 +37,15 @@ def separate(positions, triangles, seams, fixed, unit=1.):
     for a, b in seams:
         for x, y in zip(np.asarray(a).tolist(), np.asarray(b).tolist()):
             parent[root(x)] = root(y)
+    # A tight fold can put both ends of a cloth edge in the same cell.
+    # They belong to one triangle, so pulling them apart can pierce the fold.
+    cells = np.empty(len(positions), dtype=int)
+    cells[used] = place
+    for k in range(3):
+        a, b = triangles[:, k], triangles[:, k - 1]
+        same = cells[a] == cells[b]
+        for x, y in zip(a[same].tolist(), b[same].tolist()):
+            parent[root(x)] = root(y)
     places = {}
     for i in shared:
         vertex = int(used[i])

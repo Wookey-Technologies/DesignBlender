@@ -250,7 +250,9 @@ def _body_scale(context):
         surface = body.read(context, target, require_closed=False)
     except body.BodyError:
         return 1.0
-    extent = np.ptp(surface.positions, axis=0)
+    # Measure along the body axes so turning it cannot resize a cursor cut.
+    axes = np.array(target.matrix_world.to_quaternion().to_matrix())
+    extent = np.ptp(surface.positions @ axes, axis=0)
     size = float(extent.max())
     return max(size / 1.70, 1e-3) if size > 1e-4 else 1.0
 
