@@ -53,7 +53,40 @@ def _polygons(points, faces, colors):
     return points[np.asarray(corners, int).reshape(-1, 3)], colors[slots]
 
 
-def supported(mat, uv, *, button=False):
+def _image_node(socket, uv):
+    """Follow the image outputs the glTF writer can represent exactly."""
+    link = socket.links[0]
+    node = link.from_node
+    channel = 'Color'
+    if socket.name == 'Alpha':
+        # Blender recognizes a threshold on image alpha as glTF MASK.
+        if (node.type != 'MATH' or node.operation != 'GREATER_THAN'
+                or node.inputs[1].is_linked or not 0 <= node.inputs[1].default_value <= 1):
+            return None
+        socket = node.inputs[0]
+        channel = 'Alpha'
+    elif socket.name == 'Normal':
+        if (node.type != 'NORMAL_MAP' or node.space != 'TANGENT' or node.uv_map not in ('', uv)
+                or node.inputs['Strength'].is_linked or node.inputs['Strength'].default_value != 1):
+            return None
+        socket = node.inputs['Color']
+    elif socket.name not in ('Base Color', 'Roughness', 'Metallic', 'Emission Color'):
+        return None
+    if not socket.is_linked:
+        return None
+    link = socket.links[0]
+    node = link.from_node
+    if (node.type != 'TEX_IMAGE' or link.from_socket.identifier != channel
+            or node.extension != 'REPEAT' or node.projection != 'FLAT'):
+        return None
+    if node.inputs['Vector'].is_linked:
+        coords = node.inputs['Vector'].links[0].from_node
+        if coords.type != 'UVMAP' or coords.uv_map not in ('', uv):
+            return None
+    return node
+
+
+def supported(mat, uv, *, button=False, warnings=None):
     """Can the part keep this shader with a single UV map, or constants only?"""
     if not mat.use_nodes:
         return True
@@ -66,27 +99,24 @@ def supported(mat, uv, *, button=False):
     for key, default in (('Alpha', 1.), ('IOR', 1.5), ('Specular IOR Level', .5), ('Transmission Weight', 0.),
                          ('Coat Weight', 0.), ('Sheen Weight', 0.), ('Anisotropic', 0.),
                          ('Subsurface Weight', 0.), ('Thin Film Thickness', 0.)):
-        if key in shader.inputs and shader.inputs[key].default_value != default:
+        if key in shader.inputs and not shader.inputs[key].is_linked and shader.inputs[key].default_value != default:
             return False
     strength = shader.inputs['Emission Strength'].default_value
-    if strength > 1 or (button and strength and any(shader.inputs['Emission Color'].default_value[:3])):
+    emission = max(shader.inputs['Emission Color'].default_value[:3]) * strength
+    if strength > 1 or emission > 1 or (button and emission):
         return False
     for socket in shader.inputs:
         if not socket.is_linked:
             continue
-        if socket.name not in ('Base Color', 'Roughness', 'Metallic', 'Normal', 'Emission Color'):
+        node = _image_node(socket, uv) if uv else None
+        if node is None:
             return False
-        node = socket.links[0].from_node
-        if socket.name == 'Normal' and node.type == 'NORMAL_MAP' and node.inputs['Strength'].default_value == 1:
-            if not node.inputs['Color'].is_linked:
-                return False
-            node = node.inputs['Color'].links[0].from_node
-        if not uv or node.type != 'TEX_IMAGE' or not node.image or node.extension != 'REPEAT':
+        image = node.image
+        if not image or not all(image.size) or not len(image.pixels):
+            if warnings is not None:
+                name = image.name if image else node.name
+                warnings.append(f'{mat.name}: the image {name} could not be read.')
             return False
-        if node.inputs['Vector'].is_linked:
-            coords = node.inputs['Vector'].links[0].from_node
-            if coords.type != 'UVMAP' or coords.uv_map not in ('', uv):
-                return False
     return True
 
 
@@ -95,19 +125,25 @@ def button_finishes(root, garment, rigid=(), warnings=None):
     # when a fastened button is drawn on a different piece.
     materials = dict(root.get(button_mesh._MATERIALS, {}))
     obj = button_mesh.find(root)
+    groups = {}
     if obj:
+        # The preview records one group per item in document order. A
+        # different colorway can split that group without adding a slot.
+        groups = dict(zip(buttons.material_keys(garment), obj.data.get(button_mesh.GROUPS, ())))
         for key, slot in zip(obj.data.get(button_mesh._SLOTS, ()), obj.material_slots):
             if slot.material:
                 materials[key] = slot.material
     saved = root.get(button_mesh._COLORS, {})
     colors = {}
     for key, color, _ in buttons.material_items(garment):
-        mat = materials.get(key)
+        item, dot, suffix = key.partition('.')
+        slot = groups.get(item, item) + dot + suffix
+        mat = materials.get(slot)
         if mat and key.removesuffix('.holes') in rigid and not supported(mat, None, button=True):
             warnings.append(f'Button: simplified material {mat.name} for Sansar.')
         finish = _material(mat) if mat else (*color, button_mesh.ROUGHNESS, 0.)
         # Switching colorways updates only the base color in the slot.
-        colors[key] = finish if tuple(saved.get(key, ())) == tuple(color) else (*color, *finish[3:])
+        colors[key] = finish if tuple(saved.get(slot, ())) == tuple(color) else (*color, *finish[3:])
     return colors
 
 

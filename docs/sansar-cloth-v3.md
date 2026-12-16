@@ -457,9 +457,13 @@ required. The four arrays are inline JSON, ordered together by particle.
 #### Anchor weights
 
 Use 3 through 16 distinct integer `particles` in [0, particleCount).
-They lie on the same piece as the fastening triangle, without crossing
-folds or darts. A particle welded to another piece is usable on this side
-with this piece's rest coordinates. Each weight array contains one finite
+The listed particles form a connected patch of triangles on one piece.
+Start at the fastening triangle and follow shared edges using only triangles
+whose three particles are listed. Every listed particle must be reached.
+The patch must not contain both faces of a fold or welded dart edge, even
+if they connect around its tip. Use this piece's rest coordinates for shared
+particles. A particle must have a single rest position within the patch.
+Each weight array contains one finite
 number per listed particle. Check sums with absolute tolerance 1e−5.
 
 - `posWeights` are nonnegative and sum to 1. The three particles of one
@@ -473,14 +477,19 @@ number per listed particle. Check sums with absolute tolerance 1e−5.
 To construct the weights, take rest points rᵢ from the piece's
 `_SANSAR_REST` chart in meters. With three points, form D with rows
 r₁−r₀ and r₂−r₀. The two rows of D⁻¹ multiplied by
-`[[-1,1,0],[-1,0,1]]` give the two gradient arrays. With more points,
-fit an affine function of r by weighted least squares, including a constant
-term. DesignBlender starts with the fastening triangle, then adds distinct
-opposite corners of neighbors across uncut, unfolded edges. For a fastening
-point q, use dᵢ² = ‖rᵢ−q‖² and Wᵢᵢ = 1/(dᵢ² + mean of the three fastening
-d² values). Center the rows of the rest matrix R on their weighted mean.
-The two rows of (RᵀWR)⁻¹RᵀW are the gradient arrays. If the resulting frame
-collapses at the drape, try just the fastening triangle.
+`[[-1,1,0],[-1,0,1]]` give the two gradient arrays. DesignBlender uses
+exactly the fastening triangle so a sharp bend in a neighboring face cannot
+turn the fitting through the cloth. The front is the positive cross product
+of the pattern derivatives, even if the render winding changes.
+
+For larger patches, fit an affine function of r by weighted least squares,
+including a constant term. For the fastening point q, use dᵢ² = ‖rᵢ−q‖²
+and Wᵢᵢ = 1/(dᵢ² + mean of the three fastening d² values). Center the rows
+of the rest matrix R on their weighted mean. The two rows of
+(RᵀWR)⁻¹RᵀW are the gradient arrays. For either construction, compare each
+weight against the decoded chart with tolerance 1e−5 + 1e−5 times the
+absolute expected weight. If q is on an edge or vertex, any candidate
+fastening triangle satisfying all the rules is valid.
 
 #### Client frame
 

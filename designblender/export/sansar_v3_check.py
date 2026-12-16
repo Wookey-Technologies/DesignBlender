@@ -220,7 +220,7 @@ def _mesh(doc, ext, access):
     for face, piece in zip(tri.tolist(), part[:, 0].tolist()):
         for a, b in zip(face, face[1:] + face[:1]):
             edges.setdefault(tuple(sorted((a, b))), []).append(piece)
-    return edges, tri, part[:, 0], particle_pos
+    return edges, tri, part[:, 0], particle_pos, rest
 
 
 def _paths(ext, access, edges):
@@ -330,41 +330,73 @@ def _transform(node, path):
     return matrix
 
 
-def _charts(ext, access, triangles, pieces):
-    """Find patches reachable without leaving the piece or crossing a fold or sewn dart."""
+def _charts(ext, access, triangles):
+    """Index directed sides so a stencil can be checked from its fastening face."""
     blocked = set()
     for line in ext.get('folds', []) + ext.get('seams', []):
         if 'particles' in line:
             path = access.read(line['particles']).tolist()
             blocked.update(tuple(sorted(pair)) for pair in zip(path, path[1:]))
-    adjacent, incident, sides = [[] for _ in triangles], {}, {}
+    incident, sides = {}, {}
     for i, face in enumerate(triangles.tolist()):
         for a, b in zip(face, face[1:] + face[:1]):
             incident.setdefault(a, []).append(i)
-            edge = min(a, b), max(a, b)
-            if edge in blocked:
+            sides[a, b] = i
+    return incident, sides, blocked
+
+
+def _stencil(face, ids, triangles, pieces, rest, sides, blocked):
+    """Collect the local rest chart, keeping both banks of a dart separate."""
+    chart = {}
+    seen, todo = {face}, [face]
+    while todo:
+        i = todo.pop()
+        tri = triangles[i].tolist()
+        for k, (a, b) in enumerate(zip(tri, tri[1:] + tri[:1])):
+            if a in chart and not np.array_equal(chart[a], rest[i, k]):
+                return None
+            chart[a] = rest[i, k]
+            other = sides.get((b, a))
+            if other is None or pieces[other] != pieces[face] or not ids.issuperset(triangles[other]):
                 continue
-            other = sides.setdefault(edge, i)
-            if other != i and pieces[i] == pieces[other]:
-                adjacent[i].append(other)
-                adjacent[other].append(i)
-    patches = [None] * len(triangles)
-    for i in range(len(triangles)):
-        if patches[i] is not None:
+            # Both triangles are in this stencil. A path around the tip
+            # of a crease must not make its opposite bank usable.
+            if (min(a, b), max(a, b)) in blocked:
+                return None
+            if other not in seen:
+                seen.add(other)
+                todo.append(other)
+    return chart if len(chart) == len(ids) else None
+
+
+def _check_anchor(anchor, path, triangles, pieces, rest, charts):
+    incident, sides, blocked = charts
+    ids = anchor['particles']
+    support = {k for k, w in zip(ids, anchor['posWeights']) if w}
+    stencil = set(ids)
+    found = False
+    for face in incident[next(iter(support))]:
+        if not support <= set(triangles[face]) <= stencil:
             continue
-        patch, todo = set(), [i]
-        patches[i] = patch
-        while todo:
-            face = todo.pop()
-            patch.update(triangles[face])
-            for other in adjacent[face]:
-                if patches[other] is None:
-                    patches[other] = patch
-                    todo.append(other)
-    return incident, patches
+        chart = _stencil(face, stencil, triangles, pieces, rest, sides, blocked)
+        if chart is None:
+            continue
+        found = True
+        # A mark on an edge can belong to either face. Put the candidate's
+        # corners first for the distance scale in the weighted fit.
+        order = [ids.index(k) for k in triangles[face]]
+        order.extend(i for i in range(len(ids)) if i not in order)
+        points = np.array([chart[ids[i]] for i in order])
+        point = np.asarray(anchor['posWeights'])[order] @ points
+        expected = sansar_parts.gradients(points, point)
+        actual = np.array([anchor['uWeights'], anchor['vWeights']])[:, order]
+        if np.allclose(actual, expected, rtol=1e-5, atol=1e-5):
+            return
+    require(found, f'{path}: anchor needs a fastening triangle on one piece, clear of folds and darts.')
+    raise glb.GlbError(f'{path}: gradient weights do not match the rest chart.')
 
 
-def _parts(doc, ext, access, triangles, pieces, positions):
+def _parts(doc, ext, access, triangles, pieces, positions, rest):
     nodes = doc.get('nodes', [])
     instances = {i for i, node in enumerate(nodes) if node.get('mesh')}
     counts = {i: _part_triangles(mesh, access) for i, mesh in enumerate(doc['meshes']) if i}
@@ -375,7 +407,7 @@ def _parts(doc, ext, access, triangles, pieces, positions):
         return
     children = {i for node in nodes for i in node.get('children', [])}
     roots = _index(doc.get('scenes', []), doc.get('scene', 0), 'scene').get('nodes', [])
-    incident, patches = _charts(ext, access, triangles, pieces)
+    charts = _charts(ext, access, triangles)
     for i, part in enumerate(ext.get('parts', [])):
         path = f'parts[{i}]'
         fields(part, 'part', path)
@@ -401,11 +433,7 @@ def _parts(doc, ext, access, triangles, pieces, positions):
             for v in values:
                 number(v, 0 if target else -math.inf, math.inf, path + '.' + key)
             require(abs(math.fsum(values) - target) <= 1e-5, f'{path}: {key} must sum to {target}.')
-        support = {k for k, w in zip(ids, anchor['posWeights']) if w}
-        stencil = set(ids)
-        candidates = incident[next(iter(support))]
-        require(any(support <= set(triangles[f]) <= stencil <= patches[f] for f in candidates),
-                f'{path}: anchor needs a fastening triangle on one piece, clear of folds and darts.')
+        _check_anchor(anchor, path, triangles, pieces, rest, charts)
         basis = sansar_parts.frame(anchor, positions)
         require(basis is not None, f'{path}: degenerate part frame at the drape.')
         local = np.linalg.solve(basis, matrix)
@@ -428,9 +456,9 @@ def read_checked(data):
         ext = doc.get('extensions', {}).get(glb.EXTENSION)
         metadata(ext)
         access = Accessors(doc, binary)
-        edges, tri, pieces, positions = _mesh(doc, ext, access)
+        edges, tri, pieces, positions, rest = _mesh(doc, ext, access)
         _paths(ext, access, edges)
-        _parts(doc, ext, access, tri, pieces, positions)
+        _parts(doc, ext, access, tri, pieces, positions, rest)
         for i in range(len(doc.get('accessors', []))):
             access.read(i)
         return access

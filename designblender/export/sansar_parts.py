@@ -64,37 +64,27 @@ def frame(anchor, positions, previous=None):
     return None
 
 
-def _anchor(welded, face, bary, neighbors, positions):
-    ids = welded.triangles[face].tolist()
-    rest = list(welded.corner_rest[face])
+def _anchor(welded, face, bary, positions):
+    # A neighbor can fold right over a stationary fastening face. Only the
+    # three corners of that face are guaranteed to follow its normal.
+    rest = welded.corner_rest[face].astype(np.float32).astype(float)
     bary = np.maximum(bary, 0)
     bary /= bary.sum()
-    # Only edge neighbors, using the original cut, never across a welded dart.
-    for other, corner in neighbors:
-        particle = int(welded.triangles[other, corner])
-        if particle not in ids:
-            ids.append(particle)
-            rest.append(welded.corner_rest[other, corner])
-    # Match the chart the client decodes, including float32 rounding.
-    rest = np.asarray(rest, dtype=np.float32).astype(float)
-    point = bary @ rest[:3]
-    for count in (len(ids), 3) if len(ids) > 3 else (3,):
-        u, v = gradients(rest[:count], point)
-        anchor = dict(particles=ids[:count], posWeights=bary.tolist() + [0.] * (count - 3),
-                      uWeights=u.tolist(), vWeights=v.tolist())
-        basis = frame(anchor, positions)
-        if basis is not None:
-            return anchor, basis[:3, 3]
-    raise ExportError('The cloth is folded flat at a fitting. Move its mark or simulate again.')
+    u, v = gradients(rest, bary @ rest)
+    anchor = dict(particles=welded.triangles[face].tolist(), posWeights=bary.tolist(),
+                  uWeights=u.tolist(), vWeights=v.tolist())
+    basis = frame(anchor, positions)
+    if basis is None:
+        raise ExportError('The cloth is folded flat at a fitting. Move its mark or simulate again.')
+    return anchor, basis[:3, 3]
 
 
 def _rotation(mount, piece, flat, corners):
-    # Use the same bind axes as the simulated hardware and button previews.
-    # The cross follows the exported winding even on a turned lining.
-    a, b = corners[1:] - corners[0]
-    normal = np.cross(a, b)
-    normal /= np.linalg.norm(normal)
+    # The preview uses the front of the cut pattern. Its axes keep their
+    # order even when the render mesh reverses a lining or mirrored root.
     du, dv = np.linalg.solve(flat[1:] - flat[0], corners[1:] - corners[0])
+    normal = np.cross(du, dv)
+    normal /= np.linalg.norm(normal)
     if mount.button:
         right = du / np.linalg.norm(du)
         up = np.cross(normal, right)
@@ -116,10 +106,6 @@ def bind(garment, mesh, welded, mounts):
         return
     faces = layers.oriented_triangles(garment, mesh)
     positions = welded.positions.astype(np.float32).astype(float)
-    blocked = set()
-    for line in welded.extension.get('folds', ()):
-        path = welded.lists[line['particles']][0]
-        blocked.update(tuple(sorted(pair)) for pair in zip(path, path[1:]))
     for i, pid in enumerate(mesh.pieces):
         row = [m for m in mounts if m.piece == pid]
         if not row:
@@ -128,19 +114,10 @@ def bind(garment, mesh, welded, mounts):
         indices = np.flatnonzero(mesh.triangle_piece == i)
         triangles = faces[indices]
         found, weights = drape._locate(mesh.rest, triangles, np.array([m.position for m in row]))
-        # Map a directed edge to the opposite vertex on its own cut panel.
-        across = {(a, b): (face, (k + 2) % 3) for face, tri in zip(indices, triangles.tolist())
-                  for k, (a, b) in enumerate(zip(tri, tri[1:] + tri[:1]))}
         for mount, hit, bary in zip(row, found, weights):
             if hit < 0:
                 raise ExportError(f'{mount.name}: move the mark onto the simulated cloth of {piece.name}.')
             face = indices[hit]
-            neighbors = []
-            for k, j in ((0, 1), (1, 2), (2, 0)):
-                edge = tuple(sorted(welded.triangles[face, [k, j]]))
-                other = across.get((faces[face, j], faces[face, k]))
-                if other and edge not in blocked:
-                    neighbors.append(other)
-            anchor, center = _anchor(welded, face, bary, neighbors, positions)
+            anchor, center = _anchor(welded, face, bary, positions)
             rotation = _rotation(mount, piece, mesh.rest[faces[face]], positions[welded.triangles[face]])
             yield mount, anchor, center + mount.lift * rotation[:, 2], rotation

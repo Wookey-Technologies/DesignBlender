@@ -59,7 +59,7 @@ class PartsTest(unittest.TestCase):
                 w = sansar_v3.prepare(g, mesh, pos, facing='+X')
                 mount = parts.Mount('Stud', panel.id, (.21, .09), .37, .004, (-2, 1, .5), side)
                 (_, anchor, center, rotation), = parts.bind(g, mesh, w, [mount])
-                self.assertEqual(len(anchor['particles']), 4)
+                self.assertEqual(len(anchor['particles']), 3)
                 self.assertEqual(np.count_nonzero(anchor['posWeights']), 3)
                 self.assertAlmostEqual(sum(anchor['posWeights']), 1.)
                 self.assertGreaterEqual(min(anchor['posWeights']), 0.)
@@ -70,7 +70,7 @@ class PartsTest(unittest.TestCase):
                 m0 = np.eye(4)
                 m0[:3, 3], m0[:3, :3] = center, rotation * mount.scale
                 local = np.linalg.inv(a0) @ m0
-                sign = (-1 if turn ^ mirror else 1) * (-1 if side == 'back' else 1)
+                sign = -1 if side == 'back' else 1
                 prev = a0
                 for angle in np.linspace(0, math.pi, 19):
                     # Rotate the panel through 180 degrees, stretch and shear it, then bend one corner.
@@ -94,6 +94,24 @@ class PartsTest(unittest.TestCase):
                         expected = a0[:3, :3] @ [math.cos(half), -math.sin(half), 0]
                         np.testing.assert_allclose(a[:3, 0], expected, atol=1e-8)
                     prev = a
+
+    def test_larger_neighbor_folds_over_stationary_fastening_triangle(self):
+        g, mesh, pos = garment()
+        mesh.rest[:4] = [(0, 0), (.015, -.032), (.03, 0), (.015, .016)]
+        pos[:4] = np.column_stack((mesh.rest[:4], np.zeros(4)))
+        pos[4:, 0] += 1
+        w = sansar_v3.prepare(g, mesh, pos, facing='+Y')
+        mount = parts.Mount('Stud', mesh.pieces[0], (.015, .003), 0., .001, (1, 1, 1))
+        (_, anchor, center, rotation), = parts.bind(g, mesh, w, [mount])
+        initial = np.eye(4)
+        initial[:3, :3], initial[:3, 3] = rotation, center
+        local = np.linalg.solve(parts.frame(anchor, w.positions), initial)
+        for angle in np.deg2rad([0, 90, 145, 160, 179]):
+            moved = w.positions.copy()
+            moved[1, 1:] = -.032 * np.array([np.cos(angle), np.sin(angle)])
+            stud = parts.frame(anchor, moved) @ local
+            np.testing.assert_allclose(stud[:3, 3], [.015, .003, .001], atol=1e-9)
+            np.testing.assert_allclose(stud[:3, 2], [0, 0, 1], atol=1e-9)
 
     def test_fold_cuts_off_the_neighbor_and_a_collapsed_frame_keeps_rotation(self):
         g, mesh, pos = garment()
@@ -135,6 +153,44 @@ class PartsTest(unittest.TestCase):
         self.assertLess(np.linalg.det(access.part_bindings[1]), 0)
         self.assertGreater(np.linalg.det(access.part_bindings[2]), 0)
 
+    def test_checker_rejects_wrong_gradients_even_when_invertible(self):
+        g = generator.make(True)
+        anchor = extension(g)['parts'][0]['anchor']
+        anchor['uWeights'] = [-10, 0, 10]
+        with self.assertRaisesRegex(glb.GlbError, 'gradient'):
+            check.check(g.encode())
+
+    def test_checker_rejects_stencil_across_fold_ending_inside_panel(self):
+        # Four triangles around a center vertex. Three unblocked edges
+        # still lead around the tip of the fourth, folded edge.
+        g = generator.make(True)
+        ext = extension(g)
+        ext['particleCount'] = 7
+        ext.pop('triangleRestScale')
+        fold = ext.pop('folds')[0]
+        prim = g.doc['meshes'][0]['primitives'][0]
+        chart = np.array([[0, 0], [.1, 0], [.1, .1], [0, .1], [.05, .05]])
+        prim['attributes'] = dict(
+            POSITION=g.accessor([(x, 1-y, 0) for x, y in chart], 'VEC3', bounds=True),
+            TEXCOORD_0=g.accessor(chart, 'VEC2'),
+            _SANSAR_REST=g.accessor(chart, 'VEC2'),
+            _SANSAR_PARTICLE=g.accessor([0, 1, 2, 3, 6]),
+            _SANSAR_PIECE=g.accessor([0]*5))
+        prim['indices'] = g.accessor([0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4], component=5123)
+        anchor = ext['parts'][0]['anchor']
+        points = chart[[0, 1, 4, 2, 3]]
+        bary = [.2, .5, .3, 0, 0]
+        u, v = parts.gradients(points, bary @ points)
+        anchor.update(particles=[0, 1, 6, 2, 3], posWeights=bary, uWeights=u.tolist(), vWeights=v.tolist())
+        # Particle order is independent of the order of triangle corners.
+        for key, array in anchor.items():
+            anchor[key] = array[::-1]
+        check.check(g.encode())
+        fold['particles'] = g.accessor([0, 6], component=5123)
+        ext['folds'] = [fold]
+        with self.assertRaisesRegex(glb.GlbError, 'folds'):
+            check.check(g.encode())
+
     def test_rejects_bad_stencils_nodes_and_instance_budgets(self):
         def reject(g, message):
             with self.assertRaisesRegex(glb.GlbError, message):
@@ -155,6 +211,12 @@ class PartsTest(unittest.TestCase):
             a[key].append(3 if key == 'particles' else 0)
         reject(g, 'folds')
         del extension(g)['folds']
+        # The fourth particle has zero derivatives, despite participating in the fit.
+        with self.assertRaisesRegex(glb.GlbError, 'gradient'):
+            check.check(g.encode())
+        points = np.array([[0, 0], [.1, 0], [.1, .1], [0, .1]])
+        u, v = parts.gradients(points, a['posWeights'] @ points)
+        a.update(uWeights=u.tolist(), vWeights=v.tolist())
         check.check(g.encode())
         a['posWeights'] = [.25] * 4
         reject(g, 'triangle')

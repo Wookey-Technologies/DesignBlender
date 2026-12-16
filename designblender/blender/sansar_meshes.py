@@ -9,7 +9,7 @@ from ..core import buttons, cloth_scale
 from ..export import sansar_glb, sansar_parts
 from ..export.sansar import ExportError
 from ..export.sansar_v3_schema import MAX_PARTS, MAX_PART_TRIANGLES
-from . import hardware_mesh, sansar_choices, sansar_details
+from . import game_bake, hardware_mesh, sansar_choices, sansar_details
 
 
 def collect(root, garment, mesh, welded, warnings):
@@ -57,7 +57,8 @@ def collect(root, garment, mesh, welded, warnings):
 def _plain(name, finish, temporary):
     mat = bpy.data.materials.new(name)
     temporary.callback(bpy.data.materials.remove, mat)
-    node = mat.node_tree.nodes.get('Principled BSDF')
+    mat.use_nodes = True
+    node = game_bake.principled(mat.node_tree)
     node.inputs['Base Color'].default_value = (*np.clip(finish[:3], 0, 1), 1.)
     node.inputs['Roughness'].default_value = finish[3]
     node.inputs['Metallic'].default_value = finish[4]
@@ -107,8 +108,12 @@ def link(context, parts, temporary, warnings):
             while len(mesh.uv_layers) > 1:
                 mesh.uv_layers.remove(next(layer for layer in mesh.uv_layers if not layer.active_render))
             uv = mesh.uv_layers[0].name if mesh.uv_layers else None
+            # The cloth needs custom attributes enabled in glTF. Keep
+            # unrelated hardware attributes out of that export.
+            for name in [a.name for a in mesh.attributes if a.name.startswith('_') and a.name != uv]:
+                mesh.attributes.remove(mesh.attributes[name])
             for i, mat in enumerate(mesh.materials):
-                if mat and not sansar_details.supported(mat, uv):
+                if mat and not sansar_details.supported(mat, uv, warnings=warnings):
                     warnings.append(f'{source.name}: simplified material {mat.name} for Sansar.')
                     mesh.materials[i] = _plain(mat.name, sansar_details._material(mat), temporary)
         else:
