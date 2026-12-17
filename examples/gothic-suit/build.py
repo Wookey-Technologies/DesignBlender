@@ -354,7 +354,9 @@ def belt(placement="guides"):
             trims.add_trim(g, spans=[Span(p.outline[k].id, .27, .73) for k in (0, 2)],
                            width=.003, color=(.014, .012, .015))
     close_ring(g, g.pieces)
-    attachments.add_attachment(g, [p.outline[2].id for p in g.pieces], "waist").width = .021
+    # Hold the lower edge too so it cannot draw in under a wider waist.
+    edges = [p.outline[k].id for p in g.pieces for k in (0, 2)]
+    attachments.add_attachment(g, edges, "waist").width = .021
     bpy.context.scene.designblender.garment = None
     return place(g, frame, scale)
 

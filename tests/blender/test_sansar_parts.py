@@ -218,6 +218,21 @@ class PartExportTest(unittest.TestCase):
         self.assertIn('TEXCOORD_0', attrs)
         self.assertIn('_detail', source.attributes)
 
+    def test_shared_mesh_only_spreads_the_large_copy_and_passes_the_checker(self):
+        source = self.stud()
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        hardware.add(self.g, self.panel.id, key, (.09, .12), 'Plate', scale=(-8, 10, 1), rotation=.7)
+        buttons.add(self.g, self.panel.id, (.12, .24), diameter=.012)
+        store.save(self.root, self.g)
+        self.export()
+        stud, plate, button = [p['anchor'] for p in self.ext['parts']]
+        self.assertEqual(len(stud['particles']), 3)
+        self.assertEqual(len(button['particles']), 3)
+        self.assertGreater(len(plate['particles']), 3)
+        self.assertEqual(plate['particles'][:3], stud['particles'])
+        self.assertEqual(plate['posWeights'][:3], stud['posWeights'])
+        self.assertFalse(any(plate['posWeights'][3:]))
+
     def test_light_copies_keep_the_outline_texture_and_slots_without_editing_the_stud(self):
         source = source_mesh(2000).data
         source.materials.append(bpy.data.materials.new('Enamel'))

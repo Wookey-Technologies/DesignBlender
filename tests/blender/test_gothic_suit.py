@@ -272,6 +272,32 @@ class GothicSuitTest(unittest.TestCase):
         reply = api.simulate("Normal", max_steps=2)
         self.assertEqual(reply["result"]["steps"], 2, reply)
 
+    def test_belt_support_and_buckle_anchor_span_the_height(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="male"))
+        root = ex["apply"](ex["belt"]())
+        ex["fittings"](root, ex["silver"].make())
+        g = store.load(root)
+        mesh, xyz, _ = shape_object.starting_shape(root, g)
+        w = sansar_v3.prepare(g, mesh, xyz)
+        band, = w.extension["attachments"]
+        self.assertEqual((band["kind"], band["region"]), ("body", "waist"))
+        weights = np.zeros(len(w.positions))
+        weights[w.lists[band["particles"]][0]] = w.lists[band["weights"]][0]
+        self.assertTrue((weights > 0).all())
+        edges = np.isclose(abs(w.corner_rest[:, :, 1]), .0305)
+        np.testing.assert_allclose(weights[w.triangles[edges]], 1, atol=1e-6)
+        parts, _ = sansar_meshes.collect(root, g, mesh, w, [])
+        buckle, *eyelets = [anchor["particles"] for _, _, anchor, *_ in parts]
+        self.assertEqual(list(map(len, eyelets)), [3, 3, 3])
+        self.assertEqual(len(buckle), 16)
+        chart = np.full((len(w.positions), 2), np.nan)
+        front = w.triangle_piece == 0
+        chart[w.triangles[front]] = w.corner_rest[front]
+        width, height = np.ptp(chart[buckle], axis=0)
+        self.assertGreater(width, .05)
+        self.assertAlmostEqual(height, .061, places=5)
+
     def test_belt_edging_stops_before_the_coat_and_detects_a_crossing(self):
         ex = self.example
         belt = ex["apply"](ex["belt"](placement="cursor"))

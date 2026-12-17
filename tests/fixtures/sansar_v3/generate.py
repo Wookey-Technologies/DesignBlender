@@ -38,6 +38,7 @@ FIELDS = {
 EXPECTED = {
     "minimal.glb": None,
     "full.glb": None,
+    "patch.glb": None,
     "diamond_dart.glb": None,
     "invalid_unknown_field.glb": "SANSAR_cloth: unknown field 'particleCounnt'",
     "invalid_fractional_particle.glb": "_SANSAR_PARTICLE[1]: expected an exact integer",
@@ -408,9 +409,12 @@ def check(glb, coverage=None):
         primitive = doc["meshes"][1]["primitives"][0]
         require(len(acc(primitive["attributes"]["POSITION"], "VEC3")) == 3, "part: positions")
         require(acc(primitive["indices"], "SCALAR", USHORT) == [0, 1, 2], "part: indices")
-        require(anchor["particles"] == [0, 1, 2] and min(anchor["posWeights"]) >= 0, "anchor: triangle")
+        ids = anchor["particles"]
+        require(ids == [0, 1, 2] or (ids == [0, 1, 2, 3] and not ext.get("folds")), "anchor: patch")
+        require(min(anchor["posWeights"]) >= 0 and not any(anchor["posWeights"][3:]), "anchor: triangle")
         for key in ("posWeights", "uWeights", "vWeights"):
-            require(len(anchor[key]) == 3 and abs(sum(anchor[key]) - int(key == "posWeights")) <= 1e-5, "anchor: weights")
+            require(len(anchor[key]) == len(ids) and abs(sum(anchor[key]) - int(key == "posWeights")) <= 1e-5,
+                    "anchor: weights")
     if "layer" in ext:
         layer = ext["layer"]
         obj(layer, "layer", "layer")
@@ -420,6 +424,19 @@ def check(glb, coverage=None):
     if "exporter" in ext:
         obj(ext["exporter"], "exporter", "exporter")
         require(all(isinstance(v, str) for v in ext["exporter"].values()), "exporter: strings")
+
+
+def patch():
+    """Enlarge the stud and remove the fold so it can span the first square."""
+    glb = make(full=True)
+    ext = glb.doc["extensions"]["SANSAR_cloth"]
+    del ext["folds"]
+    glb.doc["nodes"][1]["scale"] = [16, 16, 1]
+    # At (0.075, 0.025) the fit weights are proportional to 1/13, 1/7, 1/13, 1/19.
+    ext["parts"][0]["anchor"] = {
+        "particles": [0, 1, 2, 3], "posWeights": [.25, .5, .25, 0],
+        "uWeights": [-80/13, 80/13, 50/13, -50/13], "vWeights": [-50/13, -80/13, 80/13, 50/13]}
+    return glb
 
 
 def dart(pairs):
@@ -444,7 +461,7 @@ def fixtures():
         {"name": "Missing edge", "kind": "welded",
          "particles": disconnected.accessor([1, 3], component=USHORT)}]
     return dict(zip(EXPECTED, (
-        minimal, make(full=True), dart([(0, 0), (1, 3), (2, 2)]), unknown, fractional, disconnected,
+        minimal, make(full=True), patch(), dart([(0, 0), (1, 3), (2, 2)]), unknown, fractional, disconnected,
         dart([(0, 0), (1, 1), (2, 2)]))))
 
 

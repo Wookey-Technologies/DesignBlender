@@ -6,8 +6,10 @@ import math
 
 import numpy as np
 
-from ..core import drape, layers
+from ..core import drape, editing, layers
 from .sansar import ExportError
+
+MAX_ANCHOR_PARTICLES = 16
 
 
 @dataclass(eq=False)
@@ -20,6 +22,54 @@ class Mount:
     scale: tuple
     side: str = 'front'
     button: bool = False
+    bounds: np.ndarray | None = None  # min and max local XY, before scale
+
+
+class Charts:
+    """Shared patch rules for the exporter and the file checker."""
+
+    def __init__(self, triangles, pieces, rest, extension, read):
+        self.triangles = triangles.tolist()
+        self.pieces, self.rest = pieces, rest
+        self.blocked = set()
+        for line in extension.get('folds', []) + extension.get('seams', []):
+            if 'particles' in line:
+                path = read(line['particles']).tolist()
+                self.blocked.update(tuple(sorted(pair)) for pair in zip(path, path[1:]))
+        self.incident, self.sides = {}, {}
+        for i, tri in enumerate(self.triangles):
+            for k, (a, b) in enumerate(zip(tri, tri[1:] + tri[:1])):
+                self.incident.setdefault(a, []).append(i)
+                self.sides[a, b] = i, (k + 2) % 3
+
+    def stencil(self, face, ids, neighbors=None):
+        """Walk fully listed faces. Optionally collect corners across their edges."""
+        chart = {}
+        seen, todo = {face}, [face]
+        while todo:
+            i = todo.pop()
+            tri = self.triangles[i]
+            for k, (a, b) in enumerate(zip(tri, tri[1:] + tri[:1])):
+                if a in chart and not np.array_equal(chart[a], self.rest[i, k]):
+                    return None
+                chart[a] = self.rest[i, k]
+                side = self.sides.get((b, a))
+                if side is None or self.pieces[side[0]] != self.pieces[face]:
+                    continue
+                other, corner = side
+                particle = self.triangles[other][corner]
+                blocked = (min(a, b), max(a, b)) in self.blocked
+                if particle not in ids:
+                    if neighbors is not None and not blocked:
+                        neighbors[particle] = side
+                    continue
+                # Adding one corner can close several faces around a fold or dart tip.
+                if blocked:
+                    return None
+                if other not in seen:
+                    seen.add(other)
+                    todo.append(other)
+        return chart if len(chart) == len(ids) else None
 
 
 def gradients(rest, point):
@@ -64,19 +114,64 @@ def frame(anchor, positions, previous=None):
     return None
 
 
-def _anchor(welded, face, bary, positions):
-    # A neighbor can fold right over a stationary fastening face. Only the
-    # three corners of that face are guaranteed to follow its normal.
-    rest = welded.corner_rest[face].astype(np.float32).astype(float)
+def _footprint(mount, flat):
+    bounds = np.array([[-.5, -.5], [.5, .5]]) if mount.button else mount.bounds
+    if bounds is None:
+        return None
+    xy = bounds * mount.scale[:2] * (1, -1 if mount.side == 'back' else 1)
+    span = np.ptp(xy, axis=0)
+    edge = np.linalg.norm(flat - np.roll(flat, 1, axis=0), axis=1).max()
+    if span.max() <= edge:
+        return None
+    # Include the mark for off-center parts, and allow half a mesh step
+    # for particles just beyond the rim, including the edges of a band.
+    low, high = np.minimum(xy.min(axis=0), 0), np.maximum(xy.max(axis=0), 0)
+    return (low + high) / 2, (high - low + edge) / 2
+
+
+def _patch(charts, face, mount, footprint, rest, faces):
+    center, half = footprint
+    axes = editing._rotation(mount.rotation)
+    ids = charts.triangles[face].copy()
+    neighbors = {}
+    chart = charts.stencil(face, ids, neighbors)
+    while neighbors and len(ids) < MAX_ANCHOR_PARTICLES:
+        candidates = []
+        for particle, (i, k) in neighbors.items():
+            local = (rest[faces[i, k]] - mount.position) @ axes
+            distance = np.abs(local - center) / half
+            if distance.max() <= 1:
+                # Favor both center lines over the corners. A round search
+                # can spend all 16 points before reaching either belt edge.
+                candidates.append((np.sqrt(distance).sum(), particle))
+        for _, particle in sorted(candidates):
+            neighbors = {}
+            trial = charts.stencil(face, [*ids, particle], neighbors)
+            if trial is not None:
+                ids.append(particle)
+                chart = trial
+                break
+        else:
+            break
+    return ids, np.array([chart[p] for p in ids], float)
+
+
+def _anchor(ids, rest, bary, positions):
     bary = np.maximum(bary, 0)
     bary /= bary.sum()
-    u, v = gradients(rest, bary @ rest)
-    anchor = dict(particles=welded.triangles[face].tolist(), posWeights=bary.tolist(),
+    u, v = gradients(rest, bary @ rest[:3])
+    anchor = dict(particles=ids, posWeights=bary.tolist() + [0.] * (len(ids) - 3),
                   uWeights=u.tolist(), vWeights=v.tolist())
     basis = frame(anchor, positions)
     if basis is None:
         raise ExportError('The cloth is folded flat at a fitting. Move its mark or simulate again.')
-    return anchor, basis[:3, 3]
+    corners = positions[ids[:3]]
+    if len(ids) > 3:
+        # Use the fitted plane at bind too. Otherwise the client caches
+        # the tilt of a creased fastening face as a permanent offset.
+        slopes = np.array([u, v]) @ (positions[ids] - corners[0])
+        corners = (rest[:3] - rest[0]) @ slopes
+    return anchor, basis[:3, 3], corners
 
 
 def _rotation(mount, piece, flat, corners):
@@ -106,6 +201,7 @@ def bind(garment, mesh, welded, mounts):
         return
     faces = layers.oriented_triangles(garment, mesh)
     positions = welded.positions.astype(np.float32).astype(float)
+    charts = None
     for i, pid in enumerate(mesh.pieces):
         row = [m for m in mounts if m.piece == pid]
         if not row:
@@ -118,6 +214,16 @@ def bind(garment, mesh, welded, mounts):
             if hit < 0:
                 raise ExportError(f'{mount.name}: move the mark onto the simulated cloth of {piece.name}.')
             face = indices[hit]
-            anchor, center = _anchor(welded, face, bary, positions)
-            rotation = _rotation(mount, piece, mesh.rest[faces[face]], positions[welded.triangles[face]])
+            flat = mesh.rest[faces[face]]
+            footprint = _footprint(mount, flat)
+            if footprint is None:
+                ids = welded.triangles[face].tolist()
+                rest = welded.corner_rest[face].astype(np.float32).astype(float)
+            else:
+                if charts is None:
+                    charts = Charts(welded.triangles, welded.triangle_piece, welded.corner_rest.astype(np.float32),
+                                    welded.extension, lambda index: welded.lists[index][0])
+                ids, rest = _patch(charts, face, mount, footprint, mesh.rest, faces)
+            anchor, center, corners = _anchor(ids, rest, bary, positions)
+            rotation = _rotation(mount, piece, flat, corners)
             yield mount, anchor, center + mount.lift * rotation[:, 2], rotation

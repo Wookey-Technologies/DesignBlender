@@ -2209,8 +2209,10 @@ Under **Sansar · Export as**, choose **3D part** for a buckle and **Baked**
 for small studs, for example. Choose **Default** to follow the garment setting
 again. Save the `.blend` to keep these choices across all colorways.
 
-- **3D part** keeps a rigid mesh that follows the moving cloth. Hardware
-  keeps its side, rotation, lift and scale. Copies share geometry. Buttons
+- **3D part** keeps a rigid mesh that follows the moving cloth. A large
+  buckle takes its tilt from a patch of cloth underneath it so a single
+  crease has less effect. Small studs follow the triangle at their mark.
+  Hardware keeps its side, rotation, lift and scale. Copies share geometry. Buttons
   use a light mesh with four dimples. The cloth carries no baked image of the
   part. Weight can shape the Blender drape, but parts add no mass or collision
   in the file. Export names any missing mesh or material it has to simplify.

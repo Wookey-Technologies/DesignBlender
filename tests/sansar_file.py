@@ -6,6 +6,35 @@ import numpy as np
 from designblender.export import sansar_glb, sansar_v3_check
 
 
+def client_frame(anchor, positions, previous=None):
+    """Evaluate the spec independently of the exporter's frame and bind code."""
+    points = positions[anchor['particles']]
+    p = anchor['posWeights'] @ points
+    u = anchor['uWeights'] @ (points - points[0])
+    v = anchor['vWeights'] @ (points - points[0])
+    normal = np.cross(u, v)
+    a, b, c = np.linalg.norm([u, v, normal], axis=1)
+    if a and b and c >= 1e-4 * a * b:
+        diagonal = u / a + v / b
+        if np.linalg.norm(diagonal) >= 1e-4:
+            n = normal / c
+            d1 = diagonal / np.linalg.norm(diagonal)
+            d2 = np.cross(n, d1)
+            t, bitangent = (d1 - d2) / np.sqrt(2), (d1 + d2) / np.sqrt(2)
+            return np.vstack((np.column_stack((t, bitangent, n, p)), [0, 0, 0, 1]))
+    if previous is None:
+        raise ValueError("Degenerate part frame at bind")
+    result = previous.copy()
+    result[:3, 3] = p
+    return result
+
+
+def client_pose(anchor, drape, bind, moved):
+    initial = client_frame(anchor, drape)
+    local = np.linalg.inv(initial) @ bind
+    return client_frame(anchor, moved, initial) @ local
+
+
 class Cloth:
     def __init__(self, data):
         access = sansar_v3_check.read_checked(data)

@@ -477,10 +477,21 @@ number per listed particle. Check sums with absolute tolerance 1e−5.
 To construct the weights, take rest points rᵢ from the piece's
 `_SANSAR_REST` chart in meters. With three points, form D with rows
 r₁−r₀ and r₂−r₀. The two rows of D⁻¹ multiplied by
-`[[-1,1,0],[-1,0,1]]` give the two gradient arrays. DesignBlender uses
-exactly the fastening triangle so a sharp bend in a neighboring face cannot
-turn the fitting through the cloth. The front is the positive cross product
-of the pattern derivatives, even if the render winding changes.
+`[[-1,1,0],[-1,0,1]]` give the two gradient arrays. The front is the
+positive cross product of the pattern derivatives, even if the render
+winding changes.
+
+DesignBlender compares the longer side of the part's scaled local XY
+bounds (the diameter for a button) with the longest edge of the fastening
+triangle in the flat pattern. Up to that size it uses just the triangle,
+so a bend next to a small stud cannot turn it. For a larger part it grows
+the patch across shared edges towards the rim of the rotated footprint,
+up to 16 particles. It includes the fastening mark in the bounds and
+allows half the longest edge beyond them to reach the nearest cloth row.
+It favors the two center lines of the footprint to sample both directions
+of a wide buckle. The fitted plane sets the initial tilt and lift direction
+as well. This limits the effect of a local crease on rotation while keeping
+the mark on its original triangle.
 
 For larger patches, fit an affine function of r by weighted least squares,
 including a constant term. For the fastening point q, use dᵢ² = ‖rᵢ−q‖²
@@ -672,13 +683,15 @@ arbitrary avatar still needs work.
 
 `tests/fixtures/sansar_v3/generate.py` writes `minimal.glb` (one square, two
 triangles, required fields only), `full.glb` (two small pieces, the stud
-from the worked example, every optional extension field), `diamond_dart.glb`
-(a dart with a tip at each end), and four deliberately invalid files. Its standard-library-only structural self-check
-reads the encoded GLBs, accepts the three valid examples,
+from the worked example, every optional extension field), `patch.glb`
+(a larger fitting across two triangles), `diamond_dart.glb`
+(a dart with a tip at each end), and four deliberately invalid files.
+Its standard-library-only structural self-check
+reads the encoded GLBs, accepts the four valid examples,
 checks each expected error and verifies that repairing that one defect passes.
 The adjacent README lists the errors and commands. This check covers the
 rules exercised by the examples; it is not a production importer validator.
 
-The DesignBlender checker also replaces JSON objects in the three valid
+The DesignBlender checker also replaces JSON objects in the four valid
 files with random values of the wrong type, using a fixed seed. Each damaged
 copy must raise `GlbError` with a message. No v3 client result is claimed.
