@@ -168,8 +168,12 @@ Leather edging, thread and buttonholes are baked. The fittings carry no extra we
 To bake an individual fitting, select it in **Hardware** and choose **Baked**
 under **Sansar · Export as**. The chains run
 around the pockets on the trouser fronts. The short groups of links follow
-the cloth and cannot swing freely. The waist attachment reaches 21 mm
-in from both belt edges so the lower edge follows a wider waist too.
+the cloth and cannot swing freely.
+
+The belt sits across the waist with the eyelets below the waistcoat points.
+The build checks for folds across the settled band at the buckle and each
+eyelet. The waist attachment reaches 21 mm in from both belt edges so the
+lower edge follows a wider waist too.
 Raised belt piping ends beside the buckle so the rest of the band can
 sit flat under the coat. Check the fit
 in the client, especially around the turned lapels and the belt. The Sansar
