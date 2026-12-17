@@ -276,7 +276,8 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     if det < 0:
         mesh = replace(mesh, triangles=mesh.triangles[:, [0, 2, 1]])
 
-    looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh)
+    bounds = {}
+    looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
     try:
         record, _ = read_body_record(root)
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
@@ -293,7 +294,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         names = ", ".join(p.name for p in left_out)
         warnings.append(f"Left out pieces with no 3D shape: {names}.")
 
-    parts, counts = sansar_meshes.collect(root, garment, mesh, welded, warnings, part_budget)
+    parts, counts = sansar_meshes.collect(root, garment, mesh, welded, warnings, part_budget, bounds=bounds)
     if part_report is not None:
         part_report.update(sansar_meshes.part_totals(context.scene, root, exported=counts))
     atlas = None

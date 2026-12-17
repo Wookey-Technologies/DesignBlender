@@ -481,13 +481,16 @@ r₁−r₀ and r₂−r₀. The two rows of D⁻¹ multiplied by
 positive cross product of the pattern derivatives, even if the render
 winding changes.
 
-DesignBlender compares the longer side of the part's scaled local XY
-bounds (the diameter for a button) with the longest edge of the fastening
-triangle in the flat pattern. Up to that size it uses just the triangle,
+DesignBlender measures the scaled local XY bounds of the exported faces,
+ignoring loose edges and vertices. It compares the longer side (the diameter
+for a button) with the longest edge of the fastening triangle in the flat
+pattern, allowing for float32 rounding. Up to that size it uses just the triangle,
 so a bend next to a small stud cannot turn it. For a larger part it grows
 the patch across shared edges towards the rim of the rotated footprint,
 up to 16 particles. It includes the fastening mark in the bounds and
 allows half the longest edge beyond them to reach the nearest cloth row.
+For a narrow part it searches at least one edge length on either side
+of the center line so it can follow two rows of particles along the part.
 It favors the two center lines of the footprint to sample both directions
 of a wide buckle. The fitted plane sets the initial tilt and lift direction
 as well. This limits the effect of a local crease on rotation while keeping

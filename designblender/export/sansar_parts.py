@@ -121,16 +121,19 @@ def _footprint(mount, flat):
     xy = bounds * mount.scale[:2] * (1, -1 if mount.side == 'back' else 1)
     span = np.ptp(xy, axis=0)
     edge = np.linalg.norm(flat - np.roll(flat, 1, axis=0), axis=1).max()
-    if span.max() <= edge:
+    # Both endpoints of an edge can have rounded to float32.
+    tolerance = 2 * np.finfo(np.float32).eps * max(edge, np.abs(flat).max(), np.abs(xy).max())
+    if span.max() <= edge + tolerance:
         return None
-    # Include the mark for off-center parts, and allow half a mesh step
-    # for particles just beyond the rim, including the edges of a band.
+    # Allow half an edge past the rim. On a narrow bar, also admit the
+    # adjoining row needed to walk along it, but still favor the center.
     low, high = np.minimum(xy.min(axis=0), 0), np.maximum(xy.max(axis=0), 0)
-    return (low + high) / 2, (high - low + edge) / 2
+    half = (high - low + edge) / 2
+    return (low + high) / 2, half, np.maximum(half, edge) + tolerance
 
 
 def _patch(charts, face, mount, footprint, rest, faces):
-    center, half = footprint
+    center, half, reach = footprint
     axes = editing._rotation(mount.rotation)
     ids = charts.triangles[face].copy()
     neighbors = {}
@@ -139,11 +142,11 @@ def _patch(charts, face, mount, footprint, rest, faces):
         candidates = []
         for particle, (i, k) in neighbors.items():
             local = (rest[faces[i, k]] - mount.position) @ axes
-            distance = np.abs(local - center) / half
-            if distance.max() <= 1:
+            distance = np.abs(local - center)
+            if np.all(distance <= reach):
                 # Favor both center lines over the corners. A round search
                 # can spend all 16 points before reaching either belt edge.
-                candidates.append((np.sqrt(distance).sum(), particle))
+                candidates.append((np.sqrt(distance / half).sum(), particle))
         for _, particle in sorted(candidates):
             neighbors = {}
             trial = charts.stencil(face, [*ids, particle], neighbors)

@@ -88,7 +88,7 @@ def read_image(image, artwork=False):
     return texture_bake.Image(pixels, artwork)
 
 
-def read(root, garment, piece_ids, *, mesh=None):
+def read(root, garment, piece_ids, *, mesh=None, bounds=None):
     """Return looks, warnings and whether any decoration needs baking."""
     fabrics = {f.id: f for f in garment.fabrics}
     cache, warnings, looks = {}, [], []
@@ -158,5 +158,5 @@ def read(root, garment, piece_ids, *, mesh=None):
             pixels = image_pixels(image, True, f'{piece.name} — {graphic.name}')
             if pixels is not None:
                 look.graphics.append((graphic, pixels))
-    sansar_details.collect(root, garment, dict(zip(piece_ids, looks)), warnings, mesh)
+    sansar_details.collect(root, garment, dict(zip(piece_ids, looks)), warnings, mesh, bounds=bounds)
     return looks, warnings, any(look.textured() for look in looks)

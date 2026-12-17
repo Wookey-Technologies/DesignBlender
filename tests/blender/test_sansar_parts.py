@@ -17,6 +17,8 @@ from designblender.export import sansar_glb, sansar_v3_check, texture_bake
 from blender.test_finished_mesh import flat_panels
 from blender.test_hardware import source_mesh
 from blender.test_sansar_export import _datablock_counts
+from samples import add_rectangle
+from sansar_file import Cloth, client_pose
 
 
 class PartExportTest(unittest.TestCase):
@@ -232,6 +234,87 @@ class PartExportTest(unittest.TestCase):
         self.assertEqual(plate['particles'][:3], stud['particles'])
         self.assertEqual(plate['posWeights'][:3], stud['posWeights'])
         self.assertFalse(any(plate['posWeights'][3:]))
+
+    def fine_panel(self):
+        self.g = document.new_garment('Panel')
+        self.g.particle_distance = .01
+        self.panel = add_rectangle(self.g, 'Panel', .16, .16)
+        self.panel.placement = document.Placement()
+        self.root = store.create(bpy.context, self.g)
+        bpy.context.scene.designblender.garment = self.root
+        shape_object.sync(self.root, self.g)
+
+    def test_narrow_bar_reaches_along_staggered_rows_across_a_diagonal_ridge(self):
+        self.fine_panel()
+        bar = bpy.data.meshes.new('Bar')
+        bar.from_pydata([(-.03, -.003, 0), (.03, -.003, 0), (.03, .003, 0), (-.03, .003, 0)], [], [(0, 1, 2, 3)])
+        key = hardware_mesh.link_mesh(self.root, self.g, bar)
+        for y in (.082, .0815):
+            hardware.add(self.g, self.panel.id, key, (.082, y), 'Bar')
+        store.save(self.root, self.g)
+        self.export(facing='+Y')
+        cloth = Cloth(self.path.read_bytes())
+        xy = cloth.positions[:, :2]
+        # Fold the two rows on either side of the closest particle up by 75 degrees.
+        normal = np.array([np.sqrt(3)/2, .5])
+        step = .01 * np.sqrt(3)/2
+        peak = np.argmin(np.linalg.norm(xy - (.082, .082), axis=1))
+        distance = (xy - xy[peak]) @ normal
+        angle = np.deg2rad(75)
+        moved = cloth.positions.copy()
+        moved[:, :2] -= np.outer(np.clip(distance, -step, step) * (1 - np.cos(angle)), normal)
+        moved[:, 2] += np.maximum(0, step - abs(distance)) * np.sin(angle)
+        self.assertEqual(len(self.ext['parts']), 2)
+        for part in self.ext['parts']:
+            anchor = part['anchor']
+            self.assertGreater(np.ptp(xy[anchor['particles'], 0]), .045)
+            node = sansar_v3_check._transform(self.doc['nodes'][part['node']], 'Bar')
+            # The node uses glTF Y up.
+            pose = client_pose(anchor, cloth.positions[:, [0, 2, 1]] * (1, 1, -1), node,
+                               moved[:, [0, 2, 1]] * (1, 1, -1))
+            self.assertGreater(pose[1, 1], np.cos(np.deg2rad(10)))
+
+    def test_buttons_the_size_of_a_mesh_edge_all_stay_on_their_own_face(self):
+        self.fine_panel()
+        for x in (.053, .063, .073, .083, .093):
+            buttons.add(self.g, self.panel.id, (x, .079), diameter=.01)
+        buttons.add(self.g, self.panel.id, (.113, .079), diameter=.0101)
+        store.save(self.root, self.g)
+        self.export()
+        sizes = [len(p['anchor']['particles']) for p in self.ext['parts']]
+        self.assertEqual(sizes[:-1], [3] * 5)
+        self.assertGreater(sizes[-1], 3)
+
+    def test_loose_geometry_does_not_enlarge_a_stud_or_its_supplied_light_mesh(self):
+        stud = self.stud()
+        loose = bpy.data.meshes.new('Stud with construction edge')
+        loose.from_pydata([(-.003, -.003, 0), (.003, -.003, 0), (.003, .003, 0), (-.003, .003, 0),
+                           (.06, 0, 0), (.07, 0, 0), (-.06, 0, 0)], [(4, 5)], [(0, 1, 2, 3)])
+        stud.designblender_light_mesh = loose
+        key = hardware_mesh.link_mesh(self.root, self.g, loose)
+        hardware.add(self.g, self.panel.id, key, (.09, .12), 'Stud')
+        store.save(self.root, self.g)
+        access = self.export()
+        light, original = self.ext['parts']
+        self.assertEqual(light['anchor'], original['anchor'])
+        self.assertEqual(len(original['anchor']['particles']), 3)
+        prim, = self.doc['meshes'][self.doc['nodes'][original['node']]['mesh']]['primitives']
+        self.assertEqual(len(access.read(prim['attributes']['POSITION'])), 4)
+
+    def test_unreduced_copies_share_one_measurement_with_the_automatic_target_and_bake(self):
+        bpy.ops.mesh.primitive_circle_add(vertices=128, radius=.008, fill_type='TRIFAN')
+        source = bpy.context.object.data
+        key = hardware_mesh.link_mesh(self.root, self.g, source)
+        for x in (.05, .09, .13):
+            item = hardware.add(self.g, self.panel.id, key, (x, .12), 'Disc')
+        store.save(self.root, self.g)
+        for baked in (False, True):
+            if baked:
+                self.root[sansar_choices._KEY] = {item.id: 'BAKED'}
+            with patch.object(sansar_light, 'face_bounds', wraps=sansar_light.face_bounds) as measure:
+                self.export()
+            self.assertEqual(len(self.ext['parts']), 2 if baked else 3)
+            measure.assert_called_once()
 
     def test_light_copies_keep_the_outline_texture_and_slots_without_editing_the_stud(self):
         source = source_mesh(2000).data

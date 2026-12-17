@@ -2212,6 +2212,8 @@ again. Save the `.blend` to keep these choices across all colorways.
 - **3D part** keeps a rigid mesh that follows the moving cloth. A large
   buckle takes its tilt from a patch of cloth underneath it so a single
   crease has less effect. Small studs follow the triangle at their mark.
+  Export measures the faces of the mesh it writes. Loose edges and isolated
+  vertices don't affect the tilt or the automatic triangle target.
   Hardware keeps its side, rotation, lift and scale. Copies share geometry. Buttons
   use a light mesh with four dimples. The cloth carries no baked image of the
   part. Weight can shape the Blender drape, but parts add no mass or collision
