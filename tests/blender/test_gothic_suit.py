@@ -24,6 +24,7 @@ from designblender.export import sansar_glb, sansar_v3, sansar_v3_check
 from designblender.solver.moving import Motion
 from blender.test_finished_mesh import flat_panels
 from docs.agents import sample_bodies
+from sansar_file import Cloth, client_pose
 
 CUTS = ("shirt", "trousers", "waistcoat", "belt", "jacket")
 SCRIPT = Path(__file__).resolve().parents[2] / "examples/gothic-suit/build.py"
@@ -239,6 +240,8 @@ class GothicSuitTest(unittest.TestCase):
                 self.assertLess(abs(local[:, 2]).max(), 1.1 * scale)
                 if name == "belt":
                     self.assertAlmostEqual(np.ptp(local[:, 2]), .061 * scale, places=5)
+                    self.assertLess(abs(local[:, 2].min() + local[:, 2].max()), .002 * scale)
+                    ex["check_belt"](root)
                     self.assertAlmostEqual(g.pieces[0].hardware[0].scale[0], scale, places=5)
 
     def test_reset_keeps_four_inner_layers_and_reopens_both_cuff_folds(self):
@@ -271,6 +274,83 @@ class GothicSuitTest(unittest.TestCase):
         self.assertEqual({p["code"] for p in api.check()["problems"]}, {"open_seam"})
         reply = api.simulate("Normal", max_steps=2)
         self.assertEqual(reply["result"]["steps"], 2, reply)
+
+    def test_belt_support_and_buckle_anchor_span_the_height(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="male"))
+        root = ex["apply"](ex["belt"]())
+        ex["fittings"](root, ex["silver"].make())
+        g = store.load(root)
+        mesh, xyz, _ = shape_object.starting_shape(root, g)
+        w = sansar_v3.prepare(g, mesh, xyz)
+        band, = w.extension["attachments"]
+        self.assertEqual((band["kind"], band["region"]), ("body", "waist"))
+        weights = np.zeros(len(w.positions))
+        weights[w.lists[band["particles"]][0]] = w.lists[band["weights"]][0]
+        self.assertTrue((weights > 0).all())
+        edges = np.isclose(abs(w.corner_rest[:, :, 1]), .0305)
+        np.testing.assert_allclose(weights[w.triangles[edges]], 1, atol=1e-6)
+        parts, _ = sansar_meshes.collect(root, g, mesh, w, [])
+        buckle, *eyelets = [anchor["particles"] for _, _, anchor, *_ in parts]
+        self.assertEqual(list(map(len, eyelets)), [3, 3, 3])
+        self.assertEqual(len(buckle), 16)
+        chart = np.full((len(w.positions), 2), np.nan)
+        front = w.triangle_piece == 0
+        chart[w.triangles[front]] = w.corner_rest[front]
+        width, height = np.ptp(chart[buckle], axis=0)
+        self.assertGreater(width, .05)
+        self.assertAlmostEqual(height, .061, places=5)
+
+    def test_belt_check_detects_a_fold_below_the_middle_eyelet(self):
+        ex = self.example
+        root = ex["apply"](ex["belt"](placement="cursor"))
+        ex["fittings"](root, ex["silver"].make())
+        g = store.load(root)
+        mesh, xyz, _ = shape_object.starting_shape(root, g)
+        eyelet = g.pieces[0].hardware[2]
+        x, y = mesh.rest.T
+        # Double one row back up under the ring, keeping both rims in place.
+        row = (mesh.vertex_piece == 0) & (abs(x - eyelet.position[0]) < .015) & (abs(y + .016) < .005)
+        xyz[row, 2] += .019
+        shape_object.show(root, mesh, xyz)
+        with self.assertRaisesRegex(RuntimeError, "fold at Eyelet"):
+            ex["check_belt"](root)
+
+    def test_settled_buckle_stays_with_the_band_when_one_corner_folds(self):
+        ex = self.example
+        ex["require"](api.use_body(mannequin="male"))
+        root = ex["apply"](ex["belt"]())
+        ex["fittings"](root, ex["silver"].make())
+        # Settle just the belt here. The sample build checks it over all three inner layers.
+        ex["require"](api.simulate("Normal", max_steps=700))
+        ex["check_belt"](root)
+        path = self.folder / "belt.glb"
+        sansar_export.export(bpy.context, root, str(path), texture_size=1024, facing="+Y")
+        cloth = Cloth(path.read_bytes())
+        buckle, *rings = cloth.extension["parts"]
+        initial = cloth.positions[:, [0, 2, 1]] * (1, 1, -1)  # glTF Y up
+        for ring in rings:
+            node = sansar_v3_check._transform(cloth.doc["nodes"][ring["node"]], "Eyelet")
+            self.assertLess(abs(node[1, 1]), .5 * np.linalg.norm(node[:3, 1]))
+
+        # Fit the entire band under the buckle independently of the anchor.
+        chart = np.full((len(initial), 2), np.nan)
+        front = cloth.triangle_piece == 0
+        chart[cloth.triangles[front]] = cloth.corner_rest[front]
+        under = abs(chart[:, 0]) <= .043
+        design = np.column_stack((chart[under], np.ones(under.sum())))
+        anchor = buckle["anchor"]
+        bind = sansar_v3_check._transform(cloth.doc["nodes"][buckle["node"]], "Cartouche")
+        for turn in range(4):
+            moved = initial.copy()
+            if turn:
+                i, a, b = np.roll(anchor["particles"][:3], turn)
+                rotation = Matrix.Rotation(math.radians(89), 3, moved[b] - moved[a])
+                moved[i] = moved[a] + np.asarray(rotation) @ (moved[i] - moved[a])
+            pose = client_pose(anchor, initial, bind, moved)
+            u, v, _ = np.linalg.lstsq(design, moved[under], rcond=None)[0]
+            normal = np.cross(u, v)
+            self.assertGreater(normal @ pose[:3, 1] / np.linalg.norm(normal), math.cos(math.radians(10)))
 
     def test_belt_edging_stops_before_the_coat_and_detects_a_crossing(self):
         ex = self.example

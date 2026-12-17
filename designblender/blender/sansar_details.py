@@ -7,7 +7,7 @@ import numpy as np
 
 from ..core import buttons, sewing, trims
 from ..export import texture_bake
-from . import button_mesh, colorway_look, fabric_look, game_bake, hardware_mesh, sansar_choices
+from . import button_mesh, colorway_look, fabric_look, game_bake, hardware_mesh, sansar_choices, sansar_light
 
 
 def _material(mat):
@@ -21,7 +21,7 @@ def _material(mat):
     return (*mat.diffuse_color[:3], mat.roughness, mat.metallic)
 
 
-def _source(mesh):
+def _source(mesh, bounds=None):
     points = np.empty((len(mesh.vertices), 3), np.float32)
     mesh.vertices.foreach_get('co', points.ravel())
     indices = np.empty((len(mesh.loop_triangles), 3), np.int32)
@@ -29,9 +29,12 @@ def _source(mesh):
     slots = np.empty(len(indices), np.int32)
     mesh.loop_triangles.foreach_get('material_index', slots)
     colors = np.array([_material(m) for m in mesh.materials] + [_material(None)])
-    low, high = points.min(axis=0), points.max(axis=0)
-    bounds = np.array([[x, y] for x in (low[0], high[0]) for y in (low[1], high[1])])
-    return points, indices, colors[np.minimum(slots, len(colors) - 1)], bounds
+    limits = sansar_light.face_bounds(points, indices)
+    if bounds is not None:
+        bounds[mesh.session_uid] = limits
+    low, high = limits
+    corners = np.array([[x, y] for x in (low[0], high[0]) for y in (low[1], high[1])])
+    return points, indices, colors[np.minimum(slots, len(colors) - 1)], corners
 
 
 def _part(item, source):
@@ -170,7 +173,7 @@ def _buttons(garment, piece, mounted, finishes, thread_only):
     return _polygons(points, faces, np.asarray(colors)[slots])
 
 
-def collect(root, garment, looks, warnings, mesh=None):
+def collect(root, garment, looks, warnings, mesh=None, *, bounds=None):
     """Add triangles in local pattern meters to each exported piece's look."""
     mounted = {pid: [] for pid in looks}
     thread_only = set()
@@ -185,7 +188,7 @@ def collect(root, garment, looks, warnings, mesh=None):
                 warnings.append(f'{item.name}: no mesh to bake into the Sansar textures.')
                 continue
             if source not in meshes:
-                meshes[source] = _source(source)
+                meshes[source] = _source(source, bounds)
             look.details.append(_part(item, meshes[source]))
         for button in piece.buttons:
             if not sansar_choices.baked(root, button):

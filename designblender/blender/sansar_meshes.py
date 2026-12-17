@@ -16,9 +16,8 @@ from . import (game_bake, hardware_mesh, outfit, sansar_choices, sansar_details,
                shape_object, store)
 
 
-def _mounts(root, garment, pieces, warnings, *, preview=False):
+def _mounts(root, garment, pieces, warnings, bounds):
     """Use the same eligibility rules for the panel, the outfit and the file."""
-    spans = sansar_light.preview_spans if preview else {}
     empty = set()
     for pid in pieces:
         piece = garment.piece(pid)
@@ -34,7 +33,7 @@ def _mounts(root, garment, pieces, warnings, *, preview=False):
                 empty.add(source)
                 warnings.append(f'Light Mesh {light.name} has no faces. Using Triangle Target for {source.name}.')
             mount = sansar_parts.Mount(item.name, pid, item.position, item.rotation, item.lift, item.scale, item.side)
-            yield mount, sansar_light.choice(source, item.scale, spans)
+            yield mount, sansar_light.choice(source, item.scale, bounds)
         for item in piece.buttons:
             if sansar_choices.baked(root, item):
                 continue
@@ -88,8 +87,10 @@ def _over_budget(row, limit):
             f"Most triangles come from {heavy}. Simplify the meshes, lower the detail or bake these items.")
 
 
-def collect(root, garment, mesh, welded, warnings, budget=None):
-    mounts = dict(_mounts(root, garment, mesh.pieces, warnings))
+def collect(root, garment, mesh, welded, warnings, budget=None, *, bounds=None):
+    if bounds is None:
+        bounds = {}
+    mounts = dict(_mounts(root, garment, mesh.pieces, warnings, bounds))
     if len(mounts) > MAX_PARTS:
         raise ExportError(f'{len(mounts)} parts exceed the limit of {MAX_PARTS}. Bake some buttons or hardware.')
     sources, row = _count(root, mounts, warnings, budget=budget)
@@ -105,6 +106,9 @@ def collect(root, garment, mesh, welded, warnings, budget=None):
             if mount.button:
                 mount.lift = lift
                 sources[mount] = root.designblender_button_sides, finishes[mount.name], finishes[mount.name + '.holes']
+    for mount, source in sources.items():
+        if not mount.button:
+            mount.bounds = sansar_light.bounds(source, bounds)[:, :2]
     parts = [(sources[m], m.name, anchor, center, rotation, m.scale)
              for m, anchor, center, rotation in sansar_parts.bind(garment, mesh, welded, mounts)]
     return parts, row
@@ -126,7 +130,8 @@ def part_totals(scene, root, *, exported=None):
         garment = _read(other[store.PROPERTY])
         known = shape_object.piece_ids(other)
         pieces = [p.id for p in garment.pieces if p.state != 'off' and (p.placement or p.id in known)]
-        mounts = dict(_mounts(other, garment, pieces, [], preview=exported is None))
+        bounds = sansar_light.preview_bounds if exported is None else {}
+        mounts = dict(_mounts(other, garment, pieces, [], bounds))
         _, row = _count(other, mounts, [], preview=exported is None)
         rows.append(row)
     return dict(garments=rows, total=sum(row['triangles'] for row in rows))

@@ -342,7 +342,8 @@ def belt(placement="guides"):
     g = document.new_garment("Girdle")
     g.particle_distance = .013
     cloth(g, "Calfskin", (.012, .01, .013), .00054)
-    g.guides.append(Guide(g.new_id("guide"), "Waist", (0, .005, 1.053),
+    # Center the band at the waist so the eyelets clear the waistcoat points.
+    g.guides.append(Guide(g.new_id("guide"), "Waist", (0, .005, 1.023),
                           (1, 0, 0, 0), .061, .202, .202))
     for i, name in enumerate(("Buckle band", "Left belt", "Back belt", "Right belt")):
         x = i * .26
@@ -354,9 +355,27 @@ def belt(placement="guides"):
             trims.add_trim(g, spans=[Span(p.outline[k].id, .27, .73) for k in (0, 2)],
                            width=.003, color=(.014, .012, .015))
     close_ring(g, g.pieces)
-    attachments.add_attachment(g, [p.outline[2].id for p in g.pieces], "waist").width = .021
+    # Hold the lower edge too so it cannot draw in under a wider waist.
+    edges = [p.outline[k].id for p in g.pieces for k in (0, 2)]
+    attachments.add_attachment(g, edges, "waist").width = .021
     bpy.context.scene.designblender.garment = None
     return place(g, frame, scale)
+
+
+def check_belt(root):
+    """The band should rise from hem to hem even under the small rings."""
+    g = store.load(root)
+    guide = g.guides[0]
+    up = Quaternion(guide.rotation) @ Vector((0, 0, 1))
+    shape = shape_object.read(shape_object.find(root))
+    piece = g.pieces[0]
+    faces = shape.triangles[shape.vertex_piece[shape.triangles[:, 0]] == shape.pieces.index(piece.id)]
+    for part in piece.hardware:
+        line = np.array([(part.position[0], y) for y in np.linspace(-.5, .5, 13) * guide.length])
+        hits, weights = drape._locate(shape.rest, faces, line)
+        heights = np.sum(weights * (shape.positions[faces[hits]] @ up), axis=1)
+        if (hits < 0).any() or (np.diff(heights) <= 0).any() or np.ptp(heights) < .8 * guide.length:
+            raise RuntimeError(f"Check the belt for a fold at {part.name} {part.position}")
 
 
 def collar(g, left, back, right, leather):
@@ -924,6 +943,8 @@ def build(folder):
         fittings(root, meshes)
         decorate(root, images)
         result = require(api.simulate("Normal", timeout_s=1800))
+        if make == belt:
+            check_belt(root)
         if make == jacket:
             print(f"Sewn in {result['steps']} steps", flush=True)
             support(root)

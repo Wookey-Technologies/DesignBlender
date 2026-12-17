@@ -330,55 +330,16 @@ def _transform(node, path):
     return matrix
 
 
-def _charts(ext, access, triangles):
-    """Index directed sides so a stencil can be checked from its fastening face."""
-    blocked = set()
-    for line in ext.get('folds', []) + ext.get('seams', []):
-        if 'particles' in line:
-            path = access.read(line['particles']).tolist()
-            blocked.update(tuple(sorted(pair)) for pair in zip(path, path[1:]))
-    incident, sides = {}, {}
-    for i, face in enumerate(triangles.tolist()):
-        for a, b in zip(face, face[1:] + face[:1]):
-            incident.setdefault(a, []).append(i)
-            sides[a, b] = i
-    return incident, sides, blocked
-
-
-def _stencil(face, ids, triangles, pieces, rest, sides, blocked):
-    """Collect the local rest chart, keeping both banks of a dart separate."""
-    chart = {}
-    seen, todo = {face}, [face]
-    while todo:
-        i = todo.pop()
-        tri = triangles[i].tolist()
-        for k, (a, b) in enumerate(zip(tri, tri[1:] + tri[:1])):
-            if a in chart and not np.array_equal(chart[a], rest[i, k]):
-                return None
-            chart[a] = rest[i, k]
-            other = sides.get((b, a))
-            if other is None or pieces[other] != pieces[face] or not ids.issuperset(triangles[other]):
-                continue
-            # Both triangles are in this stencil. A path around the tip
-            # of a crease must not make its opposite bank usable.
-            if (min(a, b), max(a, b)) in blocked:
-                return None
-            if other not in seen:
-                seen.add(other)
-                todo.append(other)
-    return chart if len(chart) == len(ids) else None
-
-
-def _check_anchor(anchor, path, triangles, pieces, rest, charts):
-    incident, sides, blocked = charts
+def _check_anchor(anchor, path, charts):
+    triangles = charts.triangles
     ids = anchor['particles']
     support = {k for k, w in zip(ids, anchor['posWeights']) if w}
     stencil = set(ids)
     found = False
-    for face in incident[next(iter(support))]:
+    for face in charts.incident[next(iter(support))]:
         if not support <= set(triangles[face]) <= stencil:
             continue
-        chart = _stencil(face, stencil, triangles, pieces, rest, sides, blocked)
+        chart = charts.stencil(face, stencil)
         if chart is None:
             continue
         found = True
@@ -407,7 +368,7 @@ def _parts(doc, ext, access, triangles, pieces, positions, rest):
         return
     children = {i for node in nodes for i in node.get('children', [])}
     roots = _index(doc.get('scenes', []), doc.get('scene', 0), 'scene').get('nodes', [])
-    charts = _charts(ext, access, triangles)
+    charts = sansar_parts.Charts(triangles, pieces, rest, ext, access.read)
     for i, part in enumerate(ext.get('parts', [])):
         path = f'parts[{i}]'
         fields(part, 'part', path)
@@ -424,7 +385,7 @@ def _parts(doc, ext, access, triangles, pieces, positions, rest):
         anchor = part['anchor']
         fields(anchor, 'anchor', path + '.anchor')
         ids = anchor['particles']
-        require(isinstance(ids, list) and 3 <= len(ids) <= 16 and
+        require(isinstance(ids, list) and 3 <= len(ids) <= sansar_parts.MAX_ANCHOR_PARTICLES and
                 all(type(k) is int and 0 <= k < len(positions) for k in ids) and len(set(ids)) == len(ids),
                 f'{path}: use 3..16 distinct cloth particles.')
         for key, target in (('posWeights', 1), ('uWeights', 0), ('vWeights', 0)):
@@ -433,7 +394,7 @@ def _parts(doc, ext, access, triangles, pieces, positions, rest):
             for v in values:
                 number(v, 0 if target else -math.inf, math.inf, path + '.' + key)
             require(abs(math.fsum(values) - target) <= 1e-5, f'{path}: {key} must sum to {target}.')
-        _check_anchor(anchor, path, triangles, pieces, rest, charts)
+        _check_anchor(anchor, path, charts)
         basis = sansar_parts.frame(anchor, positions)
         require(basis is not None, f'{path}: degenerate part frame at the drape.')
         local = np.linalg.solve(basis, matrix)

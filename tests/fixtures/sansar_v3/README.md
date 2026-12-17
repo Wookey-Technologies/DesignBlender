@@ -11,7 +11,7 @@ python tests/fixtures/sansar_v3/generate.py
 python tests/fixtures/sansar_v3/generate.py --check
 ```
 
-The first command regenerates all seven GLBs and checks the saved bytes. The
+The first command regenerates all eight GLBs and checks the saved bytes. The
 second checks the existing files without writing, including byte-for-byte
 agreement with the deterministic generator. Failures exit nonzero. No package
 installation, Blender API, network access or external resources are needed.
@@ -20,6 +20,7 @@ installation, Blender API, network access or external resources are needed.
 |---|---|
 | `minimal.glb` | Pass. One 10 cm square, four particles, two triangles, one piece and one fabric; required fields only. |
 | `full.glb` | Pass. Two adjacent 10 cm squares, eight cloth vertices, six particles, four cloth triangles, two fabrics and a rigid stud without UVs. Every optional extension field and `NORMAL` is present at least once. |
+| `patch.glb` | Pass. The same squares with the diagonal fold removed. The enlarged stud takes its rotation from all four corners of the first square and its position from the original triangle. |
 | `diamond_dart.glb` | Pass. The minimal square with its two sides sewn together as a dart with a shared tip at each end. |
 | `invalid_unknown_field.glb` | `SANSAR_cloth: unknown field 'particleCounnt'` |
 | `invalid_fractional_particle.glb` | `_SANSAR_PARTICLE[1]: expected an exact integer` |
@@ -46,9 +47,9 @@ dart whose middle pair joins a particle to itself. Repairing only that defect mu
 The self-check covers only the rules exercised by these examples.
 The add-on checks these same files with its v3 reader. The stud in
 `full.glb` supplies the [worked example](../../../docs/sansar-cloth-v3.md#worked-example).
-Blender 5.3.1 imported all three valid files. It showed two triangles each
+Blender 5.3.1 imported all four valid files. It showed two triangles each
 for the minimal square and dart, and four cloth triangles plus the separate
-stud triangle for the full example. We haven't tested these files in the
+stud triangle for the full and patch examples. We haven't tested these files in the
 Sansar client. The neural mesh builder
 may still need its shared-edge agreement restriction relaxed to accept the
 full example's different neighboring rest scales, which the spec permits.

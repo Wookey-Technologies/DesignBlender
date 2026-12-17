@@ -15,7 +15,31 @@ def triangles(mesh):
     return len(mesh.loops) - 2 * len(mesh.polygons)
 
 
-def choice(mesh, scale, spans):
+def face_bounds(points, corners):
+    """Loose edges and vertices are left out of the GLB."""
+    used = np.zeros(len(points), bool)
+    used[corners] = True
+    if not used.all():
+        points = points[used]
+    return np.array([points.min(axis=0), points.max(axis=0)], float)
+
+
+def bounds(mesh, cache):
+    """Share local bounds between automatic detail and the part anchor."""
+    if isinstance(mesh, Reduced):
+        # Reduction already removes unused vertices.
+        if mesh not in cache:
+            cache[mesh] = np.array([mesh.points.min(axis=0), mesh.points.max(axis=0)])
+        return cache[mesh]
+    key = mesh.session_uid
+    if key not in cache:
+        points = game_mesh._array(mesh.vertices, 'co', 3, np.float32)
+        corners = game_mesh._array(mesh.loops, 'vertex_index', 1, np.int32)
+        cache[key] = face_bounds(points, corners)
+    return cache[key]
+
+
+def choice(mesh, scale, cache):
     """Return the export mesh and, only if it needs reducing, a target."""
     light = mesh.designblender_light_mesh
     if light and light.polygons:
@@ -23,13 +47,10 @@ def choice(mesh, scale, spans):
     count = triangles(mesh)
     target = mesh.designblender_part_target
     if not target and count > 100:
-        key = mesh.session_uid
-        if key not in spans:
-            points = game_mesh._array(mesh.vertices, 'co', 3, np.float32)
-            spans[key] = np.ptp(points, axis=0)
+        low, high = bounds(mesh, cache)
         # Use the longest mounted dimension, including nonuniform scales.
         # Round away float32 noise in both the coordinates and the scale.
-        size = round(float(max(spans[key] * np.abs(scale))), 7)
+        size = round(float(max((high - low) * np.abs(scale))), 7)
         target = (100, 148, 256, 512)[np.searchsorted((.01, .02, .04), size, side='right')]
     return mesh, target if target < count else 0
 
@@ -124,7 +145,7 @@ def _corners(points, vertices, charts, flat, slots, target):
 
 # Preview targets until export has measured the mesh. A reduction can take
 # seconds, even if it runs in a timer after the panel has finished drawing.
-preview_spans = {}
+preview_bounds = {}
 _counts = {}
 
 
@@ -134,10 +155,10 @@ def preview(mesh, target):
 
 @persistent
 def _changed(scene, graph):
-    if (_counts or preview_spans) and graph.id_type_updated('MESH'):
+    if (_counts or preview_bounds) and graph.id_type_updated('MESH'):
         changed = {u.id.original.session_uid for u in graph.updates if isinstance(u.id, bpy.types.Mesh)}
         for uid in changed:
-            preview_spans.pop(uid, None)
+            preview_bounds.pop(uid, None)
         for key in list(_counts):
             if key[0] in changed:
                 del _counts[key]
@@ -145,7 +166,7 @@ def _changed(scene, graph):
 
 @persistent
 def clear(*_):
-    preview_spans.clear()
+    preview_bounds.clear()
     _counts.clear()
 
 
