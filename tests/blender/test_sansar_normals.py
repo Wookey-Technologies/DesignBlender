@@ -125,6 +125,25 @@ class SansarNormalsTest(unittest.TestCase):
             self.assertTrue(split[0] and not split[-1])
             self.assertEqual(np.count_nonzero(split[1:] != split[:-1]), 1)
 
+    def test_a_fold_stays_on_its_own_seam_where_four_panels_meet(self):
+        g = new_garment('Pyramid')
+        g.particle_distance = .05
+        a, b, c, d = (add_rectangle(g, name, .3, .3) for name in 'ABCD')
+        for left, right in ((a, b), (c, d)):
+            g.seams.append(Seam(g.new_id('seam'), [Span(left.outline[1].id)], [Span(right.outline[3].id, 1., 0.)]))
+        for below, above in ((a, c), (b, d)):
+            g.seams.append(Seam(g.new_id('seam'), [Span(below.outline[2].id)], [Span(above.outline[0].id, 1., 0.)]))
+
+        def pyramid(mesh):
+            # Flat panels. The seams along Y fold by 76 degrees and those along X by 37.
+            x, y = (mesh.rest - .3 + .3 * np.column_stack((mesh.vertex_piece % 2, mesh.vertex_piece // 2))).T
+            return np.column_stack((x, y, 1 - .85 * abs(x) - .44 * abs(y)))
+        error, _ = self.compare(g, pyramid)
+        x, y = abs(self.positions[:, :2]).T
+        self.assertGreater(self.split[(x < .001) & (y > .001)].min(), 70)
+        self.assertLess(self.split[(y < .001) & (x > .001)].max(), .1)
+        self.assertGreater(((y < .001) & (x > .001)).sum(), 8)
+
     def test_a_piece_sewn_to_itself(self):
         g = new_garment('Sleeve')
         g.particle_distance = .05

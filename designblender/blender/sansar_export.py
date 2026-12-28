@@ -3,6 +3,7 @@
 
 from contextlib import ExitStack
 from dataclasses import replace
+from itertools import groupby
 import math
 import os
 from pathlib import Path
@@ -113,41 +114,40 @@ def _run_gltf_export(path, tangents=False):
 _FOLD, _FOLD_END = 60, 30
 
 
-def _sharpen_folds(mesh):
+def _sharpen_folds(mesh, welded):
     """Shade each side of a folded seam by itself, as Blender shows the cloth.
 
     Welding averages the normals of the two sides. Across a fold the average
     points along the cloth and draws zigzag creases. Gentle seams keep it and
-    show no line. A fold starts at _FOLD and follows its seam down to
+    show no line. A fold starts at _FOLD and follows its own seam down to
     _FOLD_END, since one limit would switch on and off where the angle varies.
     """
     count = len(mesh.loops)
-    vertex, edge = np.empty(count, np.int32), np.empty(count, np.int32)
-    uv, normal = np.empty((count, 2), np.float32), np.empty((count // 3, 3), np.float32)
-    ends = np.empty((len(mesh.edges), 2), np.int32)
-    mesh.loops.foreach_get("vertex_index", vertex)
+    edge, particle = np.empty(count, np.int32), np.empty(len(mesh.vertices), np.float32)
+    normal, ends = np.empty((count // 3, 3), np.float32), np.empty((len(mesh.edges), 2), np.int32)
     mesh.loops.foreach_get("edge_index", edge)
-    mesh.uv_layers[0].uv.foreach_get("vector", uv.ravel())
+    mesh.attributes[sansar_glb.PARTICLE_ATTRIBUTE].data.foreach_get("value", particle)
     mesh.polygons.foreach_get("normal", normal.ravel())
     mesh.edges.foreach_get("vertices", ends.ravel())
-    start = np.arange(count)
-    end = np.roll(start.reshape(-1, 3), -1, axis=1).ravel()
-    swap = vertex[start] > vertex[end]
-    side = np.column_stack((uv[np.where(swap, end, start)], uv[np.where(swap, start, end)]))
     first, last = np.empty((2, len(ends)), int)
-    last[edge], first[edge[::-1]] = start, start[::-1]
-    # The two sides of a seam differ in their pattern UVs.
-    seam = (side[first] != side[last]).any(axis=1)
+    last[edge], first[edge[::-1]] = np.arange(count), np.arange(count)[::-1]
     cosine = (normal[first // 3] * normal[last // 3]).sum(axis=1)
-    folded, follow = (seam & (cosine <= np.cos(np.radians(limit))) for limit in (_FOLD, _FOLD_END))
-    while True:
-        reached = np.zeros(len(mesh.vertices), bool)
-        reached[ends[folded]] = True
-        longer = follow & reached[ends].any(axis=1)
-        if (longer == folded).all():
-            break
-        folded = longer
-    mesh.edges.foreach_set("use_edge_sharp", folded)
+    fold, fold_end = np.cos(np.radians((_FOLD, _FOLD_END)))
+    index = {pair: i for i, pair in enumerate(map(tuple, np.sort(particle[ends].astype(int), axis=1).tolist()))}
+    sharp = np.zeros(len(ends), bool)
+    for seam in welded.extension.get("seams", ()):
+        if seam["kind"] != "welded":
+            continue
+        path = welded.lists[seam["particles"]][0]
+        run = [index[pair] for pair in map(tuple, np.sort(np.column_stack((path[:-1], path[1:])), axis=1).tolist())]
+        if path[0] == path[-1]:
+            # Start a closed seam at its flattest edge, so no fold crosses the start.
+            flat = int(np.argmax(cosine[run]))
+            run = run[flat:] + run[:flat]
+        for bent, group in groupby(run, key=lambda i: cosine[i] <= fold_end):
+            group = list(group)
+            sharp[group] = bent and cosine[group].min() <= fold
+    mesh.edges.foreach_set("use_edge_sharp", sharp)
 
 
 def _export_render_glb(context, welded, parts=(), tangents=False):
@@ -183,7 +183,7 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
         temp_mesh.update(calc_edges=True)
         temp_mesh.validate()
 
-        _sharpen_folds(temp_mesh)
+        _sharpen_folds(temp_mesh, welded)
 
         temp_obj = bpy.data.objects.new("DesignBlenderSansarExport", temp_mesh)
         context.scene.collection.objects.link(temp_obj)
