@@ -244,6 +244,8 @@ def _look_property(field, **options):
         node = fabric_look.node(mat, name)
         if node is None:
             return
+        if field == "metallic":
+            _update_trims(root)  # an older file has to note the value its trims start from
         socket = node.inputs[field.title() if plain else "Scale"]
         current = socket.default_value
         snapshot = current if plain else tuple(current)
@@ -284,8 +286,15 @@ def _image_items(self, context):
     return _image_items_cache[key]
 
 
+def _update_trims(root):
+    from . import trim_mesh
+    for sid, mat in root.get(trim_mesh._MATERIALS, {}).items():
+        if mat:
+            trim_mesh.update_material(root, sid, mat)
+
+
 def _changed(context, images=False):
-    from . import finished_mesh, trim_mesh
+    from . import finished_mesh
     root = state.root(context)
     garment = state.garment(context)
     if images:
@@ -294,9 +303,7 @@ def _changed(context, images=False):
         finished_mesh.refresh_looks(root, garment)
         fabric_solid.refresh(root)
     if garment.trims:
-        for sid, mat in root.get(trim_mesh._MATERIALS, {}).items():
-            if mat:
-                trim_mesh.update_material(root, sid, mat)
+        _update_trims(root)
     state.redraw(context)
 
 

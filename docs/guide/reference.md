@@ -2256,7 +2256,9 @@ image. Baked buttons and hardware keep their own, and thread takes the
 fabric's. If other nodes drive a fabric's Metallic, export uses 0 and warns you.
 
 Buttonholes, thread, piping and binding always bake into the cloth.
-Trim prints are lost. A named colorway changes the button color and keeps
+Trim prints are lost. Piping and binding follow their fabric's **Metallic**
+until you change it on the trim's own material. Export then uses that
+material's roughness and metallic. A named colorway changes the button color and keeps
 the slot's roughness and metallic finish. Zipper parts stay in Blender.
 
 Export reports the omitted hardware weight by name. It also reports any

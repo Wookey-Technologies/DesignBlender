@@ -139,6 +139,34 @@ class SansarMetallicTest(unittest.TestCase):
                 self.assertGreater((self.on_cloth(0)[:, 2] == 153).mean(), .7)
                 self.assertGreater((self.on_cloth(1)[:, 2] == 0).mean(), .7)
 
+    def test_a_trim_edited_by_hand_exports_its_own_finish(self):
+        from designblender.blender import trim_mesh
+        from designblender.core import trims
+
+        trims.add_trim(self.g, [self.front.outline[0].id], kind='piping', width=.02, color=(0, 1, 0))
+        store.save(self.root, self.g)
+        trim_mesh.refresh(self.root)
+        slot = trim_mesh.find(self.root).material_slots[0]
+
+        def finish():
+            pbr = self.export()[0]['pbrMetallicRoughness']
+            color, packed = self.pixels(pbr['baseColorTexture']), self.pixels(pbr['metallicRoughnessTexture'])
+            piping = (color[..., 1] == 255) & (color[..., 0] == 0)
+            self.assertGreater(piping.sum(), 200)
+            self.assertEqual(np.median(self.on_cloth(0)[:, 2]), round(fabric_look.metallic(self.mats[0]) * 255))
+            return np.unique(packed[piping][:, 1:3], axis=0).tolist()
+
+        self.assertEqual(finish(), [[204, 0]])
+        fabric_look.set_metallic(slot.material, .8)  # in the Shader Editor
+        self.assertEqual(finish(), [[204, 204]])
+        self.metal(.4, 0)
+        self.assertEqual(finish(), [[204, 204]])
+        slot.material = gold = bpy.data.materials.new('Gold')
+        gold.use_nodes = True
+        shader = gold.node_tree.nodes['Principled BSDF']
+        shader.inputs['Metallic'].default_value, shader.inputs['Roughness'].default_value = 1, .2
+        self.assertEqual(finish(), [[51, 255]])
+
     def test_a_print_without_a_roughness_map_uses_the_factor(self):
         self.metal(.6, 0)
         self.map('texture', .5)

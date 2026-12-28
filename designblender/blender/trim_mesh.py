@@ -86,10 +86,12 @@ def update_material(root, sid, mat):
         plain = surface.inputs['Roughness'].default_value
         if target.inputs['Roughness'].default_value != plain:
             fabric_look.set_roughness(mat, plain)
-        # Follow the fabric only when it changes, so a cord made metal by hand
-        # in an older file keeps its look.
-        metallic = fabric_look.metallic(source)
-        if mat.get(_METALLIC, 0.) != metallic:
+        # Follow the fabric while the trim still has the value it copied last.
+        # A trim edited by hand, also in an older file, keeps its own.
+        metallic, copied = fabric_look.metallic(source), mat.get(_METALLIC)
+        if copied is None:
+            mat[_METALLIC] = metallic
+        elif fabric_look.metallic(mat) == copied != metallic:
             fabric_look.set_metallic(mat, metallic)
             mat[_METALLIC] = metallic
         if fabric_maps.different_back(mat) != fabric_maps.different_back(source):
@@ -104,6 +106,22 @@ def update_material(root, sid, mat):
             for socket in (fabric_maps.back_color, fabric_maps.back_roughness):
                 _copy_value(socket(source), socket(mat))
         fabric_look.set_width(mat, fabric_look.width(source))
+
+
+def edited(root, sid):
+    """The trim's material if it was replaced or its Metallic changed by hand."""
+    fid = sid.partition('.')[2]
+    materials, obj = dict(root.get(_MATERIALS, {})), find(root)
+    if obj:
+        materials.update((key, slot.material) for key, slot in zip(obj.data.get(_SLOTS, ()), obj.material_slots)
+                         if slot.material)
+    mat = materials.get(sid)
+    if mat is None or mat.get('designblender_trim_fabric') != fid:
+        return mat
+    copied = mat.get(_METALLIC)
+    if copied is None:
+        copied = fabric_look.metallic(_source_material(root, fid))
+    return mat if fabric_look.metallic(mat) != copied else None
 
 
 def _copy_value(source, target):

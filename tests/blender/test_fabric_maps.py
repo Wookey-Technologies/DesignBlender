@@ -356,18 +356,33 @@ class FabricMapsTest(unittest.TestCase):
         trim_mesh.refresh(self.root)
         mat = trim_mesh.find(self.root).data.materials[0]
         plain = maps.signature(self.mat)
-        # A cord made metal by hand keeps its look until the fabric's value changes.
+        # Files from before this setting have no note of the copied value.
         del mat[trim_mesh._METALLIC]
-        fabric_look.set_metallic(mat, .9)
-        trim_mesh.refresh(self.root)
-        self.settings.fabric_roughness = .35
-        self.assertAlmostEqual(fabric_look.metallic(mat), .9)
         self.settings.fabric_metallic = .45
         self.assertAlmostEqual(fabric_look.metallic(mat), .45)
         self.assertNotEqual(maps.signature(self.mat)[2:], plain[2:])
         self.settings.fabric_metallic = 0
         self.assertEqual(fabric_look.metallic(mat), 0)
         self.assertEqual(maps.signature(self.mat)[2:], plain[2:])
+
+    def test_a_trim_made_metal_by_hand_keeps_its_value(self):
+        trims.add_trim(self.g, [self.g.pieces[0].outline[0].id], kind='piping')
+        store.save(self.root, self.g)
+        trim_mesh.refresh(self.root)
+        mat = trim_mesh.find(self.root).data.materials[0]
+        fabric_look.set_metallic(self.mat, .6)
+        fabric_look.set_metallic(mat, .9)
+        for older in (True, False):
+            with self.subTest(older=older):
+                if older:
+                    del mat[trim_mesh._METALLIC]
+                trim_mesh.refresh(self.root)
+                self.assertAlmostEqual(fabric_look.metallic(mat), .9)
+                # A drag passes through other values, even its own, and Esc returns to the first.
+                for value in (.3, .9, .4, .6):
+                    self.settings.fabric_metallic = value
+                    self.assertAlmostEqual(fabric_look.metallic(mat), .9)
+                self.assertAlmostEqual(fabric_look.metallic(self.mat), .6)
 
     def test_sansar_clips_only_the_masked_fabric(self):
         self.settings.fabric_different_back = True

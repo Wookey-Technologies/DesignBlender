@@ -7,7 +7,7 @@ import numpy as np
 
 from ..core import buttons, sewing, trims
 from ..export import texture_bake
-from . import button_mesh, colorway_look, fabric_look, game_bake, hardware_mesh, sansar_choices, sansar_light
+from . import button_mesh, colorway_look, fabric_look, game_bake, hardware_mesh, sansar_choices, sansar_light, trim_mesh
 
 
 def _material(mat):
@@ -173,6 +173,19 @@ def _buttons(garment, piece, mounted, finishes, thread_only):
     return _polygons(points, faces, np.asarray(colors)[slots])
 
 
+def _trim_finish(root, trim, fabric, colorway):
+    """Roughness and metallic of the fabric, or of a trim given another metallic by hand."""
+    mat = colorway_look.material(root, fabric, colorway)
+    node = fabric_look.node(mat, fabric_look.SURFACE)
+    finish = node.inputs['Roughness'].default_value if node else .8, fabric_look.metallic(mat)
+    own = trim_mesh.edited(root, trim.id + '.' + fabric)
+    if own:
+        *_, rough, metallic = _material(own)
+        if metallic != finish[1]:
+            return rough, metallic
+    return finish
+
+
 def collect(root, garment, looks, warnings, mesh=None, *, bounds=None):
     """Add triangles in local pattern meters to each exported piece's look."""
     mounted = {pid: [] for pid in looks}
@@ -225,8 +238,6 @@ def collect(root, garment, looks, warnings, mesh=None, *, bounds=None):
                                np.column_stack((path.inward, zeros)), trim.width, trim.kind,
                                closed=bool(np.linalg.norm(path.points[0]-path.points[-1]) < 1e-9))
             fabric = trim.fabric or garment.piece(path.fabric_piece).fabric or garment.default_fabric
-            mat = colorway_look.material(root, fabric, garment.current_colorway)
-            node = fabric_look.node(mat, fabric_look.SURFACE)
-            rough = node.inputs['Roughness'].default_value if node else .8
-            colors = np.tile((*trim.color, rough, fabric_look.metallic(mat)), (len(mesh.faces), 1))
+            finish = _trim_finish(root, trim, fabric, garment.current_colorway)
+            colors = np.tile((*trim.color, *finish), (len(mesh.faces), 1))
             looks[path.piece].details.append(_polygons(mesh.positions, mesh.faces, colors))
