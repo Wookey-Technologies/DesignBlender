@@ -27,6 +27,12 @@ class TackExportTest(unittest.TestCase):
         self.assertTrue(any('current client' in w for w in result.warnings))
         self.assertTrue(any(body.id in w and 'no thread length' in w for w in result.warnings))
         self.assertFalse(any(short.id in w for w in result.warnings))
+        # Thread and body holds are the same without stitches elsewhere.
+        shared = sansar_v3.prepare(g, mesh, points, hold_without_stitches=True)
+        self.assertEqual([a['name'] for a in shared.extension['attachments']],
+                         [a['name'] for a in result.extension['attachments']])
+        thread = next(s for s in shared.extension['seams'] if s['name'] == long.id)
+        np.testing.assert_allclose(listing(shared, thread, 'restLength'), [.02])
 
     def test_duplicate_threaded_tack_is_named_without_a_client_warning(self):
         g, mesh, points = garment()

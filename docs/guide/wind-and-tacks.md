@@ -64,6 +64,12 @@ Sansar's current client closes the stitch fully even when you leave thread
 between the ends. You get one warning per export if the file includes any
 cloth tacks with thread.
 
+Even one stitch can tangle a layered garment such as a jacket in Sansar.
+Turn on **Hold Without Stitches** in [Sansar Export](reference.md#sansar-export)
+to join each tack that has no thread at one shared point of cloth instead.
+Tacks with thread keep their stitches, so set their length to **0** and
+simulate again if you want them joined this way too.
+
 Check that both pieces are placed and turned on. Export names tacks it
 leaves out because a piece is missing, both ends are frozen, the grips
 overlap or the nearest points are already joined. If a stitch crosses the

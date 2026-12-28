@@ -707,7 +707,7 @@ stitch gap and checks for crossings between finished layers.
 Topstitching, buttons and transferred armature weights follow their own piece.
 
 [Sansar export](#sansar-export) keeps the two surfaces separate and records
-the stitch pairs and the gap between layers. **Hold Facings Without Stitches**
+the stitch pairs and the gap between layers. **Hold Without Stitches**
 joins them at shared points instead. A pocket sewn along its sides
 and bottom stays open at the top.
 
@@ -2184,27 +2184,30 @@ You don't need to simulate again after changing them.
   under it. Try 4 mm for a shirt and 8 mm for a jacket. The same distance keeps
   the garment's own layers apart, so a large gap can puff out lapels and pockets.
   At 2 mm the file leaves the setting out and Sansar uses its own 2 mm default.
-- **Hold Facings Without Stitches** is for a faced hem, lapel or cuff, a lining
-  or a pocket sewn to an internal line. A stitch there makes Sansar push the
-  whole garment away from the body, which can tangle layered cloth. With this
-  option on, the edge shares about every second point with the cloth beneath
-  it, and the seam has no stitches. The cloth with the line stays in place.
-  The sewn edge moves onto it at those points and can lift slightly between
-  them, which may show on a patch pocket. The option starts off.
+- **Hold Without Stitches** is for jackets and other layered garments. Even one
+  stitch makes Sansar push the whole garment away from the body, which can
+  tangle the layers. With this option on, two kinds of joins share points of
+  cloth instead:
+  - A facing, hem, lining or pocket sewn to an internal line shares about every
+    second point with the cloth beneath it. The cloth with the line stays in
+    place. The sewn edge moves onto it at those points and can lift slightly
+    between them, which may show on a patch pocket.
+  - A cloth tack with no thread length shares one point near its marks. Either
+    layer can move there by a few millimeters, which can leave a small dent.
 
-  Look at the messages after export. An edge that is still open keeps its
-  stitches. So does one whose points can't be shared without cloth crossing,
-  such as a tightly folded French cuff. More room between the layers or a
-  smaller **Particle Distance** can help. Fastened buttons, cloth tacks and
-  open sewing still use stitches, and one is enough to bring the effect back.
-  Export lists them.
+  Fastened buttons, tacks with thread and open sewing keep their stitches. So
+  does a join whose points can't be shared without cloth crossing, such as a
+  tightly folded French cuff. More room between the layers or a smaller
+  **Particle Distance** can help. Look at the messages after export, which list
+  everything that still has stitches. The option starts off.
 
-Each fastened button and [cloth tack](wind-and-tacks.md#export)
-uses the nearest cloth points for a stitch. The placket can still fold between
-buttons. If two closures need the same stitch, export names the one left out.
-Reduce **Particle Distance** or move the marks apart and simulate again.
-Export stops if a stitch for a button or tack goes through the selected body.
-To leave a button open, choose **Unfasten** and simulate again before export.
+Each fastened button uses the nearest cloth points for a stitch, and so does a
+[cloth tack](wind-and-tacks.md#export) unless **Hold Without Stitches** joins
+it. The placket can still fold between buttons. If two closures need the same
+stitch, export names the one left out. Reduce **Particle Distance** or move the
+marks apart and simulate again. Export stops if a stitch for a button or tack
+goes through the selected body. To leave a button open, choose **Unfasten** and
+simulate again before export.
 
 The file keeps each cloth tack's thread length. Sansar's current client
 pulls these stitches fully closed, so export warns once if any have thread.

@@ -239,10 +239,10 @@ def _write_atomic(filepath, data, *, overwrite=True):
 
 def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
            texture_size=2048, report=None, colorway=None, *, overwrite=True, part_budget=None, part_report=None,
-           body_gap=None, hold_facings=None):
+           body_gap=None, hold_without_stitches=None):
     """Export the garment under `root` to `filepath` as a verified Sansar GLB.
 
-    `body_gap` is in meters. Left at None, it and `hold_facings` follow the garment's settings.
+    `body_gap` is in meters. Left at None, it and `hold_without_stitches` follow the garment's settings.
     Returns a list of user-facing warnings. Raises ExportError on any failure.
     """
     if context.mode != "OBJECT" or (context.active_object is not None and context.active_object.mode != "OBJECT"):
@@ -285,8 +285,8 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     if body_gap is None:
         body_gap = root.designblender_body_gap / 1000
     body_gap = round(body_gap, 7)  # drop the property's float32 tail
-    if hold_facings is None:
-        hold_facings = root.designblender_hold_facings
+    if hold_without_stitches is None:
+        hold_without_stitches = root.designblender_hold_without_stitches
     bounds = {}
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
     try:
@@ -294,7 +294,7 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
                                   material_sections=textured, body=record,
                                   body_gap=None if body_gap == DEFAULT_BODY_GAP else body_gap,
-                                  hold_facings=hold_facings)
+                                  hold_without_stitches=hold_without_stitches)
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     _check_fasteners(context, garment, welded, facing)
@@ -392,7 +392,7 @@ def _fit_settings(layout, context):
         return
     box = layout.box()
     box.prop(root, 'designblender_body_gap')
-    box.prop(root, 'designblender_hold_facings')
+    box.prop(root, 'designblender_hold_without_stitches')
 
 
 def _part_budget(layout, context):
@@ -548,10 +548,11 @@ def register():
                     'layers apart, so a large gap can puff out lapels and pockets',
         min=MIN_BODY_GAP * 1000, max=MAX_BODY_GAP * 1000, soft_max=15, default=DEFAULT_BODY_GAP * 1000,
         step=50, precision=1)
-    bpy.types.Object.designblender_hold_facings = BoolProperty(
-        name='Hold Facings Without Stitches',
-        description='Attach hems, lapel facings and pockets that are sewn onto an internal line by sharing '
-                    'about every second point with the cloth beneath. Stitches can tangle layered cloth in Sansar',
+    bpy.types.Object.designblender_hold_without_stitches = BoolProperty(
+        name='Hold Without Stitches',
+        description='Hold facings, hems, linings and pockets sewn onto an internal line, and cloth tacks with no '
+                    'thread length, by shared points of cloth. Even one stitch can tangle layered cloth in Sansar. '
+                    'Fastened buttons, tacks with thread and open seams stay stitched',
         default=False)
     bpy.types.Object.designblender_part_budget = IntProperty(
         name='Part Budget', description='Warn above this many 3D part triangles on this garment',
@@ -577,7 +578,7 @@ def unregister():
     del bpy.types.Mesh.designblender_light_mesh
     del bpy.types.Object.designblender_button_sides
     del bpy.types.Object.designblender_part_budget
-    del bpy.types.Object.designblender_hold_facings
+    del bpy.types.Object.designblender_hold_without_stitches
     del bpy.types.Object.designblender_body_gap
     del bpy.types.Scene.designblender_sansar
     for cls in reversed(_CLASSES):

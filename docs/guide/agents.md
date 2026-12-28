@@ -279,12 +279,12 @@ part triangles by default. To change the warning for one file, pass
 `designblender session fit export coat.glb -Y --part-budget 2000`.
 In a build, see `result.export_sansar.part_triangles` in the report.
 
-The export follows the garment's **Body Gap** and **Hold Facings Without
-Stitches** [settings](reference.md#sansar-export). To choose others for one file, pass
-`body_gap_mm=8` or `hold_facings=True` to `export_sansar`, or use
-`designblender session fit export coat.glb -Y --body-gap-mm 8 --hold-facings`.
-In Python, `hold_facings=False` turns the option off for one file.
-Read the reply's `warnings` for seams that still have stitches.
+The export follows the garment's **Body Gap** and **Hold Without Stitches**
+[settings](reference.md#sansar-export). To choose others for one file, pass
+`body_gap_mm=8` or `hold_without_stitches=True` to `export_sansar`, or use
+`designblender session fit export coat.glb -Y --body-gap-mm 8 --hold-without-stitches`.
+In Python, `hold_without_stitches=False` turns the option off for one file.
+Read the reply's `warnings` for seams, tacks and buttons that still have stitches.
 
 | Finding or status | What to try |
 | --- | --- |

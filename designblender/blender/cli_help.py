@@ -88,7 +88,7 @@ After changes, even to color, simulate again before exporting.
 Read part_triangles for the cost per item, garment and worn outfit.
 Use --part-budget to change the warning for this file (normally 4,000).
 Use --body-gap-mm 4 for a shirt or 8 for a jacket to keep skin from showing in Sansar.
-Use --hold-facings for faced hems, lapels and pockets sewn onto internal lines.
+Use --hold-without-stitches for facings and pockets sewn onto internal lines, and tacks without thread.
 Example   designblender session fit export cloth.glb +X""",
     "edits": """Pass an array of objects. Each has op and the fields below. Lengths are meters.
 set_fabric             preset, optional fabric ID (default fabric if omitted)

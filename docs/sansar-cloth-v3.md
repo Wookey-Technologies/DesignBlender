@@ -349,17 +349,19 @@ tip along edges.
 
 An edge sewn onto an internal line normally exports as a stitched seam with
 rest lengths, because welding it along its length would give an edge three
-triangles. With **Hold Facings Without Stitches** on, DesignBlender leaves
-that seam out and lets its two surfaces share about every second pair. Two
+triangles. With **Hold Without Stitches** on, DesignBlender leaves that seam
+out and lets its two surfaces share about every second pair. Two
 particles are merged only if they have no neighbor in common, so every edge
 still has at most two triangles and no triangle collapses. The surfaces meet
 at a point there, with a separate fan of triangles for each. Keep the render
 vertices of the two fans apart when smoothing normals.
 
 DesignBlender exports each fastened button or cloth tack as one stitched
-pair without `fold`. For a cloth tack with thread, `restLength` holds the
-thread length in meters (0.004 for a 4 mm tack). The first Sansar client
-reads this value but closes the pair as if it were zero.
+pair without `fold`. With **Hold Without Stitches** on, it
+instead merges one pair of particles for a tack without thread, under the
+same rule, and writes no seam for it. For a cloth tack with thread,
+`restLength` holds the thread length in meters (0.004 for a 4 mm tack). The
+first Sansar client reads this value but closes the pair as if it were zero.
 
 ### Folds
 

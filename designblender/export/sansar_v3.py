@@ -11,7 +11,7 @@ from .. import solver
 from ..core import buttons, cloth_scale, curves, editing, layers, measure, pins, sewing, tacks
 from ..core.seam_gaps import MAX_SEAM_GAP
 from ..solver import tacks as tack_hold
-from . import sansar, sansar_glb as glb, sansar_v3_bands, sansar_v3_check, sansar_v3_facings
+from . import sansar, sansar_glb as glb, sansar_v3_bands, sansar_v3_check, sansar_v3_joins
 from .sansar import ExportError
 from .sansar_v3_schema import MAX_BODY_GAP, MIN_BODY_GAP
 
@@ -30,8 +30,9 @@ class Garment:
     extension: dict
     lists: list
     buckling: list[float]
-    # Held facings share particles. Both surfaces keep their own render points
-    # there, so their normals stay apart. None means one point per particle.
+    # Facings and tacks held without stitches share particles. Both surfaces keep
+    # their own render points there, so their normals stay apart. None means
+    # one point per particle.
     render_triangles: np.ndarray | None = None
     render_particles: np.ndarray | None = None
 
@@ -170,12 +171,13 @@ def _fabrics(garment, pieces, warnings, body_gap=None):
 
 
 def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sections=False, body=None,
-            *, body_gap=None, hold_facings=False):
+            *, body_gap=None, hold_without_stitches=False):
     """Keep piece-local rest charts, weld closed sewing, and retain authored constraints.
 
     `body_gap` is the distance in meters Sansar keeps from the body. None
-    leaves it to the client. `hold_facings` replaces the stitches of edges
-    sewn onto internal lines with shared points.
+    leaves it to the client. `hold_without_stitches` replaces the stitches of
+    edges sewn onto internal lines and of cloth tacks without thread with
+    shared points.
     """
     if body_gap is not None and not MIN_BODY_GAP <= body_gap <= MAX_BODY_GAP:
         raise ExportError(f'Use a body gap from {MIN_BODY_GAP * 1000:g} to {MAX_BODY_GAP * 1000:g} mm.')
@@ -199,9 +201,12 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     mesh = replace(mesh, triangles=layers.oriented_triangles(garment, mesh))
     triangles = binding[mesh.triangles]
     sansar._check_topology(pieces, mesh, welded_pos, triangles)
+    # Use the same grips and overlap test as simulation.
+    targets = {t.id: t.body.position for t in garment.tacks if t.body is not None}
+    tack_grips, _ = tack_hold.tack_holds(garment, mesh, targets)
     warnings, held, render = [], set(), {}
-    if hold_facings:
-        shared, welded_pos, held, warnings = sansar_v3_facings.hold(garment, mesh, binding, welded_pos, chains)
+    if hold_without_stitches:
+        shared, welded_pos, held, warnings = sansar_v3_joins.hold(garment, mesh, binding, welded_pos, chains, tack_grips)
         if held:
             render = dict(render_triangles=triangles, render_particles=shared)
             binding = shared[binding]
@@ -263,7 +268,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             kept = []
             for i, pair in enumerate(pairs):
                 key = tuple(sorted(map(int, pair)))
-                if hold_facings and key[0] == key[1] and 0 < i < len(pairs) - 1:
+                if hold_without_stitches and key[0] == key[1] and 0 < i < len(pairs) - 1:
                     continue
                 if key not in sewn:
                     sewn.add(key)
@@ -338,27 +343,24 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     paired = {tuple(sorted(map(int, pair))) for seam in seams if seam['kind'] == 'stitched'
               for pair in lists[seam['pairs']][0]}
     joined = [(*pair, 0.) for pair in buttons.fastened_pairs(garment)]
-    # Use the same grips and overlap test as simulation. Only the cloth end
-    # of a body hold goes in the file.
-    targets = {t.id: t.body.position for t in garment.tacks if t.body is not None}
-    holds, _ = tack_hold.tack_holds(garment, mesh, targets)
-    held = {hold.id: hold for hold in holds}
+    tack_grips = {hold.id: hold for hold in tack_grips}
     for tack in garment.tacks:
         ends = tacks.ends(garment, tack)
         if any(piece.id not in mesh.pieces or piece.state == 'off' for piece, _ in ends):
             warnings.append(f'{tack.id}: tack left out because a piece is missing from the export.')
         elif all(piece.state == 'frozen' for piece, _ in ends):
             warnings.append(f'{tack.id}: tack left out because the cloth is frozen.')
-        elif tack.id not in held:
+        elif tack.id not in tack_grips:
             warnings.append(f'{tack.id}: tack left out. Check that both grips are on cloth and do not overlap. '
                             'Move the marks or use a smaller particle distance.')
         elif tack.b is None:
-            ids = np.unique(binding[held[tack.id].a.vertices])
+            # Only the cloth end of a body hold goes in the file.
+            ids = np.unique(binding[tack_grips[tack.id].a.vertices])
             attachments.append(dict(name=tack.id, kind='body', particles=listing(ids)))
             if tack.length:
                 warnings.append(f'{tack.id}: Sansar body attachments have no thread length. '
                                 'This tack will hold the cloth against the body.')
-        else:
+        elif tack.id not in held:
             (piece, point), (other, end) = ends
             joined.append((piece.id, point.position, other.id, end.position, tack.id, tack.length))
     has_threaded_tacks = False
@@ -384,7 +386,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     if has_threaded_tacks:
         warnings.append("Sansar's current client closes cloth tacks fully, ignoring thread length.")
     stitched = list(dict.fromkeys(s['name'] for s in seams if s['kind'] == 'stitched'))
-    if hold_facings and stitched:
+    if hold_without_stitches and stitched:
         names = ', '.join(stitched[:5]) + (f' and {len(stitched) - 5} more' if len(stitched) > 5 else '')
         warnings.append(f'The file still has stitches at {names}. In Sansar, even one stitch can tangle layered cloth.')
     for key, values in (('seams', seams), ('folds', folds), ('attachments', attachments)):

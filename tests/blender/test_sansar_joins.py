@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Hold sewn-on facings by shared points, and keep the body gap with the garment."""
+"""Hold sewn-on facings and cloth tacks by shared points, and keep the body gap with the garment."""
 
 from pathlib import Path
 import tempfile
@@ -12,7 +12,7 @@ import numpy as np
 import designblender
 from designblender.blender import sansar_export, shape_object, store
 from designblender.blender.delaunay import cdt
-from designblender.core import buttons, checks, meshing, sewing
+from designblender.core import buttons, checks, meshing, sewing, tacks
 from designblender.core.document import Fabric, Span, new_garment
 from designblender.export import sansar_v3
 from pockets import coupon, line
@@ -58,7 +58,7 @@ def corners(cloth, key):
     return result
 
 
-class FacingTest(unittest.TestCase):
+class JoinTest(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         designblender.register()
@@ -97,7 +97,7 @@ class FacingTest(unittest.TestCase):
                 root = self.show(g, mesh, pos)
                 before = self.export(root)
                 self.assertIn('stitched', {s['kind'] for s in before.extension['seams']})
-                root.designblender_hold_facings = True
+                root.designblender_hold_without_stitches = True
                 after = self.export(root)
                 self.assertFalse([w for w in self.warnings if 'stitch' in w])
                 shell, facing = self.check_held(after)
@@ -130,10 +130,10 @@ class FacingTest(unittest.TestCase):
             self.export(root)
             original = self.data
             root.designblender_body_gap = 2
-            root.designblender_hold_facings = False
+            root.designblender_hold_without_stitches = False
             self.export(root)
             self.assertEqual(self.data, original)
-            with patch.object(sansar_v3.sansar_v3_facings, 'hold', side_effect=AssertionError):
+            with patch.object(sansar_v3.sansar_v3_joins, 'hold', side_effect=AssertionError):
                 cloth = self.export(root)
             self.assertNotIn('contactDistance', cloth.extension['fabrics'][0])
 
@@ -141,7 +141,7 @@ class FacingTest(unittest.TestCase):
         for kind in ('pocket', 'loop', 'lining'):
             with self.subTest(kind=kind):
                 g, mesh, pos = laid(kind, spacing=.01)
-                cloth = self.export(self.show(g, mesh, pos), hold_facings=True)
+                cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
                 panel, patch_ = self.check_held(cloth)
                 places = cloth.positions[sorted(panel & patch_)]
                 for chain in mesh.chains:
@@ -156,15 +156,53 @@ class FacingTest(unittest.TestCase):
         shell, strip = g.pieces
         hole = buttons.add(g, shell.id, (.21, .2), buttonhole=True)
         buttons.add(g, strip.id, (.2, .03), hole=hole.id, fastened=True)
-        cloth = self.export(self.show(g, mesh, pos), hold_facings=True)
+        cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
         stitched = [s['name'] for s in cloth.extension['seams'] if s['kind'] == 'stitched']
         self.assertEqual(stitched, [strip.buttons[0].id])
         self.assertTrue(any('still has stitches at ' + stitched[0] in w for w in self.warnings), self.warnings)
 
+    def test_tack_without_thread_shares_one_point_near_its_marks(self):
+        for radius in (None, .15):
+            with self.subTest(radius=radius):
+                g, mesh, pos, _ = faced_hem(radius, .013)
+                shell, strip = g.pieces
+                mark = np.array((.2, .03))
+                tack = tacks.add(g, shell.id, tuple(mark), strip.id, tuple(mark))
+                root = self.show(g, mesh, pos)
+                before = self.export(root)
+                self.assertIn(tack.id, [s['name'] for s in before.extension['seams']])
+                after = self.export(root, hold_without_stitches=True)
+                self.assertFalse([w for w in self.warnings if 'stitch' in w])
+                owned = self.check_held(after)
+                places = [after.positions[i] for i in owned[0] & owned[1] if .005 < after.positions[i][1] < .055]
+                self.assertEqual(len(places), 1)
+                own = mesh.vertex_piece == 0
+                nearest = np.argmin(np.linalg.norm(pos[own] - places[0], axis=1))
+                self.assertLess(np.linalg.norm(mesh.rest[own][nearest] - mark), .02)
+                # When nothing near the marks can be shared, the stitch stays and export says so.
+                with patch.object(sansar_v3.sansar_v3_joins, '_join_tack', return_value=False):
+                    kept = self.export(root, hold_without_stitches=True)
+                self.assertEqual([s['name'] for s in kept.extension['seams'] if s['kind'] == 'stitched'], [tack.id])
+                self.assertEqual(kept.extension['particleCount'] - after.extension['particleCount'], 1)
+                self.assertTrue(any(tack.id in w and 'keeps its stitches' in w for w in self.warnings), self.warnings)
+                bpy.data.objects.remove(root)
+
+    def test_tacks_with_thread_or_still_open_keep_their_stitch(self):
+        g, mesh, pos, _ = faced_hem()
+        shell, strip = g.pieces
+        thread = tacks.add(g, shell.id, (.1, .03), strip.id, (.3, .03), length=.004)
+        far = tacks.add(g, shell.id, (.3, .2), strip.id, (.1, .03))
+        cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+        stitched = {s['name']: s for s in cloth.extension['seams'] if s['kind'] == 'stitched'}
+        self.assertEqual(set(stitched), {thread.id, far.id})
+        self.assertIn('restLength', stitched[thread.id])
+        self.assertTrue(any(far.id in w and 'still open' in w for w in self.warnings), self.warnings)
+        self.assertFalse(any(thread.id in w and 'keeps its' in w for w in self.warnings), self.warnings)
+
     def test_open_facing_keeps_its_stitches(self):
         g, mesh, pos, inner = faced_hem()
         pos[mesh.vertex_piece == 1, 2] *= 4
-        cloth = self.export(self.show(g, mesh, pos), hold_facings=True)
+        cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
         self.assertIn((inner.id, 'stitched'), [(s['id'], s['kind']) for s in cloth.extension['seams']])
         self.assertTrue(any('Shell' in w and 'still open' in w for w in self.warnings), self.warnings)
 
@@ -176,7 +214,7 @@ class FacingTest(unittest.TestCase):
         gap = mesh.chains[1].gap
         # It lies between the two layers, right under the sewn line.
         pos = np.concatenate((pos, np.column_stack((mesh.rest[own] + (.18, .045), np.full(own.sum(), -gap / 2)))))
-        cloth = self.export(self.show(g, mesh, pos), hold_facings=True)
+        cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
         shell, facing, _ = self.check_held(cloth, 3)
         x = cloth.positions[sorted(shell & facing)]
         x = np.sort(x[x[:, 1] > .05, 0])
@@ -190,7 +228,7 @@ class FacingTest(unittest.TestCase):
             window = MagicMock()
             cls.draw(window, bpy.context)
             shown = [c.args for c in window.layout.box.return_value.prop.call_args_list]
-            for name in ('designblender_body_gap', 'designblender_hold_facings'):
+            for name in ('designblender_body_gap', 'designblender_hold_without_stitches'):
                 self.assertIn((root, name), shown)
                 self.assertTrue(root.bl_rna.properties[name].description)
 
@@ -203,7 +241,7 @@ class FacingTest(unittest.TestCase):
         self.assertEqual(root.designblender_body_gap, 2)
         bpy.ops.ed.undo_push(message='Before')
         root.designblender_body_gap = 4.2
-        root.designblender_hold_facings = True
+        root.designblender_hold_without_stitches = True
         bpy.ops.ed.undo_push(message='Body Gap')
         cloth = self.export(root)
         self.assertEqual([f['contactDistance'] for f in cloth.extension['fabrics']], [.0042, .0042])
@@ -213,13 +251,13 @@ class FacingTest(unittest.TestCase):
         name = root.name
         bpy.ops.ed.undo()
         self.assertEqual(bpy.data.objects[name].designblender_body_gap, 2)
-        self.assertFalse(bpy.data.objects[name].designblender_hold_facings)
+        self.assertFalse(bpy.data.objects[name].designblender_hold_without_stitches)
         bpy.ops.ed.redo()
         self.assertAlmostEqual(bpy.data.objects[name].designblender_body_gap, 4.2, places=5)
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.wm.open_mainfile(filepath=blend)
         root = bpy.data.objects[name]
-        self.assertTrue(root.designblender_hold_facings)
+        self.assertTrue(root.designblender_hold_without_stitches)
         self.assertEqual(self.export(root).extension['fabrics'][0]['contactDistance'], .0042)
         # One export can use another gap without changing the garment's own.
         self.assertEqual(self.export(root, body_gap=.008).extension['fabrics'][0]['contactDistance'], .008)
