@@ -25,9 +25,21 @@ void stitchBlock(const Stitch& s,uint32_t v,const Soa3& x,double gap,double k,Ve
     for(unsigned a=0;a<3;++a)h.a[a][a]+=w*w*tangent;
     h.addOuter(d,d,w*w*k*gap/(r*r*r));
 }
-static std::vector<double> parameters(const std::vector<uint32_t>& ids,const Soa3& rest) {
+// Where a line's ends are welded, the shared point keeps the rest position of
+// only one of them. Between the rest positions of its last two points lies the
+// whole panel, so measure each segment inside a triangle that has it as an edge.
+static double segmentLength(const SeamChain& chain,const Topology& t,const Soa3& rest,
+                            const std::vector<std::array<Vec3,3>>& panels,uint32_t a,uint32_t b) {
+    if(chain.closedByWeld&&!panels.empty())
+        for(uint32_t i=t.faces.offsets[a];i<t.faces.offsets[a+1];++i){auto f=t.faces.ids[i];auto tri=t.face(f);
+            for(unsigned k=0;k<3;++k)if(std::minmax(tri[k],tri[(k+1)%3])==std::minmax(a,b))
+                return length(panels[f][k]-panels[f][(k+1)%3]);}
+    return length(rest.get(b)-rest.get(a));
+}
+template<class Length>
+static std::vector<double> parameters(const std::vector<uint32_t>& ids,const Length& segment) {
     std::vector<double> t(ids.size(),0);
-    for(size_t i=1;i<ids.size();++i){double d=length(rest.get(ids[i])-rest.get(ids[i-1]));
+    for(size_t i=1;i<ids.size();++i){double d=segment(ids[i-1],ids[i]);
         if(!std::isfinite(d)||d<=1e-12)throw std::runtime_error("zero/invalid seam arclength");t[i]=t[i-1]+d;}
     if(ids.size()>1)for(auto& p:t)p/=t.back();return t;
 }
@@ -73,7 +85,8 @@ void SeamHinge::reweight(const Soa3& rest,double angle,const std::vector<std::ar
     bend=BendWeight::fromRest(rigidity*2*lengths/area2,.5*area2/edge,material.buckling,
                               angle!=0?creaseStiffness*edge:0);
 }
-void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement,bool preclosedFit) {
+void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement,bool preclosedFit,
+                     const std::vector<std::array<Vec3,3>>& panels) {
     auto n=topology.vertexMesh.size();rest.validate(n);arrangement.validate(n);
     stitches.clear();bends.clear();folds.clear();lifted={};
     guidedChains.clear();guidedJunctions.clear();watchFolds=false;progress=0;
@@ -114,12 +127,13 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
             if(!joinedEnd)throw std::runtime_error("seam sides share physical particles");}
         auto sideA=chain.a,sideB=chain.b;
         if(chain.closed){sideA.push_back(sideA.front());sideB.push_back(sideB.front());}
-        auto ta=parameters(sideA,rest),tb=parameters(sideB,rest);
+        auto segment=[&](uint32_t p,uint32_t q){return segmentLength(chain,topology,rest,panels,p,q);};
+        auto ta=parameters(sideA,segment),tb=parameters(sideB,segment);
         if(chain.pairedSamples){if(chain.a.size()!=chain.b.size())throw std::runtime_error("paired seam sample count mismatch");tb=ta;}
         std::vector<double> knots=ta;knots.insert(knots.end(),tb.begin(),tb.end());
         std::sort(knots.begin(),knots.end());knots.erase(std::unique(knots.begin(),knots.end(),
             [](double a,double b){return std::abs(a-b)<1e-10;}),knots.end());
-        double boundaryLength=0;for(size_t i=1;i<chain.a.size();++i)boundaryLength+=length(rest.get(chain.a[i])-rest.get(chain.a[i-1]));
+        double boundaryLength=0;for(size_t i=1;i<chain.a.size();++i)boundaryLength+=segment(chain.a[i-1],chain.a[i]);
         // Fit constrains each gathered vertex to its sparse-side barycentric
         // target. Extra sparse knots would overconstrain a gathered edge that
         // straddles an authored corner, despite its endpoints starting closed.
@@ -127,7 +141,13 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
         if(chain.permanent){const auto& ids=chain.surfaceSide==0?sideA:sideB;
             for(size_t k=1;k<ids.size();++k){auto e=edges.at(std::minmax(ids[k-1],ids[k]));
                 surfaceEdges.emplace(ids[k-1],e);surfaceEdges.emplace(ids[k],e);}}
-        auto surface=[&](double u){const auto& ids=chain.surfaceSide==0?sideA:sideB;const auto& t=chain.surfaceSide==0?ta:tb;
+        // A cuff that is already sewn starts with its ends in one place. Both
+        // end stitches then use the first edge's frame, as the closed line does.
+        // Two frames would pull that place toward two different normals.
+        auto together=[&](const auto& ids){return length(arrangement.get(ids.front())-arrangement.get(ids.back()))<=2e-7;};
+        const bool oneEnd=chain.endsSewn&&!chain.closed&&together(chain.a)&&together(chain.b);
+        auto surface=[&](double u){if(oneEnd&&std::abs(1-u)<1e-10)u=0;
+            const auto& ids=chain.surfaceSide==0?sideA:sideB;const auto& t=chain.surfaceSide==0?ta:tb;
             if(ids.size()<2)throw std::runtime_error("An interior sewing line needs at least two points.");
             size_t k=std::min<size_t>(std::upper_bound(t.begin(),t.end(),u)-t.begin(),t.size()-1)-1;
             auto e=edges.at(std::minmax(ids[k],ids[k+1]));
@@ -199,10 +219,10 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
     bendParticipation=makeCsr(checkedIndex(n),std::move(bendEntries));
     topology.seamNeighbors=makeCsr(checkedIndex(n),std::move(links));topology.cook();
     topology.cookRestContacts();
-    reweightStitches(topology,rest);
+    reweightStitches(topology,rest,panels);
     for(auto& h:bends)h.reweight(rest,chains[h.chain].restAngle);
 }
-void SeamModel::reweightStitches(const Topology& t,const Soa3& rest) {
+void SeamModel::reweightStitches(const Topology& t,const Soa3& rest,const std::vector<std::array<Vec3,3>>& panels) {
     std::vector<double> boundarySupport(rest.size(),0);
     for(uint32_t e=0;e<t.edgeA.size();++e)if(t.edgeOpp1[e]==invalidId){double dual=.25*length(rest.get(t.edgeA[e])-rest.get(t.edgeB[e]));
         boundarySupport[t.edgeA[e]]+=dual;boundarySupport[t.edgeB[e]]+=dual;}
@@ -212,7 +232,11 @@ void SeamModel::reweightStitches(const Topology& t,const Soa3& rest) {
     for(uint32_t i=0;i<stitches.size();++i)chainStitches.at(stitches[i].chain).push_back(i);
     for(uint32_t c=0;c<chains.size();++c){const auto& chain=chains[c];const auto& ids=chainStitches[c];
         for(size_t j=0;j<ids.size();++j){auto& s=stitches[ids[j]];double dual=0;
-            if(ids.size()>1)for(int neighbor:{-1,1}){int k=int(j)+neighbor;
+            if(chain.closedByWeld){ // Paired samples: one stitch at each point of the line.
+                const size_t count=ids.size(),before=(j+count-1)%count,after=(j+1)%count;
+                for(auto* side:{&chain.a,&chain.b})for(auto k:{before,after})
+                    dual+=.25*segmentLength(chain,t,rest,panels,(*side)[j],(*side)[k]);
+            } else if(ids.size()>1)for(int neighbor:{-1,1}){int k=int(j)+neighbor;
                 if(chain.closed)k=(k+int(ids.size()))%int(ids.size());
                 if(k>=0&&k<int(ids.size()))for(unsigned side=0;side<2;++side)
                     dual+=.25*length(point(s,side)-point(stitches[ids[k]],side));}

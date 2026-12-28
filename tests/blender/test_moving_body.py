@@ -393,6 +393,51 @@ class AnimationBodyTest(unittest.TestCase):
         loose = mesh.vertex_piece == 2
         self.assertLess(last[loose, 2].mean(), first[loose, 2].mean() - .001)
 
+    def test_sewn_cuff_passes_check_garment_and_does_not_hold_up_a_recording(self):
+        from designblender.blender import check_tools
+        from designblender.blender.delaunay import cdt
+        from designblender.core import document, meshing
+        from pockets import STEP, cuffed_sleeve
+        from samples import add_rectangle
+
+        g, mesh, data, form = cuffed_sleeve(spacing=.025, fabric='Quilted Padding')
+        sim = solver.backend().start(data, [form], gravity=0)
+        try:
+            for step in range(700):
+                if step == 400:
+                    sim.set_gravity(-9.81)
+                sim.step(STEP)
+            self.assertTrue(sim.sewn())
+            sewn = sim.positions()
+        finally:
+            sim.close()
+        add_rectangle(g, 'Loose panel', .06, .06)
+        for piece in g.pieces:
+            piece.placement = document.Placement()
+        mesh = meshing.build(g, cdt)
+        points = np.column_stack((mesh.rest, np.ones(len(mesh.rest)))) + (.5, 0, 0)
+        points[:len(sewn)] = sewn
+        scene = bpy.context.scene
+        root = scene.designblender.garment = store.create(bpy.context, g)
+        obj = shape_object.show(root, mesh, points)
+        surface = bpy.data.meshes.new('Arm')
+        surface.from_pydata(form.positions.tolist(), [], form.triangles.tolist())
+        arm = scene.designblender.body = bpy.data.objects.new('Arm', surface)
+        scene.collection.objects.link(arm)
+        bpy.context.view_layer.update()
+
+        self.assertEqual(bpy.ops.designblender.check_garment(), {'FINISHED'})
+        findings = {f.kind: f for f in check_tools._findings}
+        self.assertEqual(findings['open_seam'].count, 0, findings['open_seam'].message)
+
+        settings = scene.designblender_simulation
+        settings.gravity, settings.start_frame, settings.end_frame = True, 1, 6
+        job = animation.Job(bpy.context)
+        self.assertIn('Animation complete', self.finish(job))
+        first, last = (animation_cache.positions(obj, frame) for frame in (1, 6))
+        loose = mesh.vertex_piece == 2
+        self.assertLess(last[loose, 2].mean(), first[loose, 2].mean() - .001)
+
     def test_first_recording_follows_an_unbaked_falling_body(self):
         from designblender.core import document, editing, pins
         scene = bpy.context.scene

@@ -1293,6 +1293,7 @@ their dialog, even if another window changes the library selection.
 | Fabric control | Meaning |
 | --- | --- |
 | **Name**, **Color**, **Roughness** | Name, tint and surface shine. Use Material Preview to inspect the look. |
+| **Metallic** | Tints the reflections with the fabric's color. Use 0 for most cloth, about 0.5 for satin and 1 for foil. Adding **Silk Satin**, or choosing it with **Replace**, sets 0.5. It covers both sides, including with **Different Back**. The slider is off while other nodes drive Metallic in the Shader Editor. |
 | **Fabric Print** | Choose a loaded image, use the folder to open one, or X to clear it. Color multiplies the image; white leaves it unchanged. |
 | **Texture Width (mm)** | Physical width of one repeat, shared by all images on both sides. |
 | **Density (kg/m²)** | Weight per area. |
@@ -1534,8 +1535,8 @@ including their spans and fabric choices, when loaded or added to a garment.
 
 The separate **Piping and Binding** mesh has its own material slots and can be
 selected in 3D. Include it with the finished cloth when using Blender's GLB or
-FBX exporter. Sansar's cloth export bakes the trim color, relief and fabric
-roughness onto the cloth. Piping on a sewn edge spans both panels. On a zipper,
+FBX exporter. Sansar's cloth export bakes the trim color, relief and the fabric's
+roughness and metallic onto the cloth. Piping on a sewn edge spans both panels. On a zipper,
 it covers both panels only as far as the last closed stitch. A free edge clips the trim
 at the cut line. DXF and SVG keep the pattern outlines and omit trims;
 save the garment or Blender file to keep them. Garment schema 14 stores trims, sizes and colorways;
@@ -1943,7 +1944,7 @@ swatches show its fabric colors. **New** and **Duplicate** copy the current look
 Rename, move or remove looks with the buttons below the list. Keep at least one.
 
 Each look has its own fabric colors and editable Blender materials, including
-surface images, texture widths, roughness, back settings and Shader Editor changes. Graphics keep
+surface images, texture widths, roughness, metallic, back settings and Shader Editor changes. Graphics keep
 their image and **Show in this Colorway** setting per look. Buttons, buttonholes,
 zippers, stitches and piping or binding keep their colors per look. Names,
 physical fabric settings, fabric assignments, print and graphic placement, and geometry
@@ -2284,8 +2285,14 @@ in **Hardware**. The following settings apply to every copy of its source mesh.
   **Triangle Target** again. The original stays in the scene and still supplies
   the detail if you switch to **Baked**.
 
+Each fabric keeps its **Roughness** and **Metallic** values, including fabrics
+that share one image or color. Baked buttons and hardware keep their own, and thread takes the
+fabric's. If other nodes drive a fabric's Metallic, export uses 0 and warns you.
+
 Buttonholes, thread, piping and binding always bake into the cloth.
-Trim prints are lost. A named colorway changes the button color and keeps
+Trim prints are lost. Piping and binding follow their fabric's **Roughness**
+and **Metallic**. A value you change on the trim's own material stays, also in
+exports of other colorways. A named colorway changes the button color and keeps
 the slot's roughness and metallic finish. Zipper parts stay in Blender.
 
 Export reports the omitted hardware weight by name. It also reports any

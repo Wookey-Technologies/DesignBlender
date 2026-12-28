@@ -44,6 +44,49 @@ distance from the designed gap, independently for each attachment; two
 pockets sharing a supporting line do not become a three-sheet point group.
 Finished meshes, quad interpolation and saved mesh topology retain the gap.
 
+### Lines that close when their ends are sewn
+
+A turned-back cuff has one run around the sleeve. It starts as an open line,
+because the cuff's short ends and the sleeve's long sides are still apart.
+When those seams weld, the run's first and last points become one point on
+each side. Library 48 then turns the run into a closed line and keeps that
+point once, as it already does for a line drawn as a loop. Before, the solver
+refused the repeated point and stopped. The adapter cannot do this earlier,
+since the ends only meet at the weld.
+
+A welded point keeps the flat position of its first panel edge. Measured
+from there, the last segment would be as long as the whole cuff and its
+stitches many times too strong. These lines therefore measure each segment
+within one cloth triangle. Every other line keeps its original arithmetic.
+Two half runs still end at the weld and still get stronger end stitches.
+
+A cuff that is already sewn starts with both ends in one place. Its two end
+stitches then share the supporting frame of the first edge, as in the closed
+line. With a frame each, heavy cloth bent round an arm left the last stitch
+2 mm off, so a restart stalled even though the cuff was sewn. `SeamGaps`
+shares the frame in the same way for Check Garment and for gravity in
+animations. This applies only when ordinary seams join the ends on both
+sides and the ends lie within 0.2 µm of each other.
+
+Both sides must close together, with at least three different points each.
+Other repeated points, inactive points and lines that shrink to one point
+are refused as before. If the cuff is a loop but the sleeve's long sides are
+not sewn, only one side closes and the run is still refused.
+
+On a level arm (`cuffed_sleeve` in `tests/pockets.py`), after 5 seconds of
+sewing and 15 seconds under gravity, Windows x64, eight solver threads:
+
+| Spacing | Inner seam | Stretch at the join | Largest stitch error (mm) | Crossings |
+| ---: | --- | ---: | ---: | ---: |
+| 15 mm | one run | 1.054 | 0.00015 | 0 |
+| 15 mm | two halves | 1.088 | 0.00011 | 0 |
+| 8 mm | one run | 1.086 | 0.00009 | 0 |
+| 8 mm | two halves | 1.103 | 0.00010 | 0 |
+
+The half runs gave bitwise equal positions in libraries 47 and 48. At 10, 12,
+15 and 20 mm, after 4 seconds of sewing and 6 under gravity, the join of the
+one run stretched 1.065–1.081 at most and that of the half runs 1.101–1.106.
+
 ## Checks and artifacts
 
 Run `scripts/build_native.sh`, then `scripts/test.sh`. `test_pockets` checks

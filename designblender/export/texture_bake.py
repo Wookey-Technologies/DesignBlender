@@ -102,6 +102,7 @@ class Look:
     mapping: np.ndarray = field(default_factory=lambda: np.eye(3))
     graphics: list = field(default_factory=list)  # (Graphic, Image), in drawing order
     roughness: float = 0.8
+    metallic: float = 0.
     thread: stitches.Segments | None = None
     normal: Image | None = None
     roughness_image: Image | None = None
@@ -455,6 +456,7 @@ def bake_maps(pieces, rest, triangle_piece, corner_uvs, looks, size):
                 if look.roughness_image:
                     value += (look.roughness_image.sample(*repeat)[:, 0] - value) * look.roughness_strength
                 pixels[ys + row, xs, -2] = _byte(value)
+                pixels[ys + row, xs, -1] = _byte(look.metallic)
         if look.details:
             _project(look.details, matrix, offset, mask, pixels, alpha)
         filled = _extend(pixels, mask)
@@ -485,6 +487,15 @@ def png(pixels):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'IDAT', b''.join(parts)) + chunk(b'IEND', b'')
 
 
+def finishes(gltf, sections):
+    """Give each fabric its plain roughness and metallic. Baked maps replace them."""
+    for primitive, look in zip(gltf['meshes'][0]['primitives'], sections):
+        pbr = gltf['materials'][primitive['material']]['pbrMetallicRoughness']
+        pbr['roughnessFactor'] = look.roughness
+        if look.metallic:
+            pbr['metallicFactor'] = look.metallic
+
+
 def embed(gltf, binary, maps, sections):
     """Share the atlases. Each fabric opts into just the maps it uses."""
     views = gltf.setdefault('bufferViews', [])
@@ -501,15 +512,16 @@ def embed(gltf, binary, maps, sections):
         targets.append(dict(source=len(images) - 1, sampler=sampler))
         textures[key] = dict(index=len(targets) - 1, texCoord=0)
     gltf['buffers'][0]['byteLength'] = len(binary)
+    finishes(gltf, sections)
     for primitive, look in zip(gltf['meshes'][0]['primitives'], sections):
         material = gltf['materials'][primitive['material']]
         pbr = material['pbrMetallicRoughness']
         pbr['baseColorFactor'] = [1, 1, 1, 1]
         pbr['baseColorTexture'] = textures['color']
-        pbr['roughnessFactor'] = look.roughness
-        if look.details:
-            pbr["metallicFactor"] = 1.
         if look.roughness_image or look.details:
+            # The blue channel already holds each metallic value. The factor multiplies it.
+            if look.metallic or look.details:
+                pbr['metallicFactor'] = 1.
             pbr['roughnessFactor'] = 1.
             pbr['metallicRoughnessTexture'] = textures['roughness']
         if look.has_normal():

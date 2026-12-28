@@ -56,7 +56,7 @@ def test_fabric_look_fields_before_shape_undo_redo_esc(ui):
         assert tuple(look.node(_mat(), look.TINT).inputs[1].default_value[:3]) == tuple(np.float32(color))
         assert shape_object.find(state.root(bpy.context)) is None
         sidebar = yield from _open_sidebar(ui, "Fabric")
-        for prop in ("fabric_roughness", "fabric_texture_width"):
+        for prop in ("fabric_roughness", "fabric_metallic", "fabric_texture_width"):
             def read():
                 return getattr(bpy.context.scene.designblender_fabric, prop)
             original = read()

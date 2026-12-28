@@ -8,6 +8,11 @@ _HAS = 'designblender_has_trim'
 _MATERIALS = 'designblender_trim_materials'
 _COLORS = 'designblender_trim_colors'
 _SLOTS = 'designblender_trim_slots'
+_METALLIC = 'designblender_trim_metallic'
+_ROUGHNESS = 'designblender_trim_roughness'
+# The note of the last copied value, and how to read and write it.
+_FINISH = ((_ROUGHNESS, fabric_look.roughness, fabric_look.set_roughness),
+           (_METALLIC, fabric_look.metallic, fabric_look.set_metallic))
 NAME = 'Piping and Binding'
 ROUGHNESS = .8
 SHARED = False
@@ -64,6 +69,7 @@ def new_material(root, sid, name):
     graphic_look.refresh(root, garment, mat, set(), [])
     mat.name = name
     mat['designblender_trim_fabric'] = fid
+    mat[_METALLIC] = fabric_look.metallic(source)
     return mat
 
 
@@ -81,9 +87,16 @@ def update_material(root, sid, mat):
         target = fabric_look.node(mat, fabric_look.SURFACE)
         if not surface or not target:
             return
-        plain = surface.inputs['Roughness'].default_value
-        if target.inputs['Roughness'].default_value != plain:
-            fabric_look.set_roughness(mat, plain)
+        # Follow the fabric while the trim still has the value it copied last.
+        # One changed by hand stays.
+        for key, read, write in _FINISH:
+            value, copied = read(source), _copied(mat, source, key)
+            if read(mat) == copied:
+                if copied != value:
+                    write(mat, value)
+                copied = value
+            if mat.get(key) != copied:
+                mat[key] = copied
         if fabric_maps.different_back(mat) != fabric_maps.different_back(source):
             fabric_maps.set_back(mat, fabric_maps.different_back(source))
         for key in fabric_maps.slots(source)[1:]:
@@ -96,6 +109,39 @@ def update_material(root, sid, mat):
             for socket in (fabric_maps.back_color, fabric_maps.back_roughness):
                 _copy_value(socket(source), socket(mat))
         fabric_look.set_width(mat, fabric_look.width(source))
+
+
+def _copied(mat, source, key):
+    """The fabric's value when the trim last took it."""
+    if key in mat:
+        return mat[key]
+    # Older files have no note. Their trims always took the fabric's roughness.
+    if key == _ROUGHNESS:
+        return fabric_look.roughness(mat)
+    # A trim at 0 was made before its fabric turned metallic.
+    value = fabric_look.metallic(source)
+    return value if fabric_look.metallic(mat) == value else 0.
+
+
+def edited(root):
+    """Trim materials with a finish of their own, and whether that covers Roughness and Metallic.
+
+    A replaced material keeps both. In a generated one, only a value changed by hand counts.
+    """
+    materials, obj = dict(root.get(_MATERIALS, {})), find(root)
+    if obj:
+        materials.update((key, slot.material) for key, slot in zip(obj.data.get(_SLOTS, ()), obj.material_slots)
+                         if slot.material)
+    result = {}
+    for sid, mat in materials.items():
+        fid = sid.partition('.')[2]
+        if not mat:
+            continue
+        own = [mat.get('designblender_trim_fabric') != fid
+               or read(mat) != _copied(mat, _source_material(root, fid), key) for key, read, _ in _FINISH]
+        if any(own):
+            result[sid] = mat, own
+    return result
 
 
 def _copy_value(source, target):

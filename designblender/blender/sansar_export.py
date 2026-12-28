@@ -3,6 +3,7 @@
 
 from contextlib import ExitStack
 from dataclasses import replace
+from itertools import groupby
 import math
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from mathutils.bvhtree import BVHTree
 import numpy as np
 
 from ..core import buttons, colorways, document, layers, meshing, placement
+from ..core.fabric_presets import DEFAULT_ROUGHNESS
 from ..export import sansar, sansar_glb, sansar_v3, texture_bake
 from ..export.sansar import ExportError
 from ..export.sansar_v3_schema import DEFAULT_BODY_GAP, MAX_BODY_GAP, MIN_BODY_GAP
@@ -53,7 +55,7 @@ def _principled_material(name, color):
         mat.node_tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
     rgba = (*color, 1.0)
     bsdf.inputs["Base Color"].default_value = rgba
-    bsdf.inputs["Roughness"].default_value = 0.8
+    bsdf.inputs["Roughness"].default_value = DEFAULT_ROUGHNESS
     mat.diffuse_color = rgba
     return mat
 
@@ -110,6 +112,46 @@ def _run_gltf_export(path, tangents=False):
         raise ExportError("Blender's glTF exporter did not finish.")
 
 
+# Degrees between the two faces at a seam. Seams that should look smooth reached 45 on real garments.
+_FOLD, _FOLD_END = 60, 30
+
+
+def _sharpen_folds(mesh, welded):
+    """Shade each side of a folded seam by itself, as Blender shows the cloth.
+
+    Welding averages the normals of the two sides. Across a fold the average
+    points along the cloth and draws zigzag creases. Gentle seams keep it and
+    show no line. A fold starts at _FOLD and follows its own seam down to
+    _FOLD_END, since one limit would switch on and off where the angle varies.
+    """
+    count = len(mesh.loops)
+    edge, particle = np.empty(count, np.int32), np.empty(len(mesh.vertices), np.float32)
+    normal, ends = np.empty((count // 3, 3), np.float32), np.empty((len(mesh.edges), 2), np.int32)
+    mesh.loops.foreach_get("edge_index", edge)
+    mesh.attributes[sansar_glb.PARTICLE_ATTRIBUTE].data.foreach_get("value", particle)
+    mesh.polygons.foreach_get("normal", normal.ravel())
+    mesh.edges.foreach_get("vertices", ends.ravel())
+    first, last = np.empty((2, len(ends)), int)
+    last[edge], first[edge[::-1]] = np.arange(count), np.arange(count)[::-1]
+    cosine = (normal[first // 3] * normal[last // 3]).sum(axis=1)
+    fold, fold_end = np.cos(np.radians((_FOLD, _FOLD_END)))
+    index = {pair: i for i, pair in enumerate(map(tuple, np.sort(particle[ends].astype(int), axis=1).tolist()))}
+    sharp = np.zeros(len(ends), bool)
+    for seam in welded.extension.get("seams", ()):
+        if seam["kind"] != "welded":
+            continue
+        path = welded.lists[seam["particles"]][0]
+        run = [index[pair] for pair in map(tuple, np.sort(np.column_stack((path[:-1], path[1:])), axis=1).tolist())]
+        if path[0] == path[-1]:
+            # Start a closed seam at its flattest edge, so no fold crosses the start.
+            flat = int(np.argmax(cosine[run]))
+            run = run[flat:] + run[:flat]
+        for bent, group in groupby(run, key=lambda i: cosine[i] <= fold_end):
+            group = list(group)
+            sharp[group] = bent and cosine[group].min() <= fold
+    mesh.edges.foreach_set("use_edge_sharp", sharp)
+
+
 def _export_render_glb(context, welded, parts=(), tangents=False):
     """Export a temporary welded mesh via Blender's glTF exporter and return (gltf, binary)."""
     view_layer = context.view_layer
@@ -145,6 +187,8 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
         ids.data.foreach_set("value", particles.astype(np.float32))
         temp_mesh.update(calc_edges=True)
         temp_mesh.validate()
+
+        _sharpen_folds(temp_mesh, welded)
 
         temp_obj = bpy.data.objects.new("DesignBlenderSansarExport", temp_mesh)
         context.scene.collection.objects.link(temp_obj)
@@ -293,12 +337,14 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         hold_without_stitches = root.designblender_hold_without_stitches
     bounds = {}
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
+    # Fabrics with the default finish are joined by color. Another finish needs its own material, but no images.
+    by_fabric = textured or any(look.metallic or not np.isclose(look.roughness, DEFAULT_ROUGHNESS) for look in looks)
     try:
         record, _ = read_body_record(root)
         target = context.scene.designblender.body
         skin = _skin(context, target) if hold_without_stitches and target is not None else None
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
-                                  material_sections=textured, body=record,
+                                  material_sections=by_fabric, body=record,
                                   body_gap=None if body_gap == DEFAULT_BODY_GAP else body_gap,
                                   hold_without_stitches=hold_without_stitches,
                                   skin=skin and (skin.positions, skin.triangles))
@@ -326,13 +372,16 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         except ValueError as error:
             raise ExportError(str(error)) from error
     gltf, binary = _export_render_glb(context, welded, parts, tangents=any(look.has_normal() for look in looks))
-    if atlas is not None:
+    if by_fabric:
         # A single fabric can cover both puckered and plain pieces.
         sections = []
         for i in range(len(welded.materials)):
             indices = np.unique(mesh.triangle_piece[welded.triangle_material == i])
             sections.append(max((looks[j] for j in indices), key=lambda look: (bool(look.details), look.has_normal())))
-        gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
+        if atlas is not None:
+            gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
+        else:
+            texture_bake.finishes(gltf, sections)
     try:
         data = sansar_v3.finish_glb(
             welded,

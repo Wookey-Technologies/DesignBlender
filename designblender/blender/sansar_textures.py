@@ -122,6 +122,12 @@ def read(root, garment, piece_ids, *, mesh=None, bounds=None):
             continue
         if surface:
             look.roughness = float(surface.inputs['Roughness'].default_value)
+            look.metallic = float(fabric_look.metallic(mat))
+            socket = fabric_look.metallic_input(mat)
+            if socket and socket.is_linked:
+                message = f'{fabric.name}: Metallic is linked to other nodes; exported as 0. Unlink it to use the slider.'
+                if message not in warnings:
+                    warnings.append(message)
         if fabric_maps.different_back(mat):
             message = f'{fabric.name}: Sansar uses the front fabric on both sides.'
             if message not in warnings:

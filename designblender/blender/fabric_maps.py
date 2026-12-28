@@ -56,6 +56,8 @@ def signature(mat):
     if not surface or surface.type != 'BSDF_PRINCIPLED':
         return ()
     values = [surface.inputs['Roughness'].default_value, fabric_look.width(mat)]
+    if metallic := fabric_look.metallic(mat):  # keeps the stamps of older assets valid
+        values.append(('metallic', metallic))
     for slot in slots(mat):
         im = image(mat, slot)
         if im:

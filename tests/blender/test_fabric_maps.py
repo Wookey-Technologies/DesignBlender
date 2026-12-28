@@ -350,6 +350,66 @@ class FabricMapsTest(unittest.TestCase):
         self.assertIsNone(maps.image(mat, 'normal'))
         self.assertFalse(maps.different_back(mat))
 
+    def test_metallic_reaches_the_trim_and_marks_the_game_asset_old(self):
+        trims.add_trim(self.g, [self.g.pieces[0].outline[0].id], kind='binding')
+        store.save(self.root, self.g)
+        trim_mesh.refresh(self.root)
+        mat = trim_mesh.find(self.root).data.materials[0]
+        plain = maps.signature(self.mat)
+        # Files from before this setting have no note of the copied value.
+        # Their fabric may have turned metallic after the trim was made.
+        del mat[trim_mesh._METALLIC], mat[trim_mesh._ROUGHNESS]
+        fabric_look.set_metallic(self.mat, .3)
+        fabric_look.set_roughness(self.mat, .45)
+        self.assertEqual(trim_mesh.edited(self.root), {})
+        trim_mesh.refresh(self.root)
+        self.assertAlmostEqual(fabric_look.metallic(mat), .3)
+        self.assertAlmostEqual(fabric_look.roughness(mat), .45)
+        self.settings.fabric_roughness = .8
+        self.assertAlmostEqual(fabric_look.roughness(mat), .8)
+        del mat[trim_mesh._METALLIC]
+        self.settings.fabric_metallic = .45
+        self.assertAlmostEqual(fabric_look.metallic(mat), .45)
+        self.assertNotEqual(maps.signature(self.mat)[2:], plain[2:])
+        self.settings.fabric_metallic = 0
+        self.assertEqual(fabric_look.metallic(mat), 0)
+        self.assertEqual(maps.signature(self.mat)[2:], plain[2:])
+
+    def test_a_trim_made_metal_by_hand_keeps_its_value(self):
+        trims.add_trim(self.g, [self.g.pieces[0].outline[0].id], kind='piping')
+        store.save(self.root, self.g)
+        trim_mesh.refresh(self.root)
+        mat = trim_mesh.find(self.root).data.materials[0]
+        fabric_look.set_metallic(self.mat, .6)
+        fabric_look.set_metallic(mat, .9)
+        for older in (True, False):
+            with self.subTest(older=older):
+                if older:
+                    del mat[trim_mesh._METALLIC]
+                self.assertEqual(list(trim_mesh.edited(self.root).values()), [(mat, [False, True])])
+                trim_mesh.refresh(self.root)
+                self.assertAlmostEqual(fabric_look.metallic(mat), .9)
+                # A drag passes through other values, even its own, and Esc returns to the first.
+                for value in (.3, .9, .4, .6):
+                    self.settings.fabric_metallic = value
+                    self.assertAlmostEqual(fabric_look.metallic(mat), .9)
+                self.assertAlmostEqual(fabric_look.metallic(self.mat), .6)
+
+    def test_a_trim_polished_by_hand_keeps_its_roughness(self):
+        trims.add_trim(self.g, [self.g.pieces[0].outline[0].id], kind='piping')
+        store.save(self.root, self.g)
+        trim_mesh.refresh(self.root)
+        mat = trim_mesh.find(self.root).data.materials[0]
+        self.assertEqual(trim_mesh.edited(self.root), {})
+        fabric_look.set_roughness(mat, .2)
+        self.assertEqual(list(trim_mesh.edited(self.root).values()), [(mat, [True, False])])
+        trim_mesh.refresh(self.root)
+        self.assertAlmostEqual(fabric_look.roughness(mat), .2)
+        for value in (.5, .2, .6):
+            self.settings.fabric_roughness = self.settings.fabric_metallic = value
+            self.assertAlmostEqual(fabric_look.roughness(mat), .2)
+            self.assertAlmostEqual(fabric_look.metallic(mat), value)  # still the fabric's
+
     def test_sansar_clips_only_the_masked_fabric(self):
         self.settings.fabric_different_back = True
         for slot in maps.CHANNELS:
