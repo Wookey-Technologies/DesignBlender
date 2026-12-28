@@ -9,6 +9,7 @@ import numpy as np
 from . import cloth_scale
 
 MAX_SEAM_GAP = .002  # working meters, also used by checks and export
+TOGETHER = 2e-7  # m, points stored in one place; also used by the solver for the ends of a cuff's line
 CLOSED_MESSAGE = "All seams are closed"
 
 
@@ -27,9 +28,17 @@ class _SurfaceRun:
     faces: np.ndarray
     side: float
     default_side: float
+    ends: np.ndarray = None  # the first and last points on both sides, where ordinary seams join them
 
     def normal(self, positions, delta):
-        p = positions[self.faces]
+        faces = self.faces
+        if self.ends is not None:
+            first, last = positions[self.ends]
+            if np.linalg.norm(first-last, axis=1).max() <= TOGETHER:
+                # Around a sewn cuff both ends are one stitch. The solver
+                # holds it over the first edge, so measure it there too.
+                faces = np.concatenate((faces[:-1], faces[:1]))
+        p = positions[faces]
         normals = np.cross(p[:, :, 1]-p[:, :, 0], p[:, :, 2]-p[:, :, 0])
         normals /= np.maximum(np.linalg.norm(normals, axis=2, keepdims=True), 1e-30)
         normal = normals.sum(axis=1)
@@ -131,7 +140,10 @@ class SeamGaps:
                 joined = a == b or a in parent and b in parent and find(a) == find(b)
                 designed.append(0 if joined else chain.gap)
             if frame is not None:
-                self._surface.append(_SurfaceRun(np.arange(start, len(pairs)), *frame))
+                ends = np.array([(side[0], side[-1]) for side in (chain.a, chain.b)])
+                closes = len(chain.a) > 3 and all(a in parent and b in parent and find(a) == find(b)
+                                                  for a, b in ends.tolist())
+                self._surface.append(_SurfaceRun(np.arange(start, len(pairs)), *frame, ends.T if closes else None))
         self.designed = np.array(designed)
         self.pairs = np.array(pairs, dtype=int).reshape(-1, 2)
         self.drawing = np.array(drawing, dtype=int).reshape(-1, 2)

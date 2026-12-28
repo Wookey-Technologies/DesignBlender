@@ -121,6 +121,68 @@ def worn(kind='pocket', animal=False, without=False, spacing=.025):
     return g, mesh, data, body
 
 
+def cuffed_sleeve(split=False, spacing=.015, fabric=None):
+    """A one-piece sleeve on a level arm, with a turned-back cuff around it.
+
+    split sews the cuff's inner edge in two halves instead of one run.
+    fabric names a preset.
+    """
+    from designblender.core.fabric_presets import PRESETS
+    from test_solver import ellipsoid
+    g = d.new_garment('Turned-back cuff')
+    if fabric:
+        g.fabrics[0] = d.Fabric(g.fabrics[0].id, fabric, **PRESETS[fabric])
+    g.particle_distance = spacing
+    girth, wide = .25, .262
+    sleeve, cuff = add_rectangle(g, 'Sleeve', girth, .24), add_rectangle(g, 'Cuff', wide, .06)
+    target = line(g, sleeve, [(0, .05), (girth/2, .05), (girth, .05)])
+
+    def sew(a, b):
+        g.seams.append(d.Seam(g.new_id('seam'), a, b))
+    for piece in (sleeve, cuff):
+        sew([d.Span(piece.outline[1].id)], [d.Span(piece.outline[3].id, 1, 0)])
+    inner, halves = cuff.outline[0].id, [d.Span(e.id) for e in target.edges]
+    if split:
+        sew([d.Span(inner, 0, .5)], halves[:1])
+        sew([d.Span(inner, .5, 1)], halves[1:])
+    else:
+        sew([d.Span(inner)], halves)
+    mesh = meshing.build(g, cdt)
+    outer = mesh.vertex_piece == 1
+    radius = np.where(outer, .050, .044)
+    # Leave an opening of about 1 cm where each piece meets itself, under the arm.
+    share = mesh.rest[:, 0]/np.where(outer, wide, girth)
+    angle = -np.pi/2 + .11 + share*(2*np.pi-.22)
+    along = mesh.rest[:, 1] + np.where(outer, .05, 0)
+    positions = np.column_stack((along-.12, radius*np.cos(angle), 1+radius*np.sin(angle)))
+    body = ellipsoid((.036, .036, .4), (0, 0, 0), around=32, up=40)
+    body = solver.Body(body.positions[:, [2, 0, 1]]+(0, 0, 1), body.triangles)
+    data, _ = solver.cloth_input(g, mesh, positions)
+    return g, mesh, data, body
+
+
+def stretches(mesh, positions):
+    """Largest and smallest principal stretch of every cloth triangle."""
+    flat, now = mesh.rest[mesh.triangles], positions[mesh.triangles]
+    pattern = np.stack((flat[:, 1]-flat[:, 0], flat[:, 2]-flat[:, 0]), axis=2)
+    shape = np.stack((now[:, 1]-now[:, 0], now[:, 2]-now[:, 0]), axis=2)
+    return np.linalg.svd(shape @ np.linalg.inv(pattern), compute_uv=False)
+
+
+def cuff_join(mesh, positions):
+    """Stretch and stitch spacing where the cuff's inner seam meets itself, and all around."""
+    chains = [c for c in mesh.chains if c.gap]
+    ends = np.unique([v for c in (chains[0], chains[-1]) for side in (c.a, c.b)
+                      for v in (side[0], side[-1])
+                      if mesh.rest[v, 0] < 1e-9 or mesh.rest[v, 0] > .2499])
+    largest = stretches(mesh, positions)[:, 0]
+    near = np.isin(mesh.triangles, ends).any(axis=1)
+    error = np.concatenate([np.abs(np.linalg.norm(positions[c.a]-positions[c.b], axis=1)-c.gap) for c in chains])
+    at_join = np.concatenate([np.isin(c.a, ends) for c in chains])
+    return dict(join_stretch=float(largest[near].max()), stretch=float(largest.max()),
+                join_error_mm=float(error[at_join].max()*1000), error_mm=float(error.max()*1000))
+
+
 def moving_pull():
     g, mesh, data, body = worn()
     sim = solver.backend().start_animation(data, [body])
