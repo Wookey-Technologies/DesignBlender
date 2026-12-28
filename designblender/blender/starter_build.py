@@ -6,7 +6,7 @@ from mathutils import Matrix, Vector
 
 from ..core import fabrics, meshing, starter_jacket, starter_shirt, starters
 from ..core.starters import HUMAN_GUIDE_KINDS, StarterError
-from . import body, finish_checks, shape_object, starter_tools as tools, state, store
+from . import body, fabric_look, finish_checks, shape_object, starter_tools as tools, state, store
 from .delaunay import cdt
 
 
@@ -117,6 +117,9 @@ def build(context, kind, measurements, *, fitted=None, use_guides=False, frame=N
     warnings = []
     root, _ = tools._install_garment(context, garment, root_matrix=root_mat, add_to_current=add_to_current,
                                      arranged=arranged, folds=folds, warnings=warnings, already_folded=bool(folds))
+    if fabric is not None:
+        installed = store.load(root)
+        fabric_look.set_preset(fabric_look.ensure(root, fabrics.find_fabric(installed, installed.default_fabric)), fabric)
     level, msg = tools._placement_report(
         kind,
         has_body=context.scene.designblender.body is not None,

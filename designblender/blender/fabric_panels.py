@@ -224,8 +224,7 @@ def _look_property(field, **options):
 
     def read(mat):
         if field == "roughness":
-            node = fabric_look.node(mat, fabric_look.SURFACE)
-            return node.inputs["Roughness"].default_value if node else 0.8
+            return fabric_look.roughness(mat)
         if field == "metallic":
             return fabric_look.metallic(mat)
         return fabric_look.width(mat) * 1000

@@ -157,10 +157,13 @@ class SansarMetallicTest(unittest.TestCase):
             return np.unique(packed[piping][:, 1:3], axis=0).tolist()
 
         self.assertEqual(finish(), [[204, 0]])
-        fabric_look.set_metallic(slot.material, .8)  # in the Shader Editor
-        self.assertEqual(finish(), [[204, 204]])
+        fabric_look.set_roughness(slot.material, .2)  # in the Shader Editor
+        self.assertEqual(finish(), [[51, 0]])
+        fabric_look.set_metallic(slot.material, .8)
+        self.assertEqual(finish(), [[51, 204]])
         self.metal(.4, 0)
-        self.assertEqual(finish(), [[204, 204]])
+        trim_mesh.refresh(self.root)
+        self.assertEqual(finish(), [[51, 204]])
         slot.material = gold = bpy.data.materials.new('Gold')
         gold.use_nodes = True
         shader = gold.node_tree.nodes['Principled BSDF']

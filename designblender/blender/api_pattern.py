@@ -7,7 +7,7 @@ import math
 import bpy
 
 from ..core import curves, document, editing, fabrics, meshing
-from . import mirror_sewing, placement_tools, shape_object, state, store
+from . import fabric_look, fabric_panels, mirror_sewing, placement_tools, shape_object, state, store
 from .delaunay import cdt
 
 
@@ -142,6 +142,12 @@ def edit(context, root, ops):
     json.dumps(result, allow_nan=False)
     factor = math.prod(change["factor"] for change in changes if change["op"] == "scale_garment")
     _save(context, root, garment, reset, text, factor)
+    presets = [change for change in changes if change["op"] == "set_fabric"]
+    for change in presets:
+        fabric = fabrics.find_fabric(garment, change["fabric"])
+        fabric_look.set_preset(fabric_look.ensure(root, fabric), change["preset"])
+    if presets:
+        fabric_panels._changed(context)
     return result
 
 

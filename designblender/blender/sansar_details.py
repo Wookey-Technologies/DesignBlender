@@ -178,8 +178,7 @@ def _trim_finish(root, fabric, colorway, own):
     if own:
         return _material(own)[3:]
     mat = colorway_look.material(root, fabric, colorway)
-    node = fabric_look.node(mat, fabric_look.SURFACE)
-    return node.inputs['Roughness'].default_value if node else .8, fabric_look.metallic(mat)
+    return fabric_look.roughness(mat), fabric_look.metallic(mat)
 
 
 def collect(root, garment, looks, warnings, mesh=None, *, bounds=None):

@@ -140,6 +140,12 @@ def set_roughness(mat, value):
         fabric_maps.sync_roughness(mat)
 
 
+def roughness(mat):
+    """The plain Roughness value, which a roughness image blends with."""
+    surface = node(mat, SURFACE)
+    return surface.inputs["Roughness"].default_value if surface else DEFAULT_ROUGHNESS
+
+
 def metallic_input(mat):
     surface = node(mat, SURFACE)
     return surface.inputs.get("Metallic") if surface else None

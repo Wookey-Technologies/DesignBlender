@@ -16,7 +16,8 @@ import numpy as np
 import designblender
 from designblender import api
 from designblender.blender import (
-    animation_cache, api_render, body, check_tools, drape_record, shape_object, simulate, starter_build, state, store,
+    animation_cache, api_render, body, check_tools, drape_record, fabric_look, shape_object, simulate, starter_build,
+    state, store,
 )
 from designblender.core import document, editing, mirroring
 from designblender.export import point_cache, sansar_v3_check
@@ -125,6 +126,25 @@ class AuthoringTest(unittest.TestCase):
         self.result(api.edit([dict(op="set_fabric", preset="Linen")]))
         self.problem(api.export_sansar(path, "-Y"), "stale_drape")
         self.assertEqual(path.read_bytes(), saved)
+
+    def test_presets_set_the_finish_as_the_fabric_library_does(self):
+        def finish():
+            root = state.root(bpy.context)
+            mat = fabric_look.material(root, store.load(root).default_fabric)
+            return [round(value, 3) for value in (fabric_look.roughness(mat), fabric_look.metallic(mat))]
+        self.result(api.new_garment("scarf", fabric="Silk Satin", placement="cursor"))
+        self.assertEqual(finish(), [.3, .5])
+        self.problem(api.edit([dict(op="set_fabric", preset="Fleece"), dict(op="move_point", point="?", position=[0, 0])]),
+                     "edit_error")
+        self.assertEqual(finish(), [.3, .5])
+        self.result(api.edit([dict(op="set_fabric", preset="Fleece")]))
+        self.assertEqual(finish(), [1, 0])
+        root = state.root(bpy.context)
+        for replace in (lambda: self.result(api.edit([dict(op="set_fabric", preset="Fleece")])),
+                        lambda: bpy.ops.designblender.apply_fabric_preset(preset="Fleece")):
+            fabric_look.set_roughness(fabric_look.material(root, store.load(root).default_fabric), .4)
+            replace()
+            self.assertEqual(finish(), [1, 0])
 
     def test_unit_scale_keeps_a_settled_drape_and_resize_keeps_its_folds(self):
         root, obj, _ = _make_draped_tube()
