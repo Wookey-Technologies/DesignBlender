@@ -215,12 +215,12 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     # Use the same grips and overlap test as simulation.
     targets = {t.id: t.body.position for t in garment.tacks if t.body is not None}
     tack_grips, _ = tack_hold.tack_holds(garment, mesh, targets)
-    warnings, held, render = [], set(), {}
+    warnings, held, refused, render = [], set(), {}, {}
     if hold_without_stitches:
         if skin is not None:
             skin = np.array(skin[0], float), skin[1]
             skin[0][:, :2] = skin[0][:, :2] @ axes.T
-        shared, welded_pos, held, warnings = sansar_v3_joins.hold(
+        shared, welded_pos, held, warnings, refused = sansar_v3_joins.hold(
             garment, mesh, binding, welded_pos, chains, tack_grips, still_open, skin)
         if held:
             render = dict(render_triangles=triangles, render_particles=shared)
@@ -398,6 +398,8 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
             has_threaded_tacks = True
         seams.append(item)
         paired.add(key)
+        if name in refused:
+            warnings.append(refused[name])
     if has_threaded_tacks:
         warnings.append("Sansar's current client closes cloth tacks fully, ignoring thread length.")
     stitched = list(dict.fromkeys(s['name'] for s in seams if s['kind'] == 'stitched'))

@@ -264,11 +264,13 @@ class JoinTest(unittest.TestCase):
                 self.assertTrue(any(inner.id in w and 'Too few points' in w for w in self.warnings), self.warnings)
 
     def test_tacks_close_together_each_get_their_own_point_or_stitch(self):
-        for x, joined in ((.04, 2), (.02, 1)):
-            with self.subTest(x=x):
-                g, mesh, pos, _ = stacked(.015, (x, .06))
+        # At 10 mm both tacks have the same nearest points.
+        for spacing, x, y, apart, joined in ((.015, .04, .06, .012, 2), (.015, .02, .06, .012, 1),
+                                             (.01, .046, .05, .008, 2)):
+            with self.subTest(spacing=spacing, x=x):
+                g, mesh, pos, _ = stacked(spacing, (x, y))
                 under, over = g.pieces
-                second = tacks.add(g, under.id, (x + .012, .06), over.id, (x + .012, .06))
+                second = tacks.add(g, under.id, (x + apart, y), over.id, (x + apart, y))
                 cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
                 self.assertEqual(len(pos) - cloth.extension['particleCount'], joined)
                 left = [s['name'] for s in cloth.extension.get('seams', ())]
@@ -276,15 +278,21 @@ class JoinTest(unittest.TestCase):
                 self.assertEqual(any(second.id in w and 'keeps its stitches' in w for w in self.warnings), joined == 1)
 
     def test_a_closed_seam_close_by_replaces_a_tack_with_no_free_point(self):
-        # The first row of points above the seam is nearest the marks, but shares its neighbors on the seam.
-        for spacing, height, stitched in ((.02, .012, False), (.025, .018, True)):
-            with self.subTest(height=height):
-                g, mesh, pos, tack = stacked(spacing, (.04, height), seam=True)
+        # The first row of points above the seam shares its neighbors on the seam. In the last case
+        # the seam is over 15 mm away too, but has the point nearest both marks: nothing is left to stitch.
+        for spacing, mark, reason in ((.02, (.04, .012), None), (.025, (.04, .018), 'keeps its stitches'),
+                                      (.025, (.03, .016), 'already joined')):
+            with self.subTest(mark=mark):
+                stitched = reason == 'keeps its stitches'
+                g, mesh, pos, tack = stacked(spacing, mark, seam=True)
                 cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
                 self.assertEqual(len(pos) - cloth.extension['particleCount'], len(mesh.chains[0].a))
                 left = [s['name'] for s in cloth.extension['seams'] if s['kind'] == 'stitched']
                 self.assertEqual(left, [tack.id] * stitched)
-                self.assertEqual(any(tack.id in w for w in self.warnings), stitched)
+                about = [w for w in self.warnings if w.startswith(tack.id)]
+                self.assertEqual(len(about), reason is not None, about)
+                self.assertTrue(all(reason in w for w in about), about)
+                self.assertEqual(any('still has stitches' in w for w in self.warnings), stitched)
 
     def test_tab_moves_onto_a_narrow_strap_in_either_sewing_order(self):
         for line_first in (True, False):
