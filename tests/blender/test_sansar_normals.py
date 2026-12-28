@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exported cloth is shaded like the cloth in Blender, also along its seams."""
+"""Exported cloth is shaded like the cloth in Blender along folded seams, and smoothly across gentle ones."""
 from pathlib import Path
 import tempfile
 import unittest
@@ -29,7 +29,10 @@ class SansarNormalsTest(unittest.TestCase):
         self.addCleanup(designblender.unregister)
 
     def compare(self, garment, place, *, normal_map=False):
-        """Return the angle between Blender's and the file's normal, and which corners lie on a seam."""
+        """Return the angle between Blender's and the file's normal, and which corners lie on a seam.
+
+        Keep how far the file's normals differ within each particle, and the fold angle along each seam.
+        """
         mesh = meshing.build(garment, cdt)
         root = store.create(bpy.context, garment)
         shape_object.show(root, mesh, place(mesh))
@@ -67,17 +70,60 @@ class SansarNormalsTest(unittest.TestCase):
                 charts.setdefault(int(particle), set()).add(key(piece, point))
         seam = np.array([[len(charts[int(p)]) > 1 for p in ids] for ids in cloth.triangles])
         self.assertTrue(seam.any() and not seam.all())
+        self.positions, self.seam_points = cloth.positions, np.array([p for p in charts if len(charts[p]) > 1])
+        ids, flat = cloth.triangles.ravel(), exported.reshape(-1, 3)
+        self.split = np.array([angles(flat[ids == p][:1], flat[ids == p]).max() for p in range(len(charts))])
+        points = cloth.positions[cloth.triangles]
+        faces = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+        sides = {}
+        for face, ids in enumerate(cloth.triangles):
+            for a, b in zip(ids, np.roll(ids, -1)):
+                sides.setdefault((min(a, b), max(a, b)), []).append(face)
+        self.folds = np.array([angles(faces[pair[0]], faces[pair[1]]) for (a, b), pair in sides.items()
+                               if len(pair) == 2 and len(charts[int(a)]) > 1 and len(charts[int(b)]) > 1])
         return angles(exported, expected), seam
 
     def test_a_folded_side_seam_keeps_the_normals_of_each_panel(self):
-        def pressed(mesh):
-            return _tube_positions(mesh) * (1, .15, 1)
         for normal_map in (False, True):
             with self.subTest(normal_map=normal_map):
-                error, seam = self.compare(_closed_tube_garment(), pressed, normal_map=normal_map)
+                error, seam = self.compare(_closed_tube_garment(), lambda mesh: _tube_positions(mesh) * (1, .15, 1),
+                                           normal_map=normal_map)
+                self.assertGreater(self.folds.min(), 70)
                 # Averaging the front and back turned these by up to 80 degrees.
                 self.assertLess(error[seam].max(), .1)
                 self.assertLess(error[~seam].max(), .1)
+
+    def test_a_gentle_side_seam_stays_smooth(self):
+        for flatten in (1, .6):
+            with self.subTest(flatten=flatten):
+                error, seam = self.compare(_closed_tube_garment(), lambda mesh: _tube_positions(mesh) * (1, flatten, 1))
+                self.assertLess(self.folds.max(), 58)
+                self.assertLess(self.split.max(), .1)
+                self.assertLess(error[~seam].max(), .1)
+                self.assertGreater(error[seam].max(), 3)  # each panel alone would show a line here
+
+    def test_a_fold_that_varies_along_its_seam_does_not_switch(self):
+        def wavy(mesh):
+            points = _tube_positions(mesh)
+            points[:, 1] *= .26 + .08 * np.sin(mesh.rest[:, 1] * 2 * np.pi / .2)
+            return points
+        error, seam = self.compare(_closed_tube_garment(), wavy)
+        self.assertGreater((self.folds < 58).sum(), 4)
+        self.assertGreater((self.folds > 62).sum(), 4)
+        self.assertGreater(self.folds.min(), 32)
+        self.assertLess(error[seam].max(), .1)
+
+    def test_a_fold_that_opens_changes_once(self):
+        def opening(mesh):
+            points = _tube_positions(mesh)
+            points[:, 1] *= .1 + .9 * mesh.rest[:, 1] / .6
+            return points
+        self.compare(_closed_tube_garment(), opening)
+        for side in (-1, 1):
+            points = self.seam_points[self.positions[self.seam_points, 0] * side > 0]
+            split = self.split[points[np.argsort(self.positions[points, 2])]] > .1
+            self.assertTrue(split[0] and not split[-1])
+            self.assertEqual(np.count_nonzero(split[1:] != split[:-1]), 1)
 
     def test_a_piece_sewn_to_itself(self):
         g = new_garment('Sleeve')
