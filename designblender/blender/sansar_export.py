@@ -109,6 +109,29 @@ def _run_gltf_export(path, tangents=False):
         raise ExportError("Blender's glTF exporter did not finish.")
 
 
+def _sharpen_seams(mesh):
+    """Shade each side of a seam by itself, as Blender and Sansar show the cloth.
+
+    Welding would average the normal across a folded seam. It then points along
+    the cloth and draws zigzag creases. The two sides differ in their pattern UVs.
+    """
+    count = len(mesh.loops)
+    vertex, edge = np.empty(count, np.int32), np.empty(count, np.int32)
+    uv = np.empty((count, 2), np.float32)
+    mesh.loops.foreach_get("vertex_index", vertex)
+    mesh.loops.foreach_get("edge_index", edge)
+    mesh.uv_layers[0].uv.foreach_get("vector", uv.ravel())
+    start = np.arange(count)
+    end = np.roll(start.reshape(-1, 3), -1, axis=1).ravel()
+    swap = vertex[start] > vertex[end]
+    side = np.column_stack((uv[np.where(swap, end, start)], uv[np.where(swap, start, end)]))
+    other = np.empty((len(mesh.edges), 4), np.float32)
+    other[edge] = side
+    sharp = np.zeros(len(mesh.edges), bool)
+    sharp[edge[(side != other[edge]).any(axis=1)]] = True
+    mesh.edges.foreach_set("use_edge_sharp", sharp)
+
+
 def _export_render_glb(context, welded, parts=(), tangents=False):
     """Export a temporary welded mesh via Blender's glTF exporter and return (gltf, binary)."""
     view_layer = context.view_layer
@@ -141,6 +164,8 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
         ids.data.foreach_set("value", np.arange(n, dtype=np.float32))
         temp_mesh.update(calc_edges=True)
         temp_mesh.validate()
+
+        _sharpen_seams(temp_mesh)
 
         temp_obj = bpy.data.objects.new("DesignBlenderSansarExport", temp_mesh)
         context.scene.collection.objects.link(temp_obj)
