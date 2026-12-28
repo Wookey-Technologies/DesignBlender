@@ -9,7 +9,7 @@ import numpy as np
 
 from .. import solver
 from ..core import buttons, cloth_scale, curves, editing, layers, measure, pins, sewing, tacks
-from ..core.seam_gaps import MAX_SEAM_GAP
+from ..core.seam_gaps import MAX_SEAM_GAP, SeamGaps
 from ..solver import tacks as tack_hold
 from . import sansar, sansar_glb as glb, sansar_v3_bands, sansar_v3_check, sansar_v3_joins
 from .sansar import ExportError
@@ -170,14 +170,24 @@ def _fabrics(garment, pieces, warnings, body_gap=None):
     return fabrics, assigned, buckling
 
 
+def _open_surface_seams(garment, mesh, positions, chains):
+    """The `id()` of each run on an internal line that Check Garment would call open."""
+    runs = [replace(chain, seam=str(i)) for i, chain in enumerate(chains)]  # judge every run by itself
+    layer = np.array([garment.piece(pid).layer for pid in mesh.pieces])[mesh.vertex_piece]
+    gaps = SeamGaps(runs, mesh.triangles, layer)
+    opened = gaps.open_seams(gaps.measure(positions, MAX_SEAM_GAP * cloth_scale.mesh_unit(mesh)))
+    return {id(chain) for i, chain in enumerate(chains) if chain.gap and str(i) in opened}
+
+
 def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sections=False, body=None,
-            *, body_gap=None, hold_without_stitches=False):
+            *, body_gap=None, hold_without_stitches=False, skin=None):
     """Keep piece-local rest charts, weld closed sewing, and retain authored constraints.
 
     `body_gap` is the distance in meters Sansar keeps from the body. None
     leaves it to the client. `hold_without_stitches` replaces the stitches of
     edges sewn onto internal lines and of cloth tacks without thread with
-    shared points.
+    shared points. `skin` is the body's (positions, triangles) beside the
+    cloth, and those points stay clear of it.
     """
     if body_gap is not None and not MIN_BODY_GAP <= body_gap <= MAX_BODY_GAP:
         raise ExportError(f'Use a body gap from {MIN_BODY_GAP * 1000:g} to {MAX_BODY_GAP * 1000:g} mm.')
@@ -194,6 +204,7 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     unit = cloth_scale.mesh_unit(mesh)
     closed = [c for c in chains if not c.gap and
               (np.linalg.norm(positions[c.a] - positions[c.b], axis=1) <= MAX_SEAM_GAP * unit).all()]
+    still_open = _open_surface_seams(garment, mesh, positions, chains) if hold_without_stitches else ()
     binding, welded_pos = sansar._weld(pieces, mesh, positions, closed)
     # Turn the garment's front to +Y before the glTF axis conversion.
     welded_pos[:, :2] = welded_pos[:, :2] @ axes.T
@@ -206,7 +217,11 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
     tack_grips, _ = tack_hold.tack_holds(garment, mesh, targets)
     warnings, held, render = [], set(), {}
     if hold_without_stitches:
-        shared, welded_pos, held, warnings = sansar_v3_joins.hold(garment, mesh, binding, welded_pos, chains, tack_grips)
+        if skin is not None:
+            skin = np.array(skin[0], float), skin[1]
+            skin[0][:, :2] = skin[0][:, :2] @ axes.T
+        shared, welded_pos, held, warnings = sansar_v3_joins.hold(
+            garment, mesh, binding, welded_pos, chains, tack_grips, still_open, skin)
         if held:
             render = dict(render_triangles=triangles, render_particles=shared)
             binding = shared[binding]
@@ -387,8 +402,10 @@ def prepare(garment, mesh, positions, facing=sansar.DEFAULT_FACING, material_sec
         warnings.append("Sansar's current client closes cloth tacks fully, ignoring thread length.")
     stitched = list(dict.fromkeys(s['name'] for s in seams if s['kind'] == 'stitched'))
     if hold_without_stitches and stitched:
-        names = ', '.join(stitched[:5]) + (f' and {len(stitched) - 5} more' if len(stitched) > 5 else '')
-        warnings.append(f'The file still has stitches at {names}. In Sansar, even one stitch can tangle layered cloth.')
+        # Name every one, since a single stitch left behind brings the effect back.
+        for i in range(0, len(stitched), 8):
+            warnings.append(f"The file still has stitches at {', '.join(stitched[i:i + 8])}.")
+        warnings.append('In Sansar, even one stitch can tangle layered cloth.')
     for key, values in (('seams', seams), ('folds', folds), ('attachments', attachments)):
         if values:
             ext[key] = values

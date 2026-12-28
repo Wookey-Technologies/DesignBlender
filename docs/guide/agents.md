@@ -283,7 +283,8 @@ The export follows the garment's **Body Gap** and **Hold Without Stitches**
 [settings](reference.md#sansar-export). To choose others for one file, pass
 `body_gap_mm=8` or `hold_without_stitches=True` to `export_sansar`, or use
 `designblender session fit export coat.glb -Y --body-gap-mm 8 --hold-without-stitches`.
-In Python, `hold_without_stitches=False` turns the option off for one file.
+For a garment saved with the option on, `hold_without_stitches=False` or
+`--no-hold-without-stitches` turns it off for one file.
 Read the reply's `warnings` for seams, tacks and buttons that still have stitches.
 
 | Finding or status | What to try |

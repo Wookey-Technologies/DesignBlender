@@ -2196,10 +2196,12 @@ You don't need to simulate again after changing them.
     layer can move there by a few millimeters, which can leave a small dent.
 
   Fastened buttons, tacks with thread and open sewing keep their stitches. So
-  does a join whose points can't be shared without cloth crossing, such as a
-  tightly folded French cuff. More room between the layers or a smaller
-  **Particle Distance** can help. Look at the messages after export, which list
-  everything that still has stitches. The option starts off.
+  does a tack whose marks lie more than 15 mm apart in the drape. A join also
+  stays stitched if sharing points would fold the cloth, cross it or the body,
+  or leave part of an edge loose. A tightly folded French cuff is one example.
+  More room between the layers or a smaller **Particle Distance** can help.
+  Look at the messages after export, which list everything that still has
+  stitches. The option starts off.
 
 Each fastened button uses the nearest cloth points for a stitch, and so does a
 [cloth tack](wind-and-tacks.md#export) unless **Hold Without Stitches** joins

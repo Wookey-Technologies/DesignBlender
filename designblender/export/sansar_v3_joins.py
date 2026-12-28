@@ -12,12 +12,21 @@ from collections import Counter
 import numpy as np
 
 from ..core import checks, cloth_scale
-from ..core.seam_gaps import MAX_SEAM_GAP
 from ..solver.tacks import RADIUS
 from .sansar import MIN_WELDED_CROSS
 
-# With fewer of its pairs joined than this, an edge would hang loose.
+# An edge hangs loose with fewer of its pairs joined than this, or with a
+# stretch that is longer than both of these without a joined pair.
 MIN_HELD = .25
+MAX_LOOSE_PAIRS = 4
+MAX_LOOSE = .03  # m
+# The marks of a closed tack are at most this far apart in the drape. The
+# shared point lies as close to each mark in the pattern, or at the nearest
+# point of coarser cloth.
+MAX_TACK_GAP = 1.5 * RADIUS
+# Joins tried for a tack, best first. The hardest one seen on a tailored jacket
+# took 116, and tightly stacked fine cloth can offer thousands.
+MAX_TRIES = 400
 # Where the two points of a tack may meet, from the first to the second.
 MEETING = .5, .25, .75, 0., 1.
 
@@ -35,12 +44,9 @@ def _rim(mesh):
     return rim
 
 
-def _seam_pairs(garment, mesh, binding, positions, chain, rim):
-    """(point that stays, point that moves onto it), ends first, or none while the seam is open."""
+def _seam_pairs(garment, mesh, binding, chain, rim):
+    """(point that stays, point that moves onto it), ends first."""
     a, b = chain.a, chain.b
-    limit = chain.gap + MAX_SEAM_GAP * cloth_scale.mesh_unit(mesh)
-    if (np.linalg.norm(positions[binding[a]] - positions[binding[b]], axis=1) > limit).any():
-        return []
     layer = [garment.piece(mesh.pieces[mesh.vertex_piece[side[0]]]).layer for side in (a, b)]
     # Move the sewn edge and leave the line it is sewn to in place. Between
     # two lines the outer layer stays, or else the second side of the seam,
@@ -51,33 +57,92 @@ def _seam_pairs(garment, mesh, binding, positions, chain, rim):
     return pairs[:1] + pairs[:0:-1][:1] + pairs[1:-1]
 
 
+def _is_loose(mesh, binding, owner, chain):
+    """Does too much of this sewn edge lie between shared points?"""
+    shared = owner[binding[chain.a]] == owner[binding[chain.b]]
+    if shared.mean() < MIN_HELD:
+        return True
+    along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(mesh.rest[chain.b], axis=0), axis=1))]
+    # The ends count too, or a stretch there could hang free.
+    stops = np.unique(np.r_[0, np.flatnonzero(shared), len(shared) - 1])
+    return ((np.diff(stops) > MAX_LOOSE_PAIRS)
+            & (np.diff(along[stops]) > MAX_LOOSE * cloth_scale.mesh_unit(mesh))).any()
+
+
 def _tack_pairs(mesh, binding, positions, hold, rim):
-    """(a, b, where they meet from a to b) for points in the tack's grips, best first, or none while it is open."""
-    ends = [binding[grip.vertices] for grip in (hold.a, hold.b)]
-    reach = [np.linalg.norm(mesh.rest[grip.vertices] - grip.center(mesh.rest), axis=1) for grip in (hold.a, hold.b)]
-    apart = np.linalg.norm(positions[ends[0]][:, None] - positions[ends[1]][None], axis=2)
+    """(a, b, where they meet from a to b) for points near the tack's marks, best first, or none while it is open."""
+    unit = cloth_scale.mesh_unit(mesh)
+    drape = positions[binding]
+    if np.linalg.norm(hold.a.center(drape) - hold.b.center(drape)) > MAX_TACK_GAP * unit:
+        return []
+    ends, reach = [], []
+    for grip in (hold.a, hold.b):
+        away = np.linalg.norm(mesh.rest[grip.vertices] - grip.center(mesh.rest), axis=1)
+        near = away <= max(MAX_TACK_GAP * unit, away.min())
+        ends.append(grip.vertices[near])
+        reach.append(away[near])
+    apart = np.linalg.norm(drape[ends[0]][:, None] - drape[ends[1]][None], axis=2)
     # Stay close to both marks and move either layer as little as possible.
     # A moved point shows more on an outline than inside the cloth.
     share = np.reshape(MEETING, (-1, 1, 1))
-    shows = [1 + 2 * rim[grip.vertices] for grip in (hold.a, hold.b)]
+    shows = [1 + 2 * rim[end] for end in ends]
     cost = np.maximum(share * shows[0][:, None], (1 - share) * shows[1]) * apart + reach[0][:, None] + reach[1]
-    cost[:, apart > RADIUS * cloth_scale.mesh_unit(mesh)] = np.inf
-    order = np.argsort(cost, axis=None, kind='stable')[:np.isfinite(cost).sum()]
+    cost[:, apart > RADIUS * unit] = np.inf
+    order = np.argsort(cost, axis=None, kind='stable')[:min(np.isfinite(cost).sum(), MAX_TRIES)]
     share, rows, columns = np.unravel_index(order, cost.shape)
-    return list(zip(ends[0][rows].tolist(), ends[1][columns].tolist(), np.array(MEETING)[share].tolist()))
+    a, b = (binding[end] for end in ends)
+    return list(zip(a[rows].tolist(), b[columns].tolist(), np.array(MEETING)[share].tolist()))
+
+
+def _touching(corners, others):
+    """Which triangles reach into the box around the others?"""
+    low, high = others.min(axis=(0, 1)), others.max(axis=(0, 1))
+    return ((corners.max(axis=1) >= low) & (corners.min(axis=1) <= high)).all(axis=1)
+
+
+def _normals(points, faces):
+    corners = points[faces]
+    return np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+
+
+def _spoiled(points, faces, normals, skin):
+    """Which of these triangles are flat, turned over or through the body?"""
+    now = _normals(points, faces)
+    bad = (np.linalg.norm(now, axis=1) < MIN_WELDED_CROSS) | (np.einsum('ij,ij->i', now, normals) <= 0)
+    if len(skin) and len(faces):
+        cloth = points[faces]
+        skin = skin[_touching(skin, cloth)]
+        bad[checks.check_surface_crossings(cloth.reshape(-1, 3), np.arange(cloth.size // 3).reshape(-1, 3),
+                                           skin.reshape(-1, 3), np.arange(skin.size // 3).reshape(-1, 3)).triangles] = True
+    return bad
+
+
+def _crosses(points, faces, changed):
+    """Do these few triangles cross any of the others? Quicker than checking all the cloth."""
+    corners = points[faces]
+    low, high = corners.min(axis=1) - 1e-7, corners.max(axis=1) + 1e-7
+    a, b = np.nonzero(((low[changed][:, None] <= high) & (high[changed][:, None] >= low)).all(axis=2))
+    a = changed[a]
+    nearby, pairs = np.unique((a[a != b], b[a != b]), return_inverse=True)
+    return checks._triangles_intersect(points, faces[nearby], *pairs.reshape(2, -1)).any()
 
 
 class _Cloth:
     """The welded cloth while more of its points are merged."""
 
     def __init__(self, positions, triangles):
-        self.positions, self.triangles = positions.copy(), triangles
+        self.points = positions.astype(np.float32).astype(float)  # as the file stores them
+        self.faces = triangles.copy()
+        self.normals = _normals(self.points, triangles)
         self.owner = np.arange(len(positions))
         self.near = [set() for _ in positions]
-        for a, b, c in triangles.tolist():
-            self.near[a].update((b, c))
-            self.near[b].update((a, c))
-            self.near[c].update((a, b))
+        self.around = [[] for _ in positions]
+        for i, face in enumerate(triangles.tolist()):
+            for p in face:
+                self.near[p].update(face)
+                self.around[p].append(i)
+        for p, near in enumerate(self.near):
+            near.discard(p)
         edges = triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
         lengths = np.linalg.norm(positions[edges[:, 0]] - positions[edges[:, 1]], axis=1)
         self.shortest = np.full(len(positions), np.inf)
@@ -88,39 +153,28 @@ class _Cloth:
         if b in self.near[a] or self.near[a] & self.near[b]:
             return False
         # Moving further than the nearest neighbor would badly stretch a sliver.
-        distance = np.linalg.norm(self.positions[b] - self.positions[a])
+        distance = np.linalg.norm(self.points[b] - self.points[a])
         return self.shortest[a] >= share * distance and self.shortest[b] >= (1 - share) * distance
 
+    def meeting(self, a, b, share):
+        return np.float32(self.points[a] + share * (self.points[b] - self.points[a]))
+
     def merge(self, a, b, share=0.):
-        self.positions[a] += share * (self.positions[b] - self.positions[a])
+        self.points[a] = self.meeting(a, b, share)
+        faces = self.faces[self.around[b]]
+        faces[faces == b] = a
+        self.faces[self.around[b]] = faces
         for n in self.near[b]:
             self.near[n].discard(b)
             self.near[n].add(a)
         self.near[a] |= self.near[b]
-        self.near[b] = set()
+        self.around[a] += self.around[b]
+        self.near[b], self.around[b] = set(), []
         self.owner[self.owner == b] = a
 
-    def problems(self, a=None, b=None, share=0.):
-        """Groups of triangles that cross or are flat. With a and b, only what merging them would cause."""
-        points, faces = self.positions.astype(np.float32), self.owner[self.triangles]
-        moving = None
-        if a is not None:
-            points[a] = self.positions[a] + share * (self.positions[b] - self.positions[a])
-            faces[faces == b] = a
-            moving = (faces == a).any(axis=1)
-            corners = points[faces]
-            low, high = corners[moving].min(axis=(0, 1)), corners[moving].max(axis=(0, 1))
-            close = ((corners.max(axis=1) >= low) & (corners.min(axis=1) <= high)).all(axis=1)
-            faces, moving = faces[close], moving[close]
-        corners = points[faces].astype(float)
-        area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1)
-        flat = area < MIN_WELDED_CROSS
-        crossing = checks.check_cloth_crossings(points.astype(float), faces, moving=moving).detail['face_pairs']
-        return [faces[[f]] for f in np.flatnonzero(flat if moving is None else flat & moving)] + list(faces[crossing])
 
-
-def _join_seams(positions, triangles, pairs):
-    """The cloth with these pairs merged, and the pairs to leave out because they cross or flatten it."""
+def _join_seams(positions, triangles, skin, pairs):
+    """The cloth with these pairs merged, and the pairs to leave out because they spoil it."""
     cloth, joined = _Cloth(positions, triangles), {}
     used = set()
     for a, b in pairs:
@@ -128,7 +182,10 @@ def _join_seams(positions, triangles, pairs):
             cloth.merge(a, b)
             used.update((a, b))
             joined[a] = a, b
-    causes = [{p for p in np.unique(faces).tolist() if p in joined} for faces in cloth.problems()]
+    changed = np.unique([i for a in joined for i in cloth.around[a]]).astype(int)
+    problems = list(cloth.faces[changed[_spoiled(cloth.points, cloth.faces[changed], cloth.normals[changed], skin)]])
+    problems += list(cloth.faces[checks.check_cloth_crossings(cloth.points, cloth.faces).detail['face_pairs']])
+    causes = [{p for p in np.unique(faces).tolist() if p in joined} for faces in problems]
     causes = [found for found in causes if found]
     # The fewest merges that explain every problem, chosen greedily.
     blamed = set()
@@ -140,57 +197,76 @@ def _join_seams(positions, triangles, pairs):
     return cloth, blamed
 
 
-def _join_tack(cloth, pairs):
+def _join_tack(cloth, pairs, skin):
     """Merge the first of these pairs that leaves the cloth clear. False if none does."""
+    pairs = [(int(cloth.owner[a]), int(cloth.owner[b]), share) for a, b, share in pairs]
+    # Every triangle that could change lies inside one small box, so copy out
+    # just the cloth and body there.
+    ends = {p for a, b, _ in pairs for p in (a, b)}
+    moving = cloth.points[cloth.faces[sorted({i for p in ends for i in cloth.around[p]})]]
+    local = np.flatnonzero(_touching(cloth.points[cloth.faces], moving))
+    if len(skin):
+        skin = skin[_touching(skin, moving)]
+    ids, faces = np.unique(cloth.faces[local], return_inverse=True)
+    points, faces, normals = cloth.points[ids], faces.reshape(-1, 3), cloth.normals[local]
     for a, b, share in pairs:
-        a, b = int(cloth.owner[a]), int(cloth.owner[b])
         if a == b:
             return True  # its grips already meet
-        if cloth.fits(a, b, share) and not cloth.problems(a, b, share):
+        if not cloth.fits(a, b, share):
+            continue
+        i, j = np.searchsorted(ids, (a, b))
+        trial, merged = points.copy(), faces.copy()
+        trial[i] = cloth.meeting(a, b, share)
+        merged[merged == j] = i
+        changed = (merged == i).any(axis=1)
+        if _spoiled(trial, merged[changed], normals[changed], skin).any():
+            continue
+        if not _crosses(trial, merged, np.flatnonzero(changed)):
             cloth.merge(a, b, share)
             return True
     return False
 
 
-def hold(garment, mesh, binding, positions, chains, tack_holds):
+def hold(garment, mesh, binding, positions, chains, tack_holds, still_open=(), skin=None):
     """Join the seams in `chains` that lie on internal lines, and cloth tacks without thread.
 
+    `still_open` holds the `id()` of every chain that sewing has not closed.
+    `skin` is the body's (positions, triangles) beside the cloth.
     Return (each old point's new number, new positions, what is now held,
     warnings). Held seams are listed by the `id()` of their chain and tacks by
     their ID. Anything that cannot be held keeps its stitches.
     """
     triangles = binding[mesh.triangles]
+    skin = np.empty((0, 3, 3)) if skin is None else np.asarray(skin[0], float)[skin[1]]
     rim = _rim(mesh)
     warnings, waiting, held = [], {}, set()
 
-    def still_open(label):
-        warnings.append(f'{label} is still open and keeps its stitches in Sansar. Simulate until it closes.')
+    def is_open(label, advice=''):
+        warnings.append(f'{label} is still open and keeps its stitches in Sansar. Simulate until it closes{advice}.')
 
-    def crossing(label, advice):
-        warnings.append(f'{label} keeps its stitches in Sansar. Too few points can be shared without cloth '
-                        f'crossing. {advice} or try a smaller particle distance.')
+    def blocked(label, advice):
+        warnings.append(f'{label} keeps its stitches in Sansar. Too few points can be shared without folding the '
+                        f'cloth or crossing it or the body. {advice} or try a smaller particle distance.')
 
     for chain in chains:
         if chain.gap:
             label = _names(garment, mesh, chain.seam, (chain.a[0], chain.b[0]))
-            if pairs := _seam_pairs(garment, mesh, binding, positions, chain, rim):
-                waiting[id(chain)] = chain, pairs, label
+            if id(chain) in still_open:
+                is_open(label)
             else:
-                still_open(label)
+                waiting[id(chain)] = chain, _seam_pairs(garment, mesh, binding, chain, rim), label
     dropped = set()
     while True:
         pairs = [p for _, row, _ in waiting.values() for p in row if p not in dropped]
-        cloth, blamed = _join_seams(positions, triangles, pairs)
+        cloth, blamed = _join_seams(positions, triangles, skin, pairs)
         if blamed:
             dropped |= blamed
             continue
-        owner = cloth.owner
-        loose = [key for key, (chain, _, _) in waiting.items()
-                 if np.mean(owner[binding[chain.a]] == owner[binding[chain.b]]) < MIN_HELD]
+        loose = [key for key, (chain, _, _) in waiting.items() if _is_loose(mesh, binding, cloth.owner, chain)]
         if not loose:
             break
         for key in loose:
-            crossing(waiting.pop(key)[2], 'Leave more room between the layers')
+            blocked(waiting.pop(key)[2], 'Leave more room between the layers')
     held.update(waiting)
     for tack in tack_holds:
         if tack.b is None or tack.length:
@@ -198,10 +274,10 @@ def hold(garment, mesh, binding, positions, chains, tack_holds):
         label = _names(garment, mesh, tack.id, (tack.a.vertices[0], tack.b.vertices[0]))
         pairs = _tack_pairs(mesh, binding, positions, tack, rim)
         if not pairs:
-            still_open(label)
-        elif _join_tack(cloth, pairs):
+            is_open(label, ' or move its marks to where the layers meet')
+        elif _join_tack(cloth, pairs, skin):
             held.add(tack.id)
         else:
-            crossing(label, 'Move its marks')
+            blocked(label, 'Move its marks')
     kept = np.unique(cloth.owner)
-    return np.searchsorted(kept, cloth.owner), cloth.positions[kept], held, list(dict.fromkeys(warnings))
+    return np.searchsorted(kept, cloth.owner), cloth.points[kept], held, list(dict.fromkeys(warnings))

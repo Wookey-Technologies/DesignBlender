@@ -132,7 +132,8 @@ command("export.sansar", "delivery", "Write and validate a Sansar V3 garment.",
          param("part_budget", "integer", "Warn above this many part triangles for this export. Defaults to the garment setting."),
          param("body_gap_mm", "number", "Distance Sansar keeps from the body, 0.1 to 50. Defaults to the garment setting.", "mm"),
          param("hold_without_stitches", "boolean",
-               "Share points instead of stitching edges sewn onto internal lines and tacks without thread.")],
+               "Share points instead of stitching edges sewn onto internal lines and tacks without thread. "
+               "Use --no-hold-without-stitches to stitch them. Defaults to the garment setting.")],
         "Schema version, particles, part triangles by item, garment and outfit, and GLB path.", "session fit export cloth.glb -Y",
         method=api.export_sansar, aliases=("export",), topic="exporting")
 
@@ -225,7 +226,8 @@ def parse(cmd, words):
         elif not p["required"] and not p["flag"]:
             options["nargs"] = "?"
         if kind == "boolean":
-            options["action"] = "store_true"
+            # Unset means the garment's own setting, so that needs a way to say no.
+            options["action"] = argparse.BooleanOptionalAction if p["flag"] and p["default"] is None else "store_true"
         if kind in ("number", "integer"):
             options["type"] = float if kind == "number" else int
         parser.add_argument(p["flag"] or p["name"], **options)

@@ -188,6 +188,13 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
             view_layer.objects.active = None
 
 
+def _skin(context, target):
+    try:
+        return body.read(context, target)
+    except body.BodyError as error:
+        raise ExportError(f"Could not check stitches against {target.name}. {error}") from error
+
+
 def _check_fasteners(context, garment, welded, facing):
     """Check the actual button and tack stitches in the body's world space."""
     target = context.scene.designblender.body
@@ -198,10 +205,7 @@ def _check_fasteners(context, garment, welded, facing):
     stitches = [s for s in welded.extension.get('seams', ()) if s['kind'] == 'stitched' and s['id'] in names]
     if not stitches:
         return
-    try:
-        skin = body.read(context, target)
-    except body.BodyError as error:
-        raise ExportError(f"Could not check stitches against {target.name}. {error}") from error
+    skin = _skin(context, target)
     tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
     points = welded.positions.astype(np.float32)
     points[:, :2] = points[:, :2] @ sansar.facing_axes(facing)
@@ -291,10 +295,13 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
     try:
         record, _ = read_body_record(root)
+        target = context.scene.designblender.body
+        skin = _skin(context, target) if hold_without_stitches and target is not None else None
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
                                   material_sections=textured, body=record,
                                   body_gap=None if body_gap == DEFAULT_BODY_GAP else body_gap,
-                                  hold_without_stitches=hold_without_stitches)
+                                  hold_without_stitches=hold_without_stitches,
+                                  skin=skin and (skin.positions, skin.triangles))
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     _check_fasteners(context, garment, welded, facing)

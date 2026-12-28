@@ -16,7 +16,7 @@ import numpy as np
 
 import designblender
 from designblender import api
-from designblender.blender import cli, mannequin_tools, state
+from designblender.blender import cli, cli_commands, mannequin_tools, state
 from designblender.export import sansar, sansar_v3_check
 import odd_avatars
 from sansar_file import Cloth
@@ -104,6 +104,13 @@ class CommandTest(unittest.TestCase):
         code, reply = cli.run(["search", "--max-steps", "--json"])
         self.assertEqual(code, 0)
         self.assertEqual(reply["matches"][0]["name"], "max_steps")
+
+    def test_hold_without_stitches_has_an_off_switch(self):
+        command = cli_commands.COMMANDS["export.sansar"]
+        for words, value in (([], None), (["--hold-without-stitches"], True), (["--no-hold-without-stitches"], False)):
+            arguments = cli_commands.parse(command, ["cloth.glb", "-Y", *words])
+            self.assertIs(arguments.get("hold_without_stitches"), value)
+        self.assertIn("--no-hold-without-stitches", cli.run(["help", "export.sansar"])[1])
 
     def test_drape_code_search_links_to_an_explanation(self):
         for code in ("triangle_too_small", "seam_stalled"):

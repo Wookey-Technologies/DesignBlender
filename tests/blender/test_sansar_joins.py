@@ -47,6 +47,18 @@ def laid(kind, **options):
     return g, mesh, pos
 
 
+def stacked(spacing, mark, height=.0015, slip=0.):
+    """Two panels lying over each other, joined by a tack without thread."""
+    g = new_garment('Stack')
+    g.particle_distance = spacing
+    under, over = [add_rectangle(g, name, .08, .12) for name in ('Under', 'Over')]
+    tack = tacks.add(g, under.id, mark, over.id, mark)
+    mesh = meshing.build(g, cdt)
+    pos = np.column_stack((mesh.rest, mesh.vertex_piece * height))
+    pos[mesh.vertex_piece == 1, 0] += slip
+    return g, mesh, pos, tack
+
+
 def corners(cloth, key):
     """One attribute per triangle corner, in an order both files share."""
     result = {}
@@ -207,19 +219,88 @@ class JoinTest(unittest.TestCase):
         self.assertTrue(any('Shell' in w and 'still open' in w for w in self.warnings), self.warnings)
 
     def test_a_layer_in_the_way_drops_only_the_joins_beside_it(self):
-        g, mesh, pos, _ = faced_hem()
-        extra = add_rectangle(g, 'Interlining', .05, .02)
+        g, mesh, pos, _ = faced_hem(spacing=.01)
+        extra = add_rectangle(g, 'Interlining', .02, .02)
         mesh = meshing.build(g, cdt)
         own = mesh.vertex_piece == 2
         gap = mesh.chains[1].gap
         # It lies between the two layers, right under the sewn line.
-        pos = np.concatenate((pos, np.column_stack((mesh.rest[own] + (.18, .045), np.full(own.sum(), -gap / 2)))))
+        pos = np.concatenate((pos, np.column_stack((mesh.rest[own] + (.19, .045), np.full(own.sum(), -gap / 2)))))
         cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
         shell, facing, _ = self.check_held(cloth, 3)
         x = cloth.positions[sorted(shell & facing)]
         x = np.sort(x[x[:, 1] > .05, 0])
-        self.assertFalse(((x > .175) & (x < .235)).any(), x)
-        self.assertGreater(len(x), 5)
+        self.assertFalse(((x > .185) & (x < .215)).any(), x)
+        self.assertGreater(len(x), 12)
+
+    def test_tack_never_welds_through_the_body(self):
+        g, mesh, pos, tack = stacked(.02, (.04, .06), height=.008)
+        root = self.show(g, mesh, pos)
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(.04, .06, .004))
+        solid = bpy.context.object
+        solid.dimensions = (.07, .1, .003)
+        bpy.context.scene.designblender.body = solid
+        # The tack stays a stitch, so the export still stops for the usual reason.
+        with self.assertRaisesRegex(sansar_export.ExportError, f'{tack.id}.*crosses the body'):
+            self.export(root, hold_without_stitches=True)
+        # A body beside the layers does not matter.
+        solid.location.z = -.02
+        self.check_held(self.export(root, hold_without_stitches=True))
+
+    def test_facing_blocked_along_one_end_keeps_its_stitches(self):
+        g, mesh, pos, inner = faced_hem()
+        add_rectangle(g, 'Interlining', .15, .02)
+        mesh = meshing.build(g, cdt)
+        own = mesh.vertex_piece == 2
+        between = np.column_stack((mesh.rest[own] + (.25, .045), np.full(own.sum(), -mesh.chains[1].gap / 2)))
+        cloth = self.export(self.show(g, mesh, np.concatenate((pos, between))), hold_without_stitches=True)
+        self.assertIn((inner.id, 'stitched'), [(s['id'], s['kind']) for s in cloth.extension['seams']])
+        self.assertTrue(any(inner.id in w and 'Too few points' in w for w in self.warnings), self.warnings)
+
+    def test_tack_with_its_marks_apart_is_open_even_if_other_points_are_near(self):
+        # Coarse panels that slid by one whole triangle still have points on top of each other.
+        g, mesh, pos, tack = stacked(.02, (.04, .06), slip=.02)
+        cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+        self.assertEqual([s['name'] for s in cloth.extension['seams']], [tack.id])
+        self.assertTrue(any(tack.id in w and 'still open' in w for w in self.warnings), self.warnings)
+
+    def test_tack_never_turns_a_triangle_over(self):
+        # The corner of the upper panel is folded in until it almost lies on the line between its neighbors.
+        g, mesh, pos, tack = stacked(.03, (.002, .002))
+        over = np.flatnonzero(mesh.vertex_piece == 1)
+        corner = over[np.argmin(np.linalg.norm(mesh.rest[over], axis=1))]
+        ring = np.unique(mesh.triangles[(mesh.triangles == corner).any(axis=1)])
+        a, b = pos[ring[(ring != corner) & (np.min(mesh.rest[ring], axis=1) < 1e-6)]]
+        inward = np.array((1., 1., 0.)) / 2**.5
+        pos[corner] = (a + b) / 2 - inward * .0005
+        pos[over] -= (*(pos[corner] - inward * -.005)[:2], 0)
+        self.assertGreater(np.cross(*(pos[mesh.triangles[:, k]] - pos[mesh.triangles[:, 0]] for k in (1, 2)))[:, 2].min(), 0)
+        cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+        self.check_held(cloth)
+        p = cloth.positions[cloth.triangles]
+        self.assertGreater(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])[:, 2].min(), 0)
+
+    def test_facing_that_slid_sideways_is_open(self):
+        g, mesh, pos, inner = faced_hem()
+        back = mesh.vertex_piece == 1
+        slide = .003
+        pos[back, 1] += slide * pos[back, 1] / .06
+        chain = mesh.chains[1]
+        # The straight distance alone looks closed.
+        self.assertLess(np.linalg.norm(pos[chain.a] - pos[chain.b], axis=1).max(), chain.gap + .002)
+        self.assertEqual(checks.check_open_seams(pos, mesh.chains, triangles=mesh.triangles).count, 1)
+        cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+        self.assertIn((inner.id, 'stitched'), [(s['id'], s['kind']) for s in cloth.extension['seams']])
+        self.assertTrue(any(inner.id in w and 'still open' in w for w in self.warnings), self.warnings)
+
+    def test_every_remaining_stitch_is_named(self):
+        g, mesh, pos, _ = stacked(.01, (.04, .11))
+        under, over = g.pieces
+        names = [tacks.add(g, under.id, (.01 + .02 * (i % 4), .01 + .03 * (i // 4)), over.id,
+                           (.01 + .02 * (i % 4), .01 + .03 * (i // 4)), length=.004).id for i in range(12)]
+        self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+        left = ' '.join(w for w in self.warnings if w.startswith('The file still has stitches at'))
+        self.assertEqual([word.strip(',.') for word in left.split() if word.startswith('tack')], names)
 
     def test_panel_and_file_chooser_show_both_settings(self):
         g, mesh, pos, _ = faced_hem()
@@ -258,6 +339,9 @@ class JoinTest(unittest.TestCase):
         bpy.ops.wm.open_mainfile(filepath=blend)
         root = bpy.data.objects[name]
         self.assertTrue(root.designblender_hold_without_stitches)
+        self.assertNotIn('stitched', {s['kind'] for s in self.export(root).extension['seams']})
+        off = self.export(root, hold_without_stitches=False)
+        self.assertIn('stitched', {s['kind'] for s in off.extension['seams']})
         self.assertEqual(self.export(root).extension['fabrics'][0]['contactDistance'], .0042)
         # One export can use another gap without changing the garment's own.
         self.assertEqual(self.export(root, body_gap=.008).extension['fabrics'][0]['contactDistance'], .008)
