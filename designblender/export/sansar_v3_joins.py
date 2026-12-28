@@ -70,10 +70,20 @@ def _seam_pairs(garment, mesh, binding, chain, inside):
 def _is_loose(mesh, binding, owner, chain):
     """Does too much of this sewn edge lie between shared points?"""
     shared = owner[binding[chain.a]] == owner[binding[chain.b]]
-    if shared.mean() < MIN_HELD:
-        return True
     along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(mesh.rest[chain.b], axis=0), axis=1))]
     limit, spacing = MAX_LOOSE * cloth_scale.mesh_unit(mesh), along[-1] / max(len(along) - 1, 1)
+    # An edge that is sewn to itself, like a cuff's, ends where it starts. It
+    # has no ends, and the stretch across that point counts as one.
+    if len(shared) > 2 and all(binding[side[0]] == binding[side[-1]] for side in (chain.a, chain.b)):
+        shared = shared[:-1]
+        held = np.flatnonzero(shared)
+        if shared.mean() < MIN_HELD:
+            return True
+        around = np.r_[held, held[0] + len(shared)]
+        along = np.r_[along, along[-1] + along[1:]]
+        return ((np.diff(around) > MAX_LOOSE_PAIRS) & (np.diff(along[around]) > limit)).any()
+    if shared.mean() < MIN_HELD:
+        return True
     held = np.flatnonzero(shared)
     if max(along[held[0]], along[-1] - along[held[-1]]) > limit + spacing:
         return True

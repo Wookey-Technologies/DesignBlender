@@ -50,6 +50,25 @@ def interlined(spacing, x, width):
     return g, mesh, np.concatenate((pos, between)), inner
 
 
+def faced_tube(cover=0, spacing=.01):
+    """The faced hem closed into a tube, maybe with a strip between its layers across the closing seam."""
+    g, _, _, inner = faced_hem(spacing=spacing)
+    for piece in g.pieces[:2]:
+        sewing.add_seam(g, [Span(piece.outline[1].id)], [Span(piece.outline[3].id, 1, 0)])
+    if cover:
+        add_rectangle(g, 'Interlining', cover, .02)
+    mesh = meshing.build(g, cdt)
+    gap = next(c.gap for c in mesh.chains if c.gap)
+    x, y = mesh.rest.T.copy()
+    back, between = mesh.vertex_piece == 1, mesh.vertex_piece == 2
+    y[back] = .06 - y[back]
+    x[between] -= cover / 2
+    y[between] += .045
+    radius = .2 / np.pi - np.where(back & (y > 1e-6), gap, np.where(between, gap / 2, 0))
+    angle = x * np.pi / .2
+    return g, mesh, np.column_stack((radius * np.sin(angle), y, radius * np.cos(angle))), inner
+
+
 def laid(kind, **options):
     """A pocket, loop or lining resting on its panel at the sewing distance."""
     g, mesh, pos = coupon(kind, **options)
@@ -262,6 +281,15 @@ class JoinTest(unittest.TestCase):
                 cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
                 self.assertIn((inner.id, 'stitched'), [(s['id'], s['kind']) for s in cloth.extension['seams']])
                 self.assertTrue(any(inner.id in w and 'Too few points' in w for w in self.warnings), self.warnings)
+
+    def test_closed_facing_counts_the_loose_stretch_across_its_joint_once(self):
+        # Each side of the joint alone would pass, since an open edge may end that far from a shared point.
+        for cover, stitched in ((0, False), (.02, False), (.05, True)):
+            with self.subTest(cover=cover):
+                g, mesh, pos, inner = faced_tube(cover)
+                cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+                self.assertEqual((inner.id, 'stitched') in [(s['id'], s['kind']) for s in cloth.extension['seams']], stitched)
+                self.assertEqual(any(inner.id in w and 'Too few points' in w for w in self.warnings), stitched, self.warnings)
 
     def test_tacks_close_together_each_get_their_own_point_or_stitch(self):
         # At 10 mm both tacks have the same nearest points.
