@@ -141,7 +141,13 @@ void SeamModel::cook(Topology& topology,const Soa3& rest,const Soa3& arrangement
         if(chain.permanent){const auto& ids=chain.surfaceSide==0?sideA:sideB;
             for(size_t k=1;k<ids.size();++k){auto e=edges.at(std::minmax(ids[k-1],ids[k]));
                 surfaceEdges.emplace(ids[k-1],e);surfaceEdges.emplace(ids[k],e);}}
-        auto surface=[&](double u){const auto& ids=chain.surfaceSide==0?sideA:sideB;const auto& t=chain.surfaceSide==0?ta:tb;
+        // A cuff that is already sewn starts with its ends in one place. Both
+        // end stitches then use the first edge's frame, as the closed line does.
+        // Two frames would pull that place toward two different normals.
+        auto together=[&](const auto& ids){return length(arrangement.get(ids.front())-arrangement.get(ids.back()))<=2e-7;};
+        const bool oneEnd=chain.endsSewn&&!chain.closed&&together(chain.a)&&together(chain.b);
+        auto surface=[&](double u){if(oneEnd&&std::abs(1-u)<1e-10)u=0;
+            const auto& ids=chain.surfaceSide==0?sideA:sideB;const auto& t=chain.surfaceSide==0?ta:tb;
             if(ids.size()<2)throw std::runtime_error("An interior sewing line needs at least two points.");
             size_t k=std::min<size_t>(std::upper_bound(t.begin(),t.end(),u)-t.begin(),t.size()-1)-1;
             auto e=edges.at(std::minmax(ids[k],ids[k+1]));

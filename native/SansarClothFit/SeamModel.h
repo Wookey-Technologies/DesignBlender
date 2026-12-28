@@ -19,6 +19,7 @@ struct SeamChain {
     bool pairedSamples = false;
     bool closed = false; // periodic boundary; no repeated endpoint particle
     bool closedByWeld = false; // its ends met at another seam, so measure within each panel
+    bool endsSewn = false; // open, but ordinary seams join its two ends on both sides
     bool permanent = false; // interior joins remain separate sheets
     bool joinsLayers = false;
     unsigned surfaceSide = 2; // supporting side, chosen from interior edges

@@ -121,13 +121,17 @@ def worn(kind='pocket', animal=False, without=False, spacing=.025):
     return g, mesh, data, body
 
 
-def cuffed_sleeve(split=False, spacing=.015):
+def cuffed_sleeve(split=False, spacing=.015, fabric=None):
     """A one-piece sleeve on a level arm, with a turned-back cuff around it.
 
     split sews the cuff's inner edge in two halves instead of one run.
+    fabric names a preset.
     """
+    from designblender.core.fabric_presets import PRESETS
     from test_solver import ellipsoid
     g = d.new_garment('Turned-back cuff')
+    if fabric:
+        g.fabrics[0] = d.Fabric(g.fabrics[0].id, fabric, **PRESETS[fabric])
     g.particle_distance = spacing
     girth, wide = .25, .262
     sleeve, cuff = add_rectangle(g, 'Sleeve', girth, .24), add_rectangle(g, 'Cuff', wide, .06)

@@ -60,6 +60,14 @@ stitches many times too strong. These lines therefore measure each segment
 within one cloth triangle. Every other line keeps its original arithmetic.
 Two half runs still end at the weld and still get stronger end stitches.
 
+A cuff that is already sewn starts with both ends in one place. Its two end
+stitches then share the supporting frame of the first edge, as in the closed
+line. With a frame each, heavy cloth bent round an arm left the last stitch
+2 mm off, so a restart stalled even though the cuff was sewn. `SeamGaps`
+shares the frame in the same way for Check Garment and for gravity in
+animations. This applies only when ordinary seams join the ends on both
+sides and the ends lie within 0.2 µm of each other.
+
 Both sides must close together, with at least three different points each.
 Other repeated points, inactive points and lines that shrink to one point
 are refused as before. If the cuff is a loop but the sleeve's long sides are

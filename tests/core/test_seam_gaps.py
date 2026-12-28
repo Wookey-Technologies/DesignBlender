@@ -94,6 +94,43 @@ class SeamGapsTest(unittest.TestCase):
                 measure = SeamGaps(runs, triangles)
                 self.assertFalse(measure.measure(positions).open.any())
 
+    def test_the_shared_end_of_a_sewn_cuff_is_measured_over_its_first_edge(self):
+        # A line round a six-sided sleeve. Both of its ends lie on one corner.
+        count, radius, gap = 6, .04, .0045
+        turn = 2*np.pi*(np.arange(count+1) % count)/count
+        ring = np.column_stack((np.cos(turn), np.sin(turn), np.zeros(count+1)))
+        sleeve = np.concatenate([radius*ring+(0, 0, z) for z in (-.02, 0, .02)])
+        n = count+1
+        triangles = np.array([t for y in range(2) for x in range(count) for v in [y*n+x]
+                              for t in ((v, v+1, v+n+1), (v, v+n+1, v+n))])
+        edges = np.arange(count)
+        normals = np.column_stack((np.cos(turn[:-1]+np.pi/count), np.sin(turn[:-1]+np.pi/count), 0*edges))
+        base = np.arange(n, 2*n)
+        cuff = 3*n+np.arange(n)
+        line = chain('cuff', cuff, base)
+        line.gap = gap
+        # Each point stands off the edge before it. Both ends share the first edge.
+        points = np.concatenate((sleeve, sleeve[base]+gap*normals[np.r_[0, edges[:-1], 0]]))
+        side, short = chain('sleeve', [0, n, 2*n], [count, n+count, 2*n+count]), chain('cuff ends', cuff[:1], cuff[-1:])
+        for order in ([side, short, line], [line, side, short]):
+            gaps = SeamGaps(order, triangles).measure(points)
+            self.assertFalse(gaps.open.any())
+            self.assertLess(gaps.widest, 1e-9)
+        # The end can still slip off the sleeve.
+        slipped = points.copy()
+        slipped[cuff[[0, -1]], 2] += .003
+        measure = SeamGaps([side, short, line], triangles)
+        self.assertEqual(measure.open_seams(measure.measure(slipped)), {'cuff': measure.measure(slipped).widest})
+        self.assertAlmostEqual(measure.measure(slipped).widest, .003)
+        # Ends that are apart, or that nothing sews together, each keep their own edge.
+        off = gap*np.linalg.norm(normals[0]-normals[-1])
+        self.assertGreater(off, MAX_SEAM_GAP)
+        loose = SeamGaps([line], triangles).measure(points)
+        self.assertAlmostEqual(loose.widest, off)
+        apart = points.copy()
+        apart[cuff[-1]] = sleeve[base[-1]]+gap*normals[-1]
+        self.assertNotIn('cuff', measure.open_seams(measure.measure(apart)))
+
     def test_two_pockets_do_not_become_a_shared_line_through_the_support(self):
         a, b = chain('outside', [0, 1], [2, 3]), chain('inside', [4, 5], [2, 3])
         a.gap = b.gap = .0065

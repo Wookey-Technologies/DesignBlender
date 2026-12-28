@@ -63,8 +63,27 @@ std::vector<Vec3> VbdScene::expand(uint32_t mesh, const Soa3& values) const {
         result.push_back(mapping[i]==invalidId?meshSources.at(mesh).positions[i]:values.get(mapping[i]));
     return result;
 }
+// Ordinary seams weld edge points together. Interior lines stay on their own sheets.
+static bool weldable(const SeamChain& c) {return !c.permanent&&c.a.size()==c.b.size()&&!c.a.empty();}
+// Whether an open line becomes a loop once `same` points are one, as around a cuff.
+template<class Same>
+static bool closesOnItself(const SeamChain& c,const Same& same) {
+    return c.pairedSamples&&!c.closed&&c.a.size()==c.b.size()&&c.a.size()>3&&
+        same(c.a.front(),c.a.back())&&same(c.b.front(),c.b.back());
+}
+static void markSewnEnds(std::vector<SeamChain>& chains,size_t points) {
+    if(std::none_of(chains.begin(),chains.end(),[](const auto& c){return c.permanent&&!c.closed;}))return;
+    std::vector<uint32_t> parent(points);
+    for(uint32_t i=0;i<parent.size();++i)parent[i]=i;
+    auto root=[&](uint32_t v){while(parent[v]!=v){parent[v]=parent[parent[v]];v=parent[v];}return v;};
+    // Cooking refuses missing points afterwards, by name.
+    for(const auto& c:chains)for(auto* side:{&c.a,&c.b})for(auto v:*side)if(v>=points)return;
+    for(const auto& c:chains)if(weldable(c))for(size_t i=0;i<c.a.size();++i)parent[root(c.a[i])]=root(c.b[i]);
+    for(auto& c:chains)c.endsSewn=c.permanent&&closesOnItself(c,[&](uint32_t a,uint32_t b){return root(a)==root(b);});
+}
 uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacySeams) {
     auto source=input;
+    if(!source.solid)markSewnEnds(source.seams,source.positions.size());
     if(!source.triangleFabrics.empty()) {
         if(source.triangleFabrics.size()!=source.triangles.size()||source.charts.empty()||!source.calibratedFabric)
             throw std::runtime_error("triangle fabrics require one grain chart per triangle");
@@ -85,7 +104,6 @@ uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacy
     std::vector<uint32_t> parent(source.positions.size());
     for(uint32_t i=0;i<parent.size();++i)parent[i]=i;
     auto root=[&](uint32_t v){while(parent[v]!=v){parent[v]=parent[parent[v]];v=parent[v];}return v;};
-    auto weldable=[](const SeamChain& c){return !c.permanent&&c.a.size()==c.b.size()&&!c.a.empty();};
     bool construct=false;
     if(fitSewnSeams&&active&&!source.solid)for(const auto& chain:source.seams)if(weldable(chain))
         for(size_t i=0;i<chain.a.size();++i)
@@ -118,8 +136,7 @@ uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacy
         for(auto* side:{&chain.a,&chain.b})for(auto& v:*side){if(v>=parent.size())throw std::runtime_error("seam outside garment");v=mapping.originalToParticle[v];}
         // A sewn-on line, such as a cuff's, closes on itself once its ends are
         // welded. Keep their shared point once, as for a line drawn as a loop.
-        if(mapping.weldedPairs&&chain.pairedSamples&&!chain.closed&&chain.a.size()==chain.b.size()&&chain.a.size()>3&&
-           chain.a.front()==chain.a.back()&&chain.b.front()==chain.b.back()){
+        if(mapping.weldedPairs&&closesOnItself(chain,[](uint32_t a,uint32_t b){return a==b;})){
             chain.closed=chain.closedByWeld=true;chain.a.pop_back();chain.b.pop_back();}
         m.seams.push_back(std::move(chain));}
     if(fitSewnSeams&&!construct&&!source.solid)for(const auto& chain:m.seams){

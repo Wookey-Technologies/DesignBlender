@@ -47,6 +47,27 @@ struct Tubes {
             for(uint32_t y=0;y<3;++y){a[y]=(3*sheet+y)*columns;b[y]=a[y]+turns;}
             require(dbs_add_seam(&s,a,b,3,0),s.message);}
     }
+    // Two flat squares beside the tubes, with an ordinary seam 5 cm open.
+    void looseSeam() {
+        const auto cloth=std::exchange(s.cloth,{});const auto base=cf::checkedIndex(cloth.positions.size());
+        std::vector<double> xyz,rest,metric;std::vector<uint32_t> faces;
+        for(const auto& p:cloth.positions)xyz.insert(xyz.end(),{p.x,p.y,p.z});
+        for(const auto& p:cloth.rest)rest.insert(rest.end(),{p.x,p.y,p.z});
+        for(const auto& t:cloth.triangles)faces.insert(faces.end(),t.begin(),t.end());
+        for(uint32_t k=0;k<2;++k){
+            for(uint32_t y=0;y<3;++y)for(uint32_t x=0;x<3;++x){
+                xyz.insert(xyz.end(),{.5+.09*k+.02*x,0,.02*y});rest.insert(rest.end(),{10+2.*k+.02*x,.02*y,0});}
+            for(uint32_t y=0;y<2;++y)for(uint32_t x=0;x<2;++x){const auto v=base+9*k+3*y+x;
+                faces.insert(faces.end(),{v,v+1,v+4,v,v+4,v+3});}}
+        for(auto v:faces)metric.insert(metric.end(),{rest[3*v],rest[3*v+1]});
+        std::vector<uint8_t> locked(xyz.size()/3);std::vector<uint32_t> fabrics(faces.size()/3);
+        dbs_fabric fabric{3000,3000,40,.00002,.15,.3,.0006};
+        require(dbs_set_cloth(&s,xyz.data(),rest.data(),locked.data(),cf::checkedIndex(locked.size()),
+                              faces.data(),metric.data(),cf::checkedIndex(fabrics.size()),fabrics.data(),&fabric,1),s.message);
+        s.cloth.seams=cloth.seams;
+        const uint32_t a[]={base+2,base+5,base+8},b[]={base+9,base+12,base+15};
+        require(dbs_add_seam(&s,a,b,3,0),s.message);
+    }
     void sew(size_t from,size_t to) {
         require(dbs_add_seam(&s,cuff.data()+from,line.data()+from,cf::checkedIndex(to-from+1),0),s.message);}
 };
@@ -77,6 +98,22 @@ static void lineClosedByWeld() {
     const auto b=halves.s.scene.expand(halves.s.clothMesh,halves.s.scene.positions);
     double apart=0;for(size_t i=0;i<a.size();++i)apart=std::max(apart,cf::length(a[i]-b[i]));
     require(apart<.001,"One cuff line drapes unlike the same line in two halves");
+    // Starting again from the sewn cuff, even with another seam still open.
+    // The two edges beside the join meet at 30 degrees, so measuring its one
+    // stitch over both of them leaves it more than 1 mm off.
+    for(bool open:{false,true}){
+        Tubes again(turns);again.sew(0,turns);
+        std::copy(a.begin(),a.end(),again.s.cloth.positions.begin());
+        if(open)again.looseSeam();
+        require(dbs_start(&again.s,0,-INFINITY,.012),again.s.message);
+        require(again.s.scene.constructionPending()==open,"A sewn cuff started sewing again");
+        for(unsigned i=0;i<300&&!dbs_sewn(&again.s);++i)require(dbs_step(&again.s,1./120),again.s.message);
+        require(dbs_sewn(&again.s),"A sewn cuff stalled when it started again");
+        require(again.s.scene.seams.chains.at(0).closed,"A restarted cuff line did not close");
+        const auto now=again.s.scene.expand(again.s.clothMesh,again.s.scene.positions);
+        double moved=0;for(size_t i=0;i<a.size();++i)moved=std::max(moved,cf::length(now[i]-a[i]));
+        require(moved<.001,"Starting again moved a sewn cuff");
+    }
     require(dbs_set_rest_scale(&loop.s,.97,.02),loop.s.message);
     check("after Fit");
 }
