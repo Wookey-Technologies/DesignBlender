@@ -57,12 +57,15 @@ def laid(kind, **options):
     return g, mesh, pos
 
 
-def stacked(spacing, mark, height=.0015, slip=0.):
-    """Two panels lying over each other, joined by a tack without thread."""
+def stacked(spacing, mark, height=.0015, slip=0., seam=False):
+    """Two panels lying over each other, joined by a tack without thread and maybe a seam along the bottom."""
     g = new_garment('Stack')
     g.particle_distance = spacing
     under, over = [add_rectangle(g, name, .08, .12) for name in ('Under', 'Over')]
     tack = tacks.add(g, under.id, mark, over.id, mark)
+    if seam:
+        sewing.add_seam(g, [Span(under.outline[0].id)], [Span(over.outline[0].id)])
+        g.seams[-1].id, over.layer = g.new_id('layer'), 1  # Sewn the way Add Layer does it.
     mesh = meshing.build(g, cdt)
     pos = np.column_stack((mesh.rest, mesh.vertex_piece * height))
     pos[mesh.vertex_piece == 1, 0] += slip
@@ -271,6 +274,17 @@ class JoinTest(unittest.TestCase):
                 left = [s['name'] for s in cloth.extension.get('seams', ())]
                 self.assertEqual(left, [second.id] * (2 - joined))
                 self.assertEqual(any(second.id in w and 'keeps its stitches' in w for w in self.warnings), joined == 1)
+
+    def test_a_closed_seam_close_by_replaces_a_tack_with_no_free_point(self):
+        # The first row of points above the seam is nearest the marks, but shares its neighbors on the seam.
+        for spacing, height, stitched in ((.02, .012, False), (.025, .018, True)):
+            with self.subTest(height=height):
+                g, mesh, pos, tack = stacked(spacing, (.04, height), seam=True)
+                cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+                self.assertEqual(len(pos) - cloth.extension['particleCount'], len(mesh.chains[0].a))
+                left = [s['name'] for s in cloth.extension['seams'] if s['kind'] == 'stitched']
+                self.assertEqual(left, [tack.id] * stitched)
+                self.assertEqual(any(tack.id in w for w in self.warnings), stitched)
 
     def test_tab_moves_onto_a_narrow_strap_in_either_sewing_order(self):
         for line_first in (True, False):

@@ -2194,12 +2194,14 @@ You don't need to simulate again after changing them.
     between them, which may show on a patch pocket.
   - A cloth tack with no thread length shares one point near its marks. Either
     layer can move there by a few millimeters, which can leave a small dent.
+    If no point is free, a closed seam that joins the same two layers within
+    15 mm of both marks holds them instead.
 
   Fastened buttons, tacks with thread and open sewing keep their stitches. So
-  does a tack whose marks lie more than 15 mm apart in the drape, or one so close
-  to a seam or another tack that no free point is left. A join also stays
-  stitched if sharing points would fold the cloth, cross it or the body, or
-  leave part of an edge loose. A tightly folded French cuff is one example.
+  does a tack whose marks lie more than 15 mm apart in the drape, or one with
+  neither a free point nor such a seam close by. A join also stays stitched if
+  sharing points would fold the cloth, cross it or the body, or leave part of
+  an edge loose. A tightly folded French cuff is one example.
   More room between the layers or a smaller **Particle Distance** can help.
   Look at the messages after export, which list everything that still has
   stitches. The option starts off.

@@ -108,6 +108,22 @@ def _tack_pairs(mesh, binding, drape, hold, rim):
     return nearest, list(zip(a[rows].tolist(), b[columns].tolist(), np.array(MEETING)[share].tolist()))
 
 
+def _seam_holds(mesh, binding, chains, hold):
+    """Does a closed edge-to-edge seam join the tack's two layers near both marks?"""
+    grips = hold.a, hold.b
+    marks = [grip.center(mesh.rest) for grip in grips]
+    pieces = [mesh.vertex_piece[grip.triangle[0]] for grip in grips]
+    for chain in chains:
+        if chain.gap or not len(chain.a) or (binding[chain.a] != binding[chain.b]).any():
+            continue
+        for sides in ((chain.a, chain.b), (chain.b, chain.a)):
+            if [mesh.vertex_piece[side[0]] for side in sides] == pieces:
+                away = [np.linalg.norm(mesh.rest[side] - mark, axis=1) for side, mark in zip(sides, marks)]
+                if np.maximum(*away).min() <= MAX_TACK_GAP * cloth_scale.mesh_unit(mesh):
+                    return True
+    return False
+
+
 def _touching(corners, others):
     """Which triangles reach into the box around the others?"""
     low, high = others.min(axis=(0, 1)), others.max(axis=(0, 1))
@@ -294,7 +310,9 @@ def hold(garment, mesh, binding, positions, chains, tack_holds, still_open=(), s
             is_open(label, ' or move its marks to where the layers meet')
             continue
         nearest, pairs = _tack_pairs(mesh, binding, drape, tack, rim)
-        if _join_tack(cloth, nearest, pairs, skin):
+        # Beside a seam every free point can be too close to it to share. The
+        # seam then does the tack's work.
+        if _join_tack(cloth, nearest, pairs, skin) or _seam_holds(mesh, binding, chains, tack):
             held.add(tack.id)
         elif not pairs:
             warnings.append(f'{label} keeps its stitches in Sansar. Its marks meet, but no points of the cloth do. '
