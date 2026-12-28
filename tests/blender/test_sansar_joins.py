@@ -40,6 +40,16 @@ def faced_hem(radius=None, spacing=.02):
     return g, mesh, pos, inner
 
 
+def interlined(spacing, x, width):
+    """The faced hem with a strip between its layers, right under the sewn line."""
+    g, mesh, pos, inner = faced_hem(spacing=spacing)
+    add_rectangle(g, 'Interlining', width, .02)
+    mesh = meshing.build(g, cdt)
+    own = mesh.vertex_piece == 2
+    between = np.column_stack((mesh.rest[own] + (x, .045), np.full(own.sum(), -mesh.chains[1].gap / 2)))
+    return g, mesh, np.concatenate((pos, between)), inner
+
+
 def laid(kind, **options):
     """A pocket, loop or lining resting on its panel at the sewing distance."""
     g, mesh, pos = coupon(kind, **options)
@@ -219,13 +229,7 @@ class JoinTest(unittest.TestCase):
         self.assertTrue(any('Shell' in w and 'still open' in w for w in self.warnings), self.warnings)
 
     def test_a_layer_in_the_way_drops_only_the_joins_beside_it(self):
-        g, mesh, pos, _ = faced_hem(spacing=.01)
-        extra = add_rectangle(g, 'Interlining', .02, .02)
-        mesh = meshing.build(g, cdt)
-        own = mesh.vertex_piece == 2
-        gap = mesh.chains[1].gap
-        # It lies between the two layers, right under the sewn line.
-        pos = np.concatenate((pos, np.column_stack((mesh.rest[own] + (.19, .045), np.full(own.sum(), -gap / 2)))))
+        g, mesh, pos, _ = interlined(.01, .19, .02)
         cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
         shell, facing, _ = self.check_held(cloth, 3)
         x = cloth.positions[sorted(shell & facing)]
@@ -248,14 +252,58 @@ class JoinTest(unittest.TestCase):
         self.check_held(self.export(root, hold_without_stitches=True))
 
     def test_facing_blocked_along_one_end_keeps_its_stitches(self):
-        g, mesh, pos, inner = faced_hem()
-        add_rectangle(g, 'Interlining', .15, .02)
+        # The wide strip leaves over a quarter of the edge joined. The narrow one leaves few coarse steps loose.
+        for spacing, width in ((.02, .15), (.02, .06), (.025, .06)):
+            with self.subTest(spacing=spacing, width=width):
+                g, mesh, pos, inner = interlined(spacing, .4 - width, width)
+                cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+                self.assertIn((inner.id, 'stitched'), [(s['id'], s['kind']) for s in cloth.extension['seams']])
+                self.assertTrue(any(inner.id in w and 'Too few points' in w for w in self.warnings), self.warnings)
+
+    def test_tacks_close_together_each_get_their_own_point_or_stitch(self):
+        for x, joined in ((.04, 2), (.02, 1)):
+            with self.subTest(x=x):
+                g, mesh, pos, _ = stacked(.015, (x, .06))
+                under, over = g.pieces
+                second = tacks.add(g, under.id, (x + .012, .06), over.id, (x + .012, .06))
+                cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+                self.assertEqual(len(pos) - cloth.extension['particleCount'], joined)
+                left = [s['name'] for s in cloth.extension.get('seams', ())]
+                self.assertEqual(left, [second.id] * (2 - joined))
+                self.assertEqual(any(second.id in w and 'keeps its stitches' in w for w in self.warnings), joined == 1)
+
+    def test_tab_moves_onto_a_narrow_strap_in_either_sewing_order(self):
+        for line_first in (True, False):
+            with self.subTest(line_first=line_first):
+                g = new_garment('Strap')
+                g.particle_distance = .01
+                strap = add_rectangle(g, 'Strap', .012, .1)
+                tab = add_rectangle(g, 'Tab', .012, .04)
+                across = line(g, strap, [(0, .05), (.012, .05)])
+                sides = [Span(across.edges[0].id)], [Span(tab.outline[0].id)]
+                sewing.add_seam(g, *(sides if line_first else sides[::-1]))
+                mesh = meshing.build(g, cdt)
+                pos = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+                pos[mesh.vertex_piece == 1] += (0, .05, mesh.chains[0].gap)
+                cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+                owned = self.check_held(cloth)
+                self.assertTrue(owned[0] & owned[1])
+                np.testing.assert_allclose(cloth.positions[sorted(owned[0]), 2], 0, atol=1e-7)
+
+    def test_coarse_cloth_is_not_called_open_where_the_marks_meet(self):
+        g = new_garment('Coarse')
+        g.particle_distance = .02
+        under, over = add_rectangle(g, 'Under', .08, .12), add_rectangle(g, 'Over', .083, .127)
+        tack = tacks.add(g, under.id, (.03, .05), over.id, (.037, .057))
         mesh = meshing.build(g, cdt)
-        own = mesh.vertex_piece == 2
-        between = np.column_stack((mesh.rest[own] + (.25, .045), np.full(own.sum(), -mesh.chains[1].gap / 2)))
-        cloth = self.export(self.show(g, mesh, np.concatenate((pos, between))), hold_without_stitches=True)
-        self.assertIn((inner.id, 'stitched'), [(s['id'], s['kind']) for s in cloth.extension['seams']])
-        self.assertTrue(any(inner.id in w and 'Too few points' in w for w in self.warnings), self.warnings)
+        pos = np.column_stack((mesh.rest, mesh.vertex_piece * .0015))
+        pos[mesh.vertex_piece == 1, :2] -= .007
+        cloth = self.export(self.show(g, mesh, pos), hold_without_stitches=True)
+        self.assertEqual([s['name'] for s in cloth.extension['seams']], [tack.id])
+        reason, = (w for w in self.warnings if w.startswith(tack.id))
+        self.assertIn('smaller particle distance', reason)
+        self.assertNotIn('open', reason)
+        self.assertNotIn('imulate', reason)
 
     def test_tack_with_its_marks_apart_is_open_even_if_other_points_are_near(self):
         # Coarse panels that slid by one whole triangle still have points on top of each other.
