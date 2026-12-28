@@ -357,6 +357,12 @@ class FabricMapsTest(unittest.TestCase):
         mat = trim_mesh.find(self.root).data.materials[0]
         plain = maps.signature(self.mat)
         # Files from before this setting have no note of the copied value.
+        # Their fabric may have turned metallic after the trim was made.
+        del mat[trim_mesh._METALLIC]
+        fabric_look.set_metallic(self.mat, .3)
+        self.assertEqual(trim_mesh.edited(self.root), {})
+        trim_mesh.refresh(self.root)
+        self.assertAlmostEqual(fabric_look.metallic(mat), .3)
         del mat[trim_mesh._METALLIC]
         self.settings.fabric_metallic = .45
         self.assertAlmostEqual(fabric_look.metallic(mat), .45)
@@ -376,6 +382,7 @@ class FabricMapsTest(unittest.TestCase):
             with self.subTest(older=older):
                 if older:
                     del mat[trim_mesh._METALLIC]
+                self.assertEqual(list(trim_mesh.edited(self.root).values()), [mat])
                 trim_mesh.refresh(self.root)
                 self.assertAlmostEqual(fabric_look.metallic(mat), .9)
                 # A drag passes through other values, even its own, and Esc returns to the first.

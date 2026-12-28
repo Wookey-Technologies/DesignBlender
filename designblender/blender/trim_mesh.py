@@ -88,12 +88,13 @@ def update_material(root, sid, mat):
             fabric_look.set_roughness(mat, plain)
         # Follow the fabric while the trim still has the value it copied last.
         # A trim edited by hand, also in an older file, keeps its own.
-        metallic, copied = fabric_look.metallic(source), mat.get(_METALLIC)
-        if copied is None:
-            mat[_METALLIC] = metallic
-        elif fabric_look.metallic(mat) == copied != metallic:
-            fabric_look.set_metallic(mat, metallic)
-            mat[_METALLIC] = metallic
+        metallic, copied = fabric_look.metallic(source), _copied(mat, source)
+        if fabric_look.metallic(mat) == copied:
+            if copied != metallic:
+                fabric_look.set_metallic(mat, metallic)
+            copied = metallic
+        if mat.get(_METALLIC) != copied:
+            mat[_METALLIC] = copied
         if fabric_maps.different_back(mat) != fabric_maps.different_back(source):
             fabric_maps.set_back(mat, fabric_maps.different_back(source))
         for key in fabric_maps.slots(source)[1:]:
@@ -108,20 +109,28 @@ def update_material(root, sid, mat):
         fabric_look.set_width(mat, fabric_look.width(source))
 
 
-def edited(root, sid):
-    """The trim's material if it was replaced or its Metallic changed by hand."""
-    fid = sid.partition('.')[2]
+def _copied(mat, source):
+    """The fabric's Metallic when the trim last took it."""
+    if _METALLIC in mat:
+        return mat[_METALLIC]
+    # Older files have no note. A trim at 0 was made before its fabric turned metallic.
+    value = fabric_look.metallic(source)
+    return value if fabric_look.metallic(mat) == value else 0.
+
+
+def edited(root):
+    """Trim materials that were replaced, or had their Metallic changed by hand."""
     materials, obj = dict(root.get(_MATERIALS, {})), find(root)
     if obj:
         materials.update((key, slot.material) for key, slot in zip(obj.data.get(_SLOTS, ()), obj.material_slots)
                          if slot.material)
-    mat = materials.get(sid)
-    if mat is None or mat.get('designblender_trim_fabric') != fid:
-        return mat
-    copied = mat.get(_METALLIC)
-    if copied is None:
-        copied = fabric_look.metallic(_source_material(root, fid))
-    return mat if fabric_look.metallic(mat) != copied else None
+    result = {}
+    for sid, mat in materials.items():
+        fid = sid.partition('.')[2]
+        if mat and (mat.get('designblender_trim_fabric') != fid
+                    or fabric_look.metallic(mat) != _copied(mat, _source_material(root, fid))):
+            result[sid] = mat
+    return result
 
 
 def _copy_value(source, target):

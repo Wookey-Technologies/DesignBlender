@@ -173,17 +173,13 @@ def _buttons(garment, piece, mounted, finishes, thread_only):
     return _polygons(points, faces, np.asarray(colors)[slots])
 
 
-def _trim_finish(root, trim, fabric, colorway):
-    """Roughness and metallic of the fabric, or of a trim given another metallic by hand."""
+def _trim_finish(root, fabric, colorway, own):
+    """Roughness and metallic of the trim's own material, or of its fabric."""
+    if own:
+        return _material(own)[3:]
     mat = colorway_look.material(root, fabric, colorway)
     node = fabric_look.node(mat, fabric_look.SURFACE)
-    finish = node.inputs['Roughness'].default_value if node else .8, fabric_look.metallic(mat)
-    own = trim_mesh.edited(root, trim.id + '.' + fabric)
-    if own:
-        *_, rough, metallic = _material(own)
-        if metallic != finish[1]:
-            return rough, metallic
-    return finish
+    return node.inputs['Roughness'].default_value if node else .8, fabric_look.metallic(mat)
 
 
 def collect(root, garment, looks, warnings, mesh=None, *, bounds=None):
@@ -228,6 +224,7 @@ def collect(root, garment, looks, warnings, mesh=None, *, bounds=None):
         seams = [replace(s, zipper=replace(s.zipper, closed=ends.get(s.id, 0.))) if s.zipper else s
                  for s in garment.seams]
         garment = replace(garment, seams=seams)
+    own = trim_mesh.edited(root) if garment.trims else {}
     for trim in garment.trims:
         for path in trims.paths(garment, trim, both_sides=True):
             if path.piece not in looks:
@@ -238,6 +235,6 @@ def collect(root, garment, looks, warnings, mesh=None, *, bounds=None):
                                np.column_stack((path.inward, zeros)), trim.width, trim.kind,
                                closed=bool(np.linalg.norm(path.points[0]-path.points[-1]) < 1e-9))
             fabric = trim.fabric or garment.piece(path.fabric_piece).fabric or garment.default_fabric
-            finish = _trim_finish(root, trim, fabric, garment.current_colorway)
+            finish = _trim_finish(root, fabric, garment.current_colorway, own.get(f'{trim.id}.{fabric}'))
             colors = np.tile((*trim.color, *finish), (len(mesh.faces), 1))
             looks[path.piece].details.append(_polygons(mesh.positions, mesh.faces, colors))

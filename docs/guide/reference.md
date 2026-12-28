@@ -2251,8 +2251,8 @@ in **Hardware**. The following settings apply to every copy of its source mesh.
   **Triangle Target** again. The original stays in the scene and still supplies
   the detail if you switch to **Baked**.
 
-Each fabric keeps its **Metallic** value, including fabrics that share one
-image. Baked buttons and hardware keep their own, and thread takes the
+Each fabric keeps its **Roughness** and **Metallic** values, including fabrics
+that share one image or color. Baked buttons and hardware keep their own, and thread takes the
 fabric's. If other nodes drive a fabric's Metallic, export uses 0 and warns you.
 
 Buttonholes, thread, piping and binding always bake into the cloth.

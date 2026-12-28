@@ -18,6 +18,7 @@ from mathutils.bvhtree import BVHTree
 import numpy as np
 
 from ..core import buttons, colorways, document, layers, meshing, placement
+from ..core.fabric_presets import DEFAULT_ROUGHNESS
 from ..export import sansar, sansar_glb, sansar_v3, texture_bake
 from ..export.sansar import ExportError
 from . import body, colorway_tools, drape_record, sansar_choices, sansar_light, sansar_meshes, sansar_textures, shape_object, state, store
@@ -52,7 +53,7 @@ def _principled_material(name, color):
         mat.node_tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
     rgba = (*color, 1.0)
     bsdf.inputs["Base Color"].default_value = rgba
-    bsdf.inputs["Roughness"].default_value = 0.8
+    bsdf.inputs["Roughness"].default_value = DEFAULT_ROUGHNESS
     mat.diffuse_color = rgba
     return mat
 
@@ -278,8 +279,8 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
 
     bounds = {}
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
-    # Plain garments join fabrics of one color. A metallic one needs its own material, but no images.
-    by_fabric = textured or any(look.metallic for look in looks)
+    # Fabrics with the default finish are joined by color. Another finish needs its own material, but no images.
+    by_fabric = textured or any(look.metallic or not np.isclose(look.roughness, DEFAULT_ROUGHNESS) for look in looks)
     try:
         record, _ = read_body_record(root)
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,

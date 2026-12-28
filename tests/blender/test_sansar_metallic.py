@@ -166,6 +166,11 @@ class SansarMetallicTest(unittest.TestCase):
         shader = gold.node_tree.nodes['Principled BSDF']
         shader.inputs['Metallic'].default_value, shader.inputs['Roughness'].default_value = 1, .2
         self.assertEqual(finish(), [[51, 255]])
+        # Glossy piping on matte cloth, both with the same Metallic.
+        for value in (.4, 0):
+            self.metal(value, 0)
+            shader.inputs['Metallic'].default_value = value
+            self.assertEqual(finish(), [[51, round(value * 255)]])
 
     def test_a_print_without_a_roughness_map_uses_the_factor(self):
         self.metal(.6, 0)
@@ -185,6 +190,14 @@ class SansarMetallicTest(unittest.TestCase):
         self.assertAlmostEqual(satin['roughnessFactor'], .3, places=6)
         self.assertEqual(plain['metallicFactor'], 0)
         self.assertFalse(self.gltf.get('images'))
+        # Metallic back at 0 leaves both finishes alone, also the shine of the other fabric.
+        fabric_look.set_roughness(self.mats[1], .5)
+        for value in (.6, 0):
+            self.metal(value, 0)
+            materials = [mat['pbrMetallicRoughness'] for mat in self.export()]
+            np.testing.assert_allclose([pbr['roughnessFactor'] for pbr in materials], (.3, .5), atol=1e-6)
+            np.testing.assert_allclose([pbr['metallicFactor'] for pbr in materials], (value, 0), atol=1e-6)
+            self.assertFalse(self.gltf.get('images'))
 
     def test_no_metallic_fabric(self):
         plain, = self.export()  # joined by color as before
