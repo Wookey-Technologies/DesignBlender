@@ -18,6 +18,7 @@ struct SeamChain {
     // arclength correspondence even when the two rest edge lengths differ.
     bool pairedSamples = false;
     bool closed = false; // periodic boundary; no repeated endpoint particle
+    bool closedByWeld = false; // its ends met at another seam, so measure within each panel
     bool permanent = false; // interior joins remain separate sheets
     bool joinsLayers = false;
     unsigned surfaceSide = 2; // supporting side, chosen from interior edges
@@ -103,8 +104,9 @@ class SeamModel {
     std::vector<SeamHinge> bends;
     Csr participation, bendParticipation;
     double progress = 0, duration = 1.5, stiffnessScale = 1;
-    void cook(Topology&, const Soa3& rest, const Soa3& arrangement, bool preclosedFit = false);
-    void reweightStitches(const Topology&, const Soa3& rest);
+    void cook(Topology&, const Soa3& rest, const Soa3& arrangement, bool preclosedFit = false,
+              const std::vector<std::array<Vec3,3>>& panels = {});
+    void reweightStitches(const Topology&, const Soa3& rest, const std::vector<std::array<Vec3,3>>& panels = {});
     void block(uint32_t, const Soa3&, Vec3&, Mat3&) const;
     double energy(const Soa3&) const;
     double surfaceEnergy(uint32_t, const Soa3&, Vec3) const;

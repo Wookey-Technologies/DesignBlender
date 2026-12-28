@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../../native/capi.cpp"
+#include <functional>
 #include <iostream>
+#include <set>
 
 static void unequalSamples() {
     cf::MeshInput cloth;cloth.halfThickness=.0003;
@@ -16,8 +18,101 @@ static void unequalSamples() {
     require(scene.positions.size()==13,"Unequal surface sewing welded its sheets");
 }
 
-int main() {
-    unequalSamples();
+// Two strips wrapped into tubes, one around the other. `turns` columns go once
+// around. The outer strip's lower edge is sewn to the inner strip's middle row.
+struct Tubes {
+    dbs_session s{1};
+    uint32_t columns;
+    std::vector<uint32_t> cuff,line;
+    explicit Tubes(uint32_t turns) : columns(turns+1) {
+        const double pi=std::acos(-1.);
+        std::vector<double> xyz,rest,metric;std::vector<uint32_t> faces;
+        for(uint32_t sheet=0;sheet<2;++sheet){
+            // The seam closes at angle zero, where both ends of a row meet.
+            const double radius=.02*turns/(2*pi)+(sheet?.0021:0);
+            const auto base=cf::checkedIndex(xyz.size()/3);
+            for(uint32_t y=0;y<3;++y)for(uint32_t x=0;x<columns;++x){
+                const double angle=2*pi*(x%turns)/turns,flat=2*radius*std::sin(pi/turns);
+                xyz.insert(xyz.end(),{radius*std::cos(angle),radius*std::sin(angle),.02*(y+sheet)});
+                rest.insert(rest.end(),{flat*x+2*sheet,.02*y,0});}
+            for(uint32_t y=0;y<2;++y)for(uint32_t x=0;x<turns;++x){const auto v=base+y*columns+x;
+                faces.insert(faces.end(),{v,v+1,v+columns+1,v,v+columns+1,v+columns});}}
+        for(auto v:faces)metric.insert(metric.end(),{rest[3*v],rest[3*v+1]});
+        std::vector<uint8_t> locked(xyz.size()/3);std::vector<uint32_t> fabrics(faces.size()/3);
+        dbs_fabric fabric{3000,3000,40,.00002,.15,.3,.0006};
+        require(dbs_set_cloth(&s,xyz.data(),rest.data(),locked.data(),cf::checkedIndex(locked.size()),
+                              faces.data(),metric.data(),cf::checkedIndex(fabrics.size()),fabrics.data(),&fabric,1),s.message);
+        for(uint32_t x=0;x<columns;++x){cuff.push_back(3*columns+x);line.push_back(columns+x);}
+        for(uint32_t sheet=0;sheet<2;++sheet){uint32_t a[3],b[3];
+            for(uint32_t y=0;y<3;++y){a[y]=(3*sheet+y)*columns;b[y]=a[y]+turns;}
+            require(dbs_add_seam(&s,a,b,3,0),s.message);}
+    }
+    void sew(size_t from,size_t to) {
+        require(dbs_add_seam(&s,cuff.data()+from,line.data()+from,cf::checkedIndex(to-from+1),0),s.message);}
+};
+
+// A turned-back cuff (#337): its line closes on itself when the ends weld.
+static void lineClosedByWeld() {
+    constexpr uint32_t turns=12;
+    Tubes loop(turns),halves(turns);
+    loop.sew(0,turns);halves.sew(0,turns/2);halves.sew(turns/2,turns);
+    require(dbs_start(&loop.s,0,-INFINITY,.012),loop.s.message);
+    require(dbs_start(&halves.s,0,-INFINITY,.012),halves.s.message);
+    auto check=[&](const char* when){
+        const auto& seams=loop.s.scene.seams;const auto& chain=seams.chains.at(0);
+        require(chain.closed&&chain.a.size()==turns&&chain.b.size()==turns,"A welded line kept its shared end twice");
+        require(seams.stitches.size()==turns&&seams.gaps(loop.s.scene.positions).at(0).stitches==turns,
+                "A welded line needs one stitch at each point");
+        double low=INFINITY,high=0;std::set<uint32_t> sewn;
+        for(const auto& stitch:seams.stitches){low=std::min(low,stitch.stiffness);high=std::max(high,stitch.stiffness);
+            sewn.insert(stitch.vertices[stitch.weights[0]!=0?0:1]);}
+        require(sewn.size()==turns,"A welded line's stitches share a point");
+        // Every segment has the same length, including the one across the weld.
+        if(!(high<low*(1+1e-9)))throw std::runtime_error(std::string("Uneven stitches around a welded line ")+when);};
+    check("at the start");
+    require(loop.s.scene.positions.size()==halves.s.scene.positions.size(),"Sewing in halves changed the welded cloth");
+    for(auto* tubes:{&loop,&halves})for(unsigned i=0;i<120;++i)require(dbs_step(&tubes->s,1./120),tubes->s.message);
+    require(dbs_sewn(&loop.s)&&dbs_sewn(&halves.s),"A closed cuff line did not stay sewn");
+    const auto a=loop.s.scene.expand(loop.s.clothMesh,loop.s.scene.positions);
+    const auto b=halves.s.scene.expand(halves.s.clothMesh,halves.s.scene.positions);
+    double apart=0;for(size_t i=0;i<a.size();++i)apart=std::max(apart,cf::length(a[i]-b[i]));
+    require(apart<.001,"One cuff line drapes unlike the same line in two halves");
+    require(dbs_set_rest_scale(&loop.s,.97,.02),loop.s.message);
+    check("after Fit");
+}
+
+static void refused(const char* message,const std::function<void()>& run) {
+    try{run();}catch(const std::exception& error){
+        require(std::string(error.what()).find(message)!=std::string::npos,error.what());return;}
+    throw std::runtime_error(std::string("Bad sewing input was accepted: ")+message);
+}
+
+static void badLines() {
+    const char* distinct="needs distinct points on active cloth";
+    auto start=[](Tubes& tubes){if(!dbs_start(&tubes.s,0,-INFINITY,.012))throw std::runtime_error(tubes.s.message);};
+    // Turning back along the line repeats points between its ends.
+    refused(distinct,[&]{Tubes t(12);t.cuff={39,40,41,40,41,42};t.line={13,14,15,14,15,16};t.sew(0,5);start(t);});
+    // The ends weld, but an extra turn also repeats points in the middle.
+    refused(distinct,[&]{Tubes t(12);
+        for(uint32_t x:{11u,10u,11u,12u}){t.cuff.push_back(39+x);t.line.push_back(13+x);}
+        t.sew(0,t.cuff.size()-1);start(t);});
+    // Out and back leaves only two different points.
+    refused(distinct,[&]{Tubes t(12);t.cuff={39,40,39};t.line={13,14,13};t.sew(0,2);start(t);});
+    // The cuff closes and the other line does not, so the line has two ends at one point.
+    refused(distinct,[&]{Tubes t(12);t.s.cloth.seams.erase(t.s.cloth.seams.begin());t.sew(0,12);start(t);});
+    // A line on cloth that is not active, and lines that collapse or repeat a point.
+    Tubes t(12);t.sew(0,12);
+    cf::Topology topology;cf::Soa3 positions,rest;topology.add(t.s.cloth,false,positions,rest);
+    cf::SeamModel model;model.chains={t.s.cloth.seams.back()};
+    refused(distinct,[&]{model.cook(topology,rest,positions);});
+    topology.meshes[0].active=1;
+    model.cook(topology,rest,positions);
+    for(auto line:{std::vector<uint32_t>{39,39},std::vector<uint32_t>{39,40,41,39}}){
+        model.chains[0].a=line;model.chains[0].b.assign(t.line.begin(),t.line.begin()+line.size());
+        refused(distinct,[&]{model.cook(topology,rest,positions);});}
+}
+
+static void surfaceStitches() {
     dbs_session s(1);
     std::vector<double> xyz,rest,metric;
     std::vector<uint32_t> faces;
@@ -74,4 +169,18 @@ int main() {
     for(unsigned i=0;i<60;++i)require(dbs_step(&s,1./120),s.message);
     require(dbs_sewn(&s),"Settling opened the permanent stitch");
     std::cout<<"Permanent sewing: derivatives, topology, closure, restore and settling passed\n";
+}
+
+int main() {
+    try {
+        unequalSamples();
+        surfaceStitches();
+        lineClosedByWeld();
+        badLines();
+        std::cout<<"Lines closed by a weld: one stitch per point, even strength and bad lines refused\n";
+        return 0;
+    } catch(const std::exception& error) {
+        std::cerr<<error.what()<<"\n";
+        return 1;
+    }
 }

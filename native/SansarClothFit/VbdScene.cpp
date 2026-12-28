@@ -116,6 +116,11 @@ uint32_t VbdScene::addMesh(const MeshInput& input, bool active, bool closeLegacy
     m.seams.clear();
     for(auto chain:source.seams){if(fitSewnSeams&&!construct&&!source.solid&&weldable(chain))continue;
         for(auto* side:{&chain.a,&chain.b})for(auto& v:*side){if(v>=parent.size())throw std::runtime_error("seam outside garment");v=mapping.originalToParticle[v];}
+        // A sewn-on line, such as a cuff's, closes on itself once its ends are
+        // welded. Keep their shared point once, as for a line drawn as a loop.
+        if(mapping.weldedPairs&&chain.pairedSamples&&!chain.closed&&chain.a.size()==chain.b.size()&&chain.a.size()>3&&
+           chain.a.front()==chain.a.back()&&chain.b.front()==chain.b.back()){
+            chain.closed=chain.closedByWeld=true;chain.a.pop_back();chain.b.pop_back();}
         m.seams.push_back(std::move(chain));}
     if(fitSewnSeams&&!construct&&!source.solid)for(const auto& chain:m.seams){
         if(chain.permanent)continue;
@@ -322,7 +327,7 @@ void VbdScene::rebuildMaterial() {
         if(source.cornerRest.empty())h.reweight(rest,angle);
         else h.reweight(rest,angle,panelRest);
     }
-    if(!seams.stitches.empty())seams.reweightStitches(topology,rest);
+    if(!seams.stitches.empty())seams.reweightStitches(topology,rest,panelRest);
 }
 void VbdScene::cook() {
     pushOutStaticCache.reset();
@@ -338,7 +343,7 @@ void VbdScene::cook() {
     staticCache.reset();hasValidatedSnapshot=false;completedSteps=0;retryScale=1;recoveryIncrement=0;
     validateState();
     topology.cook();
-    topology.stitched.clear();seams.cook(topology,rest,positions,fitSewnSeams&&!constructionPending_);
+    topology.stitched.clear();seams.cook(topology,rest,positions,fitSewnSeams&&!constructionPending_,panelRest);
     if(fitSewnSeams&&!constructionPending_){seams.progress=1;for(auto& stitch:seams.stitches){stitch.initialGap=0;stitch.initialDifference={};}}
     // Authored adjustable shoulder anchors remain compliant during sewing.
     // WorldLocked pins retain their exact target/publication contract.

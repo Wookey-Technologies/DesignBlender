@@ -13,7 +13,7 @@ from ..core import cloth_scale
 from ..core.seam_clearance import TOUCH
 
 NAME = "Sansar Cloth Fit"
-_VERSION = 47  # must equal dbs_version() in native/capi.cpp
+_VERSION = 48  # must equal dbs_version() in native/capi.cpp
 _SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 LIBRARY = os.path.join(os.path.dirname(__file__), "bin", "designblender_solver" + _SUFFIX)
 _library = None

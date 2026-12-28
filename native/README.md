@@ -233,8 +233,9 @@ changes to the library.
   the sheets, and the supporting mesh's bending and authored folds remain.
   `VbdScene` closes these joins without welding them. C API behavior version 21
   admits interior mesh edges, derives their thickness/contact gap, selects a
-  side using layers or arrangement, and measures `dbs_sewn` at that gap. See
-  `POCKETS.md` for the scope and reproducible checks.
+  side using layers or arrangement, and measures `dbs_sewn` at that gap.
+  Version 48 closes such a path on itself when its ends weld, as around a
+  cuff. See `POCKETS.md` for the scope and reproducible checks.
 - `VbdScene.cpp` applies settling damping relative to the carried pose when an
   animated outfit follows cached cloth. `cloth_separation.cpp` keeps that cloth
   apart during the carry and during startup layer arrangement; see `MOVING_BODY.md`.

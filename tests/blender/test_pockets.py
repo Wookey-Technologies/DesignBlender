@@ -9,7 +9,7 @@ from designblender.blender.delaunay import cdt
 from designblender.core import checks, document, drape, finish, meshing, quads, surface_seams
 from designblender.core.document import Fold
 from designblender.export import sansar_v3
-from pockets import STEP, coupon, line, measure, worn
+from pockets import STEP, coupon, cuff_join, cuffed_sleeve, line, measure, worn
 
 
 class InteriorSewingTest(unittest.TestCase):
@@ -240,6 +240,49 @@ class InteriorSewingTest(unittest.TestCase):
                     print(kind, animal, report, flush=True)
                 finally:
                     sim.close()
+
+    def test_issue_337_turned_back_cuff_closed_into_a_loop(self):
+        # One run around the cuff must do at least as well as two half runs.
+        joins = {}
+        for split in (False, True):
+            g, mesh, data, body = cuffed_sleeve(split)
+            sim = solver.backend().start(data, [body], gravity=0)
+            try:
+                for step in range(1200):
+                    if step == 480:
+                        self.assertTrue(sim.sewn())
+                        sim.set_gravity(-9.81)
+                    sim.step(STEP)
+                    if step % 120 == 119:
+                        report = measure(g, mesh, sim.positions(), body)
+                        self.assertEqual((report['crossings'], report['inside']), (0, 0))
+                self.assertTrue(sim.sewn())
+                now = sim.positions()
+            finally:
+                sim.close()
+            self.assertGreater(report['surface_side_mm'], 0)
+            for chain in mesh.chains:
+                if not chain.gap:
+                    np.testing.assert_array_equal(now[chain.a], now[chain.b])
+            joins[split] = cuff_join(mesh, now)
+            print('issue 337', 'two halves' if split else 'one run', joins[split], report, flush=True)
+            self.assertLess(joins[split]['error_mm'], .01)
+            shape = drape.Shape(mesh.pieces, mesh.vertex_piece, mesh.rest, mesh.triangles, now)
+            self.assertEqual(finish.build(g, shape, mesh.chains).open_seams, 0)
+            # Simulating again starts with the ends already joined.
+            sim = solver.backend().start(solver.cloth_input(g, mesh, now)[0], [body])
+            try:
+                for _ in range(60):
+                    sim.step(STEP)
+                self.assertTrue(sim.sewn())
+                again = sim.positions()
+                self.assertEqual(measure(g, mesh, again, body)['crossings'], 0)
+                self.assertLess(cuff_join(mesh, again)['error_mm'], .01)
+            finally:
+                sim.close()
+        one, halves = joins[False], joins[True]
+        self.assertLess(one['join_stretch'], halves['join_stretch']+.005)
+        self.assertLess(one['stretch'], halves['stretch']+.005)
 
     def test_moving_body_and_hard_hand_pull_keep_pocket_on_chosen_side(self):
         from pockets import moving_pull
